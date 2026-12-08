@@ -74,6 +74,7 @@ class AssetSpec:
 
 
 ALIASES_FIELD = "aliases"
+ASSET_NAME_MAX_LENGTH = 255
 
 ASSET_SPECS: dict[str, AssetSpec] = {
     "character": AssetSpec(
@@ -452,6 +453,8 @@ def validate_asset_name(name: object) -> str:
     cleaned = normalize_asset_name(name.strip())
     if not cleaned:
         raise ValueError("资产名称不能为空或仅含空白字符")
+    if len(cleaned) > ASSET_NAME_MAX_LENGTH:
+        raise ValueError(f"资产名称过长（{len(cleaned)} 字符，上限 {ASSET_NAME_MAX_LENGTH}）")
     if (
         ".." in cleaned
         or any(c in cleaned for c in ILLEGAL_ASSET_NAME_CHARS)

@@ -1203,16 +1203,9 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
     """Strictly parse a video checkpoint and bind it to its owning task-row coordinates."""
 
     raw = task.get("execution_checkpoint_json")
-    if isinstance(raw, dict):
-        decoded: object = raw
-    elif isinstance(raw, str):
-        try:
-            decoded = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise ValueError("execution checkpoint is not valid JSON") from exc
-    else:
-        decoded = None
-    kind = decoded.get("kind") if isinstance(decoded, dict) else None
+    if not isinstance(raw, dict):
+        raise ValueError("execution checkpoint must be a JSON object")
+    kind = raw.get("kind")
     checkpoint_type: type[ReferenceSubmissionCheckpoint] | type[StoryboardSubmissionCheckpoint]
     if kind == _CHECKPOINT_KIND:
         checkpoint_type = ReferenceSubmissionCheckpoint
@@ -1222,7 +1215,7 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
         expected_task_type = "video"
     else:
         raise ValueError("unsupported video submission checkpoint kind")
-    checkpoint = checkpoint_type.from_dict(decoded)
+    checkpoint = checkpoint_type.from_dict(raw)
     row_task_type = task.get("task_type")
     if row_task_type is not None and row_task_type != expected_task_type:
         raise ReferenceExecutionIdentityError(

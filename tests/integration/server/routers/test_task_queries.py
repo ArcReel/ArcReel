@@ -1,5 +1,4 @@
 import asyncio
-import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
@@ -205,7 +204,7 @@ async def test_retry_download_advances_updated_at_when_clock_equals_failure(
             )
             task_id = task["task_id"]
             await repo.claim_next("video")
-            await repo.persist_execution_checkpoint(task_id, json.loads(reference_checkpoint_json(task_id)), "ark")
+            await repo.persist_execution_checkpoint(task_id, reference_checkpoint_json(task_id), "ark")
             await repo.persist_provider_job_id(task_id, "existing-job")
             call_id = await usage.start_call(
                 project_name="demo", call_type="video", model="model-v1", provider="ark", task_id=task_id

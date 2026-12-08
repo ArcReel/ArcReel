@@ -1,5 +1,6 @@
 """Shared strict ORM ↔ Alembic schema parity verification for SQLite and PostgreSQL."""
 
+import re
 from typing import Any
 
 import sqlalchemy as sa
@@ -16,18 +17,56 @@ _PG_CANONICAL_TYPE_ALIASES: dict[str, str] = {
     "FLOAT": "DOUBLE PRECISION",
 }
 
+# Exact 10 historical SQLite timestamp columns created as unbounded ``VARCHAR`` in the frozen
+# v0.40.0 baseline (``e9a1c3f4d812``) that remain ``VARCHAR`` on SQLite after ``a9b4e7c2d615``.
+# Every other DateTime column (including ``worker_lease.lease_until``) must be ``DATETIME``.
+_SQLITE_HISTORICAL_VARCHAR_TIMESTAMPS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("agent_sessions", "created_at"),
+        ("agent_sessions", "updated_at"),
+        ("api_calls", "started_at"),
+        ("api_calls", "finished_at"),
+        ("api_calls", "created_at"),
+        ("tasks", "queued_at"),
+        ("tasks", "started_at"),
+        ("tasks", "finished_at"),
+        ("tasks", "updated_at"),
+        ("worker_lease", "updated_at"),
+    }
+)
+
+_EXPECTED_DEDUPE_EXPRESSIONS: tuple[str, ...] = (
+    "project_name",
+    "user_id",
+    "task_type",
+    "resource_id",
+    "COALESCE(script_file, '')",
+    "COALESCE(resource_type, '')",
+)
+_EXPECTED_DEDUPE_WHERE = "status IN ('queued', 'running')"
+_SQLITE_DEDUPE_INDEX_RE = re.compile(
+    r"^\s*CREATE\s+(?P<unique>UNIQUE\s+)?INDEX\s+"
+    r'(?:"?idx_tasks_dedupe_active"?)\s+ON\s+(?:"?tasks"?)\s*'
+    r"\((?P<exprs>.+)\)\s+WHERE\s+(?P<where>.+?)\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
 
 def _compare_sqlite_datetime_compat(
     context: Any,
     _inspected_column: Any,
-    _metadata_column: Any,
+    metadata_column: Any,
     inspected_type: Any,
     metadata_type: Any,
 ) -> bool | None:
     if context.dialect.name == "sqlite":
-        if isinstance(inspected_type, sa.String) and isinstance(metadata_type, sa.DateTime):
-            return False
-        if isinstance(inspected_type, sa.DateTime) and isinstance(metadata_type, sa.String):
+        key = (metadata_column.table.name, metadata_column.name)
+        if (
+            key in _SQLITE_HISTORICAL_VARCHAR_TIMESTAMPS
+            and type(inspected_type) in (sa.VARCHAR, sa.String)
+            and inspected_type.length is None
+            and isinstance(metadata_type, sa.DateTime)
+        ):
             return False
     return None
 
@@ -37,8 +76,127 @@ def _canonical_pg_type(compiled: str) -> str:
     return _PG_CANONICAL_TYPE_ALIASES.get(upper, upper)
 
 
+def _split_sql_expressions(raw: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    in_single = False
+    for ch in raw:
+        if ch == "'":
+            in_single = not in_single
+            buf.append(ch)
+        elif not in_single:
+            if ch == "(":
+                depth += 1
+                buf.append(ch)
+            elif ch == ")":
+                depth -= 1
+                buf.append(ch)
+            elif ch == "," and depth == 0:
+                parts.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+        else:
+            buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
+def _normalize_sql_fragment(fragment: str) -> str:
+    collapsed = re.sub(r"\s+", " ", fragment.strip())
+    while collapsed.startswith("(") and collapsed.endswith(")"):
+        depth = 0
+        wraps_all = True
+        for idx, ch in enumerate(collapsed):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and idx < len(collapsed) - 1:
+                    wraps_all = False
+                    break
+        if wraps_all and depth == 0:
+            collapsed = collapsed[1:-1].strip()
+        else:
+            break
+    collapsed = re.sub(r'"([A-Za-z_][A-Za-z0-9_]*)"', r"\1", collapsed)
+    collapsed = re.sub(r"\s*,\s*", ", ", collapsed)
+    collapsed = re.sub(r"\(\s+", "(", collapsed)
+    collapsed = re.sub(r"\s+\)", ")", collapsed)
+    collapsed = re.sub(r"\bcoalesce\s*\(", "COALESCE(", collapsed, flags=re.IGNORECASE)
+    return re.sub(r"\bin\s*\(", "IN (", collapsed, flags=re.IGNORECASE)
+
+
+def _assert_sqlite_columns_parity(sync_conn: sa.Connection) -> None:
+    inspector = sa_inspect(sync_conn)
+    for table_name, table in sorted(Base.metadata.tables.items()):
+        pragma_types = {
+            row[1]: str(row[2] or "").strip().upper()
+            for row in sync_conn.execute(text(f'PRAGMA table_info("{table_name}")')).all()
+        }
+        inspected = {c["name"]: c for c in inspector.get_columns(table_name)}
+        for orm_col in table.columns:
+            expected = orm_col.type.compile(dialect=sync_conn.dialect).strip().upper()
+            declared = pragma_types[orm_col.name]
+            reflected = inspected[orm_col.name]["type"].compile(dialect=sync_conn.dialect).strip().upper()
+            if (table_name, orm_col.name) in _SQLITE_HISTORICAL_VARCHAR_TIMESTAMPS and expected == "DATETIME":
+                assert declared in ("DATETIME", "VARCHAR"), (
+                    f"SQLite column type drift on {table_name}.{orm_col.name}: "
+                    f"PRAGMA declared {declared!r} not in ('DATETIME', 'VARCHAR')"
+                )
+                assert reflected in ("DATETIME", "VARCHAR"), (
+                    f"SQLite reflected type drift on {table_name}.{orm_col.name}: "
+                    f"reflected {reflected!r} not in ('DATETIME', 'VARCHAR')"
+                )
+            else:
+                assert declared == expected, (
+                    f"SQLite column type drift on {table_name}.{orm_col.name}: "
+                    f"PRAGMA declared {declared!r} != expected {expected!r}"
+                )
+                assert reflected == expected, (
+                    f"SQLite reflected type drift on {table_name}.{orm_col.name}: "
+                    f"reflected {reflected!r} != expected {expected!r}"
+                )
+
+
+def _assert_sqlite_dedupe_index_parity(sync_conn: sa.Connection) -> None:
+    index_rows = {
+        row[1]: {"unique": int(row[2]), "partial": int(row[4])}
+        for row in sync_conn.execute(text('PRAGMA index_list("tasks")')).all()
+    }
+    assert "idx_tasks_dedupe_active" in index_rows, "SQLite expression index idx_tasks_dedupe_active missing"
+    meta = index_rows["idx_tasks_dedupe_active"]
+    assert meta["unique"] == 1, f"SQLite idx_tasks_dedupe_active must be UNIQUE, got unique={meta['unique']}"
+    assert meta["partial"] == 1, f"SQLite idx_tasks_dedupe_active must be partial, got partial={meta['partial']}"
+
+    ddl = sync_conn.execute(
+        text(
+            "SELECT sql FROM sqlite_master "
+            "WHERE type = 'index' AND tbl_name = 'tasks' AND name = 'idx_tasks_dedupe_active'"
+        )
+    ).scalar_one_or_none()
+    assert isinstance(ddl, str), "SQLite idx_tasks_dedupe_active DDL missing from sqlite_master"
+    assert ddl.strip(), "SQLite idx_tasks_dedupe_active DDL empty in sqlite_master"
+
+    match = _SQLITE_DEDUPE_INDEX_RE.match(ddl)
+    assert match is not None, f"SQLite idx_tasks_dedupe_active DDL does not match expected structure: {ddl!r}"
+    assert match.group("unique"), f"SQLite idx_tasks_dedupe_active must be CREATE UNIQUE INDEX: {ddl!r}"
+
+    actual_exprs = tuple(_normalize_sql_fragment(part) for part in _split_sql_expressions(match.group("exprs")))
+    assert actual_exprs == _EXPECTED_DEDUPE_EXPRESSIONS, (
+        f"SQLite idx_tasks_dedupe_active expressions drift: {actual_exprs!r} != {_EXPECTED_DEDUPE_EXPRESSIONS!r}"
+    )
+
+    actual_where = _normalize_sql_fragment(match.group("where"))
+    assert actual_where == _EXPECTED_DEDUPE_WHERE, (
+        f"SQLite idx_tasks_dedupe_active WHERE predicate drift: {actual_where!r} != {_EXPECTED_DEDUPE_WHERE!r}"
+    )
+
+
 def assert_strict_orm_parity(sync_conn: sa.Connection) -> None:
-    """Assert zero Alembic metadata drift plus strict per-column PostgreSQL compiled-type parity."""
+    """Assert zero Alembic metadata drift plus strict per-column and index parity on SQLite and PostgreSQL."""
     register_models()
     mc = MigrationContext.configure(
         sync_conn,
@@ -58,10 +216,5 @@ def assert_strict_orm_parity(sync_conn: sa.Connection) -> None:
                     f"PG column type drift on {table_name}.{orm_col.name}: {actual} != {expected}"
                 )
     else:
-        has_dedupe = sync_conn.execute(
-            text(
-                "SELECT 1 FROM sqlite_master "
-                "WHERE type = 'index' AND tbl_name = 'tasks' AND name = 'idx_tasks_dedupe_active'"
-            )
-        ).scalar_one_or_none()
-        assert has_dedupe == 1, "SQLite expression index idx_tasks_dedupe_active missing"
+        _assert_sqlite_columns_parity(sync_conn)
+        _assert_sqlite_dedupe_index_parity(sync_conn)

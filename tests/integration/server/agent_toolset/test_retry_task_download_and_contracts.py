@@ -48,7 +48,7 @@ from server.tool_runtime import CallerContext, ProjectScope, Services
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
-def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str) -> str:
+def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str) -> dict[str, Any]:
     visual = ArtifactBasis.build(
         "artifact-visual/video-storyboard",
         kind_version=1,
@@ -109,7 +109,7 @@ def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str)
             ),
         ),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
 async def _seed_task(

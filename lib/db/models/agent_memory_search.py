@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, Index, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, DateTime, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base
@@ -22,7 +22,7 @@ class AgentMemorySearchDoc(Base):
     title: Mapped[str] = mapped_column(String, nullable=False, default="")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     memory_type: Mapped[str | None] = mapped_column(String, nullable=True)
-    wiki_links_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    wiki_links_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list, server_default=text("'[]'"))
     body_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     search_blob: Mapped[str] = mapped_column(Text, nullable=False, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

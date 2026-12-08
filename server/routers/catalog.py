@@ -4,7 +4,7 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import CatalogEntry, EntryKey, MediaType
@@ -83,8 +83,8 @@ async def get_new_entry_hints(
 class CatalogEntryKey(BaseModel):
     """条目身份：「模型厂商/官方模型名」，两栖模型再以媒体类型区分。"""
 
-    maker: str
-    name: str
+    maker: str = Field(max_length=255)
+    name: str = Field(max_length=255)
     media_type: MediaType
 
 

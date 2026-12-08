@@ -37,16 +37,24 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+_LEGACY_MALFORMED_TEXT_KEY = "__legacy_malformed_text__"
+_SQLITE_BATCH_SIZE = 500
+
+
+def _reject_non_finite(constant: str) -> None:
+    raise ValueError(f"Non-standard JSON constant not allowed: {constant}")
+
+
 @dataclass(frozen=True, slots=True)
 class _ColumnAlter:
     name: str
     old_type: sa.types.TypeEngine[object]
     new_type: sa.types.TypeEngine[object]
     nullable: bool
-    old_server_default: str | Literal[False] | None = False
-    new_server_default: str | Literal[False] | None = False
+    old_server_default: str | sa.TextClause | Literal[False] | None = False
+    new_server_default: str | sa.TextClause | Literal[False] | None = False
     json_fallback: str | None = None
-    preserve_invalid_json_as_string: bool = False
+    wrap_invalid_json: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,7 +144,7 @@ _TABLE_SPECS: tuple[_TableSpec, ...] = (
                 sa.JSON(),
                 False,
                 old_server_default="[]",
-                new_server_default=None,
+                new_server_default=sa.text("'[]'"),
                 json_fallback="[]",
             ),
         ),
@@ -438,7 +446,7 @@ _TABLE_SPECS: tuple[_TableSpec, ...] = (
                 sa.Text(),
                 sa.JSON(),
                 True,
-                preserve_invalid_json_as_string=True,
+                wrap_invalid_json=True,
             ),
         ),
     ),
@@ -462,49 +470,118 @@ def _preserve_sqlite_sequence(bind: sa.Connection, table: str) -> Iterator[None]
 
 
 def _sanitize_sqlite_json_column(bind: sa.Connection, table: str, col: _ColumnAlter) -> None:
-    """Normalize blank or malformed legacy Text JSON values before switching a SQLite column to JSON."""
+    """Normalize blank or malformed legacy Text JSON values in bounded batches before switching to JSON."""
     quoted_table = bind.dialect.identifier_preparer.quote(table)
     quoted_col = bind.dialect.identifier_preparer.quote(col.name)
-    rows = bind.execute(sa.text(f"SELECT rowid, {quoted_col} FROM {quoted_table}")).all()
-    for rowid, raw in rows:
-        if raw is None:
-            if not col.nullable and col.json_fallback is not None:
+    last_rowid: int | None = None
+    while True:
+        if last_rowid is None:
+            rows = bind.execute(
+                sa.text(f"SELECT rowid, {quoted_col} FROM {quoted_table} ORDER BY rowid LIMIT :limit"),
+                {"limit": _SQLITE_BATCH_SIZE},
+            ).all()
+        else:
+            rows = bind.execute(
+                sa.text(
+                    f"SELECT rowid, {quoted_col} FROM {quoted_table} "
+                    f"WHERE rowid > :last_rowid ORDER BY rowid LIMIT :limit"
+                ),
+                {"last_rowid": last_rowid, "limit": _SQLITE_BATCH_SIZE},
+            ).all()
+        if not rows:
+            break
+        last_rowid = rows[-1][0]
+
+        for rowid, raw in rows:
+            if raw is None:
+                if not col.nullable and col.json_fallback is not None:
+                    bind.execute(
+                        sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
+                        {"val": col.json_fallback, "rowid": rowid},
+                    )
+                continue
+
+            raw_str = str(raw)
+            if col.wrap_invalid_json:
+                try:
+                    json.loads(raw_str, parse_constant=_reject_non_finite)
+                except ValueError:
+                    replacement = json.dumps({_LEGACY_MALFORMED_TEXT_KEY: raw_str}, ensure_ascii=False)
+                    bind.execute(
+                        sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
+                        {"val": replacement, "rowid": rowid},
+                    )
+                continue
+
+            if not raw_str.strip():
+                replacement = None if col.nullable else col.json_fallback
                 bind.execute(
                     sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
-                    {"val": col.json_fallback, "rowid": rowid},
+                    {"val": replacement, "rowid": rowid},
                 )
-            continue
+                continue
 
-        raw_str = str(raw)
-        if not raw_str.strip():
-            replacement = None if col.nullable else col.json_fallback
-            bind.execute(
-                sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
-                {"val": replacement, "rowid": rowid},
-            )
-            continue
+            try:
+                json.loads(raw_str, parse_constant=_reject_non_finite)
+            except ValueError:
+                replacement = None if col.nullable else col.json_fallback
+                bind.execute(
+                    sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
+                    {"val": replacement, "rowid": rowid},
+                )
 
-        try:
-            json.loads(raw_str)
-        except ValueError:
-            if col.preserve_invalid_json_as_string:
-                replacement = json.dumps(raw_str, ensure_ascii=False)
-            elif col.nullable:
-                replacement = None
-            else:
-                replacement = col.json_fallback
-            bind.execute(
-                sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
-                {"val": replacement, "rowid": rowid},
-            )
+
+def _unwrap_sqlite_legacy_malformed_json_column(bind: sa.Connection, table: str, col: _ColumnAlter) -> None:
+    """Unwrap opaque legacy malformed-text JSON wrappers back to exact raw text on SQLite downgrade."""
+    quoted_table = bind.dialect.identifier_preparer.quote(table)
+    quoted_col = bind.dialect.identifier_preparer.quote(col.name)
+    last_rowid: int | None = None
+    while True:
+        if last_rowid is None:
+            rows = bind.execute(
+                sa.text(
+                    f"SELECT rowid, {quoted_col} FROM {quoted_table} "
+                    f"WHERE {quoted_col} IS NOT NULL ORDER BY rowid LIMIT :limit"
+                ),
+                {"limit": _SQLITE_BATCH_SIZE},
+            ).all()
+        else:
+            rows = bind.execute(
+                sa.text(
+                    f"SELECT rowid, {quoted_col} FROM {quoted_table} "
+                    f"WHERE rowid > :last_rowid AND {quoted_col} IS NOT NULL ORDER BY rowid LIMIT :limit"
+                ),
+                {"last_rowid": last_rowid, "limit": _SQLITE_BATCH_SIZE},
+            ).all()
+        if not rows:
+            break
+        last_rowid = rows[-1][0]
+
+        for rowid, raw in rows:
+            if not isinstance(raw, str):
+                continue
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                continue
+            if (
+                isinstance(parsed, dict)
+                and len(parsed) == 1
+                and _LEGACY_MALFORMED_TEXT_KEY in parsed
+                and isinstance(parsed[_LEGACY_MALFORMED_TEXT_KEY], str)
+            ):
+                bind.execute(
+                    sa.text(f"UPDATE {quoted_table} SET {quoted_col} = :val WHERE rowid = :rowid"),
+                    {"val": parsed[_LEGACY_MALFORMED_TEXT_KEY], "rowid": rowid},
+                )
 
 
 def _pg_text_to_json_using(quoted_col: str, col: _ColumnAlter) -> str:
-    if col.preserve_invalid_json_as_string:
+    if col.wrap_invalid_json:
         return (
-            f"CASE WHEN {quoted_col} IS NULL OR BTRIM({quoted_col}) = '' THEN NULL "
+            f"CASE WHEN {quoted_col} IS NULL THEN NULL "
             f"WHEN {quoted_col} IS JSON THEN {quoted_col}::json "
-            f"ELSE to_json({quoted_col}) END"
+            f"ELSE json_build_object('{_LEGACY_MALFORMED_TEXT_KEY}', {quoted_col}) END"
         )
     if col.nullable:
         return (
@@ -518,6 +595,22 @@ def _pg_text_to_json_using(quoted_col: str, col: _ColumnAlter) -> str:
         f"WHEN {quoted_col} IS JSON THEN {quoted_col}::json "
         f"ELSE {fallback} END"
     )
+
+
+def _pg_json_to_text_using(quoted_col: str, col: _ColumnAlter) -> str:
+    if col.wrap_invalid_json:
+        key = _LEGACY_MALFORMED_TEXT_KEY
+        return (
+            f"CASE WHEN {quoted_col} IS NULL THEN NULL "
+            f"WHEN json_typeof({quoted_col}) = 'object' "
+            f"AND json_typeof({quoted_col} -> '{key}') = 'string' "
+            f"THEN CASE "
+            f"WHEN ({quoted_col}::jsonb - '{key}') = '{{}}'::jsonb "
+            f"THEN {quoted_col} ->> '{key}' "
+            f"ELSE {quoted_col}::text END "
+            f"ELSE {quoted_col}::text END"
+        )
+    return f"{quoted_col}::text"
 
 
 def _normalize_postgres_utc_columns(bind: sa.Connection) -> None:
@@ -624,12 +717,12 @@ def _apply_table_spec_postgres(bind: sa.Connection, spec: _TableSpec, *, downgra
         quoted_col = bind.dialect.identifier_preparer.quote(col.name)
 
         if not downgrade and isinstance(dst_type, sa.JSON):
-            if col.new_server_default is not False:
+            if col.old_server_default is not False or col.new_server_default is not False:
                 op.alter_column(
                     spec.name,
                     col.name,
                     existing_type=src_type,
-                    server_default=col.new_server_default,
+                    server_default=None,
                     existing_nullable=col.nullable,
                 )
             op.alter_column(
@@ -640,18 +733,34 @@ def _apply_table_spec_postgres(bind: sa.Connection, spec: _TableSpec, *, downgra
                 existing_nullable=col.nullable,
                 postgresql_using=_pg_text_to_json_using(quoted_col, col),
             )
+            if col.new_server_default not in (False, None):
+                op.alter_column(
+                    spec.name,
+                    col.name,
+                    existing_type=dst_type,
+                    server_default=col.new_server_default,
+                    existing_nullable=col.nullable,
+                )
             continue
 
         if downgrade and isinstance(src_type, sa.JSON):
+            if col.new_server_default not in (False, None):
+                op.alter_column(
+                    spec.name,
+                    col.name,
+                    existing_type=src_type,
+                    server_default=None,
+                    existing_nullable=col.nullable,
+                )
             op.alter_column(
                 spec.name,
                 col.name,
                 existing_type=src_type,
                 type_=dst_type,
                 existing_nullable=col.nullable,
-                postgresql_using=f"{quoted_col}::text",
+                postgresql_using=_pg_json_to_text_using(quoted_col, col),
             )
-            if col.old_server_default is not False:
+            if col.old_server_default not in (False, None):
                 op.alter_column(
                     spec.name,
                     col.name,
@@ -689,6 +798,11 @@ def _apply_table_spec_sqlite(bind: sa.Connection, spec: _TableSpec, *, downgrade
     else:
         with preserve_sqlite_indexes(spec.name), op.batch_alter_table(spec.name, schema=None) as batch_op:
             _emit_sqlite_column_alters(batch_op, spec.columns, downgrade=downgrade)
+
+    if downgrade:
+        for col in spec.columns:
+            if col.wrap_invalid_json:
+                _unwrap_sqlite_legacy_malformed_json_column(bind, spec.name, col)
 
 
 def _emit_sqlite_column_alters(

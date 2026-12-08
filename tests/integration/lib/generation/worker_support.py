@@ -48,7 +48,7 @@ def capacity_table(limits: dict[str, dict[str, int]] | None = None, *, image: in
     return CapacityTable(_limits=limits or {}, _defaults={"image": image, "video": video})
 
 
-def reference_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> str:
+def reference_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> dict[str, Any]:
     from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
 
     visual = ArtifactBasis.build(
@@ -100,10 +100,10 @@ def reference_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> str:
         ),
         media=(),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
-def _storyboard_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> str:
+def _storyboard_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> dict[str, Any]:
     from lib.script.reference_video.execution_checkpoint import (
         StagedProviderMedia,
         StoryboardSubmissionCheckpoint,
@@ -169,7 +169,7 @@ def _storyboard_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> st
             ),
         ),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
 def storyboard_resume_task(task_id: str, *, provider_id: str = "ark", job_id: str = "job-1") -> dict[str, Any]:
