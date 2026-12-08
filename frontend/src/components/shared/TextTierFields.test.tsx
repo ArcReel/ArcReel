@@ -84,6 +84,25 @@ describe("TextTierFields", () => {
     expect(screen.queryByText("按用途指定模型")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["ark-coding-plan/model", true],
+    ["gemini/g25", false],
+  ] as const)("checks hidden tiers against the inherited simple model %s", (simple, expectedRisk) => {
+    render(
+      <TextTierFields
+        value={EMPTY}
+        onChange={() => {}}
+        options={OPTIONS}
+        providerNames={PROVIDER_NAMES}
+        defaultLabel="使用全局默认"
+        fallbacks={{ default: "ark/qwen", simple, complex: "ark/qwen" }}
+        planRiskProviders={new Set(["ark-coding-plan"])}
+        showTiers={false}
+      />,
+    );
+    expect(screen.queryByRole("note") !== null).toBe(expectedRisk);
+  });
+
   it("calls onChange writing only the edited tier key", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -101,5 +120,32 @@ describe("TextTierFields", () => {
     await screen.findByRole("listbox");
     await user.click(screen.getByRole("option", { name: /g25/ }));
     expect(onChange).toHaveBeenCalledWith({ default: "", simple: "gemini/g25", complex: "" });
+  });
+
+  it("shows a restrained non-blocking risk hint when an effective text model belongs to a plan channel", () => {
+    const planRiskProviders = new Set(["ark-coding-plan"]);
+    const { rerender } = render(
+      <TextTierFields
+        value={{ ...EMPTY, default: "ark/qwen" }}
+        onChange={() => {}}
+        options={[...OPTIONS, "ark-coding-plan/deepseek-v3.2"]}
+        providerNames={{ ...PROVIDER_NAMES, "ark-coding-plan": "火山方舟 Coding Plan" }}
+        defaultLabel="自动选择"
+        planRiskProviders={planRiskProviders}
+      />,
+    );
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+
+    rerender(
+      <TextTierFields
+        value={{ ...EMPTY, default: "ark-coding-plan/deepseek-v3.2" }}
+        onChange={() => {}}
+        options={[...OPTIONS, "ark-coding-plan/deepseek-v3.2"]}
+        providerNames={{ ...PROVIDER_NAMES, "ark-coding-plan": "火山方舟 Coding Plan" }}
+        defaultLabel="自动选择"
+        planRiskProviders={planRiskProviders}
+      />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent(/套餐通道/);
   });
 });

@@ -332,8 +332,51 @@ class TestUnknownFormat:
 
 
 class TestDiscoverModelsAnthropic:
+    async def test_pages_preserve_ids_and_first_display_name(self):
+        from lib.custom_provider.discovery import discover_models
+
+        with capture_http() as http:
+            route = http.get("https://relay.example.com/v1/models").mock(
+                side_effect=[
+                    httpx2.Response(
+                        200, json={"data": [{"id": "z", "display_name": "First"}], "has_more": True, "last_id": "z"}
+                    ),
+                    httpx2.Response(
+                        200, json={"data": [{"id": "z", "display_name": "Duplicate"}, {"id": "a"}], "has_more": False}
+                    ),
+                ]
+            )
+            models = await discover_models(
+                discovery_format="anthropic", base_url="https://relay.example.com", api_key="key"
+            )
+
+        assert [dict(call.request.url.params) for call in route.calls] == [{}, {"after_id": "z"}]
+        assert [model["model_id"] for model in models] == ["a", "z"]
+        assert models[1]["display_name"] == "First"
+
+    async def test_exhausted_budget_stops_before_the_next_request(self, monkeypatch):
+        import asyncio
+
+        from lib.custom_provider.discovery import _DISCOVERY_TIMEOUT_SECONDS, discover_models
+
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        offset = 0.0
+        monkeypatch.setattr(loop, "time", lambda: clock() + offset)
+
+        def page(request):
+            nonlocal offset
+            offset += _DISCOVERY_TIMEOUT_SECONDS
+            return httpx2.Response(200, json={"data": [{"id": "a"}], "has_more": True, "last_id": "a"})
+
+        with capture_http() as http:
+            route = http.get("http://127.0.0.1/v1/models").mock(side_effect=page)
+            with pytest.raises(TimeoutError):
+                await discover_models(discovery_format="anthropic", base_url="http://127.0.0.1", api_key="test")
+        only_request(route)
+
     async def test_basic_discovery(self):
-        """Anthropic 协议返回的模型按 id 排序，返回项与 OpenAI/Google 路径同形态且 endpoint 为空。"""
+        """Anthropic 协议返回的模型按 id 排序，附带 anthropic-messages 端点与首条默认标记并保留上游 display_name。"""
         from lib.custom_provider.discovery import discover_models
 
         with capture_http() as http:
@@ -351,22 +394,13 @@ class TestDiscoverModelsAnthropic:
                 api_key="sk-ant-test",
             )
 
-        assert result == [
-            {
-                "model_id": "claude-haiku-4-5",
-                "display_name": "Haiku 4.5",
-                "endpoint": "",
-                "is_default": False,
-                "is_enabled": True,
-            },
-            {
-                "model_id": "claude-opus-4-7",
-                "display_name": "Opus 4.7",
-                "endpoint": "",
-                "is_default": False,
-                "is_enabled": True,
-            },
-        ]
+        assert [m["model_id"] for m in result] == ["claude-haiku-4-5", "claude-opus-4-7"]
+        assert [m["display_name"] for m in result] == ["Haiku 4.5", "Opus 4.7"]
+        assert [m["endpoint"] for m in result] == ["anthropic-messages", "anthropic-messages"]
+        assert [m["media_type"] for m in result] == ["text", "text"]
+        assert [m["is_default"] for m in result] == [True, False]
+        assert all(m["is_enabled"] is True for m in result)
+        assert result[0]["endpoint_by_media_type"]["text"] == "anthropic-messages"
         request = only_request(route)
         assert request.headers["x-api-key"] == "sk-ant-test"
         assert request.headers["anthropic-version"] == "2023-06-01"

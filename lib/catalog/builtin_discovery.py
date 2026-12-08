@@ -14,11 +14,15 @@ from dataclasses import dataclass
 from typing import Literal
 
 from arcreel_catalog_core import CatalogEntry
+from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.probe_clients import (
     DEFAULT_DISCOVERY_TIMEOUT_SECONDS,
+    MAX_ANTHROPIC_MODEL_PAGES,
     XAI_OPENAI_BASE_URL,
     ProbeConfigError,
+    fetch_anthropic_models_sync,
     load_vertex_probe_credentials,
+    next_anthropic_model_cursor,
     open_google_aistudio_probe_client,
     open_google_vertex_probe_client,
     open_openai_probe_client,
@@ -26,6 +30,8 @@ from lib.backends.probe_clients import (
 )
 from lib.catalog import query as catalog
 from lib.catalog.model_id import has_dot_segment
+from lib.config.registry import PROVIDER_REGISTRY
+from lib.config.url_utils import OFFICIAL_ANTHROPIC_BASE_URL
 from lib.custom_provider.endpoints import infer_media_type
 
 __all__ = [
@@ -45,7 +51,7 @@ __all__ = [
     "name_media_type",
 ]
 
-DiscoveryForm = Literal["google", "openai"]
+DiscoveryForm = Literal["google", "openai", "anthropic"]
 
 VERTEX_DISCOVERY_LOCATIONS: tuple[str, ...] = ("global", "us-central1")
 
@@ -53,9 +59,16 @@ BUILTIN_DISCOVERY_FORMS: Mapping[str, DiscoveryForm] = {
     "gemini-aistudio": "google",
     "gemini-vertex": "google",
     "openai": "openai",
+    "anthropic": "anthropic",
+    "deepseek": "openai",
     "grok": "openai",
     "dashscope": "openai",
     "minimax": "openai",
+    "minimax-coding-plan": "openai",
+    "zhipu": "openai",
+    "zhipu-coding-plan": "openai",
+    "moonshot": "openai",
+    "kimi-code": "anthropic",
     "agnes": "openai",
 }
 
@@ -162,16 +175,26 @@ def discover_model_ids(
         ValueError: ``provider_id`` 没有模型列表接口。
     """
     try:
-        match provider_id:
-            case "gemini-aistudio":
+        match BUILTIN_DISCOVERY_FORMS.get(provider_id):
+            case "google":
+                if provider_id == "gemini-vertex":
+                    return _list_google_vertex(config, timeout=timeout, wait_fn=wait_fn)
                 return DiscoveryListResult(model_ids=_list_google_aistudio(config, timeout=timeout))
-            case "gemini-vertex":
-                return _list_google_vertex(config, timeout=timeout, wait_fn=wait_fn)
-            case "openai" | "grok" | "dashscope" | "minimax" | "agnes":
+            case "openai":
                 return DiscoveryListResult(
                     model_ids=_list_openai(
                         config.get("api_key"),
                         resolve_builtin_openai_base_url(provider_id, config.get("base_url")),
+                        timeout=timeout,
+                    )
+                )
+            case "anthropic":
+                meta = PROVIDER_REGISTRY.get(provider_id)
+                default_url = meta.default_base_url if meta and meta.default_base_url else OFFICIAL_ANTHROPIC_BASE_URL
+                return DiscoveryListResult(
+                    model_ids=_list_anthropic(
+                        config.get("api_key"),
+                        config.get("base_url") or default_url,
                         timeout=timeout,
                     )
                 )
@@ -202,6 +225,27 @@ def _list_openai(api_key: str | None, base_url: str, *, timeout: float = _LIST_T
         require_api_key=True,
     ) as client:
         return [m.id for m in client.models.list() if m.id]
+
+
+def _list_anthropic(api_key: str | None, base_url: str, *, timeout: float = _LIST_TIMEOUT_SECONDS) -> list[str]:
+    ids: dict[str, None] = {}
+    seen_cursors: set[str] = set()
+    after_id = None
+    deadline = time.monotonic() + timeout
+    for _ in range(MAX_ANTHROPIC_MODEL_PAGES):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Anthropic model discovery timed out")
+        resp = fetch_anthropic_models_sync(base_url, api_key, timeout=remaining, after_id=after_id)
+        raise_for_status_redacted(resp)
+        payload = resp.json()
+        for model in payload.get("data", []):
+            if isinstance(model, Mapping) and isinstance(model_id := model.get("id"), str) and model_id:
+                ids[model_id] = None
+        after_id = next_anthropic_model_cursor(payload, seen_cursors)
+        if after_id is None:
+            break
+    return list(ids)
 
 
 def _short_name(name: str | None) -> str:

@@ -760,13 +760,11 @@ class TestTestProviderConnection:
         return repo
 
     def test_every_registered_preset_provider_has_connectivity_probe(self):
-        """注册表中的每个预置供应商（含 Agnes）都必须登记连通性探针。"""
-        from lib.backends.connectivity import BUILTIN_CONNECTIVITY_PROBES
+        from lib.backends.connectivity import BUILTIN_CONNECTIVITY_PROBES, NO_READONLY_PROBE_PROVIDERS
         from lib.config.registry import PROVIDER_REGISTRY
 
-        missing = sorted(set(PROVIDER_REGISTRY) - set(BUILTIN_CONNECTIVITY_PROBES))
-        assert missing == []
-        assert "agnes" in BUILTIN_CONNECTIVITY_PROBES
+        assert set(PROVIDER_REGISTRY) == set(BUILTIN_CONNECTIVITY_PROBES) | NO_READONLY_PROBE_PROVIDERS
+        assert set(BUILTIN_CONNECTIVITY_PROBES).isdisjoint(NO_READONLY_PROBE_PROVIDERS)
 
     def test_returns_404_for_unknown_provider(self):
         app, _ = _make_session_app()

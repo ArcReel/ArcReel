@@ -27,6 +27,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useCapabilitiesStore } from "@/stores/capabilities-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
+  BillingMode,
   ConnectivityCheckResult,
   CustomProviderInfo,
   EndpointKey,
@@ -75,6 +76,7 @@ function customProviderKey(id: number): string {
 
 const DISCOVERY_FORMAT_OPTIONS: { value: DiscoveryFormat; labelKey: string }[] = [
   { value: "openai", labelKey: "discovery_format_openai" },
+  { value: "anthropic", labelKey: "discovery_format_anthropic" },
   { value: "google", labelKey: "discovery_format_google" },
   { value: "comfyui", labelKey: "discovery_format_comfyui" },
 ];
@@ -190,6 +192,7 @@ export function CustomProviderForm({
         await API.fullUpdateCustomProvider(existing.id, {
           display_name: value.displayName,
           base_url: value.baseUrl,
+          billing_mode: value.billingMode,
           ...(value.noApiKey ? { api_key: "" } : value.apiKey ? { api_key: value.apiKey } : {}),
           ...workers,
         });
@@ -231,6 +234,7 @@ export function CustomProviderForm({
         discovery_format: discoveryFormat,
         base_url: value.baseUrl,
         api_key: value.noApiKey ? "" : value.apiKey,
+        billing_mode: value.billingMode,
         models: payloadModels,
         ...workers,
       });
@@ -280,8 +284,10 @@ export function CustomProviderForm({
   const comfyuiEndpoints = useMemo(() => catalogEndpoints.filter(isComfyuiEndpoint), [catalogEndpoints]);
   const noComfyuiEndpointYet = isComfyui && comfyuiEndpoints.length === 0;
   const addModel = () => {
-    const endpoint = isComfyui ? comfyuiEndpoints[0]?.key : undefined;
-    const row = endpoint ? newModelRow({ endpoint }) : newModelRow();
+    let endpoint: EndpointKey | undefined;
+    if (isComfyui) endpoint = comfyuiEndpoints[0]?.key;
+    else if (discoveryFormat === "anthropic") endpoint = "anthropic-messages";
+    const row = newModelRow(endpoint ? { endpoint } : undefined);
     updateModels((rows) => [...rows, row]);
     setExpanded((prev) => new Set(prev).add(row.key));
   };
@@ -690,6 +696,28 @@ export function CustomProviderForm({
             </h3>
             <p className="text-sm text-muted-foreground">{t("cp_provider_multiplier_help")}</p>
           </div>
+          <FieldRow
+            label={t("billing_mode_label")}
+            htmlFor={`${billingHeadingId}-mode`}
+            hint={<FieldHint>{t("billing_mode_help")}</FieldHint>}
+          >
+            <Select<BillingMode>
+              value={value.billingMode}
+              onValueChange={(next) => next && setField("billingMode", next)}
+              items={[
+                { value: "metered", label: t("billing_mode_metered") },
+                { value: "subscription", label: t("billing_mode_subscription") },
+              ]}
+            >
+              <SelectTrigger id={`${billingHeadingId}-mode`} className="w-56">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="metered">{t("billing_mode_metered")}</SelectItem>
+                <SelectItem value="subscription">{t("billing_mode_subscription")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </FieldRow>
           <FieldRow
             label={t("cp_provider_multiplier_label")}
             htmlFor={`${billingHeadingId}-input`}

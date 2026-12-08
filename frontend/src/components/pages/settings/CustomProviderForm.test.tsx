@@ -171,6 +171,19 @@ describe("CustomProviderForm", () => {
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [], discoverable: false });
   });
 
+  it("defaults a manually added Anthropic model to the Messages endpoint", async () => {
+    const user = userEvent.setup();
+    vi.mocked(API.listEndpointCatalog).mockResolvedValue({ endpoints: [
+      CHAT_ENDPOINT,
+      { ...CHAT_ENDPOINT, key: "anthropic-messages", family: "anthropic", display_name_key: "endpoint_anthropic_messages_display" },
+    ] });
+    renderForm();
+    await user.click(screen.getByRole("combobox", { name: "模型发现协议" }));
+    await user.click(await screen.findByRole("option", { name: "Anthropic 兼容" }));
+    await user.click(screen.getByRole("button", { name: "手动添加模型" }));
+    expect(screen.getByRole("combobox", { name: "调用端点" })).toHaveTextContent("Anthropic 文本");
+  });
+
   it("blocks the save and names the missing field in the save bar when the provider name is empty", async () => {
     const { onSaved } = renderForm();
     fillRequiredFields();

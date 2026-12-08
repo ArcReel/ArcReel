@@ -690,14 +690,49 @@ class TestRegistryShape:
         assert text_keys == {
             ("ark", "text"),
             ("ark-agent-plan", "text"),
+            ("ark-coding-plan", "text"),
             ("grok", "text"),
             ("agnes", "text"),
             ("gemini-aistudio", "text"),
             ("gemini-vertex", "text"),
             ("openai", "text"),
+            ("anthropic", "text"),
+            ("deepseek", "text"),
             ("dashscope", "text"),
             ("minimax", "text"),
+            ("minimax-coding-plan", "text"),
+            ("zhipu", "text"),
+            ("zhipu-coding-plan", "text"),
+            ("moonshot", "text"),
+            ("kimi-code", "text"),
+            ("xiaomi", "text"),
+            ("xiaomi-token-plan", "text"),
         }
+
+    def test_anthropic_and_kimi_code_text_assembly_uses_anthropic_backend(self):
+        ant_spec = get_provider_spec("anthropic", "text")
+        assert ant_spec.registry_backend == "anthropic"
+        assert ant_spec.endpoint == "anthropic-messages"
+        built_ant = _built(
+            ant_spec, _loaded(credentials={"api_key": "sk-ant"}, provider_id="anthropic"), "claude-sonnet-4-6"
+        )
+        assert built_ant["backend"] == "anthropic"
+        assert built_ant["kwargs"] == {
+            "model": "claude-sonnet-4-6",
+            "api_key": "sk-ant",
+            "base_url": "https://api.anthropic.com",
+            "provider_name": "anthropic",
+        }
+
+        kimi_spec = get_provider_spec("kimi-code", "text")
+        assert kimi_spec.registry_backend == "anthropic"
+        assert kimi_spec.endpoint == "anthropic-messages"
+        built_kimi = _built(
+            kimi_spec, _loaded(credentials={"api_key": "sk-kimi"}, provider_id="kimi-code"), "kimi-for-coding"
+        )
+        assert built_kimi["backend"] == "anthropic"
+        assert built_kimi["kwargs"]["base_url"] == "https://api.kimi.com/coding"
+        assert built_kimi["kwargs"]["provider_name"] == "kimi-code"
 
     def test_bare_gemini_text_not_registered(self):
         assert ("gemini", "text") not in PROVIDER_SPEC_REGISTRY

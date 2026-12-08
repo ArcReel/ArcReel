@@ -162,6 +162,10 @@ export function MediaModelSection() {
     options,
     candidates,
   );
+  const planRiskProviders = useMemo(
+    () => new Set(providers.filter((provider) => provider.plan_risk_hint).map((provider) => provider.id)),
+    [providers],
+  );
   const bucketLabels = useGenerationTypeBucketLabels();
 
   const fetchConfig = useCallback(async () => {
@@ -541,6 +545,7 @@ export function MediaModelSection() {
             auto={auto?.text}
             lifecycle={lifecycle}
             reasoningMode="global"
+            planRiskProviders={planRiskProviders}
           />
         ) : (
           <NoProviders message={t("no_text_providers_hint")} />

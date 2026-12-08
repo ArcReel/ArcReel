@@ -22,6 +22,7 @@ class ProviderCredential(TimestampMixin, Base):
             sqlite_where=text("is_active = 1"),
             postgresql_where=text("is_active"),
         ),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -32,6 +33,7 @@ class ProviderCredential(TimestampMixin, Base):
     base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     access_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     secret_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    billing_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="metered", server_default="metered")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     def credentials_file(self) -> str | None:

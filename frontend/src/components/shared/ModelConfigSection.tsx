@@ -148,6 +148,11 @@ export function ModelConfigSection({
   const showText = enable?.text !== false;
   const showDuration = enable?.duration !== false;
 
+  const planRiskProviders = useMemo(
+    () => new Set(providers.filter((provider) => provider.plan_risk_hint).map((provider) => provider.id)),
+    [providers],
+  );
+
   const bucketLabels = useGenerationTypeBucketLabels();
 
   const executingVideo = executingVideoModel(value, globalDefaults, usesReferenceImages);
@@ -741,6 +746,7 @@ export function ModelConfigSection({
               simple: globalDefaults.textReasoningSimple ?? "",
               complex: globalDefaults.textReasoningComplex ?? "",
             }}
+            planRiskProviders={planRiskProviders}
           />
         </ChannelCard>
       )}

@@ -48,3 +48,8 @@ register_backend(PROVIDER_OPENAI, OpenAITextBackend)
 from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
 
 register_backend("openai-responses", OpenAIResponsesTextBackend)
+
+from lib.backends.providers import PROVIDER_ANTHROPIC
+from lib.backends.text_backends.anthropic import AnthropicTextBackend
+
+register_backend(PROVIDER_ANTHROPIC, AnthropicTextBackend)

@@ -144,19 +144,52 @@ async def test_structured_output_with_image_is_encoded_natively(tmp_path: Path, 
     assert (result.cache_read_tokens, result.cache_write_5m_tokens, result.cache_write_1h_tokens) == (30, 5, 15)
 
 
-async def test_cross_origin_redirect_strips_endpoint_api_key():
-    backend = create_custom_backend(provider=_provider(), model_id="claude-x", endpoint="anthropic-messages")
-    target = "https://redirect.example.net/v1/messages"
+@pytest.mark.parametrize(
+    ("target_host", "expected_key"), [("xn--mller-kva.de", "sk-relay"), ("redirect.example.net", None)]
+)
+async def test_idna_origin_scopes_endpoint_key_on_redirect(target_host, expected_key):
+    base_url = "https://müller.de/anthropic"
+    backend = create_custom_backend(provider=_provider(base_url), model_id="claude-x", endpoint="anthropic-messages")
+    target = f"https://{target_host}/redirected/messages"
     with capture_http(assert_all_called=True) as router:
-        original = router.post(_MESSAGES_URL).respond(307, headers={"location": target})
+        original = router.post(f"{base_url}/v1/messages").respond(307, headers={"location": target})
         redirected = router.post(target).mock(return_value=_sse("ok", usage={"input_tokens": 3}, output_tokens=1))
         result = await backend.generate(TextGenerationRequest(prompt="hi"))
 
     assert result.text == "ok"
     assert only_request(original).headers["x-api-key"] == "sk-relay"
     assert "authorization" not in only_request(original).headers
-    assert "x-api-key" not in only_request(redirected).headers
+    assert only_request(redirected).headers.get("x-api-key") == expected_key
     assert "authorization" not in only_request(redirected).headers
+
+
+async def test_keyless_custom_anthropic_sends_no_auth_headers_while_builtin_requires_key(monkeypatch):
+    from lib.video_runtime.builtin import build_builtin_text
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-env-secret")
+    keyless = SimpleNamespace(provider_id="custom-7", base_url="https://relay.example.com/anthropic", api_key="")
+    backend = create_custom_backend(provider=keyless, model_id="claude-x", endpoint="anthropic-messages")
+    with capture_http(assert_all_called=True) as router:
+        route = router.post(_MESSAGES_URL).mock(return_value=_sse("ok", usage={"input_tokens": 2}, output_tokens=1))
+        result = await backend.generate(TextGenerationRequest(prompt="hi"))
+
+    assert result.text == "ok"
+    headers = only_request(route).headers
+    assert "x-api-key" not in headers
+    assert "authorization" not in headers
+
+    from lib.backends.backend_assembly.loaded_config import LoadedConfig
+    from lib.config.registry import PROVIDER_REGISTRY
+
+    with pytest.raises(ValueError, match="API Key is required"):
+        build_builtin_text(
+            LoadedConfig(
+                credentials={"api_key": "   "}, provider_meta=PROVIDER_REGISTRY["anthropic"], rate_limiter=None
+            ),
+            "claude-sonnet-4-6",
+            "anthropic",
+            "anthropic",
+        )
 
 
 async def test_relay_ignoring_output_config_falls_back_to_prompt_injection():

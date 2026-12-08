@@ -5,19 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, cast
 
+from arcreel_catalog_core import AGENT_WIRE_PROTOCOLS as VALID_WIRE_PROTOCOLS
+from arcreel_catalog_core import AgentWireProtocol as WireProtocol
+from lib.config.registry import VALID_BILLING_MODES, BillingMode
+
 EngineKind = Literal["claude_code", "codex", "acp", "pi", "fake", "legacy_sdk"]
 AuthMode = Literal["subscription", "api_key"]
-BillingMode = Literal["metered", "subscription"]
-WireProtocol = Literal["anthropic", "openai_responses", "openai_chat", "gemini"]
 
 VALID_AUTH_MODES: frozenset[str] = frozenset({"subscription", "api_key"})
-VALID_BILLING_MODES: frozenset[str] = frozenset({"metered", "subscription"})
-VALID_WIRE_PROTOCOLS: tuple[WireProtocol, ...] = (
-    "anthropic",
-    "openai_responses",
-    "openai_chat",
-    "gemini",
-)
 
 
 @dataclass(frozen=True, slots=True)

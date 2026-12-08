@@ -56,6 +56,13 @@ _CATALOG = {
 }
 
 
+@pytest.mark.parametrize(("fields", "expected"), [({}, None), ({"agent_protocols": []}, [])])
+def test_text_model_preserves_undeclared_and_explicit_empty_protocols(monkeypatch, fields, expected):
+    model = {"api_model_name": "chat", "entry": "acme/chat", **fields}
+    install_catalog(monkeypatch, parse_catalog({**_CATALOG, "builtin_providers": {"acme": {"models": [model]}}}))
+    assert catalog.list_models("acme")["chat"].agent_protocols == expected
+
+
 @pytest.fixture
 def acme_catalog(monkeypatch):
     install_catalog(monkeypatch, parse_catalog(_CATALOG))
@@ -66,6 +73,7 @@ class TestCatalogQuery:
     def test_get_model_reads_entry_facts_and_none_when_unknown(self):
         assert catalog.get_model("acme", "img-new") == CatalogModel(
             display_name="Img-New",
+            agent_protocols=[],
             media_type="image",
             capabilities=["text_to_image", "image_to_image"],
             default=True,

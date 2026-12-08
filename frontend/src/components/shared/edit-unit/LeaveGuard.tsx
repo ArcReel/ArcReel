@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 export interface LeaveGuardOptions {
+  scope?: string;
   dirty: boolean;
   saving?: boolean;
   save: () => Promise<boolean>;
@@ -38,6 +39,7 @@ export interface LeaveGuardOptions {
 export type LeaveAction = () => void | Promise<boolean>;
 
 export interface ConfirmLeaveOptions {
+  scope?: string;
   saveLabel?: string;
 }
 
@@ -55,6 +57,7 @@ interface RequestLeaveOptions extends ConfirmLeaveOptions {
 interface PendingLeave {
   proceed: LeaveAction;
   options: RequestLeaveOptions;
+  gen: number;
 }
 
 interface RegisteredUnit extends LeaveGuardOptions {
@@ -73,14 +76,14 @@ function isPromise(value: unknown): value is Promise<boolean> {
 
 const LeaveGuardContext = createContext<LeaveGuardRegistry | null>(null);
 
-export function useLeaveGuard({ dirty, saving, save, discard, title, allowNavigation }: LeaveGuardOptions): boolean {
+export function useLeaveGuard({ scope, dirty, saving, save, discard, title, allowNavigation }: LeaveGuardOptions): boolean {
   const registry = useContext(LeaveGuardContext);
   const id = useId();
   const [discarding, setDiscarding] = useState(false);
   useEffect(() => {
     if (!registry) return;
-    return registry.register(id, { dirty, saving, save, discard, title, allowNavigation, setDiscarding });
-  }, [registry, id, dirty, saving, save, discard, title, allowNavigation]);
+    return registry.register(id, { scope, dirty, saving, save, discard, title, allowNavigation, setDiscarding });
+  }, [registry, id, scope, dirty, saving, save, discard, title, allowNavigation]);
   return discarding;
 }
 
@@ -125,6 +128,7 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
   const settlingRef = useRef(new Map<string, number>());
   const releasingPopRef = useRef(false);
   const pendingLeaveRef = useRef<PendingLeave | null>(null);
+  const requestGenRef = useRef(0);
   const lastUrlRef = useRef("");
   const [request, setRequest] = useState<LeaveRequest | null>(null);
   const [open, setOpen] = useState(false);
@@ -180,15 +184,20 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const requestLeave = useCallback(
-    (proceed: LeaveAction, options: RequestLeaveOptions = {}) => {
+  const evaluateLeave = useCallback(
+    (proceed: LeaveAction, options: RequestLeaveOptions, gen: number) => {
+      if (gen !== requestGenRef.current) return;
       if (passingRef.current) {
         void proceed();
         return;
       }
-      const units = leavingUnits(options.to).filter(([id]) => options.fromHistory || !settlingRef.current.has(id));
+      const units = leavingUnits(options.to).filter(
+        ([id, unit]) =>
+          (options.scope === undefined || unit.scope === options.scope) &&
+          (options.fromHistory || !settlingRef.current.has(id)),
+      );
       if (units.some(([, unit]) => unit.saving)) {
-        pendingLeaveRef.current = { proceed, options };
+        pendingLeaveRef.current = { proceed, options, gen };
         return;
       }
       const unitIds = units.flatMap(([id, unit]) => (unit.dirty ? [id] : []));
@@ -203,12 +212,21 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
     [leavingUnits],
   );
 
+  const requestLeave = useCallback(
+    (proceed: LeaveAction, options: RequestLeaveOptions = {}) => {
+      pendingLeaveRef.current = null;
+      const gen = ++requestGenRef.current;
+      evaluateLeave(proceed, options, gen);
+    },
+    [evaluateLeave],
+  );
+
   const registry = useMemo<LeaveGuardRegistry>(() => {
     const retryPendingLeave = () => {
       const pending = pendingLeaveRef.current;
       if (!pending) return;
       pendingLeaveRef.current = null;
-      queueMicrotask(() => requestLeave(pending.proceed, pending.options));
+      queueMicrotask(() => evaluateLeave(pending.proceed, pending.options, pending.gen));
     };
     return {
       register: (id, unit) => {
@@ -222,7 +240,7 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
       confirmLeave: (proceed, options) => requestLeave(proceed, options),
       hasUnsavedChanges: () => dirtyUnitIds().length > 0,
     };
-  }, [requestLeave, dirtyUnitIds]);
+  }, [evaluateLeave, requestLeave, dirtyUnitIds]);
 
   const aroundNav = useCallback<AroundNavHandler>(
     (go, to, options) => {

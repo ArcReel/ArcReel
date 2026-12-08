@@ -45,6 +45,7 @@ class CustomProvider(TimestampMixin, Base):
     discovery_format: Mapped[str] = mapped_column(String(32), nullable=False)
     base_url: Mapped[str] = mapped_column(Text, nullable=False)
     api_key: Mapped[str] = mapped_column(Text, nullable=False)
+    billing_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="metered", server_default="metered")
     image_max_workers: Mapped[int | None] = mapped_column(Integer, nullable=True)
     video_max_workers: Mapped[int | None] = mapped_column(Integer, nullable=True)
     audio_max_workers: Mapped[int | None] = mapped_column(Integer, nullable=True)

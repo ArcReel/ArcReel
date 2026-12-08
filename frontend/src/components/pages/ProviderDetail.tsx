@@ -72,8 +72,6 @@ function advancedValues(detail: ProviderConfigDetail | null): AdvancedValues {
   return Object.fromEntries((detail?.fields ?? []).map((field) => [field.key, field.value ?? ""]));
 }
 
-const SUBSCRIPTION_PROVIDERS = new Set(["ark-agent-plan"]);
-
 function multiplierText(info: ProviderMultiplierInfo | null): string {
   if (!info || info.multiplier === info.default) return "";
   return String(info.multiplier);
@@ -103,7 +101,7 @@ function ProviderChannelTabs({ providerId, channels, onSelectChannel }: ChannelT
         <TabsList aria-label={t("provider_channels_aria")}>
           {channels.map((channel) => (
             <TabsTrigger key={channel.providerId} value={channel.providerId}>
-              {t(channel.tabLabelKey)}
+              {channel.tabLabel}
               {channel.credentialCount > 0 && (
                 <>
                   <span aria-hidden className="size-1.5 rounded-full bg-good" />
@@ -340,6 +338,9 @@ export function ProviderDetail({ providerId, initialModelId, channels, onSelectC
         <CredentialList
           providerId={providerId}
           supportsBaseUrl={detail.supports_base_url}
+          defaultBaseUrl={detail.default_base_url}
+          defaultBillingMode={detail.default_billing_mode}
+          sitePresets={detail.site_presets}
           secretFields={detail.secret_fields}
           secretFieldGroups={detail.secret_field_groups}
           onChanged={handleCredentialChanged}
@@ -368,7 +369,7 @@ export function ProviderDetail({ providerId, initialModelId, channels, onSelectC
               aria-describedby={`${multiplierInputId}-help`}
             />
             <p id={`${multiplierInputId}-help`} className="text-sm text-muted-foreground">
-              {SUBSCRIPTION_PROVIDERS.has(providerId) ? t("pm_multiplier_help_subscription") : t("pm_multiplier_help")}
+              {multiplier.default === 0 ? t("pm_multiplier_help_subscription") : t("pm_multiplier_help")}
             </p>
           </div>
           {!multiplierValid && <FieldHint tone="warn">{t("cp_multiplier_invalid")}</FieldHint>}

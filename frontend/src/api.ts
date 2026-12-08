@@ -1,6 +1,7 @@
 import { stripScriptsPrefix } from "@/utils/task-target";
 
 import type {
+  BillingMode,
   CharacterDerivativeStatus,
   ItemLocationsResponse,
   ProjectData,
@@ -3440,7 +3441,14 @@ class API {
 
   static async createCredential(
     providerId: string,
-    data: { name: string; api_key?: string; base_url?: string; access_key?: string; secret_key?: string },
+    data: {
+      name: string;
+      api_key?: string;
+      base_url?: string;
+      access_key?: string;
+      secret_key?: string;
+      billing_mode?: "metered" | "subscription";
+    },
   ): Promise<ProviderCredential> {
     return this.request(`/providers/${encodeURIComponent(providerId)}/credentials`, {
       method: "POST",
@@ -3451,7 +3459,14 @@ class API {
   static async updateCredential(
     providerId: string,
     credId: number,
-    data: { name?: string; api_key?: string; base_url?: string; access_key?: string; secret_key?: string },
+    data: {
+      name?: string;
+      api_key?: string;
+      base_url?: string;
+      access_key?: string;
+      secret_key?: string;
+      billing_mode?: "metered" | "subscription";
+    },
   ): Promise<void> {
     return this.request(
       `/providers/${encodeURIComponent(providerId)}/credentials/${credId}`,
@@ -3473,10 +3488,12 @@ class API {
     );
   }
 
-  static async uploadVertexCredential(name: string, file: File): Promise<ProviderCredential> {
+  static async uploadVertexCredential(name: string, file: File, billingMode?: BillingMode): Promise<ProviderCredential> {
     const formData = new FormData();
     formData.append("file", file);
-    const url = `/providers/gemini-vertex/credentials/upload?name=${encodeURIComponent(name)}`;
+    const params = new URLSearchParams({ name });
+    if (billingMode) params.set("billing_mode", billingMode);
+    const url = `/providers/gemini-vertex/credentials/upload?${params}`;
     const response = await fetch(
       `${API_BASE}${url}`,
       withAuth(url, { method: "POST", body: formData }),

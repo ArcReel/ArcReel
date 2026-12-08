@@ -9,9 +9,11 @@ from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 
 from arcreel_catalog_core import BuiltinProviderListing, BuiltinProviderModel
+from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError
 from lib.catalog import builtin_discovery
 from lib.catalog import query as catalog
 from tests.catalog_support import install_catalog
@@ -41,6 +43,72 @@ def test_openai_form_lists_ids_from_provider_base_url(provider_id: str, base_url
 
     assert only_request(route).headers["authorization"] == "Bearer sk-test"
     assert sorted(ids) == ["a-model", "b-model"]
+
+
+def test_anthropic_discovery_pages_preserve_order_and_stop_on_repeated_cursor():
+    with capture_http() as http:
+        route = http.get("http://127.0.0.1:8080/v1/models").mock(
+            side_effect=[
+                httpx2.Response(200, json={"data": [{"id": "z"}, {"id": "a"}], "has_more": True, "last_id": "a"}),
+                httpx2.Response(200, json={"data": [{"id": "a"}, {"id": "b"}], "has_more": True, "last_id": "a"}),
+            ]
+        )
+        ids = builtin_discovery.list_model_ids("anthropic", {"base_url": "http://127.0.0.1:8080", "api_key": "test"})
+    assert ids == ["z", "a", "b"]
+    assert [dict(call.request.url.params) for call in route.calls] == [{}, {"after_id": "a"}]
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_anthropic_models_reject_metadata_before_transport(redirect):
+    gateway = "http://127.0.0.1:8080"
+    metadata = "http://169.254.169.254"
+    with capture_http() as http:
+        source = http.get(f"{gateway}/v1/models").respond(307, headers={"location": f"{metadata}/v1/models"})
+        target = http.get(f"{metadata}/v1/models")
+        with pytest.raises(ArtifactDestinationRejectedError):
+            builtin_discovery.list_model_ids(
+                "anthropic", {"base_url": gateway if redirect else metadata, "api_key": "test"}
+            )
+    assert source.call_count == int(redirect)
+    assert not target.called
+
+
+def test_anthropic_discovery_spends_one_budget_across_pages(monkeypatch):
+    now = 10.0
+    monkeypatch.setattr(builtin_discovery, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def page(request):
+        nonlocal now
+        now += 3
+        cursor = "b" if "after_id" in request.url.params else "a"
+        return httpx2.Response(200, json={"data": [{"id": cursor}], "has_more": True, "last_id": cursor})
+
+    with capture_http() as http:
+        route = http.get("http://127.0.0.1:8080/v1/models").mock(side_effect=page)
+        with pytest.raises(TimeoutError):
+            builtin_discovery.list_model_ids(
+                "anthropic", {"base_url": "http://127.0.0.1:8080", "api_key": "test"}, timeout=5
+            )
+    assert [call.request.extensions["timeout"]["read"] for call in route.calls] == [5, 2]
+
+
+@pytest.mark.parametrize("bearer_retry", [False, True])
+def test_anthropic_models_redirect_scopes_credentials_to_initial_origin(bearer_retry):
+    with capture_http() as http:
+        source = http.get("http://127.0.0.1:8080/v1/models")
+        responses = [httpx2.Response(401)] if bearer_retry else []
+        responses.append(httpx2.Response(302, headers={"Location": "http://127.0.0.1:8081/models"}))
+        source.mock(side_effect=responses)
+        target = http.get("http://127.0.0.1:8081/models").respond(json={"data": [{"id": "test-model"}]})
+        ids = builtin_discovery.list_model_ids("anthropic", {"base_url": "http://127.0.0.1:8080", "api_key": "test"})
+
+    assert ids == ["test-model"]
+    assert source.calls[0].request.headers["x-api-key"] == "test"
+    if bearer_retry:
+        assert source.calls[1].request.headers["Authorization"] == "Bearer test"
+    forwarded = only_request(target).headers
+    assert "x-api-key" not in forwarded
+    assert "Authorization" not in forwarded
 
 
 def test_openai_without_configured_base_url_ignores_the_environment_base_url(monkeypatch: pytest.MonkeyPatch):

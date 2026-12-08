@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { LeaveGuardProvider, useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { API } from "@/api";
 import { createDeferred } from "@/test/deferred";
 import type { CredentialSecretField, ProviderCredential } from "@/types";
@@ -72,6 +75,152 @@ describe("pages/CredentialList", () => {
     const dialog = await openAddDialog();
     expect(within(dialog).getByLabelText("名称")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText(BASE_URL_LABEL)).not.toBeInTheDocument();
+  });
+
+  it("guards billing mode edits and lets the user save before leaving", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [mockCred({ billing_mode: "metered" })] });
+    const update = vi.spyOn(API, "updateCredential").mockResolvedValue();
+    render(
+      <LeaveGuardProvider>
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={false}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+    const dialog = within(await openEditDialog("默认账号"));
+    await user.click(dialog.getByRole("combobox", { name: "计费模式" }));
+    await user.click(await screen.findByRole("option", { name: "套餐 / 订阅" }));
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+
+    const leave = within(await screen.findByRole("alertdialog"));
+    await user.click(leave.getByRole("button", { name: "保存并离开" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(update).toHaveBeenCalledWith("dashscope", 1, { billing_mode: "subscription" });
+
+    fireEvent.click(within(await openEditDialog("默认账号")).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("preserves the parent edit on cancel (dialog dirty: %s)", async (editDialog) => {
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+    const discard = vi.fn();
+    function ParentForm() {
+      const [dirty, setDirty] = useState(true);
+      useLeaveGuard({
+        dirty,
+        save: async () => true,
+        discard: () => {
+          discard();
+          setDirty(false);
+        },
+      });
+      return <output>{dirty ? "倍率已修改" : "倍率已重置"}</output>;
+    }
+    render(
+      <LeaveGuardProvider>
+        <ParentForm />
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={false}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+
+    const dialog = within(await openAddDialog());
+    if (editDialog) fireEvent.change(dialog.getByLabelText("名称"), { target: { value: "新凭证" } });
+    fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+    if (editDialog) {
+      const leave = within(await screen.findByRole("alertdialog"));
+      fireEvent.click(leave.getByRole("button", { name: "放弃修改" }));
+    }
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(discard).not.toHaveBeenCalled();
+    expect(screen.getByText("倍率已修改")).toBeInTheDocument();
+  });
+
+  it("validates base_url on save-and-leave and keeps input open when invalid", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+    const create = vi.spyOn(API, "createCredential").mockResolvedValue(mockCred());
+    render(
+      <LeaveGuardProvider>
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={true}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+    const dialog = within(await openAddDialog());
+    await user.type(dialog.getByLabelText("名称"), "新凭证");
+    await user.type(dialog.getByLabelText("密钥"), "sk-valid");
+    await user.type(dialog.getByLabelText(BASE_URL_LABEL), "not-a-url");
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+
+    const leave = within(await screen.findByRole("alertdialog"));
+    await user.click(leave.getByRole("button", { name: "保存并离开" }));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(dialog.getByLabelText(BASE_URL_LABEL)).toHaveValue("not-a-url");
+  });
+
+  it("supersedes a pending global leave when closing the credential dialog locally", async () => {
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+    const parentDiscard = vi.fn();
+    const globalProceed = vi.fn();
+    function ParentSavingForm() {
+      const [saving, setSaving] = useState(true);
+      const confirmLeave = useConfirmLeave();
+      useLeaveGuard({
+        dirty: true,
+        saving,
+        save: async () => false,
+        discard: parentDiscard,
+      });
+      return (
+        <div>
+          <button type="button" onClick={() => confirmLeave(globalProceed)}>
+            触发全局离开
+          </button>
+          <button type="button" onClick={() => setSaving(false)}>
+            结束父保存
+          </button>
+        </div>
+      );
+    }
+    render(
+      <LeaveGuardProvider>
+        <ParentSavingForm />
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={false}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+
+    const dialog = within(await openAddDialog());
+    fireEvent.change(dialog.getByLabelText("名称"), { target: { value: "新凭证" } });
+    fireEvent.click(screen.getByRole("button", { name: "触发全局离开", hidden: true }));
+    fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+    const leave = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(screen.getByRole("button", { name: "结束父保存", hidden: true }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(leave.getByRole("button", { name: "放弃修改" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(parentDiscard).not.toHaveBeenCalled();
+    expect(globalProceed).not.toHaveBeenCalled();
   });
 
   it("switches the active key immediately and reports the change", async () => {
@@ -371,7 +520,8 @@ describe("pages/CredentialList connectivity diagnostics, auto-verify and race pr
     vi.spyOn(API, "listCredentials")
       .mockResolvedValueOnce({ credentials: [] })
       .mockResolvedValue({ credentials: [vertexCred] });
-    vi.spyOn(API, "uploadVertexCredential").mockResolvedValue(vertexCred);
+    const upload = vi.spyOn(API, "uploadVertexCredential").mockResolvedValue(vertexCred);
+    const user = userEvent.setup();
     const checkSpy = vi.spyOn(API, "checkProviderConnectivity").mockResolvedValue({
       success: true,
       operation: "list_models",
@@ -383,6 +533,8 @@ describe("pages/CredentialList connectivity diagnostics, auto-verify and race pr
     renderList({ providerId: "gemini-vertex", secretFields: [], secretFieldGroups: [] });
     const dialog = await openAddDialog();
     fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "Vertex 凭证" } });
+    await user.click(within(dialog).getByRole("combobox", { name: "计费模式" }));
+    await user.click(await screen.findByRole("option", { name: "套餐 / 订阅" }));
     const fileInput = within(dialog).getByLabelText("导入 JSON 凭据文件");
     const jsonFile = new File(['{"project_id":"demo-project"}'], "sa.json", { type: "application/json" });
     fireEvent.change(fileInput, { target: { files: [jsonFile] } });
@@ -391,7 +543,27 @@ describe("pages/CredentialList connectivity diagnostics, auto-verify and race pr
     await vi.waitFor(() => {
       expect(checkSpy).toHaveBeenCalledWith("gemini-vertex", 9, { signal: expect.any(AbortSignal) });
     });
+    expect(upload).toHaveBeenCalledWith("Vertex 凭证", jsonFile, "subscription");
     expect(await screen.findByText("95 ms")).toBeInTheDocument();
+  });
+
+  it("edits a Vertex credential name and billing mode without requesting a new secret", async () => {
+    const user = userEvent.setup();
+    const cred = mockCred({ provider: "gemini-vertex", billing_mode: "subscription", credentials_filename: "sa.json" });
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [cred] });
+    const update = vi.spyOn(API, "updateCredential").mockResolvedValue();
+    renderList({ providerId: "gemini-vertex" });
+
+    const dialog = within(await openEditDialog(cred.name));
+    expect(dialog.queryByLabelText("导入 JSON 凭据文件")).not.toBeInTheDocument();
+    expect(dialog.queryByLabelText("密钥")).not.toBeInTheDocument();
+    expect(dialog.queryByLabelText(BASE_URL_LABEL)).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText("名称"), { target: { value: "Vertex API" } });
+    await user.click(dialog.getByRole("combobox", { name: "计费模式" }));
+    await user.click(await screen.findByRole("option", { name: "按量付费" }));
+    await user.click(dialog.getByRole("button", { name: "保存" }));
+
+    expect(update).toHaveBeenCalledWith("gemini-vertex", cred.id, { name: "Vertex API", billing_mode: "metered" });
   });
 
   it("discards stale in-flight test responses when a newer test starts or when the credential is edited or deleted", async () => {

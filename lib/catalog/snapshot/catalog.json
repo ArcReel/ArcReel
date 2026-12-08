@@ -1,5 +1,5 @@
 {
-  "dataset_version": "2026-12-06T01:27:00Z",
+  "dataset_version": "2026-12-08T06:10:53Z",
   "entries": [
     {
       "maker": "agnes",
@@ -2313,6 +2313,9 @@
       "name": "qwen3.7-flash",
       "media_type": "text",
       "display_name": "Qwen3.7 Flash",
+      "aliases": [
+        "qwen3.7-flash-2026-07-15"
+      ],
       "context_length": 1000000,
       "release_date": "2026-07-15",
       "facts": {
@@ -2327,6 +2330,7 @@
       "media_type": "text",
       "display_name": "Qwen3.7 Max",
       "aliases": [
+        "qwen3.7-max-2026-05-20",
         "qwen-3-7-max"
       ],
       "release_date": "2026-05-21",
@@ -2386,6 +2390,7 @@
       "media_type": "text",
       "display_name": "Qwen3.7 Plus",
       "aliases": [
+        "qwen3.7-plus-2026-05-26",
         "qwen-3-7-plus"
       ],
       "context_length": 1000000,
@@ -3076,10 +3081,10 @@
       "media_type": "text",
       "display_name": "Claude Fable 5",
       "aliases": [
-        "anthropic-claude-fable-5",
-        "databricks-claude-fable-5",
+        "anthropic.claude-fable-5",
+        "us.anthropic.claude-fable-5",
         "global.anthropic.claude-fable-5",
-        "us.anthropic.claude-fable-5"
+        "databricks-claude-fable-5"
       ],
       "context_length": 1000000,
       "release_date": "2026-06-07",
@@ -3150,10 +3155,10 @@
       "media_type": "text",
       "display_name": "Claude Fable 5.1",
       "aliases": [
-        "anthropic-claude-fable-5.1",
-        "databricks-claude-fable-5-1",
+        "global.anthropic.claude-fable-5-1",
+        "anthropic.claude-fable-5-1",
         "us.anthropic.claude-fable-5-1",
-        "global.anthropic.claude-fable-5-1"
+        "databricks-claude-fable-5-1"
       ],
       "context_length": 1000000,
       "release_date": "2026-09-01",
@@ -3224,10 +3229,10 @@
       "media_type": "text",
       "display_name": "Claude Fable 5.2",
       "aliases": [
-        "anthropic-claude-fable-5.2",
-        "system.ai.claude-fable-5-2",
+        "anthropic.claude-fable-5-2",
+        "global.anthropic.claude-fable-5-2",
         "us.anthropic.claude-fable-5-2",
-        "global.anthropic.claude-fable-5-2"
+        "system.ai.claude-fable-5-2"
       ],
       "context_length": 1000000,
       "release_date": "2026-11-09",
@@ -3299,8 +3304,8 @@
       "display_name": "Claude Haiku 4.5",
       "aliases": [
         "claude-haiku-4-5-20251001",
-        "anthropic-claude-haiku-4.5",
-        "databricks-claude-haiku-4-5"
+        "databricks-claude-haiku-4-5",
+        "anthropic-claude-haiku-4.5"
       ],
       "context_length": 200000,
       "release_date": "2025-10-15",
@@ -3371,14 +3376,14 @@
       "media_type": "text",
       "display_name": "Claude Haiku 5.5",
       "aliases": [
-        "databricks-claude-haiku-5-5",
-        "anthropic.claude-haiku-5-5",
-        "au.anthropic.claude-haiku-5-5",
+        "global.anthropic.claude-haiku-5-5",
         "ca.anthropic.claude-haiku-5-5",
-        "jp.anthropic.claude-haiku-5-5",
+        "au.anthropic.claude-haiku-5-5",
         "eu.anthropic.claude-haiku-5-5",
         "us.anthropic.claude-haiku-5-5",
-        "global.anthropic.claude-haiku-5-5"
+        "anthropic.claude-haiku-5-5",
+        "jp.anthropic.claude-haiku-5-5",
+        "databricks-claude-haiku-5-5"
       ],
       "context_length": 1000000,
       "release_date": "2026-10-07",
@@ -3500,9 +3505,9 @@
       "display_name": "Claude Opus 4.5",
       "aliases": [
         "claude-opus-4-5-20251101",
-        "anthropic-claude-opus-4.5",
+        "claude-opus4-5",
         "databricks-claude-opus-4-5",
-        "claude-opus4-5"
+        "anthropic-claude-opus-4.5"
       ],
       "context_length": 200000,
       "release_date": "2025-11-24",
@@ -3575,9 +3580,9 @@
       "media_type": "text",
       "display_name": "Claude Opus 4.6",
       "aliases": [
-        "anthropic-claude-opus-4.6",
+        "claude-opus4-6",
         "databricks-claude-opus-4-6",
-        "claude-opus4-6"
+        "anthropic-claude-opus-4.6"
       ],
       "context_length": 1000000,
       "release_date": "2026-02-04",
@@ -3648,14 +3653,14 @@
       "media_type": "text",
       "display_name": "Claude Opus 4.7",
       "aliases": [
-        "anthropic-claude-opus-4.7",
-        "databricks-claude-opus-4-7",
+        "au.anthropic.claude-opus-4-7",
+        "anthropic.claude-opus-4-7",
+        "jp.anthropic.claude-opus-4-7",
         "global.anthropic.claude-opus-4-7",
         "us.anthropic.claude-opus-4-7",
-        "jp.anthropic.claude-opus-4-7",
-        "au.anthropic.claude-opus-4-7",
         "eu.anthropic.claude-opus-4-7",
-        "claude-opus4-7"
+        "claude-opus4-7",
+        "databricks-claude-opus-4-7"
       ],
       "context_length": 1000000,
       "release_date": "2026-04-14",
@@ -3726,14 +3731,14 @@
       "media_type": "text",
       "display_name": "Claude Opus 4.8",
       "aliases": [
-        "anthropic-claude-opus-4.8",
-        "databricks-claude-opus-4-8",
+        "eu.anthropic.claude-opus-4-8",
+        "anthropic.claude-opus-4-8",
         "jp.anthropic.claude-opus-4-8",
         "au.anthropic.claude-opus-4-8",
         "us.anthropic.claude-opus-4-8",
-        "eu.anthropic.claude-opus-4-8",
         "global.anthropic.claude-opus-4-8",
-        "claude-opus4-8"
+        "claude-opus4-8",
+        "databricks-claude-opus-4-8"
       ],
       "context_length": 1000000,
       "release_date": "2026-05-28",
@@ -3804,13 +3809,13 @@
       "media_type": "text",
       "display_name": "Claude Opus 5",
       "aliases": [
-        "anthropic-claude-opus-5",
-        "databricks-claude-opus-5",
-        "au.anthropic.claude-opus-5",
-        "in.anthropic.claude-opus-5",
         "global.anthropic.claude-opus-5",
+        "au.anthropic.claude-opus-5",
+        "anthropic.claude-opus-5",
+        "in.anthropic.claude-opus-5",
         "eu.anthropic.claude-opus-5",
-        "us.anthropic.claude-opus-5"
+        "us.anthropic.claude-opus-5",
+        "databricks-claude-opus-5"
       ],
       "context_length": 1000000,
       "release_date": "2026-07-24",
@@ -3881,13 +3886,13 @@
       "media_type": "text",
       "display_name": "Claude Opus 5.5",
       "aliases": [
-        "anthropic-claude-opus-5.5",
-        "databricks-claude-opus-5-5",
+        "jp.anthropic.claude-opus-5-5",
         "au.anthropic.claude-opus-5-5",
-        "eu.anthropic.claude-opus-5-5",
-        "us.anthropic.claude-opus-5-5",
         "global.anthropic.claude-opus-5-5",
-        "jp.anthropic.claude-opus-5-5"
+        "us.anthropic.claude-opus-5-5",
+        "anthropic.claude-opus-5-5",
+        "eu.anthropic.claude-opus-5-5",
+        "databricks-claude-opus-5-5"
       ],
       "context_length": 1000000,
       "release_date": "2026-09-22",
@@ -4032,13 +4037,13 @@
       "media_type": "text",
       "display_name": "Claude Sonnet 4.6",
       "aliases": [
-        "databricks-claude-sonnet-4-6",
+        "eu.anthropic.claude-sonnet-4-6",
         "jp.anthropic.claude-sonnet-4-6",
+        "us.anthropic.claude-sonnet-4-6",
         "global.anthropic.claude-sonnet-4-6",
         "au.anthropic.claude-sonnet-4-6",
-        "eu.anthropic.claude-sonnet-4-6",
         "anthropic.claude-sonnet-4-6",
-        "us.anthropic.claude-sonnet-4-6"
+        "databricks-claude-sonnet-4-6"
       ],
       "context_length": 1000000,
       "release_date": "2026-02-17",
@@ -4109,13 +4114,13 @@
       "media_type": "text",
       "display_name": "Claude Sonnet 5",
       "aliases": [
-        "databricks-claude-sonnet-5",
-        "eu.anthropic.claude-sonnet-5",
         "anthropic.claude-sonnet-5",
+        "in.anthropic.claude-sonnet-5",
         "au.anthropic.claude-sonnet-5",
         "global.anthropic.claude-sonnet-5",
+        "eu.anthropic.claude-sonnet-5",
         "us.anthropic.claude-sonnet-5",
-        "in.anthropic.claude-sonnet-5"
+        "databricks-claude-sonnet-5"
       ],
       "context_length": 1000000,
       "release_date": "2026-06-29",
@@ -4186,13 +4191,13 @@
       "media_type": "text",
       "display_name": "Claude Sonnet 5.5",
       "aliases": [
-        "anthropic-claude-sonnet-5.5",
-        "databricks-claude-sonnet-5-5",
-        "au.anthropic.claude-sonnet-5-5",
+        "anthropic.claude-sonnet-5-5",
         "ca.anthropic.claude-sonnet-5-5",
-        "us.anthropic.claude-sonnet-5-5",
         "global.anthropic.claude-sonnet-5-5",
-        "eu.anthropic.claude-sonnet-5-5"
+        "eu.anthropic.claude-sonnet-5-5",
+        "au.anthropic.claude-sonnet-5-5",
+        "us.anthropic.claude-sonnet-5-5",
+        "databricks-claude-sonnet-5-5"
       ],
       "context_length": 1000000,
       "release_date": "2026-09-28",
@@ -6553,6 +6558,9 @@
       "name": "deepseek-v4-pro",
       "media_type": "text",
       "display_name": "DeepSeek V4 Pro",
+      "aliases": [
+        "deepseek-v4-pro-0813"
+      ],
       "release_date": "2026-04-24",
       "facts": {
         "max_output_tokens": 393216
@@ -6591,6 +6599,24 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "maker": "deepseek",
+      "name": "deepseek-v4.1-flash-1017",
+      "media_type": "text",
+      "display_name": "DeepSeek-V4.1-Flash-1017",
+      "aliases": [
+        "umans-deepseek-v4.1-flash-1017",
+        "deepseekv4.1-flash-1017",
+        "databricks-deepseek-v4-1-flash-1017"
+      ],
+      "context_length": 1048576,
+      "release_date": "2026-10-17",
+      "facts": {
+        "image_input": true,
+        "structured_output": true,
+        "max_output_tokens": 393216
       }
     },
     {
@@ -11137,10 +11163,10 @@
       "display_name": "Kimi K3",
       "aliases": [
         "morph-kimik3",
-        "databricks-kimi-k3",
-        "us.moonshotai.kimi-k3",
         "in.moonshotai.kimi-k3",
+        "us.moonshotai.kimi-k3",
         "global.moonshotai.kimi-k3",
+        "databricks-kimi-k3",
         "fw-kimi-k3"
       ],
       "context_length": 1048576,
@@ -11198,14 +11224,30 @@
     },
     {
       "maker": "moonshot",
+      "name": "kimi-k3-256k",
+      "media_type": "text",
+      "display_name": "Kimi K3 256K",
+      "context_length": 262144,
+      "facts": {
+        "image_input": true,
+        "structured_output": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      }
+    },
+    {
+      "maker": "moonshot",
       "name": "kimi-k3.1-pro",
       "media_type": "text",
       "display_name": "Kimi K3.1 Pro",
       "aliases": [
+        "umans-kimi-k3.1-pro",
         "oathbreaker-kimi-k3.1-pro",
         "databricks-kimi-k3-1-pro",
-        "fw-kimi-k3.1-pro",
-        "umans-kimi-k3.1-pro"
+        "fw-kimi-k3.1-pro"
       ],
       "context_length": 1048576,
       "release_date": "2026-10-23",
@@ -11913,8 +11955,8 @@
       "media_type": "text",
       "display_name": "GPT-5.1",
       "aliases": [
-        "databricks-gpt-5-1",
         "openai-gpt-5.1",
+        "databricks-gpt-5-1",
         "duo-chat-gpt-5-1"
       ],
       "context_length": 400000,
@@ -11968,9 +12010,9 @@
       "media_type": "text",
       "display_name": "GPT-5.2",
       "aliases": [
+        "openai-gpt-52",
         "openai-gpt-5.2",
         "databricks-gpt-5-2",
-        "openai-gpt-52",
         "duo-chat-gpt-5-2"
       ],
       "context_length": 400000,
@@ -12073,9 +12115,9 @@
       "media_type": "text",
       "display_name": "GPT-5.3-Codex",
       "aliases": [
-        "openai-gpt-5.3-codex",
-        "databricks-gpt-5-3-codex",
         "openai-gpt-53-codex",
+        "databricks-gpt-5-3-codex",
+        "openai-gpt-5.3-codex",
         "duo-chat-gpt-5-3-codex"
       ],
       "release_date": "2026-02-05",
@@ -12167,9 +12209,10 @@
       "media_type": "text",
       "display_name": "GPT-5.4",
       "aliases": [
-        "openai-gpt-5.4",
-        "databricks-gpt-5-4",
+        "openai.gpt-5.4",
+        "us.openai.gpt-5.4",
         "openai-gpt-54",
+        "databricks-gpt-5-4",
         "duo-chat-gpt-5-4"
       ],
       "release_date": "2026-03-05",
@@ -12331,9 +12374,9 @@
       "media_type": "text",
       "display_name": "GPT-5.4 Mini",
       "aliases": [
-        "openai-gpt-5.4-mini",
-        "databricks-gpt-5-4-mini",
         "openai-gpt-54-mini",
+        "databricks-gpt-5-4-mini",
+        "openai-gpt-5.4-mini",
         "duo-chat-gpt-5-4-mini"
       ],
       "release_date": "2026-03-17",
@@ -12441,8 +12484,8 @@
       "media_type": "text",
       "display_name": "GPT-5.4 Nano",
       "aliases": [
-        "openai-gpt-5.4-nano",
         "databricks-gpt-5-4-nano",
+        "openai-gpt-5.4-nano",
         "duo-chat-gpt-5-4-nano"
       ],
       "release_date": "2026-03-17",
@@ -12534,8 +12577,8 @@
       "media_type": "text",
       "display_name": "GPT-5.4 Pro",
       "aliases": [
-        "openai-gpt-5.4-pro",
-        "openai-gpt-54-pro"
+        "openai-gpt-54-pro",
+        "openai-gpt-5.4-pro"
       ],
       "context_length": 1050000,
       "release_date": "2026-03-05",
@@ -12616,10 +12659,11 @@
       "media_type": "text",
       "display_name": "GPT-5.5",
       "aliases": [
-        "openai-gpt-5.5",
-        "databricks-gpt-5-5",
-        "openai-gpt-55",
+        "us.openai.gpt-5.5",
+        "openai.gpt-5.5",
         "xpersona-gpt-5.5",
+        "openai-gpt-55",
+        "databricks-gpt-5-5",
         "duo-chat-gpt-5-5"
       ],
       "release_date": "2026-04-23",
@@ -12781,8 +12825,8 @@
       "media_type": "text",
       "display_name": "GPT-5.5 Pro",
       "aliases": [
-        "databricks-gpt-5-5-pro",
-        "openai-gpt-55-pro"
+        "openai-gpt-55-pro",
+        "databricks-gpt-5-5-pro"
       ],
       "release_date": "2026-04-23",
       "facts": {
@@ -12999,12 +13043,12 @@
       "media_type": "text",
       "display_name": "GPT-5.6 Luna",
       "aliases": [
-        "openai-gpt-5.6-luna",
-        "databricks-gpt-5-6-luna",
-        "openai-gpt-56-luna",
         "global.openai.gpt-5.6-luna",
         "us.openai.gpt-5.6-luna",
         "in.openai.gpt-5.6-luna",
+        "openai.gpt-5.6-luna",
+        "openai-gpt-56-luna",
+        "databricks-gpt-5-6-luna",
         "duo-chat-gpt-5-6-luna"
       ],
       "context_length": 1050000,
@@ -13106,11 +13150,11 @@
       "media_type": "text",
       "display_name": "GPT-5.6 Sol",
       "aliases": [
-        "openai-gpt-5.6-sol",
-        "databricks-gpt-5-6-sol",
-        "openai-gpt-56-sol",
-        "us.openai.gpt-5.6-sol",
+        "openai.gpt-5.6-sol",
         "global.openai.gpt-5.6-sol",
+        "us.openai.gpt-5.6-sol",
+        "openai-gpt-56-sol",
+        "databricks-gpt-5-6-sol",
         "duo-chat-gpt-5-6-sol"
       ],
       "context_length": 1050000,
@@ -13212,12 +13256,12 @@
       "media_type": "text",
       "display_name": "GPT-5.6 Terra",
       "aliases": [
-        "openai-gpt-5.6-terra",
-        "databricks-gpt-5-6-terra",
-        "openai-gpt-56-terra",
-        "global.openai.gpt-5.6-terra",
         "us.openai.gpt-5.6-terra",
+        "global.openai.gpt-5.6-terra",
         "in.openai.gpt-5.6-terra",
+        "openai.gpt-5.6-terra",
+        "openai-gpt-56-terra",
+        "databricks-gpt-5-6-terra",
         "duo-chat-gpt-5-6-terra"
       ],
       "context_length": 1050000,
@@ -13319,10 +13363,10 @@
       "media_type": "text",
       "display_name": "GPT-6 Astra",
       "aliases": [
-        "openai-gpt-6-astra",
-        "databricks-gpt-6-astra",
-        "global.openai.gpt-6-astra",
+        "openai.gpt-6-astra",
         "us.openai.gpt-6-astra",
+        "global.openai.gpt-6-astra",
+        "databricks-gpt-6-astra",
         "duo-chat-gpt-6-astra"
       ],
       "context_length": 1050000,
@@ -13502,10 +13546,10 @@
       "media_type": "text",
       "display_name": "GPT-6 Luna",
       "aliases": [
-        "openai-gpt-6-luna",
-        "databricks-gpt-6-luna",
-        "global.openai.gpt-6-luna",
         "us.openai.gpt-6-luna",
+        "openai.gpt-6-luna",
+        "global.openai.gpt-6-luna",
+        "databricks-gpt-6-luna",
         "duo-chat-gpt-6-luna"
       ],
       "context_length": 1050000,
@@ -13607,10 +13651,10 @@
       "media_type": "text",
       "display_name": "GPT-6 Sol",
       "aliases": [
-        "openai-gpt-6-sol",
-        "databricks-gpt-6-sol",
         "us.openai.gpt-6-sol",
         "global.openai.gpt-6-sol",
+        "openai.gpt-6-sol",
+        "databricks-gpt-6-sol",
         "duo-chat-gpt-6-sol"
       ],
       "context_length": 1050000,
@@ -13712,11 +13756,11 @@
       "media_type": "text",
       "display_name": "GPT-6.1 Sol",
       "aliases": [
-        "openai-gpt-6-1-sol",
-        "databricks-gpt-6-1-sol",
-        "openai-gpt-61-sol",
         "us.openai.gpt-6.1-sol",
         "global.openai.gpt-6.1-sol",
+        "openai.gpt-6.1-sol",
+        "openai-gpt-61-sol",
+        "databricks-gpt-6-1-sol",
         "duo-chat-gpt-6-1-sol"
       ],
       "context_length": 1050000,
@@ -13896,11 +13940,11 @@
       "media_type": "text",
       "display_name": "GPT-6.1 Terra",
       "aliases": [
-        "openai-gpt-6.1-terra",
-        "databricks-gpt-6-1-terra",
-        "openai-gpt-61-terra",
+        "global.openai.gpt-6.1-terra",
+        "openai.gpt-6.1-terra",
         "us.openai.gpt-6.1-terra",
-        "global.openai.gpt-6.1-terra"
+        "openai-gpt-61-terra",
+        "databricks-gpt-6-1-terra"
       ],
       "context_length": 1050000,
       "release_date": "2026-10-26",
@@ -14001,11 +14045,11 @@
       "media_type": "text",
       "display_name": "GPT-6.2 Astra",
       "aliases": [
-        "openai-gpt-6.2-astra",
-        "system.ai.gpt-6-2-astra",
-        "openai-gpt-62-astra",
         "global.openai.gpt-6.2-astra",
-        "us.openai.gpt-6.2-astra"
+        "openai.gpt-6.2-astra",
+        "us.openai.gpt-6.2-astra",
+        "openai-gpt-62-astra",
+        "system.ai.gpt-6-2-astra"
       ],
       "context_length": 1050000,
       "release_date": "2026-11-17",
@@ -14204,11 +14248,11 @@
       "media_type": "text",
       "display_name": "GPT-6.2 Sol",
       "aliases": [
-        "openai-gpt-6.2-sol",
-        "system.ai.gpt-6-2-sol",
-        "openai-gpt-62-sol",
         "global.openai.gpt-6.2-sol",
-        "us.openai.gpt-6.2-sol"
+        "us.openai.gpt-6.2-sol",
+        "openai.gpt-6.2-sol",
+        "openai-gpt-62-sol",
+        "system.ai.gpt-6-2-sol"
       ],
       "context_length": 1050000,
       "release_date": "2026-11-17",
@@ -17934,10 +17978,10 @@
       "media_type": "text",
       "display_name": "Grok 4.6",
       "aliases": [
-        "databricks-grok-4-6",
         "xai.grok-4.6",
         "us.xai.grok-4.6",
-        "global.xai.grok-4.6"
+        "global.xai.grok-4.6",
+        "databricks-grok-4-6"
       ],
       "context_length": 500000,
       "release_date": "2026-08-12",
@@ -18018,10 +18062,10 @@
       "media_type": "text",
       "display_name": "Grok 4.7",
       "aliases": [
-        "databricks-grok-4-7",
-        "xai.grok-4.7",
+        "us.xai.grok-4.7",
         "global.xai.grok-4.7",
-        "us.xai.grok-4.7"
+        "databricks-grok-4-7",
+        "xai.grok-4.7"
       ],
       "context_length": 500000,
       "release_date": "2026-09-21",
@@ -18468,6 +18512,153 @@
       }
     },
     {
+      "maker": "xiaomi",
+      "name": "mimo-v2.6-flash",
+      "media_type": "text",
+      "display_name": "MiMo-V2.6-Flash",
+      "aliases": [
+        "xiaomi-mimo-v2-6-flash"
+      ],
+      "context_length": 1048576,
+      "release_date": "2026-09-22",
+      "facts": {
+        "image_input": true,
+        "structured_output": true,
+        "max_output_tokens": 131072
+      },
+      "price": {
+        "currency": "USD",
+        "meters": [
+          {
+            "meter": "uncached_input_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.14
+              }
+            ]
+          },
+          {
+            "meter": "cache_read_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.0028
+              }
+            ]
+          },
+          {
+            "meter": "output_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.28
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "maker": "xiaomi",
+      "name": "mimo-v2.6-pro",
+      "media_type": "text",
+      "display_name": "MiMo-V2.6-Pro",
+      "context_length": 1048576,
+      "release_date": "2026-09-22",
+      "facts": {
+        "image_input": true,
+        "structured_output": true,
+        "max_output_tokens": 131072
+      },
+      "price": {
+        "currency": "USD",
+        "meters": [
+          {
+            "meter": "uncached_input_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.435
+              }
+            ]
+          },
+          {
+            "meter": "cache_read_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.0036
+              }
+            ]
+          },
+          {
+            "meter": "output_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.87
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "maker": "xiaomi",
+      "name": "mimo-v2.6-pro-ultraspeed",
+      "media_type": "text",
+      "display_name": "MiMo-V2.6-Pro-UltraSpeed",
+      "context_length": 1048576,
+      "release_date": "2026-09-22",
+      "facts": {
+        "image_input": true,
+        "structured_output": true,
+        "max_output_tokens": 131072
+      },
+      "price": {
+        "currency": "USD",
+        "meters": [
+          {
+            "meter": "uncached_input_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 4.35
+              }
+            ]
+          },
+          {
+            "meter": "cache_read_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.036
+              }
+            ]
+          },
+          {
+            "meter": "output_tokens",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 8.7
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "maker": "zhipu",
       "name": "glm-4.5",
       "media_type": "text",
@@ -18809,8 +19000,8 @@
       "media_type": "text",
       "display_name": "GLM-4.7",
       "aliases": [
-        "zai-org-glm-4.7",
-        "zai.glm-4.7"
+        "zai.glm-4.7",
+        "zai-org-glm-4.7"
       ],
       "context_length": 202752,
       "release_date": "2025-12-22",
@@ -19127,6 +19318,106 @@
     },
     {
       "maker": "zhipu",
+      "name": "glm-5-turbo",
+      "media_type": "text",
+      "display_name": "GLM-5-Turbo",
+      "aliases": [
+        "z-ai-glm-5-turbo"
+      ],
+      "context_length": 200000,
+      "facts": {
+        "image_input": false,
+        "structured_output": true,
+        "max_output_tokens": 128000
+      },
+      "price": {
+        "currency": "CNY",
+        "meters": [
+          {
+            "meter": "uncached_input_tokens",
+            "dims": [
+              "context_tier"
+            ],
+            "rows": [
+              {
+                "when": {
+                  "context_tier": 0
+                },
+                "price": 5.0
+              },
+              {
+                "when": {
+                  "context_tier": 32000
+                },
+                "price": 7.0
+              }
+            ]
+          },
+          {
+            "meter": "cache_read_tokens",
+            "dims": [
+              "context_tier"
+            ],
+            "rows": [
+              {
+                "when": {
+                  "context_tier": 0
+                },
+                "price": 1.2
+              },
+              {
+                "when": {
+                  "context_tier": 32000
+                },
+                "price": 1.8
+              }
+            ]
+          },
+          {
+            "meter": "cache_write_5m_tokens",
+            "dims": [
+              "context_tier"
+            ],
+            "rows": [
+              {
+                "when": {
+                  "context_tier": 0
+                },
+                "price": 0.0
+              },
+              {
+                "when": {
+                  "context_tier": 32000
+                },
+                "price": 0.0
+              }
+            ]
+          },
+          {
+            "meter": "output_tokens",
+            "dims": [
+              "context_tier"
+            ],
+            "rows": [
+              {
+                "when": {
+                  "context_tier": 0
+                },
+                "price": 22.0
+              },
+              {
+                "when": {
+                  "context_tier": 32000
+                },
+                "price": 26.0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "maker": "zhipu",
       "name": "glm-5.1",
       "media_type": "text",
       "display_name": "GLM-5.1",
@@ -19232,8 +19523,8 @@
       "media_type": "text",
       "display_name": "GLM-5.2",
       "aliases": [
-        "databricks-glm-5-2",
         "zai-org-glm-5-2",
+        "databricks-glm-5-2",
         "glm5.2"
       ],
       "context_length": 1000000,
@@ -19295,15 +19586,15 @@
       "media_type": "text",
       "display_name": "GLM-5.3",
       "aliases": [
-        "zai-glm-5-3",
         "glm5.3",
-        "oathbreaker-glm-5.3",
-        "databricks-glm-5-3",
-        "z-ai-glm-5-3",
-        "us.zai.glm-5.3",
         "global.zai.glm-5.3",
-        "fw-glm-5.3",
+        "us.zai.glm-5.3",
         "umans-glm-5.3",
+        "oathbreaker-glm-5.3",
+        "zai-glm-5-3",
+        "z-ai-glm-5-3",
+        "databricks-glm-5-3",
+        "fw-glm-5.3",
         "open-glm-5-3"
       ],
       "context_length": 1000000,
@@ -19365,14 +19656,14 @@
       "media_type": "text",
       "display_name": "GLM-5.3-Flash",
       "aliases": [
-        "zai-glm-5-3-flash",
         "morph-glm53flash",
         "glm5.3-flash",
+        "umans-glm-5.3-flash",
         "oathbreaker-glm-5.3-flash",
-        "databricks-glm-5-3-flash",
+        "zai-glm-5-3-flash",
         "z-ai-glm-5-3-flash",
-        "fw-glm-5.3-flash",
-        "umans-glm-5.3-flash"
+        "databricks-glm-5-3-flash",
+        "fw-glm-5.3-flash"
       ],
       "context_length": 1000000,
       "release_date": "2026-08-26",
@@ -19504,6 +19795,8 @@
       "media_type": "text",
       "display_name": "GLM-5.4",
       "aliases": [
+        "global.zai.glm-5.4",
+        "us.zai.glm-5.4",
         "zai-glm-5-4"
       ],
       "context_length": 1048576,
@@ -20107,6 +20400,16 @@
           "endpoint": "ark-chat"
         },
         {
+          "api_model_name": "glm-5.3-flash",
+          "entry": "zhipu/glm-5.3-flash",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "kimi-k3.1-pro",
+          "entry": "moonshot/kimi-k3.1-pro",
+          "endpoint": "ark-chat"
+        },
+        {
           "api_model_name": "glm-5.3",
           "entry": "zhipu/glm-5.3",
           "endpoint": "ark-chat"
@@ -20114,11 +20417,6 @@
         {
           "api_model_name": "deepseek-v4-flash",
           "entry": "deepseek/deepseek-v4-flash",
-          "endpoint": "ark-chat"
-        },
-        {
-          "api_model_name": "glm-5.3-flash",
-          "entry": "zhipu/glm-5.3-flash",
           "endpoint": "ark-chat"
         },
         {
@@ -20130,17 +20428,139 @@
           "api_model_name": "deepseek-v4.1-flash",
           "entry": "deepseek/deepseek-flash",
           "endpoint": "ark-chat"
-        },
-        {
-          "api_model_name": "kimi-k3.1-pro",
-          "entry": "moonshot/kimi-k3.1-pro",
-          "endpoint": "ark-chat"
         }
       ],
       "defaults": {
         "image": "doubao-seedream-5.0-flash",
         "video": "doubao-seedance-2.0-mini",
         "audio": "seed-tts-2.0"
+      }
+    },
+    "ark-coding-plan": {
+      "models": [
+        {
+          "api_model_name": "doubao-seed-evolving",
+          "entry": "bytedance/doubao-seed-evolving",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "doubao-seed-2.1-pro",
+          "entry": "bytedance/doubao-seed-2.1-pro",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "doubao-seed-2.1-lite",
+          "entry": "bytedance/doubao-seed-2.1-lite",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "doubao-seed-2.0-mini",
+          "entry": "bytedance/doubao-seed-2.0-mini",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4-pro",
+          "entry": "deepseek/deepseek-v4-pro",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4-flash",
+          "entry": "deepseek/deepseek-v4-flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "glm-5.4",
+          "entry": "zhipu/glm-5.4",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "glm-5.3",
+          "entry": "zhipu/glm-5.3",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "glm-5.3-flash",
+          "entry": "zhipu/glm-5.3-flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "kimi-k2.8-preview",
+          "entry": "moonshot/kimi-k2.8-preview",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "kimi-k3.1-pro",
+          "entry": "moonshot/kimi-k3.1-pro",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4.1-flash-economy",
+          "entry": "deepseek/deepseek-v4.1-flash-economy",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4.1-flash",
+          "entry": "deepseek/deepseek-flash",
+          "endpoint": "ark-chat"
+        },
+        {
+          "api_model_name": "kimi-k3",
+          "entry": "moonshot/kimi-k3",
+          "endpoint": "ark-chat"
+        }
+      ],
+      "defaults": {
+        "text": "doubao-seed-evolving"
       }
     },
     "grok": {
@@ -20229,6 +20649,37 @@
         {
           "api_model_name": "o3-pro",
           "entry": "openai/o3-pro",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses",
+          "endpoint": "openai-responses"
+        },
+        {
+          "api_model_name": "gpt-5.3-codex",
+          "entry": "openai/gpt-5.3-codex",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses",
+          "endpoint": "openai-responses"
+        },
+        {
+          "api_model_name": "gpt-5.4-pro",
+          "entry": "openai/gpt-5.4-pro",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses",
+          "endpoint": "openai-responses"
+        },
+        {
+          "api_model_name": "gpt-5.5-pro",
+          "entry": "openai/gpt-5.5-pro",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses",
           "endpoint": "openai-responses"
         },
         {
@@ -20257,11 +20708,6 @@
           "endpoint": "openai-images"
         },
         {
-          "api_model_name": "gpt-5.3-codex",
-          "entry": "openai/gpt-5.3-codex",
-          "endpoint": "openai-responses"
-        },
-        {
           "api_model_name": "gpt-5.4",
           "entry": "openai/gpt-5.4",
           "endpoint": "openai-responses"
@@ -20272,18 +20718,8 @@
           "endpoint": "openai-responses"
         },
         {
-          "api_model_name": "gpt-5.4-pro",
-          "entry": "openai/gpt-5.4-pro",
-          "endpoint": "openai-responses"
-        },
-        {
           "api_model_name": "gpt-5.5",
           "entry": "openai/gpt-5.5",
-          "endpoint": "openai-responses"
-        },
-        {
-          "api_model_name": "gpt-5.5-pro",
-          "entry": "openai/gpt-5.5-pro",
           "endpoint": "openai-responses"
         },
         {
@@ -20629,6 +21065,24 @@
           "min_app_version": "0.35.1"
         },
         {
+          "api_model_name": "vidu/viduq3.1-fast_reference2image",
+          "entry": "shengshu/viduq3.1-fast_reference2image",
+          "endpoint": "dashscope-vidu-image",
+          "min_app_version": "0.39.1"
+        },
+        {
+          "api_model_name": "pixverse/pixverse-v6-max-t2v",
+          "entry": "pixverse/pixverse-v6-max-t2v",
+          "endpoint": "dashscope-pixverse-video",
+          "min_app_version": "0.39.1"
+        },
+        {
+          "api_model_name": "pixverse/pixverse-v6-max-it2v",
+          "entry": "pixverse/pixverse-v6-max-it2v",
+          "endpoint": "dashscope-pixverse-video",
+          "min_app_version": "0.39.1"
+        },
+        {
           "api_model_name": "qwen3.5-flash",
           "entry": "alibaba/qwen3.5-flash",
           "endpoint": "dashscope-chat",
@@ -20683,20 +21137,8 @@
           "min_app_version": "0.38.1"
         },
         {
-          "api_model_name": "kimi-k3",
-          "entry": "moonshot/kimi-k3",
-          "endpoint": "dashscope-chat",
-          "min_app_version": "0.38.1"
-        },
-        {
-          "api_model_name": "glm-5.1",
-          "entry": "zhipu/glm-5.1",
-          "endpoint": "dashscope-chat",
-          "min_app_version": "0.38.1"
-        },
-        {
-          "api_model_name": "glm-5.3",
-          "entry": "zhipu/glm-5.3",
+          "api_model_name": "kimi-k3.1-pro",
+          "entry": "moonshot/kimi-k3.1-pro",
           "endpoint": "dashscope-chat",
           "min_app_version": "0.38.1"
         },
@@ -20707,8 +21149,26 @@
           "min_app_version": "0.38.1"
         },
         {
+          "api_model_name": "glm-5.3",
+          "entry": "zhipu/glm-5.3",
+          "endpoint": "dashscope-chat",
+          "min_app_version": "0.38.1"
+        },
+        {
           "api_model_name": "kimi-k2.6",
           "entry": "moonshot/kimi-k2.6",
+          "endpoint": "dashscope-chat",
+          "min_app_version": "0.38.1"
+        },
+        {
+          "api_model_name": "glm-5",
+          "entry": "zhipu/glm-5",
+          "endpoint": "dashscope-chat",
+          "min_app_version": "0.38.1"
+        },
+        {
+          "api_model_name": "glm-5.1",
+          "entry": "zhipu/glm-5.1",
           "endpoint": "dashscope-chat",
           "min_app_version": "0.38.1"
         },
@@ -20725,14 +21185,8 @@
           "min_app_version": "0.38.1"
         },
         {
-          "api_model_name": "kimi-k3.1-pro",
-          "entry": "moonshot/kimi-k3.1-pro",
-          "endpoint": "dashscope-chat",
-          "min_app_version": "0.38.1"
-        },
-        {
-          "api_model_name": "glm-5",
-          "entry": "zhipu/glm-5",
+          "api_model_name": "kimi-k3",
+          "entry": "moonshot/kimi-k3",
           "endpoint": "dashscope-chat",
           "min_app_version": "0.38.1"
         }
@@ -20974,6 +21428,457 @@
         "text": "agnes-3.0-flash",
         "image": "agnes-image-2.5-flash",
         "video": "agnes-video-2.5-flash"
+      }
+    },
+    "anthropic": {
+      "models": [
+        {
+          "api_model_name": "claude-sonnet-5-5",
+          "entry": "anthropic/claude-sonnet-5-5",
+          "agent_protocols": [
+            "anthropic"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-opus-5-5",
+          "entry": "anthropic/claude-opus-5-5",
+          "agent_protocols": [
+            "anthropic"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-haiku-5-5",
+          "entry": "anthropic/claude-haiku-5-5",
+          "agent_protocols": [
+            "anthropic"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-fable-5",
+          "entry": "anthropic/claude-fable-5",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-fable-5-1",
+          "entry": "anthropic/claude-fable-5-1",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-fable-5-2",
+          "entry": "anthropic/claude-fable-5-2",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-opus-4-6",
+          "entry": "anthropic/claude-opus-4-6",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-opus-4-7",
+          "entry": "anthropic/claude-opus-4-7",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-opus-4-8",
+          "entry": "anthropic/claude-opus-4-8",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-opus-5",
+          "entry": "anthropic/claude-opus-5",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-sonnet-4-6",
+          "entry": "anthropic/claude-sonnet-4-6",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "claude-sonnet-5",
+          "entry": "anthropic/claude-sonnet-5",
+          "endpoint": "anthropic-messages"
+        }
+      ],
+      "defaults": {
+        "text": "claude-sonnet-5-5"
+      }
+    },
+    "deepseek": {
+      "models": [
+        {
+          "api_model_name": "deepseek-flash",
+          "entry": "deepseek/deepseek-flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4-pro",
+          "entry": "deepseek/deepseek-v4-pro",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4-flash",
+          "entry": "deepseek/deepseek-v4-flash",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4-flash-vision-exp",
+          "entry": "deepseek/deepseek-v4-flash-vision-exp",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "deepseek-v4.1-flash-1017",
+          "entry": "deepseek/deepseek-v4.1-flash-1017",
+          "endpoint": "openai-chat"
+        }
+      ],
+      "defaults": {
+        "text": "deepseek-flash"
+      }
+    },
+    "minimax-coding-plan": {
+      "models": [
+        {
+          "api_model_name": "MiniMax-M4",
+          "entry": "minimax/MiniMax-M4",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "MiniMax-M3",
+          "entry": "minimax/MiniMax-M3",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "MiniMax-M3.1-Flash",
+          "entry": "minimax/MiniMax-M3.1-Flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        }
+      ],
+      "defaults": {
+        "text": "MiniMax-M4"
+      }
+    },
+    "zhipu": {
+      "models": [
+        {
+          "api_model_name": "glm-5.4",
+          "entry": "zhipu/glm-5.4",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.3",
+          "entry": "zhipu/glm-5.3",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.3-flash",
+          "entry": "zhipu/glm-5.3-flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-4.7-flash",
+          "entry": "zhipu/glm-4.7-flash",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-4.7-flashx",
+          "entry": "zhipu/glm-4.7-flashx",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5",
+          "entry": "zhipu/glm-5",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.1",
+          "entry": "zhipu/glm-5.1",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.2",
+          "entry": "zhipu/glm-5.2",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.3-flashx",
+          "entry": "zhipu/glm-5.3-flashx",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.3-flashx-legal",
+          "entry": "zhipu/glm-5.3-flashx-legal",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5v-turbo",
+          "entry": "zhipu/glm-5v-turbo",
+          "endpoint": "openai-chat"
+        }
+      ],
+      "defaults": {
+        "text": "glm-5.4"
+      }
+    },
+    "zhipu-coding-plan": {
+      "models": [
+        {
+          "api_model_name": "glm-5.4",
+          "entry": "zhipu/glm-5.4",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.3",
+          "entry": "zhipu/glm-5.3",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "glm-5.3-flash",
+          "entry": "zhipu/glm-5.3-flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        }
+      ],
+      "defaults": {
+        "text": "glm-5.4"
+      }
+    },
+    "moonshot": {
+      "models": [
+        {
+          "api_model_name": "kimi-k3.1-pro",
+          "entry": "moonshot/kimi-k3.1-pro",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "kimi-k3",
+          "entry": "moonshot/kimi-k3",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "kimi-k2.6",
+          "entry": "moonshot/kimi-k2.6",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "kimi-k2.7-code",
+          "entry": "moonshot/kimi-k2.7-code",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "kimi-k2.7-code-highspeed",
+          "entry": "moonshot/kimi-k2.7-code-highspeed",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "kimi-k3.1-pro-highspeed",
+          "entry": "moonshot/kimi-k3.1-pro-highspeed",
+          "endpoint": "openai-chat"
+        }
+      ],
+      "defaults": {
+        "text": "kimi-k3.1-pro"
+      }
+    },
+    "kimi-code": {
+      "models": [
+        {
+          "api_model_name": "kimi-for-coding",
+          "entry": "moonshot/kimi-k2.8-preview",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "kimi-for-coding-highspeed",
+          "entry": "moonshot/kimi-k2.7-code-highspeed",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "k3.1-pro",
+          "entry": "moonshot/kimi-k3.1-pro",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "k3.1-pro-highspeed",
+          "entry": "moonshot/kimi-k3.1-pro-highspeed",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "k3",
+          "entry": "moonshot/kimi-k3",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "k3-256k",
+          "entry": "moonshot/kimi-k3-256k",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        }
+      ],
+      "defaults": {
+        "text": "kimi-for-coding"
+      }
+    },
+    "xiaomi": {
+      "models": [
+        {
+          "api_model_name": "mimo-v2.6-pro",
+          "entry": "xiaomi/mimo-v2.6-pro",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "mimo-v2.6-flash",
+          "entry": "xiaomi/mimo-v2.6-flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "mimo-v2.6-pro-ultraspeed",
+          "entry": "xiaomi/mimo-v2.6-pro-ultraspeed",
+          "endpoint": "openai-chat"
+        }
+      ],
+      "defaults": {
+        "text": "mimo-v2.6-pro"
+      }
+    },
+    "xiaomi-token-plan": {
+      "models": [
+        {
+          "api_model_name": "mimo-v2.6-pro",
+          "entry": "xiaomi/mimo-v2.6-pro",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        },
+        {
+          "api_model_name": "mimo-v2.6-flash",
+          "entry": "xiaomi/mimo-v2.6-flash",
+          "agent_protocols": [
+            "anthropic",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "openai-chat"
+        }
+      ],
+      "defaults": {
+        "text": "mimo-v2.6-pro"
       }
     }
   }

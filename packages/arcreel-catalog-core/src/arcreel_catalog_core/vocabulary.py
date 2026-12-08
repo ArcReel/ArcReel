@@ -75,6 +75,14 @@ SERVICE_TIERS: Final[tuple[ServiceTier, ...]] = ("standard", "flex", "fast")
 ReasoningEffort = Literal["off", "low", "medium", "high", "xhigh", "max"]
 REASONING_EFFORTS: Final[tuple[ReasoningEffort, ...]] = ("off", "low", "medium", "high", "xhigh", "max")
 
+AgentWireProtocol = Literal["anthropic", "openai_responses", "openai_chat", "gemini"]
+AGENT_WIRE_PROTOCOLS: Final[tuple[AgentWireProtocol, ...]] = (
+    "anthropic",
+    "openai_responses",
+    "openai_chat",
+    "gemini",
+)
+
 DimensionKind = Literal["tier", "label", "flag", "seconds", "service_tier"]
 
 DIMENSIONS: Final[Mapping[str, DimensionKind]] = MappingProxyType(

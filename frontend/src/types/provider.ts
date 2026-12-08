@@ -7,6 +7,14 @@ export type VideoAudioControl = "controllable" | "always_on" | "always_off";
 
 export type VideoRoute = "i2v" | "r2v";
 
+export type BillingMode = "metered" | "subscription";
+
+export interface SitePreset {
+  id: string;
+  label: string;
+  base_url: string;
+}
+
 export interface ModelInfoResponse {
   display_name: string;
   media_type: string;
@@ -29,6 +37,16 @@ export interface ProviderInfo {
   capabilities: string[];
   credential_count: number;
   models: Record<string, ModelInfoResponse>;
+  vendor_id?: string;
+  vendor_name?: string;
+  vendor_icon?: string;
+  plan_label?: string | null;
+  default_billing_mode?: BillingMode;
+  site_presets?: SitePreset[];
+  plan_risk_hint?: boolean;
+  default_base_url?: string | null;
+  agent_protocols?: string[];
+  default_agent_protocol?: string | null;
 }
 
 export interface ProviderField {
@@ -57,6 +75,16 @@ export interface ProviderConfigDetail {
   supports_base_url: boolean;
   secret_fields: CredentialSecretField[];
   secret_field_groups: string[][];
+  vendor_id?: string;
+  vendor_name?: string;
+  vendor_icon?: string;
+  plan_label?: string | null;
+  default_billing_mode?: BillingMode;
+  site_presets?: SitePreset[];
+  plan_risk_hint?: boolean;
+  default_base_url?: string | null;
+  agent_protocols?: string[];
+  default_agent_protocol?: string | null;
 }
 
 export type ConnectivityOperation =
@@ -105,6 +133,7 @@ export interface ProviderCredential {
   base_url: string | null;
   access_key_masked?: string | null;
   secret_key_masked?: string | null;
+  billing_mode?: BillingMode;
   is_active: boolean;
   created_at: string;
 }

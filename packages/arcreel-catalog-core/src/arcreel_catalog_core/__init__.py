@@ -53,6 +53,7 @@ from .reading import (
     parse_entry,
 )
 from .vocabulary import (
+    AGENT_WIRE_PROTOCOLS,
     CJK_DOUBLE_METER,
     CURRENCIES,
     DIMENSION_MEDIA_TYPES,
@@ -61,6 +62,7 @@ from .vocabulary import (
     METERS,
     REASONING_EFFORTS,
     SERVICE_TIERS,
+    AgentWireProtocol,
     Currency,
     MediaType,
     MeterKind,
@@ -71,6 +73,7 @@ from .vocabulary import (
 from .writing import dump_entry
 
 __all__ = [
+    "AGENT_WIRE_PROTOCOLS",
     "BUILTIN_ENDPOINTS",
     "BUILTIN_PROVIDER_ENDPOINTS",
     "CATALOG_FILENAME",
@@ -84,6 +87,7 @@ __all__ = [
     "METERS",
     "REASONING_EFFORTS",
     "SERVICE_TIERS",
+    "AgentWireProtocol",
     "AudioFacts",
     "BuiltinEndpoint",
     "BuiltinProviderListing",
