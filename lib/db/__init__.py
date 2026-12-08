@@ -22,6 +22,11 @@ from lib.db.engine import (
     set_default_database_access_guard,
     set_runtime_database,
 )
+from lib.db.migration_guard import (
+    UnsupportedDatabaseUpgradeError,
+    ensure_supported_migration_source,
+    load_known_revisions,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -29,9 +34,10 @@ _log = logging.getLogger(__name__)
 async def init_db() -> None:
     """Run Alembic migrations to initialise / upgrade the database schema.
 
-    Handles the transition from create_all to Alembic: if tables already exist
-    but no alembic_version table is present, stamps the current head revision
-    before running upgrade so existing databases migrate smoothly.
+    Refuses pre-Alembic databases (existing application tables without a recorded
+    ``alembic_version``) and databases stuck on unknown pre-v0.40.0 revisions
+    before writing or stamping anything, guiding operators to upgrade to v0.40.0
+    first.
 
     使用 Config() 空构造 + set_main_option 编程式调用 alembic，
     而非 Config("alembic.ini")，避免 env.py 的 fileConfig() 覆盖应用日志配置。
@@ -41,8 +47,9 @@ async def init_db() -> None:
     import asyncio
     from pathlib import Path
 
-    from sqlalchemy import inspect as sa_inspect
-    from sqlalchemy import text
+    from alembic.config import Config
+
+    from alembic import command
 
     binding = get_runtime_database_binding()
     if binding is not None and binding.engine is None:
@@ -55,33 +62,17 @@ async def init_db() -> None:
     if engine.url.drivername.startswith("sqlite") and engine.url.database in (None, "", ":memory:"):
         raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
     migration_url = engine.url.render_as_string(hide_password=False)
+
+    project_root = Path(__file__).parent.parent.parent
+    cfg = Config()
+    cfg.set_main_option("script_location", str(project_root / "alembic"))
+    cfg.attributes["database_url"] = migration_url
+    known_revisions = await asyncio.to_thread(load_known_revisions, cfg)
+
     async with engine.connect() as conn:
-        tables = await conn.run_sync(lambda c: sa_inspect(c).get_table_names())
-        has_app_tables = any(t in tables for t in ("tasks", "agent_sessions", "api_calls"))
-        has_version = False
-        if "alembic_version" in tables:
-            row = (await conn.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))).first()
-            has_version = row is not None
+        await conn.run_sync(ensure_supported_migration_source, known_revisions)
 
-    need_stamp = has_app_tables and not has_version
-
-    from alembic.config import Config
-
-    from alembic import command
-
-    def _run_alembic():
-        project_root = Path(__file__).parent.parent.parent
-        cfg = Config()
-        cfg.set_main_option("script_location", str(project_root / "alembic"))
-        cfg.attributes["database_url"] = migration_url
-        if need_stamp:
-            from alembic.script import ScriptDirectory
-
-            base = ScriptDirectory.from_config(cfg).get_base()
-            if base is None:
-                raise RuntimeError("No base revision found in alembic migrations")
-            _log.info("Detected pre-Alembic database, stamping base revision %s", base)
-            command.stamp(cfg, base)
+    def _run_alembic() -> None:
         command.upgrade(cfg, "head")
 
     await asyncio.to_thread(_run_alembic)
@@ -93,6 +84,7 @@ __all__ = [
     "Base",
     "DefaultDatabaseAccessGuard",
     "RuntimeDatabaseBinding",
+    "UnsupportedDatabaseUpgradeError",
     "async_session_factory",
     "bind_runtime_database",
     "close_db",

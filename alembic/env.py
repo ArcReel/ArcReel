@@ -15,6 +15,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from alembic import context
 from lib.db.base import Base
 from lib.db.engine import get_database_url
+from lib.db.migration_guard import (
+    UnsupportedDatabaseUpgradeError,
+    ensure_supported_migration_source,
+    load_known_revisions,
+)
 from lib.db.models import register_models as register_db_models
 from lib.db.upgrade_source import SourceRecorder
 
@@ -54,7 +59,11 @@ def _compare_type(context, inspected_column, metadata_column, inspected_type, me
     return None
 
 
-def do_run_migrations(connection) -> None:
+def do_run_migrations(connection, known_revisions: frozenset[str]) -> None:
+    try:
+        ensure_supported_migration_source(connection, known_revisions)
+    except UnsupportedDatabaseUpgradeError as exc:
+        raise CommandError(str(exc)) from exc
     source = SourceRecorder(connection)
     context.configure(
         connection=connection,
@@ -68,20 +77,21 @@ def do_run_migrations(connection) -> None:
         context.run_migrations()
 
 
-async def run_async_migrations() -> None:
+async def run_async_migrations(known_revisions: frozenset[str]) -> None:
     """Run migrations using an async engine."""
     url = config.attributes.get("database_url") or get_database_url()
     connectable = create_async_engine(url, poolclass=pool.NullPool, hide_parameters=True)
 
     async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
+        await connection.run_sync(do_run_migrations, known_revisions)
 
     await connectable.dispose()
 
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
-    asyncio.run(run_async_migrations())
+    known_revisions = load_known_revisions(config)
+    asyncio.run(run_async_migrations(known_revisions))
 
 
 if context.is_offline_mode():
