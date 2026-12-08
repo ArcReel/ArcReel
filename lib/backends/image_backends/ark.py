@@ -7,7 +7,13 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
-from lib.backends.ark_shared import ark_base_url, ark_http_client, resolve_ark_api_key
+from lib.backends.ark_shared import (
+    ARK_JSON_HEADERS,
+    ark_base_url,
+    ark_http_client,
+    encode_ark_json_body,
+    resolve_ark_api_key,
+)
 from lib.backends.backend_runtime import read_reference_images, submit_post, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
@@ -22,6 +28,7 @@ from lib.backends.image_backends.base import (
 from lib.backends.providers import PROVIDER_ARK
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
+from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -130,13 +137,16 @@ class ArkImageBackend(UrlImageInputMixin):
                 kwargs["seed"] = request.seed
 
             logger.info("调用 %s 图片请求参数=%s", self.name, format_kwargs_for_log(kwargs))
+            body = await asyncio.to_thread(encode_ark_json_body, kwargs)
             url_session.mark_submitting()
             async with ark_http_client(self._base_url, self._api_key, self._transport_layer) as client:
                 response = await submit_post(
-                    lambda: client.post("/images/generations", json=kwargs), provider=self.name, log_response_body=False
+                    lambda: client.post("/images/generations", content=body, headers=ARK_JSON_HEADERS),
+                    provider=self.name,
+                    log_response_body=False,
                 )
             url_session.mark_submitted()
-            payload = response.json()
+            payload = await run_noninterruptible_sync(response.json)
             if not isinstance(payload, dict):
                 raise ValueError(f"Ark 图片生成响应不是 JSON 对象: {type(payload).__name__}")
             url_session.mark_settled()
