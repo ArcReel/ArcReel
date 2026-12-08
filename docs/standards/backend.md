@@ -9,126 +9,52 @@ paths:
 
 # 后端 Python
 
-## 并发
+生成任务与请求处理中的取消与中断来源见 `website/docs/dev/architecture.md`「取消与中断的来源」（`#cancellation-sources`）。
 
-生成任务与请求处理中有哪些取消与中断来源，见 `website/docs/dev/architecture.md`「取消与中断的来源」（`#cancellation-sources`）。
+### await 或释放锁之后重新核对状态前提
 
-### await 之后重新核对状态前提，前提已过时就补写当前状态或跳过副作用
-
-跨 await 的窗口里另一条路径可能已经改过同一份状态：idle 结算落库期间会话重新进入 running，受理失败后递增的 epoch 让已入队的 idle 被判过时，连接锁释放到等待者醒来之间锁已被摘除。await 返回后先复核 epoch、锁身份或 meta 状态，前提仍成立再写入。改状态机本身时前提同样会过时：放开某个状态下的入口（如 running 时也接受发送）后，该入口原有失败分支假定的状态已变，逐条复核；计数类不变量的每个读点都隔着 await，先列出全部读到该计数的异步时序，再定修法。同步代码里先在锁内核验、释放锁去做耗时步骤（如跑项目迁移）、再重新加锁写入，是同一个窗口：在写入的那次加锁内重新核验前提，否则两个并发操作都按旧前提落地，例如同一条删除记录被恢复两次，留下指向不存在文件的对象。
+跨 `await` 或「先持锁核验 → 释放锁做耗时步骤 → 重新加锁写入」的窗口里，另一路径可能已修改同一状态（如 epoch 递增、会话切回 running、锁已摘除、删除记录已被消费）。恢复执行或重新加锁后先复核前提，前提过时则补写当前状态或跳过副作用；放开新入口或修改并发计数不变量时，列出全部异步读点一并复核。
 
 ### 事件循环线程只做调度
 
-`async def` 沿调用链会做文件 I/O、哈希、大块解析或等锁的同步代码，整体放进 `asyncio.to_thread`；锁已有异步版本的，直接改用异步版本。事件循环线程上的一次阻塞会让同进程的全部请求排队：媒体文件分块发送，一个视频要经过事件循环几十次，卡顿被成倍放大。ruff `ASYNC` 只查 `async def` 函数体里的直接调用，看不穿函数调用；整条调用链由测试中的 blockbuster 护栏（`tests/blocking_guard`）把关，lint 通过不等于没有阻塞。
+`async def` 调用链上会做文件 I/O、哈希、大块解析或等锁的同步代码，整体放进 `asyncio.to_thread` 或改用异步锁（由 `tests/blocking_guard` 把关；应用启动与关停的一次性阻塞须登记进 `tests/blocking_guard/exemptions.toml`）。
 
-放行条件：应用启动与关停路径上的一次性阻塞，登记进 `tests/blocking_guard/exemptions.toml` 并写明理由。
-
-### 线程里写入正式文件或创建临时产物时，用 `run_sync_transaction`
-
-在请求或任务上下文里，把写入、替换、删除正式文件，或创建需要交还调用方清理的临时产物的同步代码放进线程时，调用 `lib/infra/async_thread.py` 的 `run_sync_transaction`。它让已开始的线程事务结束、结果确定后再传播取消。裸 `asyncio.to_thread` 被取消时，`await` 立即抛出 `CancelledError`，线程却继续运行，调用方的清理逻辑与线程并发执行，有两类后果：
-
-- 临时产物泄漏：线程在调用方清理之后才创建的临时目录、zip 等产物没有人回收。
-- 外部已成功、内部报失败：`finally` 的清理与线程里的 `replace` 竞争，文件已经落盘，调用方却按失败处理。
-
-线程产出的产物能在线程内用完的，在线程内创建并删除。必须交回异步侧的，线程里一创建就登记进调用方持有的列表，调用方在 `finally` 按列表回收：`run_sync_transaction` 被取消后等线程结束再抛出取消，返回值随之丢弃，登记是调用方看到产物的唯一途径。
-
-放行条件：只读文件，或产出可丢弃的中间结果时，用裸 `asyncio.to_thread`。
+当线程工作会写入、替换、删除正式文件，或创建需交还调用方清理的临时产物时，必须使用 `lib/infra/async_thread.py` 的 `run_sync_transaction`（而不是裸 `asyncio.to_thread`），确保线程事务结束后再传播取消；需交回异步侧清理的产物在创建时立即登记进调用方持有的列表并在 `finally` 回收。只读文件或可丢弃中间结果可用裸 `asyncio.to_thread`。
 
 ### 供应商返回之后的落账段不可中断
 
-[ADR 0006](../adr/0006-cancel-only-queued-tasks.md)规定已发出的供应商调用继续完成。自供应商返回或产物提交起，到执行器返回前，线程调用用 `lib/infra/async_thread.py` 的 `run_noninterruptible_sync`。它等线程结束再交回结果，防止清理与线程落盘并发，或完成回调与失败补偿同时执行。
+按 [ADR 0006](../adr/0006-cancel-only-queued-tasks.md)，已发出的供应商调用继续完成。自供应商返回或产物提交起至执行器返回前，线程落盘使用 `lib/infra/async_thread.py` 的 `run_noninterruptible_sync`，且调用点位于 `asyncio.timeout` / `asyncio.wait_for` 之外：
 
-该函数会吞掉取消信号，调用点应在 `asyncio.timeout` 与 `asyncio.wait_for` 之外。下载末尾的原子改名可留在预算内，见下文。
-
-图片、视频、音频后端落盘时按以下方式分工：
-
-- 内存里已有供应商返回的字节（`b64_json`、SDK 响应、已读完的响应体）时，解码、写盘、转码都放进 `run_noninterruptible_sync`。图片后端共用的 `lib/backends/image_backends/base.py::save_image_from_response_item` 的 b64 路径已满足本条，后端复用即可，不必自己绕开。
-- 产物地址的下载（`stream_to_file`）中，分片写入保持 `run_sync_transaction`：此时产物还没有成形，取消把下载整体回退（`.part` 被清掉），没有成形的产物可丢。网络取件保留可中断语义；使用 `with_artifact_retry` 的通道整体受墙钟预算（`asyncio.timeout`）约束，放进不可中断段会让预算失效，慢速出数据的下载不再有终点。产物成形的那一步，`.part` 改名为成品，是一次耗时可忽略的原子操作，用 `run_noninterruptible_sync`，取消不能落在成品已就位、调用方却按取消处理的间隙。下载返回之后的线程步骤（转 PNG、写盘）在预算之外，同样用 `run_noninterruptible_sync`。
-
-这条规则只护住段内的线程调用。段内的异步写入只保证写入本身不被中断，取消照常向外传播，其后的步骤随之跳过：`Ledger.record()` 的结算写入被取消后等写入落地再重新抛出，产物提交就不再执行；裸 `asyncio.shield` 被取消时立即抛出，写入与调用方的后续处理并发执行。生成链路的超时块都在供应商调用一侧，眼下只有事件循环拆除会打进这一段。给执行中的任务新增 `cancel()` 之前，先用 `run_noninterruptible_async` 把整段收进不可中断的异步边界。
-
-## 异常
+- 内存已有供应商字节（`b64_json`、SDK 响应、已读完响应体）时，解码、写盘与转码全程用 `run_noninterruptible_sync`（图片后端复用 `save_image_from_response_item`）。
+- 产物地址流式下载（`stream_to_file`）的分片写入保持 `run_sync_transaction` 并受墙钟预算约束；`.part` 原子改名为成品及随后的转码写盘使用 `run_noninterruptible_sync`。
+- 若未来向执行中任务发出 `cancel()`，须用 `run_noninterruptible_async` 包住整段结算与产物提交，不得用裸 `asyncio.shield`。
 
 ### 带用户指引或携带身份的异常，在既有宽捕获之前单独处理
 
-带用户指引的异常（如 `ModelNotInCatalogError`、`NoAvailableProviderError`）在调用链上会经过已有的 `except Exception` 兜底。新增或改动这类异常的抛出点时，逐个检查它到达的入口：路由在兜底之前把它映射成带指引的业务错误；后台路径（入队、认领时的供应商推算）遇到携带供应商与模型的异常（如 `ModelNotInCatalogError`）时使用它携带的身份，不回落到默认值；不带身份的异常（如 `NoAvailableProviderError`）按该入口原有的回退处理。指引文案不放进裸 `ValueError` 抛出，先定义专门的异常类型，兜底之前才能单独接住它。违反时用户只看到「服务器内部错误」或笼统失败，失败任务也会记到别的供应商名下（#3248、#3663、#3671）。
-
-## 凭据与脱敏
+带用户指引的异常（如 `ModelNotInCatalogError`、`NoAvailableProviderError`）须定义专门异常类型，不把指引塞进裸 `ValueError`。新增或改动抛出点时，逐个核对到达的路由与后台入口：路由在宽捕获 `except Exception` 前映射为带指引的业务错误；后台路径对携带供应商与模型身份的异常保留原身份记账，不回落到默认值。
 
 ### 凭据与内部诊断脱敏覆盖异常堆栈、SDK 子 logger、持久化与公开响应出口
 
-改动供应商调用、预签名链接、公网回源凭据或对外返回任务与产物诊断信息时，沿异常和诊断数据的实际路径核对日志、持久化与公开出口。
+- **日志**：覆盖向上传播的 SDK 子 logger 与 Formatter 拼接的异常堆栈（`_RedactingFormatter` / `redact_diagnostic_text`），含认证头的业务异常输出前脱敏。
+- **持久化**：失败消息经 `redact_diagnostic_text`，结构化参数与上游响应经 `sanitize_diagnostic_payload`，并用模拟凭据验证落库读回。
+- **公开响应与工具输出**：探活、试跑路由与 Agent / MCP 工具严禁向前端或远程调用方透传裸 `str(exc)` 或含 `traceback.format_exc()` 的持久化字段，输出前显式剥离堆栈与宿主机路径并脱敏。
 
-- **日志**：子 logger 的记录向上传播时会跳过父 logger 的过滤器。Handler 应覆盖这些记录，包括 SDK 单独输出的签名行。只清洗消息与参数还会漏掉 Formatter 随后拼接的异常和调用堆栈。`lib/infra/logging_config.py` 的 `_RedactingFormatter` 对普通日志清洗 URL 查询串中的凭据，对已识别的 SDK 日志另用 `redact_diagnostic_text`。业务异常可能带认证头时，应在输出前清洗该头，并用包含模拟凭据的异常验证最终日志。
-- **持久化**：用 `redact_diagnostic_text` 清洗失败消息，用 `sanitize_diagnostic_payload` 清洗结构化参数、字典键名和供应商响应。这些函数只遮蔽已识别的形式。新接入的 SDK 若以其他形式回显凭据，应在产生处省略敏感内容，或扩展共享脱敏函数并补回归。测试通过账本或端点试跑记录读回结果，核对模拟凭据已遮蔽、诊断信息仍可用（#3813、#4236）。
-- **公开响应与工具输出**：供应商试跑、探活路由及 Agent / MCP 工具捕获上游异常或读取持久化失败字段（如 `error_message`）时，禁止将裸 `str(exc)` 或含 `traceback.format_exc()` 的持久化对象 `to_dict()` 直接透传给前端或远程调用方。`redact_diagnostic_text` 只遮蔽已识别的凭据形式，不会移除堆栈；`problem_from_task_failure` 对非结构化失败文本也会在 `detail` 中原样保留原文。含堆栈的持久化失败字段应在写入点或公开投影处显式移除堆栈与宿主机路径，转为安全摘要或结构化错误码后再输出；不含堆栈的诊断文本经 `redact_diagnostic_text` 脱敏后返回。用含模拟凭据与真实 `traceback.format_exc()` 原文的失败用例验证响应正文已遮蔽凭据且不含堆栈（#4256、#4267）。
+### 不可信路径、路由点段与外部目录删除的安全边界
 
-## 路径与删除
+- **外部目录 `rmtree`**：目标来自命令行参数、环境变量或配置时，删除前确认目录为空或包含本工具写下的专属哨兵（如 `.arcreel-perf-bench`），本进程 `tempfile` 临时目录除外。
+- **`:path` 路由 ID**：会拼进 `/{id:path}` 的用户输入或第三方 ID，服务端按 `/` 切分并拒绝 `.` 与 `..` 段（参考 `lib/catalog/model_id.py::has_dot_segment`），防止 URL 规范化越权。
+- **Windows 缺少 `O_NOFOLLOW`**：不可信路径经 `getattr(os, "O_NOFOLLOW", 0)` 取到 `0` 时，打开前逐级拒绝符号链接并约束在数据根内，打开后用 `os.fstat` 与 `os.lstat` 比对 `st_dev` / `st_ino`（服务端自建目录除外）。
 
-### 递归删除来自参数或配置的目录前，先确认归属
+### 项目回收站与跨存储删除/恢复的原子性与完整性
 
-`shutil.rmtree` 的目标来自命令行参数、环境变量或配置时（如脚本的 `--data-root`），删除前确认这个目录归本工具所有：只接受空目录，或带本工具建目录时写下的哨兵文件的目录，否则报错退出。参数可以指向任意位置，误指到真实数据目录时会删掉全部用户项目。参考 `scripts/perf/harness.py` 的 `.arcreel-perf-bench` 哨兵。
+项目内删除走项目回收站且恢复只新增不覆盖（[ADR 0107](../adr/0107-deletion-goes-to-trash-restore-only-adds.md)）：
 
-放行条件：目标目录是由本进程通过 `tempfile` 新建的临时目录。
+- 在 `layout.projects_dir` 校验重名、分配或改名落位项目目录的所有运行期入口共用 `project_names_lock`。
+- 对象存在于结构文件即建删除记录（不以附属文件非空为前提），带齐恢复可用所需元数据，且仅移走对象独占文件（排除其他现存对象引用的文件）。
+- 恢复前在锁内核验读取方前提；文件放回、结构写回与消耗记录收在同一锁与写事务内，跨目录/DB/多结构文件（含 `versions/versions.json`）的失败与取消补偿覆盖全部改动。
+- 文件移入删除记录后只移走记录内文件并用 `rmdir` 删空目录，不对原目录 `rmtree`（全部写入方共持同一把锁时除外）。
 
-### 拼进 `:path` 路由参数的 ID 在服务端拒绝点段
+### 改变对象标识或更新目录配置时，同步改写全部引用并失效派生缓存
 
-用户输入或第三方返回的 ID（如供应商模型 ID）会拼进 `/{id:path}` 这类路由时，添加、改名与导入的服务端入口按 `/` 切分，拒绝任何等于 `.` 或 `..` 的段，只校验长度不够。WHATWG URL 把 `.`、`..` 及其百分号编码都当作点段规范化，`a/../b` 到达服务端时已变成 `b`，前端编码挡不住，带点段的 ID 会读、改、删到同一作用域下的另一个对象。参考 `lib/catalog/model_id.py` 的 `has_dot_segment`。
-
-### 在 `projects_dir` 下分配或落位项目目录的入口共用 `project_names_lock`
-
-新建项目、从回收站恢复项目、归档导入以及其他会在 `layout.projects_dir` 下检查重名、分配名称或改名落位项目目录的运行期入口，必须共用 `lib/project/project_manager.py` 的 `project_names_lock` 把重名校验与目录落位收进同一把锁内。只在某一入口用排他 `mkdir`，其余入口先检查目标是否存在再 `rename`，并发请求会在两次操作间隙占下同名空目录并在 POSIX 上被改名替换，导致两个成功请求写入同一项目目录、损坏元数据（#3954、#4087）。
-
-## 删除与恢复
-
-项目内的删除都成为项目回收站中的删除记录，恢复只新增、不覆盖，见 `docs/adr/0107-deletion-goes-to-trash-restore-only-adds.md`。下面几条违反时，后果都是用户以为能找回的内容实际找不回。
-
-### 删除记录收下对象本身与恢复后可用所需的元数据，文件只收对象独占的
-
-对象存在于结构文件里就建删除记录，不以附属文件列表非空为前提：没有媒体或原文的集、分镜同样带着用户写下的标题、hook 与提示词，跳过就永久丢失。记录要带上恢复后照常可用所需的全部字段，不只是识别对象的那几个，例如历史版本的生成依据；缺了它们，恢复出的版本无法再选回。移进记录的文件先排除仍被其他现存对象引用的，否则删除一个对象会让另一个对象的文件消失。
-
-### 恢复出的对象满足读取方的前提、关联整体提交后，才消耗删除记录
-
-落地前在锁内核对读取方的前提：所属的集或项目仍在，名字能通过读取方的校验，引用字段指向存在的对象。前提不满足时按 ADR 0107 降级，或让本次恢复失败并保留记录。文件放回、结构写回与记录消耗放在同一个锁与写事务内，任一步失败都撤回文件、保留记录；结构写回不放在锁的退出段或锁外回调里。降级后什么也加不回时，同样返回失败并保留记录。违反时恢复看似成功，对象却打不开或没有接回，记录已经消失，用户无法重试。
-
-### 一次删除或恢复跨目录、数据库与多个结构文件时，失败与取消的补偿覆盖全部改动
-
-先移动目录、再提交数据库记录时，提交失败要把目录移回，参考 `lib/project/deleted_projects.py` 的 `move_back`；被取消时落点也不能丢，登记进调用方持有的列表（见「线程里写入正式文件或创建临时产物时，用 `run_sync_transaction`」），或用 `run_noninterruptible_async` 把整段收进不可中断边界。结构文件的回滚事务覆盖本次改写的每个文件，包括版本历史 `versions/versions.json`。漏掉任何一处，目录与任务、会话记录对不上，同名新项目继承旧记录，或登记失败时版本历史永久丢失。
-
-### 文件移入删除记录后，只移走记录里的文件，不对原目录 `rmtree`
-
-枚举文件与收尾删除之间，原目录里可能出现新写入的内容，例如 Agent 写入的项目记忆、刚落盘的生成结果。它们不在记录里，`rmtree` 会把它们硬删且无法恢复。收尾时只移走记录里的文件，目录只用 `rmdir` 删除已经变空的那些。`# hard-delete` 标注写明的理由，要在枚举之后仍有并发写入时也成立。
-
-放行条件：所有写入方与枚举、删除操作持有同一把锁。
-
-## 标识与引用
-
-### 改变对象标识时，按旧标识键控或引用的记录一起改写
-
-对象的名称、条目编号、模型 ID 和所在目录的绝对路径都是标识。换名恢复、换号恢复、改模型 ID 这类改变标识的写入路径，除了改对象本身，还要把按旧标识派生键的记录（产物清单按条目编号的登记、项目级引用记录）和引用旧标识的设置（项目与全局的模型设置键、`model_settings`）一起改到新标识下：先按旧标识搜出全部持有方，在 PR 里列明。漏掉的记录留在旧标识下，已有产物会读作缺失、界面引导用户重新生成，悬空的模型引用在之后出现同 ID 的新模型时会被静默接管。旧标识可能已被同名的新对象占用，改写按对象自己的记录限定范围，不整键替换。参考 `server/routers/custom_providers.py` 的 `rename_project_model_refs` 与 `server/services/project/asset_identity.py` 的 `rename_project_asset`。
-
-## 缓存与失效
-
-### 按模型目录或供应商配置构造、随实例缓存的值，失效接到这些数据的每条更新路径
-
-同一份目录数据或供应商配置常有两类读法：设置接口与费用预估每次现读，执行侧在构造 backend 实例、worker 容量表时读一次并缓存。数据有三条更新路径：供应商与条目的写入路由、官方同步装入新数据、进程启动。新增或改动一个随实例缓存的派生值时，逐条确认它在这三条路径上都会失效或重建；只接一部分时，执行侧在下一次重启或保存供应商之前用旧值，请求参数、并发上限与预估和设置页对不上。现有的失效点是 `server/routers/providers.py` 与 `server/routers/custom_providers.py` 的写入后清理，以及 `server/app.py` 交给官方同步的 `on_applied`，三处都清 backend 实例缓存并调用 `reload_limits()`；新的缓存要同时接到三处。用例在官方同步装入新数据后，比对执行侧读到的值与现读的值。
-
-## Windows 兼容
-
-主开发平台是 macOS / Linux，server（连同它依赖的 workspace 子包）同时要在 Windows 原生环境完成项目创建与基础流程。CI 只跑 Linux，下面这些问题在 Linux 上全部静默通过，只会在用户的 Windows 机器上出现。
-
-### 不可信路径缺少 `O_NOFOLLOW` 时，打开后校验文件身份
-
-`O_NOFOLLOW` 这类 POSIX 常量经 `getattr(os, "<常量名>", 0)` 取值（由 ruff TID251 强制），在 Windows 上取到 0，`os.open()` 不再拒绝符号链接。这时只能靠 `is_symlink()` 预检，可预检与随后的 `os.open()` 之间有 TOCTOU 窗口：路径在窗口内被换成指向数据根外的链接，就会越权读写，属于安全边界问题。
-
-不可信路径（用户或 Agent 能影响其中目录项的路径）分两步校验。打开前逐级拒绝符号链接，并把路径约束在数据根内，因为 `os.lstat` 会跟随中间目录的链接；打开后再用 `os.fstat` 与 `os.lstat` 比对 `st_dev` / `st_ino`。参考 `server/tool_runtime.py` 的 `_resolve_business_file` 与 `_read_business_file`，以及 `lib/artifacts/artifact_manifest.py` 对父目录身份的校验。做不到时在该平台拒绝操作。
-
-放行条件：路径由服务端自行生成，目录内不会出现外部写入的符号链接，例如 `lib/agent/profile_manifest.py` 的项目锁、服务端自己原子落盘的产物。这类路径只做预检即可。
-
-## 类型注解
-
-### 运行期会求值的注解，引用类型放在模块运行期作用域而非 `if TYPE_CHECKING:`
-
-项目基线为 Python 3.14+，PEP 649/749 已原生支持延迟求值注解，不再添加 `from __future__ import annotations`（由 ruff `TID251` 禁止 `"__future__.annotations"` 强制拦截）。原生延迟注解在运行期消费者（Pydantic `BaseModel` / `TypeAdapter`、FastAPI 路由参数与返回模型、SQLAlchemy `Mapped[...]`、`typing.get_type_hints` 等）实际读取注解时，会按模块运行期全局作用域求值表达式；若引用了躲在 `if TYPE_CHECKING:` 里的符号，导入阶段可能不暴露，到模型解析、OpenAPI 生成或映射配置时才触发 `NameError`。这类运行期求值注解涉及的类型应在模块顶层正常导入，并确保 `lint-imports` 契约全绿。
-
-仅用于静态检查、不会被运行期读取的注解可继续按需放在 `if TYPE_CHECKING:` 中以规避循环依赖。由 CI 宿主机系统 Python 3.12 裸执行的脚本（无 `uv` 环境）同样不得添加 `from __future__ import annotations`，且注解中不可出现 Python 3.12 导入期无法解析的前向引用。
+- **标识变更级联**：换名恢复、换号恢复或改模型 ID 时，按旧标识搜出全部派生键记录（产物清单、项目级引用、`model_settings` 等）并限定在对象自身范围同步改写（参考 `rename_project_model_refs`、`rename_project_asset`）。
+- **实例级缓存失效**：按模型目录或供应商配置构造并随实例缓存的派生值（backend 实例、worker 容量表等），失效点必须同时接入三条更新路径：供应商/自定义端点写入路由、官方目录同步 `on_applied` 与进程启动。

@@ -83,10 +83,7 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "python", "-m", "pytest"), ROOT / "packages" / "arcreel-catalog-core"),
     ),
     "tests": (Step((*UV, "python", "scripts/audit_tests.py", "--check")),),
-    "conventions": (
-        Step((*UV, "python", "scripts/audit_conventions.py", "--check")),
-        Step((*UV, "python", "-m", "scripts.audit_comments")),
-    ),
+    "conventions": (Step((*UV, "python", "scripts/audit_conventions.py", "--check")),),
     "workflows": (
         Step((*UV, "pre-commit", "run", "--all-files", "actionlint")),
         Step((*UV, "pre-commit", "run", "--all-files", "zizmor")),

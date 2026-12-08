@@ -8,8 +8,6 @@ paths:
   - "tests/integration/server/agent_runtime/**"
   - "tests/unit/lib/agent/**"
   - "tests/integration/lib/agent/**"
-  - "pyproject.toml"
-  - "uv.lock"
 ---
 
 # Agent Runtime 与 Agent 配置

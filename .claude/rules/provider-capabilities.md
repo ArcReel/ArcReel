@@ -1,19 +1,13 @@
 ---
 paths:
-  - "lib/backends/video_backends/**"
-  - "lib/backends/image_backends/**"
-  - "lib/backends/text_backends/**"
-  - "lib/backends/audio_backends/**"
-  - "lib/backends/backend_assembly/**"
+  - "lib/backends/**"
   - "lib/custom_provider/**"
   - "lib/config/**"
-  - "lib/backends/providers.py"
-  - "lib/backends/generation_type_buckets.py"
-  - "lib/backends/kling_backend_base.py"
+  - "lib/billing/**"
   - "lib/agent/agent_provider_catalog.py"
-  - "docs/api-docs/**"
-  - "agent_runtime_profile/**"
   - "lib/prompts/prompt_builders*.py"
+  - "agent_runtime_profile/**"
+  - "docs/api-docs/**"
 ---
 
 # 供应商能力与契约

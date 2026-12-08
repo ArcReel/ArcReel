@@ -6,7 +6,12 @@ paths:
   - "README.md"
   - "CONTRIBUTING.md"
   - "docs/**"
+  - "AGENTS.md"
+  - "GLOSSARY.md"
   - "**/CLAUDE.md"
+  - ".claude/rules/**"
+  - ".agents/skills/**/*.md"
+  - "agent_runtime_profile/**/*.md"
 ---
 
 # 中文文案

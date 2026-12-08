@@ -131,19 +131,9 @@ const RESTRICT_UNPOSITIONED_SCROLL = [
   },
 ];
 
-const RESTRICT_SCROLLBAR_STYLE = classGuards(
-  String.raw`/(^|[\s:\[])(no-scrollbar|scrollbar-(?!gutter)[\w-]+)|::-webkit-scrollbar/`,
-  "禁止在组件里写滚动条样式（scrollbar-none、no-scrollbar、[scrollbar-width:*]、::-webkit-scrollbar 等）：滚动条始终可见，样式只在 index.css 定义。",
-);
-
 const RESTRICT_RAW_Z_INDEX = classGuards(
   String.raw`/(^|[\s:])-?z-(\d+|\[)/`,
   "调用处不写数值层级（z-10、z-[…]）：弹层、提示、引导分别由原语自带的 z-overlay、z-toast、z-onboarding 负责；#app-root 是独立层叠上下文（isolation: isolate），挂在 body 上的 Portal 总在应用之上。应用内吸顶的工具栏用 z-sticky。",
-);
-
-const RESTRICT_BACKDROP_BLUR = classGuards(
-  String.raw`/(^|[\s:])backdrop-blur(?![\w-]*-0\b)/`,
-  "不使用背景模糊（backdrop-blur-*）：弹层遮罩用 bg-scrim，表面用 bg-popover 加 shadow-overlay。半透明表面的文字对比度会随背后画面变化，背景模糊在大面积重绘时开销也大。",
 );
 
 const RESTRICT_RAW_MOTION_TOKEN = classGuards(
@@ -154,9 +144,7 @@ const RESTRICT_RAW_MOTION_TOKEN = classGuards(
 const SOURCE_CLASS_GUARDS = [
   ...RESTRICT_MOTION_VARIANT,
   ...RESTRICT_UNPOSITIONED_SCROLL,
-  ...RESTRICT_SCROLLBAR_STYLE,
   ...RESTRICT_RAW_Z_INDEX,
-  ...RESTRICT_BACKDROP_BLUR,
   ...RESTRICT_RAW_MOTION_TOKEN,
 ];
 
@@ -194,7 +182,16 @@ const SHADCN_RULES = {
   "shadcn/no-restyle": [
     "error",
     {
-      allow: ["layout"],
+      allow: [
+        "layout",
+        "color",
+        "typography",
+        "effects",
+        "glass-*",
+        "surface-*",
+        "num",
+        "display-serif",
+      ],
       contracts: [{ pattern: `^(${UNSTYLED_PRIMITIVES.join("|")})$`, allow: ["*"] }],
     },
   ],

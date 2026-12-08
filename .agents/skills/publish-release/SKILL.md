@@ -21,7 +21,7 @@ Release PR 的分支是 `release-please--branches--main--components--arcreel`。
 版本亮点是 Changelog 明细之上的**导读**，写给**创作者**（`PRODUCT.md`「Users」）：他们据此判断这一版值不值得升级、升级后先试什么。
 
 1. 运行本 skill 目录下的 `scripts/release_notes.py themes [版本]`，获取按 Spec 归并的 Changelog 条目以及最近一版的亮点作为参考。
-2. 按 `docs/standards/copy.md`「通用」一节与 `tech-doc-style-chinese` 起草，把握下面四点：
+2. 按 `docs/standards/copy.md` 与 `tech-doc-style-chinese` 起草，把握下面四点：
    - **主题来自 Spec**：先读每个 Spec 的 Problem Statement 与 Solution，再定主题，写创作者原来的问题和现在能做的事。无 Spec 归属的条目按同一标准取舍。Changelog 条目用来核对事实。
    - **导读要取舍**：只留创作者会为之升级或主动去试的主题，篇幅与分量相称。最近一版亮点是篇幅与语气的参照。
    - **界面词**：功能、模型和供应商都用创作者在界面上看到的叫法（`frontend/src/i18n/zh/`、模型目录的 `display_name`），实现写成结果。

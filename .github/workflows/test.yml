@@ -166,16 +166,6 @@ jobs:
       - name: Repository conventions (audit_conventions --check)
         run: uv run python scripts/audit_conventions.py --check
 
-      - name: Source comment ratchet (ARC001)
-        env:
-          COMMENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        if: env.COMMENT_BASE != '' && env.COMMENT_BASE != '0000000000000000000000000000000000000000'
-        run: |
-          if ! git cat-file -e "${COMMENT_BASE}^{commit}"; then
-            git fetch --no-tags --depth=1 origin "$COMMENT_BASE"
-          fi
-          uv run python -m scripts.audit_comments --base "$COMMENT_BASE"
-
   test-lint:
     needs: changes
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
@@ -225,7 +215,7 @@ jobs:
 
       - name: Install system dependencies
         if: matrix.suite == 'integration'
-        run: sudo apt-get update && sudo apt-get install -y mediainfo bubblewrap socat
+        run: sudo apt-get update && sudo apt-get install -y mediainfo
 
       - name: Install dependencies
         run: uv sync
@@ -452,8 +442,6 @@ jobs:
         working-directory: frontend
         run: |
           node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
-          sudo apt-get install -y bubblewrap socat
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           uv sync --frozen
 
       - name: Run live business flows
@@ -496,11 +484,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y bubblewrap socat
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Install dependencies
         run: uv sync

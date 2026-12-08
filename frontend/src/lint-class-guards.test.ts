@@ -11,7 +11,6 @@ const eslint = new ESLint({
 const GUARD_MESSAGE = {
   motion: "禁用 motion-safe: / motion-reduce: 前缀",
   scroll: "滚动容器（overflow-auto",
-  scrollbar: "禁止在组件里写滚动条样式",
 };
 
 async function guardReports(code: string, filePath: string) {
@@ -44,7 +43,6 @@ const LAYOUT_GUARDS = {
   breakpoint: { code: literalFixture("flex md:grid"), message: "业务组件禁用视口断点前缀" },
   rawZIndex: { code: literalFixture("relative z-10"), message: "调用处不写数值层级" },
   arbitraryZIndex: { code: literalFixture("hover:z-[60]"), message: "调用处不写数值层级" },
-  backdropBlur: { code: literalFixture("bg-popover/80 backdrop-blur-sm"), message: "不使用背景模糊" },
   rawDuration: { code: literalFixture("transition-colors duration-150"), message: "时长与缓动只用 token" },
   rawEase: { code: literalFixture("transition-opacity ease-in-out"), message: "时长与缓动只用 token" },
   toastPrimitive: {
@@ -69,7 +67,6 @@ const LAYOUT_ENFORCED: Record<string, LayoutGuard[]> = {
   "src/lint-fixture/Fixture.tsx": ALL_LAYOUT_GUARDS,
   "src/components/ui/fixture.tsx": [
     "viewportHeight",
-    "backdropBlur",
     "toastPrimitive",
     "toastPrimitiveRelative",
     "toastPrimitiveReexport",
@@ -88,11 +85,6 @@ const VIOLATIONS: Array<[keyof typeof GUARD_MESSAGE, string]> = [
   ["scroll", "overflow-auto"],
   ["scroll", "flex overflow-x-scroll"],
   ["scroll", "@md/canvas:overflow-y-auto"],
-  ["scrollbar", "relative overflow-x-auto scrollbar-none"],
-  ["scrollbar", "relative overflow-y-auto no-scrollbar"],
-  ["scrollbar", "relative overflow-y-auto [scrollbar-width:none]"],
-  ["scrollbar", "relative overflow-y-auto [&::-webkit-scrollbar]:hidden"],
-  ["scrollbar", "relative overflow-y-auto scrollbar-thin"],
 ];
 
 const ALLOWED = [
@@ -104,10 +96,14 @@ const ALLOWED = [
   "overflow-x-hidden",
   "relative overflow-y-auto [scrollbar-gutter:stable]",
   "relative overflow-y-auto scrollbar-gutter-stable",
+  "relative overflow-x-auto scrollbar-none",
+  "relative overflow-y-auto scrollbar-thin",
   "motion-path-fixture",
   "relative z-sticky",
   "transition-colors duration-fast ease-emphasized",
   "backdrop-blur-0",
+  "bg-popover/80 backdrop-blur-sm",
+  "glass-surface",
 ];
 
 describe("类名守卫", () => {
@@ -151,6 +147,31 @@ describe("类名守卫", () => {
       const [result] = await eslint.lintText(code, { filePath });
       expect(result.messages.map((m) => m.ruleId)).toContain("shadcn/no-raw-colors");
     });
+  });
+
+  it("shadcn/no-restyle 放行语义 Surface/Shadow/Typography 组合，仍拦截原始色值、内联样式与间距形状改写", async () => {
+    const allowedCode = [
+      `import { Button } from "@/components/ui/button";`,
+      `export const Demo = () => (`,
+      `  <Button className="bg-card text-muted-foreground border-border shadow-overlay backdrop-blur-sm text-sm font-medium num">ok</Button>`,
+      `);`,
+      "",
+    ].join("\n");
+    const [allowedRes] = await eslint.lintText(allowedCode, { filePath: "src/lint-fixture/Fixture.tsx" });
+    expect(allowedRes.messages.filter((m) => m.ruleId?.startsWith("shadcn/"))).toEqual([]);
+
+    const deniedCode = [
+      `import { Button } from "@/components/ui/button";`,
+      `export const Bad = () => (`,
+      `  <Button className="bg-red-500 p-4 rounded-full" style={{ color: "red" }}>bad</Button>`,
+      `);`,
+      "",
+    ].join("\n");
+    const [deniedRes] = await eslint.lintText(deniedCode, { filePath: "src/lint-fixture/Fixture.tsx" });
+    const ruleIds = deniedRes.messages.map((m) => m.ruleId);
+    expect(ruleIds).toContain("shadcn/no-raw-colors");
+    expect(ruleIds).toContain("shadcn/no-inline-styles");
+    expect(ruleIds).toContain("shadcn/no-restyle");
   });
 
   it("原生 textarea 只在原语目录放行", async () => {

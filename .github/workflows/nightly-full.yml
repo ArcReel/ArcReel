@@ -36,7 +36,7 @@ jobs:
 
       - name: Install test dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y mediainfo bubblewrap socat
+          sudo apt-get update && sudo apt-get install -y mediainfo
           uv sync --frozen
 
       - name: Run registered tests
@@ -150,8 +150,6 @@ jobs:
         working-directory: frontend
         run: |
           node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
-          sudo apt-get install -y bubblewrap socat
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           uv sync --frozen
 
       - name: Run live business flows

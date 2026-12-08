@@ -1,6 +1,7 @@
 ---
 paths:
-  - "frontend/**"
+  - "frontend/src/**"
+  - "frontend/e2e/**"
 ---
 
 # 前端
