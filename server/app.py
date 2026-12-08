@@ -59,75 +59,73 @@ from lib.material.maintenance import start_material_maintenance
 from lib.project.project_migrations import cleanup_stale_backups, run_project_migrations
 from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.source_loader.migration import migrate_project_source_encoding, migrate_project_source_encoding_once
-from server.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
-from server.cors_config import resolve_cors_policy
-from server.dependencies import project_reads, require_project_migration_ok, require_valid_project_name
-from server.error_handlers import register_error_handlers
-from server.remote_mcp import mount_remote_mcp, remote_mcp_host
-from server.routers import (
-    ad_script,
-    agent_cli,
-    agent_config,
-    agent_memory,
-    api_keys,
+from server.http.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
+from server.http.cors_config import resolve_cors_policy
+from server.http.dependencies import project_reads, require_project_migration_ok, require_valid_project_name
+from server.http.error_handlers import register_error_handlers
+from server.http.shutdown import ShutdownController
+from server.mcp.remote_mcp import mount_remote_mcp, remote_mcp_host
+from server.mcp.session_mcp import SessionMCPLoopbackServer, session_mcp_host, session_mcp_registry
+from server.routers.agent import agent_cli, agent_config, agent_memory, assistant, mcp_registry
+from server.routers.assets import (
     asset_library,
     asset_sheets,
     assets,
-    assistant,
-    catalog,
     characters,
-    cost_estimation,
-    custom_endpoints,
-    custom_providers,
     derivative_uploads,
-    edit_timelines,
-    end_frames,
+    products,
+    props,
+    provider_asset_links,
+    scenes,
+)
+from server.routers.episodes import (
+    ad_script,
     episode_management,
     episode_planning,
     episodes_view,
-    external_image_relay,
-    file_view,
-    files,
+    prompt_authoring,
+    script_plan,
+    script_review,
+)
+from server.routers.generation import (
+    cost_estimation,
+    end_frames,
     generate,
     grids,
-    market,
-    market_submissions,
-    mcp_registry,
-    object_storage,
-    official_service,
-    onboarding,
+    reference_videos,
+    shot_uploads,
+    storyboard_batches,
+    tasks,
+)
+from server.routers.projects import (
+    edit_timelines,
+    file_view,
+    files,
     presentations,
-    products,
     project_events,
     project_migration,
     project_trash,
     projects,
-    prompt_authoring,
-    prompt_templates,
-    props,
-    provider_asset_links,
-    provider_models,
-    providers,
-    reference_videos,
-    scenes,
-    script_plan,
-    script_review,
-    shot_uploads,
-    storyboard_batches,
-    system,
-    system_config,
-    tasks,
-    usage,
     versions,
 )
-from server.routers import auth as auth_router
+from server.routers.providers import (
+    catalog,
+    custom_endpoints,
+    custom_providers,
+    external_image_relay,
+    market,
+    market_submissions,
+    official_service,
+    provider_models,
+    providers,
+)
+from server.routers.system import api_keys, object_storage, onboarding, prompt_templates, system, system_config, usage
+from server.routers.system import auth as auth_router
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
-from server.session_mcp import SessionMCPLoopbackServer, session_mcp_host, session_mcp_registry
-from server.shutdown import ShutdownController
 
 
 def assert_no_provider_secrets_in_environ() -> None:
@@ -251,7 +249,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         logger.exception("loading user-modified catalog entries failed (non-fatal)")
 
     try:
-        from server.routers.provider_models import reload_user_added_models
+        from server.routers.providers.provider_models import reload_user_added_models
 
         async with async_session_factory() as session:
             await reload_user_added_models(session)

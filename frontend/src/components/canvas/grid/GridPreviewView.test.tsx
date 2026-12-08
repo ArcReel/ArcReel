@@ -2,7 +2,7 @@ import { seedTaskState } from "@/test/task-state";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import type { GridGeneration } from "@/types/grid";
+import type { GridGeneration } from "@/types/generation/grid";
 import type { TaskItem } from "@/types";
 import type { NarrationSegment } from "@/types";
 import { GridPreviewView } from "./GridPreviewView";

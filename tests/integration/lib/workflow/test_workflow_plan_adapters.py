@@ -18,9 +18,9 @@ from lib.workflow.workflow_state import (
 )
 from server.agent_toolset.envelope import json_value
 from server.agent_toolset.orientation import GET_WORKFLOW_PLAN
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import projects
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import projects
 from server.services.project import workflow_planner
 from server.tool_runtime import ToolOutcome
 from tests.fakes import use_project_manager

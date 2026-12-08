@@ -1,7 +1,7 @@
 import { hasEpisodeDraft } from "@/utils/episode-display";
 import i18n from "@/i18n";
 import { errMsg } from "@/utils/async";
-import { stripScriptsPrefix } from "@/utils/task-target";
+import { stripScriptsPrefix } from "@/utils/tasks/task-target";
 import { create } from "zustand";
 import type {
   ArtifactCount,
@@ -14,7 +14,8 @@ import type {
   WorkspaceResponse,
 } from "@/types";
 import { API } from "@/api";
-import { ApiRequestError } from "@/api/errors";
+import { ApiRequestError, registerDiagnosticItemLocator } from "@/api/errors";
+import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
 import { isDemoProject } from "@/onboarding/demo-project";
 import { useAppStore } from "./app-store";
 import { useItemLocationsStore } from "./item-locations-store";
@@ -908,4 +909,26 @@ export const useProjectsStore = create<ProjectsState>((set, get) => {
       });
     },
   };
+});
+
+registerDiagnosticItemLocator({
+  resolvePosition(unitId) {
+    const { currentProjectName, currentScripts } = useProjectsStore.getState();
+    const localPosition = findEpisodeItem(currentScripts, unitId)?.position;
+    if (typeof localPosition === "number") return localPosition;
+    return currentProjectName
+      ? (useItemLocationsStore.getState().getLocation(currentProjectName, unitId)?.position ?? undefined)
+      : undefined;
+  },
+  async locateDiagnosticItems(project, result, signal) {
+    const { currentProjectName, currentScripts } = useProjectsStore.getState();
+    if (!project || project !== currentProjectName || signal?.aborted) return;
+    const ids = result.problems.flatMap((problem) => {
+      const id = problem.unit_id;
+      if (problem.location_status === "deleted" || problem.location_status === "ambiguous") return [];
+      if (!id || typeof problem.position === "number" || !isLocatableItemId(id) || findEpisodeItem(currentScripts, id)) return [];
+      return [id];
+    });
+    if (ids.length) await useItemLocationsStore.getState().locateNow(project, ids, signal);
+  },
 });

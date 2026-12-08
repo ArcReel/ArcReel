@@ -7,7 +7,7 @@ import { useAssistantSession } from "@/hooks/useAssistantSession";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { AgentModelOptionsResponse } from "@/types/agent-connection";
+import type { AgentModelOptionsResponse } from "@/types/agent/agent-connection";
 import { AgentCopilot } from "./AgentCopilot";
 
 vi.mock("@/hooks/useAssistantSession", () => ({

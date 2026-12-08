@@ -50,8 +50,8 @@ from server.agent_runtime.wakeup_delivery import (
     ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT,
     WakeupDeliveryCoordinator,
 )
-from server.auth import EMBEDDED_AGENT_SUB, verify_token
-from server.session_mcp import (
+from server.http.auth import EMBEDDED_AGENT_SUB, verify_token
+from server.mcp.session_mcp import (
     REVIEW_ROLE_TOOL_IDS,
     SessionMCPHost,
     SessionMCPLoopbackServer,

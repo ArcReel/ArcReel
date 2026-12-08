@@ -114,14 +114,14 @@ class TestAppModule:
         app = app_module.app
         app.state = SimpleNamespace()
 
-        with caplog.at_level("WARNING", logger="server.auth"):
+        with caplog.at_level("WARNING", logger="server.http.auth"):
             async with app_module.lifespan(app):
                 pass
 
         warnings = [
             r
             for r in caplog.records
-            if r.name == "server.auth" and r.levelname == "WARNING" and "AUTH_ENABLED" in r.getMessage()
+            if r.name == "server.http.auth" and r.levelname == "WARNING" and "AUTH_ENABLED" in r.getMessage()
         ]
         assert bool(warnings) is expect_warning
 
@@ -156,7 +156,7 @@ class TestAppModule:
     @pytest.fixture
     def startup_state_reset(self):
         """用例改动的进程级启动状态（.env 读取记录、签名密钥缓存）在结束后清掉。"""
-        import server.auth as auth_module
+        import server.http.auth as auth_module
         from lib.infra import env_init
 
         auth_module.reset_token_secret_for_tests()
@@ -168,7 +168,7 @@ class TestAppModule:
     @pytest.mark.usefixtures("startup_state_reset", "app_lifespan_stubs", "bound_db_factory")
     async def test_lifespan_persists_token_secret_and_reports_env_divergence(self, monkeypatch, caplog, tmp_path):
         """启动时签名密钥落到数据目录；挂载的 .env 与进程环境不一致时只告警键名。"""
-        import server.auth as auth_module
+        import server.http.auth as auth_module
         from lib.infra import env_init
         from lib.infra.data_root_layout import DataRootLayout
 

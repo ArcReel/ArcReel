@@ -18,9 +18,9 @@ from lib.db import get_async_session
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.project.project_manager import ProjectManager
 from lib.video_runtime.text import TextRuntime, inspect_text_model_capabilities, run_text_model_test
-from server.error_handlers import register_error_handlers
-from server.routers import projects as projects_router
-from server.routers import system_config as system_config_router
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import projects as projects_router
+from server.routers.system import system_config as system_config_router
 from tests.fakes import bind_session_factory, use_project_manager
 from tests.http_capture import capture_http
 
@@ -64,7 +64,7 @@ async def api_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
         async with db_factory() as session:
             yield session
 
-    from server.auth import CurrentUserInfo, get_current_user
+    from server.http.auth import CurrentUserInfo, get_current_user
 
     test_app.dependency_overrides[get_async_session] = _override_session
     test_app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="creator", role="admin")

@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { useAppStore } from "@/stores/app-store";
 import { selectActiveResourceIds, useTasksStore, type ResourceKind } from "@/stores/tasks-store";
-import type { AssetKind } from "@/types/reference-video";
+import type { AssetKind } from "@/types/generation/reference-video";
 import { normalizeAssetName } from "@/utils/reference-mentions";
 
 type AssetDimension = "image" | "derivative_image" | "voice" | "whole_asset";

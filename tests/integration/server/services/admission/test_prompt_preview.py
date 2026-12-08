@@ -420,7 +420,7 @@ class TestPreviewUnavailableSides:
     async def test_prompt_preview_route_localizes_missing_prop_and_preserves_gaps(self, tmp_path, monkeypatch):
         """路由层把单个资产图缺口渲染为可读四语摘要，同时保留机器可读 gaps 字段。"""
         from lib.i18n import _
-        from server.routers.projects import preview_script_item_prompts
+        from server.routers.projects.projects import preview_script_item_prompts
         from tests.factories import make_display_names
 
         project_path = prepare_files(tmp_path)

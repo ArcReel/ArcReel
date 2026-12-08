@@ -11,7 +11,7 @@ import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-ti
 import type { UsageAgentSession, UsageAgentSessionRecord, UsageSummary } from "@/types";
 import { USAGE_PAGE_SIZE } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
-import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
+import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
 import { UsagePager } from "./UsagePager";
 import {

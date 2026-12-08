@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { base64OfSize } from "@/test/image-data";
 import { stubImageCanvas } from "@/test/imageCanvas";
 import type { Turn } from "@/types";
-import { MAX_ENCODED_IMAGE_BYTES } from "@/utils/image-transcode";
+import { MAX_ENCODED_IMAGE_BYTES } from "@/utils/media/image-transcode";
 import { MessageRow } from "./MessageRow";
 
 const userTurn: Turn = {

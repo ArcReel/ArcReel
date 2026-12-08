@@ -23,7 +23,7 @@ import {
   isDraftReplaced,
   mergeEntriesBySeq,
   type DraftMirror,
-} from "@/utils/entry-projection";
+} from "@/utils/agent/entry-projection";
 
 export type StartupFailureOrigin = "send" | "rewrite" | "summary_branch";
 

@@ -7,7 +7,7 @@ import type {
   WorkspaceEpisodeSummary,
   WorkspaceResponse,
 } from "@/types";
-import type { ReferenceUnitCapability } from "@/types/reference-video";
+import type { ReferenceUnitCapability } from "@/types/generation/reference-video";
 import type {
   WorkflowContent,
   WorkflowPlan,

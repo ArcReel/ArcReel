@@ -5,7 +5,7 @@ import { API } from "@/api";
 import { BRAND } from "@/branding";
 import i18n from "@/i18n";
 import { AboutSection } from "./AboutSection";
-import type { GetSystemVersionResponse } from "@/types/system";
+import type { GetSystemVersionResponse } from "@/types/system/system";
 
 globalThis.URL.createObjectURL ??= vi.fn();
 globalThis.URL.revokeObjectURL ??= vi.fn();

@@ -57,7 +57,7 @@ from lib.material.external_image_supply import (
 )
 from lib.material.storage import ObjectLocator
 from lib.project.project_manager import ProjectManager
-from server.routers import external_image_relay
+from server.routers.providers import external_image_relay
 from tests.fakes import (
     ark_video_routes,
     bind_session_factory,

@@ -280,7 +280,7 @@ class TestApplyGridSplit:
         from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
         from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
         from lib.artifacts.version_manager import VersionManager
-        from server.routers import versions as versions_router
+        from server.routers.projects import versions as versions_router
 
         _register_grid(project_with_script, grid_with_image)
         pm = ProjectManager.for_project_dir(project_with_script)
@@ -300,7 +300,7 @@ class TestApplyGridSplit:
             if record["version"] == selected_version
         )
         assert "artifact_image_basis" in selected_record, selected_record
-        with patch("server.routers.versions.get_project_manager", return_value=pm):
+        with patch("server.routers.projects.versions.get_project_manager", return_value=pm):
             restored = await versions_router.restore_version(
                 "test-project",
                 "storyboards",

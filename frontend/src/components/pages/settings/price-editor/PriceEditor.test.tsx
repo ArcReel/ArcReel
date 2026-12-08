@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import "@/i18n";
-import type { MediaType } from "@/types/custom-provider";
+import type { MediaType } from "@/types/providers/custom-provider";
 import { PriceEditor } from "./PriceEditor";
 import { isPriceTableValid, priceForSave, type PriceTable } from "./priceTable";
 

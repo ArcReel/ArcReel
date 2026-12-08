@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { NarrationVoiceInput } from "@/components/shared/NarrationVoiceInput";
+import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";

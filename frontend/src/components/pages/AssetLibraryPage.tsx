@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import type { Asset, AssetType } from "@/types/asset";
+import type { Asset, AssetType } from "@/types/assets/asset";
 
 function isAssetType(value: string | null): value is AssetType {
   return value === "character" || value === "scene" || value === "prop";

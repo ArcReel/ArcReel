@@ -24,7 +24,7 @@ from lib.db.base import Base
 from lib.db.models.catalog_official_sync import CatalogOfficialSync
 from lib.db.models.config import SystemSetting
 from lib.market.sources import PROXY_PREFIX_SETTING
-from server.routers.provider_models import reload_user_added_models
+from server.routers.providers.provider_models import reload_user_added_models
 from tests.catalog_support import catalog_of, install_catalog
 from tests.http_capture import capture_http, only_request
 

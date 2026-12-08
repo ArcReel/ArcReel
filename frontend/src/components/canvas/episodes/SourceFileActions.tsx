@@ -25,9 +25,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useAppStore } from "@/stores/app-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
-import type { EpisodesViewFile, SourceFileChangeResponse, SourceKind } from "@/types/episodes-view";
+import type { EpisodesViewFile, SourceFileChangeResponse, SourceKind } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
-import { SOURCE_FILE_ACCEPT, SOURCE_FILE_FORMATS_LABEL } from "@/utils/source-files";
+import { SOURCE_FILE_ACCEPT, SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 
 import { ImpactConfirmDialog } from "./ImpactConfirmDialog";
 import { SourceKindSelect } from "./SourceKindSelect";

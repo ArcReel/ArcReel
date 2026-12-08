@@ -116,7 +116,7 @@ def _log_level() -> str:
 
 
 def _agent_engines() -> str:
-    from server.routers.assistant import get_assistant_service
+    from server.routers.agent.assistant import get_assistant_service
 
     caps = get_assistant_service().session_manager.drivers.list_capabilities()
     return ", ".join(sorted(c.engine_kind for c in caps)) if caps else "<none>"

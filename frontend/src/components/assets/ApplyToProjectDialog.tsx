@@ -18,7 +18,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
-import type { Asset } from "@/types/asset";
+import type { Asset } from "@/types/assets/asset";
 import type { ProjectSummary } from "@/types/project";
 
 type ConflictPolicy = "skip" | "overwrite" | "rename";

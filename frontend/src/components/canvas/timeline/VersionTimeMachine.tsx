@@ -13,7 +13,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import { dismissOnEscape, dismissOnFocusLeave } from "@/utils/inline-confirm";
 import { useTrackWrite } from "@/components/canvas/lorebook/useAssetWrites";
-import { PresentationPlayer } from "@/components/shared/PresentationPlayer";
+import { PresentationPlayer } from "@/components/shared/media/PresentationPlayer";
 
 interface VersionTimeMachineProps {
   projectName: string;

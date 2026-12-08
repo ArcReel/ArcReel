@@ -3,7 +3,7 @@
 Editing forks the **image**, not the prompt: the current image is the sole reference,
 the user's instruction is the sole prompt, ``image_prompt`` is never rewritten. This is
 the tool-facing entry point for that flow — the fail-fast i2i check and resource
-resolution reuse the same helpers the HTTP endpoint (``server/routers/generate.py``)
+resolution reuse the same helpers the HTTP endpoint (``server/routers/generation/generate.py``)
 uses, so the two entry points can't diverge (see ``server/services/tasks/image_edit_tasks.py``).
 """
 
@@ -65,7 +65,7 @@ async def _i2i_unavailable_problem(
     project: dict[str, Any], *, config_resolver: ConfigResolver
 ) -> GenerationProblem | None:
     """项目 i2i 槽解析不出可用供应商时返回阻塞问题，可用时返回 None——与 HTTP 端点入队前 fail-fast
-    同一判断点（见 ``server/routers/generate.py::_require_i2i_image_provider_configured``），
+    同一判断点（见 ``server/routers/generation/generate.py::_require_i2i_image_provider_configured``），
     批量编辑只需要一次项目级判断，不像端点那样需要拿到 provider_id 传给入队。
     引用的模型已不在供应商清单中时，问题带「重新选择模型」指引，而非「换支持 i2i 的供应商」。
     """

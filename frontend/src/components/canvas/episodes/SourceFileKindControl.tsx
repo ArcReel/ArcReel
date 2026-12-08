@@ -5,7 +5,7 @@ import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import type { EpisodeMeta } from "@/types";
-import type { EpisodesViewFile, SourceKind } from "@/types/episodes-view";
+import type { EpisodesViewFile, SourceKind } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
 import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
 

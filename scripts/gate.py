@@ -285,9 +285,9 @@ BACKEND_SHARED = (
     "lib/project/data_validator.py",
     "lib/artifacts/artifact_manifest.py",
     "server/app.py",
-    "server/shutdown.py",
-    "server/i18n.py",
-    "server/remote_mcp.py",
+    "server/http/shutdown.py",
+    "server/http/i18n.py",
+    "server/mcp/remote_mcp.py",
 )
 FRONTEND_SHARED = (
     "frontend/src/i18n/*",

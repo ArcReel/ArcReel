@@ -16,7 +16,7 @@ from lib.db import get_async_session
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.infra.app_data_dir import reset_for_tests
 from lib.infra.data_root_layout import DataRootLayout
-from server.routers import providers
+from server.routers.providers import providers
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 
 

@@ -19,8 +19,8 @@ from tests.fakes import use_project_manager
 
 real_get_pm = pm_source.get_project_manager
 
-assert "server.routers.projects" not in sys.modules
-assert "server.routers.scenes" not in sys.modules
+assert "server.routers.projects.projects" not in sys.modules
+assert "server.routers.assets.scenes" not in sys.modules
 assert "server.app" not in sys.modules
 
 sentinel = object()
@@ -31,8 +31,8 @@ fake_factory = pm_source.get_project_manager
 assert fake_factory is not real_get_pm
 
 import server.app
-import server.routers.projects as projects_router
-import server.routers.scenes as scenes_router
+import server.routers.projects.projects as projects_router
+import server.routers.assets.scenes as scenes_router
 
 assert server.app is not None
 assert pm_source.get_project_manager() is sentinel

@@ -8,9 +8,9 @@ from fastapi.testclient import TestClient
 
 from lib.project.asset_rename import AssetRenameConflictError
 from lib.project.project_manager import ProjectManager
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import characters
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.assets import characters
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
 

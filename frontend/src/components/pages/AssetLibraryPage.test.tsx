@@ -6,7 +6,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
-import type { Asset, AssetListPage } from "@/types/asset";
+import type { Asset, AssetListPage } from "@/types/assets/asset";
 import { AssetLibraryPage } from "./AssetLibraryPage";
 
 function makeAsset(overrides: Partial<Asset> = {}): Asset {

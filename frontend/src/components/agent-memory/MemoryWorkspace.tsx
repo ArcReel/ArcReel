@@ -9,7 +9,7 @@ import type { SecondaryRailGroup } from "@/components/shared/master-detail/Secon
 import { Button } from "@/components/ui/button";
 import { useAgentMemory, type AgentMemoryState } from "@/hooks/useAgentMemory";
 import { useAppStore } from "@/stores/app-store";
-import type { AgentMemoryScope } from "@/types/agent-memory";
+import type { AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
 import { MemoryConfirmDialog, type MemoryConfirmRequest } from "./MemoryConfirmDialog";

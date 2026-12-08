@@ -4,7 +4,7 @@
 实现形态有两种：Python backend，或随版声明式定义（``builtin_endpoints/*.json``，import 期经
 builtin_definitions 装入本注册表，用 EndpointSpec.definition 与前者区分）。两者共用同一键域。
 运行时通过 endpoint 字符串查表派发；
-server.routers.custom_providers 通过 GET /custom-providers/endpoints 把目录暴露给前端，
+server.routers.providers.custom_providers 通过 GET /custom-providers/endpoints 把目录暴露给前端，
 让前端的下拉选项、路径展示完全派生自此真相源。
 """
 

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import i18n from "@/i18n";
 import comfyuiSuffixesContract from "@/test/contracts/comfyui-artifact-suffixes.json";
-import { formatElapsedMs } from "@/utils/task-elapsed";
+import { formatElapsedMs } from "@/utils/tasks/task-elapsed";
 import {
   COMFYUI_EXPECTED_SUFFIXES,
   formatCalendarDay,

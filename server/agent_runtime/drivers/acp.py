@@ -63,13 +63,13 @@ ISOLATED_SESSION_MCP_BRIDGE_ARGS: tuple[str, ...] = (
     "-I",
     "-c",
     f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
-    "from server.session_mcp_stdio_bridge import main; raise SystemExit(main())",
+    "from server.mcp.session_mcp_stdio_bridge import main; raise SystemExit(main())",
 )
 ISOLATED_MCP_STDIO_LAUNCHER_ARGS: tuple[str, ...] = (
     "-I",
     "-c",
     f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
-    "from server.mcp_stdio_launcher import main; raise SystemExit(main())",
+    "from server.mcp.mcp_stdio_launcher import main; raise SystemExit(main())",
 )
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
@@ -325,9 +325,9 @@ def build_acp_mcp_servers(
 
     - Built-in ``arcreel`` prefers direct loopback Streamable HTTP with revocable Bearer header
       when the ACP agent advertises ``mcpCapabilities.http``; otherwise automatically falls back
-      to ``server/session_mcp_stdio_bridge.py`` over stdio (token passed via env, never argv).
+      to ``server/mcp/session_mcp_stdio_bridge.py`` over stdio (token passed via env, never argv).
     - ``role="review"`` strictly mounts ONLY read-only ``arcreel`` and omits all third-party MCPs.
-    - Third-party stdio MCP servers run through ``server/mcp_stdio_launcher.py`` so their
+    - Third-party stdio MCP servers run through ``server/mcp/mcp_stdio_launcher.py`` so their
       subprocess environment uses ``build_third_party_mcp_env`` isolation.
     """
     servers: list[dict[str, Any]] = []

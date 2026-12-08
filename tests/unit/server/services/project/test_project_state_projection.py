@@ -99,7 +99,7 @@ def test_asset_lifecycle_follows_the_asset_type_registry(spec):
 @pytest.mark.parametrize("spec", list(ASSET_SPECS.values()), ids=list(ASSET_SPECS))
 def test_frontend_routes_and_names_every_asset_pane(spec):
     """前端定位窗格联合含每个资产表名（路由表按该联合穷尽），分组文案含每个资产类型。"""
-    types_source = (_FRONTEND_SRC / "types" / "workspace.ts").read_text(encoding="utf-8")
+    types_source = (_FRONTEND_SRC / "types" / "projects" / "workspace.ts").read_text(encoding="utf-8")
     pane_union = re.search(r"export type ProjectChangePane =([^;]+);", types_source)
     assert pane_union is not None
     events_source = (_FRONTEND_SRC / "i18n" / "en" / "events.ts").read_text(encoding="utf-8")

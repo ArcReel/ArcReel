@@ -24,7 +24,7 @@ from lib.project.project_manager import ProjectManager
 from lib.speech.narration_delivery import register_narration_audio_transactionally
 from server.services.project.project_archive import ProjectArchiveService
 from tests.integration.lib.artifacts.test_video_artifact_commit import _currency, _seed_current
-from tests.integration.server.routers.test_shot_uploads_currency import _client, _upload
+from tests.integration.server.routers.generation.test_shot_uploads_currency import _client, _upload
 from tests.unit.lib.speech.test_narration_delivery import _narrator_preparation
 
 Registered = tuple[Path, ArtifactKey, str]

@@ -4,9 +4,9 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { API } from "@/api";
 import { errMsg, voidCall } from "@/utils/async";
-import { ProviderIcon } from "@/components/shared/ProviderIcon";
-import { ProviderPolicyNotice } from "@/components/shared/ProviderPolicyNotice";
-import { PROVIDER_POLICY_NOTICES } from "@/components/shared/providerPolicyNotices";
+import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
+import { ProviderPolicyNotice } from "@/components/shared/model-config/ProviderPolicyNotice";
+import { PROVIDER_POLICY_NOTICES } from "@/components/shared/model-config/providerPolicyNotices";
 import { CredentialList } from "@/components/pages/CredentialList";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ProviderConfigDetail, ProviderField, ProviderMultiplierInfo } from "@/types";
-import { parseMultiplier } from "@/utils/multiplier";
+import { parseMultiplier } from "@/utils/providers/multiplier";
 
 const MEDIA_TYPE_ORDER = ["image", "video", "text", "audio"];
 const MEDIA_TYPE_LABEL_KEY: Record<string, string> = {

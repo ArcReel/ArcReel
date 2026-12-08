@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from lib.db import get_async_session
 from lib.db.models.credential import ProviderCredential
 from lib.db.repositories.credential_repository import CredentialRepository
-from server.routers import providers
+from server.routers.providers import providers
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 
 
@@ -64,7 +64,10 @@ class TestListCredentials:
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.list_by_provider = AsyncMock(return_value=[_fake_cred()])
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.get("/api/v1/providers/gemini-aistudio/credentials")
         assert resp.status_code == 200
         body = resp.json()
@@ -87,7 +90,10 @@ class TestCreateCredential:
         app, session = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.create = AsyncMock(return_value=_fake_cred(is_active=first))
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post(
                 "/api/v1/providers/gemini-aistudio/credentials",
                 json={"name": "测试Key", "api_key": "AIza-new"},
@@ -101,7 +107,10 @@ class TestCreateCredential:
     def test_requires_name(self):
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post(
                 "/api/v1/providers/gemini-aistudio/credentials",
                 json={"api_key": "AIza-new"},
@@ -134,7 +143,10 @@ class TestKlingTwoSecretCredential:
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.create = AsyncMock(return_value=_fake_kling_cred())
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post(
                 "/api/v1/providers/kling/credentials",
                 json={"name": "可灵账号", "access_key": "AK-new", "secret_key": "SK-new"},
@@ -149,7 +161,10 @@ class TestKlingTwoSecretCredential:
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.create = AsyncMock(return_value=_fake_kling_cred())
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post(
                 "/api/v1/providers/kling/credentials",
                 json={"name": "  可灵账号  ", "access_key": "  AK-new\n", "secret_key": "\tSK-new "},
@@ -164,7 +179,10 @@ class TestKlingTwoSecretCredential:
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.list_by_provider = AsyncMock(return_value=[_fake_kling_cred()])
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.get("/api/v1/providers/kling/credentials")
         assert resp.status_code == 200
         cred = resp.json()["credentials"][0]
@@ -180,7 +198,10 @@ class TestKlingTwoSecretCredential:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"secret_key": "SK-rotated"},
@@ -195,7 +216,10 @@ class TestKlingTwoSecretCredential:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"secret_key": "  SK-rotated\n"},
@@ -215,7 +239,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_cred(provider="kling", api_key="AK-old"))
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"access_key": "AK-new", "secret_key": "SK-new"},
@@ -232,7 +259,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"api_key": "AK-bearer"},
@@ -249,7 +279,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"api_key": "AK-bearer", "access_key": "AK-new", "secret_key": "SK-new"},
@@ -263,7 +296,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"secret_key": "SK-rotated"},
@@ -280,7 +316,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"name": "改名"},
@@ -294,7 +333,10 @@ class TestCredentialGroupSwitch:
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.create = AsyncMock(return_value=_fake_kling_cred())
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post(
                 "/api/v1/providers/kling/credentials",
                 json={"name": "可灵账号", "api_key": "AK-bearer", "access_key": "AK-new", "secret_key": "SK-new"},
@@ -308,7 +350,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_cred(provider="gemini-aistudio"))
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/gemini-aistudio/credentials/1",
                 json={"api_key": "AIza-new"},
@@ -325,7 +370,10 @@ class TestCredentialGroupSwitch:
             return_value=_fake_kling_cred(api_key="AK-old", access_key="AK-legacy", secret_key="SK-legacy")
         )
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"api_key": "AK-rotated"},
@@ -342,7 +390,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_kling_cred())
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/1",
                 json={"api_key": "AK-bearer", "secret_key": "SK-stray"},
@@ -355,7 +406,10 @@ class TestCredentialGroupSwitch:
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.create = AsyncMock(return_value=_fake_kling_cred())
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post(
                 "/api/v1/providers/kling/credentials",
                 json={"name": "可灵账号", "api_key": "AK-bearer", "access_key": "AK-stray"},
@@ -369,7 +423,10 @@ class TestCredentialGroupSwitch:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=None)
         mock_repo.update = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.patch(
                 "/api/v1/providers/kling/credentials/999",
                 json={"api_key": "AK-bearer", "access_key": "AK-new", "secret_key": "SK-new"},
@@ -384,7 +441,10 @@ class TestActivateCredential:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_cred(provider="gemini-aistudio"))
         mock_repo.activate = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post("/api/v1/providers/gemini-aistudio/credentials/1/activate")
         assert resp.status_code == 204
 
@@ -392,7 +452,10 @@ class TestActivateCredential:
         app, _ = _make_app()
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=None)
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.post("/api/v1/providers/gemini-aistudio/credentials/999/activate")
         assert resp.status_code == 404
 
@@ -403,6 +466,9 @@ class TestDeleteCredential:
         mock_repo = MagicMock(spec=CredentialRepository)
         mock_repo.get_by_id = AsyncMock(return_value=_fake_cred())
         mock_repo.delete = AsyncMock()
-        with patch("server.routers.providers.CredentialRepository", return_value=mock_repo), TestClient(app) as client:
+        with (
+            patch("server.routers.providers.providers.CredentialRepository", return_value=mock_repo),
+            TestClient(app) as client,
+        ):
             resp = client.delete("/api/v1/providers/gemini-aistudio/credentials/1")
         assert resp.status_code == 204

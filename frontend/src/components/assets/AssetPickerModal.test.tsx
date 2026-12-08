@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import type { Asset } from "@/types/asset";
+import type { Asset } from "@/types/assets/asset";
 import { AssetPickerModal } from "./AssetPickerModal";
 
 function makeAsset(id: string, name: string): Asset {

@@ -214,7 +214,7 @@ from lib.workflow.workflow_plan import (
     WorkflowPlanRequest,
 )
 from lib.workflow.workflow_state import WorkflowRequestError, planning_docs
-from server.episode_params import EPISODE_ID_DESCRIPTION, PositiveEpisode
+from server.http.episode_params import EPISODE_ID_DESCRIPTION, PositiveEpisode
 from server.services.admission.asset_prompt_preview import render_asset_prompt
 from server.services.admission.image_references import project_image_lane
 from server.services.admission.prompt_preview import (
@@ -756,8 +756,8 @@ class ProjectCostResult(BaseModel):
 async def _localize_project_tasks(tasks: list[dict[str, Any]], services: Services) -> list[dict[str, Any]]:
     from lib.db.repositories.display_names import build_display_names
     from lib.i18n import DEFAULT_LOCALE
-    from server.i18n import load_display_names_or_builtin
-    from server.routers.tasks import localize_task
+    from server.http.i18n import load_display_names_or_builtin
+    from server.routers.generation.tasks import localize_task
     from server.services.project.episode_item_refs import with_episode_item_refs
 
     try:
@@ -892,7 +892,7 @@ async def get_project_cost(
 ) -> ToolOutcome[ProjectCostResult]:
     """查询当前项目费用估算与使用记录（只读，严格限定在当前项目内）。"""
     from lib.db.repositories.usage_repo import UsageCursor, UsageCursorError, UsageFilters, UsageRepository
-    from server.routers.usage import multi, utc_instant
+    from server.routers.system.usage import multi, utc_instant
     from server.services.admission.cost_estimation import CostEstimationService
     from server.services.project.episode_item_refs import with_episode_item_refs
 

@@ -157,7 +157,7 @@ def test_ci_recording_inputs_match_local_gate() -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        "server/routers/auth.py",
+        "server/routers/system/auth.py",
         "lib/db/session.py",
         "packages/arcreel-catalog-core/src/schema.py",
         "frontend/e2e/fixtures/recorded/auth-status.json",

@@ -8,7 +8,7 @@ import {
   useActiveResourceIds,
   selectHasActiveTaskForScriptFile,
 } from "@/stores/tasks-store";
-import type { GridGeneration } from "@/types/grid";
+import type { GridGeneration } from "@/types/generation/grid";
 import type { TaskItem } from "@/types";
 import { GridPreviewPanel } from "./GridPreviewPanel";
 import { gridImageAspect } from "./grid-preview-model";

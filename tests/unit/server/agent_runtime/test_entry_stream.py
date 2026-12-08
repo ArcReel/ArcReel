@@ -11,9 +11,9 @@ from fastapi.testclient import TestClient
 from server.agent_runtime.event_log import EventLogService, EventLogStore
 from server.agent_runtime.models import Heartbeat, LiveMessage, SubscriptionReady
 from server.agent_runtime.service import AssistantService
-from server.auth import CurrentUserInfo, get_current_user
-from server.i18n import get_translator
-from server.routers import assistant
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.i18n import get_translator
+from server.routers.agent import assistant
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_session_meta, make_translator
 

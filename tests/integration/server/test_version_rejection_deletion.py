@@ -10,8 +10,8 @@ from lib.artifacts.version_manager import VersionManager
 from lib.project import project_trash
 from lib.project.file_view import move_file_to_trash
 from lib.project.project_manager import ProjectManager
-from server.error_handlers import register_error_handlers
-from server.routers import file_view
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import file_view
 from server.services.currency.video_artifact_currency import VideoArtifactCommitter
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager

@@ -210,7 +210,7 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
     assert env[hdr_var] == "Bearer super-secret-hdr"
 
     assert servers["local-tools"]["command"] == sys.executable
-    assert "server.mcp_stdio_launcher" in servers["local-tools"]["args"][2]
+    assert "server.mcp.mcp_stdio_launcher" in servers["local-tools"]["args"][2]
     launcher_args = servers["local-tools"]["args"]
     assert launcher_args[:2] == ["-I", "-c"]
     assert launcher_args[-2:] == ["--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]

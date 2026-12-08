@@ -8,7 +8,7 @@ import { useEpisodeSurfaceStore } from "@/stores/episode-surface-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { EpisodeSourceReview } from "./EpisodeSourceReview";
 import type { EpisodeMeta } from "@/types";
-import type { EpisodeSourceWriteResult } from "@/types/episodes-view";
+import type { EpisodeSourceWriteResult } from "@/types/projects/episodes-view";
 
 function written(overrides: Partial<EpisodeSourceWriteResult> = {}): EpisodeSourceWriteResult {
   return {

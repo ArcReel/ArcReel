@@ -1,21 +1,25 @@
 /// <reference types="node" />
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { ENQUEUE_METHODS } from "../eslint.config.js";
 
 function taggedEnqueueMethods(): string[] {
-  const path = resolve(process.cwd(), "src/api.ts");
-  const sf = ts.createSourceFile("api.ts", readFileSync(path, "utf8"), ts.ScriptTarget.Latest, true);
+  const apiDir = resolve(process.cwd(), "src/api");
   const names: string[] = [];
-  sf.forEachChild(function visit(node) {
-    const isMethod = ts.isMethodDeclaration(node) || ts.isPropertyDeclaration(node);
-    if (isMethod && ts.getJSDocTags(node).some((t) => t.tagName.text === "enqueue")) {
-      names.push(node.name.getText(sf));
-    }
-    node.forEachChild(visit);
-  });
+  for (const entry of readdirSync(apiDir)) {
+    if (!entry.endsWith(".ts") || entry.endsWith(".test.ts")) continue;
+    const sf = ts.createSourceFile(entry, readFileSync(resolve(apiDir, entry), "utf8"), ts.ScriptTarget.Latest, true);
+    sf.forEachChild(function visit(node) {
+      const isMethod =
+        ts.isMethodDeclaration(node) || ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node);
+      if (isMethod && ts.getJSDocTags(node).some((t) => t.tagName.text === "enqueue")) {
+        names.push(node.name.getText(sf));
+      }
+      node.forEachChild(visit);
+    });
+  }
   return names.sort();
 }
 

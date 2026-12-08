@@ -31,12 +31,12 @@ from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.session_manager import DriverDelegatedSessionRunner, SessionManager
 from server.agent_runtime.session_store import SessionMetaStore
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers.agent_cli import get_cli_manager
-from server.routers.agent_cli import router as agent_cli_router
-from server.routers.api_keys import router as api_keys_router
-from server.routers.mcp_registry import router as mcp_registry_router
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.agent.agent_cli import get_cli_manager
+from server.routers.agent.agent_cli import router as agent_cli_router
+from server.routers.agent.mcp_registry import router as mcp_registry_router
+from server.routers.system.api_keys import router as api_keys_router
 from tests.fakes import use_project_manager
 
 
@@ -425,7 +425,7 @@ async def test_agent_cli_api_status_explicit_path_install_and_manual_policy(
     ],
 )
 async def test_embedded_registry_read_only(session_factory, monkeypatch, method, path, body):
-    from server.auth import create_token
+    from server.http.auth import create_token
 
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-only-registry-signer")
@@ -446,7 +446,7 @@ async def test_embedded_registry_read_only(session_factory, monkeypatch, method,
 
 
 async def test_embedded_agent_cannot_mint_api_key_to_reach_creator_routes(session_factory, monkeypatch):
-    from server.auth import create_token
+    from server.http.auth import create_token
 
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setenv("AUTH_TOKEN_SECRET", "test-only-registry-signer")
@@ -586,7 +586,7 @@ async def test_retirement_removes_only_project_memory(session_factory):
 
 
 def test_windows_launcher_resolves_configured_path(tmp_path, monkeypatch):
-    from server import mcp_stdio_launcher
+    from server.mcp import mcp_stdio_launcher
 
     tool = _make_exec(tmp_path / "sample.exe")
     config = {"command": tool.name, "args": [], "env": {"PATH": str(tmp_path)}, "cwd": None}
@@ -606,7 +606,7 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
     from unittest.mock import AsyncMock
 
     from server.agent_runtime.cli_manager import CliJobStatus
-    from server.auth import EMBEDDED_AGENT_SUB, create_token
+    from server.http.auth import EMBEDDED_AGENT_SUB, create_token
 
     manager = CliLifecycleManager(data_root=tmp_path, version_probe=AsyncMock(return_value="1"))
     job = CliJobStatus("example", "claude_code", "install", "queued", "queued", 0)

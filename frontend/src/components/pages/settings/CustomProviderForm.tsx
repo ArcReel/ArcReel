@@ -38,7 +38,7 @@ import type {
 import { errMsg, voidCall } from "@/utils/async";
 import { DurationParseError } from "@/utils/duration_format";
 import { formatNameList } from "@/utils/list-format";
-import { parseMultiplier } from "@/utils/multiplier";
+import { parseMultiplier } from "@/utils/providers/multiplier";
 import { ConnectivityDiagnosticCard } from "./ConnectivityDiagnosticCard";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { ModelTable } from "./CustomProviderModelTable";

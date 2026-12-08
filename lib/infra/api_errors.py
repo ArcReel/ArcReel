@@ -2,7 +2,7 @@
 
 约定：
 - lib / service 层抛出时只带 i18n key 与 params，不带成品文案；
-- server 注册的 app 级 exception handler（``server/error_handlers.py``）单点完成
+- server 注册的 app 级 exception handler（``server/http/error_handlers.py``）单点完成
   状态码映射、按请求 Accept-Language 翻译与脱敏，路由函数体只保留 happy path；
 - ``str(exc)`` 只进服务端日志，永不面向客户端输出。
 """

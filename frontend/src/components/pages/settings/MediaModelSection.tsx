@@ -14,23 +14,23 @@ import type {
   SystemConfigSettings,
   SystemConfigOptions,
   SystemConfigPatch,
-} from "@/types/system";
-import type { CustomProviderInfo } from "@/types/custom-provider";
-import { ProviderModelSelect } from "@/components/shared/ProviderModelSelect";
+} from "@/types/system/system";
+import type { CustomProviderInfo } from "@/types/providers/custom-provider";
+import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import {
   LayeredModelFields,
   useGenerationTypeBucketLabels,
   type LayeredSubField,
-} from "@/components/shared/LayeredModelFields";
-import { degradeSubFieldsToSaved } from "@/components/shared/model-layers";
-import { TextTierFields } from "@/components/shared/TextTierFields";
-import { videoOptionMetaRenderer } from "@/components/shared/video-option-meta";
-import { VideoModelSpecBar } from "@/components/shared/VideoModelSpecBar";
+} from "@/components/shared/model-config/LayeredModelFields";
+import { degradeSubFieldsToSaved } from "@/components/shared/model-config/model-layers";
+import { TextTierFields } from "@/components/shared/model-config/TextTierFields";
+import { videoOptionMetaRenderer } from "@/components/shared/model-config/video-option-meta";
+import { VideoModelSpecBar } from "@/components/shared/model-config/VideoModelSpecBar";
 import { InlineWarning } from "@/components/shared/InlineWarning";
-import { ModelLifecycleNotice } from "@/components/shared/ModelLifecycleNotice";
+import { ModelLifecycleNotice } from "@/components/shared/model-config/ModelLifecycleNotice";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { RecommendationNotice } from "./RecommendationNotice";
-import { NarrationVoiceInput } from "@/components/shared/NarrationVoiceInput";
+import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { PageShellFooter } from "@/components/shared/page-shell/PageShell";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
@@ -47,8 +47,8 @@ import {
   lookupCatalogVideoAudio,
   lookupResolutions,
   lookupVideoAudioControl,
-} from "@/utils/provider-models";
-import type { ProviderInfo, VideoRoute } from "@/types/provider";
+} from "@/utils/providers/provider-models";
+import type { ProviderInfo, VideoRoute } from "@/types/providers/provider";
 
 const MEDIA_MODEL_KEYS = [
   "default_video_backend",

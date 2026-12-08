@@ -5,9 +5,9 @@ import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
-import { groupBySegmentBreak, computeGridSize, matchGridsForGroup } from "@/utils/grid-layout";
+import { groupBySegmentBreak, computeGridSize, matchGridsForGroup } from "@/utils/media/grid-layout";
 import { GridPreviewPanel } from "./GridPreviewPanel";
-import type { GridCapability, GridGeneration } from "@/types/grid";
+import type { GridCapability, GridGeneration } from "@/types/generation/grid";
 import type { NarrationSegment, DramaScene } from "@/types";
 
 type Segment = NarrationSegment | DramaScene;

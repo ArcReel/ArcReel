@@ -20,7 +20,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { isAssetBusy, useAssetBusy } from "@/components/canvas/lorebook/assetBusyGuard";
 import { errMsg } from "@/utils/async";
-import type { AssetIdentity, AssetType } from "@/types/asset";
+import type { AssetIdentity, AssetType } from "@/types/assets/asset";
 import { ASSET_TYPE_ICON } from "./asset-type-icons";
 import { AssetThumb } from "./AssetThumb";
 

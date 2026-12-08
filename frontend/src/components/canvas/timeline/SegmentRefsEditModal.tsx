@@ -16,11 +16,11 @@ import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
   ThumbnailPreviewGroup,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { Character, Prop, Scene } from "@/types";
-import { type AssetKind, SHEET_FIELD } from "@/types/reference-video";
+import { type AssetKind, SHEET_FIELD } from "@/types/generation/reference-video";
 
 type SegmentAssetKind = Exclude<AssetKind, "product">;
 import { colorForName } from "@/utils/color";

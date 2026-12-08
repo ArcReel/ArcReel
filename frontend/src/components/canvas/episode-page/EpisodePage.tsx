@@ -20,7 +20,7 @@ import { DemoEpisodePlaceholder } from "@/onboarding/DemoEpisodePlaceholder";
 import { useEpisodeSurfaceRequest } from "@/stores/episode-surface-store";
 import { usePromptAuthoringStore } from "@/stores/prompt-authoring-store";
 import type { ProjectData } from "@/types";
-import type { EpisodeScript } from "@/types/script";
+import type { EpisodeScript } from "@/types/projects/script";
 import { LINK_TIME_PARAM, LINK_UNIT_PARAM, parseSeconds } from "@/utils/app-link";
 import { gridStoryboardEnabled, normalizeRoute, type GenerationRoute } from "@/utils/generation-mode";
 import { lazyNamed } from "@/utils/lazy-component";

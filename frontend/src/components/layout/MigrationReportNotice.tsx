@@ -4,7 +4,7 @@ import { Info, Loader2, X } from "lucide-react";
 
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
-import { MigrationReportContent } from "@/components/shared/MigrationReportContent";
+import { MigrationReportContent } from "@/components/shared/project-diagnostics/MigrationReportContent";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

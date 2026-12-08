@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { formatCurrencyAmount } from "@/utils/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import type { BatchAdmissionTier, WorkflowAdmission } from "@/types/workflow";
 import { ProblemList } from "./ProblemList";
 import { EpisodeItemRef } from "@/components/shared/episode-item/EpisodeItemRef";

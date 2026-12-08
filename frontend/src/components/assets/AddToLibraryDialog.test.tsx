@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
-import type { Asset } from "@/types/asset";
+import type { Asset } from "@/types/assets/asset";
 import { AddToLibraryDialog, type LibraryImportPreview } from "./AddToLibraryDialog";
 
 const PREVIEW: LibraryImportPreview = {

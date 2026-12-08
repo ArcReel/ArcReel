@@ -76,7 +76,7 @@ flowchart TB
 
 | 职责 | 入口 |
 | --- | --- |
-| 读写项目、提交任务、记忆检索与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌会话级回环 MCP（`server/session_mcp.py`）与外部 `/mcp` 从同一份声明注册工具，长任务双宿主一律异步提交并返回批次句柄。[ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md)、[ADR 0136](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md) |
+| 读写项目、提交任务、记忆检索与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌会话级回环 MCP（`server/mcp/session_mcp.py`）与外部 `/mcp` 从同一份声明注册工具，长任务双宿主一律异步提交并返回批次句柄。[ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md)、[ADR 0136](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md) |
 | 权威项目状态、准入与宿主无关下一步 | `get_workflow_plan`（`lib/workflow/`）产出结构化步骤、准入与 `next_action`，不硬编码宿主专属子智能体。 |
 | 创作方法、编排配方与视觉审阅 rubric | `agent_runtime_profile/.agents/skills/` 统一维护单源共享技能（含统一 `video-workflow/SKILL.md` 及各专项技能与审阅参考），并经工作流镜像至公开 `ArcReel/skills` 供外部 Agent 复用。 |
 | 跨引擎单层托管编排与只读视觉评审 | 回环 MCP 内置 `delegate_task`（`server/agent_runtime/delegation.py`），`role="review"` 由服务端签发只读 MCP 令牌子集且不挂载第三方 MCP，将高清图与视频联系表隔离在子上下文内。 |

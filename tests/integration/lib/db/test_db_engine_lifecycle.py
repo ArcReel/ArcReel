@@ -32,7 +32,7 @@ from lib.db import (
 from lib.db.engine import register_sqlite_functions
 from lib.infra.api_errors import NotFoundError
 from lib.infra.app_data_dir import reset_for_tests
-from server.error_handlers import register_error_handlers
+from server.http.error_handlers import register_error_handlers
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 

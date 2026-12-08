@@ -20,7 +20,7 @@ vi.mock("@/components/canvas/timeline/VersionTimeMachine", () => ({
   ),
 }));
 
-vi.mock("@/components/shared/PresentationPlayer", () => ({
+vi.mock("@/components/shared/media/PresentationPlayer", () => ({
   PresentationPlayer: ({
     resourceId,
     startAt,

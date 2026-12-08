@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
-import type { AssetType } from "@/types/asset";
+import type { AssetType } from "@/types/assets/asset";
 import { ASSET_TYPE_ICON } from "./asset-type-icons";
 import { AssetThumb } from "./AssetThumb";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";

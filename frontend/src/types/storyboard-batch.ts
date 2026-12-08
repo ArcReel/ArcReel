@@ -1,6 +1,6 @@
 
-import type { CostBreakdown } from "./cost";
-import type { ReferenceBatchEnqueueFailure } from "./reference-video";
+import type { CostBreakdown } from "./generation/cost";
+import type { ReferenceBatchEnqueueFailure } from "./generation/reference-video";
 import type { WorkflowAdmission } from "./workflow";
 
 export type StoryboardBatchKind = "storyboards" | "videos";

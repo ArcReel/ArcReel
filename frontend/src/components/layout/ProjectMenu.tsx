@@ -19,7 +19,7 @@ import { useDemoWorkbench } from "@/onboarding/use-demo-workbench";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectSummary } from "@/types";
 import { errMsg } from "@/utils/async";
-import { getProjectDisplayName } from "@/utils/project-display";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
 
 const CONTENT_MODE_LABEL_KEY = {
   narration: "dashboard:narration_visuals",

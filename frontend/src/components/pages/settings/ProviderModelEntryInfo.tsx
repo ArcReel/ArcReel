@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CatalogEntryPicker } from "@/components/shared/CatalogEntryPicker";
+import { CatalogEntryPicker } from "@/components/shared/model-config/CatalogEntryPicker";
 import type {
   CapabilityKey,
   CatalogEntryHit,

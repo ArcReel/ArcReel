@@ -1,6 +1,6 @@
 import { uid } from "@/utils/id";
 import { parseDurationInput } from "@/utils/duration_format";
-import { parseMultiplier } from "@/utils/multiplier";
+import { parseMultiplier } from "@/utils/providers/multiplier";
 import type {
   BillingMode,
   CapabilityOverrides,

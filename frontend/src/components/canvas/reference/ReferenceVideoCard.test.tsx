@@ -6,7 +6,7 @@ import { API } from "@/api";
 import { ReferenceVideoCard } from "./ReferenceVideoCard";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
-import type { ReferenceVideoUnit } from "@/types/reference-video";
+import type { ReferenceVideoUnit } from "@/types/generation/reference-video";
 
 function mkUnit(overrides: Partial<ReferenceVideoUnit> = {}): ReferenceVideoUnit {
   return {

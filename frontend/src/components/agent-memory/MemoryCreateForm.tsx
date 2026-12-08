@@ -6,7 +6,7 @@ import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { AgentMemoryScope } from "@/types/agent-memory";
+import type { AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
 import { checkNewName, newFileTemplate, type MemoryEntry } from "./memory-files";

@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { settingsSectionPath } from "@/app-routes";
 import { SecondaryRail } from "@/components/shared/master-detail/SecondaryRail";
-import type { AgentMemoryScope } from "@/types/agent-memory";
+import type { AgentMemoryScope } from "@/types/agent/agent-memory";
 
 import { MemorySearchPanel } from "./MemorySearchPanel";
 import { MemoryDetail, MemoryLoadState, useMemoryWorkspace } from "./MemoryWorkspace";

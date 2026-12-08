@@ -1,8 +1,8 @@
 import { API } from "@/api";
 import type { ProjectSettingsTab } from "@/app-routes";
-import { executingImageModel, executingVideoModel } from "@/components/shared/model-layers";
-import type { ModelConfigValue } from "@/components/shared/ModelConfigSection";
-import type { NarrationDeliveryValue } from "@/components/shared/narration-delivery";
+import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
+import type { ModelConfigValue } from "@/components/shared/model-config/ModelConfigSection";
+import type { NarrationDeliveryValue } from "@/components/shared/model-config/narration-delivery";
 import type {
   AutoBackendsResponse,
   CharacterVoiceBinding,

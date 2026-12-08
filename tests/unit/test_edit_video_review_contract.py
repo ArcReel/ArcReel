@@ -3,9 +3,9 @@
 import re
 from pathlib import Path
 
+from server.mcp.session_mcp import REVIEW_ROLE_TOOL_IDS
 from server.media_tools.narration_audio import GenerateNarrationAudioRequest
 from server.media_tools.videos import GenerateVideosRequest
-from server.session_mcp import REVIEW_ROLE_TOOL_IDS
 
 REPO = Path(__file__).resolve().parents[2]
 SKILL = REPO / "agent_runtime_profile/.agents/skills/edit-video/SKILL.md"

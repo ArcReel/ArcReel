@@ -60,7 +60,7 @@ ISOLATED_MCP_STDIO_LAUNCHER_ARGS = (
     "-I",
     "-c",
     f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
-    "from server.mcp_stdio_launcher import main; raise SystemExit(main())",
+    "from server.mcp.mcp_stdio_launcher import main; raise SystemExit(main())",
 )
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024

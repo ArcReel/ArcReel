@@ -4,10 +4,10 @@ import { cn } from "cn";
 import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { Character, CharacterDerivative, Prop, Scene } from "@/types";
-import { type AssetKind, SHEET_FIELD } from "@/types/reference-video";
+import { type AssetKind, SHEET_FIELD } from "@/types/generation/reference-video";
 import { formatReferenceName, referenceInitial, splitDerivativeReference } from "@/utils/reference-mentions";
 
 type ThumbnailAssetKind = Exclude<AssetKind, "product">;
