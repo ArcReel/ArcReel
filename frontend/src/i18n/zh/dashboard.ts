@@ -1701,7 +1701,7 @@ export default {
   usage_subscription_limits_pending: "暂无实时额度窗口数据，发送对话后自动刷新。",
   usage_subscription_resets_at: "重置时间：{{time}}",
   usage_subscription_badge: "订阅",
-  usage_cost_subscription_estimate: "套餐包含（约 {{amount}}）",
+  usage_cost_approximate_amount: "约 {{amount}}",
   agent_default_session_settings: "新会话默认设置",
   usage_cost_subscription_included: "套餐包含",
   usage_subscription_calls_text: "文本 {{count}} 次",

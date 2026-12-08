@@ -108,11 +108,11 @@ export function UsageRecordsCard({
               {showProject && <col />}
               <col />
               <col />
-              <col className="w-36" />
-              <col className="w-16" />
+              <col className="w-28" />
+              <col className="w-26" />
               <col className="w-24" />
-              <col className="w-20" />
-              <col className="w-16" />
+              <col className="w-32" />
+              <col className="w-28" />
             </colgroup>
             <thead>
               <tr className="border-t border-border text-left text-xs font-medium whitespace-nowrap text-muted-foreground">

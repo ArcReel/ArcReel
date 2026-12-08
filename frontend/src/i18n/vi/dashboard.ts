@@ -1697,7 +1697,7 @@ export default {
   usage_subscription_limits_pending: "Chưa có dữ liệu hạn mức trực tiếp; tự cập nhật sau khi trò chuyện.",
   usage_subscription_resets_at: "Đặt lại lúc: {{time}}",
   usage_subscription_badge: "Gói thuê bao",
-  usage_cost_subscription_estimate: "Đã bao gồm (khoảng {{amount}})",
+  usage_cost_approximate_amount: "khoảng {{amount}}",
   agent_default_session_settings: "Cài đặt mặc định cho phiên mới",
   usage_cost_subscription_included: "Gồm trong gói",
   usage_subscription_calls_text: "Văn bản: {{count}}",

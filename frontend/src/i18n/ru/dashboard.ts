@@ -1747,7 +1747,7 @@ export default {
   usage_subscription_limits_pending: "Данных по квотам пока нет; обновятся после диалога.",
   usage_subscription_resets_at: "Сброс: {{time}}",
   usage_subscription_badge: "Подписка",
-  usage_cost_subscription_estimate: "Включено в тариф (≈ {{amount}})",
+  usage_cost_approximate_amount: "≈ {{amount}}",
   agent_default_session_settings: "Настройки новых сессий",
   usage_cost_subscription_included: "Включено в тариф",
   usage_subscription_calls_text: "Текст: {{count}}",

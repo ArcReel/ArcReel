@@ -67,6 +67,7 @@ function record(index: number) {
     finished_at: FIXED_NOW,
     duration_ms: 41_000 + index * 1_000,
     cost_amount: status === "success" ? 3.6 : 0,
+    ...(index === 0 && { billing_mode: "subscription", api_equivalent_cost: 12.8, cost_amount: null }),
     currency: "CNY",
     input_tokens: null,
     output_tokens: null,
@@ -290,6 +291,14 @@ defineRegionScenarios("使用记录", [
     api: STRESS,
     ready: recordsReady,
     act: async (page) => {
+      const estimate = page.getByRole("cell", { name: /套餐包含.*12\.80/ });
+      const fits = await estimate.evaluate((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const bounds = cell.getBoundingClientRect();
+        return [...range.getClientRects()].every((rect) => rect.left >= bounds.left && rect.right <= bounds.right);
+      });
+      expect(fits, "套餐说明与估算金额应完整显示在费用列内").toBe(true);
       for (const header of await page.getByRole("columnheader").all()) {
         const box = await header.boundingBox();
         expect(box?.height ?? 0).toBeLessThan(40);

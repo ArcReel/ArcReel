@@ -10,13 +10,17 @@ const providerLabel = (provider: string | null) =>
   provider === "google" ? "Google" : (provider ?? "—");
 
 describe("RecordRow", () => {
-  it("labels the API equivalent of a subscription call as an estimate", () => {
+  it.each([
+    [12.8, /^套餐包含\s*约 CN¥12\.80$/],
+    [0, /^套餐包含\s*约 CN¥0\.00$/],
+    [null, "套餐包含"],
+  ] as const)("shows the subscription cost cell for a %s estimate", (estimate, name) => {
     render(
       <table>
         <tbody>
           <RecordRow
             record={usageRecordToView(makeUsageRecord({
-              billing_mode: "subscription", cost_amount: null, api_equivalent_cost: 1.23,
+              billing_mode: "subscription", cost_amount: null, api_equivalent_cost: estimate, currency: "CNY",
             }))}
             layout="table"
             providerLabel={providerLabel}
@@ -24,7 +28,7 @@ describe("RecordRow", () => {
         </tbody>
       </table>,
     );
-    expect(screen.getByText(/套餐包含（约 .*1.23）/)).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name })).toBeInTheDocument();
   });
 
   it("stacks target and model and opens the detail from anywhere on the row", async () => {

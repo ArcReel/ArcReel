@@ -1701,7 +1701,7 @@ export default {
   usage_subscription_limits_pending: "No live limit window data yet; updates automatically after chatting.",
   usage_subscription_resets_at: "Resets at: {{time}}",
   usage_subscription_badge: "Subscription",
-  usage_cost_subscription_estimate: "Included (~{{amount}})",
+  usage_cost_approximate_amount: "~{{amount}}",
   agent_default_session_settings: "New session defaults",
   usage_cost_subscription_included: "Included in plan",
   usage_subscription_calls_text: "Text: {{count}}",
