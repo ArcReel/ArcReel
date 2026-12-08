@@ -5,7 +5,13 @@ from typing import NamedTuple
 
 from sqlalchemy import String, cast, delete, literal, or_, select
 
-from lib.custom_provider import CUSTOM_ENDPOINT_KEY_PREFIX, is_custom_provider, make_provider_id, parse_provider_id
+from lib.backends.builtin_endpoints import CUSTOM_ENDPOINT_KEYS_BY_MEDIA_TYPE
+from lib.backends.providers import (
+    CUSTOM_ENDPOINT_KEY_PREFIX,
+    is_custom_provider,
+    make_provider_id,
+    parse_provider_id,
+)
 from lib.db.models.config import ProviderConfig
 from lib.db.models.custom_endpoint import CustomEndpoint
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
@@ -21,9 +27,7 @@ def _media_type_endpoint_filter(media_type: str):
     这个镜像列上（``docs/adr/0067``），一份 workflow 产图还是产视频由定义自己说了算、从键上
     推不出来。故按 ``ce-<id>`` 与镜像列匹配，而不是按键前缀一律记作视频。
     """
-    from lib.custom_provider.endpoints import ENDPOINT_KEYS_BY_MEDIA_TYPE
-
-    builtin = CustomProviderModel.endpoint.in_(ENDPOINT_KEYS_BY_MEDIA_TYPE.get(media_type, ()))
+    builtin = CustomProviderModel.endpoint.in_(CUSTOM_ENDPOINT_KEYS_BY_MEDIA_TYPE.get(media_type, ()))
     custom = select(literal(CUSTOM_ENDPOINT_KEY_PREFIX).concat(cast(CustomEndpoint.id, String))).where(
         CustomEndpoint.media_type == media_type
     )

@@ -120,6 +120,9 @@ BACKEND_TRIGGERS = (
     "frontend/src/data/example-templates/*",
     "frontend/src/test/contracts/*",
 )
+CI_WORKFLOW_PROMOTE = (".github/*", ".gitignore")
+DOCKER_ONLY_PATHS = ("Dockerfile", ".dockerignore", "public/*")
+
 TRIGGERS: dict[str, tuple[str, ...]] = {
     "backend": (*BACKEND_TRIGGERS, "evals/*"),
     "market-core": ("packages/arcreel-market-core/*", ".python-version"),
@@ -127,14 +130,6 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
     "workflows": (".github/*", ".pre-commit-config.yaml"),
     "frontend": ("frontend/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
-    "e2e-live": (
-        "frontend/e2e/live/*",
-        "frontend/playwright.config.ts",
-        "frontend/e2e/support/viewports.ts",
-        "frontend/package.json",
-        "frontend/pnpm-lock.yaml",
-        "frontend/pnpm-workspace.yaml",
-    ),
     "e2e-freshness": (*BACKEND_TRIGGERS, "frontend/e2e/fixtures/recorded/*"),
     "e2e-record": (
         "scripts/e2e_record_backend.py",
@@ -161,7 +156,7 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
 
 
 def _unknown(path: str) -> bool:
-    if path.endswith(".md") or path.startswith("docs/"):
+    if path.endswith(".md") or path.startswith("docs/") or _matches(path, DOCKER_ONLY_PATHS):
         return False
     return not any(_matches(path, patterns) for patterns in TRIGGERS.values())
 
@@ -174,8 +169,12 @@ def select_domains(paths: Iterable[str]) -> list[str]:
         for name, patterns in TRIGGERS.items()
         if any(fnmatch.fnmatchcase(path, pattern) for path in changed for pattern in patterns)
     }
+    if any(_matches(path, CI_WORKFLOW_PROMOTE) for path in changed):
+        hit.update(("backend", "frontend", "website", "e2e-freshness"))
     if any(_unknown(path) for path in changed):
         hit.update(("backend", "frontend", "e2e-freshness"))
+    if "backend" in hit or "frontend" in hit:
+        hit.add("e2e-live")
     if "e2e-record" in hit:
         hit.add("e2e-freshness")
     hit.update(ALWAYS_WHEN_CHANGED)

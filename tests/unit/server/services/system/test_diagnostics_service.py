@@ -132,3 +132,11 @@ def test_collect_preserves_four_slash_sqlite_url_when_masking_query(
 
     assert "secret123" not in db_line
     assert db_line == "Database URL: sqlite+aiosqlite:////var/lib/arcreel/arcreel.db?mode=ro&token=%E2%80%A2%E2%80%A2"
+
+
+def test_collect_uses_injected_agent_engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path))
+    reset_for_tests()
+
+    text = diag_mod.collect_diagnostics(agent_engines=lambda: "claude, codex")
+    assert "Agent engines: claude, codex" in text.splitlines()

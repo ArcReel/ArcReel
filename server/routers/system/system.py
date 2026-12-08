@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from server.http.i18n import Translator
+from server.routers.agent.assistant import get_assistant_service
 from server.services.system.diagnostics import collect_diagnostics
 
 router = APIRouter()
@@ -20,6 +21,11 @@ router = APIRouter()
 _MAX_FILE_BYTES = 100 * 1024 * 1024
 _SPOOL_MAX = 50 * 1024 * 1024
 _LOG_GLOB = "arcreel.log*"
+
+
+def _agent_engines() -> str:
+    caps = get_assistant_service().session_manager.drivers.list_capabilities()
+    return ", ".join(sorted(c.engine_kind for c in caps)) if caps else "<none>"
 
 
 def _write_diagnostics_zip(spooled: IO[bytes], log_dir: Path) -> None:
@@ -36,7 +42,7 @@ def _write_diagnostics_zip(spooled: IO[bytes], log_dir: Path) -> None:
                     continue
                 zf.write(path, arcname=f"logs/{path.name}")
 
-        diagnostics_text = collect_diagnostics()
+        diagnostics_text = collect_diagnostics(agent_engines=_agent_engines)
         if diagnostics_lines:
             diagnostics_text += "\n" + "\n".join(diagnostics_lines) + "\n"
         zf.writestr("diagnostics.txt", diagnostics_text)

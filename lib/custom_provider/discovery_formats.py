@@ -12,13 +12,8 @@ ComfyUI 服务只认 workflow 提交。把两者配错在保存期毫无征兆�
 """
 
 from arcreel_market_core.endpoint_definition import COMFYUI_KIND
-
-COMFYUI_DISCOVERY_FORMAT = "comfyui"
-
-
-def is_comfyui_protocol(discovery_format: str) -> bool:
-    """该供应商是否声明了 ComfyUI 协议。"""
-    return discovery_format == COMFYUI_DISCOVERY_FORMAT
+from lib.backends.providers import COMFYUI_DISCOVERY_FORMAT as COMFYUI_DISCOVERY_FORMAT
+from lib.backends.providers import is_comfyui_protocol as is_comfyui_protocol
 
 
 def endpoint_attachment_holds(*, endpoint_kind: str, discovery_format: str) -> bool:

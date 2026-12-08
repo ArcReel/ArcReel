@@ -144,7 +144,7 @@ async def _idle_in_process(names: list[str], episode: int, reps: int) -> dict[st
 
 def cmd_idle(a: argparse.Namespace) -> dict[str, Any]:
     _ensure(a)
-    names = a.only or list(ENDPOINTS)
+    names: list[str] = list(a.only or ENDPOINTS)
     print(f"\n== idle: first open after restart (one fresh process per endpoint), episode={a.ep} ==", flush=True)
     first: dict[str, Any] = {}
     for name in names:
@@ -294,8 +294,8 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
         for name in names:
             await _timed(c, None, name, a.ep)
         loop = asyncio.get_running_loop()
-        executor = loop._default_executor
-        workers = executor._max_workers if executor else None
+        executor = getattr(loop, "_default_executor", None)
+        workers = getattr(executor, "_max_workers", None)
         print(f"os.cpu_count()={os.cpu_count()} default executor max_workers={workers}", flush=True)
         probe.reset_compute_max()
         probe.manifest_lock_wait_s = 0.0

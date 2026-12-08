@@ -15,6 +15,7 @@ from sqlalchemy import (
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Mapped, mapped_column
 
+from lib.backends.providers import make_provider_id
 from lib.db.base import Base, TimestampMixin
 
 
@@ -50,8 +51,6 @@ class CustomProvider(TimestampMixin, Base):
 
     @property
     def provider_id(self) -> str:
-        from lib.custom_provider import make_provider_id
-
         return make_provider_id(self.id)
 
 

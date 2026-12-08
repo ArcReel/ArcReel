@@ -2,16 +2,11 @@
 
 import re
 
+from lib.backends.providers import CUSTOM_ENDPOINT_KEY_PREFIX as CUSTOM_ENDPOINT_KEY_PREFIX
 from lib.backends.providers import CUSTOM_PROVIDER_PREFIX as CUSTOM_PROVIDER_PREFIX
 from lib.backends.providers import is_custom_provider as is_custom_provider
+from lib.backends.providers import make_provider_id as make_provider_id
 from lib.backends.providers import parse_provider_id as parse_provider_id
-
-CUSTOM_ENDPOINT_KEY_PREFIX = "ce-"
-
-
-def make_provider_id(db_id: int) -> str:
-    """构造自定义供应商的 provider_id 字符串，如 'custom-3'。"""
-    return f"{CUSTOM_PROVIDER_PREFIX}{db_id}"
 
 
 def make_endpoint_key(db_id: int) -> str:

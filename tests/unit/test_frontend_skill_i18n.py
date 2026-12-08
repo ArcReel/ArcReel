@@ -1,7 +1,7 @@
 """Cross-check that every user-invocable agent skill has frontend display name & description.
 
 The single source of truth is the set of ``SKILL.md`` files under
-``agent_runtime_profile/.claude/skills/`` whose YAML frontmatter declares
+``agent_runtime_profile/.agents/skills/`` whose YAML frontmatter declares
 ``user-invocable: true`` (the default when the field is absent). The frontend
 renders each skill via i18n ``dashboard:skill_name_<id>`` and
 ``dashboard:skill_desc_<id>`` where the id is the skill directory name with

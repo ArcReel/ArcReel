@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from arcreel_catalog_core import BUILTIN_ENDPOINTS, BUILTIN_PROVIDER_ENDPOINTS
 from lib.catalog import query as catalog
@@ -40,6 +41,38 @@ PROVIDER_ONLY_ENDPOINTS: Mapping[str, str] = {
         "ark-agent-plan-tts",
     )
 }
+
+CUSTOM_ONLY_ENDPOINTS: Mapping[str, str] = MappingProxyType(
+    {
+        "openai-tts": "audio",
+        "openai-chat-image": "image",
+        "openai-images-edits": "image",
+        "openai-images-generations": "image",
+        "openrouter-images": "image",
+        "newapi-video": "video",
+        "openrouter-video": "video",
+        "v2-video-generations": "video",
+        "xai-video": "video",
+    }
+)
+
+CUSTOM_ENDPOINT_MEDIA_TYPES: Mapping[str, str] = MappingProxyType(
+    {
+        **{
+            endpoint: spec.media_type
+            for endpoint, spec in BUILTIN_ENDPOINTS.items()
+            if endpoint not in PROVIDER_ONLY_ENDPOINTS
+        },
+        **CUSTOM_ONLY_ENDPOINTS,
+    }
+)
+
+CUSTOM_ENDPOINT_KEYS_BY_MEDIA_TYPE: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        media_type: tuple(k for k, mt in CUSTOM_ENDPOINT_MEDIA_TYPES.items() if mt == media_type)
+        for media_type in dict.fromkeys(CUSTOM_ENDPOINT_MEDIA_TYPES.values())
+    }
+)
 
 
 PROVIDER_ENDPOINTS: dict[tuple[str, str], ProviderEndpoints] = {

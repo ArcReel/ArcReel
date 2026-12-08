@@ -10,6 +10,7 @@ from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lib.backends.providers import is_comfyui_protocol, is_custom_provider, parse_provider_id
 from lib.config.repository import ProviderConfigRepository
 
 PROVIDER_MULTIPLIER_KEY: Final = "price_multiplier"
@@ -22,18 +23,13 @@ def default_provider_multiplier(provider_id: str, *, discovery_format: str | Non
     不上模型条目，默认倍率为 0，调用记 0 而不是未定价；用户按租用算力计价时可以改成非 0。
     """
     del provider_id
-    if discovery_format is not None:
-        from lib.custom_provider.discovery_formats import is_comfyui_protocol
-
-        if is_comfyui_protocol(discovery_format):
-            return 0.0
+    if discovery_format is not None and is_comfyui_protocol(discovery_format):
+        return 0.0
     return 1.0
 
 
 async def get_default_provider_multiplier(session: AsyncSession, provider_id: str) -> float:
     """供应商的默认倍率；自定义供应商按它的模型发现协议定，见 :func:`default_provider_multiplier`。"""
-    from lib.custom_provider import is_custom_provider, parse_provider_id
-
     discovery_format: str | None = None
     if is_custom_provider(provider_id):
         from lib.db.repositories.custom_provider_repo import CustomProviderRepository

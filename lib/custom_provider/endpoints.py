@@ -1642,7 +1642,22 @@ ENDPOINT_KEYS_BY_MEDIA_TYPE: dict[str, tuple[str, ...]] = {
 
 
 def _validate_registry() -> None:
-    """import 期校验内置注册表的不变式。"""
+    """import 期校验内置注册表的不变式，并核对与底层端点媒体类型索引严格一致。"""
+    from lib.backends.builtin_endpoints import CUSTOM_ENDPOINT_MEDIA_TYPES
+
+    actual_media_types = {key: spec.media_type for key, spec in ENDPOINT_REGISTRY.items()}
+    if actual_media_types != dict(CUSTOM_ENDPOINT_MEDIA_TYPES):
+        only_reg = sorted(actual_media_types.keys() - CUSTOM_ENDPOINT_MEDIA_TYPES.keys())
+        only_idx = sorted(CUSTOM_ENDPOINT_MEDIA_TYPES.keys() - actual_media_types.keys())
+        mismatched = sorted(
+            k
+            for k in actual_media_types.keys() & CUSTOM_ENDPOINT_MEDIA_TYPES.keys()
+            if actual_media_types[k] != CUSTOM_ENDPOINT_MEDIA_TYPES[k]
+        )
+        raise ValueError(
+            "ENDPOINT_REGISTRY 与 lib.backends.builtin_endpoints.CUSTOM_ENDPOINT_MEDIA_TYPES 不一致："
+            f"only_registry={only_reg}, only_index={only_idx}, mismatched={mismatched}"
+        )
     for key, spec in ENDPOINT_REGISTRY.items():
         if is_custom_endpoint(key):
             raise ValueError(f"builtin endpoint key {key!r} must not use the custom endpoint prefix")

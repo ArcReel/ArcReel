@@ -13,6 +13,7 @@ from scripts.gate import DOMAINS, TRIGGERS, select_domains
 
 _REPO = Path(__file__).resolve().parents[3]
 _CI_FILTER = _REPO / ".github" / "actions" / "domain-filter" / "action.yml"
+_CI_WORKFLOW = _REPO / ".github" / "workflows" / "test.yml"
 
 
 def _ci_filters() -> dict[str, list[str]]:
@@ -33,23 +34,45 @@ def test_triggers_only_name_known_domains() -> None:
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("lib/foo.py", ["backend", "tests", "conventions", "e2e-freshness"]),
-        ("evals/agent_runtime_profile/evals/evals.json", ["backend", "tests", "conventions"]),
+        ("lib/foo.py", ["backend", "tests", "conventions", "e2e-live", "e2e-freshness"]),
+        ("evals/agent_runtime_profile/evals/evals.json", ["backend", "tests", "conventions", "e2e-live"]),
         ("docs/agents/testing.md", ["tests", "conventions"]),
-        ("packages/arcreel-market-core/src/x.py", ["backend", "market-core", "tests", "conventions", "e2e-freshness"]),
+        (
+            "packages/arcreel-market-core/src/x.py",
+            ["backend", "market-core", "tests", "conventions", "e2e-live", "e2e-freshness"],
+        ),
         (
             "packages/arcreel-catalog-core/src/x.py",
-            ["backend", "catalog-core", "tests", "conventions", "e2e-freshness"],
+            ["backend", "catalog-core", "tests", "conventions", "e2e-live", "e2e-freshness"],
         ),
-        ("frontend/src/i18n/zh/dashboard.ts", ["backend", "tests", "conventions", "frontend", "e2e-freshness"]),
-        ("frontend/e2e/record-fixtures.ts", ["tests", "conventions", "frontend", "e2e-freshness", "e2e-record"]),
+        (
+            "frontend/src/i18n/zh/dashboard.ts",
+            ["backend", "tests", "conventions", "frontend", "e2e-live", "e2e-freshness"],
+        ),
+        (
+            "frontend/e2e/record-fixtures.ts",
+            ["tests", "conventions", "frontend", "e2e-live", "e2e-freshness", "e2e-record"],
+        ),
         ("frontend/e2e/live/backend.py", ["tests", "conventions", "frontend", "e2e-live"]),
-        ("frontend/src/a.tsx", ["tests", "conventions", "frontend"]),
+        ("frontend/src/a.tsx", ["tests", "conventions", "frontend", "e2e-live"]),
         (
             ".python-version",
-            ["backend", "market-core", "catalog-core", "tests", "conventions", "e2e-freshness", "e2e-record"],
+            [
+                "backend",
+                "market-core",
+                "catalog-core",
+                "tests",
+                "conventions",
+                "e2e-live",
+                "e2e-freshness",
+                "e2e-record",
+            ],
         ),
-        (".github/workflows/test.yml", ["tests", "conventions", "workflows"]),
+        (
+            ".github/workflows/test.yml",
+            ["backend", "tests", "conventions", "workflows", "frontend", "website", "e2e-live", "e2e-freshness"],
+        ),
+        ("Dockerfile", ["tests", "conventions"]),
         ("CONTRIBUTING.md", ["tests", "conventions", "website"]),
     ],
 )
@@ -63,6 +86,7 @@ def test_select_domains_merges_paths() -> None:
         "tests",
         "conventions",
         "frontend",
+        "e2e-live",
         "e2e-freshness",
     ]
 
@@ -153,6 +177,20 @@ def test_recording_inputs_trigger_double_recording(path):
 
 def test_ci_recording_inputs_match_local_gate() -> None:
     assert set(_ci_filters()["recording"]) == set(TRIGGERS["e2e-record"])
+
+
+def test_ci_e2e_live_triggers_match_local_gate() -> None:
+    workflow = yaml.safe_load(_CI_WORKFLOW.read_text(encoding="utf-8"))
+    condition = workflow["jobs"]["e2e-live"]["if"]
+    assert "needs.changes.outputs.backend == 'true'" in condition
+    assert "needs.changes.outputs.frontend == 'true'" in condition
+    filters = _ci_filters()
+    for ci_domain in ("backend", "frontend", "workflow"):
+        for pattern in filters[ci_domain]:
+            sample = _sample_path(pattern)
+            assert "e2e-live" in select_domains([sample]), f"{ci_domain}:{pattern}"
+    for docker_only in ("Dockerfile", ".dockerignore", "public/logo.png"):
+        assert "e2e-live" not in select_domains([docker_only]), docker_only
 
 
 @pytest.mark.parametrize(

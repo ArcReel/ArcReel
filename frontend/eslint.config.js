@@ -282,6 +282,7 @@ export default tseslint.config(
       "coverage/**",
       "node_modules/**",
       "**/*.config.*",
+      ".dependency-cruiser.mjs",
     ],
   },
 
