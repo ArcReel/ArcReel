@@ -55,6 +55,7 @@ from server.agent_runtime.session_manager import (
     SessionTranscriptTransferError,
     UnrecordedMessageError,
 )
+from server.auth import reject_embedded_agent
 from server.i18n import Translator, get_locale
 from server.routers.agent_config import raise_unsupported_agent_effort
 
@@ -77,7 +78,7 @@ def _account_conflict(exc: EngineAccountMismatchError) -> ConflictError:
     return ConflictError("agent_session_account_changed")
 
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(reject_embedded_agent)])
 
 assistant_service = AssistantService(project_root=PROJECT_ROOT)
 

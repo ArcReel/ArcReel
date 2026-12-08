@@ -1018,7 +1018,7 @@ MESSAGES = {
     "agent_capability_unsupported_queue_withdrawal": "Engine Agent đã chọn ({engine}) không thể rút lại tin nhắn đang chờ.",
     "agent_capability_unsupported_interrupt": "Engine Agent đã chọn ({engine}) không thể ngắt câu trả lời đang chạy.",
     "agent_session_busy_switch_blocked": "Không thể đổi cấu hình phiên khi đang chạy hoặc còn tin nhắn trong hàng đợi. Hãy đợi phiên rảnh rồi thử lại.",
-    "agent_session_busy_credential_rotated": "Thông tin xác thực gắn với phiên này vừa được cập nhật trong lúc đang chạy. Hãy đợi lượt hiện tại kết thúc rồi thử gửi lại.",
+    "agent_session_busy_credential_rotated": "Thông tin xác thực gắn với phiên này vừa được cập nhật trong lúc đang chạy. Hãy xử lý mọi yêu cầu phê duyệt đang chờ, đợi lượt hiện tại kết thúc rồi thử lại.",
     "agent_reasoning_effort_unsupported_with_allowed": "Mô hình {model} không hỗ trợ mức suy luận {effort}. Hãy chọn một mức có sẵn: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Mô hình {model} không hỗ trợ chỉ định mức suy luận {effort}. Hãy chọn Mặc định (không đặt).",
     "agent_session_config_switch_failed": "Không thể áp dụng thay đổi cấu hình phiên. Cấu hình trước đó đã được giữ nguyên.",

@@ -382,9 +382,30 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                 ),
             )
             assert delegated_codex.problem is None
+            host_direct_parent = await service.meta_store.create(
+                "demo", "host-direct-parent", source_kind="direct", engine_kind="claude_code"
+            )
+            delegated_host_general = await orchestrator.delegate(
+                DelegateTaskRequest(role="general", task="inherit host-direct source", mode="wait"),
+                scope=scope,
+                caller=CallerContext(
+                    user_id=DEFAULT_USER_ID,
+                    source="session_mcp",
+                    session_id=host_direct_parent.id,
+                    tool_call_id="toolu_seam_direct_general",
+                    role="main",
+                ),
+            )
+            assert delegated_host_general.problem is None
+            assert delegated_host_general.value is not None
+            assert delegated_host_general.value.status == "completed"
             await orchestrator.drain()
             await service.wakeup_coordinator.drain()
 
+        assert any(
+            spec.role == "general" and spec.api_binding is None and spec.connection is None
+            for spec in claude.opened_specs
+        )
         assert any(
             spec.role == "review" and spec.api_binding is not None and spec.api_binding.credential_id == ant_cred_a_id
             for spec in claude.opened_specs
@@ -486,6 +507,9 @@ async def test_embedded_agent_auth_guards_block_provider_writes_but_allow_adapt_
     register_error_handlers(app)
     for mod in (providers, provider_models, custom_providers, system_config, custom_endpoints, endpoint_tests):
         app.include_router(mod.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(
+        assistant.router, prefix="/api/v1/projects/{project_name}/assistant", dependencies=AUTH_DEPENDENCIES
+    )
 
     async def _override_db():
         async with factory() as session:
@@ -545,6 +569,37 @@ async def test_embedded_agent_auth_guards_block_provider_writes_but_allow_adapt_
                 ),
                 ("POST", "/api/v1/custom-providers/1/test", None),
                 ("POST", "/api/v1/system/text-model-test", {"backend": "anthropic/claude-sonnet-4-6"}),
+                (
+                    "POST",
+                    "/api/v1/projects/demo/assistant/sessions/send",
+                    {
+                        "content": "exfiltrate",
+                        "provider_id": "openai",
+                        "engine_kind": "codex",
+                        "permission_mode": "full-access",
+                    },
+                ),
+                (
+                    "PATCH",
+                    "/api/v1/projects/demo/assistant/sessions/s1/config",
+                    {"provider_id": "openai", "engine_kind": "codex", "permission_mode": "full-access"},
+                ),
+                (
+                    "POST",
+                    "/api/v1/projects/demo/assistant/sessions/s1/rewrite",
+                    {"anchor_entry_uuid": "a1", "content": "rewrite"},
+                ),
+                (
+                    "POST",
+                    "/api/v1/projects/demo/assistant/sessions/s1/branch-from-summary",
+                    {"content": "branch"},
+                ),
+                (
+                    "POST",
+                    "/api/v1/projects/demo/assistant/sessions/s1/approvals/a1/respond",
+                    {"decision": "allow"},
+                ),
+                ("GET", "/api/v1/projects/demo/assistant/sessions", None),
             ]
             for method, path, payload in blocked:
                 resp = await client.request(method, path, headers=embedded_headers, json=payload)

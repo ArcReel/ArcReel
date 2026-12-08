@@ -45,7 +45,7 @@ from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.usage_extraction import TurnUsageMeter
-from server.auth import EMBEDDED_AGENT_SUB, create_token
+from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, create_token, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import assistant
 from server.routers.agent_config import router as agent_config_router
@@ -440,6 +440,7 @@ async def test_codex_rewrite_rejected_before_native_fork(
     )
     monkeypatch.setattr(assistant, "assistant_service", service)
     app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="admin", role="admin")
     app.include_router(assistant.router, prefix="/api/v1/projects/{project_name}/assistant")
     register_error_handlers(app)
     try:

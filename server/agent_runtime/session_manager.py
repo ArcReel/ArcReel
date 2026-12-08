@@ -2544,7 +2544,7 @@ class DriverDelegatedSessionRunner:
                     cfg = AgentSessionConfig(connection_id=int(spec.connection_id))
                 except ValueError as exc:
                     raise EngineConnectionError(f"invalid delegated connection_id: {spec.connection_id!r}") from exc
-            elif parent_meta is not None and (parent_meta.provider_id or parent_meta.connection_id is not None):
+            elif parent_meta is not None:
                 cfg = AgentSessionConfig(
                     source_kind=parent_meta.source_kind,
                     connection_id=parent_meta.connection_id,
