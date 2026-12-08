@@ -16,7 +16,7 @@ import tempfile
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -354,10 +354,31 @@ class ToolProblem:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
 class ToolOutcome[ResultT]:
-    value: ResultT | None = None
-    problem: ToolProblem | None = None
+    __slots__ = ("_problem", "_value")
+
+    def __init__(self, value: ResultT | None = None, problem: ToolProblem | None = None) -> None:
+        self._value: Final[ResultT | None] = value
+        self._problem: Final[ToolProblem | None] = problem
+
+    @property
+    def value(self) -> ResultT | None:
+        return self._value
+
+    @property
+    def problem(self) -> ToolProblem | None:
+        return self._problem
+
+    def __repr__(self) -> str:
+        return f"ToolOutcome(value={self._value!r}, problem={self._problem!r})"
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not ToolOutcome:
+            return NotImplemented
+        return self._value == other._value and self._problem == other._problem
+
+    def __hash__(self) -> int:
+        return hash((self._value, self._problem))
 
 
 class GenerationBatchToolRequest(BaseModel):
@@ -1207,7 +1228,6 @@ _TEXT_DRAMA_SCRIPT_PLAN = "text_drama_script_plan"
 _TEXT_NARRATION_SCRIPT_PLAN = "text_narration_script_plan"
 _TEXT_REFERENCE_SCRIPT_PLAN = "text_reference_script_plan"
 _TEXT_EPISODE_PLAN = "text_episode_plan"
-_TEXT_TASK_SERVICES: dict[str, tuple[ProjectScope, Services]] = {}
 _TEXT_BATCH_SERVICES: dict[str, tuple[ProjectScope, Services]] = {}
 
 
@@ -1273,7 +1293,6 @@ async def _submit_text_task(
         origin_tool_call_id=caller.tool_call_id,
     )
     registered_batch = caller.blocks_for_completion
-    registered_task_id: str | None = None
     if registered_batch:
         _TEXT_BATCH_SERVICES[batch_id] = (scope, services)
     try:
@@ -1290,10 +1309,6 @@ async def _submit_text_task(
                 batch_unit_id=unit_id,
                 queue=services.queue,
             )
-            if caller.blocks_for_completion and not enqueue.get("deduped"):
-                task_id = str(enqueue["task_id"])
-                registered_task_id = task_id
-                _TEXT_TASK_SERVICES[task_id] = (scope, services)
             await services.queue.mark_generation_batch_submitted(
                 project_name=scope.project_name,
                 batch_id=batch_id,
@@ -1306,8 +1321,6 @@ async def _submit_text_task(
                 return ToolOutcome(value=batch)
             task = await wait_for_task(enqueue["task_id"], queue=services.queue)
         finally:
-            if registered_task_id is not None:
-                _TEXT_TASK_SERVICES.pop(registered_task_id, None)
             if registered_batch:
                 _TEXT_BATCH_SERVICES.pop(batch_id, None)
         if task["status"] == "cancelled":
@@ -4013,12 +4026,8 @@ async def execute_queued_text_task(
     ``services`` 缺省时按当前配置解析（全局生成队列）；嵌入式宿主登记过的任务沿用提交方的协作者。
     """
     payload = task.get("payload") or {}
-    registered = _TEXT_TASK_SERVICES.pop(str(task["task_id"]), None)
     batch_id = task.get("batch_id")
-    if isinstance(batch_id, str) and batch_id:
-        batch_registered = _TEXT_BATCH_SERVICES.pop(batch_id, None)
-        if registered is None:
-            registered = batch_registered
+    registered = _TEXT_BATCH_SERVICES.pop(batch_id, None) if isinstance(batch_id, str) and batch_id else None
     if registered is not None:
         scope, services = registered
     else:

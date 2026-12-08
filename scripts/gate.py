@@ -127,8 +127,8 @@ BACKEND_TRIGGERS = (
 )
 TRIGGERS: dict[str, tuple[str, ...]] = {
     "backend": BACKEND_TRIGGERS,
-    "market-core": ("packages/arcreel-market-core/*",),
-    "catalog-core": ("packages/arcreel-catalog-core/*",),
+    "market-core": ("packages/arcreel-market-core/*", ".python-version"),
+    "catalog-core": ("packages/arcreel-catalog-core/*", ".python-version"),
     "workflows": (".github/*", ".pre-commit-config.yaml"),
     "frontend": ("frontend/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
