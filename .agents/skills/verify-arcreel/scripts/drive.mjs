@@ -417,6 +417,7 @@ async function capture(page, cell, screen, viewport, prefix) {
     cta_above_fold: cta.visible && cta.inside,
     cta_state: !cta.visible ? "missing" : cta.disabled ? "disabled" : "enabled",
     cta_operable: Boolean(cta.operable),
+    cta_ok: cta.disabled ? Boolean(cta.unobscured) : Boolean(cta.operable),
     doc_overflow_x: docOverflowX,
     clipped: layout.clipped.length,
     stray_scroll_x: layout.strayScrollX.length,
@@ -433,8 +434,7 @@ async function capture(page, cell, screen, viewport, prefix) {
   };
   if (!metrics.main_above_fold) finding(where, "main_below_fold", main);
   else if (!metrics.main_hittable) finding(where, "main_obscured", main);
-  const ctaOk = cta.disabled ? Boolean(cta.unobscured) : Boolean(cta.operable);
-  if (!metrics.cta_above_fold || !ctaOk) finding(where, "cta_not_operable_above_fold", cta);
+  if (!metrics.cta_above_fold || !metrics.cta_ok) finding(where, "cta_not_operable_above_fold", cta);
   else if (cta.disabled) report.disabled_ctas.push({ where, box: cta.box, unobscured: cta.unobscured });
   if (screen.name === "create-wizard") {
     const dialog = page.getByRole("dialog", { name: "新建项目" });
@@ -570,7 +570,7 @@ function summarize(result) {
   const mark = (ok) => (ok ? "✓" : "✗");
   for (const { theme, viewport, s } of rows) {
     lines.push(
-      `| ${theme} | ${viewport} | ${s.screen} | ${mark(s.main_above_fold)}/${mark(s.main_hittable)} | ${mark(s.cta_above_fold && s.cta_operable)}（${s.cta_state}） | ${s.doc_overflow_x ? "✗" : "✓"} | ${s.clipped} | ${s.stray_scroll_x} | ${s.leaks} | ${s.text_contrast_fail}/${s.text_checked} | ${s.min_text_ratio === Infinity ? "-" : s.min_text_ratio} | ${s.control_resting_fail}/${s.controls_checked} | ${s.focus_probed === null ? "-" : `${s.focus_fail}/${s.focus_probed}`} |`,
+      `| ${theme} | ${viewport} | ${s.screen} | ${mark(s.main_above_fold)}/${mark(s.main_hittable)} | ${mark(s.cta_above_fold && s.cta_ok)}（${s.cta_state}） | ${s.doc_overflow_x ? "✗" : "✓"} | ${s.clipped} | ${s.stray_scroll_x} | ${s.leaks} | ${s.text_contrast_fail}/${s.text_checked} | ${s.min_text_ratio === Infinity ? "-" : s.min_text_ratio} | ${s.control_resting_fail}/${s.controls_checked} | ${s.focus_probed === null ? "-" : `${s.focus_fail}/${s.focus_probed}`} |`,
     );
   }
   lines.push("", "## 窄窗探针（1024×768，仅判可操作性）", "");
