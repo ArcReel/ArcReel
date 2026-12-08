@@ -223,6 +223,44 @@ def _assert_sqlite_dedupe_index_parity(sync_conn: sa.Connection) -> None:
     )
 
 
+def _assert_postgres_dedupe_index_parity(sync_conn: sa.Connection) -> None:
+    tasks_table = Base.metadata.tables["tasks"]
+    orm_index = next((idx for idx in tasks_table.indexes if idx.name == "idx_tasks_dedupe_active"), None)
+    assert orm_index is not None, "ORM tasks table is missing idx_tasks_dedupe_active"
+    orm_where = orm_index.dialect_options["postgresql"].get("where")
+    assert orm_where is not None, "ORM idx_tasks_dedupe_active is missing postgresql_where predicate"
+    orm_where_sql = str(orm_where.compile(dialect=sync_conn.dialect, compile_kwargs={"literal_binds": True}))
+
+    row = sync_conn.execute(
+        text(
+            "SELECT ix.indisunique, pg_get_expr(ix.indpred, ix.indrelid) "
+            "FROM pg_index ix "
+            "JOIN pg_class ic ON ic.oid = ix.indexrelid "
+            "JOIN pg_namespace n ON n.oid = ic.relnamespace "
+            "WHERE n.nspname = current_schema() AND ic.relname = 'idx_tasks_dedupe_active'"
+        )
+    ).one_or_none()
+    assert row is not None, "PostgreSQL expression index idx_tasks_dedupe_active missing"
+    db_unique, db_pred = bool(row[0]), row[1]
+    assert db_unique == bool(orm_index.unique), (
+        f"PostgreSQL idx_tasks_dedupe_active UNIQUE drift: db={db_unique} != orm={bool(orm_index.unique)}"
+    )
+    assert isinstance(db_pred, str), "PostgreSQL idx_tasks_dedupe_active is missing its partial WHERE predicate"
+    assert db_pred.strip(), "PostgreSQL idx_tasks_dedupe_active has an empty partial WHERE predicate"
+    probe_rows = sync_conn.execute(
+        text(
+            f"SELECT status, ({db_pred}) IS TRUE AS actual_match, ({orm_where_sql}) IS TRUE AS orm_match "
+            "FROM (VALUES ('queued'), ('running'), ('succeeded'), ('failed'), ('cancelled'), ('\"queued\"')) "
+            "AS probe(status)"
+        )
+    ).all()
+    for status, actual_match, orm_match in probe_rows:
+        assert actual_match == orm_match, (
+            f"PostgreSQL idx_tasks_dedupe_active WHERE predicate drift for status={status!r}: "
+            f"db ({db_pred})={actual_match} != orm ({orm_where_sql})={orm_match}"
+        )
+
+
 def assert_strict_orm_parity(sync_conn: sa.Connection) -> None:
     """Assert zero Alembic metadata drift plus strict per-column and index parity on SQLite and PostgreSQL."""
     register_models()
@@ -243,6 +281,7 @@ def assert_strict_orm_parity(sync_conn: sa.Connection) -> None:
                 assert actual == expected, (
                     f"PG column type drift on {table_name}.{orm_col.name}: {actual} != {expected}"
                 )
+        _assert_postgres_dedupe_index_parity(sync_conn)
     else:
         _assert_sqlite_columns_parity(sync_conn)
         _assert_sqlite_dedupe_index_parity(sync_conn)

@@ -544,6 +544,13 @@ async def test_postgres_drifted_naive_timestamps_normalized_to_timestamptz(isola
             {"naive_ts": naive_wall_time, "utc_ts": expected_utc},
         )
 
+    # Set the isolated database default session timezone to non-UTC before running the upgrade CLI so
+    # an accidental removal of AT TIME ZONE 'UTC' would interpret 08:30 as Asia/Shanghai and fail.
+    db_name = make_url(isolated_db.url).database
+    assert db_name
+    async with isolated_db.engine.begin() as conn:
+        await conn.execute(text(f"ALTER DATABASE \"{db_name}\" SET timezone = 'Asia/Shanghai'"))
+
     await isolated_db.engine.dispose()
     await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", "head")
 
@@ -588,6 +595,20 @@ async def test_postgres_drifted_naive_timestamps_normalized_to_timestamptz(isola
             text("UPDATE provider_config SET updated_at = :now WHERE provider = 'openai'"),
             {"now": now_utc},
         )
+
+    # Negative mutation proof on PostgreSQL: dropping 'running' from idx_tasks_dedupe_active WHERE must fail parity.
+    async with isolated_db.engine.begin() as conn:
+        await conn.execute(text("DROP INDEX idx_tasks_dedupe_active"))
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
+                "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, '')) "
+                "WHERE status IN ('queued')"
+            )
+        )
+    async with isolated_db.engine.connect() as conn:
+        with pytest.raises(AssertionError, match="WHERE predicate drift"):
+            await conn.run_sync(assert_strict_orm_parity)
 
 
 async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless_downgrade(
@@ -691,6 +712,14 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
             "rtype": None,
             "job": "job-nul-escape",
             "cp": '{"note": "\\u0000"}',
+            "now": now,
+        },
+        {
+            "tid": "cp-marker-nul-escape",
+            "rid": "R-marker-nul-escape",
+            "rtype": None,
+            "job": "job-marker-nul-escape",
+            "cp": '{"__legacy_malformed_text__": "\\u0000"}',
             "now": now,
         },
         {
@@ -889,6 +918,13 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
             await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-nul-escape'"))
         ).scalar_one()
         assert restored_nul_escape == '{"note": "\\u0000"}'
+
+        restored_marker_nul_escape = (
+            await conn.execute(
+                text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-marker-nul-escape'")
+            )
+        ).scalar_one()
+        assert restored_marker_nul_escape == '{"__legacy_malformed_text__": "\\u0000"}'
 
         restored_marker_collision = (
             await conn.execute(

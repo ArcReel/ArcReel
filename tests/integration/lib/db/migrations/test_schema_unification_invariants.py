@@ -45,7 +45,9 @@ _EDGE_CASES: list[str | None] = [
     '{"__legacy_malformed_text__": "foo"}',
     '{"__legacy_malformed_text__": "keep", "more": 1e200000}',
     '{"note": "\\u0000"}',
+    '{"__legacy_malformed_text__": "\\u0000"}',
     '{"__legacy_malformed_text__": 123}',
+    '{"x": true}',
 ]
 
 _CHECKPOINT_STRATEGY = st.one_of(
@@ -192,6 +194,8 @@ def test_checkpoint_upgrade_write_guard_and_downgrade_invariants(
                 elif not _is_plain_object_without_marker(raw_cp):
                     assert restored == raw_cp
                 else:
-                    assert json.loads(restored) == json.loads(raw_cp)
+                    assert json.dumps(json.loads(restored), sort_keys=True) == json.dumps(
+                        json.loads(raw_cp), sort_keys=True
+                    )
         finally:
             conn2.close()

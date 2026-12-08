@@ -83,8 +83,8 @@ async def get_new_entry_hints(
 class CatalogEntryKey(BaseModel):
     """条目身份：「模型厂商/官方模型名」，两栖模型再以媒体类型区分。"""
 
-    maker: str = Field(max_length=255)
-    name: str = Field(max_length=255)
+    maker: str
+    name: str
     media_type: MediaType
 
 
@@ -92,6 +92,8 @@ class NewEntryBody(CatalogEntryKey):
     """用户手动填写的新条目。``display_name`` 不填用模型名称；``facts`` 缺省的字段取该媒体类型的默认值；
     ``price`` 是目录数据格式的价目表，不填即调用费用记为未定价。"""
 
+    maker: str = Field(max_length=255)
+    name: str = Field(max_length=255)
     display_name: str | None = None
     facts: dict[str, Any] | None = None
     price: dict[str, Any] | None = None

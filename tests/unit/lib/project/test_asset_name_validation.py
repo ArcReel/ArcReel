@@ -44,6 +44,11 @@ class TestValidateAssetName:
         with pytest.raises(ValueError, match="资产名称过长"):
             validate_asset_name("角" * (ASSET_NAME_MAX_LENGTH + 1))
 
+        oversized_legacy = "a" * (ASSET_NAME_MAX_LENGTH + 1)
+        assert validate_asset_name(oversized_legacy, enforce_max_length=False) == oversized_legacy
+        with pytest.raises(ValueError, match="含非法字符"):
+            validate_asset_name(f"../{oversized_legacy}", enforce_max_length=False)
+
 
 class TestResolveAssetKey:
     def test_resolves_nfd_registered_key_by_nfc_name(self):

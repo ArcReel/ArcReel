@@ -260,6 +260,9 @@ class TestFromProject:
         lookup = client.get("/api/v1/assets/by-name", params={"type": "character", "name": "Hero"})
         assert lookup.status_code == 200, lookup.text
         assert lookup.json()["asset"] is None
+        legacy_lookup = client.get("/api/v1/assets/by-name", params={"type": "character", "name": "a" * 256})
+        assert legacy_lookup.status_code == 200, legacy_lookup.text
+        assert legacy_lookup.json()["asset"] is None
         created = client.post(
             "/api/v1/assets/from-project",
             json={"project_name": "demo", "resource_type": "character", "resource_id": "Hero"},

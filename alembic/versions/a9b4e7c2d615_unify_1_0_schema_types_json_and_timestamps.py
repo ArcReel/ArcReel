@@ -618,9 +618,12 @@ def _pg_prepare_wrapped_text_before_json(bind: sa.Connection, table: str, col: _
             f"{quoted_col} IS JSON OBJECT "
             f"AND NOT ("
             f"{quoted_col} ~ '^\\s*\\{{\\s*\"{key}\"\\s*:' "
-            f"AND (SELECT count(*) FROM json_object_keys({quoted_col}::json)) = 1 "
+            f"AND ("
+            f"strpos(lower({quoted_col}), '\\u0000') > 0 "
+            f"OR ("
+            f"(SELECT count(*) FROM json_object_keys({quoted_col}::json)) = 1 "
             f"AND json_typeof({quoted_col}::json -> '{key}') = 'string'"
-            f"))"
+            f"))))"
         )
     )
 
