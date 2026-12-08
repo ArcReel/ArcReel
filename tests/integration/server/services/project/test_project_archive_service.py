@@ -2452,3 +2452,19 @@ def test_export_snapshot_rejects_concurrent_sqlite_history_mutation(tmp_path: Pa
     with pytest.raises(ArtifactManifestError, match="project changed repeatedly"):
         service.export_project("demo", scope="full")
     assert counter["n"] == 3
+
+
+def test_import_rejects_case_colliding_project_json_variants_before_extraction(tmp_path: Path) -> None:
+    """大小写冲突的 project.json 与 PROJECT.JSON 必须在预检阶段拒绝，防止大小写不敏感卷绕过版本校验。"""
+    pm = ProjectManager(tmp_path / "projects")
+    service = ProjectArchiveService(pm)
+    archive_path = tmp_path / "case-collision.zip"
+    with zipfile.ZipFile(archive_path, "w") as zf:
+        zf.writestr("demo/project.json", json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION, "title": "v22"}))
+        zf.writestr("demo/PROJECT.JSON", json.dumps({"schema_version": 21, "title": "v21"}))
+
+    with pytest.raises(ProjectArchiveValidationError) as exc_info:
+        service.import_project_archive(archive_path, uploaded_filename="case-collision.zip")
+
+    assert any(err.key == "arch_multiple_project_json" for err in exc_info.value.errors)
+    assert pm.list_projects() == []

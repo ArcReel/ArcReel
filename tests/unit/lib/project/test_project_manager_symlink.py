@@ -596,7 +596,7 @@ class TestForceResync:
         projects_root.mkdir()
         pm = ProjectManager(projects_root)
         project_dir = projects_root / "p1"
-        project_dir.mkdir()
+        _make_project(project_dir)
 
         from lib.agent.profile_manifest import ProfileEmptyError
 

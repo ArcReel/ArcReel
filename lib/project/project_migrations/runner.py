@@ -378,7 +378,7 @@ def cleanup_stale_backups(projects_dir: Path, max_age_days: int = 7) -> None:
     if not projects_dir.exists():
         return
     cutoff = time.time() - max_age_days * 86400
-    cleanup_completed_swap_dirs(projects_dir, cutoff)
+    cleanup_completed_swap_dirs(projects_dir, cutoff, current_version=CURRENT_SCHEMA_VERSION)
     for project_dir in list_project_dirs(projects_dir):
         status = inspect_project_schema(project_dir, current_version=CURRENT_SCHEMA_VERSION)
         if status.state != "supported" or status.version != CURRENT_SCHEMA_VERSION:

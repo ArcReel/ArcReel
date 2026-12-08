@@ -402,3 +402,82 @@ async def test_patch_overview_rejects_v21_and_v23_without_mutating_disk_while_li
             assert by_name[name]["status"]["needs_repair"] is True
             assert by_name[name]["status"]["repair_reason"]
             assert _snapshot_files(manager.layout.projects_dir / name) == snapshots[name]
+
+
+async def test_restore_deleted_tombstone_missing_project_json_refuses_before_moving(tmp_path, monkeypatch, db_factory):
+    """墓碑目录缺少 project.json 时，恢复入口必须在移回目录与恢复数据库记录前拒绝。"""
+    manager = ProjectManager(tmp_path)
+    _create(manager, "Broken")
+    old = await seed_project_records(db_factory)
+
+    with build_projects_client(monkeypatch, manager, session_factory=db_factory) as client:
+        assert client.delete("/api/v1/projects/demo").status_code == 200
+        [entry] = client.get(DELETED).json()["projects"]
+        tombstone_dir = manager.layout.deleted_projects_dir / entry["id"]
+        (tombstone_dir / "project.json").unlink()
+
+        restored = client.post(f"{DELETED}/{quote(entry['id'], safe='')}/restore")
+        assert restored.status_code == 409, restored.text
+        assert not (manager.layout.projects_dir / "demo").exists()
+        assert tombstone_dir.is_dir()
+
+    async with db_factory() as session:
+        tasks = TaskRepository(session)
+        assert (await tasks.get(old["queued"]) or {})["project_name"] == entry["id"]
+
+
+async def test_incompatible_v21_project_guards_block_cascade_locks_reconcile_and_trash_expiry(tmp_path, db_factory):
+    """不兼容 v21 项目被 rename_asset、reconcile_project_references 与后台过期回收站清理零副作用保护。"""
+    import pytest
+
+    from lib.material.formal_objects import reconcile_project_references, retain_formal_objects
+    from lib.project.project_migration_failure import UnsupportedProjectSchemaError
+    from lib.project.project_trash import trash_dir
+    from server.services.project.trash_expiry import _sweep_loop
+
+    manager = ProjectManager(tmp_path)
+    project_dir = manager.layout.projects_dir / "legacy-v21"
+    (project_dir / "drafts" / "episode_1").mkdir(parents=True)
+    (project_dir / "project.json").write_text(
+        json.dumps({"schema_version": 21, "title": "Legacy", "characters": {"Hero": {}}}),
+        encoding="utf-8",
+    )
+    (project_dir / "drafts" / "episode_1" / "script_plan_normalized_script.json").write_text("{}", encoding="utf-8")
+    expired_record = trash_dir(project_dir) / "20200101T000000Z-deadbeef"
+    expired_record.mkdir(parents=True)
+    (expired_record / "record.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "object": {"kind": "file"},
+                "files": ["source/chapter.txt"],
+                "schema_version": 21,
+                "deleted_at": "2020-01-01T00:00:00+00:00",
+                "origin": "user",
+                "size": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    before = _snapshot_files(project_dir)
+
+    with pytest.raises(UnsupportedProjectSchemaError):
+        manager.rename_asset("legacy-v21", "characters", "Hero", "NewHero")
+    assert _snapshot_files(project_dir) == before
+
+    with pytest.raises(UnsupportedProjectSchemaError):
+        await reconcile_project_references("legacy-v21", project_dir, session_factory=db_factory)
+    assert _snapshot_files(project_dir) == before
+
+    assert await retain_formal_objects(manager.layout.projects_dir, session_factory=db_factory) == 0
+    assert _snapshot_files(project_dir) == before
+
+    sweep_task = asyncio.create_task(_sweep_loop(manager.layout))
+    try:
+        await asyncio.sleep(0.05)
+    finally:
+        sweep_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sweep_task
+    assert expired_record.is_dir()
+    assert _snapshot_files(project_dir) == before

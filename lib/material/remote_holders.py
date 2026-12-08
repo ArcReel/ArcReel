@@ -1138,8 +1138,10 @@ class _BaseProjectDirectoryHolder:
     ) -> None:
         if not items:
             return
+        from lib.project.project_schema import project_dir_has_supported_schema
+
         project_dir = Path(items[0].metadata["project_dir"])
-        if await asyncio.to_thread(lambda: (project_dir / "project.json").is_file()):
+        if await asyncio.to_thread(project_dir_has_supported_schema, project_dir):
             await reconcile_project_references(holder_key, project_dir, session_factory=session_factory)
 
 

@@ -135,3 +135,23 @@ def test_startup_keeps_rollback_dir_while_project_dir_is_missing(tmp_projects: P
 
     assert json.loads((rollback / "project.json").read_text(encoding="utf-8")) == {"schema_version": 5}
     assert not (tmp_projects / "demo").exists()
+
+
+@pytest.mark.parametrize("schema_version", [21, CURRENT_SCHEMA_VERSION + 1])
+def test_cleanup_keeps_stale_swap_dirs_for_incompatible_schema_projects(
+    tmp_projects: Path, schema_version: int
+) -> None:
+    """项目目录停留在不兼容 schema 时，清理端不得删除同项目遗留的 rollback / staging 目录。"""
+    _write_project(tmp_projects, "demo", {"schema_version": schema_version, "name": "demo"})
+    stale_rollback = _swap_dir(tmp_projects, "demo", rollback=True)
+    stale_rollback.mkdir()
+    (stale_rollback / "payload.bin").write_bytes(b"keep")
+    stale_staging = _swap_dir(tmp_projects, "demo", rollback=False)
+    stale_staging.mkdir()
+    _age(stale_rollback, _EIGHT_DAYS)
+    _age(stale_staging, _EIGHT_DAYS)
+
+    cleanup_stale_backups(tmp_projects, max_age_days=7)
+
+    assert (stale_rollback / "payload.bin").read_bytes() == b"keep"
+    assert stale_staging.is_dir()

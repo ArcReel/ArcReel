@@ -825,6 +825,7 @@ async def reconcile_project_references(
     """
     from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.version_manager import VersionManager
+    from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 
     session_factory = session_factory or _default_session_factory()
     bridge = EventLoopBridge.capture()
@@ -833,6 +834,7 @@ async def reconcile_project_references(
     def _locked() -> set[int]:
         if not (project_path / "project.json").is_file():
             raise FileNotFoundError(project_path)
+        assert_project_dir_schema_compatible(project_path, project_name=project_name)
         with project_metadata_lock(project_path), VersionManager(project_path).locked_rows(remote_only=True) as data:
             uses: _Uses = {}
             _add_active_rows(uses, data)
@@ -1156,11 +1158,14 @@ async def retain_formal_objects(
     单个项目失败只记日志，不影响其余项目。
     """
     from lib.infra.data_root_layout import list_project_dirs
+    from lib.project.project_schema import project_dir_has_supported_schema
     from lib.project.project_trash import RETENTION
 
     session_factory = session_factory or _default_session_factory()
     deleted = 0
     for project_dir in await asyncio.to_thread(list_project_dirs, Path(projects_dir)):
+        if not await asyncio.to_thread(project_dir_has_supported_schema, project_dir):
+            continue
         try:
             deleted += await reconcile_and_collect(project_dir.name, project_dir, session_factory)
         except Exception:

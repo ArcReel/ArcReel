@@ -2597,6 +2597,10 @@ class ProjectArchiveService:
             )
         return parsed
 
+    @staticmethod
+    def _casefold_parts(parts: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(part.casefold() for part in parts)
+
     def _locate_project_root(
         self,
         archive: zipfile.ZipFile,
@@ -2614,9 +2618,13 @@ class ProjectArchiveService:
             manifest_member = manifest_members[0]
             root_parts = manifest_member.parts[:-1]
             target_parts = (*root_parts, self.project_manager.PROJECT_FILE)
-            project_entries = [member for member in visible_members if member.parts == target_parts]
+            target_folded = self._casefold_parts(target_parts)
+            project_entries = [
+                member for member in visible_members if self._casefold_parts(member.parts) == target_folded
+            ]
             nested_under_project = any(
-                len(member.parts) > len(target_parts) and member.parts[: len(target_parts)] == target_parts
+                len(member.parts) > len(target_folded)
+                and self._casefold_parts(member.parts[: len(target_folded)]) == target_folded
                 for member in visible_members
             )
             if not project_entries and not nested_under_project:
@@ -2633,6 +2641,11 @@ class ProjectArchiveService:
                             {"label": self.project_manager.PROJECT_FILE, "path": "/".join(target_parts)},
                         )
                     ],
+                )
+            if not any(member.parts == target_parts for member in project_entries):
+                raise ProjectArchiveValidationError(
+                    ValidationMessage("arch_import_validation_failed"),
+                    errors=[ValidationMessage("arch_manifest_missing_project_json")],
                 )
             if len(project_entries) != 1:
                 raise ProjectArchiveValidationError(
@@ -2704,9 +2717,11 @@ class ProjectArchiveService:
     ) -> ArchiveMember:
         """在解压任何文件前检查归档内唯一常规 project.json 的格式与 schema_version。"""
         target_parts = (*root_parts, self.project_manager.PROJECT_FILE)
-        matching_members = [member for member in members if member.parts == target_parts]
+        target_folded = self._casefold_parts(target_parts)
+        matching_members = [member for member in members if self._casefold_parts(member.parts) == target_folded]
         nested_under_project = any(
-            len(member.parts) > len(target_parts) and member.parts[: len(target_parts)] == target_parts
+            len(member.parts) > len(target_folded)
+            and self._casefold_parts(member.parts[: len(target_folded)]) == target_folded
             for member in members
         )
         if nested_under_project or any(member.is_dir for member in matching_members):
@@ -2719,7 +2734,7 @@ class ProjectArchiveService:
                     )
                 ],
             )
-        if not matching_members:
+        if not matching_members or not any(member.parts == target_parts for member in matching_members):
             raise ProjectArchiveValidationError(
                 ValidationMessage("arch_import_validation_failed"),
                 errors=[ValidationMessage("arch_no_project_json")],
@@ -2775,8 +2790,18 @@ class ProjectArchiveService:
         project_member: ArchiveMember | None = None,
     ) -> None:
         root_length = len(root_parts)
+        target_folded = self._casefold_parts((*root_parts, self.project_manager.PROJECT_FILE))
 
         for member in members:
+            if (
+                project_member is not None
+                and self._casefold_parts(member.parts) == target_folded
+                and member is not project_member
+            ):
+                raise ProjectArchiveValidationError(
+                    ValidationMessage("arch_import_validation_failed"),
+                    errors=[ValidationMessage("arch_multiple_project_json")],
+                )
             if member.parts[:root_length] != root_parts:
                 continue
 
@@ -2789,15 +2814,6 @@ class ProjectArchiveService:
                 relative_parts[:-1] == ("versions",) and is_history_database_name(relative_parts[-1])
             ) or self._is_hidden_member(relative_parts):
                 continue
-            if (
-                project_member is not None
-                and relative_parts == (self.project_manager.PROJECT_FILE,)
-                and member is not project_member
-            ):
-                raise ProjectArchiveValidationError(
-                    ValidationMessage("arch_import_validation_failed"),
-                    errors=[ValidationMessage("arch_multiple_project_json")],
-                )
 
             try:
                 target_path = safe_join(staging_dir, *relative_parts)

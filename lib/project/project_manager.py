@@ -565,6 +565,7 @@ class ProjectManager:
         Returns:
             含向后兼容 ``created/repaired/skipped/errors`` + 细分 stat key 的字典
         """
+        assert_project_dir_schema_compatible(project_dir, allow_missing=True)
         if content_mode is None:
             content_mode = self._resolve_content_mode(project_dir)
         profile_dir = agent_profile_dir()
@@ -584,6 +585,7 @@ class ProjectManager:
 
         ``content_mode=None`` 时与 ``sync_agent_profile`` 同语义，自动从 project.json 解析。
         """
+        assert_project_dir_schema_compatible(project_dir)
         if content_mode is None:
             content_mode = self._resolve_content_mode(project_dir)
         profile_dir = agent_profile_dir()
@@ -2964,7 +2966,9 @@ class ProjectManager:
         锁序为规划文件（按路径排序）→ 剧本（按文件名排序）→ 项目。持规划锁后才枚举剧本，
         以纳入并发确认新建的正式剧本。若取锁期间文件集合变化，释放全部锁后重新取锁。
         """
-        drafts_root = self.get_project_path(project_name) / "drafts"
+        project_dir = self.get_project_path(project_name)
+        assert_project_dir_schema_compatible(project_dir, project_name=project_name)
+        drafts_root = project_dir / "drafts"
 
         def current_drafts() -> list[Path]:
             return sorted(p for p in drafts_root.glob("episode_*/*.json") if p.name in self._RENAME_DRAFT_FILENAMES)

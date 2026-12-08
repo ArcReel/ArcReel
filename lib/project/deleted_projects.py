@@ -127,7 +127,7 @@ def list_entries(layout: DataRootLayout) -> list[DeletedProject]:
 def move_out(layout: DataRootLayout, entry_id: str) -> Path:
     """把已删除项目整体移回项目目录，返回恢复后的项目目录：原名空闲则沿用，被占用则加 ``-2``、``-3`` 后缀。"""
     source, name = _require(layout, entry_id)
-    assert_project_dir_schema_compatible(source, allow_missing=True, project_name=name)
+    assert_project_dir_schema_compatible(source, allow_missing=False, project_name=name)
     suffix = 1
     while True:
         candidate = name if suffix == 1 else f"{name}-{suffix}"
