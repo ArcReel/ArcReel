@@ -613,17 +613,16 @@ def _pg_prepare_wrapped_text_before_json(bind: sa.Connection, table: str, col: _
         sa.text(
             f"UPDATE {quoted_table} "
             f"SET {quoted_col} = json_build_object('{key}', {quoted_col})::text "
-            f"WHERE {quoted_col} IS NOT NULL "
-            f"AND NOT ("
-            f"{quoted_col} IS JSON OBJECT "
-            f"AND NOT ("
-            f"{quoted_col} ~ '^\\s*\\{{\\s*\"{key}\"\\s*:' "
-            f"AND ("
-            f"strpos(lower({quoted_col}), '\\u0000') > 0 "
-            f"OR ("
+            f"WHERE CASE "
+            f"WHEN {quoted_col} IS NULL THEN FALSE "
+            f"WHEN NOT ({quoted_col} IS JSON OBJECT) THEN TRUE "
+            f"WHEN NOT ({quoted_col} ~ '^\\s*\\{{\\s*\"{key}\"\\s*:') THEN FALSE "
+            f"WHEN strpos(lower({quoted_col}), '\\u0000') > 0 THEN TRUE "
+            f"ELSE ("
             f"(SELECT count(*) FROM json_object_keys({quoted_col}::json)) = 1 "
             f"AND json_typeof({quoted_col}::json -> '{key}') = 'string'"
-            f"))))"
+            f") "
+            f"END"
         )
     )
 
@@ -637,11 +636,16 @@ def _pg_unwrap_wrapped_text_after_downgrade(bind: sa.Connection, table: str, col
         sa.text(
             f"UPDATE {quoted_table} "
             f"SET {quoted_col} = ({quoted_col}::json ->> '{key}') "
-            f"WHERE {quoted_col} IS NOT NULL "
-            f"AND {quoted_col} ~ '^\\s*\\{{\\s*\"{key}\"\\s*:' "
-            f"AND json_typeof({quoted_col}::json) = 'object' "
-            f"AND (SELECT count(*) FROM json_object_keys({quoted_col}::json)) = 1 "
+            f"WHERE CASE "
+            f"WHEN {quoted_col} IS NULL THEN FALSE "
+            f"WHEN NOT ({quoted_col} ~ '^\\s*\\{{\\s*\"{key}\"\\s*:') THEN FALSE "
+            f"WHEN NOT ({quoted_col} IS JSON OBJECT) THEN FALSE "
+            f"WHEN {quoted_col} ~* '(^|[^\\\\])(\\\\\\\\)*\\\\u0000' THEN FALSE "
+            f"ELSE ("
+            f"(SELECT count(*) FROM json_object_keys({quoted_col}::json)) = 1 "
             f"AND json_typeof({quoted_col}::json -> '{key}') = 'string'"
+            f") "
+            f"END"
         )
     )
 
