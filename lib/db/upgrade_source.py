@@ -4,7 +4,7 @@
 （``lib.db.init_db``）、Alembic 命令行和迁移脚本都经过 ``alembic/env.py``，记录挂在那里（:class:`SourceRecorder`）：
 
 - 库里已有全局设置表：执行任何迁移步之前，单独提交一条记录；
-- 还没有这张表：PostgreSQL 在建表那一步的事务里记录；SQLite 先提交建表与 revision，再记录，失败后可重试；
+- 还没有这张表：在建表那一步的事务里记录（PostgreSQL 与开启事务性 DDL 的 SQLite 均整步原子回滚）；
 - 已有记录时不改：记录反映的是带这段逻辑的版本第一次迁移这个库之前的 revision。
 
 离线模式（``--sql``）生成的脚本由别处执行，这里记不了来源，``env.py`` 直接拒绝。
@@ -20,6 +20,7 @@ from sqlalchemy import Connection, inspect, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from lib.db.migration_guard import known_app_tables
 from lib.db.models.config import SystemSetting
 
 if TYPE_CHECKING:
@@ -50,13 +51,13 @@ def parse(raw: str) -> Source:
 
 
 def current_revision(connection: Connection) -> str | None:
-    """库里此刻的 revision。全新的库为 ``None``；有表、没有 revision 记录的旧库为空串；多个 head 用逗号连接。"""
+    """库里此刻的 revision。全新的库（无已知应用表且无 revision）为 ``None``；有应用表但无 revision 记录的旧库为空串；多个 head 用逗号连接。"""
     tables = set(inspect(connection).get_table_names())
     if "alembic_version" in tables:
         heads = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
         if heads:
             return ",".join(sorted(heads))
-    return "" if tables - {"alembic_version"} else None
+    return "" if tables & known_app_tables() else None
 
 
 def record(connection: Connection, revision: str | None) -> None:
@@ -76,8 +77,7 @@ class SourceRecorder:
     """一次 Alembic 运行里的来源记录。在 ``context.configure`` 之前构造，:meth:`after_step` 传给 ``on_version_apply``。
 
     构造时读出迁移前的 revision；已有全局设置表就立即写入并提交，之后的迁移步改写 revision 时记录已经在库里。
-    没有这张表时，:meth:`after_step` 在建表那一步里记录。PostgreSQL 写入失败时整步回滚；SQLite 的 DDL 不随
-    事务回滚，先提交建表与 revision 再记录，避免写入失败后留下表却回滚 revision。此时失败重试按未知来源处理。
+    没有这张表时，:meth:`after_step` 在建表那一步里记录；事务性 DDL 开启时写入失败整步回滚，重试保留原始来源。
     """
 
     def __init__(self, connection: Connection) -> None:
@@ -94,7 +94,7 @@ class SourceRecorder:
         if self._recorded or not step.is_upgrade or connection is None:
             return
         if _has_settings_table(connection):
-            if connection.dialect.name == "sqlite":
+            if connection.dialect.name == "sqlite" and not ctx.impl.transactional_ddl:
                 with ctx.autocommit_block():
                     assert ctx.connection is not None
                     record(ctx.connection, self._revision)

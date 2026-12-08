@@ -278,22 +278,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     await asyncio.to_thread(cleanup_stale_backups, layout.projects_dir, 7)
 
     try:
-        from lib.config.migration import migrate_json_to_db
-
-        async with async_session_factory() as session:
-            await migrate_json_to_db(session, layout.root)
-    except Exception as exc:
-        logger.warning("JSON→DB config migration failed (non-fatal): %s", exc)
-
-    try:
-        from lib.config.migration import migrate_text_tier_settings
-
-        async with async_session_factory() as session:
-            await migrate_text_tier_settings(session)
-    except Exception as exc:
-        logger.warning("text tier settings migration failed (non-fatal): %s", exc)
-
-    try:
         from lib.config.recommended_models import freeze_effective_defaults
 
         async with async_session_factory() as session:

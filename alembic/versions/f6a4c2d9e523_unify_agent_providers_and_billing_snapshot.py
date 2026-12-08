@@ -522,7 +522,8 @@ def _ensure_sqlite_ddl_transaction(bind: sa.Connection) -> None:
     if bind.dialect.name != "sqlite":
         return
     raw = getattr(bind.connection, "dbapi_connection", None)
-    if raw is not None and not getattr(raw, "in_transaction", False):
+    inner = getattr(raw, "_connection", None)
+    if raw is not None and not getattr(raw, "in_transaction", False) and not getattr(inner, "in_transaction", False):
         bind.exec_driver_sql("BEGIN")
 
 

@@ -2,8 +2,7 @@
 
 SQLAlchemy 反射不出 ``idx_tasks_dedupe_active`` 这种表达式型 partial unique 索引，凡是走
 batch 重建表的 downgrade 都可能把它静默丢掉——丢了等于去重闸失效，同一资源可并发起两个活动
-任务。这里从两个角度上闸：逐个重建型迁移的成对断言（定位到具体迁移），以及一条不依赖枚举的
-head→base 全链走查（新迁移引入同类缺陷时也会红）。
+任务。从 head 逐级降到 base 全链走查，任何迁移引入同类缺陷都会在这里变红。
 """
 
 from pathlib import Path
@@ -14,25 +13,9 @@ from alembic.script import ScriptDirectory
 
 from alembic import command
 
-PROJECT_ROOT = Path(__file__).resolve().parents[5]
 DEDUPE_INDEX = "idx_tasks_dedupe_active"
-
-INTENTIONAL_TASKS_INDEX_DROPS = {
-    "26c2f9d11c8e": frozenset({"ix_tasks_batch_id"}),
-    "285dbe1e9824": frozenset({"idx_tasks_status_provider_queued"}),
-    "ea2e1a477bbf": frozenset({"ix_tasks_user_id"}),
-}
-
-REBUILD_MIGRATIONS = [
-    "26c2f9d11c8e",
-    "d4f8b1c73a20",
-    "c4a91f7d2b18",
-    "285dbe1e9824",
-    "548f6ca3e91c",
-    "ea2e1a477bbf",
-]
-
-INITIAL_SCHEMA_REVISION = "156fe0aa0414"
+INTENTIONAL_TASKS_INDEX_DROPS: dict[str, frozenset[str]] = {}
+INITIAL_SCHEMA_REVISION = "e9a1c3f4d812"
 
 
 def _tasks_indexes(db_path: Path) -> set[str] | None:
@@ -45,34 +28,10 @@ def _tasks_indexes(db_path: Path) -> set[str] | None:
     return {r[1] for r in rows} if exists else None
 
 
-@pytest.mark.parametrize("revision", REBUILD_MIGRATIONS)
-def test_downgrade_keeps_indexes(alembic_at, revision):
-    """降级一步后，除该迁移自身显式删除的索引外，降级前的索引一个不少。
-
-    从 head 逐级降到被测迁移，而不是从 base 升上来：升级路径在 ``ea2e1a477bbf`` 处同样会丢掉
-    去重索引、直到 ``a3f1c9b27e54`` 才重建，从 base 升起来时它在早期迁移上根本不存在，断言会
-    是空的。改回从 base 升会让这些用例静默失去意义。
-    """
-    cfg, db_path = alembic_at("head")
-    down_revision = ScriptDirectory.from_config(cfg).get_revision(revision).down_revision
-    command.downgrade(cfg, revision)
-
-    before = _tasks_indexes(db_path)
-    assert before is not None
-    assert DEDUPE_INDEX in before
-
-    command.downgrade(cfg, str(down_revision))
-    after = _tasks_indexes(db_path)
-    assert after is not None
-
-    assert before - after == INTENTIONAL_TASKS_INDEX_DROPS.get(revision, frozenset())
-
-
 def test_full_chain_downgrade_only_drops_intentional_indexes(alembic_at):
     """head 逐级降到 base，每步只丢该迁移显式删除的 tasks 索引。
 
-    不依赖 ``REBUILD_MIGRATIONS`` 的枚举完备性：新迁移若引入同一模式，即便没被登记进上面的
-    列表也会在这里红。去重索引一路存活到删表的 initial schema 为止。
+    去重索引一路存活到删表的 v0.40.0 基线迁移为止。
     """
     cfg, db_path = alembic_at("head")
     script = ScriptDirectory.from_config(cfg)
