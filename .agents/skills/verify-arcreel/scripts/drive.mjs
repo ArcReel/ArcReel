@@ -50,7 +50,12 @@ if (!args["data-dir"]) usage("缺少 --data-dir");
 const themes = [...new Set(args.themes.split(",").map((s) => s.trim()).filter(Boolean))];
 const viewports = [...new Set(args.viewports.split(",").map((s) => s.trim()).filter(Boolean))];
 if (themes.length === 0 || themes.some((t) => !THEMES.includes(t))) usage(`--themes 须为 ${THEMES.join("/")} 的非空子集，得到「${args.themes}」`);
-if (viewports.length === 0 || viewports.some((v) => !/^\d{3,4}x\d{3,4}$/.test(v))) usage(`--viewports 须为非空的 <宽>x<高> 列表，得到「${args.viewports}」`);
+const validViewport = (v) => {
+  if (!/^\d{3,4}x\d{3,4}$/.test(v)) return false;
+  const [w, h] = v.split("x").map(Number);
+  return w >= 320 && h >= 200;
+};
+if (viewports.length === 0 || viewports.some((v) => !validViewport(v))) usage(`--viewports 须为非空的有效 <宽>x<高>（至少 320x200）列表，得到「${args.viewports}」`);
 const maxTargets = Number(args["max-contrast-targets"]);
 if (!Number.isInteger(maxTargets) || maxTargets <= 0) usage("--max-contrast-targets 须为正整数");
 
@@ -446,11 +451,17 @@ async function capture(page, cell, screen, viewport, prefix) {
 async function runCell(project, theme, vpName) {
   const viewport = size(vpName);
   const cell = `${theme}/${vpName}`;
-  const { context, page, errors } = await newPage(viewport, theme, cell);
   const all = screens(project);
+  const errors = [];
   const result = { theme, viewport: vpName, spot_check: vpName === SPOT_4K, screens: [], expected_screens: all.length, errors };
-  const status = onboardingSeen(page);
+  let context = null;
+  let page = null;
   try {
+    const created = await newPage(viewport, theme, cell);
+    context = created.context;
+    page = created.page;
+    result.errors = created.errors;
+    const status = onboardingSeen(page);
     for (const screen of all) {
       await screen.open(page);
       if (screen.name === "lobby" && (await status) !== true) finding(cell, "onboarding_not_seen", { seen: await status });
@@ -463,11 +474,12 @@ async function runCell(project, theme, vpName) {
     }
   } catch (error) {
     finding(cell, "drive_failed", String(error).slice(0, 400));
-    await page.screenshot({ path: shot(`${cell}/drive-failure.png`) }).catch(() => {});
+    if (page) await page.screenshot({ path: shot(`${cell}/drive-failure.png`) }).catch(() => {});
+  } finally {
+    for (const e of result.errors) finding(cell, "network_or_console", e);
+    report.cells.push(result);
+    if (context) await context.close();
   }
-  for (const e of errors) finding(cell, "network_or_console", e);
-  report.cells.push(result);
-  await context.close();
   return result.screens.length === all.length;
 }
 

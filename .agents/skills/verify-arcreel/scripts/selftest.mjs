@@ -23,6 +23,8 @@ const TEXT = `<body style="margin:0;background:#fff;font:16px sans-serif">
 <style>input[aria-label=ghost]::placeholder{color:#000;opacity:0.15}</style>
 <input aria-label="solid" placeholder="solid-placeholder" style="border:1px solid #ccc;background:#fff;color:#000;width:300px">
 <style>input[aria-label=solid]::placeholder{color:#000;opacity:1}</style>
+<input aria-label="centered-white" placeholder="hidden-center" style="border:1px solid #ccc;background:linear-gradient(90deg,#000 30%,#fff 30%,#fff 70%,#000 70%);text-align:center;color:#000;width:300px">
+<style>input[aria-label=centered-white]::placeholder{color:#fff;opacity:1}</style>
 </body>`;
 
 const LEAKS = `<body style="margin:0;background:#fff;font:16px sans-serif">
@@ -36,10 +38,12 @@ const LEAKS = `<body style="margin:0;background:#fff;font:16px sans-serif">
   "ok": true
 }</pre>
 <code id="l6">{"status": "failed"}</code>
+<pre id="l8">[1, 2, 3]</pre>
 <p>正常的中文句子，模型 gemini-2.5-flash，9:16，$0.00，支持 .txt 与 .md 文件，request output payload result userinput</p>
 <p id="l7">Dry-Run 完成，返回 ScriptPlanResult</p>
 <textarea>{"a": 1} TaskOutput dry run _remaining.txt .agents/.claude</textarea>
 <div data-user-content>TaskOutput dry run _remaining.txt .agents/.claude {"a": 1}</div>
+<pre><span data-user-content>TaskOutput 嵌套在 pre 内的用户正文</span></pre>
 <div contenteditable="true"><pre>{"draft": "用户正文"}</pre></div>
 </body>`;
 
@@ -51,11 +55,14 @@ const CONTROLS = `<body style="margin:0;padding:24px;background:#161618;font:16p
 .bare{display:block;margin:16px 0;width:320px;height:36px;padding:0 12px;border:0;background:transparent;color:#eee;outline:none}
 .bare:focus-visible{outline:2px solid #7aa2ff;outline-offset:2px}
 .light{display:block;margin:16px 0;width:320px;height:36px;padding:0 12px;border:1px solid #2a2a2c;border-radius:10px;background:#fafafa;color:#111}
+.crisp1px{display:block;margin:16px 0;width:200px;height:36px;padding:0 12px;border:1px solid #303032;background:#222225;color:#eee;outline:none;box-sizing:border-box}
+.crisp1px:focus-visible{border-color:#d8e6ff}
 </style>
 <input class="glass" aria-label="studio-glass" value="已有内容">
 <input class="glass nofocus" aria-label="no-focus-ring" value="已有内容">
 <textarea class="bare" aria-label="zero-affordance">就地编辑</textarea>
 <input class="light" aria-label="solid-light-field" value="浅色实底">
+<input class="crisp1px" aria-label="crisp-1px-focus" value="1px 焦点边框">
 </body>`;
 
 const OPERABILITY = `<body style="margin:0;font:16px sans-serif">
@@ -92,11 +99,12 @@ try {
   const ghost = entry("placeholder: ghost-placeholder");
   assert.ok(ghost && ghost.ratio < 4.5 && ghost.pseudo_opacity < 0.2, `::placeholder opacity 0.15 应判失败，得 ${JSON.stringify(ghost)}`);
   assert.ok(ratioOf("placeholder: solid-placeholder") >= 4.5, `不透明黑色 placeholder 应通过，得 ${ratioOf("placeholder: solid-placeholder")}`);
+  assert.ok(ratioOf("placeholder: hidden-center") < 4.5, `居中白色 placeholder 落在白色背景上应判失败，得 ${ratioOf("placeholder: hidden-center")}`);
 
   await page.setContent(LEAKS);
   const leaks = await page.evaluate(scanTextLeaks);
   const leakFor = (needle) => leaks.filter((l) => l.text.includes(needle) && !l.text.includes("用户正文"));
-  for (const needle of ["Dry-Run 完成", "TaskOutput 已返回", "dry run 预演", "_remaining.txt", ".agents/.claude 目录", '"type": "result"', '"status": "failed"']) {
+  for (const needle of ["Dry-Run 完成", "TaskOutput 已返回", "dry run 预演", "_remaining.txt", ".agents/.claude 目录", '"type": "result"', '"status": "failed"', "[1, 2, 3]"]) {
     assert.ok(leakFor(needle).length > 0, `应命中泄漏：${needle}；实得 ${JSON.stringify(leaks)}`);
   }
   for (const rule of ["raw_json", "js_artifact", "internal_path", "identifier", "internal_term"]) {
@@ -121,6 +129,8 @@ try {
   assert.ok(!bare.resting.ok && bare.resting.cues.length === 0, `无填充、无边线、无 placeholder 的可编辑字段应判常态无线索，得 ${JSON.stringify(bare.resting)}`);
   const hairline = control("solid-light-field");
   assert.ok(hairline.resting.ok, `浅色实底控件常态应可辨认，得 ${JSON.stringify(hairline.resting)}`);
+  const crispFocus = await focusOf("crisp-1px-focus");
+  assert.ok(crispFocus.visible && crispFocus.method === "keyboard", `200x36 的完整 1px 高对比焦点边框应通过，得 ${JSON.stringify(crispFocus)}`);
 
   await page.setContent(OPERABILITY);
   const viewport = { width: 800, height: 600 };

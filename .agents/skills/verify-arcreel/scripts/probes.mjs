@@ -36,7 +36,26 @@ export function scanTextLeaks() {
     if (block.closest(EXEMPT) || block.parentElement?.closest("pre, code")) continue;
     if (!block.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
     blocks.add(block);
-    check(block.textContent ?? "", block.tagName.toLowerCase());
+    const parts = [];
+    const bw = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let n = bw.nextNode(); n; n = bw.nextNode()) {
+      const p = n.parentElement;
+      if (!p || p.closest(EXEMPT)) continue;
+      if (!p.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      parts.push(n.textContent ?? "");
+    }
+    const raw = parts.join("");
+    const before = hits.length;
+    check(raw, block.tagName.toLowerCase());
+    const trimmed = raw.replace(/\s+/g, " ").trim();
+    if (hits.length === before && /^[\[{]/.test(trimmed)) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object") {
+          hits.push({ rule: "raw_json", match: trimmed.slice(0, 40), text: trimmed.slice(0, 160), where: block.tagName.toLowerCase() });
+        }
+      } catch {}
+    }
   }
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -218,7 +237,14 @@ export async function measureContrast({ png, maxTargets, restingMin }) {
     const height = el.tagName === "TEXTAREA" ? Math.min(contentHeight, lineHeight) : contentHeight;
     if (width < 1 || height < 1) continue;
     const required = large(style) ? 3 : 4.5;
-    const grid = gridRatios([new DOMRect(left, top, width, height)], color, alpha, parseFloat(style.fontSize));
+    const align = own.textAlign;
+    const boxLeft =
+      align === "center"
+        ? left + Math.max(0, (contentWidth - width) / 2)
+        : align === "right" || align === "end"
+          ? left + Math.max(0, contentWidth - width)
+          : left;
+    const grid = gridRatios([new DOMRect(boxLeft, top, width, height)], color, alpha, parseFloat(style.fontSize));
     if (!grid) continue;
     placeholderRatio.set(el, grid.ratio);
     text.push({
@@ -454,16 +480,17 @@ export async function probeFocus(page, selector, frameSelector) {
       changeMin: FOCUS_CHANGE_MIN,
       strongMin: FOCUS_STRONG,
     });
-    const perimeter = 2 * (rect.width + rect.height);
+    const rawPerimeter = 2 * (rect.width + rect.height) - 4;
+    const requiredArea = Math.max(16, Math.round(rawPerimeter * 0.9));
     return {
       focusable: true,
       measured: diff.comparable,
       method,
-      visible: diff.comparable && diff.changed_area >= perimeter,
+      visible: diff.comparable && diff.changed_area >= requiredArea,
       changed_area: Math.round(diff.changed_area),
-      required_area: Math.round(perimeter),
+      required_area: requiredArea,
       strong_area: Math.round(diff.strong_area ?? 0),
-      wcag_2_4_13: diff.comparable && diff.strong_area >= 2 * perimeter,
+      wcag_2_4_13: diff.comparable && diff.strong_area >= 2 * rawPerimeter,
       max_ratio: diff.max_ratio,
       clip,
     };
