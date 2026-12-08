@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { measureContrast, scanTextLeaks } from "./probes.mjs";
+import { measureContrast, operability, probeFocus, RESTING_MIN, scanTextLeaks } from "./probes.mjs";
+import { EXIT, verdict } from "./verdict.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+const SCRIPTS = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(SCRIPTS, "../../../..");
 const { chromium, expect } = createRequire(join(ROOT, "frontend/package.json"))("@playwright/test");
 const { inspectLayout } = await import(pathToFileURL(join(ROOT, "frontend/e2e/support/layout-probe.ts")).href);
 
@@ -17,8 +19,22 @@ const SPOT_4K = "3840x2160";
 const NARROW = "1024x768";
 const THEMES = ["light", "dark"];
 const EPISODE = { title: "雨夜重逢", body: "雨停了。她推开门，看见他站在路灯下。" };
+const MAX_FOCUS_PROBES = 10;
+const CREATE_ANCHOR = '[data-onboarding="lobby-create-project"]';
 
-const { values: args } = parseArgs({
+const usage = (message) => {
+  console.error(`${message}\n用法：node drive.mjs --data-dir <DATA_DIR> [--evidence-dir <DIR>] [--themes light,dark] [--viewports 1280x800,...] [--no-narrow] [--project <name>] [--password <P>]`);
+  process.exit(EXIT.INVALID);
+};
+const attempt = (what, fn) => {
+  try {
+    return fn();
+  } catch (error) {
+    return usage(`${what}：${error.message}`);
+  }
+};
+
+const { values: args } = attempt("参数无法解析", () => parseArgs({
   options: {
     "data-dir": { type: "string" },
     "evidence-dir": { type: "string" },
@@ -29,16 +45,23 @@ const { values: args } = parseArgs({
     password: { type: "string", default: "arcreel-local-verify" },
     "max-contrast-targets": { type: "string", default: "600" },
   },
-});
-if (!args["data-dir"]) {
-  console.error("用法：node drive.mjs --data-dir <DATA_DIR> [--evidence-dir <DIR>] [--themes light,dark] [--viewports 1280x800,...] [--project <name>]");
-  process.exit(2);
-}
-const dataDir = realpathSync(resolve(args["data-dir"]));
-const state = JSON.parse(readFileSync(join(dataDir, "instance.json"), "utf-8"));
+}));
+if (!args["data-dir"]) usage("缺少 --data-dir");
+const themes = [...new Set(args.themes.split(",").map((s) => s.trim()).filter(Boolean))];
+const viewports = [...new Set(args.viewports.split(",").map((s) => s.trim()).filter(Boolean))];
+if (themes.length === 0 || themes.some((t) => !THEMES.includes(t))) usage(`--themes 须为 ${THEMES.join("/")} 的非空子集，得到「${args.themes}」`);
+if (viewports.length === 0 || viewports.some((v) => !/^\d{3,4}x\d{3,4}$/.test(v))) usage(`--viewports 须为非空的 <宽>x<高> 列表，得到「${args.viewports}」`);
+const maxTargets = Number(args["max-contrast-targets"]);
+if (!Number.isInteger(maxTargets) || maxTargets <= 0) usage("--max-contrast-targets 须为正整数");
+
+const dataDir = attempt("数据根不存在", () => realpathSync(resolve(args["data-dir"])));
+const readJson = (name) =>
+  attempt(`${name} 缺失或无效（实例已 stop，或不是 verify-arcreel launch 启动的）`, () => JSON.parse(readFileSync(join(dataDir, name), "utf-8")));
+const state = readJson("instance.json");
+const sidecar = readJson("verify-arcreel.json");
 const BASE = state.base_url;
 const runId = new Date().toISOString().replace(/[:.]/g, "-");
-const evidenceDir = resolve(args["evidence-dir"] ?? join(tmpdir(), `verify-arcreel-evidence-${runId}`));
+const evidenceRoot = resolve(args["evidence-dir"] ?? join(tmpdir(), "verify-arcreel-evidence"));
 const real = (path) => (existsSync(path) ? realpathSync(path) : join(real(dirname(path)), relative(dirname(path), path)));
 const within = (parent, child) => {
   const rel = relative(real(parent), real(child));
@@ -52,13 +75,39 @@ const gitIgnored = (path) => {
     return false;
   }
 };
-if (within(dataDir, evidenceDir) || (within(ROOT, evidenceDir) && !gitIgnored(evidenceDir))) {
-  console.error(`证据目录须位于数据根之外，且不能是仓库内会被 git 跟踪的路径：${evidenceDir}`);
-  process.exit(2);
+if (within(dataDir, evidenceRoot) || (within(ROOT, evidenceRoot) && !gitIgnored(evidenceRoot))) {
+  usage(`证据目录须位于数据根之外，且不能是仓库内会被 git 跟踪的路径：${evidenceRoot}`);
 }
-mkdirSync(evidenceDir, { recursive: true });
+const evidenceDir = join(evidenceRoot, `run-${runId}-${String(sidecar.build_commit).slice(0, 12)}`);
+attempt("无法创建本次运行的证据目录", () => {
+  mkdirSync(evidenceRoot, { recursive: true });
+  mkdirSync(evidenceDir);
+});
 
-const report = { base_url: BASE, data_dir: dataDir, evidence_dir: evidenceDir, run_id: runId, seed: null, theme_persistence: [], cells: [], narrow: [], findings: [] };
+const runNarrowProbe = !args["no-narrow"];
+const requested = [
+  ...(args.project ? [] : ["seed"]),
+  ...themes.map((t) => `theme/${t}`),
+  ...themes.flatMap((t) => viewports.map((v) => `${t}/${v}`)),
+  ...(runNarrowProbe ? themes.map((t) => `${t}/${NARROW}-narrow`) : []),
+];
+const completed = [];
+const report = {
+  run_id: runId,
+  target_commit: sidecar.build_commit,
+  repo_head_at_drive: execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf-8" }).trim(),
+  base_url: BASE,
+  data_dir: dataDir,
+  evidence_dir: evidenceDir,
+  matrix: { themes, viewports, narrow: runNarrowProbe, full: themes.length === 2 && [...DESKTOP, SPOT_4K].every((v) => viewports.includes(v)) && runNarrowProbe && !args.project },
+  doctor: [],
+  seed: null,
+  theme_persistence: [],
+  cells: [],
+  narrow: [],
+  disabled_ctas: [],
+  findings: [],
+};
 const finding = (where, kind, detail) => report.findings.push({ where, kind, detail });
 const size = (name) => {
   const [width, height] = name.split("x").map(Number);
@@ -70,11 +119,26 @@ const shot = (path) => {
   return file;
 };
 
-const browser = await chromium.launch();
+function doctorCheck(reason) {
+  const run = spawnSync("uv", ["run", "python", join(SCRIPTS, "instance.py"), "doctor", "--data-dir", dataDir, "--password", args.password], {
+    cwd: ROOT,
+    encoding: "utf-8",
+  });
+  let result = null;
+  try {
+    result = JSON.parse(run.stdout);
+  } catch {}
+  const ok = run.status === 0 && result?.ok === true;
+  report.doctor.push({ reason, ok, exit_code: run.status, failed: result?.checks?.filter((c) => !c.ok) ?? [], stderr: run.stderr?.trim().slice(-400) || undefined });
+  return ok;
+}
+
+let browser = null;
 
 async function newPage(viewport, theme, where, { presetTheme = true } = {}) {
   const context = await browser.newContext({
     viewport,
+    deviceScaleFactor: 1,
     locale: "zh-CN",
     timezoneId: "Asia/Shanghai",
     colorScheme: theme,
@@ -114,17 +178,25 @@ function onboardingSeen(page) {
     .then((body) => body.seen, () => null);
 }
 
+const createButton = (page) => page.getByRole("button", { name: "新建项目" }).and(page.locator(CREATE_ANCHOR));
+const projectCards = (page) => page.getByRole("list", { name: "项目" }).getByRole("listitem");
+const projectsOnDisk = () => {
+  const dir = join(dataDir, "data", "projects");
+  return existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith(".")).length : 0;
+};
+
 const ONBOARDING = {
   name: "onboarding",
   main: (page) => page.locator(".driver-popover"),
   cta: (page) => page.locator(".driver-popover").getByRole("button", { name: "下一步" }),
+  focusProbe: false,
 };
 
 async function openLobbySkippingOnboarding(page) {
   const status = onboardingSeen(page);
   await page.goto(`${BASE}/app/projects`);
   const seen = await status;
-  await page.getByRole("button", { name: "新建项目" }).first().waitFor();
+  await createButton(page).waitFor();
   if (seen === false) {
     const popover = page.locator(".driver-popover");
     await ONBOARDING.cta(page).waitFor();
@@ -136,21 +208,6 @@ async function openLobbySkippingOnboarding(page) {
   return false;
 }
 
-function findFile(dir, needle, depth = 4) {
-  if (depth < 0 || !existsSync(dir)) return null;
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    const info = statSync(path);
-    if (info.isDirectory()) {
-      const hit = findFile(path, needle, depth - 1);
-      if (hit) return hit;
-    } else if (info.size < 2_000_000 && readFileSync(path, "utf-8").includes(needle)) {
-      return path;
-    }
-  }
-  return null;
-}
-
 async function seed() {
   const { context, page, errors } = await newPage(size("1440x900"), "light", "seed");
   const steps = [];
@@ -160,16 +217,19 @@ async function seed() {
     await page.screenshot({ path: file });
     steps.push({ name, url: page.url(), screenshot: relative(evidenceDir, file) });
   };
+  const checks = {};
   const skipped = await openLobbySkippingOnboarding(page);
   await step(skipped ? "lobby-after-onboarding-skip" : "lobby");
 
-  await page.getByRole("button", { name: "新建项目" }).first().click();
+  await createButton(page).click();
   const wizard = page.getByRole("dialog", { name: "新建项目" });
+  const titleBox = wizard.getByRole("textbox", { name: "项目标题" });
+  checks.wizard_initial_focus = await expect(titleBox).toBeFocused({ timeout: 5_000 }).then(() => true, () => false);
   const title = `验收项目 ${runId.slice(5, 16)}`;
-  await wizard.getByRole("textbox", { name: "项目标题" }).fill(title);
+  await titleBox.fill(title);
   for (const name of [/旁白\/解说/, /分镜图生视频/]) {
     const radio = wizard.getByRole("radio", { name });
-    await radio.locator("..").click();
+    await radio.locator("xpath=ancestor::label[1]").click();
     await expect(radio).toBeChecked();
   }
   await expect(wizard.getByRole("button", { name: "下一步" })).toBeEnabled();
@@ -189,27 +249,29 @@ async function seed() {
   await step("episode-dialog");
   await episodeDialog.getByRole("button", { name: "新建" }).click();
   await page.waitForURL(/\/episodes\/1$/);
-  await page.getByText(EPISODE.body).waitFor();
+  const source = page.getByRole("textbox", { name: "本集原文" });
+  await expect(source).toHaveValue(EPISODE.body);
   await step("episode-created");
 
   await page.reload();
-  const shows = (locator) => locator.first().waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  const shows = (locator) => locator.waitFor({ timeout: 15_000 }).then(() => true, () => false);
   const persisted = {
-    episode_title: await shows(page.getByText(EPISODE.title)),
-    episode_body: await shows(page.getByText(EPISODE.body)),
+    episode_title: await shows(page.getByText(EPISODE.title, { exact: true }).first()),
+    episode_body: await expect(source).toHaveValue(EPISODE.body, { timeout: 15_000 }).then(() => true, () => false),
   };
   await page.goto(`${BASE}/app/projects`);
-  persisted.lobby_card = await shows(page.getByText(title));
+  persisted.lobby_card = await shows(projectCards(page).filter({ hasText: title }));
   await step("lobby-after-reload");
   const projectDir = join(dataDir, "data", "projects", project);
   const projectJson = join(projectDir, "project.json");
   persisted.disk_project_title = existsSync(projectJson) && readFileSync(projectJson, "utf-8").includes(title);
-  const bodyFile = findFile(projectDir, EPISODE.body);
-  persisted.disk_episode_body = bodyFile ? relative(dataDir, bodyFile) : false;
+  const episodeFile = join(projectDir, "source", "episode_1.txt");
+  persisted.disk_episode_source = existsSync(episodeFile) && readFileSync(episodeFile, "utf-8").trim() === EPISODE.body;
   for (const [key, ok] of Object.entries(persisted)) if (!ok) finding("seed", "persistence", `${key} 未回读到`);
+  for (const [key, ok] of Object.entries(checks)) if (!ok) finding("seed", key, false);
 
   for (const e of errors) finding("seed", "network_or_console", e);
-  report.seed = { project, title, onboarding_skipped: skipped, persisted, steps, errors };
+  report.seed = { project, title, onboarding_skipped: skipped, persisted, checks, steps, errors };
   await context.close();
   return project;
 }
@@ -236,24 +298,32 @@ async function themePersistence(theme) {
 }
 
 function screens(project) {
+  const wizardCount = {};
   return [
     {
       name: "lobby",
       open: (page) => page.goto(`${BASE}/app/projects`),
       main: (page) => page.getByRole("list", { name: "项目" }),
-      cta: (page) => page.getByRole("button", { name: "新建项目" }).first(),
+      cta: createButton,
     },
     {
       name: "create-wizard",
       open: async (page) => {
-        await page.getByRole("button", { name: "新建项目" }).first().click();
+        await projectCards(page).first().waitFor();
+        wizardCount.cards = await projectCards(page).count();
+        wizardCount.disk = projectsOnDisk();
+        await createButton(page).click();
         await page.getByRole("dialog", { name: "新建项目" }).getByRole("textbox", { name: "项目标题" }).waitFor();
       },
       main: (page) => page.getByRole("dialog", { name: "新建项目" }),
       cta: (page) => page.getByRole("dialog", { name: "新建项目" }).getByRole("button", { name: "下一步" }),
-      close: async (page) => {
+      close: async (page, where) => {
         await page.getByRole("dialog", { name: "新建项目" }).getByRole("button", { name: "取消" }).click();
         await page.getByRole("dialog", { name: "新建项目" }).waitFor({ state: "hidden" });
+        const after = { cards: await projectCards(page).count(), disk: projectsOnDisk(), url: new URL(page.url()).pathname };
+        if (after.cards !== wizardCount.cards || after.disk !== wizardCount.disk || after.url !== "/app/projects") {
+          finding(where, "wizard_cancel_changed_projects", { before: { ...wizardCount }, after });
+        }
       },
     },
     {
@@ -271,6 +341,7 @@ function screens(project) {
       },
       main: (page) => page.getByRole("menu"),
       cta: (page) => page.getByRole("menuitem", { name: "新建一集" }),
+      focusProbe: false,
       close: async (page) => {
         await page.keyboard.press("Escape");
         await page.getByRole("menu").waitFor({ state: "hidden" });
@@ -293,22 +364,10 @@ function screens(project) {
     {
       name: "episode",
       open: (page) => page.goto(`${BASE}/app/projects/${project}/episodes/1`),
-      main: (page) => page.getByText(EPISODE.body).first(),
+      main: (page) => page.getByRole("textbox", { name: "本集原文" }),
       cta: (page) => page.getByRole("button", { name: "AI 规划" }),
     },
   ];
-}
-
-async function foldMetrics(page, locator, viewport) {
-  const box = await locator.boundingBox();
-  if (!box) return { visible: false };
-  const inside = box.x >= -1 && box.y >= -1 && box.x + box.width <= viewport.width + 1 && box.y + box.height <= viewport.height + 1;
-  const hittable = await locator.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    const top = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)[0];
-    return Boolean(top && (el === top || el.contains(top) || top.contains(el)));
-  });
-  return { visible: true, inside, hittable, box: Object.fromEntries(Object.entries(box).map(([k, v]) => [k, Math.round(v)])) };
 }
 
 async function capture(page, cell, screen, viewport, prefix) {
@@ -316,20 +375,40 @@ async function capture(page, cell, screen, viewport, prefix) {
   const file = shot(`${prefix}/${screen.name}.png`);
   const png = await page.screenshot({ path: file });
   const layout = await page.evaluate(inspectLayout);
-  const main = await foldMetrics(page, screen.main(page), viewport);
-  const cta = await foldMetrics(page, screen.cta(page), viewport);
+  const main = await operability(screen.main(page), viewport, { role: "main" });
+  const cta = await operability(screen.cta(page), viewport, { role: "cta" });
   const leaks = await page.evaluate(scanTextLeaks);
-  const contrast = await page.evaluate(measureContrast, { png: png.toString("base64"), maxTargets: Number(args["max-contrast-targets"]) });
-  const textFails = contrast.text.filter((t) => t.ratio < t.required);
-  const controlFails = contrast.controls.filter((c) => c.ratio < c.required);
+  const contrast = await page.evaluate(measureContrast, { png: png.toString("base64"), maxTargets, restingMin: RESTING_MIN });
   const where = `${cell}/${screen.name}`;
+
+  const focus = [];
+  if (screen.focusProbe !== false) {
+    for (const control of contrast.controls.slice(0, MAX_FOCUS_PROBES)) {
+      const result = await probeFocus(page, `[data-verify-probe="${control.probe}"]`, `[data-verify-frame="${control.probe}"]`);
+      control.focus = result;
+      focus.push({ el: control.el, ...result });
+    }
+    if (cta.visible && !cta.disabled) {
+      await screen.cta(page).evaluate((el) => el.setAttribute("data-verify-cta", ""));
+      const result = await probeFocus(page, "[data-verify-cta]");
+      await screen.cta(page).evaluate((el) => el.removeAttribute("data-verify-cta"));
+      cta.focus = result;
+      focus.push({ el: "cta", ...result });
+    }
+  }
+
+  const textFails = contrast.text.filter((t) => t.ratio < t.required);
+  const restingFails = contrast.controls.filter((c) => !c.resting.ok);
+  const focusFails = focus.filter((f) => f.focusable && !f.visible);
   const docOverflowX = layout.documentScrollWidth > layout.viewportWidth;
   const metrics = {
     screen: screen.name,
     screenshot: relative(evidenceDir, file),
     main_above_fold: main.visible && main.inside,
+    main_hittable: Boolean(main.hittable),
     cta_above_fold: cta.visible && cta.inside,
-    cta_hittable: Boolean(cta.hittable),
+    cta_state: !cta.visible ? "missing" : cta.disabled ? "disabled" : "enabled",
+    cta_operable: Boolean(cta.operable),
     doc_overflow_x: docOverflowX,
     clipped: layout.clipped.length,
     stray_scroll_x: layout.strayScrollX.length,
@@ -338,24 +417,29 @@ async function capture(page, cell, screen, viewport, prefix) {
     text_contrast_fail: textFails.length,
     min_text_ratio: contrast.text.reduce((m, t) => Math.min(m, t.ratio), Infinity),
     controls_checked: contrast.controls.length,
-    control_contrast_fail: controlFails.length,
+    control_resting_fail: restingFails.length,
+    focus_probed: screen.focusProbe === false ? null : focus.length,
+    focus_fail: focusFails.length,
     main,
     cta,
   };
   if (!metrics.main_above_fold) finding(where, "main_below_fold", main);
-  if (!metrics.cta_above_fold || !metrics.cta_hittable) finding(where, "cta_not_operable_above_fold", cta);
+  else if (!metrics.main_hittable) finding(where, "main_obscured", main);
+  if (!metrics.cta_above_fold || !metrics.cta_operable) finding(where, "cta_not_operable_above_fold", cta);
+  else if (cta.disabled) report.disabled_ctas.push({ where, box: cta.box, unobscured: cta.unobscured });
   if (docOverflowX) finding(where, "doc_overflow_x", { scrollWidth: layout.documentScrollWidth, viewport: layout.viewportWidth });
   for (const c of layout.clipped) finding(where, "clipped", c);
   for (const s of layout.strayScrollX) finding(where, "stray_scroll_x", s);
   for (const l of leaks) finding(where, "ui_leak", l);
   for (const t of textFails) finding(where, "text_contrast", t);
-  for (const c of controlFails) finding(where, "control_contrast", c);
+  for (const c of restingFails) finding(where, "control_resting_affordance", { el: c.el, frame: c.frame, ...c.resting });
+  for (const f of focusFails) finding(where, f.measured === false ? "focus_unmeasured" : "focus_indicator", f);
   if (screen.sidebar) {
     const collapsed = await page.getByRole("button", { name: "展开侧栏" }).isVisible();
     metrics.sidebar = collapsed ? "collapsed" : "expanded";
     if (collapsed) finding(where, "sidebar_collapsed_on_desktop", viewport);
   }
-  writeFileSync(shot(`${prefix}/${screen.name}.json`), JSON.stringify({ metrics, layout, leaks, contrast }, null, 2));
+  writeFileSync(shot(`${prefix}/${screen.name}.json`), JSON.stringify({ metrics, layout, leaks, contrast, focus }, null, 2));
   return metrics;
 }
 
@@ -363,10 +447,11 @@ async function runCell(project, theme, vpName) {
   const viewport = size(vpName);
   const cell = `${theme}/${vpName}`;
   const { context, page, errors } = await newPage(viewport, theme, cell);
-  const result = { theme, viewport: vpName, spot_check: vpName === SPOT_4K, screens: [], errors };
+  const all = screens(project);
+  const result = { theme, viewport: vpName, spot_check: vpName === SPOT_4K, screens: [], expected_screens: all.length, errors };
   const status = onboardingSeen(page);
   try {
-    for (const screen of screens(project)) {
+    for (const screen of all) {
       await screen.open(page);
       if (screen.name === "lobby" && (await status) !== true) finding(cell, "onboarding_not_seen", { seen: await status });
       await screen.main(page).waitFor();
@@ -374,7 +459,7 @@ async function runCell(project, theme, vpName) {
       const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"));
       if (dark !== (theme === "dark")) finding(`${cell}/${screen.name}`, "theme_not_applied", { dark });
       result.screens.push(await capture(page, cell, screen, viewport, cell));
-      if (screen.close) await screen.close(page);
+      if (screen.close) await screen.close(page, `${cell}/${screen.name}`);
     }
   } catch (error) {
     finding(cell, "drive_failed", String(error).slice(0, 400));
@@ -383,6 +468,7 @@ async function runCell(project, theme, vpName) {
   for (const e of errors) finding(cell, "network_or_console", e);
   report.cells.push(result);
   await context.close();
+  return result.screens.length === all.length;
 }
 
 async function runNarrow(project, theme) {
@@ -396,12 +482,12 @@ async function runNarrow(project, theme) {
     await page.screenshot({ path: file });
     probe.screenshots.push(relative(evidenceDir, file));
   };
+  let completedProbe = false;
   try {
     await page.goto(`${BASE}/app/projects`);
-    const create = page.getByRole("button", { name: "新建项目" }).first();
+    const create = createButton(page);
     await create.waitFor();
-    probe.checks.lobby_cta_operable = (await foldMetrics(page, create, viewport)).hittable === true;
-    await create.click({ trial: true });
+    probe.checks.lobby_cta_operable = (await operability(create, viewport, { role: "cta" })).operable === true;
     probe.checks.lobby_no_overflow_x = (await page.evaluate(inspectLayout)).documentScrollWidth <= viewport.width;
     await record("lobby");
 
@@ -412,10 +498,10 @@ async function runNarrow(project, theme) {
     await record("overview-collapsed");
     await expand.click();
     await page.getByRole("button", { name: "折叠侧栏" }).waitFor();
-    const nav = page.getByRole("button", { name: "项目概览" }).or(page.getByRole("link", { name: "项目概览" })).first();
-    probe.checks.sidebar_expands_and_nav_operable = (await foldMetrics(page, nav, viewport)).hittable === true;
+    const nav = page.getByRole("button", { name: "项目概览" }).or(page.getByRole("link", { name: "项目概览" }));
+    probe.checks.sidebar_expands_and_nav_operable = (await operability(nav, viewport, { role: "cta" })).operable === true;
     const add = page.getByRole("button", { name: "添加一集" });
-    probe.checks.primary_action_operable = (await foldMetrics(page, add, viewport)).hittable === true;
+    probe.checks.primary_action_operable = (await operability(add, viewport, { role: "cta" })).operable === true;
     await add.click();
     probe.checks.primary_action_opens_menu = await page
       .getByRole("menuitem", { name: "新建一集" })
@@ -424,29 +510,33 @@ async function runNarrow(project, theme) {
     await page.keyboard.press("Escape");
     probe.checks.overview_no_overflow_x = (await page.evaluate(inspectLayout)).documentScrollWidth <= viewport.width;
     await record("overview-expanded");
+    completedProbe = true;
   } catch (error) {
     probe.checks.drive_completed = false;
     finding(cell, "drive_failed", String(error).slice(0, 400));
   }
-  for (const [name, ok] of Object.entries(probe.checks)) if (!ok) finding(cell, `narrow_${name}`, false);
+  for (const [name, ok] of Object.entries(probe.checks)) if (!ok && name !== "drive_completed") finding(cell, `narrow_${name}`, false);
   for (const e of errors) finding(cell, "network_or_console", e);
   probe.errors = errors;
   report.narrow.push(probe);
   await context.close();
+  return completedProbe;
 }
 
-function summarize() {
+function summarize(result) {
   const lines = [
     `# verify-arcreel 报告 ${runId}`,
     "",
+    `- 结论：**${result.status}**（退出码 ${result.exit_code}）；阻断 ${result.blocking_count}，基线 ${result.baseline_count}；覆盖 ${result.coverage.completed}/${result.coverage.requested}${result.coverage.missing.length ? `，缺 ${result.coverage.missing.join("、")}` : ""}`,
+    `- 目标 commit：${report.target_commit}；驱动时 HEAD：${report.repo_head_at_drive}；全量矩阵：${report.matrix.full ? "是" : "否"}`,
     `- 实例：${BASE}；数据根：${dataDir}`,
-    `- 种子项目：${report.seed?.project ?? "-"}（${report.seed?.title ?? "-"}）；引导跳过：${report.seed?.onboarding_skipped}`,
+    `- 种子项目：${report.seed?.project ?? "-"}（${report.seed?.title ?? "-"}）；引导跳过：${report.seed?.onboarding_skipped}；向导初始焦点：${report.seed?.checks?.wizard_initial_focus ?? "-"}`,
     `- 持久化回读：${JSON.stringify(report.seed?.persisted ?? {})}`,
     `- 主题设置持久化：${report.theme_persistence.map((t) => `${t.theme}=${t.ok ? "通过" : "失败"}`).join("，")}`,
-    `- 发现项总数：${report.findings.length}`,
+    `- 禁用态 CTA（可见且未遮挡，单列不判失败）：${report.disabled_ctas.length}`,
     "",
-    "| 主题 | 视口 | 页面 | 主画面首屏 | 主 CTA 首屏可点 | 横向溢出 | 裁切 | 越界横滚 | 黑话/原始数据 | 文本对比度失败/检查数 | 最低比 | 控件边界失败/检查数 |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| 主题 | 视口 | 页面 | 主画面首屏/可命中 | 主 CTA（状态） | 横向溢出 | 裁切 | 越界横滚 | 黑话/原始数据 | 文本对比度失败/检查数 | 最低比 | 控件常态无线索/检查数 | 焦点不可见/探测数 |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const rows = [
     ...(report.seed_overlays ?? []).map((s) => ({ theme: "light", viewport: "1440x900（种子）", s })),
@@ -454,32 +544,94 @@ function summarize() {
       cell.screens.map((s) => ({ theme: cell.theme, viewport: `${cell.viewport}${cell.spot_check ? "（4K 抽检）" : ""}`, s })),
     ),
   ];
+  const mark = (ok) => (ok ? "✓" : "✗");
   for (const { theme, viewport, s } of rows) {
     lines.push(
-      `| ${theme} | ${viewport} | ${s.screen} | ${s.main_above_fold ? "✓" : "✗"} | ${s.cta_above_fold && s.cta_hittable ? "✓" : "✗"} | ${s.doc_overflow_x ? "✗" : "✓"} | ${s.clipped} | ${s.stray_scroll_x} | ${s.leaks} | ${s.text_contrast_fail}/${s.text_checked} | ${s.min_text_ratio === Infinity ? "-" : s.min_text_ratio} | ${s.control_contrast_fail}/${s.controls_checked} |`,
+      `| ${theme} | ${viewport} | ${s.screen} | ${mark(s.main_above_fold)}/${mark(s.main_hittable)} | ${mark(s.cta_above_fold && s.cta_operable)}（${s.cta_state}） | ${s.doc_overflow_x ? "✗" : "✓"} | ${s.clipped} | ${s.stray_scroll_x} | ${s.leaks} | ${s.text_contrast_fail}/${s.text_checked} | ${s.min_text_ratio === Infinity ? "-" : s.min_text_ratio} | ${s.control_resting_fail}/${s.controls_checked} | ${s.focus_probed === null ? "-" : `${s.focus_fail}/${s.focus_probed}`} |`,
     );
   }
   lines.push("", "## 窄窗探针（1024×768，仅判可操作性）", "");
   for (const n of report.narrow) lines.push(`- ${n.theme}：${Object.entries(n.checks).map(([k, v]) => `${k}=${v ? "✓" : "✗"}`).join("，")}`);
-  const byKind = {};
-  for (const f of report.findings) byKind[f.kind] = (byKind[f.kind] ?? 0) + 1;
-  lines.push("", "## 发现项分类", "", ...Object.entries(byKind).map(([k, v]) => `- ${k}: ${v}`), "", "明细见 report.json 的 findings 与各页面同名 .json。");
+  const group = (list) => {
+    const byKind = {};
+    for (const f of list) {
+      const key = f.baseline_id ? `${f.baseline_id} ${f.kind}` : f.kind;
+      byKind[key] = (byKind[key] ?? 0) + 1;
+    }
+    return Object.entries(byKind).map(([k, v]) => `- ${k}: ${v}`);
+  };
+  lines.push("", "## 阻断发现项", "", ...(result.blocking.length ? group(result.blocking) : ["- 无"]));
+  lines.push("", "## 已知基线观察", "", ...(result.baseline.length ? group(result.baseline) : ["- 无"]));
+  lines.push("", "## Doctor", "", ...report.doctor.map((d) => `- ${d.reason}：${d.ok ? "通过" : `失败 ${JSON.stringify(d.failed.map((c) => c.name))}`}`));
+  lines.push("", "明细见 report.json 的 blocking / baseline 与各页面同名 .json。");
   writeFileSync(join(evidenceDir, "summary.md"), `${lines.join("\n")}\n`);
 }
 
+let aborted = false;
+const recheck = (where) => {
+  if (doctorCheck(`${where} 失败后复检`)) return true;
+  finding(where, "instance_unhealthy", report.doctor.at(-1).failed);
+  aborted = true;
+  return false;
+};
 try {
-  const project = args.project ?? (await seed());
-  if (args.project) report.seed = { project, title: null, onboarding_skipped: null, persisted: {}, steps: [], errors: [] };
-  const themes = args.themes.split(",").filter(Boolean);
-  for (const theme of themes) await themePersistence(theme);
-  for (const theme of themes) for (const vp of args.viewports.split(",").filter(Boolean)) await runCell(project, theme, vp);
-  if (!args["no-narrow"]) for (const theme of themes) await runNarrow(project, theme);
+  if (!doctorCheck("开跑前门禁")) {
+    finding("run", "instance_unhealthy", report.doctor.at(-1).failed);
+    aborted = true;
+  } else {
+    browser = await chromium.launch();
+    const project = args.project ?? (await seed().catch((error) => {
+      finding("seed", "drive_failed", String(error).slice(0, 600));
+      return null;
+    }));
+    if (project && !args.project) completed.push("seed");
+    if (args.project) report.seed = { project, title: null, onboarding_skipped: null, persisted: {}, checks: {}, steps: [], errors: [] };
+    if (!project) recheck("seed");
+    for (const theme of themes) {
+      if (aborted || !project) break;
+      try {
+        await themePersistence(theme);
+        completed.push(`theme/${theme}`);
+      } catch (error) {
+        finding(`theme-${theme}`, "drive_failed", String(error).slice(0, 400));
+        if (!recheck(`theme-${theme}`)) break;
+      }
+    }
+    for (const theme of themes) {
+      for (const vp of viewports) {
+        if (aborted || !project) break;
+        if (await runCell(project, theme, vp)) completed.push(`${theme}/${vp}`);
+        else recheck(`${theme}/${vp}`);
+      }
+    }
+    if (runNarrowProbe) {
+      for (const theme of themes) {
+        if (aborted || !project) break;
+        if (await runNarrow(project, theme)) completed.push(`${theme}/${NARROW}-narrow`);
+        else recheck(`${theme}/${NARROW}-narrow`);
+      }
+    }
+  }
 } catch (error) {
   finding("run", "drive_failed", String(error).slice(0, 600));
 } finally {
-  await browser.close();
+  await browser?.close();
+  const result = verdict({ findings: report.findings, requested, completed, aborted });
+  const { blocking, baseline, ...headline } = result;
+  Object.assign(report, headline, { requested_units: requested, completed_units: completed, blocking, baseline });
+  delete report.findings;
   writeFileSync(join(evidenceDir, "report.json"), JSON.stringify(report, null, 2));
-  summarize();
-  console.log(JSON.stringify({ evidence_dir: evidenceDir, findings: report.findings.length, summary: join(evidenceDir, "summary.md") }));
-  process.exitCode = report.findings.length ? 1 : 0;
+  summarize(result);
+  console.log(
+    JSON.stringify({
+      status: result.status,
+      exit_code: result.exit_code,
+      blocking_count: result.blocking_count,
+      baseline_count: result.baseline_count,
+      coverage_complete: result.coverage_complete,
+      evidence_dir: evidenceDir,
+      summary: join(evidenceDir, "summary.md"),
+    }),
+  );
+  process.exitCode = result.exit_code;
 }

@@ -22,8 +22,8 @@ Preconditions:
 
 - **打开弹窗。** 点击 `button「添加一集」`，再点击 `menuitem「新建一集」`，出现 `getByRole("dialog", { name: "新建一集" })`。
 - **填写并新建。** 填写 `textbox「标题」` 与 `textbox /集原文/`，点击 `button「新建」`，等待 URL 以 `/episodes/1` 结尾，并且页面上出现原文文本。
-- **回读。** `page.reload()` 后标题与原文仍可见。在数据根的项目目录下能找到含该原文的文件。
-- **矩阵首屏。** 概览页主画面为「故事设定」中的 `textbox「梗概」`，主 CTA 为「添加一集」。展开菜单后，主画面为 `menu`，主 CTA 为 `menuitem「新建一集」`，按 Escape 关闭。分集页主画面为原文段落，主 CTA 为 `button「AI 规划」`。
+- **回读。** `page.reload()` 后标题仍可见，`textbox「本集原文」` 的值仍等于原文；`data_dir/data/projects/<项目名>/source/episode_1.txt` 的内容（去首尾空白）等于原文。
+- **矩阵首屏。** 概览页主画面为「故事设定」中的 `textbox「梗概」`，主 CTA 为「添加一集」。展开菜单后，主画面为 `menu`，主 CTA 为 `menuitem「新建一集」`，按 Escape 关闭。分集页主画面为 `textbox「本集原文」`，主 CTA 为 `button「AI 规划」`。
 
 ## Gotchas
 
