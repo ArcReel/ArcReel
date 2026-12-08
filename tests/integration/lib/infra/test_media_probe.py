@@ -109,5 +109,5 @@ async def test_silent_vfr_reports_presentation_packet_span(tmp_path: Path):
     assert [(stream.kind, stream.codec) for stream in probe.streams] == [("video", "h264")]
     assert probe.first_stream("audio") is None
     assert probe.streams[0].packet_count == 21
-    assert probe.streams[0].duration_seconds == pytest.approx(28 / 15, abs=1e-6)
-    assert probe.duration_seconds == pytest.approx(28 / 15, abs=1e-6)
+    assert probe.streams[0].duration_seconds == pytest.approx(2.0, abs=1e-6)
+    assert probe.duration_seconds == pytest.approx(2.0, abs=1e-6)

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from tree_sitter import Node, Parser  # deptry: ignore[DEP004]  # development-only source lint
-from tree_sitter_language_pack import get_parser  # deptry: ignore[DEP004]  # development-only source lint
+from tree_sitter_language_pack import get_language  # deptry: ignore[DEP004]  # development-only source lint
 
 Grammar = Literal[
     "bash", "css", "dockerfile", "html", "ini", "javascript", "json", "toml", "tsx", "typescript", "xml", "yaml"
@@ -209,7 +209,7 @@ def _is_github_path(path: str) -> bool:
 
 @cache
 def _parser(language: Grammar) -> Parser:
-    return get_parser(language)
+    return Parser(get_language(language))
 
 
 def _spans(language: Language, data: bytes, path: str) -> Iterator[_Span]:

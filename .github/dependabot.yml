@@ -25,6 +25,8 @@ updates:
           - "version-update:semver-major"
           - "version-update:semver-minor"
           - "version-update:semver-patch"
+      - dependency-name: "packaging"
+        versions: [">=26"]
     groups:
       fastapi-stack:
         patterns:

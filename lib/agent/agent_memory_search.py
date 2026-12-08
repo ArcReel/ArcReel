@@ -123,7 +123,7 @@ def build_search_statement(
     terms: Sequence[str],
     *,
     require_all: bool = True,
-) -> Select[tuple[AgentMemorySearchDoc]]:
+) -> Select[AgentMemorySearchDoc]:
     """Build a portable SQLite/PostgreSQL SQLAlchemy select statement for memory search."""
     base_predicates = [
         AgentMemorySearchDoc.scope_kind == scope_kind,

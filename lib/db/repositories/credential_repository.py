@@ -89,7 +89,7 @@ class CredentialRepository(BaseRepository):
         """批量统计每个供应商的凭证数量；没有凭证的供应商不出现在结果里。"""
         stmt = select(ProviderCredential.provider, func.count()).group_by(ProviderCredential.provider)
         result = await self.session.execute(stmt)
-        return dict(result.tuples().all())
+        return dict(result.all())
 
     async def activate(self, cred_id: int, provider: str) -> None:
         """激活指定凭证，同时取消同供应商的其他生效标记。"""
