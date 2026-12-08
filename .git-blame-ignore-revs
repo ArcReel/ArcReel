@@ -6,4 +6,6 @@
 # 维护约定：
 #   - 仅登记已在 `main` 分支最终落地的完整 40 位 commit SHA，避免登记合入前因 rebase/squash 失效的 SHA。
 #   - 每条 SHA 上方用一行注释写明对应的 issue/PR 与清理内容。
-#   - #4385（全仓清理 `from __future__ import annotations`）合入 `main` 后，从 `main` 核实最终提交 SHA 并补录于此。
+
+# #4385 / PR #4397：全仓清理 `from __future__ import annotations`
+585bc2a3945feaf37fdf372dfdb0fdcb1a2d7b00
