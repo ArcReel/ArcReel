@@ -1,6 +1,6 @@
 # 运行测试
 
-边界选型与替身规则见[测试规范](../standards/testing.md)。开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。仅全量后端与前端测试跨 worktree 争夺机器锁，静态检查与定向测试以单 worker 并行运行。
+启动器隔离、录制替身与高危域不变量契约见[测试规范](../standards/testing.md)。开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。仅全量后端与前端测试跨 worktree 争夺机器锁，静态检查与定向测试以单 worker 并行运行。
 
 ## 按任务选择验证入口
 
