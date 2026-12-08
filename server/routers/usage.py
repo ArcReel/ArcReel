@@ -432,9 +432,14 @@ class UsageFilterOptionsResponse(BaseModel):
 
 
 class UsageSubscriptionSummary(BaseModel):
-    """Subscription-plane token usage and API-equivalent reference estimates (excluded from cash totals)."""
+    """Subscription-plane text tokens, media call counts, and API-equivalent reference estimates (excluded from cash)."""
 
     calls: int = 0
+    text_calls: int = 0
+    media_calls: int = 0
+    image_calls: int = 0
+    video_calls: int = 0
+    audio_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     cache_read_tokens: int = 0

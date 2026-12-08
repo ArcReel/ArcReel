@@ -27,6 +27,8 @@ from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
 )
+from lib.agent.pricing import UpstreamApiBinding
+from lib.agent.protocols import validate_state_namespace
 from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import run_sync_transaction
@@ -171,40 +173,51 @@ def _oauth_env(state_dir: str | None) -> dict[str, str]:
     return _cli_env(_oauth_config_dir(state_dir))
 
 
-def _api_state_dir(connection_id: int, data_root: Path) -> Path:
-    expected = data_root.resolve() / "runtime" / "claude-api-state" / str(connection_id)
+def _api_state_dir(state_namespace: str, data_root: Path) -> Path:
+    safe_ns = validate_state_namespace(state_namespace)
+    expected = data_root.resolve() / "runtime" / "claude-api-state" / safe_ns
     if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".claude").resolve()):
         raise ValueError("The Claude API state directory is outside managed storage")
     return expected
 
 
-def _connection_config_dir(connection: AgentConnection | None, data_root: Path) -> Path | None:
-    if connection is not None and connection.auth_mode == "api_key":
-        return _api_state_dir(connection.id, data_root)
+def _session_config_dir(
+    connection: AgentConnection | None,
+    api_binding: UpstreamApiBinding | None,
+    data_root: Path,
+) -> Path | None:
+    if api_binding is not None:
+        return _api_state_dir(api_binding.state_namespace, data_root)
     return _oauth_config_dir(connection.state_dir if connection else None)
 
 
 def copy_claude_thread_for_switch(
-    source: AgentConnection | int | None,
-    target: AgentConnection | None,
+    source: AgentConnection | UpstreamApiBinding | str | None,
+    target: AgentConnection | UpstreamApiBinding | None,
     *,
     data_root: Path,
     project_cwd: Path,
     thread_id: str | None,
     has_history: bool,
 ) -> None:
-    """Copy the native thread into the target state dir; an ``int`` source names a deleted API connection."""
-    if isinstance(source, int):
+    """Copy the native thread into the target API state dir; a ``str`` source names a deleted API namespace."""
+    if isinstance(source, str):
         old = _api_state_dir(source, data_root)
         if not old.is_dir() and (thread_id is not None or has_history):
-            raise ValueError("The deleted connection's Claude state is unavailable")
+            raise ValueError("The deleted source's Claude state is unavailable")
+    elif isinstance(source, UpstreamApiBinding):
+        old = _api_state_dir(source.state_namespace, data_root)
     else:
-        old = _connection_config_dir(source, data_root)
-    new = _connection_config_dir(target, data_root)
+        old = _oauth_config_dir(source.state_dir if source else None)
+
+    if isinstance(target, UpstreamApiBinding):
+        new = _api_state_dir(target.state_namespace, data_root)
+    else:
+        new = _oauth_config_dir(target.state_dir if target else None)
     if old == new:
         return
-    if new is None or target is None or target.auth_mode != "api_key":
-        raise ValueError("Switching state directories requires an ArcReel-managed API connection")
+    if new is None or not isinstance(target, UpstreamApiBinding):
+        raise ValueError("Switching state directories requires an ArcReel-managed API provider binding")
     if thread_id is None and not has_history:
         return
     if not thread_id or str(uuid.UUID(thread_id)) != thread_id:
@@ -452,8 +465,9 @@ class ClaudeCodeSessionHandle:
 
     def _build_env(self) -> dict[str, str]:
         conn = self._spec.connection
-        config_dir = _connection_config_dir(conn, self._spec.data_root)
-        if config_dir is not None and conn is not None and conn.auth_mode == "api_key":
+        api_binding = self._spec.api_binding
+        config_dir = _session_config_dir(conn, api_binding, self._spec.data_root)
+        if config_dir is not None and api_binding is not None:
             config_dir.mkdir(parents=True, exist_ok=True)
         merged_overrides = dict(self._spec.env_overrides)
         merged_overrides.update(self._mcp_env_vars)

@@ -85,7 +85,7 @@ const RECORDINGS: Recording[] = [
   { file: "agent-oauth-probe", method: "GET", path: "/api/v1/agent/oauth/probe?engine_kind=claude_code" },
   { file: "agent-limits", method: "GET", path: "/api/v1/agent/limits" },
   { file: "agent-cli-status", method: "GET", path: "/api/v1/agent/cli/status" },
-  { file: "agent-preset-providers", method: "GET", path: "/api/v1/agent/preset-providers" },
+  { file: "agent-model-options", method: "GET", path: "/api/v1/agent/model-options" },
   { file: "agent-session-defaults", method: "GET", path: "/api/v1/agent/session-defaults" },
   { file: "agent-memory", method: "GET", path: "/api/v1/agent/memory" },
   // 全局设置「使用记录」：默认最近 30 天（起点由固定时间与 Asia/Shanghai 推出）与进行中的调用。

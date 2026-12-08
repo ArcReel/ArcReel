@@ -150,13 +150,7 @@ class TestGetSystemConfig:
             "default_text_backend",
             "video_generate_audio",
             "video_poll_timeout_seconds",
-            "anthropic_api_key",
-            "anthropic_base_url",
-            "anthropic_model",
-            "anthropic_default_haiku_model",
-            "anthropic_default_opus_model",
-            "anthropic_default_sonnet_model",
-            "claude_code_subagent_model",
+            "agent_configured",
             "agent_session_cleanup_delay_seconds",
             "agent_max_concurrent_sessions",
             "text_backend_simple",
@@ -210,29 +204,17 @@ class TestGetSystemConfig:
         assert "gemini-vertex/veo-3.1-generate-001" in options["video_backends"]
         assert "ark/doubao-seedance-2-0-260128" in options["video_backends"]
 
-    def test_anthropic_key_masked(self):
-        mock_svc = _make_mock_svc(settings={"anthropic_api_key": "sk-ant-test-secret-123456"})
-        with TestClient(_make_app_with_mock(mock_svc)) as client:
-            res = client.get("/api/v1/system/config")
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is True
-        assert ak["masked"] is not None
-        assert "sk-a" in ak["masked"]
-        assert "test-secret-123456" not in ak["masked"]
-
-    def test_anthropic_key_unset(self):
+    def test_agent_configured_false_when_empty(self):
         mock_svc = _make_mock_svc()
         with TestClient(_make_app_with_mock(mock_svc)) as client:
             res = client.get("/api/v1/system/config")
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is False
-        assert ak["masked"] is None
+        assert res.json()["settings"]["agent_configured"] is False
 
-    async def test_active_subscription_connection_marks_agent_configured(self, db_factory):
+    async def test_active_oauth_connection_marks_agent_configured(self, db_factory):
         async with db_factory() as session:
             repo = AgentConnectionRepository(session)
             conn = await repo.create(
-                display_name="Subscription", auth_mode="subscription", billing_mode="subscription", protocol=None
+                display_name="OAuth", auth_mode="oauth", billing_mode="subscription", engine_kind="claude_code"
             )
             await repo.set_active(conn.id)
             await session.commit()
@@ -242,16 +224,27 @@ class TestGetSystemConfig:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             res = await client.get("/api/v1/system/config")
         assert res.status_code == 200
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is True
-        assert ak["masked"] is None
+        assert res.json()["settings"]["agent_configured"] is True
+
+    async def test_builtin_provider_credential_marks_agent_configured(self, db_factory):
+        from lib.db.repositories.credential_repository import CredentialRepository
+
+        async with db_factory() as session:
+            await CredentialRepository(session).create(provider="anthropic", name="Main", api_key="sk-ant-test")
+            await session.commit()
+        app = FastAPI()
+        app.include_router(system_config_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+        app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.get("/api/v1/system/config")
+        assert res.status_code == 200
+        assert res.json()["settings"]["agent_configured"] is True
 
     def test_settings_reflect_stored_values(self):
         mock_svc = _make_mock_svc(
             settings={
                 "default_video_backend": "gemini-vertex/veo-3.1-fast-generate-001",
                 "video_generate_audio": "true",
-                "anthropic_base_url": "https://proxy.example.com",
             }
         )
         with TestClient(_make_app_with_mock(mock_svc)) as client:
@@ -259,7 +252,6 @@ class TestGetSystemConfig:
         settings = res.json()["settings"]
         assert settings["default_video_backend"] == "gemini-vertex/veo-3.1-fast-generate-001"
         assert settings["video_generate_audio"] is True
-        assert settings["anthropic_base_url"] == "https://proxy.example.com"
 
     def test_options_include_audio_backends(self):
         mock_svc = _make_mock_svc(ready_providers=["dashscope"])
@@ -396,39 +388,6 @@ class TestPatchSystemConfig:
             )
         assert res.status_code == 400
 
-    def test_patch_sets_anthropic_key(self):
-        mock_svc = _make_mock_svc()
-        with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={"anthropic_api_key": "sk-ant-new-key-12345678"},
-            )
-        assert res.status_code == 200
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is True
-
-    def test_patch_clears_anthropic_key(self):
-        mock_svc = _make_mock_svc(settings={"anthropic_api_key": "sk-ant-old"})
-        with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={"anthropic_api_key": ""},
-            )
-        assert res.status_code == 200
-        ak = res.json()["settings"]["anthropic_api_key"]
-        assert ak["is_set"] is False
-
-    def test_patch_sets_anthropic_base_url(self):
-        mock_svc = _make_mock_svc()
-        with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={"anthropic_base_url": "https://proxy.example.com/v1"},
-            )
-        assert res.status_code == 200
-        settings = res.json()["settings"]
-        assert settings["anthropic_base_url"] == "https://proxy.example.com/v1"
-
     def test_patch_sets_audio_toggle(self):
         mock_svc = _make_mock_svc()
         with TestClient(self._make_patch_app(mock_svc)) as client:
@@ -451,21 +410,6 @@ class TestPatchSystemConfig:
         with TestClient(self._make_patch_app(mock_svc)) as client:
             res = client.patch("/api/v1/system/config", json={"video_poll_timeout_seconds": 59})
         assert res.status_code == 422
-
-    def test_patch_sets_model_fields(self):
-        mock_svc = _make_mock_svc()
-        with TestClient(self._make_patch_app(mock_svc)) as client:
-            res = client.patch(
-                "/api/v1/system/config",
-                json={
-                    "anthropic_model": "claude-sonnet-4-20250514",
-                    "claude_code_subagent_model": "claude-haiku-4-20250514",
-                },
-            )
-        assert res.status_code == 200
-        settings = res.json()["settings"]
-        assert settings["anthropic_model"] == "claude-sonnet-4-20250514"
-        assert settings["claude_code_subagent_model"] == "claude-haiku-4-20250514"
 
     def test_patch_sets_audio_backend_and_voice(self):
         mock_svc = _make_mock_svc()

@@ -102,7 +102,7 @@ async def test_cli_path_safety_blocks_project_unmanaged_data_and_symlinks_on_sav
             r_conn = await client.post(
                 "/api/v1/agent/connections",
                 json={
-                    "auth_mode": "subscription",
+                    "auth_mode": "local_acp",
                     "engine_kind": "acp",
                     "preset_id": ACP_CUSTOM_PRESET_ID,
                     "display_name": "Evil ACP",
@@ -127,7 +127,7 @@ async def test_cli_path_safety_blocks_project_unmanaged_data_and_symlinks_on_sav
         created = await client.post(
             "/api/v1/agent/connections",
             json={
-                "auth_mode": "subscription",
+                "auth_mode": "local_acp",
                 "engine_kind": "acp",
                 "preset_id": ACP_CUSTOM_PRESET_ID,
                 "display_name": "Safe Local ACP",
@@ -183,7 +183,7 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
                 "POST",
                 "/api/v1/agent/connections",
                 {
-                    "auth_mode": "subscription",
+                    "auth_mode": "local_acp",
                     "engine_kind": "acp",
                     "preset_id": ACP_CUSTOM_PRESET_ID,
                     "cli_path": str(safe_bin),
@@ -215,7 +215,7 @@ async def test_registry_preset_default_command_goes_through_path_safety_on_save(
         resp = await client.post(
             "/api/v1/agent/connections",
             json={
-                "auth_mode": "subscription",
+                "auth_mode": "local_acp",
                 "engine_kind": "acp",
                 "preset_id": "gemini-cli-acp",
                 "display_name": "Gemini CLI",

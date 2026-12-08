@@ -27,14 +27,10 @@ async def test_catalog_names_builtin_and_custom_providers_in_the_request_locale(
 
 async def test_catalog_names_agent_providers_by_credential_and_marks_deleted_ones(async_session):
     connection = AgentConnection(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
+        auth_mode="oauth",
+        billing_mode="subscription",
         engine_kind="claude_code",
-        preset_id="deepseek",
         display_name="我的 DeepSeek",
-        base_url="https://x.test",
-        api_key="sk-x",
     )
     async_session.add(connection)
     await async_session.flush()

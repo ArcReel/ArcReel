@@ -131,6 +131,10 @@ def _assert_full_row(actual: dict[str, Any], expected: dict[str, Any]) -> None:
 
 def _expected_row(**overrides: Any) -> dict[str, Any]:
     """ApiCall 整行期望基线：成功、零费用、默认 user，各 token 列为空。"""
+    provider_val = overrides.get("provider", "gemini")
+    from lib.billing.catalog_pricing import is_builtin_provider
+
+    default_snapshot = '{"provider_multiplier": 1.0}' if is_builtin_provider(str(provider_val)) else None
     row: dict[str, Any] = {
         "id": 1,
         "user_id": "default",
@@ -173,6 +177,8 @@ def _expected_row(**overrides: Any) -> dict[str, Any]:
         "cache_write_1h_tokens": None,
         "billing_mode": "metered",
         "api_equivalent_cost": None,
+        "billing_snapshot_json": default_snapshot,
+        "provider_display_name": None,
     }
     row.update(overrides)
     return row
@@ -1086,6 +1092,7 @@ class TestTextChannel:
                 currency="USD",
                 input_tokens=200_000,
                 output_tokens=100_000,
+                billing_snapshot_json='{"provider_multiplier": 1.0, "model_multiplier": 0.5, "entry_binding": null}',
             ),
         )
 
@@ -1312,6 +1319,7 @@ class TestCatalogPricedText:
                 cost_amount=pytest.approx(4.0),
                 input_tokens=1_000_000,
                 output_tokens=1_000_000,
+                billing_snapshot_json='{"provider_multiplier": 0.5}',
             ),
         )
 
@@ -1333,7 +1341,8 @@ class TestCatalogPricedText:
                 model="subscription",
                 prompt="p",
                 provider="ark-agent-plan",
-                cost_amount=0.0,
+                billing_mode="subscription",
+                cost_amount=None,
                 input_tokens=1_000,
                 output_tokens=1_000,
             ),

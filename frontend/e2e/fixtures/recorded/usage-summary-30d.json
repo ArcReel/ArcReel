@@ -18,6 +18,11 @@
     },
     "subscription": {
       "calls": 0,
+      "text_calls": 0,
+      "media_calls": 0,
+      "image_calls": 0,
+      "video_calls": 0,
+      "audio_calls": 0,
       "input_tokens": 0,
       "output_tokens": 0,
       "cache_read_tokens": 0,

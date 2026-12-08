@@ -1721,27 +1721,6 @@
             ],
             "default_agent_protocol": "anthropic"
           },
-          "kimi-k3": {
-            "display_name": "Kimi K3",
-            "media_type": "text",
-            "capabilities": [
-              "text_generation",
-              "structured_output",
-              "vision"
-            ],
-            "default": false,
-            "supported_durations": [],
-            "resolutions": [],
-            "qualities": [],
-            "audio_track": "always_off",
-            "reference_route_audio_track": "always_off",
-            "voice_consistency": "none",
-            "agent_protocols": [
-              "anthropic",
-              "openai_chat"
-            ],
-            "default_agent_protocol": "anthropic"
-          },
           "deepseek-v4.1-flash": {
             "display_name": "DeepSeek V4.1 Flash",
             "media_type": "text",

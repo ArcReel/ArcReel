@@ -907,6 +907,8 @@ async def test_generate_videos_reference_request_is_independent_of_project_narra
         "model_id": "grok-imagine-video",
         "request_duration_seconds": 8,
         "unpriced_reason": None,
+        "billing_mode": "metered",
+        "api_equivalent_amount": None,
     }
     assert specs == [("E1U1", specs[0][1])]
     assert specs[0][1]["reference_request_options"] == {"confirmed_request_duration_seconds": 8}

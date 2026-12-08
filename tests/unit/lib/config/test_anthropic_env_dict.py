@@ -1,75 +1,70 @@
-"""build_anthropic_env 行为测试 — 按 API 密钥接入与系统设置回退值生成注入引擎子进程的环境变量，不写 environ。"""
+"""build_anthropic_env behavior tests for unified upstream API bindings."""
 
 import os
 
 import pytest
 
-from lib.agent.credential_tiers import build_anthropic_env
-from lib.db.models.agent_connection import AgentConnection
+from lib.agent.pricing import UpstreamApiBinding, build_anthropic_env
 
 
-def _conn(**overrides: object) -> AgentConnection:
+def _binding(**overrides: object) -> UpstreamApiBinding:
     fields: dict[str, object] = {
-        "id": 7,
-        "display_name": "Anthropic",
-        "auth_mode": "api_key",
-        "protocol": "anthropic",
-        "preset_id": "__custom__",
+        "provider_id": "deepseek",
+        "credential_type": "builtin",
+        "credential_id": 7,
+        "wire_protocol": "anthropic",
+        "base_url": "https://api.deepseek.com/anthropic",
         "api_key": "sk-test",
-        "base_url": "https://gateway.example.com",
-        "model": None,
-        "haiku_model": None,
-        "sonnet_model": None,
-        "opus_model": None,
-        "subagent_model": None,
+        "billing_mode": "metered",
+        "state_namespace": "cred-b-7",
     }
     fields.update(overrides)
-    return AgentConnection(**fields)
+    return UpstreamApiBinding(**fields)
 
 
-def test_connection_returns_key_base_url_and_tier_models() -> None:
+def test_third_party_route_aligns_sub_slots_to_main_model() -> None:
+    env = build_anthropic_env(_binding(), "deepseek-v4-pro")
+    assert env == {
+        "ANTHROPIC_API_KEY": "sk-test",
+        "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic",
+        "ANTHROPIC_MODEL": "deepseek-v4-pro",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-v4-pro",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-v4-pro",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4-pro",
+        "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-v4-pro",
+    }
+
+
+def test_official_anthropic_leaves_sub_slots_unset() -> None:
     env = build_anthropic_env(
-        _conn(
-            preset_id="anthropic-official",
+        _binding(
+            provider_id="anthropic",
+            credential_type="builtin",
             base_url="https://api.anthropic.com",
-            model="claude-opus-4-7",
-            haiku_model="claude-haiku-4-5",
-            sonnet_model="claude-sonnet-4-6",
-            opus_model="claude-opus-4-7",
-            subagent_model="claude-haiku-4-5",
         ),
-        {},
+        "claude-opus-4-7",
     )
     assert env == {
         "ANTHROPIC_API_KEY": "sk-test",
         "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
         "ANTHROPIC_MODEL": "claude-opus-4-7",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-4-5",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-6",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-7",
-        "CLAUDE_CODE_SUBAGENT_MODEL": "claude-haiku-4-5",
     }
 
 
-def test_non_official_preset_fills_blank_tiers_with_main_model() -> None:
-    env = build_anthropic_env(_conn(model="deepseek-v4", sonnet_model="deepseek-v4-pro"), {})
-    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "deepseek-v4"
-    assert env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "deepseek-v4-pro"
-    assert env["ANTHROPIC_DEFAULT_OPUS_MODEL"] == "deepseek-v4"
-    assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "deepseek-v4"
-
-
-def test_official_preset_leaves_blank_tiers_empty() -> None:
+def test_official_anthropic_with_custom_proxy_aligns_sub_slots() -> None:
     env = build_anthropic_env(
-        _conn(preset_id="anthropic-official", model="claude-opus-4-7", sonnet_model="claude-sonnet-4-6"), {}
+        _binding(
+            provider_id="anthropic",
+            credential_type="builtin",
+            base_url="https://proxy.example.com",
+        ),
+        "claude-sonnet-4-6",
     )
-    assert "ANTHROPIC_DEFAULT_HAIKU_MODEL" not in env
-    assert env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "claude-sonnet-4-6"
-    assert "ANTHROPIC_DEFAULT_OPUS_MODEL" not in env
-    assert "CLAUDE_CODE_SUBAGENT_MODEL" not in env
+    assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "claude-sonnet-4-6"
+    assert env["CLAUDE_CODE_SUBAGENT_MODEL"] == "claude-sonnet-4-6"
 
 
 def test_function_does_not_touch_environ(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    build_anthropic_env(_conn(model="m"), {})
+    build_anthropic_env(_binding(), "m")
     assert "ANTHROPIC_API_KEY" not in os.environ

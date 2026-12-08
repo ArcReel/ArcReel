@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +7,7 @@ import { useAssistantSession } from "@/hooks/useAssistantSession";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { AgentConnection } from "@/types/agent-connection";
+import type { AgentModelOptionsResponse } from "@/types/agent-connection";
 import { AgentCopilot } from "./AgentCopilot";
 
 vi.mock("@/hooks/useAssistantSession", () => ({
@@ -16,35 +16,84 @@ vi.mock("@/hooks/useAssistantSession", () => ({
 
 const mockedUseAssistantSession = vi.mocked(useAssistantSession);
 
-function makeCredential(id: number, displayName: string, model: string, isActive = false): AgentConnection {
-  return {
-    id,
-    auth_mode: "api_key",
-    billing_mode: "metered",
-    protocol: "anthropic",
-    engine_kind: "claude_code",
-    engine_override: false,
-    preset_id: "__custom__",
-    display_name: displayName,
-    icon_key: null,
-    base_url: `https://gw-${id}.example`,
-    api_key_masked: "sk-***",
-    account_ref: null,
-    account_label: null,
-    plan_tier: null,
-    cli_path: null,
-    state_dir: null,
-    model,
-    haiku_model: null,
-    sonnet_model: null,
-    opus_model: null,
-    subagent_model: null,
-    multiplier: 1,
-    tiers: [],
-    is_active: isActive,
-    created_at: "2026-01-01T00:00:00Z",
-  };
-}
+const modelOptionsFixture: AgentModelOptionsResponse = {
+  direct_connections: [
+    {
+      id: 1,
+      display_name: "Claude Pro",
+      auth_mode: "oauth",
+      engine_kind: "claude_code",
+      billing_mode: "subscription",
+      preset_id: null,
+      account_label: "creator@example.com",
+      plan_tier: "pro",
+      model: null,
+      cli_path: null,
+      is_active: true,
+    },
+    {
+      id: 2,
+      display_name: "Codex Sub",
+      auth_mode: "oauth",
+      engine_kind: "codex",
+      billing_mode: "subscription",
+      preset_id: null,
+      account_label: "codex@example.com",
+      plan_tier: "plus",
+      model: null,
+      cli_path: null,
+      is_active: false,
+    },
+  ],
+  provider_groups: [
+    {
+      vendor_id: "anthropic",
+      vendor_name: "Anthropic",
+      provider_id: "anthropic",
+      provider_name: "Anthropic",
+      plan_label: null,
+      credential_type: "builtin",
+      credential_id: 10,
+      credential_label: "Default Key",
+      billing_mode: "metered",
+      models: [
+        {
+          model_id: "claude-sonnet-4-6",
+          display_name: "Claude Sonnet 4.6",
+          default_wire_protocol: "anthropic",
+          default_engine_kind: "claude_code",
+          engine_options: [
+            { engine_kind: "claude_code", wire_protocol: "anthropic" },
+            { engine_kind: "pi", wire_protocol: "anthropic" },
+          ],
+        },
+      ],
+    },
+    {
+      vendor_id: "ark",
+      vendor_name: "火山方舟",
+      provider_id: "ark-coding-plan",
+      provider_name: "火山方舟 Coding Plan",
+      plan_label: "Coding Plan",
+      credential_type: "builtin",
+      credential_id: 11,
+      credential_label: "Coding Key",
+      billing_mode: "subscription",
+      models: [
+        {
+          model_id: "doubao-seed-evolving",
+          display_name: "Doubao Seed Evolving",
+          default_wire_protocol: "anthropic",
+          default_engine_kind: "claude_code",
+          engine_options: [
+            { engine_kind: "claude_code", wire_protocol: "anthropic" },
+            { engine_kind: "pi", wire_protocol: "openai_chat" },
+          ],
+        },
+      ],
+    },
+  ],
+};
 
 describe("AgentCopilot session config switcher", () => {
   const sendMessage = vi.fn().mockResolvedValue(true);
@@ -59,18 +108,14 @@ describe("AgentCopilot session config switcher", () => {
     updateSessionConfig.mockClear().mockResolvedValue(true);
 
     useProjectsStore.getState().setCurrentProject("demo", null);
-    vi.spyOn(API, "listAgentConnections").mockResolvedValue({
-      connections: [
-        makeCredential(1, "网关 A", "shared-model", true),
-        makeCredential(2, "网关 B", "alt-model", false),
-      ],
-    });
-    vi.spyOn(API, "listAgentPresetProviders").mockResolvedValue({ providers: [], custom_sentinel_id: "__custom__" });
+    vi.spyOn(API, "getAgentModelOptions").mockResolvedValue(modelOptionsFixture);
     vi.spyOn(API, "getAgentModelCapabilities").mockResolvedValue({
-      connection_id: 1,
-      model: "shared-model",
-      effective_model: "shared-model",
-      entry_display_name: "Shared",
+      source_kind: "provider",
+      connection_id: null,
+      provider_id: "anthropic",
+      model: "claude-sonnet-4-6",
+      effective_model: "claude-sonnet-4-6",
+      entry_display_name: "Claude Sonnet 4.6",
       reasoning_efforts_known: false,
       allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
       hide_reasoning_effort: false,
@@ -93,14 +138,20 @@ describe("AgentCopilot session config switcher", () => {
     });
   });
 
-  it("shows cache rebuild warning before applying a model switch and cross-provider notice on credential switch", async () => {
+  it("lists direct connections with engine badges and unified API models, switching within same engine", async () => {
     const user = userEvent.setup();
     useAssistantStore.setState({
       currentSessionId: "s1",
       sessionStatus: "idle",
       sessionConfig: {
-        connection_id: 1,
-        model: "shared-model",
+        source_kind: "provider",
+        engine_kind: "claude_code",
+        connection_id: null,
+        provider_id: "anthropic",
+        credential_type: "builtin",
+        credential_id: 10,
+        wire_protocol: "anthropic",
+        model: "claude-sonnet-4-6",
         reasoning_effort: null,
         connection_missing: false,
         reasoning_efforts_known: false,
@@ -114,27 +165,69 @@ describe("AgentCopilot session config switcher", () => {
     });
     render(<AgentCopilot />);
 
-    expect(screen.getByTestId("agent-model-switcher-trigger")).toHaveAccessibleName(/shared-model/);
+    await waitFor(() => {
+      expect(screen.getByTestId("agent-model-switcher-trigger")).toHaveAccessibleName(/Claude Sonnet 4\.6/);
+    });
     await user.click(screen.getByTestId("agent-model-switcher-trigger"));
-    const modelInput = await screen.findByLabelText("主对话模型");
-    await user.clear(modelInput);
-    await user.type(modelInput, "new-model");
 
-    const warning = await screen.findByTestId("agent-switch-cache-warning");
-    expect(warning).toHaveTextContent("上下文缓存将重建，费用可能增加");
-    expect(updateSessionConfig).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("agent-option-direct-1")).toHaveTextContent("Claude Code");
+    expect(screen.getByTestId("agent-option-direct-2")).toBeDisabled();
 
-    await user.click(screen.getByTestId("agent-connection-select"));
-    await user.click(await screen.findByRole("option", { name: "网关 B" }));
-    expect(screen.getByTestId("agent-switch-cache-warning")).toHaveTextContent(
-      "继续对话会将既有对话上下文发送至所选服务",
-    );
+    await user.click(screen.getByTestId("agent-option-model-ark-coding-plan-doubao-seed-evolving"));
+    expect(await screen.findByTestId("agent-switch-cache-warning")).toBeInTheDocument();
 
     await user.click(screen.getByTestId("agent-model-switcher-apply"));
     await waitFor(() => {
       expect(updateSessionConfig).toHaveBeenCalledWith({
-        connection_id: 2,
-        model: "alt-model",
+        source_kind: "provider",
+        provider_id: "ark-coding-plan",
+        model: "doubao-seed-evolving",
+        wire_protocol: "anthropic",
+        engine_kind: "claude_code",
+      });
+    });
+  });
+
+  it("allows secondary engine override on new sessions for multi-engine API models", async () => {
+    const user = userEvent.setup();
+    useAssistantStore.setState({
+      currentSessionId: null,
+      sessionStatus: "idle",
+      sessionConfig: {
+        source_kind: "provider",
+        engine_kind: "claude_code",
+        connection_id: null,
+        provider_id: "anthropic",
+        wire_protocol: "anthropic",
+        model: "claude-sonnet-4-6",
+        reasoning_effort: null,
+        connection_missing: false,
+        reasoning_efforts_known: false,
+        allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
+        hide_reasoning_effort: false,
+        permission_mode: "full-access",
+        account_changed: false,
+        archived_readonly: false,
+        capabilities: null,
+      },
+    });
+    render(<AgentCopilot />);
+
+    await user.click(screen.getByTestId("agent-model-switcher-trigger"));
+    await user.click(await screen.findByTestId("agent-option-model-ark-coding-plan-doubao-seed-evolving"));
+    const engineSelect = await screen.findByTestId("agent-engine-override-select");
+    expect(engineSelect).toBeEnabled();
+    await user.click(engineSelect);
+    await user.click(await screen.findByRole("option", { name: "Pi" }));
+
+    await user.click(screen.getByTestId("agent-model-switcher-apply"));
+    await waitFor(() => {
+      expect(updateSessionConfig).toHaveBeenCalledWith({
+        source_kind: "provider",
+        provider_id: "ark-coding-plan",
+        model: "doubao-seed-evolving",
+        wire_protocol: "openai_chat",
+        engine_kind: "pi",
       });
     });
   });
@@ -144,8 +237,10 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "running",
       sessionConfig: {
+        source_kind: "direct",
+        engine_kind: "claude_code",
         connection_id: 1,
-        model: "shared-model",
+        model: null,
         reasoning_effort: null,
         connection_missing: false,
         reasoning_efforts_known: false,
@@ -177,6 +272,8 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "idle",
       sessionConfig: {
+        source_kind: "direct",
+        engine_kind: "claude_code",
         connection_id: 1,
         model: "plain-model",
         reasoning_effort: null,
@@ -201,8 +298,13 @@ describe("AgentCopilot session config switcher", () => {
       currentSessionId: "s1",
       sessionStatus: "idle",
       sessionConfig: {
-        connection_id: 99,
-        model: "shared-model",
+        source_kind: "provider",
+        engine_kind: "claude_code",
+        connection_id: null,
+        provider_id: "anthropic",
+        credential_type: "builtin",
+        credential_id: 99,
+        model: "claude-sonnet-4-6",
         reasoning_effort: null,
         connection_missing: true,
         reasoning_efforts_known: false,
@@ -222,117 +324,6 @@ describe("AgentCopilot session config switcher", () => {
     expect(sendMessage).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "重新选择" }));
-    expect(await screen.findByTestId("agent-connection-select")).toBeInTheDocument();
-  });
-
-  it("preserves user draft text when a session config switch fails", async () => {
-    const user = userEvent.setup();
-    updateSessionConfig.mockResolvedValueOnce(false);
-    useAssistantStore.setState({
-      currentSessionId: "s1",
-      sessionStatus: "idle",
-      sessionConfig: {
-        connection_id: 1,
-        model: "shared-model",
-        reasoning_effort: null,
-        connection_missing: false,
-        reasoning_efforts_known: false,
-        allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
-        hide_reasoning_effort: false,
-        permission_mode: "full-access",
-        account_changed: false,
-        archived_readonly: false,
-        capabilities: null,
-      },
-    });
-    render(<AgentCopilot />);
-
-    const input = screen.getByRole("combobox", { name: "Agent 输入" });
-    await user.type(input, "切模型失败也不能丢的草稿");
-    await user.click(screen.getByTestId("agent-reasoning-effort-select"));
-    await user.click(await screen.findByRole("option", { name: "超高" }));
-
-    await waitFor(() => {
-      expect(updateSessionConfig).toHaveBeenCalledWith({ reasoning_effort: "xhigh" });
-    });
-    expect(input).toHaveValue("切模型失败也不能丢的草稿");
-  });
-
-  it("opens popover pre-populated with a non-active session credential without false warning", async () => {
-    const user = userEvent.setup();
-    useAssistantStore.setState({
-      currentSessionId: "s-nonactive",
-      sessionStatus: "idle",
-      sessionConfig: {
-        connection_id: 2,
-        model: "limited-model",
-        reasoning_effort: null,
-        connection_missing: false,
-        reasoning_efforts_known: true,
-        allowed_reasoning_efforts: ["low", "high"],
-        hide_reasoning_effort: false,
-        permission_mode: "full-access",
-        account_changed: false,
-        archived_readonly: false,
-        capabilities: null,
-      },
-    });
-    render(<AgentCopilot />);
-
-    await user.click(screen.getByTestId("agent-model-switcher-trigger"));
-    expect(await screen.findByTestId("agent-connection-select")).toHaveTextContent("网关 B");
-    expect(screen.getByRole("combobox", { name: "主对话模型" })).toHaveValue("limited-model");
-    expect(screen.queryByTestId("agent-switch-cache-warning")).not.toBeInTheDocument();
-  });
-
-  it("keeps the model picker open with draft selection when apply fails while switching", async () => {
-    const user = userEvent.setup();
-    let resolveSwitch!: (ok: boolean) => void;
-    updateSessionConfig.mockImplementationOnce(
-      () =>
-        new Promise<boolean>((resolve) => {
-          useAssistantStore.setState({ switchingConfig: true });
-          resolveSwitch = (ok) => {
-            useAssistantStore.setState({ switchingConfig: false });
-            resolve(ok);
-          };
-        }),
-    );
-    useAssistantStore.setState({
-      currentSessionId: "s-keep-draft",
-      sessionStatus: "idle",
-      sessionConfig: {
-        connection_id: 1,
-        model: "shared-model",
-        reasoning_effort: null,
-        connection_missing: false,
-        reasoning_efforts_known: false,
-        allowed_reasoning_efforts: ["off", "low", "medium", "high", "xhigh", "max"],
-        hide_reasoning_effort: false,
-        permission_mode: "full-access",
-        account_changed: false,
-        archived_readonly: false,
-        capabilities: null,
-      },
-    });
-    render(<AgentCopilot />);
-
-    await user.click(screen.getByTestId("agent-model-switcher-trigger"));
-    await user.click(await screen.findByTestId("agent-connection-select"));
-    await user.click(await screen.findByRole("option", { name: "网关 B" }));
-    const modelInput = screen.getByLabelText("主对话模型");
-    fireEvent.change(modelInput, { target: { value: "custom-draft-model" } });
-    expect(modelInput).toHaveValue("custom-draft-model");
-    await user.click(screen.getByTestId("agent-model-switcher-apply"));
-
-    expect(screen.getByTestId("agent-connection-select")).toHaveTextContent("网关 B");
-    expect(screen.getByLabelText("主对话模型")).toHaveValue("custom-draft-model");
-    resolveSwitch(false);
-
-    await waitFor(() => {
-      expect(screen.getByTestId("agent-model-switcher-apply")).toBeEnabled();
-    });
-    expect(screen.getByTestId("agent-connection-select")).toHaveTextContent("网关 B");
-    expect(screen.getByLabelText("主对话模型")).toHaveValue("custom-draft-model");
+    expect(await screen.findByTestId("agent-option-direct-1")).toBeInTheDocument();
   });
 });

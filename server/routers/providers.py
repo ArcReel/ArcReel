@@ -56,6 +56,7 @@ from lib.i18n import render_message, translate_or
 from lib.infra.api_errors import BadRequestError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from server.auth import reject_embedded_agent
 from server.dependencies import get_config_service
 from server.i18n import Locale, Translator, load_display_names_or_builtin
 from server.routers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
@@ -582,7 +583,7 @@ async def get_provider_config(
     )
 
 
-@router.patch("/{provider_id}/config", status_code=204)
+@router.patch("/{provider_id}/config", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def patch_provider_config(
     provider_id: str,
     body: dict[str, str | None],
@@ -643,7 +644,11 @@ async def get_provider_multiplier_setting(
     )
 
 
-@router.put("/{provider_id}/multiplier", response_model=ProviderMultiplierResponse)
+@router.put(
+    "/{provider_id}/multiplier",
+    response_model=ProviderMultiplierResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def put_provider_multiplier_setting(
     provider_id: str,
     body: ProviderMultiplierUpdate,
@@ -660,7 +665,11 @@ async def put_provider_multiplier_setting(
     )
 
 
-@router.get("/{provider_id}/credentials", response_model=CredentialListResponse)
+@router.get(
+    "/{provider_id}/credentials",
+    response_model=CredentialListResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def list_credentials(
     provider_id: str,
     _t: Translator,
@@ -673,7 +682,12 @@ async def list_credentials(
     return CredentialListResponse(credentials=responses)
 
 
-@router.post("/{provider_id}/credentials", status_code=201, response_model=CredentialResponse)
+@router.post(
+    "/{provider_id}/credentials",
+    status_code=201,
+    response_model=CredentialResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def create_credential(
     provider_id: str,
     body: CreateCredentialRequest,
@@ -700,7 +714,7 @@ async def create_credential(
     return _cred_to_response(cred)
 
 
-@router.patch("/{provider_id}/credentials/{cred_id}", status_code=204)
+@router.patch("/{provider_id}/credentials/{cred_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def update_credential(
     provider_id: str,
     cred_id: int,
@@ -742,7 +756,7 @@ async def update_credential(
     return Response(status_code=204)
 
 
-@router.delete("/{provider_id}/credentials/{cred_id}", status_code=204)
+@router.delete("/{provider_id}/credentials/{cred_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def delete_credential(
     provider_id: str,
     cred_id: int,
@@ -769,7 +783,11 @@ async def delete_credential(
     return Response(status_code=204)
 
 
-@router.post("/{provider_id}/credentials/{cred_id}/activate", status_code=204)
+@router.post(
+    "/{provider_id}/credentials/{cred_id}/activate",
+    status_code=204,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def activate_credential(
     provider_id: str,
     cred_id: int,
@@ -806,7 +824,12 @@ def _write_vertex_credential_file(dest: Path, contents: bytes) -> None:
             logger.warning("无法设置凭证文件权限: %s", dest, exc_info=True)
 
 
-@router.post("/gemini-vertex/credentials/upload", status_code=201, response_model=CredentialResponse)
+@router.post(
+    "/gemini-vertex/credentials/upload",
+    status_code=201,
+    response_model=CredentialResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def upload_vertex_credential(
     request: Request,
     _t: Translator,
@@ -847,7 +870,11 @@ async def upload_vertex_credential(
     return await asyncio.to_thread(_cred_to_response, cred)
 
 
-@router.post("/{provider_id}/test", response_model=ConnectivityCheckResponse)
+@router.post(
+    "/{provider_id}/test",
+    response_model=ConnectivityCheckResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def check_provider_connectivity(
     provider_id: str,
     _t: Translator,

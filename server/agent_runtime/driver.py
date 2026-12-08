@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from pydantic import BaseModel, Field
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.credential_tiers import AgentPricing
 from lib.agent.permissions import (
     DEFAULT_PERMISSION_MODE,
     ApprovalCategory,
@@ -17,6 +16,7 @@ from lib.agent.permissions import (
     PermissionModeUnsupportedError,
     resolve_effective_permission_mode,
 )
+from lib.agent.pricing import AgentPricing, UpstreamApiBinding
 from lib.i18n import DEFAULT_LOCALE
 
 if TYPE_CHECKING:
@@ -191,6 +191,7 @@ class EngineSessionSpec:
     user_id: str
     role: Literal["main", "general", "review"] = "main"
     connection: AgentConnection | None = None
+    api_binding: UpstreamApiBinding | None = None
     model: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
@@ -314,6 +315,10 @@ class DriverRegistry:
 
     def list_capabilities(self) -> list[EngineCapabilities]:
         return [driver.capabilities for driver in self._drivers.values()]
+
+    @property
+    def engine_kinds(self) -> frozenset[str]:
+        return frozenset(self._drivers)
 
 
 __all__ = [

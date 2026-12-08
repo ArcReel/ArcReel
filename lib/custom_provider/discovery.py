@@ -15,8 +15,7 @@ from lib.backends.probe_clients import (
     openai_probe_extra_headers,
 )
 from lib.catalog import query as catalog
-from lib.config.anthropic_probe import anthropic_auth_headers
-from lib.config.url_utils import anthropic_endpoint_url, validate_anthropic_base_url
+from lib.config.url_utils import anthropic_auth_headers, anthropic_endpoint_url, validate_anthropic_base_url
 from lib.custom_provider.endpoints import endpoint_to_media_type, infer_endpoint, infer_media_type
 from lib.custom_provider.model_facts import matched_entry_summary
 

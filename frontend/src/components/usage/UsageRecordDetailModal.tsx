@@ -478,7 +478,27 @@ export function UsageRecordDetailModal({
                 )}
 
                 <Group title={t("dashboard:usage_col_cost")}>
-                  {detail.cost_amount === null ? (
+                  {detail.billing_mode === "subscription" ? (
+                    <>
+                      <p className="text-xl text-foreground">{t("dashboard:usage_cost_subscription_included")}</p>
+                      {detail.api_equivalent_cost != null && (
+                        <Field
+                          label={t("dashboard:usage_subscription_api_equivalent")}
+                          value={
+                            <>
+                              {formatCurrencyAmount(detail.currency, detail.api_equivalent_cost, {
+                                maximumFractionDigits: 4,
+                              })}
+                              <span className="ml-1 text-muted-foreground">{detail.currency}</span>
+                            </>
+                          }
+                        />
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {t("dashboard:usage_subscription_equivalent_disclaimer")}
+                      </p>
+                    </>
+                  ) : detail.cost_amount === null ? (
                     <>
                       <p className="text-xl text-foreground">{t("dashboard:usage_cost_unpriced")}</p>
                       <Field

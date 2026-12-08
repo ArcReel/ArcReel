@@ -453,6 +453,8 @@ class TestCostEstimationService:
             "model_id": "grok-imagine-video",
             "request_duration_seconds": 8,
             "unpriced_reason": None,
+            "billing_mode": "metered",
+            "api_equivalent_amount": None,
         }
 
     @pytest.mark.parametrize(

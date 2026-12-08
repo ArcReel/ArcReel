@@ -83,8 +83,7 @@ _SESSION_ASYNC_TASK_NOTE = (
     "期间也可随时调用 get_generation_batch 查询进度或 cancel_generation_batch 取消排队任务。"
 )
 _DELEGATE_TASK_DESCRIPTION = (
-    "派发单层子任务。review 只读评审，general 处理独立任务。"
-    "async 返回句柄，完成后唤醒主会话；wait 等待摘要。接入与模型默认沿用主会话。"
+    "派发单层子任务（review 只读 / general 通用）。async 完成后唤醒，wait 返回摘要；默认沿用主会话来源与模型。"
 )
 
 

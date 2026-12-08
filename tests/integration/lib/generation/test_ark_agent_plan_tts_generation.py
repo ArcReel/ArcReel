@@ -140,7 +140,9 @@ async def test_successful_synthesis_becomes_a_version_and_records_billed_charact
     record = await _only_record(session_factory)
     assert (record["status"], record["provider"], record["model"]) == ("success", "ark-agent-plan", _MODEL)
     assert record["usage_tokens"] == 7
-    assert (record["cost_amount"], record["currency"]) == (0, "CNY")
+    assert record["billing_mode"] == "subscription"
+    assert record["cost_amount"] is None
+    assert record["currency"] == "CNY"
 
 
 @pytest.mark.parametrize(("resource_id", "target"), _TARGETS)

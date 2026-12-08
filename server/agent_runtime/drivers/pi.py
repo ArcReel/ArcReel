@@ -21,7 +21,8 @@ from lib.agent.permissions import (
     classify_tool_approval_category,
     resolve_effective_permission_mode,
 )
-from lib.db.models.agent_connection import AgentConnection
+from lib.agent.pricing import UpstreamApiBinding
+from lib.agent.protocols import validate_state_namespace
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
@@ -132,9 +133,10 @@ def _normalize_pi_base_url(raw: str, protocol: str | None) -> str:
     return cleaned
 
 
-def _pi_state_root(connection: AgentConnection | None, data_root: Path) -> Path:
-    if connection is not None and connection.auth_mode == "api_key":
-        expected = data_root.resolve() / "runtime" / "pi-api-state" / str(connection.id)
+def _pi_state_root(api_binding: UpstreamApiBinding | None, data_root: Path) -> Path:
+    if api_binding is not None:
+        safe_ns = validate_state_namespace(api_binding.state_namespace)
+        expected = data_root.resolve() / "runtime" / "pi-api-state" / safe_ns
     else:
         expected = data_root.resolve() / "runtime" / "pi-state" / "default"
     if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".pi").resolve()):
@@ -413,7 +415,8 @@ class PiSessionHandle:
 
     def _prepare_runtime_files_and_env(self) -> tuple[list[str], dict[str, str]]:
         conn = self._spec.connection
-        state_root = _pi_state_root(conn, self._spec.data_root)
+        api_binding = self._spec.api_binding
+        state_root = _pi_state_root(api_binding, self._spec.data_root)
         sessions_dir = state_root / "sessions"
         sessions_dir.mkdir(parents=True, exist_ok=True)
         self._sessions_dir = sessions_dir
@@ -430,25 +433,14 @@ class PiSessionHandle:
             "PWD": str(self._spec.project_cwd),
         }
 
-        if conn is not None and conn.auth_mode == "api_key":
-            api_key = (conn.api_key or "").strip()
+        if api_binding is not None:
+            api_key = api_binding.api_key.strip()
             if api_key:
                 extra_env[_PI_API_KEY_ENV_VAR] = api_key
-            model_ids = [
-                m
-                for m in (
-                    self._current_model,
-                    conn.model,
-                    conn.haiku_model,
-                    conn.sonnet_model,
-                    conn.opus_model,
-                    conn.subagent_model,
-                )
-                if m and m.strip()
-            ]
+            model_ids = [m for m in (self._current_model,) if m and m.strip()]
             models_cfg = build_pi_models_config(
-                protocol=conn.protocol,
-                base_url=conn.base_url or "",
+                protocol=api_binding.wire_protocol,
+                base_url=api_binding.base_url,
                 model_ids=model_ids,
             )
             models_path = agent_dir / "models.json"
@@ -525,7 +517,7 @@ class PiSessionHandle:
         if self._spec.role == "review":
             cli_args.append("--no-builtin-tools")
 
-        if conn is not None and conn.auth_mode == "api_key":
+        if api_binding is not None:
             cli_args.extend(["--provider", _PI_CUSTOM_PROVIDER_ID])
         effective_model = self._current_model or (conn.model.strip() if conn and conn.model else None)
         if effective_model:
@@ -1023,11 +1015,12 @@ class PiSessionHandle:
         cleaned = (model or "").strip()
         if not cleaned:
             return
-        if self._spec.connection is not None and self._spec.connection.auth_mode == "api_key" and self._agent_dir:
+        api_binding = self._spec.api_binding
+        if api_binding is not None and self._agent_dir:
             models_cfg = build_pi_models_config(
-                protocol=self._spec.connection.protocol,
-                base_url=self._spec.connection.base_url or "",
-                model_ids=[cleaned, self._spec.connection.model or ""],
+                protocol=api_binding.wire_protocol,
+                base_url=api_binding.base_url,
+                model_ids=[cleaned],
             )
             models_path = self._agent_dir / "models.json"
             await run_sync_transaction(
@@ -1035,9 +1028,7 @@ class PiSessionHandle:
                 json.dumps(models_cfg, ensure_ascii=False, indent=2),
                 "utf-8",
             )
-        provider = (
-            _PI_CUSTOM_PROVIDER_ID if (self._spec.connection and self._spec.connection.auth_mode == "api_key") else ""
-        )
+        provider = _PI_CUSTOM_PROVIDER_ID if api_binding is not None else ""
         if provider:
             await self._rpc_command({"type": "set_model", "provider": provider, "modelId": cleaned})
         self._current_model = cleaned

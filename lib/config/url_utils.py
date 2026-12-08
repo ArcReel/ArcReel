@@ -149,3 +149,18 @@ def anthropic_endpoint_url(base_url: str, path_suffix: str) -> str:
     字符串；经 ``httpx2.URL`` 解码再回写 path 会把 ``%2F`` 这类已转义的分隔符还原成真实分隔符。
     """
     return base_url.rstrip("/") + path_suffix
+
+
+ANTHROPIC_API_VERSION = "2023-06-01"
+
+
+def anthropic_auth_headers(api_key: str, *, bearer: bool = False) -> dict[str, str]:
+    """构造 Anthropic 协议请求头；默认 ``x-api-key``，401 重试时切换为 ``Authorization: Bearer``。"""
+    headers: dict[str, str] = {"anthropic-version": ANTHROPIC_API_VERSION}
+    cleaned = api_key.strip()
+    if cleaned:
+        if bearer:
+            headers["Authorization"] = f"Bearer {cleaned}"
+        else:
+            headers["x-api-key"] = cleaned
+    return headers

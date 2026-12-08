@@ -127,8 +127,14 @@ function DurationLabel({ record }: { record: UsageRecordView }) {
   return record.status === "pending" ? <ElapsedCell record={record} /> : <>{formatDurationMs(record.durationMs, t)}</>;
 }
 
-function costText(record: UsageRecordView, unpricedLabel: string): string {
+function costText(record: UsageRecordView, unpricedLabel: string, subscriptionBadge: string): string {
   if (record.status === "pending") return "—";
+  if (record.billingMode === "subscription") {
+    if (record.apiEquivalentCost !== null) {
+      return `${subscriptionBadge} (${formatCurrencyAmount(record.currency, record.apiEquivalentCost, { maximumFractionDigits: 4 })})`;
+    }
+    return subscriptionBadge;
+  }
   if (record.costAmount === null) return unpricedLabel;
   return formatCurrencyAmount(record.currency, record.costAmount, { maximumFractionDigits: 4 });
 }
@@ -220,7 +226,9 @@ export function RecordRow({
       <td className="num px-2 py-2 text-xs whitespace-nowrap text-muted-foreground">
         {formatShortDateTime(record.startedAt) ?? "—"}
       </td>
-      <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">{costText(record, t("usage_cost_unpriced"))}</td>
+      <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">
+        {costText(record, t("usage_cost_unpriced"), t("usage_cost_subscription_included"))}
+      </td>
       <td className="py-2 pr-3 text-right">
         {trailing ??
           (canOpen && (

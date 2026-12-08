@@ -195,7 +195,15 @@ class BatchAdmission:
             grouped.setdefault(ticket.request_duration_seconds, []).append(ticket)
         tiers: list[BatchConfirmationTier] = []
         for seconds, members in sorted(grouped.items(), key=lambda pair: (pair[0] is None, pair[0])):
-            quoted = [(_cost_amount(member.request_cost), _cost_currency(member.request_cost)) for member in members]
+            billable = [
+                member
+                for member in members
+                if not (
+                    isinstance(member.request_cost, Mapping)
+                    and member.request_cost.get("billing_mode") == "subscription"
+                )
+            ]
+            quoted = [(_cost_amount(member.request_cost), _cost_currency(member.request_cost)) for member in billable]
             priced = [(amount, currency) for amount, currency in quoted if amount is not None and currency is not None]
             currencies = {currency for _, currency in priced}
             total = sum(amount for amount, _ in priced) if len(currencies) == 1 else None
@@ -222,6 +230,8 @@ class BatchAdmission:
         unpriced = 0
         for ticket in self.tickets:
             if ticket.reference_limit_exceeded:
+                continue
+            if isinstance(ticket.request_cost, Mapping) and ticket.request_cost.get("billing_mode") == "subscription":
                 continue
             amount = _cost_amount(ticket.request_cost)
             currency = _cost_currency(ticket.request_cost)

@@ -74,6 +74,7 @@ from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.video_runtime.model_test import run_saved_model_test
+from server.auth import reject_embedded_agent
 from server.i18n import Translator
 from server.routers.catalog import NewEntryBody, build_new_entry
 from server.routers.custom_providers import (
@@ -440,13 +441,14 @@ def _flags(
     priced: bool,
     multiplier: float,
     state: Lifecycle,
+    is_subscription: bool = False,
 ) -> list[ModelFlag]:
     flags: list[ModelFlag] = []
     if state.status == "discontinued":
         flags.append("discontinued")
     elif state.status == "retiring":
         flags.append("retiring")
-    if not priced and multiplier != 0:
+    if not priced and multiplier != 0 and not is_subscription:
         flags.append("unpriced")
     if entry is not None and catalog.entry_source(entry.key) == "modified":
         flags.append("modified")
@@ -470,13 +472,22 @@ def _price(price: PriceTable | None, media_type: MediaType) -> PriceSummaryRespo
     )
 
 
-def _builtin_item(item: builtin_models.BuiltinModelItem, provider_multiplier: float) -> ProviderModelItem:
+def _builtin_item(
+    item: builtin_models.BuiltinModelItem, provider_multiplier: float, *, is_subscription: bool = False
+) -> ProviderModelItem:
     view = item.view
-    return _builtin_view_item(view, provider_multiplier, enabled=item.enabled, is_default=item.is_default)
+    return _builtin_view_item(
+        view, provider_multiplier, enabled=item.enabled, is_default=item.is_default, is_subscription=is_subscription
+    )
 
 
 def _builtin_view_item(
-    view: catalog.ProviderModelView, provider_multiplier: float, *, enabled: bool, is_default: bool
+    view: catalog.ProviderModelView,
+    provider_multiplier: float,
+    *,
+    enabled: bool,
+    is_default: bool,
+    is_subscription: bool = False,
 ) -> ProviderModelItem:
     media_type = cast("MediaType", view.model.media_type)
     price = _price(view.price, media_type)
@@ -493,6 +504,7 @@ def _builtin_view_item(
             priced=price is not None,
             multiplier=provider_multiplier * view.multiplier,
             state=view.lifecycle,
+            is_subscription=is_subscription,
         ),
         price=price,
         lifecycle=_lifecycle(view.lifecycle),
@@ -502,7 +514,10 @@ def _builtin_view_item(
 
 
 async def _custom_items(session: AsyncSession, provider_id: str, db_id: int) -> list[ProviderModelItem]:
+    from server.services.admission.cost_estimation import resolve_provider_billing_mode
+
     provider_multiplier = await get_provider_multiplier(session, provider_id)
+    is_subscription = await resolve_provider_billing_mode(session, provider_id) == "subscription"
     endpoint_repo = CustomEndpointRepository(session)
     items: list[ProviderModelItem] = []
     for row in await CustomProviderRepository(session).list_models(db_id):
@@ -512,11 +527,19 @@ async def _custom_items(session: AsyncSession, provider_id: str, db_id: int) -> 
             logger.warning("自定义供应商 %s 的模型 %s 的调用端点 %s 不存在", provider_id, row.model_id, row.endpoint)
             continue
         if media_type in MEDIA_TYPES:
-            items.append(_custom_item(row, cast("MediaType", media_type), provider_multiplier))
+            items.append(
+                _custom_item(row, cast("MediaType", media_type), provider_multiplier, is_subscription=is_subscription)
+            )
     return items
 
 
-def _custom_item(row: CustomProviderModel, media_type: MediaType, provider_multiplier: float) -> ProviderModelItem:
+def _custom_item(
+    row: CustomProviderModel,
+    media_type: MediaType,
+    provider_multiplier: float,
+    *,
+    is_subscription: bool = False,
+) -> ProviderModelItem:
     entry = catalog.find_entry(
         row.model_id, media_type=media_type, binding=catalog.binding_key(row.entry_binding, media_type)
     )
@@ -531,7 +554,13 @@ def _custom_item(row: CustomProviderModel, media_type: MediaType, provider_multi
         enabled=row.is_enabled,
         is_default=row.is_enabled and row.is_default and not state.discontinued,
         official=False,
-        flags=_flags(entry, priced=price is not None, multiplier=provider_multiplier * row.multiplier, state=state),
+        flags=_flags(
+            entry,
+            priced=price is not None,
+            multiplier=provider_multiplier * row.multiplier,
+            state=state,
+            is_subscription=is_subscription,
+        ),
         price=price,
         lifecycle=_lifecycle(state),
         endpoint=row.endpoint,
@@ -562,14 +591,19 @@ async def _builtin_items(
 ) -> list[ProviderModelItem]:
     """内置供应商的模型行。``include_version_gated`` 时在末尾加上应用版本不够的官方收录模型：只显示所需版本，
     不启用、不作默认（docs/adr/0103）。"""
+    from server.services.admission.cost_estimation import resolve_provider_billing_mode
+
     provider_multiplier = await get_provider_multiplier(session, provider_id)
+    is_subscription = await resolve_provider_billing_mode(session, provider_id) == "subscription"
     items = [
-        _builtin_item(item, provider_multiplier)
+        _builtin_item(item, provider_multiplier, is_subscription=is_subscription)
         for item in await builtin_models.list_builtin_models(session, provider_id)
     ]
     if include_version_gated:
         items += [
-            _builtin_view_item(view, provider_multiplier, enabled=False, is_default=False)
+            _builtin_view_item(
+                view, provider_multiplier, enabled=False, is_default=False, is_subscription=is_subscription
+            )
             for view in catalog.version_gated_models(provider_id)
         ]
     return items
@@ -596,7 +630,11 @@ async def list_provider_models(
     )
 
 
-@router.put("/{provider_id}/models/enabled", response_model=ProviderModelItem)
+@router.put(
+    "/{provider_id}/models/enabled",
+    response_model=ProviderModelItem,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def set_provider_model_enabled(
     provider_id: str,
     body: ProviderModelEnabledUpdate,
@@ -641,7 +679,12 @@ async def _one_builtin_item(
     return item
 
 
-@router.post("/{provider_id}/models", response_model=AddProviderModelResponse, status_code=201)
+@router.post(
+    "/{provider_id}/models",
+    response_model=AddProviderModelResponse,
+    status_code=201,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def add_provider_model(
     provider_id: str,
     body: AddProviderModelRequest,
@@ -695,7 +738,11 @@ async def add_provider_model(
 _DISCOVERY_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
 
 
-@router.post("/{provider_id}/models/discover", response_model=DiscoverProviderModelsResponse)
+@router.post(
+    "/{provider_id}/models/discover",
+    response_model=DiscoverProviderModelsResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def discover_provider_models(
     provider_id: str,
     _t: Translator,
@@ -755,7 +802,11 @@ async def discover_provider_models(
     )
 
 
-@router.post("/{provider_id}/models/test", response_model=ProviderModelTestResponse)
+@router.post(
+    "/{provider_id}/models/test",
+    response_model=ProviderModelTestResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def run_provider_model_test(
     provider_id: str,
     body: ProviderModelTestRequest,
@@ -808,7 +859,7 @@ def _discovered_builtin_item(model: builtin_discovery.DiscoveredBuiltinModel) ->
     )
 
 
-@router.delete("/{provider_id}/models/{model_id:path}", status_code=204)
+@router.delete("/{provider_id}/models/{model_id:path}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def remove_provider_model(
     provider_id: str,
     model_id: str,
@@ -977,8 +1028,11 @@ async def _builtin_detail(
     image_url_supported = resolved_endpoint is not None and builtin_endpoint_supports_image_url(
         provider_id, media_type, resolved_endpoint
     )
+    from server.services.admission.cost_estimation import resolve_provider_billing_mode
+
+    is_subscription = await resolve_provider_billing_mode(session, provider_id) == "subscription"
     return ProviderModelDetail(
-        model=_builtin_item(item, provider_multiplier),
+        model=_builtin_item(item, provider_multiplier, is_subscription=is_subscription),
         multiplier=None if view.official else view.multiplier,
         provider_multiplier=provider_multiplier,
         entry=await _entry_info(session, view.entry, provider_id),
@@ -1242,7 +1296,11 @@ async def _save_builtin_settings(
     return saved
 
 
-@router.patch("/{provider_id}/models/{model_id:path}", response_model=ProviderModelDetail)
+@router.patch(
+    "/{provider_id}/models/{model_id:path}",
+    response_model=ProviderModelDetail,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def update_provider_model(
     provider_id: str,
     model_id: str,

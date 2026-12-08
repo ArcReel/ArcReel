@@ -15,6 +15,7 @@ from lib.agent.permissions import (
     InvalidPermissionModeError,
     PermissionModeUnsupportedError,
 )
+from lib.agent.protocols import AgentSourceKind, WireProtocol
 from lib.agent.session_config import (
     CrossEngineSwitchUnsupportedError,
     InvalidAgentConnectionSelectionError,
@@ -166,14 +167,22 @@ class SendRequest(ImageRequest):
     content: str = ""
     session_id: str | None = None
     client_key: str | None = Field(default=None, max_length=128)
+    source_kind: AgentSourceKind | None = None
     connection_id: int | None = None
+    provider_id: str | None = Field(default=None, max_length=128)
+    wire_protocol: WireProtocol | None = None
+    engine_kind: str | None = Field(default=None, max_length=64)
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     permission_mode: str | None = Field(default=None, max_length=32)
 
 
 class UpdateSessionConfigRequest(BaseModel):
+    source_kind: AgentSourceKind | None = None
     connection_id: int | None = None
+    provider_id: str | None = Field(default=None, max_length=128)
+    wire_protocol: WireProtocol | None = None
+    engine_kind: str | None = Field(default=None, max_length=64)
     model: str | None = Field(default=None, max_length=128)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     permission_mode: str | None = Field(default=None, max_length=32)
@@ -215,9 +224,21 @@ async def send_message(
             "locale": get_locale(request),
             "client_key": req.client_key,
         }
+        if "source_kind" in req.model_fields_set:
+            kwargs["source_kind_provided"] = True
+            kwargs["source_kind"] = req.source_kind
         if "connection_id" in req.model_fields_set:
             kwargs["connection_id_provided"] = True
             kwargs["connection_id"] = req.connection_id
+        if "provider_id" in req.model_fields_set:
+            kwargs["provider_id_provided"] = True
+            kwargs["provider_id"] = req.provider_id
+        if "wire_protocol" in req.model_fields_set:
+            kwargs["wire_protocol_provided"] = True
+            kwargs["wire_protocol"] = req.wire_protocol
+        if "engine_kind" in req.model_fields_set:
+            kwargs["engine_kind_provided"] = True
+            kwargs["engine_kind"] = req.engine_kind
         if "model" in req.model_fields_set:
             kwargs["model_provided"] = True
             kwargs["model"] = req.model
@@ -287,8 +308,16 @@ async def update_session_config(
         return await service.update_session_config(
             project_name,
             session_id,
+            source_kind_provided="source_kind" in req.model_fields_set,
+            source_kind=req.source_kind,
             connection_id_provided="connection_id" in req.model_fields_set,
             connection_id=req.connection_id,
+            provider_id_provided="provider_id" in req.model_fields_set,
+            provider_id=req.provider_id,
+            wire_protocol_provided="wire_protocol" in req.model_fields_set,
+            wire_protocol=req.wire_protocol,
+            engine_kind_provided="engine_kind" in req.model_fields_set,
+            engine_kind=req.engine_kind,
             model_provided="model" in req.model_fields_set,
             model=req.model,
             reasoning_effort_provided="reasoning_effort" in req.model_fields_set,

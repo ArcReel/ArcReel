@@ -71,7 +71,7 @@ async def test_subscription_recovery_requires_live_identity(tmp_path, monkeypatc
         async with factory() as db:
             connection = await AgentConnectionRepository(db).create(
                 display_name="Subscription",
-                auth_mode="subscription",
+                auth_mode="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref=account,

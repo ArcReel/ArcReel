@@ -1,3 +1,4 @@
+import type { AgentCredentialType, AgentSourceKind, AgentWireProtocol } from "./agent-connection";
 import type { ReasoningEffort } from "./system";
 
 export type SessionStatus = "idle" | "running" | "completed" | "error" | "interrupted";
@@ -67,8 +68,13 @@ export interface SessionMeta {
   project_name: string;
   title: string;
   status: SessionStatus;
+  source_kind?: AgentSourceKind;
   engine_kind?: string;
   connection_id?: number | null;
+  provider_id?: string | null;
+  credential_type?: AgentCredentialType | null;
+  credential_id?: number | null;
+  wire_protocol?: AgentWireProtocol | null;
   engine_thread_id?: string | null;
   account_ref?: string | null;
   permission_mode?: PermissionMode;
@@ -88,8 +94,13 @@ export interface SessionMeta {
 }
 
 export interface AgentSessionConfig {
+  source_kind?: AgentSourceKind;
   engine_kind?: string;
   connection_id: number | null;
+  provider_id?: string | null;
+  credential_type?: AgentCredentialType | null;
+  credential_id?: number | null;
+  wire_protocol?: AgentWireProtocol | null;
   model: string | null;
   reasoning_effort: ReasoningEffort | null;
   permission_mode: PermissionMode;
@@ -103,7 +114,11 @@ export interface AgentSessionConfig {
 }
 
 export interface AgentSessionConfigPatch {
+  source_kind?: AgentSourceKind | null;
   connection_id?: number | null;
+  provider_id?: string | null;
+  wire_protocol?: AgentWireProtocol | null;
+  engine_kind?: string | null;
   model?: string | null;
   reasoning_effort?: ReasoningEffort | null;
   permission_mode?: PermissionMode;
@@ -122,7 +137,12 @@ export interface AgentSessionConfigSwitchResponse {
 }
 
 export interface AgentSessionDefaultsResponse {
+  source_kind?: AgentSourceKind;
   connection_id: number | null;
+  provider_id?: string | null;
+  credential_type?: AgentCredentialType | null;
+  credential_id?: number | null;
+  wire_protocol?: AgentWireProtocol | null;
   model: string | null;
   reasoning_effort: ReasoningEffort | null;
   permission_mode: PermissionMode;
@@ -136,7 +156,9 @@ export interface AgentSessionDefaultsResponse {
 }
 
 export interface AgentModelCapabilitiesResponse {
+  source_kind?: AgentSourceKind | null;
   connection_id: number | null;
+  provider_id?: string | null;
   model: string | null;
   effective_model: string | null;
   entry_display_name: string | null;
