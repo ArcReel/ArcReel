@@ -1,6 +1,8 @@
 """Pre-flight guard blocking unsupported pre-v0.40.0 or pre-Alembic database upgrades."""
 
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Collection
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -107,19 +109,57 @@ def ensure_supported_migration_source(connection: Connection, known_revisions: C
     validate_migration_source_state(tables, recorded_versions, known_revisions)
 
 
-def ensure_supported_sqlite_file_readonly(db_path: Path, known_revisions: Collection[str]) -> None:
-    """Strictly read-only SQLite pre-flight check before any WAL hook or legacy filename adoption."""
+def _read_sqlite_schema_state(conn: sqlite3.Connection) -> tuple[set[str], list[str | None]]:
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    recorded_versions: list[str | None] = []
+    if "alembic_version" in tables:
+        recorded_versions = [row[0] for row in conn.execute("SELECT version_num FROM alembic_version")]
+    return tables, recorded_versions
+
+
+def ensure_supported_sqlite_file_readonly(
+    db_path: Path,
+    known_revisions: Collection[str],
+    *,
+    wal_path: Path | None = None,
+) -> None:
+    """Strictly read-only SQLite pre-flight check before any WAL hook or legacy filename adoption.
+
+    Never writes or creates ``-wal``/``-shm`` sidecar files in the source directory:
+    - When no ``-wal`` or hot ``-journal`` exists, inspects directly via ``mode=ro&immutable=1``.
+    - When a ``-wal`` (including an already-moved ``arcreel.db-wal`` from an interrupted legacy
+      rename) or ``-journal`` exists, copies the DB and active sidecar into a private temporary
+      directory so WAL/journal recovery runs strictly outside the real data directory.
+    """
     if not db_path.exists():
         return
-    uri = f"{db_path.resolve().as_uri()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    try:
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        recorded_versions: list[str | None] = []
-        if "alembic_version" in tables:
-            recorded_versions = [row[0] for row in conn.execute("SELECT version_num FROM alembic_version")]
-    finally:
-        conn.close()
+    default_wal = db_path.with_name(db_path.name + "-wal")
+    active_wal = (
+        wal_path if wal_path is not None and wal_path.exists() else (default_wal if default_wal.exists() else None)
+    )
+    default_journal = db_path.with_name(db_path.name + "-journal")
+    active_journal = default_journal if default_journal.exists() else None
+
+    if active_wal is None and active_journal is None:
+        uri = f"{db_path.resolve().as_uri()}?mode=ro&immutable=1"
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            tables, recorded_versions = _read_sqlite_schema_state(conn)
+        finally:
+            conn.close()
+    else:
+        with tempfile.TemporaryDirectory(prefix="arcreel-db-preflight-") as tmp_dir:
+            probe_db = Path(tmp_dir) / "probe.db"
+            shutil.copyfile(db_path, probe_db)
+            if active_wal is not None:
+                shutil.copyfile(active_wal, Path(tmp_dir) / "probe.db-wal")
+            if active_journal is not None:
+                shutil.copyfile(active_journal, Path(tmp_dir) / "probe.db-journal")
+            conn = sqlite3.connect(probe_db)
+            try:
+                tables, recorded_versions = _read_sqlite_schema_state(conn)
+            finally:
+                conn.close()
     validate_migration_source_state(tables, recorded_versions, known_revisions)
 
 

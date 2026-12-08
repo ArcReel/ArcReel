@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -437,7 +438,8 @@ def _snapshot_pg_schema(sync_conn: sa.Connection) -> tuple[dict[str, dict[str, A
             )
             col_seqs[col["name"]] = has_seq
             default = None if has_seq else col["default"]
-            cols[col["name"]] = (str(col["type"]).upper(), bool(col["nullable"]), default)
+            compiled_type = col["type"].compile(dialect=sync_conn.dialect).upper()
+            cols[col["name"]] = (compiled_type, bool(col["nullable"]), default)
         schema[table] = {
             "columns": cols,
             "sequences": col_seqs,
@@ -557,6 +559,7 @@ async def test_production_init_db_and_cli_refuse_delete_mode_sqlite_with_zero_wr
         assert not (tmp_path / "unversioned_delete.db-shm").exists()
     finally:
         await close_db()
+        reset_for_tests()
         set_default_database_access_guard(previous_guard)
 
 
@@ -613,6 +616,7 @@ async def test_production_init_db_and_cli_refuse_legacy_dotfile_without_renaming
         assert _file_sha256(legacy_path) == sha_before
     finally:
         await close_db()
+        reset_for_tests()
         set_default_database_access_guard(previous_guard)
 
 
@@ -724,3 +728,173 @@ async def test_refuses_malformed_alembic_version_rows_before_source_recorder_wri
         assert sorted(versions) == sorted(version_rows)
         settings = (await conn.execute(text('SELECT "key", value FROM system_setting ORDER BY id'))).all()
         assert settings == [("sentinel", "keep")]
+
+
+@pytest.mark.sqlite_only
+async def test_preflight_wal_mode_and_interrupted_legacy_adoption_create_no_sidecars(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Checkpointed WAL DBs and interrupted legacy ``.arcreel.db`` + ``arcreel.db-wal`` states
+    leave the real directory untouched on refusal and preserve committed WAL frames on adoption."""
+    previous_guard = set_default_database_access_guard(None)
+    try:
+        # 1. Checkpointed WAL-mode pre-v0.40.0 DB: refusal must NOT create -wal/-shm sidecars.
+        wal_dir = tmp_path / "checkpointed_wal"
+        wal_dir.mkdir()
+        wal_db = wal_dir / "arcreel.db"
+        conn = sqlite3.connect(wal_db)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+            conn.execute("INSERT INTO alembic_version (version_num) VALUES ('b942e8c5d545')")
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            conn.close()
+        before_bytes = wal_db.read_bytes()
+        assert sorted(p.name for p in wal_dir.iterdir()) == ["arcreel.db"]
+
+        monkeypatch.setenv("ARCREEL_DATA_DIR", str(wal_dir))
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        reset_for_tests()
+        await close_db()
+        with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
+            await init_db()
+        assert sorted(p.name for p in wal_dir.iterdir()) == ["arcreel.db"]
+        assert wal_db.read_bytes() == before_bytes
+
+        # 2. Interrupted legacy adoption (refusal): .arcreel.db + already-moved arcreel.db-wal
+        #    holding an uncheckpointed unsupported revision must be refused without recreating .arcreel.db-wal.
+        src_dir = tmp_path / "wal_source"
+        src_dir.mkdir()
+        live_db = src_dir / "live.db"
+        c2 = sqlite3.connect(live_db)
+        try:
+            c2.execute("PRAGMA journal_mode=WAL")
+            c2.execute("PRAGMA wal_autocheckpoint=0")
+            c2.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+            c2.execute("INSERT INTO alembic_version (version_num) VALUES ('e9a1c3f4d812')")
+            c2.commit()
+            c2.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            c2.execute("UPDATE alembic_version SET version_num = 'legacy_in_wal'")
+            c2.commit()
+            interrupted_dir = tmp_path / "interrupted_adopt"
+            interrupted_dir.mkdir()
+            shutil.copyfile(live_db, interrupted_dir / ".arcreel.db")
+            shutil.copyfile(src_dir / "live.db-wal", interrupted_dir / "arcreel.db-wal")
+        finally:
+            c2.close()
+
+        wal_before = (interrupted_dir / "arcreel.db-wal").read_bytes()
+        db_before = (interrupted_dir / ".arcreel.db").read_bytes()
+        monkeypatch.setenv("ARCREEL_DATA_DIR", str(interrupted_dir))
+        reset_for_tests()
+        await close_db()
+        with pytest.raises(UnsupportedDatabaseUpgradeError, match="legacy_in_wal"):
+            await init_db()
+        assert sorted(p.name for p in interrupted_dir.iterdir()) == [".arcreel.db", "arcreel.db-wal"]
+        assert (interrupted_dir / ".arcreel.db").read_bytes() == db_before
+        assert (interrupted_dir / "arcreel.db-wal").read_bytes() == wal_before
+
+        # 3. Interrupted legacy adoption (supported v0.40.0 golden DB with uncheckpointed WAL data):
+        #    preflight must NOT create .arcreel.db-wal that would clobber arcreel.db-wal on rename.
+        good_src = tmp_path / "good_wal_src"
+        good_src.mkdir()
+        good_live = good_src / "good.db"
+        shutil.copyfile(_V040_SQLITE_DB, good_live)
+        c3 = sqlite3.connect(good_live)
+        try:
+            c3.execute("PRAGMA journal_mode=WAL")
+            c3.execute("PRAGMA wal_autocheckpoint=0")
+            c3.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            c3.execute(
+                'INSERT INTO system_setting ("key", value, updated_at) '
+                "VALUES ('wal_only_sentinel', 'preserved', '2026-01-01 00:00:00')"
+            )
+            c3.commit()
+            adopt_ok_dir = tmp_path / "interrupted_adopt_ok"
+            adopt_ok_dir.mkdir()
+            shutil.copyfile(good_live, adopt_ok_dir / ".arcreel.db")
+            shutil.copyfile(good_src / "good.db-wal", adopt_ok_dir / "arcreel.db-wal")
+        finally:
+            c3.close()
+
+        monkeypatch.setenv("ARCREEL_DATA_DIR", str(adopt_ok_dir))
+        reset_for_tests()
+        await close_db()
+        await init_db()
+        await close_db()
+        assert not (adopt_ok_dir / ".arcreel.db").exists()
+        assert (adopt_ok_dir / "arcreel.db").exists()
+        c_check = sqlite3.connect(adopt_ok_dir / "arcreel.db")
+        try:
+            row = c_check.execute("SELECT value FROM system_setting WHERE \"key\" = 'wal_only_sentinel'").fetchone()
+            assert row == ("preserved",)
+            rev = c_check.execute("SELECT version_num FROM alembic_version").fetchone()
+            assert rev == (_live_alembic_head(),)
+        finally:
+            c_check.close()
+    finally:
+        await close_db()
+        reset_for_tests()
+        set_default_database_access_guard(previous_guard)
+
+
+@pytest.mark.sqlite_only
+async def test_init_db_sqlite_url_uri_semantics_match_driver(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """URL target classification matches SQLAlchemy's dialect URI rules (no false skip or silent memory)."""
+    previous_guard = set_default_database_access_guard(None)
+    try:
+        # 1. Without uri=true, ?mode=memory is ignored by pysqlite and opens on-disk data.db;
+        #    preflight must still inspect it read-only before WAL hook runs.
+        monkeypatch.chdir(tmp_path)
+        legacy_db = tmp_path / "data.db"
+        conn = sqlite3.connect(legacy_db)
+        try:
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+            conn.execute("INSERT INTO alembic_version (version_num) VALUES ('b942e8c5d545')")
+            conn.commit()
+        finally:
+            conn.close()
+        before_bytes = legacy_db.read_bytes()
+
+        monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///data.db?mode=memory")
+        await close_db()
+        with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
+            await init_db()
+        assert legacy_db.read_bytes() == before_bytes
+        assert not (tmp_path / "data.db-wal").exists()
+
+        # 2. Without uri=true, file:release.db is a literal filename, not a file: URI.
+        literal_db = tmp_path / "file:release.db"
+        conn2 = sqlite3.connect(literal_db)
+        try:
+            conn2.execute("PRAGMA journal_mode=DELETE")
+            conn2.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+            conn2.execute("INSERT INTO alembic_version (version_num) VALUES ('b942e8c5d545')")
+            conn2.commit()
+        finally:
+            conn2.close()
+        literal_before = literal_db.read_bytes()
+
+        monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///file:release.db")
+        await close_db()
+        with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
+            await init_db()
+        assert literal_db.read_bytes() == literal_before
+        assert not (tmp_path / "file:release.db-wal").exists()
+
+        # 3. Effective in-memory SQLite URI (uri=true + file::memory:) is rejected up front.
+        monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///file::memory:?cache=shared&uri=true")
+        await close_db()
+        with pytest.raises(ValueError, match="not in-memory SQLite"):
+            await init_db()
+    finally:
+        await close_db()
+        reset_for_tests()
+        set_default_database_access_guard(previous_guard)

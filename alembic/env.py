@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from lib.db.base import Base
-from lib.db.engine import get_database_url, peek_sqlite_file_path_without_adoption
+from lib.db.engine import get_database_url, peek_sqlite_target_without_adoption
 from lib.db.migration_guard import (
     UnsupportedDatabaseUpgradeError,
     ensure_supported_migration_source,
@@ -82,10 +82,10 @@ def do_run_migrations(connection, known_revisions: frozenset[str]) -> None:
 async def run_async_migrations(known_revisions: frozenset[str]) -> None:
     """Run migrations using an async engine."""
     explicit_url = config.attributes.get("database_url")
-    sqlite_path = peek_sqlite_file_path_without_adoption(explicit_url)
-    if sqlite_path is not None:
+    sqlite_target = peek_sqlite_target_without_adoption(explicit_url)
+    if sqlite_target is not None and not sqlite_target.is_memory and sqlite_target.path is not None:
         try:
-            ensure_supported_sqlite_file_readonly(sqlite_path, known_revisions)
+            ensure_supported_sqlite_file_readonly(sqlite_target.path, known_revisions, wal_path=sqlite_target.wal_path)
         except UnsupportedDatabaseUpgradeError as exc:
             raise CommandError(str(exc)) from exc
 

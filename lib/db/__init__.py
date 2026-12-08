@@ -18,7 +18,8 @@ from lib.db.engine import (
     get_database_url,
     get_runtime_database_binding,
     is_sqlite_backend,
-    peek_sqlite_file_path_without_adoption,
+    peek_sqlite_target_without_adoption,
+    resolve_sqlite_target,
     runtime_session_identity,
     safe_session_factory,
     set_default_database_access_guard,
@@ -70,24 +71,22 @@ async def init_db() -> None:
     known_revisions = await asyncio.to_thread(load_known_revisions, cfg)
 
     bound_url = binding.engine.url if binding is not None and binding.engine is not None else None
-    if (
-        bound_url is not None
-        and bound_url.drivername.startswith("sqlite")
-        and bound_url.database in (None, "", ":memory:")
-    ):
-        raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
 
     def _preflight_sqlite() -> bool:
-        sqlite_path = peek_sqlite_file_path_without_adoption(bound_url)
-        if sqlite_path is None:
+        target = peek_sqlite_target_without_adoption(bound_url)
+        if target is None:
             return False
-        ensure_supported_sqlite_file_readonly(sqlite_path, known_revisions)
+        if target.is_memory:
+            raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+        assert target.path is not None
+        ensure_supported_sqlite_file_readonly(target.path, known_revisions, wal_path=target.wal_path)
         return True
 
     checked_sqlite = await asyncio.to_thread(_preflight_sqlite)
 
     engine = await asyncio.to_thread(get_async_engine)
-    if engine.url.drivername.startswith("sqlite") and engine.url.database in (None, "", ":memory:"):
+    effective_target = resolve_sqlite_target(engine.url)
+    if effective_target is not None and effective_target.is_memory:
         raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
     migration_url = engine.url.render_as_string(hide_password=False)
     cfg.attributes["database_url"] = migration_url
