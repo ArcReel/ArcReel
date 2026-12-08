@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd = [payload["command"], *payload["args"]]
         clean_env = build_third_party_mcp_env(payload["env"], host_env=os.environ)
         target_cwd = payload["cwd"]
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         sys.stderr.write("server.mcp_stdio_launcher: invalid launch configuration\n")
         return 2
     if target_cwd:

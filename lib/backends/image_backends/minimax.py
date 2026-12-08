@@ -424,7 +424,7 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
         """
         try:
             params = _h3_size_params(facts.image_size, facts.aspect_ratio, facts.model)
-        except (ImageCapabilityError, ValueError):
+        except ImageCapabilityError, ValueError:
             return Usage()
         return Usage(dimensions=_h3_resolution_dimension(params))
 

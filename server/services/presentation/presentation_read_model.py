@@ -766,7 +766,7 @@ def is_presentation_version_available(resource_type: str, record: Mapping[str, A
         return False
     try:
         _presentation_restore_target(resource_type, record)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False
     return True
 

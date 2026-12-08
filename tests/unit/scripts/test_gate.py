@@ -46,6 +46,10 @@ def test_triggers_only_name_known_domains() -> None:
         ("frontend/e2e/record-fixtures.ts", ["tests", "conventions", "frontend", "e2e-freshness", "e2e-record"]),
         ("frontend/e2e/live/backend.py", ["tests", "conventions", "frontend", "e2e-live"]),
         ("frontend/src/a.tsx", ["tests", "conventions", "frontend"]),
+        (
+            ".python-version",
+            ["backend", "market-core", "catalog-core", "tests", "conventions", "e2e-freshness", "e2e-record"],
+        ),
         (".github/workflows/test.yml", ["tests", "conventions", "workflows"]),
         ("CONTRIBUTING.md", ["tests", "conventions", "website"]),
     ],

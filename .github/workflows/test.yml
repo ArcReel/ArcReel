@@ -106,10 +106,6 @@ jobs:
           require-checksums: true
           enable-cache: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - name: Lockfile consistency
         run: uv lock --check
 
@@ -164,10 +160,6 @@ jobs:
           require-checksums: true
           enable-cache: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - name: Install dependencies
         run: uv sync --frozen
 
@@ -196,7 +188,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
 
       - name: Test hygiene gate (audit_tests --check)
         run: python scripts/audit_tests.py --check
@@ -230,10 +222,6 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
 
       - name: Install system dependencies
         if: matrix.suite == 'integration'
@@ -273,7 +261,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[16,17,18]' || '[16]') }}
+        postgres: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[16,17,18,19]' || '[16]') }}
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -300,10 +288,6 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
 
       - name: Install dependencies
         run: uv sync
@@ -463,7 +447,6 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install browser and backend dependencies
         working-directory: frontend
@@ -509,10 +492,6 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

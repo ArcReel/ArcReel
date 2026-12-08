@@ -72,7 +72,7 @@ def _schema_choices(expected: str, _t: Translator) -> str:
     head, separator, last = expected.rpartition(" or ")
     try:
         values = ast.literal_eval(f"[{head}, {last}]" if separator else f"[{expected}]")
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return expected
     return _t("draft_schema_choice_separator").join(json.dumps(value, ensure_ascii=False) for value in values)
 

@@ -80,7 +80,7 @@ def build_current_audio_artifact_basis(
         read_audio_target(version_record)
         preparation = admit_script_unit(skeleton_kind, item).preparation
         return ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -336,7 +336,7 @@ def build_current_video_artifact_basis(
 
     try:
         artifact_currency = VideoArtifactCurrencyFacts.from_dict(version_metadata.get("artifact_video_currency"))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     episode = artifact_currency.episode
     script_file = version_metadata.get("execution_script_file")
@@ -392,7 +392,7 @@ def build_current_video_artifact_basis(
             )
             if legacy_duration is not None:
                 components = replace(components, duration=legacy_duration)
-    except (KeyError, OSError, TypeError, ValueError):
+    except KeyError, OSError, TypeError, ValueError:
         return None
     return ArtifactBasisDescriptor.from_basis(components.compose())
 

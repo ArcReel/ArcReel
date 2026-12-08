@@ -9,7 +9,7 @@ ArcReel 的市场源工具与端点定义校验器。ArcReel 应用、市场源�
 `arcreel-market.json` 是由这些目录生成的索引。本包负责：
 
 - 按目录结构生成索引（`generate`）；
-- 按全部规则校验市场源目录（`check`）：包括索引结构、slug、旁置文件与图标、条目定义、索引条目与定义 `meta` 的投影一致性，以及版本门槛格式；
+- 按全部规则校验市场源目录（`check`）：包括索引结构、slug、旁置文件与图标、条目定义、索引条目与定义 `meta` 的投影一致性，以及版本门槛格式；本地 `generate` / `check` 与远程抓取共用同一严格 UTF-8 JSON 解码边界（拒绝 `NaN` / `Infinity` 等非标准常量，且容器嵌套深度上限为 `MAX_JSON_DEPTH = 32`）；
 - 为客户端提供市场源地址解析、索引解析与远程抓取边界。
 
 市场源仓库本身不维护任何校验逻辑。它的 PR 校验与索引发布直接调用 ArcReel 主仓的两条可复用工作流（`market-validate.yml`、`market-publish-index.yml`）：工作流安装本包后，通过主仓的 `scripts.market` 注入应用翻译并运行上述两个命令。第三方市场源（fork 或自建）也采用相同方式接入。

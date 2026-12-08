@@ -406,7 +406,7 @@ class TrialRunManager:
         path = self.root / run_id / _RESULT_FILE
         try:
             return TrialRun.from_payload(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, KeyError, TypeError, ValueError):
+        except OSError, KeyError, TypeError, ValueError:
             return None
 
     async def wait(self, run_id: str) -> TrialRun | None:

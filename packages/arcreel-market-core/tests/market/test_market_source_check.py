@@ -13,6 +13,7 @@ from definition_factories import comfyui_endpoint_definition, custom_endpoint_de
 from PIL import Image
 
 from arcreel_market_core.market import INDEX_FILENAME, check_source
+from arcreel_market_core.market.fetch import MAX_JSON_DEPTH
 
 
 def _png(width: int = 64, height: int = 64, fmt: str = "PNG") -> bytes:
@@ -143,6 +144,31 @@ class TestIndexRule:
         nested = "[" * 100_000 + "]" * 100_000
         (tmp_path / INDEX_FILENAME).write_text(
             f'{{"schema_version": "1.0.0", "name": "x", "entries": [], "extra": {nested}}}', encoding="utf-8"
+        )
+
+        assert _codes(tmp_path) == [(INDEX_FILENAME, "$", "index_unreadable")]
+
+    def test_index_nesting_boundary_matches_fetch_limit(self, tmp_path: Path):
+        at_limit: Any = "leaf"
+        for _ in range(MAX_JSON_DEPTH - 1):
+            at_limit = [at_limit]
+        (tmp_path / INDEX_FILENAME).write_text(
+            json.dumps({"schema_version": "1.0.0", "name": "x", "entries": [], "extra": at_limit}),
+            encoding="utf-8",
+        )
+        assert check_source(tmp_path) == []
+
+        (tmp_path / INDEX_FILENAME).write_text(
+            json.dumps({"schema_version": "1.0.0", "name": "x", "entries": [], "extra": [at_limit]}),
+            encoding="utf-8",
+        )
+        assert _codes(tmp_path) == [(INDEX_FILENAME, "$", "index_unreadable")]
+
+    @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+    def test_non_standard_json_constants_are_reported(self, tmp_path: Path, constant: str):
+        (tmp_path / INDEX_FILENAME).write_text(
+            f'{{"schema_version": "1.0.0", "name": "x", "entries": [], "extra": {constant}}}',
+            encoding="utf-8",
         )
 
         assert _codes(tmp_path) == [(INDEX_FILENAME, "$", "index_unreadable")]

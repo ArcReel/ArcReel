@@ -1688,7 +1688,7 @@ class CodexDriver:
     ) -> EngineAuthProbe:
         try:
             resolved = await asyncio.to_thread(resolve_codex_cli_path, cli_path or self._default_cli_path)
-        except (CliPathUnsafeError, CliPathInvalidError):
+        except CliPathUnsafeError, CliPathInvalidError:
             return EngineAuthProbe(engine_kind="codex", cli_installed=False)
         if not resolved:
             return EngineAuthProbe(engine_kind="codex", cli_installed=False)

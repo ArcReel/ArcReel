@@ -117,6 +117,7 @@ BACKEND_TRIGGERS = (
     "packages/*",
     "pyproject.toml",
     "uv.lock",
+    ".python-version",
     ".gitignore",
     "frontend/src/i18n/*/dashboard.ts",
     "frontend/src/i18n/*/events.ts",
@@ -126,8 +127,8 @@ BACKEND_TRIGGERS = (
 )
 TRIGGERS: dict[str, tuple[str, ...]] = {
     "backend": BACKEND_TRIGGERS,
-    "market-core": ("packages/arcreel-market-core/*",),
-    "catalog-core": ("packages/arcreel-catalog-core/*",),
+    "market-core": ("packages/arcreel-market-core/*", ".python-version"),
+    "catalog-core": ("packages/arcreel-catalog-core/*", ".python-version"),
     "workflows": (".github/*", ".pre-commit-config.yaml"),
     "frontend": ("frontend/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
@@ -150,6 +151,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "frontend/pnpm-workspace.yaml",
         "pyproject.toml",
         "uv.lock",
+        ".python-version",
         "frontend/e2e/record-fixtures.ts",
         "frontend/e2e/support/recorded.ts",
         "frontend/e2e/fixtures/comfyui.ts",
@@ -201,7 +203,7 @@ def _vcs(root: Path, *args: str) -> str:
 def resolve_merge_base(base: str, root: Path = ROOT) -> str | None:
     try:
         sha = _vcs(root, "merge-base", base, "HEAD").strip()
-    except (subprocess.CalledProcessError, OSError):
+    except subprocess.CalledProcessError, OSError:
         return None
     return sha or None
 

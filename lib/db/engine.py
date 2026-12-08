@@ -359,7 +359,7 @@ async def close_db() -> None:
         await engine.dispose()
 
 
-async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
+async def get_async_session() -> AsyncGenerator[AsyncSession]:
     """FastAPI Depends generator for per-request AsyncSession."""
     async with async_session_factory() as session:
         yield session

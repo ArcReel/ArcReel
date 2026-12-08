@@ -25,7 +25,7 @@ class TaskWrites:
         for delay in (0.05, 0.2):
             try:
                 return await write()
-            except (DisconnectionError, InterfaceError, OperationalError, PoolTimeout, OSError):
+            except DisconnectionError, InterfaceError, OperationalError, PoolTimeout, OSError:
                 await self.backoff(delay)
         try:
             return await write()

@@ -33,9 +33,9 @@ jobs:
         with:
           version: latest-known
           require-checksums: true
-          python-version: "3.12"
+          working-directory: arcreel
           enable-cache: true
-          cache-dependency-glob: arcreel/uv.lock
+          cache-dependency-glob: uv.lock
 
       - name: Install market tooling
         working-directory: arcreel

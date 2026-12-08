@@ -98,7 +98,7 @@ def try_safe_join(
             must_exist=must_exist,
             require_file=require_file,
         )
-    except (OSError, ValueError, TypeError):
+    except OSError, ValueError, TypeError:
         return None
 
 

@@ -235,7 +235,7 @@ def _python_spans(data: bytes) -> Iterator[_Span]:
                 row, column = token.start
                 start = starts[row - 1] + len(lines[row - 1][:column].encode("utf-8"))
                 yield _Span(start, start + len(token.string.encode("utf-8")), "python")
-    except (tokenize.TokenError, IndentationError, SyntaxError):
+    except tokenize.TokenError, IndentationError, SyntaxError:
         return
 
 

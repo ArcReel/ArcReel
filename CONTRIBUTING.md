@@ -15,7 +15,7 @@ ArcReel 默认贡献者使用 coding Agent 辅助开发。仓库根目录的 `AG
 ## 本地开发环境
 
 ```bash
-# 前置要求：Python 3.12+, Node.js 26.14.0+, uv, pnpm（ffmpeg 随 Python 依赖 imageio-ffmpeg 安装）
+# 前置要求：Python 3.14+, Node.js 26.14.0+, uv, pnpm（ffmpeg 随 Python 依赖 imageio-ffmpeg 安装）
 # 文档站 website/ 的 Node 版本固定于 website/.node-version
 # 操作系统：Linux / macOS / Windows（生产部署推荐 Linux/WSL2/Docker）
 

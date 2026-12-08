@@ -622,7 +622,7 @@ def resolve_effective_mcp_servers(
                 decrypt_secrets=decrypt_secrets,
             )
 
-        except (SecretStoreDecryptionError, UnicodeError):
+        except SecretStoreDecryptionError, UnicodeError:
             logger.warning("Skipping MCP service %s because its credentials could not be decrypted", name)
             continue
 

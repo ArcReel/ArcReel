@@ -130,7 +130,7 @@ class KlingProbeError(RuntimeError):
             return False
         try:
             return int(float(self.api_code)) in _KLING_AUTH_CODES
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             return False
 
 

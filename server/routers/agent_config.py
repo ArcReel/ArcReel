@@ -240,7 +240,7 @@ def _probe_acp_registry_entry(
             return resolved.executable_path is not None, resolved.executable_path
         exe, _ = validate_literal_argv([command], data_root=data_root, require_exists=True)
         return True, exe
-    except (CliPathInvalidError, CliPathUnsafeError):
+    except CliPathInvalidError, CliPathUnsafeError:
         return False, None
 
 

@@ -477,7 +477,7 @@ async def create_export_token(
             "expires_in": 300,
             "diagnostics": diagnostics,
         }
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -528,7 +528,7 @@ async def export_project_archive(
         return response
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -736,7 +736,7 @@ async def create_project(
     except ValueError as e:
         logger.warning("创建项目参数错误: name=%s (%s)", req.name or req.title, e)
         raise BadRequestError("project_config_invalid") from e
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1076,7 +1076,7 @@ async def get_project(
         return {**result, "project": {**project, "status": _project_status_payload(summary, project, _t)}}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1155,7 +1155,7 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
         if exc.diagnostic is not None:
             raise
         raise HTTPException(status_code=exc.status_code, detail=_t(exc.key, **exc.params)) from exc
-    except (HTTPException, ApiError, ModelNotInCatalogError):
+    except HTTPException, ApiError, ModelNotInCatalogError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1179,7 +1179,7 @@ async def delete_project(name: str, _t: Translator):
         return {"success": True, "message": _t("project_deleted", name=name)}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1267,7 +1267,7 @@ async def get_script(name: str, script_file: str, request: Request, _t: Translat
                 content=None, headers={"Cache-Control": "no-store", "X-ArcReel-Script-Version": "missing"}
             )
         raise NotFoundError("script_not_found", name=script_file) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1446,7 +1446,7 @@ async def insert_script_item(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1510,7 +1510,7 @@ async def remove_script_item(
         raise NotFoundError("script_not_found", name=script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1560,7 +1560,7 @@ async def move_script_item(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1639,7 +1639,7 @@ async def update_scene(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1736,7 +1736,7 @@ async def update_shot(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1841,7 +1841,7 @@ async def update_segment(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1903,7 +1903,7 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
             return {"success": True, "episode": {"episode": episode, "title": title}}
 
         return await run_sync_transaction(_sync)
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -1941,7 +1941,7 @@ async def update_episode_source(name: str, episode: int, req: UpdateEpisodeSourc
         return await run_sync_transaction(_sync)
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t, episode=episode) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -2044,7 +2044,7 @@ async def set_project_source(
                 )
 
         return result
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -2063,7 +2063,7 @@ async def generate_overview(name: str, _t: Translator):
         raise BadRequestError("invalid_project_name", name=name) from e
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -2110,7 +2110,7 @@ async def generate_overview(name: str, _t: Translator):
     except json.JSONDecodeError as exc:
         logger.exception("生成概述失败：项目数据损坏 name=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
-    except (HTTPException, ApiError, ModelNotInCatalogError, UnsupportedReasoningEffortError):
+    except HTTPException, ApiError, ModelNotInCatalogError, UnsupportedReasoningEffortError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -2146,7 +2146,7 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
         return await run_sync_transaction(_sync)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")

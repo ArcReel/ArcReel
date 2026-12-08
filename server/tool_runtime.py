@@ -16,7 +16,7 @@ import tempfile
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -354,10 +354,31 @@ class ToolProblem:
         return payload
 
 
-@dataclass(frozen=True, slots=True)
 class ToolOutcome[ResultT]:
-    value: ResultT | None = None
-    problem: ToolProblem | None = None
+    __slots__ = ("_problem", "_value")
+
+    def __init__(self, value: ResultT | None = None, problem: ToolProblem | None = None) -> None:
+        self._value: Final[ResultT | None] = value
+        self._problem: Final[ToolProblem | None] = problem
+
+    @property
+    def value(self) -> ResultT | None:
+        return self._value
+
+    @property
+    def problem(self) -> ToolProblem | None:
+        return self._problem
+
+    def __repr__(self) -> str:
+        return f"ToolOutcome(value={self._value!r}, problem={self._problem!r})"
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is not ToolOutcome:
+            return NotImplemented
+        return self._value == other._value and self._problem == other._problem
+
+    def __hash__(self) -> int:
+        return hash((self._value, self._problem))
 
 
 class GenerationBatchToolRequest(BaseModel):
@@ -1207,7 +1228,7 @@ _TEXT_DRAMA_SCRIPT_PLAN = "text_drama_script_plan"
 _TEXT_NARRATION_SCRIPT_PLAN = "text_narration_script_plan"
 _TEXT_REFERENCE_SCRIPT_PLAN = "text_reference_script_plan"
 _TEXT_EPISODE_PLAN = "text_episode_plan"
-_TEXT_TASK_SERVICES: dict[str, tuple[ProjectScope, Services]] = {}
+_TEXT_BATCH_SERVICES: dict[str, tuple[ProjectScope, Services]] = {}
 
 
 def _queued_generation_problem(problem: ToolProblem) -> GenerationProblem:
@@ -1271,28 +1292,28 @@ async def _submit_text_task(
         origin_session_id=caller.session_id,
         origin_tool_call_id=caller.tool_call_id,
     )
+    registered_batch = caller.blocks_for_completion
+    if registered_batch:
+        _TEXT_BATCH_SERVICES[batch_id] = (scope, services)
     try:
-        enqueue = await enqueue_task_only(
-            project_name=scope.project_name,
-            task_type=task_type,
-            media_type="text",
-            resource_id=unit_id,
-            payload=payload,
-            source=caller.source,
-            user_id=caller.user_id,
-            batch_id=batch_id,
-            batch_unit_id=unit_id,
-            queue=services.queue,
-        )
-        await services.queue.mark_generation_batch_submitted(
-            project_name=scope.project_name,
-            batch_id=batch_id,
-            user_id=caller.user_id,
-        )
-        registered_services = caller.blocks_for_completion and not enqueue.get("deduped")
-        if registered_services:
-            _TEXT_TASK_SERVICES[enqueue["task_id"]] = (scope, services)
         try:
+            enqueue = await enqueue_task_only(
+                project_name=scope.project_name,
+                task_type=task_type,
+                media_type="text",
+                resource_id=unit_id,
+                payload=payload,
+                source=caller.source,
+                user_id=caller.user_id,
+                batch_id=batch_id,
+                batch_unit_id=unit_id,
+                queue=services.queue,
+            )
+            await services.queue.mark_generation_batch_submitted(
+                project_name=scope.project_name,
+                batch_id=batch_id,
+                user_id=caller.user_id,
+            )
             batch = await services.queue.get_generation_batch(
                 project_name=scope.project_name, batch_id=batch_id, user_id=caller.user_id
             )
@@ -1300,8 +1321,8 @@ async def _submit_text_task(
                 return ToolOutcome(value=batch)
             task = await wait_for_task(enqueue["task_id"], queue=services.queue)
         finally:
-            if registered_services:
-                _TEXT_TASK_SERVICES.pop(enqueue["task_id"], None)
+            if registered_batch:
+                _TEXT_BATCH_SERVICES.pop(batch_id, None)
         if task["status"] == "cancelled":
             problem = problem_from_task_failure(task.get("error_message"), cancelled=True)
             return ToolOutcome(problem=ToolProblem(**problem.model_dump(mode="json")))
@@ -1743,7 +1764,7 @@ def _business_file_entries(
             raw, _path = _read_business_file(project_dir, relative)
             etag = prefixed(hashlib.sha256(raw).hexdigest())
             size = len(raw)
-        except (FileNotFoundError, OSError, TypeError, ValueError):
+        except FileNotFoundError, OSError, TypeError, ValueError:
             continue
         entries.append(ProjectFileEntry(path=relative, size=size, etag=etag))
     return sorted(entries, key=lambda entry: entry.path)
@@ -1984,7 +2005,7 @@ async def _preview_asset_prompt(
                 params={"target_type": value.target_type, "target_id": value.target_id},
             )
         )
-    except (KeyError, NotFoundError):
+    except KeyError, NotFoundError:
         hint = "list_character_derivatives" if value.target_type == "character_derivative" else "get_project_content"
         return ToolOutcome(
             problem=ToolProblem(
@@ -2220,7 +2241,7 @@ async def list_projects(
         for name in sorted(services.projects.list_projects()):
             try:
                 project = services.projects.load_project(name)
-            except (FileNotFoundError, ValueError):
+            except FileNotFoundError, ValueError:
                 continue
             result.append(
                 {
@@ -2811,7 +2832,7 @@ async def _resolve_audio_capabilities(
             "problem": model_not_in_catalog_problem(exc).model_dump(),
             **base,
         }
-    except (NoAvailableProviderError, ValueError):
+    except NoAvailableProviderError, ValueError:
         return {
             "configured": False,
             "provider_id": None,
@@ -4005,7 +4026,8 @@ async def execute_queued_text_task(
     ``services`` 缺省时按当前配置解析（全局生成队列）；嵌入式宿主登记过的任务沿用提交方的协作者。
     """
     payload = task.get("payload") or {}
-    registered = _TEXT_TASK_SERVICES.pop(str(task["task_id"]), None)
+    batch_id = task.get("batch_id")
+    registered = _TEXT_BATCH_SERVICES.pop(batch_id, None) if isinstance(batch_id, str) and batch_id else None
     if registered is not None:
         scope, services = registered
     else:
@@ -4772,7 +4794,7 @@ async def retry_project_migration(
     except Exception as exc:
         try:
             residual = await asyncio.to_thread(load_migration_failure, project_dir)
-        except (FileNotFoundError, ValueError, OSError):
+        except FileNotFoundError, ValueError, OSError:
             residual = None
         return ToolOutcome(
             problem=_migration_tool_problem(residual) if residual else _unexpected("retry_project_migration", exc)

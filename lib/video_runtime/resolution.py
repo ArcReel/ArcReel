@@ -254,7 +254,7 @@ async def _read_bucket_or_fail(
         return await VideoRuntime(resolver).read_bucket(project, generation_type)
     except (VideoBucketCapabilityError, ModelNotInCatalogError) as exc:
         return VideoRequestFactsFailure(exc.code, tuple(exc.params.items()))
-    except (ValueError, SQLAlchemyError):
+    except ValueError, SQLAlchemyError:
         return VideoRequestFactsFailure(route_failure_code(route, "unavailable"), (("capability", generation_type),))
 
 

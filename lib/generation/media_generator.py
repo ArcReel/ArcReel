@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from PIL import Image
 
@@ -152,7 +152,7 @@ def _is_413(exc: BaseException) -> bool:
     try:
         if status is not None and int(status) == 413:
             return True
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         pass
     msg = str(exc).lower()
     return "request entity too large" in msg or "payload too large" in msg
@@ -224,7 +224,7 @@ def _aligned_reference_asset_uris(
     return list(asset_uris)
 
 
-def _merge_result_provenance(version_metadata: dict[str, Any], result: "VideoGenerationResult") -> None:
+def _merge_result_provenance(version_metadata: dict[str, Any], result: VideoGenerationResult) -> None:
     """把只有生成过一次才知道的事实并进版本元数据，在落盘之前。
 
     元数据的其余部分在提交之前就已定稿（它们是请求的一部分），而实发种子与实发 workflow 的指纹
@@ -239,7 +239,7 @@ def _merge_result_provenance(version_metadata: dict[str, Any], result: "VideoGen
     version_metadata.update(result.provenance or {})
 
 
-def _collect_result_warnings(warnings: list[dict[str, Any]] | None, result: "VideoGenerationResult") -> None:
+def _collect_result_warnings(warnings: list[dict[str, Any]] | None, result: VideoGenerationResult) -> None:
     """把 backend 执行期产生的提示并进调用方的收集器，交由它落到任务 ``result.warnings``。
 
     收集器由调用方传入而不是从这里返回：视频两条路的返回值都是定死的四元组，再加一位会波及每一个
@@ -278,17 +278,17 @@ class MediaGenerator:
         self,
         project_path: Path,
         rate_limiter: RateLimiter | None = None,
-        image_backend: Optional["ImageBackend"] = None,
+        image_backend: ImageBackend | None = None,
         video_backend=None,
-        audio_backend: Optional["AudioBackend"] = None,
+        audio_backend: AudioBackend | None = None,
         *,
-        config_resolver: Optional["ConfigResolver"] = None,
+        config_resolver: ConfigResolver | None = None,
         user_id: str = DEFAULT_USER_ID,
         image_provider_id: str | None = None,
         video_provider_id: str | None = None,
         audio_provider_id: str | None = None,
-        image_snapshot: "CapabilitySnapshot | None" = None,
-        video_snapshot: "CapabilitySnapshot | None" = None,
+        image_snapshot: CapabilitySnapshot | None = None,
+        video_snapshot: CapabilitySnapshot | None = None,
         video_limits: tuple[int, int] | None = None,
     ):
         """
@@ -601,7 +601,7 @@ class MediaGenerator:
         """确保输出目录存在"""
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    async def _reference_limits(self, provider_id: str | None) -> "PayloadLimits":
+    async def _reference_limits(self, provider_id: str | None) -> PayloadLimits:
         """解析参考上传副本的 PayloadLimits。
 
         无 config_resolver（零配置场景）→ 保守通用默认，不触 DB。其余情形统一交给
@@ -620,14 +620,14 @@ class MediaGenerator:
     async def _run_with_reference_compression(
         self,
         *,
-        specs: "list[ReferenceSpec]",
+        specs: list[ReferenceSpec],
         provider_id: str | None,
-        build_and_call: "Callable[[list[CompressedRef]], Awaitable[Any]]",
+        build_and_call: Callable[[list[CompressedRef]], Awaitable[Any]],
         before_submit: Callable[[], Awaitable[None]] | None = None,
         provider_resubmit_is_unsafe: Callable[[], bool] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
-        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
-        session_factory: "AsyncSessionFactory | None" = None,
+        frozen_images: Mapping[Path, FrozenImageDescriptor] | None = None,
+        session_factory: AsyncSessionFactory | None = None,
     ) -> Any:
         """对参考上传副本做主动压缩 + 预检降档 + 被动 413 兜底，再调用 backend。
 
@@ -664,7 +664,7 @@ class MediaGenerator:
         effective_descriptors: dict[Path, FrozenImageDescriptor] = dict(frozen_images or {})
         effective_specs = list(specs)
 
-        async def _call_once(compressed: "list[CompressedRef]") -> Any:
+        async def _call_once(compressed: list[CompressedRef]) -> Any:
             nonlocal submit_boundary_crossed
             if not submit_boundary_crossed:
                 submit_boundary_crossed = True
@@ -768,7 +768,7 @@ class MediaGenerator:
         before_submit: Callable[[], Awaitable[None]] | None = None,
         quality: str | None = None,
         reference_sources: Mapping[str, Path] | None = None,
-        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
+        frozen_images: Mapping[Path, FrozenImageDescriptor] | None = None,
         **version_metadata,
     ) -> tuple[Path, int]:
         """
@@ -865,7 +865,7 @@ class MediaGenerator:
                 ),
             ) as call:
 
-                def _call_image(compressed: "list[CompressedRef]"):
+                def _call_image(compressed: list[CompressedRef]):
                     return image_backend.generate(
                         ImageGenerationRequest(
                             prompt=prompt,
@@ -1029,8 +1029,8 @@ class MediaGenerator:
             await _discard_staged_output(staged_path)
 
     async def choose_reference_image_assets(
-        self, sources: "Sequence[ReferenceImageSource]"
-    ) -> "tuple[ReferenceAssetChoice | None, ...]":
+        self, sources: Sequence[ReferenceImageSource]
+    ) -> tuple[ReferenceAssetChoice | None, ...]:
         """按视频 backend 实际使用的推理凭证，为将要发出的参考图选用供应商素材关联。
 
         与 ``sources`` 等长同序；可用关联给出素材引用，没有适用关联为 None。适用关联尚未可用或入库失败时抛
@@ -1071,7 +1071,7 @@ class MediaGenerator:
         commit_formal_output: Callable[[Path, Path, int, Mapping[str, Any]], PaidVersionCommit] | None = None,
         warnings: list[dict[str, Any]] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
-        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
+        frozen_images: Mapping[Path, FrozenImageDescriptor] | None = None,
         billed_audio: bool | None = None,
         **version_metadata,
     ) -> tuple[Path, int, Any, str | None]:
@@ -1107,7 +1107,7 @@ class MediaGenerator:
         """
         try:
             duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             duration_int = DEFAULT_PLANNED_DURATION_SECONDS
 
         output_path = await run_sync_transaction(
@@ -1319,7 +1319,7 @@ class MediaGenerator:
                 nonlocal provider_resubmit_unsafe
                 provider_resubmit_unsafe = True
 
-            def _call_video(compressed: "list[CompressedRef]"):
+            def _call_video(compressed: list[CompressedRef]):
                 start_arg = compressed[start_spec_idx].path if start_spec_idx is not None else None
                 end_arg = compressed[end_spec_idx].path if end_spec_idx is not None else None
                 ref_arg = (
@@ -1431,7 +1431,7 @@ class MediaGenerator:
         resolution: str | None = None,
         task_id: str | None = None,
         submitted_base_url: str | None = None,
-        audio_track: "VideoAudioMode | None" = None,
+        audio_track: VideoAudioMode | None = None,
         poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS,
         formal_output: bool = False,
         before_formal_commit: Callable[[Path, int, Mapping[str, Any]], Awaitable[None]] | None = None,
@@ -1465,7 +1465,7 @@ class MediaGenerator:
 
         try:
             duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             duration_int = DEFAULT_PLANNED_DURATION_SECONDS
 
         if self._video_backend is None:

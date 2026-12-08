@@ -3,7 +3,7 @@ name = "arcreel-market-core"
 version = "0.1.0"
 description = "ArcReel market source tools and endpoint definition validator"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "httpx2>=2.12.0",
     "jsonpath-rfc9535>=1.0.0",

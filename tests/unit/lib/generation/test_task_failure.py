@@ -774,7 +774,7 @@ class TestStructuredFailureCodeRegistry:
                     missing.append(f"{cls_name}.__init__(code={default!r})")
             try:
                 init_src = inspect.getsource(cls.__init__)
-            except (OSError, TypeError):
+            except OSError, TypeError:
                 init_src = ""
             if init_src:
                 init_tree = ast.parse(textwrap.dedent(init_src))

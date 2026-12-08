@@ -900,7 +900,7 @@ class SessionManager:
             )
             try:
                 return await fut
-            except (Exception, asyncio.CancelledError):
+            except Exception, asyncio.CancelledError:
                 if fut.cancelled() or not fut.done() or fut.exception() is not None:
                     managed.channel.broadcast(
                         {
@@ -1374,7 +1374,7 @@ class SessionManager:
                 await managed.handle.send_message(content, message_uuid=cli_uuid)
             except EngineInputNotSentError:
                 raise
-            except (Exception, asyncio.CancelledError):
+            except Exception, asyncio.CancelledError:
                 self._install_resident(managed)
                 raise
         except BaseException:

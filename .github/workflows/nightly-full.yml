@@ -34,10 +34,6 @@ jobs:
           require-checksums: true
           enable-cache: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - name: Install test dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y mediainfo bubblewrap socat
@@ -47,7 +43,7 @@ jobs:
         shell: bash
         env:
           SUITE: ${{ matrix.suite }}
-        run: python3 scripts/nightly_invariants.py "$SUITE" 2>&1 | tee nightly-tests.log
+        run: uv run --no-sync python scripts/nightly_invariants.py "$SUITE" 2>&1 | tee nightly-tests.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure() || cancelled()
         with:
@@ -149,7 +145,6 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install browser and backend dependencies
         working-directory: frontend

@@ -152,7 +152,7 @@ def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisode
     """
     try:
         refresh_relocated_skill_projections(project_dir)
-    except (OSError, portalocker.LockException):
+    except OSError, portalocker.LockException:
         logger.warning("恢复项目后重建技能投影失败 project=%s", project_dir.name, exc_info=True)
     migrate_project_source_encoding_once(project_dir)
     migrate_project_with_verdict(project_dir, recorded_episode_ids=recorded_episode_ids)
@@ -198,6 +198,6 @@ def _require(layout: DataRootLayout, entry_id: str) -> tuple[Path, str]:
 def _title(project_dir: Path) -> str | None:
     try:
         title = json.loads((project_dir / PROJECT_FILENAME).read_text(encoding="utf-8")).get("title")
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         return None
     return title if isinstance(title, str) and title.strip() else None

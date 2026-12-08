@@ -278,7 +278,7 @@ async def test_text_task_service_registration_is_cleaned_when_batch_read_fails()
             return None
 
         async def get_generation_batch(self, **_kwargs):
-            assert tool_runtime._TEXT_TASK_SERVICES["task-1"][1] is services
+            assert tool_runtime._TEXT_BATCH_SERVICES["batch-1"][1] is services
             raise RuntimeError("database unavailable")
 
         async def delete_fresh_generation_batch(self, **_kwargs):
@@ -302,7 +302,7 @@ async def test_text_task_service_registration_is_cleaned_when_batch_read_fails()
             services=services,
         )
 
-    assert "task-1" not in tool_runtime._TEXT_TASK_SERVICES
+    assert "batch-1" not in tool_runtime._TEXT_BATCH_SERVICES
     assert exc_info.value.__notes__ == ["fresh batch cleanup also failed: cleanup database unavailable"]
 
 
@@ -326,14 +326,17 @@ async def test_mcp_dedupe_does_not_remove_embedded_text_task_registration() -> N
         async def get_generation_batch(self, **_kwargs):
             return {"batch_id": "batch-2", "done": False}
 
-    owner = Services(projects=_Projects({}), workflow_planner=_Planner(_status()), capabilities=_Capabilities())
+    owner = (
+        ProjectScope("demo", Path("/projects")),
+        Services(projects=_Projects({}), workflow_planner=_Planner(_status()), capabilities=_Capabilities()),
+    )
     services = Services(
         projects=_Projects({}),
         workflow_planner=_Planner(_status()),
         capabilities=_Capabilities(),
         queue=_Queue(),
     )
-    tool_runtime._TEXT_TASK_SERVICES["task-shared"] = owner
+    tool_runtime._TEXT_BATCH_SERVICES["batch-owner"] = owner
     try:
         outcome = await tool_runtime._submit_text_task(
             task_type="text_episode_script",
@@ -346,9 +349,65 @@ async def test_mcp_dedupe_does_not_remove_embedded_text_task_registration() -> N
         )
 
         assert outcome.value == {"batch_id": "batch-2", "done": False}
-        assert tool_runtime._TEXT_TASK_SERVICES["task-shared"] is owner
+        assert tool_runtime._TEXT_BATCH_SERVICES["batch-owner"] is owner
     finally:
-        tool_runtime._TEXT_TASK_SERVICES.pop("task-shared", None)
+        tool_runtime._TEXT_BATCH_SERVICES.pop("batch-owner", None)
+
+
+async def test_text_task_batch_services_are_available_before_enqueue_returns() -> None:
+    claimed_during_enqueue: list[tuple[ProjectScope, Services] | None] = []
+
+    async def waiter(**_kwargs):
+        return None
+
+    class _Queue:
+        async def get_active_tasks_for_resources(self, **_kwargs):
+            return []
+
+        async def create_generation_batch(self, **_kwargs):
+            return "batch-race"
+
+        async def is_worker_online(self, **_kwargs):
+            return True
+
+        async def enqueue_task(self, **kwargs):
+            claimed_during_enqueue.append(tool_runtime._TEXT_BATCH_SERVICES.pop(kwargs["batch_id"], None))
+            return {"task_id": "task-race", "deduped": False}
+
+        async def mark_generation_batch_submitted(self, **_kwargs):
+            return None
+
+        async def get_generation_batch(self, **_kwargs):
+            return {"batch_id": "batch-race", "done": True}
+
+        async def get_task(self, _task_id: str):
+            return {
+                "task_id": "task-race",
+                "status": "succeeded",
+                "result": {"message": "ok"},
+            }
+
+    scope = ProjectScope("demo", Path("/projects"))
+    services = Services(
+        projects=_Projects({}),
+        workflow_planner=_Planner(_status()),
+        capabilities=_Capabilities(),
+        queue=_Queue(),
+    )
+
+    outcome = await tool_runtime._submit_text_task(
+        task_type="text_episode_script",
+        operation="generate_episode_script",
+        unit_id="episode-1",
+        payload={},
+        scope=scope,
+        caller=CallerContext(user_id="u1", source="session_mcp", batch_waiter=waiter),
+        services=services,
+    )
+
+    assert outcome.problem is None
+    assert claimed_during_enqueue == [(scope, services)]
+    assert "batch-race" not in tool_runtime._TEXT_BATCH_SERVICES
 
 
 async def test_text_task_conflict_deletes_the_unassociated_batch() -> None:

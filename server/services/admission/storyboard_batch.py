@@ -508,7 +508,7 @@ def _video_skip_reason(
         )
     except StoryboardImageUnavailable:
         return BatchSkipReason.MISSING_STORYBOARD
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     return None
 

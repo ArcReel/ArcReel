@@ -39,7 +39,7 @@ def _parse_context_usage(raw: object) -> ContextUsageSnapshot | None:
         return None
     try:
         return ContextUsageSnapshot.model_validate_json(raw)
-    except (ValidationError, ValueError):
+    except ValidationError, ValueError:
         logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
         return None
 

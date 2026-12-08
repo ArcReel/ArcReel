@@ -54,7 +54,7 @@ def _translated_errors(script_file: str, _t: Translator) -> Generator[None]:
         raise NotFoundError("script_not_found", name=script_file) from exc
     except ScriptEditError as e:
         raise HTTPException(status_code=400, detail=script_edit_detail(e, _t)) from e
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as e:
         logger.exception("请求处理失败")

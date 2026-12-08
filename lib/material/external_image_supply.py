@@ -413,7 +413,7 @@ def _read_frozen_relay_file(relay_dir: Path, filename: str) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(target, flags)
-    except (FileNotFoundError, OSError):
+    except FileNotFoundError, OSError:
         return None
     try:
         fstat_info = os.fstat(fd)

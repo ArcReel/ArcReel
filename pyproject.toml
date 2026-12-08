@@ -4,7 +4,7 @@ name = "arcreel"
 version = "0.40.0"
 description = "AI video generation workspace"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.165.0",
     "starlette>=1.10.0",
@@ -360,7 +360,7 @@ exclude = [
 venvPath = "."
 venv = ".venv"
 extraPaths = ["."]
-pythonVersion = "3.12"
+pythonVersion = "3.14"
 pythonPlatform = "All"
 
 typeCheckingMode = "standard"
