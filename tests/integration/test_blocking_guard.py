@@ -9,7 +9,8 @@
 - 同步用例经 ``TestClient`` 进入的应用代码同样受检。
 - lib/server 的 async 函数经 ``tests/`` 下的替身触发的阻塞记到该 async 函数名下；测试直接调用同步
   lib 代码、测试内联 ``to_thread`` 的阻塞不计。
-- asyncpg 建连时解析连接参数的文件探测、coverage 等待自身数据锁，都不记到调用方头上。
+- asyncpg 建连时解析连接参数的文件探测、httpcore2 在 Linux 构造默认 SSL 上下文时的 CA 路径探测、
+  coverage 等待自身数据锁，都不记到调用方头上。
 - 报错的栈预览除 lib/server/tests 帧外，按真实调用顺序保留拦截点到第一个仓库帧之间最内层的几条
   非仓库帧（标准库、``site-packages`` 下的第三方代码），路径取相对形式；超出上限的注明省略条数。
 - 在事件循环线程上阻塞地获取项目文件锁、版本管理锁记为违规，非阻塞的尝试加锁不算。
@@ -36,6 +37,7 @@ from pathlib import Path
 
 import asyncpg
 import blocking_vendor
+import httpx2
 import portalocker
 
 from lib.artifacts.formal_write import project_metadata_lock
@@ -109,6 +111,11 @@ async def read_versions(project_dir: Path) -> dict:
 async def connect_unreachable_postgres() -> None:
     with contextlib.suppress(OSError):
         await asyncpg.connect("postgresql://arcreel@127.0.0.1:1/arcreel", timeout=5)
+
+
+async def construct_httpx2_client() -> None:
+    async with httpx2.AsyncClient(trust_env=False):
+        pass
 
 
 async def measured_noop() -> None:
@@ -246,6 +253,13 @@ async def test_postgres_connect():
     await samples.connect_unreachable_postgres()
 
 
+async def test_httpx2_linux_default_ssl_context(monkeypatch):
+    import httpcore2._ssl as httpcore2_ssl
+
+    monkeypatch.setattr(httpcore2_ssl.platform, "system", lambda: "Linux")
+    await samples.construct_httpx2_client()
+
+
 def _held_lock():
     # 一把已被持有、不再释放的锁：样本带超时去拿，护栏一定看到它被占用，结果不取决于线程交错。
     lock = threading.Lock()
@@ -366,6 +380,10 @@ def test_blocking_driven_by_the_test_itself_is_not_a_violation(probe_run):
 
 def test_postgres_driver_connection_setup_is_not_charged_to_the_caller(probe_run):
     assert _outcomes(probe_run.stdout)["test_postgres_connect"] == "PASSED", probe_run.stdout
+
+
+def test_httpx2_linux_default_ssl_context_is_not_charged_to_the_caller(probe_run):
+    assert _outcomes(probe_run.stdout)["test_httpx2_linux_default_ssl_context"] == "PASSED", probe_run.stdout
 
 
 def test_coverage_waiting_for_its_own_data_lock_is_not_charged_to_the_measured_code(probe_run):
