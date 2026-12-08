@@ -1,26 +1,106 @@
-"""验证真实 v0.40.0 (199a2831a) SQLite 黄金快照经 1.0.0 后 6 步 Alembic 迁移无损升级。"""
+"""验证真实 v0.40.0 (199a2831a) SQLite 与 PostgreSQL 黄金快照经 1.0.0 后迁移无损升级。"""
 
 import asyncio
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
+import subprocess
+import sys
+import uuid
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic.script import ScriptDirectory
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import make_url, text
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from alembic import command
 from lib.db import bind_runtime_database, init_db
+from lib.db.repositories.usage_repo import PROJECT_LEVEL_SEGMENT_KEY, UsageRepository
 from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
-pytestmark = [pytest.mark.released_archive, pytest.mark.uses_db]
-
-_V040_DB = Path(__file__).resolve().parents[4] / "fixtures/released_archives/v0.40.0/arcreel.db"
-_V040_DB_SHA256 = "15f5b51a5601f915b9219124e323b825d1df3e50bb6989b8bd9d71d9d676cb43"
+_PROJECT_ROOT = Path(__file__).resolve().parents[5]
+_V040_DIR = _PROJECT_ROOT / "tests/fixtures/released_archives/v0.40.0"
+_V040_DB = _V040_DIR / "arcreel.db"
+_V040_DB_SHA256 = "5bc3804d9c16f41b7ba6ba1bc3a276363a156afe63999bc38bc10870cc6c8772"
+_V040_PG_SQL = _V040_DIR / "arcreel_postgres.sql"
+_V040_PG_SQL_SHA256 = "c714b65281ca7c9f4852f1d9eeb24c3802a94c5d0877963b3ea530a8cade3fcc"
 _V040_ALEMBIC_HEAD = "e9a1c3f4d812"
+
+
+@dataclass(frozen=True)
+class _PreUpgradeBaseline:
+    agent_credentials: list[dict[str, Any]]
+    api_calls: list[dict[str, Any]]
+    logged_events: list[dict[str, Any]]
+    batches: list[dict[str, Any]]
+    tasks: list[dict[str, Any]]
+    batch_tasks: list[dict[str, Any]]
+    provider_credentials: list[dict[str, Any]]
+    custom_providers: list[dict[str, Any]]
+    custom_provider_models: list[dict[str, Any]]
+
+
+def _decode_json(value: Any) -> Any:
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+def _read_sqlite_baseline() -> _PreUpgradeBaseline:
+    assert hashlib.sha256(_V040_DB.read_bytes()).hexdigest() == _V040_DB_SHA256
+    conn = sqlite3.connect(_V040_DB)
+    conn.row_factory = sqlite3.Row
+    try:
+
+        def fetch(sql: str, params: tuple[object, ...] = ()) -> list[dict[str, Any]]:
+            return [dict(row) for row in conn.execute(sql, params).fetchall()]
+
+        return _PreUpgradeBaseline(
+            agent_credentials=fetch(
+                "SELECT id, user_id, preset_id, display_name, base_url, api_key, model, haiku_model, "
+                "sonnet_model, opus_model, subagent_model, is_active, multiplier, tier_bindings "
+                "FROM agent_anthropic_credentials ORDER BY id"
+            ),
+            api_calls=fetch(
+                "SELECT id, project_name, call_type, model, prompt, status, output_path, cost_amount, "
+                "currency, provider, usage_tokens, user_id, input_tokens, output_tokens, segment_id, "
+                "task_id, purpose, session_id "
+                "FROM api_calls ORDER BY id"
+            ),
+            logged_events=fetch(
+                "SELECT seq, entry_type, payload, client_key, user_id "
+                "FROM agent_session_event_log WHERE session_id = ? ORDER BY seq",
+                ("sdk-v040-logged",),
+            ),
+            batches=fetch(
+                "SELECT batch_id, project_name, operation, requested_json, blocked_json, source, user_id "
+                "FROM batches ORDER BY batch_id"
+            ),
+            tasks=fetch(
+                "SELECT task_id, project_name, task_type, media_type, resource_id, status, provider_id, "
+                "batch_id, result_json FROM tasks ORDER BY task_id"
+            ),
+            batch_tasks=fetch("SELECT batch_id, task_id, unit_id, deduped FROM batch_tasks ORDER BY batch_id, task_id"),
+            provider_credentials=fetch(
+                "SELECT id, provider, name, api_key, is_active FROM provider_credential ORDER BY id"
+            ),
+            custom_providers=fetch(
+                "SELECT id, display_name, base_url, api_key, discovery_format, image_max_workers "
+                "FROM custom_provider ORDER BY id"
+            ),
+            custom_provider_models=fetch(
+                "SELECT id, provider_id, model_id, display_name, is_default, is_enabled, endpoint, multiplier "
+                "FROM custom_provider_model ORDER BY id"
+            ),
+        )
+    finally:
+        conn.close()
 
 
 def _copy_golden_db(target: Path) -> Path:
@@ -29,229 +109,556 @@ def _copy_golden_db(target: Path) -> Path:
     return target
 
 
-def _query_all(db_path: Path, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    try:
-        return conn.execute(sql, params).fetchall()
-    finally:
-        conn.close()
-
-
-def _table_names(db_path: Path) -> set[str]:
-    rows = _query_all(db_path, "SELECT name FROM sqlite_master WHERE type = 'table'")
-    return {str(row["name"]) for row in rows}
-
-
-def _index_names(db_path: Path, table: str) -> set[str]:
-    rows = _query_all(db_path, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?", (table,))
-    return {str(row["name"]) for row in rows}
-
-
-def _column_names(db_path: Path, table: str) -> set[str]:
-    rows = _query_all(db_path, f"PRAGMA table_info({table})")
-    return {str(row["name"]) for row in rows}
-
-
-def _assert_pre_upgrade_v040_state(db_path: Path) -> None:
-    versions = [str(row["version_num"]) for row in _query_all(db_path, "SELECT version_num FROM alembic_version")]
-    assert versions == [_V040_ALEMBIC_HEAD]
-    tables = _table_names(db_path)
-    assert {"agent_anthropic_credentials", "agent_session_entries", "agent_session_summaries"} <= tables
-    assert {"agent_connections", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"}.isdisjoint(
-        tables
+def _run_alembic_cli(database_url: str, *args: str) -> None:
+    env = os.environ.copy()
+    env["DATABASE_URL"] = database_url
+    result = subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
+        cwd=_PROJECT_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        f"alembic {' '.join(args)} failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
     )
 
 
-def _assert_post_upgrade_contracts(db_path: Path, expected_head: str) -> None:
-    versions = [str(row["version_num"]) for row in _query_all(db_path, "SELECT version_num FROM alembic_version")]
-    assert versions == [expected_head]
+def _postgres_url_from_env() -> str | None:
+    for var in ("DATABASE_URL", "TEST_DATABASE_URL"):
+        raw = os.environ.get(var, "").strip()
+        if raw.startswith("postgresql"):
+            return raw
+    return None
 
-    tables = _table_names(db_path)
-    assert {"agent_connections", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"} <= tables
-    assert {"agent_anthropic_credentials", "agent_session_entries", "agent_session_summaries"}.isdisjoint(tables)
 
-    batch_rows = _query_all(
-        db_path,
-        "SELECT batch_id, project_name, operation, submission_state, origin_session_id, origin_tool_call_id "
-        "FROM batches",
-    )
-    assert [
-        (r["batch_id"], r["submission_state"], r["origin_session_id"], r["origin_tool_call_id"]) for r in batch_rows
-    ] == [("batch-v040-001", "submitted", None, None)]
-    task_rows = _query_all(db_path, "SELECT task_id, batch_id, status, provider_id FROM tasks")
-    assert [(r["task_id"], r["batch_id"], r["status"], r["provider_id"]) for r in task_rows] == [
-        ("task-v040-001", "batch-v040-001", "completed", "ark-agent-plan")
-    ]
-    assert "ix_batches_origin_session_id" in _index_names(db_path, "batches")
-
-    conn_rows = _query_all(
-        db_path,
-        "SELECT id, engine_kind, auth_mode, protocol, billing_mode, preset_id, display_name, is_active, "
-        "multiplier, tier_bindings, cli_args FROM agent_connections ORDER BY id",
-    )
-    assert len(conn_rows) == 2
-    assert (
-        conn_rows[0]["id"],
-        conn_rows[0]["engine_kind"],
-        conn_rows[0]["auth_mode"],
-        conn_rows[0]["protocol"],
-        conn_rows[0]["billing_mode"],
-        conn_rows[0]["preset_id"],
-        conn_rows[0]["display_name"],
-        bool(conn_rows[0]["is_active"]),
-        conn_rows[0]["multiplier"],
-        json.loads(conn_rows[0]["tier_bindings"]),
-        conn_rows[0]["cli_args"],
-    ) == (
-        1,
-        "claude_code",
-        "api_key",
-        "anthropic",
-        "metered",
-        "anthropic",
-        "Fixture Primary Claude",
-        True,
-        1.0,
-        {"sonnet": "claude-sonnet-4-6"},
-        None,
-    )
-    assert (
-        conn_rows[1]["id"],
-        conn_rows[1]["preset_id"],
-        conn_rows[1]["display_name"],
-        bool(conn_rows[1]["is_active"]),
-        conn_rows[1]["multiplier"],
-        conn_rows[1]["cli_args"],
-    ) == (2, "ark-coding-plan", "Fixture Ark Coding Plan", False, 0.5, None)
-
-    setting_rows = _query_all(db_path, "SELECT key, value FROM system_setting")
-    settings = {str(r["key"]): str(r["value"]) for r in setting_rows}
-    assert settings.get("agent_default_connection_id") == "1"
-    assert "agent_default_credential_id" not in settings
-
-    assert "credential_id" not in _column_names(db_path, "agent_sessions")
-    session_rows = _query_all(
-        db_path,
-        "SELECT id, sdk_session_id, engine_kind, connection_id, engine_thread_id, title, "
-        "archived_readonly, migration_status FROM agent_sessions ORDER BY id",
-    )
-    assert [
-        (
-            r["id"],
-            r["engine_kind"],
-            r["connection_id"],
-            r["engine_thread_id"],
-            bool(r["archived_readonly"]),
-            r["migration_status"],
+async def _assert_pre_upgrade_v040_state(engine: AsyncEngine) -> None:
+    async with engine.connect() as conn:
+        versions = [str(r[0]) for r in (await conn.execute(text("SELECT version_num FROM alembic_version"))).all()]
+        assert versions == [_V040_ALEMBIC_HEAD]
+        tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
+        assert {"agent_anthropic_credentials", "agent_session_entries", "agent_session_summaries"} <= tables
+        assert {"agent_connections", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"}.isdisjoint(
+            tables
         )
-        for r in session_rows
-    ] == [
-        ("sess-v040-backfill", "legacy_sdk", 1, "sdk-v040-backfill", True, "migrated_readonly"),
-        ("sess-v040-logged", "legacy_sdk", 2, "sdk-v040-logged", True, "migrated_readonly"),
-    ]
-    assert session_rows[0]["title"] == "Plan episode 1 harbor opening scene."
-    assert session_rows[1]["title"] == "Existing Logged Session"
 
-    backfilled_events = _query_all(
-        db_path,
-        "SELECT seq, entry_type, payload FROM agent_session_event_log WHERE session_id = ? ORDER BY seq",
-        ("sdk-v040-backfill",),
-    )
-    assert [int(r["seq"]) for r in backfilled_events] == list(range(len(backfilled_events)))
-    parsed_backfilled = [json.loads(r["payload"]) for r in backfilled_events]
-    assert any(event.get("parent_tool_use_id") == "toolu_sub_01" for event in parsed_backfilled)
-    assert any(
-        event.get("type") == "assistant"
-        and any("harbor opening plan is complete" in str(b.get("text", "")) for b in event.get("content", []))
-        for event in parsed_backfilled
-    )
 
-    logged_events = _query_all(
-        db_path,
-        "SELECT seq, entry_type FROM agent_session_event_log WHERE session_id = ? ORDER BY seq",
-        ("sdk-v040-logged",),
-    )
-    assert [(int(r["seq"]), str(r["entry_type"])) for r in logged_events] == [(0, "user"), (1, "assistant")]
+async def _assert_post_upgrade_contracts(
+    engine: AsyncEngine,
+    baseline: _PreUpgradeBaseline,
+    expected_head: str,
+) -> None:
+    is_sqlite = engine.dialect.name == "sqlite"
+    async with engine.connect() as conn:
+        versions = [str(r[0]) for r in (await conn.execute(text("SELECT version_num FROM alembic_version"))).all()]
+        assert versions == [expected_head]
 
-    api_call_rows = _query_all(
-        db_path,
-        "SELECT provider, call_type, billing_mode, api_equivalent_cost FROM api_calls ORDER BY id",
-    )
-    assert [(r["provider"], r["call_type"], r["billing_mode"], r["api_equivalent_cost"]) for r in api_call_rows] == [
-        ("agent-1", "agent_turn", "metered", None),
-        ("agent-5", "agent_turn", "metered", None),
-        ("ark-agent-plan", "storyboard_image", "metered", None),
-        ("gemini", "storyboard_image", "metered", None),
-    ]
+        tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
+        assert {"agent_connections", "agent_wakeup_deliveries", "mcp_servers", "agent_memory_search_docs"} <= tables
+        assert {"agent_anthropic_credentials", "agent_session_entries", "agent_session_summaries"}.isdisjoint(tables)
 
-    assert "ix_mcp_server_user_scope" in _index_names(db_path, "mcp_servers")
-    assert "ix_agent_memory_search_docs_scope" in _index_names(db_path, "agent_memory_search_docs")
+        def _index_names(sync_conn: Any, table_name: str) -> set[str]:
+            return {idx["name"] for idx in sa_inspect(sync_conn).get_indexes(table_name) if idx.get("name")}
 
-    provider_rows = _query_all(
-        db_path,
-        "SELECT id, provider, name, billing_mode, is_active FROM provider_credential ORDER BY id",
-    )
-    assert [(r["id"], r["provider"], r["billing_mode"], bool(r["is_active"])) for r in provider_rows] == [
-        (1, "ark-agent-plan", "subscription", True),
-        (2, "gemini", "metered", True),
-        (3, "volcengine", "metered", True),
-    ]
-    assert {"ix_provider_credential_provider", "uq_provider_credential_one_active"} <= _index_names(
-        db_path, "provider_credential"
-    )
+        def _column_names(sync_conn: Any, table_name: str) -> set[str]:
+            return {col["name"] for col in sa_inspect(sync_conn).get_columns(table_name)}
 
-    custom_rows = _query_all(db_path, "SELECT id, display_name, billing_mode FROM custom_provider ORDER BY id")
-    assert [(r["id"], r["display_name"], r["billing_mode"]) for r in custom_rows] == [
-        (1, "Fixture OpenAI Relay", "metered")
-    ]
-
-    conn = sqlite3.connect(db_path)
-    try:
-        seq_map = dict(conn.execute("SELECT name, seq FROM sqlite_sequence").fetchall())
-        assert seq_map["agent_connections"] >= 5
-        assert seq_map["provider_credential"] >= 7
-
-        cursor = conn.execute(
-            "INSERT INTO agent_connections (user_id, display_name, created_at, updated_at) "
-            "VALUES ('default', 'Post Upgrade Probe', '2026-12-08T00:00:00+00:00', '2026-12-08T00:00:00+00:00')"
+        batches_indexes = await conn.run_sync(_index_names, "batches")
+        assert "ix_batches_origin_session_id" in batches_indexes
+        assert "ix_mcp_server_user_scope" in await conn.run_sync(_index_names, "mcp_servers")
+        assert "ix_agent_memory_search_docs_scope" in await conn.run_sync(_index_names, "agent_memory_search_docs")
+        assert {"ix_provider_credential_provider", "uq_provider_credential_one_active"} <= await conn.run_sync(
+            _index_names, "provider_credential"
         )
-        assert cursor.lastrowid is not None
-        assert cursor.lastrowid >= 6
 
-        cursor = conn.execute(
-            "INSERT INTO provider_credential (provider, name, is_active, created_at, updated_at) "
-            "VALUES ('openai', 'Post Upgrade Probe', 0, '2026-12-08T00:00:00+00:00', '2026-12-08T00:00:00+00:00')"
+        batch_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT batch_id, project_name, operation, requested_json, blocked_json, source, user_id, "
+                        "submission_state, origin_session_id, origin_tool_call_id FROM batches ORDER BY batch_id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
         )
-        assert cursor.lastrowid is not None
-        assert cursor.lastrowid >= 8
-        conn.rollback()
-    finally:
-        conn.close()
+        assert [
+            (
+                r["batch_id"],
+                r["project_name"],
+                r["operation"],
+                r["requested_json"],
+                r["blocked_json"],
+                r["source"],
+                r["user_id"],
+                r["submission_state"],
+                r["origin_session_id"],
+                r["origin_tool_call_id"],
+            )
+            for r in batch_rows
+        ] == [
+            (
+                src["batch_id"],
+                src["project_name"],
+                src["operation"],
+                src["requested_json"],
+                src["blocked_json"],
+                src["source"],
+                src["user_id"],
+                "submitted",
+                None,
+                None,
+            )
+            for src in baseline.batches
+        ]
+
+        task_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT task_id, project_name, task_type, media_type, resource_id, status, provider_id, "
+                        "batch_id, result_json FROM tasks ORDER BY task_id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [dict(r) for r in task_rows] == baseline.tasks
+
+        batch_task_rows = (
+            (
+                await conn.execute(
+                    text("SELECT batch_id, task_id, unit_id, deduped FROM batch_tasks ORDER BY batch_id, task_id")
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [(r["batch_id"], r["task_id"], r["unit_id"], bool(r["deduped"])) for r in batch_task_rows] == [
+            (src["batch_id"], src["task_id"], src["unit_id"], bool(src["deduped"])) for src in baseline.batch_tasks
+        ]
+
+        conn_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT id, user_id, engine_kind, auth_mode, protocol, billing_mode, preset_id, display_name, "
+                        "base_url, api_key, model, haiku_model, sonnet_model, opus_model, subagent_model, is_active, "
+                        "multiplier, tier_bindings, cli_args FROM agent_connections ORDER BY id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert len(conn_rows) == len(baseline.agent_credentials) == 2
+        for migrated, src in zip(conn_rows, baseline.agent_credentials, strict=True):
+            assert (
+                migrated["id"],
+                migrated["user_id"],
+                migrated["engine_kind"],
+                migrated["auth_mode"],
+                migrated["protocol"],
+                migrated["billing_mode"],
+                migrated["preset_id"],
+                migrated["display_name"],
+                migrated["base_url"],
+                migrated["api_key"],
+                migrated["model"],
+                migrated["haiku_model"],
+                migrated["sonnet_model"],
+                migrated["opus_model"],
+                migrated["subagent_model"],
+                bool(migrated["is_active"]),
+                migrated["multiplier"],
+                _decode_json(migrated["tier_bindings"]),
+                migrated["cli_args"],
+            ) == (
+                src["id"],
+                src["user_id"],
+                "claude_code",
+                "api_key",
+                "anthropic",
+                "metered",
+                src["preset_id"],
+                src["display_name"],
+                src["base_url"],
+                src["api_key"],
+                src["model"],
+                src["haiku_model"],
+                src["sonnet_model"],
+                src["opus_model"],
+                src["subagent_model"],
+                bool(src["is_active"]),
+                src["multiplier"],
+                _decode_json(src["tier_bindings"]),
+                None,
+            )
+
+        settings = {
+            str(r["key"]): str(r["value"])
+            for r in (await conn.execute(text("SELECT key, value FROM system_setting"))).mappings().all()
+        }
+        assert settings.get("agent_default_connection_id") == "1"
+        assert "agent_default_credential_id" not in settings
+
+        assert "credential_id" not in await conn.run_sync(_column_names, "agent_sessions")
+        session_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT id, sdk_session_id, engine_kind, connection_id, engine_thread_id, title, "
+                        "archived_readonly, migration_status FROM agent_sessions ORDER BY id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [
+            (
+                r["id"],
+                r["engine_kind"],
+                r["connection_id"],
+                r["engine_thread_id"],
+                bool(r["archived_readonly"]),
+                r["migration_status"],
+            )
+            for r in session_rows
+        ] == [
+            ("sess-v040-backfill", "legacy_sdk", 1, "sdk-v040-backfill", True, "migrated_readonly"),
+            ("sess-v040-logged", "legacy_sdk", 2, "sdk-v040-logged", True, "migrated_readonly"),
+        ]
+        assert session_rows[0]["title"] == "Plan episode 1 harbor opening scene."
+        assert session_rows[1]["title"] == "Existing Logged Session"
+
+        backfilled_events = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT seq, entry_type, payload FROM agent_session_event_log "
+                        "WHERE session_id = :sid ORDER BY seq"
+                    ),
+                    {"sid": "sdk-v040-backfill"},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [int(r["seq"]) for r in backfilled_events] == list(range(len(backfilled_events)))
+        parsed_backfilled = [_decode_json(r["payload"]) for r in backfilled_events]
+        assert any(event.get("parent_tool_use_id") == "toolu_sub_01" for event in parsed_backfilled)
+        assert any(
+            event.get("type") == "assistant"
+            and any("harbor opening plan is complete" in str(b.get("text", "")) for b in event.get("content", []))
+            for event in parsed_backfilled
+        )
+
+        logged_events = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT seq, entry_type, payload, client_key, user_id FROM agent_session_event_log "
+                        "WHERE session_id = :sid ORDER BY seq"
+                    ),
+                    {"sid": "sdk-v040-logged"},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [
+            (int(r["seq"]), r["entry_type"], _decode_json(r["payload"]), r["client_key"], r["user_id"])
+            for r in logged_events
+        ] == [
+            (int(src["seq"]), src["entry_type"], _decode_json(src["payload"]), src["client_key"], src["user_id"])
+            for src in baseline.logged_events
+        ]
+
+        api_call_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT id, project_name, call_type, model, prompt, status, output_path, cost_amount, "
+                        "currency, provider, usage_tokens, user_id, input_tokens, output_tokens, segment_id, "
+                        "task_id, purpose, session_id, billing_mode, api_equivalent_cost "
+                        "FROM api_calls ORDER BY id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert len(api_call_rows) == len(baseline.api_calls) == 4
+        for migrated, src in zip(api_call_rows, baseline.api_calls, strict=True):
+            assert (
+                migrated["id"],
+                migrated["project_name"],
+                migrated["call_type"],
+                migrated["model"],
+                migrated["prompt"],
+                migrated["status"],
+                migrated["output_path"],
+                migrated["cost_amount"],
+                migrated["currency"],
+                migrated["provider"],
+                migrated["usage_tokens"],
+                migrated["user_id"],
+                migrated["input_tokens"],
+                migrated["output_tokens"],
+                migrated["segment_id"],
+                migrated["task_id"],
+                migrated["purpose"],
+                migrated["session_id"],
+                migrated["billing_mode"],
+                migrated["api_equivalent_cost"],
+            ) == (
+                src["id"],
+                src["project_name"],
+                src["call_type"],
+                src["model"],
+                src["prompt"],
+                src["status"],
+                src["output_path"],
+                src["cost_amount"],
+                src["currency"],
+                src["provider"],
+                src["usage_tokens"],
+                src["user_id"],
+                src["input_tokens"],
+                src["output_tokens"],
+                src["segment_id"],
+                src["task_id"],
+                src["purpose"],
+                src["session_id"],
+                "metered",
+                None,
+            )
+        assert [(r["provider"], r["call_type"], r["status"], r["purpose"]) for r in api_call_rows] == [
+            ("agent-1", "text", "success", "assistant_session"),
+            ("agent-5", "text", "success", "assistant_session"),
+            ("ark-agent-plan", "image", "success", None),
+            ("gemini-aistudio", "image", "success", None),
+        ]
+
+        provider_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT id, provider, name, api_key, billing_mode, is_active "
+                        "FROM provider_credential ORDER BY id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [
+            (r["id"], r["provider"], r["name"], r["api_key"], r["billing_mode"], bool(r["is_active"]))
+            for r in provider_rows
+        ] == [
+            (
+                src["id"],
+                src["provider"],
+                src["name"],
+                src["api_key"],
+                "subscription" if src["provider"] == "ark-agent-plan" else "metered",
+                bool(src["is_active"]),
+            )
+            for src in baseline.provider_credentials
+        ]
+
+        custom_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT id, display_name, base_url, api_key, discovery_format, image_max_workers, billing_mode "
+                        "FROM custom_provider ORDER BY id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [
+            (
+                r["id"],
+                r["display_name"],
+                r["base_url"],
+                r["api_key"],
+                r["discovery_format"],
+                r["image_max_workers"],
+                r["billing_mode"],
+            )
+            for r in custom_rows
+        ] == [
+            (
+                src["id"],
+                src["display_name"],
+                src["base_url"],
+                src["api_key"],
+                src["discovery_format"],
+                src["image_max_workers"],
+                "metered",
+            )
+            for src in baseline.custom_providers
+        ]
+
+        custom_model_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT id, provider_id, model_id, display_name, is_default, is_enabled, endpoint, multiplier "
+                        "FROM custom_provider_model ORDER BY id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert [
+            (
+                r["id"],
+                r["provider_id"],
+                r["model_id"],
+                r["display_name"],
+                bool(r["is_default"]),
+                bool(r["is_enabled"]),
+                r["endpoint"],
+                r["multiplier"],
+            )
+            for r in custom_model_rows
+        ] == [
+            (
+                src["id"],
+                src["provider_id"],
+                src["model_id"],
+                src["display_name"],
+                bool(src["is_default"]),
+                bool(src["is_enabled"]),
+                src["endpoint"],
+                src["multiplier"],
+            )
+            for src in baseline.custom_provider_models
+        ]
+
+        if is_sqlite:
+            seq_map = dict((await conn.execute(text("SELECT name, seq FROM sqlite_sequence"))).all())
+            assert seq_map["agent_connections"] >= 5
+            assert seq_map["provider_credential"] >= 7
+
+    async with engine.connect() as probe_conn:
+        try:
+            inserted_conn_id = (
+                await probe_conn.execute(
+                    text(
+                        "INSERT INTO agent_connections (user_id, display_name, created_at, updated_at) "
+                        "VALUES ('default', 'Post Upgrade Probe', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+                    )
+                )
+            ).scalar_one()
+            assert inserted_conn_id >= 6
+
+            inserted_cred_id = (
+                await probe_conn.execute(
+                    text(
+                        "INSERT INTO provider_credential (provider, name, is_active, created_at, updated_at) "
+                        "VALUES ('openai', 'Post Upgrade Probe', :active, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
+                        "RETURNING id"
+                    ),
+                    {"active": False},
+                )
+            ).scalar_one()
+            assert inserted_cred_id >= 8
+        finally:
+            await probe_conn.rollback()
+
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as session:
+        usage_repo = UsageRepository(session)
+        assert await usage_repo.has_media_calls("golden-v040") is True
+        costs = await usage_repo.get_actual_costs_by_segment("golden-v040")
+        assert costs == {
+            PROJECT_LEVEL_SEGMENT_KEY: {"text": {"USD": 0.0097}},
+            "E2S1": {"image": {"USD": 0.067}},
+        }
+        listed = await usage_repo.list_records(limit=10)
+        assert listed["total"] == 4
 
 
+@pytest.mark.released_archive
+@pytest.mark.uses_db
+@pytest.mark.sqlite_only
 @pytest.mark.parametrize("entry_point", ["alembic_upgrade", "init_db"])
 async def test_v040_golden_db_upgrades_to_current_head(tmp_path: Path, entry_point: str) -> None:
+    baseline = _read_sqlite_baseline()
     db_path = _copy_golden_db(tmp_path / "arcreel.db")
-    _assert_pre_upgrade_v040_state(db_path)
-
     url = f"sqlite+aiosqlite:///{db_path}"
-    cfg = make_alembic_config()
-    cfg.attributes["database_url"] = url
-    expected_head = ScriptDirectory.from_config(cfg).get_current_head()
+
+    expected_head = ScriptDirectory.from_config(make_alembic_config()).get_current_head()
     assert expected_head is not None
 
-    if entry_point == "alembic_upgrade":
-        await asyncio.to_thread(command.upgrade, cfg, "head")
-        await asyncio.to_thread(command.upgrade, cfg, "head")
-    else:
-        engine = create_async_engine(url, poolclass=NullPool)
-        sessions = async_sessionmaker(engine, expire_on_commit=False)
-        try:
+    engine = create_async_engine(url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        await _assert_pre_upgrade_v040_state(engine)
+
+        if entry_point == "alembic_upgrade":
+            await engine.dispose()
+            await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
+            await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
+        else:
             with bind_runtime_database(engine=engine, session_factory=sessions):
                 await init_db()
                 await init_db()
-        finally:
-            await engine.dispose()
 
-    _assert_post_upgrade_contracts(db_path, expected_head)
+        await _assert_post_upgrade_contracts(engine, baseline, expected_head)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.uses_db
+@pytest.mark.parametrize("entry_point", ["alembic_upgrade", "init_db"])
+async def test_v040_golden_postgres_baseline_upgrades_to_current_head(entry_point: str) -> None:
+    pg_url = _postgres_url_from_env()
+    if not pg_url:
+        pytest.skip("PostgreSQL DATABASE_URL / TEST_DATABASE_URL is not configured")
+
+    sql_bytes = _V040_PG_SQL.read_bytes()
+    assert hashlib.sha256(sql_bytes).hexdigest() == _V040_PG_SQL_SHA256
+    baseline = _read_sqlite_baseline()
+    expected_head = ScriptDirectory.from_config(make_alembic_config()).get_current_head()
+    assert expected_head is not None
+
+    db_name = f"v040_golden_{uuid.uuid4().hex[:12]}"
+    admin_engine = create_async_engine(pg_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    target_url = make_url(pg_url).set(database=db_name).render_as_string(hide_password=False)
+    target_engine = create_async_engine(target_url, poolclass=NullPool)
+    target_sessions = async_sessionmaker(target_engine, expire_on_commit=False)
+    try:
+        async with admin_engine.connect() as admin_conn:
+            await admin_conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+
+        async with target_engine.begin() as conn:
+            raw_conn = await conn.get_raw_connection()
+            await raw_conn.driver_connection.execute(sql_bytes.decode("utf-8"))
+
+        await _assert_pre_upgrade_v040_state(target_engine)
+
+        if entry_point == "alembic_upgrade":
+            await target_engine.dispose()
+            await asyncio.to_thread(_run_alembic_cli, target_url, "upgrade", "head")
+            await asyncio.to_thread(_run_alembic_cli, target_url, "upgrade", "head")
+        else:
+            with bind_runtime_database(engine=target_engine, session_factory=target_sessions):
+                await init_db()
+                await init_db()
+
+        await _assert_post_upgrade_contracts(target_engine, baseline, expected_head)
+    finally:
+        await target_engine.dispose()
+        async with admin_engine.connect() as admin_conn:
+            await admin_conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
+        await admin_engine.dispose()
