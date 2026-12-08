@@ -168,16 +168,11 @@ class TestVideoCapabilitiesForModel:
         assert caps("whatever", None).max_reference_images == 4
 
     def test_instance_property_delegates_to_static(self):
-        """instance video_capabilities 委托至静态方法，保持 backend 为单一真相源。
-
-        patch 掉 create_ark_client：本测试只验证 property→静态方法的委托，不应在 __init__ 里真实
-        构造 Ark SDK client（caps 路径不依赖 client）。"""
-        from unittest.mock import patch
+        """instance video_capabilities 委托至静态方法，保持 backend 为单一真相源。"""
 
         from lib.backends.video_backends.ark import Seedance25VideoBackend
 
-        with patch("lib.backends.video_backends.ark.create_ark_client"):
-            backend = Seedance25VideoBackend(api_key="k", model="doubao-seedance-2-0")
+        backend = Seedance25VideoBackend(api_key="k", model="doubao-seedance-2-0")
         assert backend.video_capabilities == Seedance25VideoBackend.video_capabilities_for_model("doubao-seedance-2-0")
 
 

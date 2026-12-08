@@ -2,14 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
-from contextlib import contextmanager
-from typing import Any
-from unittest.mock import MagicMock, patch
-
 import pytest
 
-from lib.backends.ark_shared import ARK_BASE_URL, ark_base_url, create_ark_client, resolve_ark_api_key
+from lib.backends.ark_shared import ARK_BASE_URL, ark_base_url, resolve_ark_api_key
 
 
 class TestBaseUrlNormalization:
@@ -48,28 +43,3 @@ class TestApiKeyResolution:
     def test_blank_raises(self):
         with pytest.raises(ValueError, match=r"请到系统配置页填写 Ark API Key"):
             resolve_ark_api_key("   ")
-
-
-@contextmanager
-def _recorded_ark_sdk() -> Generator[list[dict[str, Any]]]:
-    """Ark SDK 类构造的记录器：收下建客户端的参数，回一个空替身。"""
-    created: list[dict[str, Any]] = []
-
-    def _create(**kwargs: Any) -> Any:
-        created.append(kwargs)
-        return MagicMock()
-
-    with patch("volcenginesdkarkruntime.Ark", _create):
-        yield created
-
-
-class TestCreateArkClient:
-    def test_trailing_slash_normalized_before_client_construction(self):
-        with _recorded_ark_sdk() as created:
-            create_ark_client(api_key="k", base_url="https://ark.cn-beijing.volces.com/api/v3/")
-        assert created == [{"base_url": ARK_BASE_URL, "api_key": "k", "max_retries": 0}]
-
-    def test_default_base_url_when_omitted(self):
-        with _recorded_ark_sdk() as created:
-            create_ark_client(api_key="k")
-        assert created == [{"base_url": ARK_BASE_URL, "api_key": "k", "max_retries": 0}]

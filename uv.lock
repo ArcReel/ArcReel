@@ -299,7 +299,6 @@ dependencies = [
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "starlette" },
     { name = "uvicorn" },
-    { name = "volcengine-python-sdk", extra = ["ark"] },
     { name = "xai-sdk" },
 ]
 
@@ -370,7 +369,6 @@ requires-dist = [
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.48" },
     { name = "starlette", specifier = ">=1.8.0" },
     { name = "uvicorn", specifier = ">=0.41.0" },
-    { name = "volcengine-python-sdk", extras = ["ark"], specifier = ">=5.0.17" },
     { name = "xai-sdk", specifier = ">=1.20.0" },
 ]
 
@@ -3793,29 +3791,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c4/f9/f323b3b6058cff3853b31cf6a49c0425ed797bf9611572ec10d065e08bac/virtualenv-21.14.5.tar.gz", hash = "sha256:c4cb6c13e46b57225a999c7e22a09b163393878facc7ac4c059a57f46faa1647", size = 5467127, upload-time = "2026-10-02T17:42:25.613Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/df/93/084f10ebbecdedf7902ed68fbecc903f0e9c5742155bfffb05eccbc071da/virtualenv-21.14.5-py3-none-any.whl", hash = "sha256:b0651e0174982bba17cc6f0aaa2ef496730cb85a3f35eb5d1119d1c904f7d1da", size = 5487482, upload-time = "2026-10-02T17:42:23.38Z" },
-]
-
-[[package]]
-name = "volcengine-python-sdk"
-version = "5.0.45"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "certifi" },
-    { name = "python-dateutil" },
-    { name = "six" },
-    { name = "urllib3" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a4/95/1df7c9fe48417b995e47c141c68829ed5e14c397fcb2844ffa8ba6aadc59/volcengine_python_sdk-5.0.45.tar.gz", hash = "sha256:10fb5182dd612896719c977e69e31e4a8fb1c3eca3f3e679ea40341f1828756a", size = 10497294, upload-time = "2026-08-13T09:41:16.294Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/bd/b2/f6bc73d4f191e3a9156402c686a4e9b25821b7b797c4c7efad1d061eea84/volcengine_python_sdk-5.0.45-py2.py3-none-any.whl", hash = "sha256:dd0e9fc358836483cd31e26d934ed69117190679c5aa0799dc1523aedd0f8641", size = 42085309, upload-time = "2026-08-13T09:41:09.415Z" },
-]
-
-[package.optional-dependencies]
-ark = [
-    { name = "anyio" },
-    { name = "cryptography" },
-    { name = "httpx" },
-    { name = "pydantic" },
 ]
 
 [[package]]

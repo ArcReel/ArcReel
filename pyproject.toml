@@ -23,7 +23,6 @@ dependencies = [
     "asyncpg>=0.31.0",
     "alembic>=1.18.4",
     "pwdlib[argon2]>=0.3.0",
-    "volcengine-python-sdk[ark]>=5.0.17",
     "openai>=2.30.0",
     "xai-sdk>=1.20.0",
     "pyjianyingdraft>=0.3.0",

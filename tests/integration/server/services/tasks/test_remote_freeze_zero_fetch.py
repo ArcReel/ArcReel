@@ -16,7 +16,7 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -78,9 +78,9 @@ from server.services.tasks import generation_tasks, image_edit_tasks, reference_
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     MP4_BYTES,
+    ark_video_routes,
     bind_session_factory,
     bounded_poll_clock,
-    captured_ark_clients,
     s3_client_error,
     use_generation_queue,
     use_object_storage_sdk,
@@ -599,31 +599,11 @@ async def test_reference_video_submits_asset_uri_and_signed_url_without_fetch(re
     env = remote_freeze_env
     alice_key, tavern_key = await _seed_ark_inputs(env, "url")
 
-    captured_url_kwargs: list[dict[str, Any]] = []
-    ark_client = MagicMock()
-
-    def _create_url(**kwargs: Any) -> Any:
-        captured_url_kwargs.append(kwargs)
-        return MagicMock(id="cgt-r2v-url-1")
-
-    ark_client.content_generation.tasks.create = MagicMock(side_effect=_create_url)
-    ark_client.content_generation.tasks.get = MagicMock(
-        return_value=MagicMock(
-            status="succeeded",
-            content=MagicMock(video_url="https://ark-cdn.test/r2v-1.mp4"),
-            duration=5,
-            ratio="16:9",
-            resolution="720p",
-            seed=None,
-            usage=MagicMock(completion_tokens=40),
-            error=None,
-        )
-    )
-
     task_url = await env.enqueue_running_video_task(task_type="reference_video", resource_id="E1U1", provider_id="ark")
 
     mark = len(env.s3.calls)
-    with captured_ark_clients("lib.backends.video_backends.ark", ark_client), capture_http() as router:
+    with capture_http() as router:
+        submit = ark_video_routes(router, "cgt-r2v-url-1", "https://ark-cdn.test/r2v-1.mp4", tokens=40)
         router.get("https://ark-cdn.test/r2v-1.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
         await reference_video_tasks.execute_reference_video_task(
             "demo",
@@ -639,7 +619,7 @@ async def test_reference_video_submits_asset_uri_and_signed_url_without_fetch(re
 
     sent_refs = [
         item["image_url"]["url"]
-        for item in captured_url_kwargs[0]["content"]
+        for item in request_json(only_request(submit))["content"]
         if item.get("type") == "image_url" and item.get("role") == "reference_image"
     ]
     assert sent_refs == ["asset://asset-alice-ready-1", env.s3.issued_urls[tavern_key]]
@@ -659,33 +639,13 @@ async def test_reference_video_only_fetches_inline_slot(remote_freeze_env: _Harn
     env = remote_freeze_env
     _, tavern_key = await _seed_ark_inputs(env, "inline")
 
-    captured_inline_kwargs: list[dict[str, Any]] = []
-    ark_inline_client = MagicMock()
-
-    def _create_inline(**kwargs: Any) -> Any:
-        captured_inline_kwargs.append(kwargs)
-        return MagicMock(id="cgt-r2v-inline-1")
-
-    ark_inline_client.content_generation.tasks.create = MagicMock(side_effect=_create_inline)
-    ark_inline_client.content_generation.tasks.get = MagicMock(
-        return_value=MagicMock(
-            status="succeeded",
-            content=MagicMock(video_url="https://ark-cdn.test/r2v-2.mp4"),
-            duration=5,
-            ratio="16:9",
-            resolution="720p",
-            seed=None,
-            usage=MagicMock(completion_tokens=40),
-            error=None,
-        )
-    )
-
     task_inline = await env.enqueue_running_video_task(
         task_type="reference_video", resource_id="E1U1", provider_id="ark"
     )
 
     mark_inline = len(env.s3.calls)
-    with captured_ark_clients("lib.backends.video_backends.ark", ark_inline_client), capture_http() as router:
+    with capture_http() as router:
+        submit = ark_video_routes(router, "cgt-r2v-inline-1", "https://ark-cdn.test/r2v-2.mp4", tokens=40)
         router.get("https://ark-cdn.test/r2v-2.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
         await reference_video_tasks.execute_reference_video_task(
             "demo",
@@ -698,7 +658,7 @@ async def test_reference_video_only_fetches_inline_slot(remote_freeze_env: _Harn
     assert env.s3.op_keys("put", since=mark_inline) == []
     inline_refs = [
         item["image_url"]["url"]
-        for item in captured_inline_kwargs[0]["content"]
+        for item in request_json(only_request(submit))["content"]
         if item.get("type") == "image_url" and item.get("role") == "reference_image"
     ]
     assert inline_refs[0] == "asset://asset-alice-ready-1"
@@ -711,15 +671,13 @@ async def test_reference_video_processing_link_blocks_submission(remote_freeze_e
     env = remote_freeze_env
     await _seed_ark_inputs(env, "url", ready=False)
 
-    ark_blocked_client = MagicMock()
-    ark_blocked_client.content_generation.tasks.create = MagicMock()
     task_blocked = await env.enqueue_running_video_task(
         task_type="reference_video", resource_id="E1U1", provider_id="ark"
     )
 
     mark_blocked = len(env.s3.calls)
     with (
-        captured_ark_clients("lib.backends.video_backends.ark", ark_blocked_client),
+        capture_http() as router,
         pytest.raises(ReferenceProjectionBlockedError) as exc_info,
     ):
         await reference_video_tasks.execute_reference_video_task(
@@ -730,7 +688,7 @@ async def test_reference_video_processing_link_blocks_submission(remote_freeze_e
         )
 
     assert exc_info.value.problem.code == "provider_asset_link_processing"
-    assert ark_blocked_client.content_generation.tasks.create.call_count == 0
+    assert not router.calls
     assert env.s3.op_keys("get", since=mark_blocked) == []
     assert env.s3.op_keys("put", since=mark_blocked) == []
     assert await env.active_freeze_refs() == []

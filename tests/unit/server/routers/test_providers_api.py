@@ -1238,7 +1238,7 @@ class TestTestProviderConnection:
                 json={"items": [], "total": 0}
             )
             resp = client.post("/api/v1/providers/ark-agent-plan/test")
-        assert route.call_count == 1
+        assert only_request(route).headers["Authorization"] == "Bearer ark-fake"
         assert resp.status_code == 200
         assert resp.json()["success"] is True
         assert resp.json()["operation"] == "list_tasks"
