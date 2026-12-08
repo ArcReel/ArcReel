@@ -7,7 +7,7 @@ from pathlib import Path
 
 from lib.project.project_manager import ProjectManager
 from server.services.project.project_archive import ProjectArchiveService
-from tests.legacy_project_shapes import use_legacy_history
+from tests.factories import export_exchange_history as use_legacy_history
 
 
 def _write_bytes(path: Path, content: bytes) -> None:

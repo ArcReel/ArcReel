@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.dml import Insert
 
-from arcreel_catalog_core import MEDIA_TYPES, EntryKey
+from arcreel_catalog_core import MEDIA_TYPES, CatalogData, EntryKey
 from lib.catalog import lifecycle
 from lib.catalog import query as catalog
 from lib.catalog.user_entries import edited_entry, save_user_entry
@@ -41,11 +41,17 @@ from lib.video_runtime.image_resolution import ImageRuntime
 from lib.video_runtime.resolution import VideoRuntime
 from tests.catalog_support import (
     install_catalog,
-    install_synced_catalog,
     with_dataset_version,
     with_min_app_version,
     with_recommendation,
 )
+
+
+def install_synced_catalog(request: pytest.FixtureRequest, data: CatalogData) -> None:
+    """让目录查询在本用例内把 ``data`` 当作已装入的官方同步数据（与出厂快照取数据集版本较新的那份）。"""
+    catalog.install_synced_data(data)
+    request.addfinalizer(lambda: catalog.install_synced_data(None))
+
 
 Sessions = async_sessionmaker[AsyncSession]
 

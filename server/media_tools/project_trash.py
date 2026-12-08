@@ -17,11 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from lib.agent.agent_memory_search import sync_project_memory_search_best_effort
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
-from lib.infra.api_errors import ApiError, NotFoundError
+from lib.infra.api_errors import ApiError, ConflictError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project import project_trash
 from lib.project.file_view import local_file, move_file_to_trash
 from lib.project.project_change_hints import project_change_source
+from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE, UnsupportedProjectSchemaError
 from server.media_tools.context import tool_error, tool_problem
 from server.tool_runtime import CallerContext, NoArguments, ProjectScope, Services, ToolOutcome, ToolRequest
 
@@ -51,6 +52,8 @@ async def _run(operation: str, write: bool, func: Callable[[], Any]) -> ToolOutc
         value = await (run_sync_transaction(guarded) if write else asyncio.to_thread(guarded))
     except ApiError as exc:
         return _problem(exc)
+    except UnsupportedProjectSchemaError as exc:
+        return _problem(ConflictError(MIGRATION_FAILURE_CODE, name=exc.project_name or "", reason=exc.violation))
     except Exception as exc:
         return tool_error(operation, exc)
     return ToolOutcome(value=value)

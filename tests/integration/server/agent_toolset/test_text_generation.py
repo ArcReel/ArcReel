@@ -1222,10 +1222,11 @@ async def test_normalize_drama_script_preserves_legacy_request_basis_when_manife
 ) -> None:
     from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
     from lib.artifacts.artifact_provenance import build_script_plan_basis
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
     project = {
         **fake_ctx.pm.project_payload,
-        "schema_version": 7,
+        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
         "title": "项目",
         "content_mode": "drama",
         "generation_mode": "storyboard",
@@ -1249,7 +1250,7 @@ async def test_normalize_drama_script_preserves_legacy_request_basis_when_manife
     class _Generator:
         async def generate(self, _request, project_name=None):
             await asyncio.to_thread(selected_source.write_text, "激活器可重建的另一份原文", encoding="utf-8")
-            activated = {**project, "schema_version": 8}
+            activated = {**project, "schema_version": CURRENT_PROJECT_SCHEMA_VERSION}
             fake_ctx.pm.project_payload = activated
             await asyncio.to_thread(
                 project_file.write_text, json.dumps(activated, ensure_ascii=False), encoding="utf-8"

@@ -13,7 +13,7 @@ from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.catalog import query as catalog_query
 from lib.custom_provider import make_provider_id
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
-from lib.project.project_migrations.runner import migrate_project_dir
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import generate
@@ -53,7 +53,7 @@ def _seed_project(tmp_path: Path, **project_overrides: Any) -> Path:
     project: dict[str, Any] = {
         "name": "demo",
         "title": "Demo",
-        "schema_version": 7,
+        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
         "content_mode": "narration",
         "generation_mode": "storyboard",
         "style": "anime",
@@ -73,8 +73,7 @@ def _seed_project(tmp_path: Path, **project_overrides: Any) -> Path:
         json.dumps({"episode": 1, "segments": []}),
         encoding="utf-8",
     )
-    activate_artifact_target_state(project_path, bump_schema=True)
-    migrate_project_dir(project_path)
+    activate_artifact_target_state(project_path, bump_schema=False)
     return project_path
 
 

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import server.app as app_module
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import CURRENT_SCHEMA_VERSION
@@ -16,14 +17,15 @@ from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
 
 def _seed_stale_project(projects_root: Path) -> tuple[Path, Path]:
-    """种一个落后版本的项目，外加一份 8 天前的旧版备份。"""
+    """种一个待激活版本历史的 v22 项目，外加一份 8 天前的旧版备份。"""
     project_dir = projects_root / "p1"
-    project_dir.mkdir(parents=True)
+    (project_dir / "versions").mkdir(parents=True)
     (project_dir / "project.json").write_text(
-        json.dumps({"schema_version": 1, "name": "p1", "video_backend": "seedance/x", "image_backend": "vertex/y"}),
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1"}),
         encoding="utf-8",
     )
-    stale_backup = project_dir / "project.json.bak.v1-100000000"
+    (project_dir / "versions" / "versions.json").write_text("{}", encoding="utf-8")
+    stale_backup = project_dir / "project.json.bak.v21-100000000"
     stale_backup.write_text("recovery", encoding="utf-8")
     expired = time.time() - 8 * 86400
     os.utime(stale_backup, (expired, expired))
@@ -50,6 +52,7 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
 
     migrated = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert SQLiteHistory(project_dir).is_enabled()
     assert not stale_backup.exists()
 
 
@@ -89,3 +92,61 @@ async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_pat
     )
     assert not (project_dir / stale_backup.name).exists()
     assert (project_dir / "CLAUDE.md").is_file()
+
+
+def _snapshot_tree(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() or path.is_symlink()
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
+async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_backups(tmp_path, monkeypatch):
+    """Real app lifespan (source encoding scan + migrations + backup sweep + profile sync) leaves v21/v23/corrupt dirs byte-identical."""
+    data_root = tmp_path / "data"
+    projects_dir = DataRootLayout(data_root).projects_dir
+    expired = time.time() - 8 * 86400
+
+    snapshots_before: dict[str, dict[str, bytes]] = {}
+    for name, schema_value in (
+        ("legacy-v21", 21),
+        ("future-v23", CURRENT_SCHEMA_VERSION + 1),
+        ("corrupt-str", str(CURRENT_SCHEMA_VERSION)),
+    ):
+        project_dir = projects_dir / name
+        (project_dir / "source").mkdir(parents=True)
+        (project_dir / "versions").mkdir(parents=True)
+        (project_dir / "project.json").write_text(
+            json.dumps({"schema_version": schema_value, "name": name, "content_mode": "narration"}),
+            encoding="utf-8",
+        )
+        (project_dir / "source" / "novel.txt").write_bytes("春天来了".encode("gbk"))
+        (project_dir / "versions" / "versions.json").write_text("{}", encoding="utf-8")
+        stale_backup = project_dir / "project.json.bak.v20-100000000"
+        stale_backup.write_text("v20-recovery-backup", encoding="utf-8")
+        os.utime(stale_backup, (expired, expired))
+        snapshots_before[name] = _snapshot_tree(project_dir)
+
+    from tests.fakes import use_project_manager
+
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    use_project_manager(monkeypatch, ProjectManager(data_root))
+    stub_lifespan_dependencies(monkeypatch)
+
+    app = app_module.app
+    app.state = SimpleNamespace()
+
+    async with app_module.lifespan(app):
+        pass
+
+    for name, before in snapshots_before.items():
+        project_dir = projects_dir / name
+        assert _snapshot_tree(project_dir) == before, f"{name} was mutated during app lifespan"
+        assert not (project_dir / "source" / "raw").exists()
+        assert not (project_dir / "CLAUDE.md").exists()
+        assert not (project_dir / ".agents").exists()
+        assert not (project_dir / ".migration_failure.json").exists()
+        assert (project_dir / "project.json.bak.v20-100000000").exists()

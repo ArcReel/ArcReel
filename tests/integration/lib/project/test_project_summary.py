@@ -471,17 +471,13 @@ def test_summary_never_reads_the_source_corpus(tmp_path: Path, monkeypatch: pyte
 
 
 def test_migration_blocked_project_is_listed_as_needing_repair(tmp_path: Path) -> None:
-    from tests.integration.lib.project.project_migrations.test_project_migration_v7_v8 import _project
-
-    projects_root = tmp_path / "projects"
-    projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    script_path = project_dir / "scripts" / "episode_1.json"
-    script_path.write_text("{not json", encoding="utf-8")
+    pm, project_dir = _make_project(tmp_path, "narration")
+    _episode_with_media(pm, project_dir, "完整原文")
+    (project_dir / "versions" / "history.sqlite3").unlink()
     failure = migrate_project_with_verdict(project_dir)
     assert failure is not None
 
-    summary = WorkflowStateService(ProjectManager(str(tmp_path))).get_project_summary("demo")
+    summary = WorkflowStateService(pm).get_project_summary("demo")
 
     assert summary.needs_repair is True
     assert summary.repair_reason == failure.reason

@@ -106,6 +106,7 @@ def _write_legacy_project(tmp_path: Path) -> tuple[ProjectManager, dict]:
     (projects_root / "demo" / "project.json").write_text(
         json.dumps(
             {
+                "schema_version": 22,
                 "title": "T",
                 "content_mode": "narration",
                 "generation_mode": "reference_video",
@@ -132,23 +133,22 @@ def _write_legacy_project(tmp_path: Path) -> tuple[ProjectManager, dict]:
 
 
 class TestLoadScriptMigration:
-    def test_load_script_migrates_and_persists_once(self, tmp_path: Path):
+    def test_load_script_is_readonly_and_does_not_mutate_disk_or_create_lock(self, tmp_path: Path):
+        """load_script 只在内存归一化旧字段，绝不隐式取写锁或改写磁盘剧本（根治 L804）。"""
         pm, _script = _write_legacy_project(tmp_path)
-        script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
+        scripts_dir = tmp_path / "projects" / "demo" / "scripts"
+        script_path = scripts_dir / "episode_1.json"
+        before_bytes = script_path.read_bytes()
 
         loaded = pm.load_script("demo", "episode_1.json")
         assert loaded["video_units"][0]["shots"] == [{"text": "镜头1"}, {"text": "镜头2"}]
         assert loaded["video_units"][0]["duration_seconds"] == 8
-
-        on_disk = json.loads(script_path.read_text(encoding="utf-8"))
-        assert "duration" not in on_disk["video_units"][0]["shots"][0]
-        assert "duration_override" not in on_disk["video_units"][0]
-        mtime = script_path.stat().st_mtime_ns
-        pm.load_script("demo", "episode_1.json")
-        assert script_path.stat().st_mtime_ns == mtime
+        assert "duration_override" not in loaded["video_units"][0]
+        assert script_path.read_bytes() == before_bytes
+        assert not (scripts_dir / ".episode_1.json.lock").exists()
 
     def test_migration_does_not_touch_metadata_timestamps(self, tmp_path: Path):
-        """迁移只做格式收编，不应刷新 updated_at 或写入 metadata（那是保存路径的职责）。"""
+        """只读加载不应刷新 updated_at 或写入 metadata。"""
         pm, _script = _write_legacy_project(tmp_path)
         loaded = pm.load_script("demo", "episode_1.json")
         assert "metadata" not in loaded
@@ -159,16 +159,6 @@ class TestLoadScriptMigration:
             unit = script["video_units"][0]
             assert unit["duration_seconds"] == 8
             assert all("duration" not in s for s in unit["shots"])
-
-    def test_already_migrated_load_takes_no_script_lock(self, tmp_path: Path):
-        """收编完成后读剧本回到无锁路径：迁移不应给每次读盘都加上一把排他锁。"""
-        pm, _script = _write_legacy_project(tmp_path)
-        scripts_dir = tmp_path / "projects" / "demo" / "scripts"
-        pm.load_script("demo", "episode_1.json")
-        (scripts_dir / ".episode_1.json.lock").unlink(missing_ok=True)
-
-        pm.load_script("demo", "episode_1.json")
-        assert not (scripts_dir / ".episode_1.json.lock").exists()
 
     def test_missing_script_fails_before_creating_lock_artifacts(self, tmp_path: Path):
         """剧本不存在时照旧 fail-loud，且不为一次落空的读盘留下目录与锁文件。"""

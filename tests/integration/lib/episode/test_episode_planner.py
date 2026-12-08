@@ -143,7 +143,7 @@ def _write_project(
     project_dir = tmp_path / "projects" / "demo-proj"
     (project_dir / "source").mkdir(parents=True)
     project = {
-        "schema_version": 3,
+        "schema_version": 22,
         "title": "测试项目",
         "content_mode": content_mode,
         "generation_mode": "storyboard",

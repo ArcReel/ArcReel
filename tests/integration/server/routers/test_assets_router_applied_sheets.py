@@ -27,6 +27,7 @@ from server.services.currency.upload_finalize import (
     stage_uploaded_bytes,
 )
 from server.services.tasks import generation_tasks
+from tests.factories import read_version_history
 from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.asset_library_support import (
     LIBRARY_SHEETS_ALL_CURRENT,
@@ -35,7 +36,6 @@ from tests.integration.server.asset_library_support import (
 )
 from tests.integration.server.derivative_sheet_support import run_derivative_generation, solid_png_bytes
 from tests.integration.server.services.tasks.generation_tasks_support import SheetGenerator, fake_resolve_ctx
-from tests.legacy_project_shapes import read_version_history
 
 _KEY = ArtifactKey.asset_sheet("character", "Alice")
 

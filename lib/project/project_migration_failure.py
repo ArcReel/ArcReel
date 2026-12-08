@@ -25,7 +25,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_manifest import ArtifactManifestError
 from lib.project.project_path_text import project_path_spellings, relativize_project_paths
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, parse_project_schema_version
+from lib.project.project_schema import (
+    CURRENT_PROJECT_SCHEMA_VERSION,
+    MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
+    future_project_schema_message,
+    inspect_project_schema,
+    invalid_project_schema_message,
+    unsupported_project_schema_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +59,31 @@ class ProjectMigrationError(ArtifactManifestError, ValueError):
         self.violation = violation
         self.episode = episode
         self.file = file
+
+
+class UnsupportedProjectSchemaError(ProjectMigrationError):
+    """Project schema is incompatible with this release (older than v22, newer than current, or invalid)."""
+
+    def __init__(
+        self,
+        schema_version: int,
+        *,
+        reason: str | None = None,
+        project_name: str | None = None,
+    ) -> None:
+        self.schema_version = schema_version
+        self.min_supported_version = MIN_SUPPORTED_PROJECT_SCHEMA_VERSION
+        self.max_supported_version = CURRENT_PROJECT_SCHEMA_VERSION
+        self.project_name = project_name
+        if reason is not None:
+            message = reason
+        elif 0 <= schema_version < MIN_SUPPORTED_PROJECT_SCHEMA_VERSION:
+            message = unsupported_project_schema_message(schema_version)
+        elif schema_version > CURRENT_PROJECT_SCHEMA_VERSION:
+            message = future_project_schema_message(schema_version)
+        else:
+            message = invalid_project_schema_message(f"unsupported schema_version {schema_version!r}")
+        super().__init__(message, file="project.json")
 
 
 class MigrationFailureDetail(BaseModel):
@@ -112,33 +144,9 @@ def _project_relative(record: MigrationFailureRecord, project_dir: Path) -> Migr
     )
 
 
-def _readable_schema_version(project_dir: Path, data: dict | None) -> int | None:
-    """Return the project's schema version, or ``None`` when it cannot be read.
+def incompatible_schema_record(schema_version: int, reason: str) -> MigrationFailureRecord:
+    """Read-only verdict for an incompatible schema (< v22, > current, or corrupt)."""
 
-    A directory without a parseable ``project.json`` is not a project this guard
-    can rule on; whoever resolved the name owns that verdict.
-    """
-
-    if data is None:
-        try:
-            data = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
-        except OSError, UnicodeDecodeError, ValueError:
-            return None
-    if not isinstance(data, dict):
-        return None
-    try:
-        return parse_project_schema_version(data)
-    except ValueError:
-        return None
-
-
-def pending_migration_record(schema_version: int) -> MigrationFailureRecord:
-    """The verdict for a project the migration chain has not yet carried to v8."""
-
-    reason = (
-        f"project schema v{schema_version} has not been upgraded to "
-        f"v{CURRENT_PROJECT_SCHEMA_VERSION}; produced artifacts cannot be read until it is"
-    )
     return MigrationFailureRecord(
         schema_version=schema_version,
         failed_at="",
@@ -147,22 +155,64 @@ def pending_migration_record(schema_version: int) -> MigrationFailureRecord:
     )
 
 
-def load_migration_verdict(project_dir: Path, *, project: dict | None = None) -> MigrationFailureRecord | None:
-    """Return the blocking verdict for a project — recorded failure or still pending.
+def assert_project_dir_schema_compatible(
+    project_dir: Path,
+    *,
+    allow_missing: bool = False,
+    project_name: str | None = None,
+    current_version: int | None = None,
+) -> None:
+    """Refuse operations on project directories whose persisted schema is incompatible."""
 
-    A recorded failure wins: it names the exact inputs the chain refused. Absent
-    one, a project short of the current schema is still blocked, because the
-    Artifact Manifest is the only rule for reading produced artifacts and an
-    unmigrated project has no claims in it.
+    status = inspect_project_schema(project_dir, current_version=current_version)
+    if status.state == "supported" or (allow_missing and status.state == "missing"):
+        return
+    if status.state == "missing":
+        raise UnsupportedProjectSchemaError(
+            -1,
+            reason=invalid_project_schema_message("project.json is missing"),
+            project_name=project_name or project_dir.name,
+        )
+    raise UnsupportedProjectSchemaError(
+        status.version if status.version is not None else -1,
+        reason=status.reason,
+        project_name=project_name or project_dir.name,
+    )
+
+
+def pending_migration_record(schema_version: int) -> MigrationFailureRecord:
+    """The verdict for a project whose schema has not reached the current version."""
+
+    if schema_version < MIN_SUPPORTED_PROJECT_SCHEMA_VERSION:
+        reason = unsupported_project_schema_message(schema_version)
+    else:
+        reason = (
+            f"project schema v{schema_version} has not been upgraded to "
+            f"v{CURRENT_PROJECT_SCHEMA_VERSION}; produced artifacts cannot be read until it is"
+        )
+    return incompatible_schema_record(schema_version, reason)
+
+
+def load_migration_verdict(project_dir: Path, *, project: dict | None = None) -> MigrationFailureRecord | None:
+    """Return the blocking verdict for a project — schema incompatibility, recorded failure, or pending.
+
+    Schema incompatibility (< v22, > current, or invalid/corrupt ``schema_version``)
+    always takes precedence over any stale ``.migration_failure.json`` so upgrade
+    guidance is never shadowed by an earlier failure record.
     """
 
+    status = inspect_project_schema(project_dir, project=project)
+    if status.state in {"too_old", "too_new", "invalid"}:
+        return incompatible_schema_record(
+            status.version if status.version is not None else -1,
+            status.reason or "",
+        )
     recorded = load_migration_failure(project_dir)
     if recorded is not None:
         return recorded
-    version = _readable_schema_version(project_dir, project)
-    if version is None or version >= CURRENT_PROJECT_SCHEMA_VERSION:
-        return None
-    return pending_migration_record(version)
+    if status.state == "supported" and status.version is not None and status.version < CURRENT_PROJECT_SCHEMA_VERSION:
+        return pending_migration_record(status.version)
+    return None
 
 
 def migration_failure_details(exc: BaseException) -> list[MigrationFailureDetail]:
@@ -272,7 +322,10 @@ __all__ = [
     "MigrationFailureDetail",
     "MigrationFailureRecord",
     "ProjectMigrationError",
+    "UnsupportedProjectSchemaError",
+    "assert_project_dir_schema_compatible",
     "clear_migration_failure",
+    "incompatible_schema_record",
     "load_migration_failure",
     "load_migration_verdict",
     "migration_failure_details",

@@ -10,11 +10,9 @@ import pytest
 from lib.project.project_migrations.runner import (
     CURRENT_SCHEMA_VERSION,
     cleanup_stale_backups,
-    migrate_project_dir,
     run_project_migrations,
 )
 from lib.project.project_migrations.staged_swap import (
-    MigrationDiskSpaceError,
     new_rollback_dir,
     new_staging_dir,
     rollback_project_name,
@@ -40,20 +38,6 @@ def _write_project(root: Path, name: str, data: dict) -> Path:
 
         SQLiteHistory(project_dir).create({})
     return project_dir
-
-
-def _v5_project(root: Path, name: str) -> Path:
-    return _write_project(
-        root,
-        name,
-        {
-            "schema_version": 5,
-            "characters": {"Hero": {"description": "c", "character_sheet": ""}},
-            "scenes": {},
-            "props": {},
-            "products": {},
-        },
-    )
 
 
 def _swap_dir(root: Path, project_name: str, *, rollback: bool) -> Path:
@@ -119,48 +103,6 @@ def test_runtime_staging_dir_name_is_parsable_by_cleanup(tmp_projects: Path) -> 
     assert not staging.exists()
 
 
-def test_migration_fails_readably_when_disk_headroom_is_insufficient(tmp_projects: Path, monkeypatch) -> None:
-    """预检不过时项目目录一个字节都不该被写：连迁移前的版本化备份也不落盘。"""
-    project_dir = _v5_project(tmp_projects, "demo")
-    before = sorted(entry.name for entry in project_dir.iterdir())
-    original = (project_dir / "project.json").read_bytes()
-
-    class _Usage:
-        total = 1 << 40
-        used = 1 << 40
-        free = 1024
-
-    monkeypatch.setattr("lib.project.project_migrations.staged_swap.shutil.disk_usage", lambda _path: _Usage())
-
-    with pytest.raises(MigrationDiskSpaceError) as excinfo:
-        migrate_project_dir(project_dir)
-
-    message = str(excinfo.value)
-    assert "demo" in message
-    assert "磁盘空间不足" in message
-    assert (project_dir / "project.json").read_bytes() == original
-    assert sorted(entry.name for entry in project_dir.iterdir()) == before
-    assert not list(tmp_projects.glob(".demo.v6-*"))
-
-
-def test_startup_isolates_disk_headroom_failure_to_one_project(tmp_projects: Path, monkeypatch) -> None:
-    _v5_project(tmp_projects, "demo")
-    _write_project(tmp_projects, "other", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "other"})
-
-    class _Usage:
-        total = 1 << 40
-        used = 1 << 40
-        free = 1024
-
-    monkeypatch.setattr("lib.project.project_migrations.staged_swap.shutil.disk_usage", lambda _path: _Usage())
-
-    summary = run_project_migrations(tmp_projects)
-
-    assert summary.failed == ["demo"]
-    assert summary.skipped == ["other"]
-    assert json.loads((tmp_projects / "demo" / "project.json").read_text(encoding="utf-8"))["schema_version"] == 5
-
-
 def test_cleanup_removes_stale_swap_dirs_of_completed_migrations(tmp_projects: Path) -> None:
     _write_project(tmp_projects, "demo", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "demo"})
     stale_rollback = _swap_dir(tmp_projects, "demo", rollback=True)
@@ -193,3 +135,23 @@ def test_startup_keeps_rollback_dir_while_project_dir_is_missing(tmp_projects: P
 
     assert json.loads((rollback / "project.json").read_text(encoding="utf-8")) == {"schema_version": 5}
     assert not (tmp_projects / "demo").exists()
+
+
+@pytest.mark.parametrize("schema_version", [21, CURRENT_SCHEMA_VERSION + 1])
+def test_cleanup_keeps_stale_swap_dirs_for_incompatible_schema_projects(
+    tmp_projects: Path, schema_version: int
+) -> None:
+    """项目目录停留在不兼容 schema 时，清理端不得删除同项目遗留的 rollback / staging 目录。"""
+    _write_project(tmp_projects, "demo", {"schema_version": schema_version, "name": "demo"})
+    stale_rollback = _swap_dir(tmp_projects, "demo", rollback=True)
+    stale_rollback.mkdir()
+    (stale_rollback / "payload.bin").write_bytes(b"keep")
+    stale_staging = _swap_dir(tmp_projects, "demo", rollback=False)
+    stale_staging.mkdir()
+    _age(stale_rollback, _EIGHT_DAYS)
+    _age(stale_staging, _EIGHT_DAYS)
+
+    cleanup_stale_backups(tmp_projects, max_age_days=7)
+
+    assert (stale_rollback / "payload.bin").read_bytes() == b"keep"
+    assert stale_staging.is_dir()

@@ -21,6 +21,7 @@ from lib.agent.profile_manifest import (
     ProfileMissingError,
 )
 from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
 
 @pytest.fixture
@@ -44,7 +45,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def _make_project(project_dir: Path) -> None:
     project_dir.mkdir()
-    (project_dir / "project.json").write_text(json.dumps({"content_mode": "narration"}))
+    (project_dir / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION, "content_mode": "narration"})
+    )
 
 
 def _read_manifest(project_dir: Path) -> dict:
@@ -593,7 +596,7 @@ class TestForceResync:
         projects_root.mkdir()
         pm = ProjectManager(projects_root)
         project_dir = projects_root / "p1"
-        project_dir.mkdir()
+        _make_project(project_dir)
 
         from lib.agent.profile_manifest import ProfileEmptyError
 

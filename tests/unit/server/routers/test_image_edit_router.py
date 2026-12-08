@@ -8,15 +8,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.backends.image_capabilities import builtin_image_snapshot
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.i18n import _ as i18n_message
-from lib.project.project_migrations.runner import migrate_project_dir
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import activate_project_manifest
 from tests.fakes import use_generation_queue, use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -107,15 +107,14 @@ def _prepare_files(tmp_path: Path) -> Path:
     ):
         Image.new("RGB", (4, 4)).save(project_path / relative)
     project = _project_dict()
-    project["schema_version"] = 7
+    project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
     (project_path / "project.json").write_text(json.dumps(project), encoding="utf-8")
     (project_path / "scripts" / "episode_1.json").write_text(json.dumps(_script_dict()), encoding="utf-8")
     (project_path / "source" / "episode_1.txt").write_text("原文", encoding="utf-8")
     (project_path / "drafts" / "episode_1" / "script_plan_segments.json").write_text(
         json.dumps({"episode": 1, "segments": []}), encoding="utf-8"
     )
-    activate_artifact_target_state(project_path, bump_schema=True)
-    migrate_project_dir(project_path)
+    activate_project_manifest(project_path)
     return project_path
 
 

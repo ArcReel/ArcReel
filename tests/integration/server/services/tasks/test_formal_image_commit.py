@@ -164,7 +164,6 @@ class TestGenerationTasks:
         from lib.artifacts.artifact_activation import activate_artifact_target_state
         from lib.artifacts.formal_write import project_metadata_lock
         from lib.artifacts.version_manager import VersionManager
-        from lib.project.project_migrations.runner import migrate_project_dir
         from lib.script.grid.grid_manager import GridManager
         from lib.script.grid.models import GridGeneration
 
@@ -172,7 +171,7 @@ class TestGenerationTasks:
         fake_pm = _FakePM(project_path)
         fake_pm.project.update(
             {
-                "schema_version": 7,
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION - 1,
                 "generation_mode": "storyboard",
                 "aspect_ratio": "9:16",
                 "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
@@ -228,7 +227,11 @@ class TestGenerationTasks:
         def _activate() -> None:
             activation_started.set()
             try:
-                activate_artifact_target_state(project_path, bump_schema=True)
+                activate_artifact_target_state(
+                    project_path,
+                    bump_schema=True,
+                    target_schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
+                )
             except Exception as exc:
                 failures.append(exc)
             finally:
@@ -249,8 +252,6 @@ class TestGenerationTasks:
             assert activation_started.wait(timeout=5)
             assert not activation_done.wait(timeout=0.2), "清单激活没有在项目元数据锁上排队"
         activation_thread.join(timeout=5)
-
-        migrate_project_dir(project_path)
 
         writer_thread = threading.Thread(target=_complete_grid)
         with project_metadata_lock(project_path):

@@ -42,7 +42,7 @@ def _write_project(
     project_dir = tmp_path / "projects" / "demo-proj"
     (project_dir / "source").mkdir(parents=True)
     project = {
-        "schema_version": 3,
+        "schema_version": 22,
         "title": "测试项目",
         "content_mode": "narration",
         "generation_mode": "storyboard",
@@ -134,7 +134,7 @@ def test_full_reset_succeeds_with_an_unreadable_artifact_manifest_and_leaves_it_
     project_dir = _write_project(
         tmp_path,
         episodes=[_entry(1, source_range={"source_file": "source/novel.txt", "start": 0, "end": 10})],
-        extra={"schema_version": 8},
+        extra={"schema_version": 22},
     )
     derived = project_dir / "source" / "episode_1.txt"
     derived.write_text(SOURCE[:10], encoding="utf-8")
@@ -1185,7 +1185,7 @@ def test_partial_reset_keeps_every_artifact_claim(tmp_path: Path) -> None:
                 status="consumed",
             ),
         ],
-        extra={"schema_version": 8},
+        extra={"schema_version": 22},
     )
     (project_dir / "source" / "episode_1.txt").write_text(SOURCE[:10], encoding="utf-8")
     (project_dir / "source" / "episode_2.txt").write_text(SOURCE[10:20], encoding="utf-8")
@@ -1249,7 +1249,7 @@ def test_a_failed_file_step_restores_reset_project_and_claims_exactly(
                 status="consumed",
             )
         ],
-        extra={"schema_version": 8},
+        extra={"schema_version": 22},
     )
     derived = project_dir / "source" / "episode_1.txt"
     derived.write_text(SOURCE[:10], encoding="utf-8")
@@ -1295,7 +1295,7 @@ def test_a_failed_file_step_restores_symlinked_episode_entry_without_touching_ta
                 status="consumed",
             )
         ],
-        extra={"schema_version": 8},
+        extra={"schema_version": 22},
     )
     outside = tmp_path / "outside.txt"
     outside.write_bytes(b"outside")

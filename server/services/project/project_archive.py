@@ -45,7 +45,6 @@ from lib.asset_library.links import (
     archivable_links,
 )
 from lib.catalog import query as catalog
-from lib.config import pre_upgrade_recommendations
 from lib.config.resolver import VideoGenerationType, project_video_backend_ids
 from lib.db.engine import AsyncSessionFactory
 from lib.episode.episode_ledger import parse_positive_episode_num
@@ -93,17 +92,10 @@ from lib.project.project_migration_report import (
 )
 from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_migrations.runner import migrate_project_dir
-from lib.project.project_migrations.v1_to_v2_normalize_providers import (
-    migrate_project_dict as normalize_legacy_providers,
-)
-from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
-    BareProviderModels,
-    installed_bare_provider_models,
-)
-from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
-    migrate_project_dict as freeze_bare_provider_models,
-)
 from lib.project.project_schema import (
+    CURRENT_PROJECT_SCHEMA_VERSION,
+    MIN_SUPPORTED_APP_VERSION,
+    MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
     SQLITE_HISTORY_SCHEMA_VERSION,
     parse_project_schema_version,
     parse_supported_project_schema_version,
@@ -167,29 +159,6 @@ def provider_asset_link_archive_on(
 ) -> ProviderAssetLinkArchive:
     """给工作线程里的导出与导入用的关联读写：投回 ``bridge`` 的事件循环执行，只能在工作线程里使用。"""
     return _LinkArchiveOnLoop(bridge, session_factory)
-
-
-ImportRecommendations = Callable[[], BareProviderModels]
-
-
-def _no_bare_provider_models(provider_id: str, media_type: str) -> str | None:
-    return None
-
-
-def import_recommendations_on(bridge: EventLoopBridge, session_factory: AsyncSessionFactory) -> ImportRecommendations:
-    """导入这一刻的推荐模型（当前目录、当前版本、去掉停用的），补全归档里只写了内置供应商的模型字段。
-
-    投回 ``bridge`` 的事件循环查停用状态，只能在工作线程里使用。
-    """
-
-    def _load() -> BareProviderModels:
-        async def _query() -> pre_upgrade_recommendations.RecommendationTable:
-            async with session_factory() as session:
-                return await pre_upgrade_recommendations.current_recommendations(session)
-
-        return bridge.run(_query()).model
-
-    return _load
 
 
 logger = logging.getLogger(__name__)
@@ -447,7 +416,6 @@ class ProjectArchiveService:
         retire_project: RetireProject | None = None,
         formal_commit: FormalCommit | None = None,
         provider_asset_links: ProviderAssetLinkArchive | None = None,
-        import_recommendations: ImportRecommendations | None = None,
     ):
         """``retire_project`` 收尾覆盖导入替换掉的现有项目，覆盖现有项目时必需。
 
@@ -456,16 +424,11 @@ class ProjectArchiveService:
 
         ``provider_asset_links`` 读写归档携带的供应商素材关联（:func:`provider_asset_link_archive_on`）；缺省时导出
         不带关联，导入也不写入。
-
-        ``import_recommendations`` 给出导入这一刻的推荐模型（:func:`import_recommendations_on`），补全旧归档里只写了
-        内置供应商的模型字段；缺省时按启动时装入的升级前推荐补全。
         """
         self.project_manager = project_manager
         self._retire_project = retire_project
         self._formal_commit = formal_commit
         self._provider_asset_links = provider_asset_links
-        self._import_recommendations = import_recommendations
-        self._bare_provider_models: BareProviderModels | None = None
         self.validator = DataValidator(projects_dir=str(project_manager.projects_dir))
 
     @asynccontextmanager
@@ -746,11 +709,11 @@ class ProjectArchiveService:
                 errors=[ValidationMessage("arch_conflict_policy_unsupported", {"value": conflict_policy})],
             )
 
-        self._bare_provider_models = self._import_recommendations() if self._import_recommendations else None
         try:
             with zipfile.ZipFile(archive_path) as archive:
                 members = self._scan_archive_members(archive)
                 root_parts, manifest = self._locate_project_root(archive, members)
+                project_member = self._validate_archive_schema_version(archive, members, root_parts)
 
                 with tempfile.TemporaryDirectory(prefix="arcreel-import-") as temp_dir:
                     staging_dir = Path(temp_dir) / "project"
@@ -761,6 +724,7 @@ class ProjectArchiveService:
                         members,
                         root_parts,
                         staging_dir,
+                        project_member=project_member,
                     )
 
                     try:
@@ -799,7 +763,7 @@ class ProjectArchiveService:
                             source = staging_dir / "versions/versions.json"
                             SQLiteHistory(staging_dir).create(SQLiteHistory.read_exchange(source))
                             source.unlink()  # hard-delete: temp -- exchange payload in import staging
-                        migrate_project_dir(staging_dir, bare_provider_models=self._bare_provider_models)
+                        migrate_project_dir(staging_dir)
                     except Exception as exc:
                         self._raise_migration_validation_error(diagnostics, exc)
                     self._repair_unit_mentions_tree(staging_dir, diagnostics)
@@ -1810,12 +1774,8 @@ class ProjectArchiveService:
         if not isinstance(raw_units, list):
             return False
 
-        normalized_project = freeze_bare_provider_models(
-            normalize_legacy_providers(project_payload),
-            self._bare_provider_models or installed_bare_provider_models() or _no_bare_provider_models,
-        )
         migrated, migration_warnings = migrate_unit_durations(
-            raw_units, supported_durations=_registry_supported_durations(normalized_project)
+            raw_units, supported_durations=_registry_supported_durations(project_payload)
         )
         changed = migrated
         for message in migration_warnings:
@@ -2611,9 +2571,16 @@ class ProjectArchiveService:
         member: ArchiveMember,
         label: str,
     ) -> dict[str, Any]:
+        if member.is_dir:
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[
+                    ValidationMessage("arch_zip_unparsable_member", {"label": label, "path": "/".join(member.parts)})
+                ],
+            )
         try:
             with archive.open(member.info) as handle:
-                return json.loads(handle.read().decode("utf-8"))
+                parsed = json.loads(handle.read().decode("utf-8"))
         except Exception as exc:
             raise ProjectArchiveValidationError(
                 ValidationMessage("arch_import_validation_failed"),
@@ -2621,6 +2588,18 @@ class ProjectArchiveService:
                     ValidationMessage("arch_zip_unparsable_member", {"label": label, "path": "/".join(member.parts)})
                 ],
             ) from exc
+        if not isinstance(parsed, dict):
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[
+                    ValidationMessage("arch_zip_unparsable_member", {"label": label, "path": "/".join(member.parts)})
+                ],
+            )
+        return parsed
+
+    @staticmethod
+    def _casefold_parts(parts: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(part.casefold() for part in parts)
 
     def _locate_project_root(
         self,
@@ -2631,26 +2610,71 @@ class ProjectArchiveService:
 
         manifest_members = [member for member in visible_members if member.parts[-1] == ARCHIVE_MANIFEST_NAME]
         if manifest_members:
-            root_candidates = {member.parts[:-1] for member in manifest_members}
-            if len(root_candidates) != 1:
+            if len(manifest_members) != 1:
                 raise ProjectArchiveValidationError(
                     ValidationMessage("arch_import_validation_failed"),
                     errors=[ValidationMessage("arch_multiple_manifests")],
                 )
-
-            root_parts = next(iter(root_candidates))
-            if not any(member.parts == (*root_parts, self.project_manager.PROJECT_FILE) for member in visible_members):
+            manifest_member = manifest_members[0]
+            root_parts = manifest_member.parts[:-1]
+            target_parts = (*root_parts, self.project_manager.PROJECT_FILE)
+            target_folded = self._casefold_parts(target_parts)
+            project_entries = [
+                member for member in visible_members if self._casefold_parts(member.parts) == target_folded
+            ]
+            nested_under_project = any(
+                len(member.parts) > len(target_folded)
+                and self._casefold_parts(member.parts[: len(target_folded)]) == target_folded
+                for member in visible_members
+            )
+            if not project_entries and not nested_under_project:
                 raise ProjectArchiveValidationError(
                     ValidationMessage("arch_import_validation_failed"),
                     errors=[ValidationMessage("arch_manifest_missing_project_json")],
                 )
+            if nested_under_project or any(member.is_dir for member in project_entries):
+                raise ProjectArchiveValidationError(
+                    ValidationMessage("arch_import_validation_failed"),
+                    errors=[
+                        ValidationMessage(
+                            "arch_zip_unparsable_member",
+                            {"label": self.project_manager.PROJECT_FILE, "path": "/".join(target_parts)},
+                        )
+                    ],
+                )
+            if not any(member.parts == target_parts for member in project_entries):
+                raise ProjectArchiveValidationError(
+                    ValidationMessage("arch_import_validation_failed"),
+                    errors=[ValidationMessage("arch_manifest_missing_project_json")],
+                )
+            if len(project_entries) != 1:
+                raise ProjectArchiveValidationError(
+                    ValidationMessage("arch_import_validation_failed"),
+                    errors=[ValidationMessage("arch_multiple_project_json")],
+                )
 
             manifest = self._load_member_json(
                 archive,
-                manifest_members[0],
+                manifest_member,
                 ARCHIVE_MANIFEST_NAME,
             )
             return root_parts, manifest
+
+        nested_project_entries = [
+            member for member in visible_members if self.project_manager.PROJECT_FILE in member.parts[:-1]
+        ]
+        if nested_project_entries:
+            first = nested_project_entries[0]
+            idx = first.parts.index(self.project_manager.PROJECT_FILE)
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[
+                    ValidationMessage(
+                        "arch_zip_unparsable_member",
+                        {"label": self.project_manager.PROJECT_FILE, "path": "/".join(first.parts[: idx + 1])},
+                    )
+                ],
+            )
 
         project_members = [
             member for member in visible_members if member.parts[-1] == self.project_manager.PROJECT_FILE
@@ -2666,8 +2690,95 @@ class ProjectArchiveService:
                 ValidationMessage("arch_import_validation_failed"),
                 errors=[ValidationMessage("arch_multiple_project_json")],
             )
+        if any(member.is_dir for member in project_members):
+            dir_member = next(member for member in project_members if member.is_dir)
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[
+                    ValidationMessage(
+                        "arch_zip_unparsable_member",
+                        {"label": self.project_manager.PROJECT_FILE, "path": "/".join(dir_member.parts)},
+                    )
+                ],
+            )
+        if len(project_members) != 1:
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[ValidationMessage("arch_multiple_project_json")],
+            )
 
         return next(iter(root_candidates)), None
+
+    def _validate_archive_schema_version(
+        self,
+        archive: zipfile.ZipFile,
+        members: list[ArchiveMember],
+        root_parts: tuple[str, ...],
+    ) -> ArchiveMember:
+        """在解压任何文件前检查归档内唯一常规 project.json 的格式与 schema_version。"""
+        target_parts = (*root_parts, self.project_manager.PROJECT_FILE)
+        target_folded = self._casefold_parts(target_parts)
+        matching_members = [member for member in members if self._casefold_parts(member.parts) == target_folded]
+        nested_under_project = any(
+            len(member.parts) > len(target_folded)
+            and self._casefold_parts(member.parts[: len(target_folded)]) == target_folded
+            for member in members
+        )
+        if nested_under_project or any(member.is_dir for member in matching_members):
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[
+                    ValidationMessage(
+                        "arch_zip_unparsable_member",
+                        {"label": self.project_manager.PROJECT_FILE, "path": "/".join(target_parts)},
+                    )
+                ],
+            )
+        if not matching_members or not any(member.parts == target_parts for member in matching_members):
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[ValidationMessage("arch_no_project_json")],
+            )
+        if len(matching_members) != 1:
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                errors=[ValidationMessage("arch_multiple_project_json")],
+            )
+        project_member = matching_members[0]
+        project_data = self._load_member_json(archive, project_member, self.project_manager.PROJECT_FILE)
+        try:
+            version = parse_project_schema_version(project_data)
+        except ValueError as exc:
+            self._raise_migration_validation_error(ArchiveDiagnostics(), exc)
+        if version < MIN_SUPPORTED_PROJECT_SCHEMA_VERSION:
+            diagnostics = ArchiveDiagnostics()
+            diagnostics.add(
+                "blocking",
+                "project_schema_too_old",
+                ValidationMessage(
+                    "arch_project_schema_too_old",
+                    {
+                        "version": version,
+                        "min_version": MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
+                        "min_app_version": MIN_SUPPORTED_APP_VERSION,
+                    },
+                ),
+                location=self.project_manager.PROJECT_FILE,
+            )
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                status_code=400,
+                errors=diagnostics.blocking_messages(),
+                diagnostics=diagnostics,
+            )
+        if version > CURRENT_PROJECT_SCHEMA_VERSION:
+            self._raise_migration_validation_error(
+                ArchiveDiagnostics(),
+                ValueError(
+                    f"schema_version {version} is newer than supported version {CURRENT_PROJECT_SCHEMA_VERSION}"
+                ),
+            )
+        return project_member
 
     def _extract_archive_root(
         self,
@@ -2675,10 +2786,22 @@ class ProjectArchiveService:
         members: list[ArchiveMember],
         root_parts: tuple[str, ...],
         staging_dir: Path,
+        *,
+        project_member: ArchiveMember | None = None,
     ) -> None:
         root_length = len(root_parts)
+        target_folded = self._casefold_parts((*root_parts, self.project_manager.PROJECT_FILE))
 
         for member in members:
+            if (
+                project_member is not None
+                and self._casefold_parts(member.parts) == target_folded
+                and member is not project_member
+            ):
+                raise ProjectArchiveValidationError(
+                    ValidationMessage("arch_import_validation_failed"),
+                    errors=[ValidationMessage("arch_multiple_project_json")],
+                )
             if member.parts[:root_length] != root_parts:
                 continue
 

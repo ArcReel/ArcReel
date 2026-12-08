@@ -87,6 +87,8 @@ from server.services.project.provider_asset_links import load_link_panel
 from server.services.tasks import derivative_sheet_tasks
 from server.services.tasks.image_edit_tasks import execute_image_edit_task
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import export_exchange_history as use_legacy_history
+from tests.factories import read_version_history
 from tests.fakes import (
     bind_session_factory,
     s3_client_error,
@@ -109,7 +111,6 @@ from tests.integration.server.derivative_sheet_support import (
 )
 from tests.integration.server.routers.projects_router_support import build_projects_client
 from tests.integration.server.services.tasks.generation_tasks_support import fake_resolve_ctx
-from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
 TOS_SK = "TEST-S3-SECRET-0066"
 BUCKET = "formal-bucket"

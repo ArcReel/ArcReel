@@ -49,6 +49,8 @@ from lib.material.work_files import formal_path, hold_work_file, load_project_js
 from lib.project import deleted_projects, project_trash
 from lib.project.asset_derivatives import derivative_artifact_id
 from lib.project.asset_types import ASSET_SPECS, asset_name_namespace_key
+from lib.project.project_migration_failure import assert_project_dir_schema_compatible
+from lib.project.project_schema import project_dir_has_supported_schema
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.item_ids import item_id_number
 
@@ -360,6 +362,7 @@ def _enumerate_project_directory(
     """在项目锁与版本锁内枚举单个项目目录（活跃项目或物理墓碑）的全部远端内容。"""
     if project_dir.is_symlink() or not project_dir.is_dir() or not (project_dir / "project.json").is_file():
         return []
+    assert_project_dir_schema_compatible(project_dir, project_name=holder_key)
     version_kind = "deleted_project_version" if is_deleted else "project_version"
     media_locator_kind = "deleted_project_media_locator" if is_deleted else "project_media_locator"
     trash_version_kind = "deleted_project_trash_version" if is_deleted else "project_trash_version"
@@ -687,6 +690,7 @@ def _promote_project_version_sync(item: RemoteContentItem, data: bytes) -> Promo
         return PromoteResult(promoted=False)
 
     snapshot_path = VersionManager.resolve_snapshot_path(project_dir, resource_type, file_rel)
+    assert_project_dir_schema_compatible(project_dir, project_name=item.holder_key)
     with project_metadata_lock(project_dir):
         if not (project_dir / "project.json").is_file():
             return PromoteResult(promoted=False)
@@ -752,6 +756,7 @@ def _promote_project_media_locator_sync(item: RemoteContentItem, data: bytes) ->
     media_path = str(item.metadata["media_path"])
     if not (project_dir / "project.json").is_file():
         return PromoteResult(promoted=False)
+    assert_project_dir_schema_compatible(project_dir, project_name=item.holder_key)
     safe_join(project_dir, media_path)
     target = project_dir / media_path
 
@@ -789,6 +794,7 @@ def _promote_trash_version_sync(item: RemoteContentItem, data: bytes) -> Promote
     safe_join(files_root, file_rel)
     target = files_root / file_rel
 
+    assert_project_dir_schema_compatible(project_dir, project_name=item.holder_key)
     with project_metadata_lock(project_dir):
         record_file = record_dir / _RECORD_FILE
         if not record_file.is_file():
@@ -838,6 +844,7 @@ def _promote_trash_versions_manifest_sync(
         else record_dir / project_trash.SNAPSHOT_DIRNAME / _VERSIONS_FILE
     )
 
+    assert_project_dir_schema_compatible(project_dir, project_name=item.holder_key)
     with project_metadata_lock(project_dir):
         record_file = record_dir / _RECORD_FILE
         if not record_file.is_file() or not manifest_path.is_file():
@@ -910,6 +917,7 @@ def _promote_trash_media_locator_sync(item: RemoteContentItem, data: bytes) -> P
     safe_join(files_root, media_path)
     target = files_root / media_path
 
+    assert_project_dir_schema_compatible(project_dir, project_name=item.holder_key)
     with project_metadata_lock(project_dir):
         record_file = record_dir / _RECORD_FILE
         if not record_file.is_file():
@@ -1002,6 +1010,8 @@ class _BaseProjectDirectoryHolder:
         def scan() -> list[tuple[str, Path]]:
             candidates: list[tuple[str, Path]] = []
             for _, directory, label in self._list_targets():
+                if not (directory / "project.json").is_file() or not project_dir_has_supported_schema(directory):
+                    continue
                 with contextlib.ExitStack() as lock:
                     try:
                         lock.enter_context(project_metadata_lock(directory))
@@ -1139,7 +1149,7 @@ class _BaseProjectDirectoryHolder:
         if not items:
             return
         project_dir = Path(items[0].metadata["project_dir"])
-        if await asyncio.to_thread(lambda: (project_dir / "project.json").is_file()):
+        if await asyncio.to_thread(project_dir_has_supported_schema, project_dir):
             await reconcile_project_references(holder_key, project_dir, session_factory=session_factory)
 
 

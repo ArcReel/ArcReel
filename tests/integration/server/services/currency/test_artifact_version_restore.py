@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from lib.artifacts.artifact_activation import register_current_artifact
 from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
     ArtifactBasisDescriptor,
@@ -10,19 +11,22 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifest,
     ArtifactManifestEntry,
     ProjectArtifactManifestAdapter,
+    compose_video_artifact_basis,
 )
 from lib.artifacts.artifact_version_provenance import VIDEO_CURRENCY_DURATION_FIELD
 from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
+from lib.artifacts.visual_artifact_provenance import build_storyboard_video_artifact_visual_basis
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migrations.runner import migrate_project_dir
-from lib.speech.narration_config import TtsSynthesisSettings
+from lib.speech.narration_delivery import build_narration_audio_basis_from_canonical_text
+from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
+from lib.speech.speech_composition import admit_script_unit
 from lib.workflow.workflow_state import WorkflowStateService
 from server.services.currency.artifact_version_restore import (
     get_typed_media_restore_target,
     restore_typed_media_version,
 )
-from tests.legacy_project_shapes import write_legacy_tts_narration_project
+from tests.factories import wav_bytes
 
 
 def _descriptor(seed: str, *, kind: str = "narration-delivery/tts-audio") -> ArtifactBasisDescriptor:
@@ -282,14 +286,131 @@ def test_video_restore_rejects_composite_kind_without_complete_v3_components(tmp
         )
 
 
-def test_restore_migrated_tts_raised_video_keeps_current_currency_and_original_paid_duration(tmp_path: Path) -> None:
-    project_path = write_legacy_tts_narration_project(
-        tmp_path / "projects",
-        settings=(TtsSynthesisSettings("dashscope", "qwen3-tts-flash", "Cherry", None),),
-        raised_video_duration_seconds=8,
+def _seed_tts_raised_video_project(tmp_path: Path, *, raised_duration_seconds: int = 8) -> tuple[ProjectManager, Path]:
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    pm.update_project(
+        "demo",
+        lambda project: project.update(
+            narration_delivery="use_tts",
+            audio_backend="dashscope/qwen3-tts-flash",
+            narration_voice="Cherry",
+        ),
     )
-    migrate_project_dir(project_path)
-    manager = ProjectManager(tmp_path)
+    project_path = pm.get_project_path("demo")
+    storyboard = project_path / "storyboards" / "scene_E1S1.png"
+    audio = project_path / "audio" / "segment_E1S1.wav"
+    video = project_path / "videos" / "scene_E1S1.mp4"
+    for target, payload in (
+        (storyboard, b"storyboard-bytes"),
+        (audio, wav_bytes(duration_seconds=5.0)),
+        (video, b"raised-video-bytes"),
+    ):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(payload)
+    segment = {
+        "segment_id": "E1S1",
+        "novel_text": "旁白文本",
+        "duration_seconds": 4,
+        "characters_in_segment": [],
+        "scenes": [],
+        "props": [],
+        "image_prompt": "画面",
+        "video_prompt": "镜头",
+        "generated_assets": {
+            "storyboard_image": "storyboards/scene_E1S1.png",
+            "narration_audio": "audio/segment_E1S1.wav",
+            "video_clip": "videos/scene_E1S1.mp4",
+            "status": "completed",
+        },
+    }
+    pm.save_script(
+        "demo",
+        {"episode": 1, "title": "E1", "content_mode": "narration", "segments": [segment]},
+        "episode_1.json",
+        validate=False,
+    )
+    project = pm.load_project("demo")
+    vm = VersionManager(project_path)
+    audio_basis = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis_from_canonical_text("旁白文本"))
+    vm.add_version(
+        "audio",
+        "E1S1",
+        segment["novel_text"],
+        source_file=audio,
+        artifact_episode=1,
+        execution_script_file="episode_1.json",
+        artifact_audio_basis=audio_basis.to_dict(),
+        tts_actual_duration_seconds=5.0,
+        tts_provider_id="dashscope",
+        tts_model_id="qwen3-tts-flash",
+        tts_voice="Cherry",
+        tts_speed=None,
+        tts_basis_digest=audio_basis.digest,
+    )
+    register_current_artifact(project_path, ArtifactKey.episode_storyboard(1, "E1S1"))
+    register_current_artifact(
+        project_path,
+        ArtifactKey.episode_audio(1, "E1S1"),
+        artifact_path="audio/segment_E1S1.wav",
+        basis=audio_basis,
+    )
+
+    visual_basis = build_storyboard_video_artifact_visual_basis(
+        resource_id="E1S1",
+        visual_prompt=segment["video_prompt"],
+        storyboard_image=storyboard,
+        end_frame_image=None,
+        aspect_ratio=str(project.get("aspect_ratio") or "9:16"),
+    )
+    speech_basis = build_video_speech_basis(admit_script_unit("segments", segment))
+    paid_duration_basis = build_video_duration_basis(raised_duration_seconds)
+    paid_video_basis = compose_video_artifact_basis(
+        visual=visual_basis, speech=speech_basis, duration=paid_duration_basis
+    )
+    planned_duration_basis = build_video_duration_basis(4)
+    current_video_basis = ArtifactBasisDescriptor.from_basis(
+        compose_video_artifact_basis(visual=visual_basis, speech=speech_basis, duration=planned_duration_basis)
+    )
+    currency_facts = VideoArtifactCurrencyFacts(
+        episode=1,
+        request_duration_seconds=raised_duration_seconds,
+        visual_basis=visual_basis,
+        speech_basis=speech_basis,
+        duration_basis=paid_duration_basis,
+        video_basis=paid_video_basis,
+        voice_style_speakers=(),
+        duration_tiers=(4, 8, 12),
+        reference_image_limit=None,
+        parent_version=0,
+    )
+    vm.add_version(
+        "videos",
+        "E1S1",
+        "video",
+        source_file=video,
+        artifact_episode=1,
+        execution_checkpoint_schema_version=3,
+        execution_script_file="episode_1.json",
+        execution_duration_seconds=raised_duration_seconds,
+        execution_provider_media=[],
+        execution_request_digest="d" * 64,
+        artifact_video_basis=ArtifactBasisDescriptor.from_basis(paid_video_basis).to_dict(),
+        artifact_video_currency=currency_facts.to_dict(),
+        **{VIDEO_CURRENCY_DURATION_FIELD: 4},
+    )
+    register_current_artifact(
+        project_path,
+        ArtifactKey.episode_video(1, "E1S1"),
+        artifact_path="videos/scene_E1S1.mp4",
+        basis=current_video_basis,
+    )
+    return pm, project_path
+
+
+def test_restore_tts_raised_video_keeps_current_currency_and_original_paid_duration(tmp_path: Path) -> None:
+    manager, project_path = _seed_tts_raised_video_project(tmp_path, raised_duration_seconds=8)
     versions = VersionManager(project_path)
     adapter = ProjectArtifactManifestAdapter(project_path)
     key = ArtifactKey.episode_video(1, "E1S1")
@@ -323,12 +444,7 @@ def test_restore_migrated_tts_raised_video_keeps_current_currency_and_original_p
 def test_video_restore_rejects_currency_duration_outside_frozen_tiers_without_mutation(
     tmp_path: Path, invalid_duration: object
 ) -> None:
-    project_path = write_legacy_tts_narration_project(
-        tmp_path / "projects",
-        settings=(TtsSynthesisSettings("dashscope", "qwen3-tts-flash", "Cherry", None),),
-        raised_video_duration_seconds=8,
-    )
-    migrate_project_dir(project_path)
+    manager, project_path = _seed_tts_raised_video_project(tmp_path, raised_duration_seconds=8)
     store = VersionManager(project_path).sqlite
     metadata = store.resources([("videos", "E1S1")])
     selected = metadata["videos"]["E1S1"]["versions"][0]
@@ -343,7 +459,7 @@ def test_video_restore_rejects_currency_duration_outside_frozen_tiers_without_mu
     with pytest.raises(ValueError, match="currency duration"):
         get_typed_media_restore_target(
             VersionManager(project_path),
-            project_manager=ProjectManager(project_path.parent),
+            project_manager=manager,
             project_name=project_path.name,
             resource_type="videos",
             resource_id="E1S1",

@@ -569,8 +569,8 @@ def summarize(idle: dict[str, Any], peak: dict[str, Any]) -> str:
     if migration.exists():
         m = json.loads(migration.read_text())
         lines.append(
-            f"- 启动迁移（v17→v{m['target_schema']}，构建时测）：{m['startup_migration_s']:.1f}s；"
-            f"迁移后带内容指纹的视频条目 {m['with_facts']}/{m['videos']}"
+            f"- 启动迁移（v{m['target_schema']} 历史激活，构建时测）：{m['startup_migration_s']:.1f}s；"
+            f"带内容指纹的视频条目 {m['with_facts']}/{m['videos']}"
         )
     lines.append(
         f"- 高峰期清单锁非阻塞加锁失败（重试）次数：{peak['manifest_lock_nb_failures']}；线程池队列最大长度：{peak['thread_queue_max']}"

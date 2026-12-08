@@ -1407,7 +1407,9 @@ def test_clearing_or_replacing_character_ref_pointing_to_sheet_preserves_active_
     assert (media_env.project_dir / "characters/refs/Alice.png").is_file()
 
 
-def test_degraded_trash_restore_preserves_evicted_remote_media_when_snapshot_migration_fails(media_env: _Env) -> None:
+def test_degraded_trash_restore_preserves_evicted_remote_media_when_snapshot_migration_fails(
+    media_env: _Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """结构快照迁移在写回 staged media_locator 前失败降级时，仍保留并恢复缓存已清的远端无版本图片。"""
     media_env.enable_object_storage()
     ef_bytes = _img_bytes("PNG", (90, 200, 120))
@@ -1429,16 +1431,15 @@ def test_degraded_trash_restore_preserves_evicted_remote_media_when_snapshot_mig
     assert len(records) == 1
     record_id = records[0]["id"]
 
-    import json
-
-    from lib.project import project_trash
+    from lib.project import project_trash, trash_restore
 
     snapshot_dir = project_trash.trash_dir(media_env.project_dir) / record_id / project_trash.SNAPSHOT_DIRNAME
-    snapshot_project = snapshot_dir / "project.json"
-    snapshot_data = json.loads(snapshot_project.read_text(encoding="utf-8"))
-    snapshot_data["schema_version"] = 17
-    snapshot_project.write_text(json.dumps(snapshot_data), encoding="utf-8")
     (snapshot_dir / "scripts" / "episode_1.json").write_text('{"episode": 1, "segments": [', encoding="utf-8")
+
+    def _fail_snapshot_migration(*_args, **_kwargs):
+        raise ValueError("corrupted snapshot script")
+
+    monkeypatch.setattr(trash_restore, "migrate_project_dir", _fail_snapshot_migration)
 
     restore_resp = media_env.client.post(f"/api/v1/projects/demo/trash/{record_id}/restore")
     assert restore_resp.status_code == 200, restore_resp.text

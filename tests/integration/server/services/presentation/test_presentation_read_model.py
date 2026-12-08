@@ -27,7 +27,6 @@ from lib.artifacts.visual_artifact_provenance import (
     build_uploaded_video_basis,
 )
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migrations.v12_to_v13_legacy_media_provenance import migrate_v12_to_v13
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis, canonical_narration_text
 from lib.speech.speech_artifact_provenance import (
@@ -44,7 +43,6 @@ from server.services.presentation.presentation_read_model import (
 )
 from tests.factories import make_test_video, make_test_video_with_audio_tail, run_bundled_ffmpeg, wav_bytes
 from tests.fakes import use_private_tempdir
-from tests.legacy_project_shapes import advance_project_schema, write_legacy_storyboard_project
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -955,35 +953,6 @@ async def test_current_presentation_reselects_when_version_changes_during_media_
     assert result.presentation_artifact_path is not None
     persisted = json.loads((project_path / result.presentation_artifact_path).read_text(encoding="utf-8"))
     assert persisted["video"]["version"] == 2
-
-
-async def test_legacy_video_materializes_after_the_provenance_backfill_migration(tmp_path: Path) -> None:
-    projects_root = tmp_path / "projects"
-    project_path = write_legacy_storyboard_project(projects_root, "legacy", unit_ids=("E1S1",))
-    advance_project_schema(project_path, to_version=12)
-
-    async def probe(_path: Path) -> float | None:
-        return 4.0
-
-    read_model = PresentationReadModelService(
-        ProjectManager(tmp_path),
-        duration_probe=probe,
-    )
-    with pytest.raises(PresentationUnavailableError, match="typed presentation provenance"):
-        await read_model.materialize_unit(
-            project_name="legacy", resource_type="videos", resource_id="E1S1", variant="post_production"
-        )
-
-    migrate_v12_to_v13(project_path)
-
-    presentation = await read_model.materialize_unit(
-        project_name="legacy", resource_type="videos", resource_id="E1S1", variant="post_production"
-    )
-    assert (presentation.episode, presentation.resource_type, presentation.script_file) == (
-        1,
-        "videos",
-        "episode_1.json",
-    )
 
 
 @pytest.mark.parametrize(

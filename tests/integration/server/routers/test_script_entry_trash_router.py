@@ -23,8 +23,8 @@ from lib.project.resource_paths import resource_relative_path
 from lib.script.script_batch_edit import ScriptBatchEditor
 from server.routers import project_trash as trash_router
 from server.routers import projects
+from tests.factories import export_exchange_history as use_legacy_history
 from tests.integration.server.routers.projects_router_support import build_projects_client, override
-from tests.legacy_project_shapes import use_legacy_history
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 

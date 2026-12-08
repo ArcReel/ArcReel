@@ -8,10 +8,10 @@ import pytest
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
 from lib.project.resource_paths import resource_relative_path
+from tests.factories import export_exchange_history as use_legacy_history
 from tests.integration.lib.episode_media_support import episodes_with_media
 from tests.integration.lib.manifest_parse_support import count_versions_parses
 from tests.integration.lib.workflow.test_workflow_state import _make_project
-from tests.legacy_project_shapes import use_legacy_history
 
 
 def _compare_video(resolver: ArtifactCurrencyResolver, episode: int) -> ArtifactStatus:

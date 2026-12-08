@@ -68,10 +68,8 @@ def serve(port: int, data_dir: str) -> None:
     from lib.db import async_session_factory
     from lib.db.base import DEFAULT_USER_ID
     from lib.db.models.task import Task
-    from lib.episode.episode_paths import NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME, episode_drafts_dir
     from lib.generation.generation_worker import GenerationWorker
     from lib.infra.app_data_dir import app_data_dir
-    from lib.infra.json_io import atomic_write_json
     from lib.project.project_manager import get_project_manager
     from server import app as backend
     from server.services.tasks.generation_tasks import voice_sample_resource_id
@@ -138,24 +136,6 @@ def serve(port: int, data_dir: str) -> None:
         }
 
         return Response(f"data: {json.dumps(frame)}\n\n", media_type="text/event-stream")
-
-    @control.post("/downgrade-v20/{project_name}")
-    async def downgrade_v20(project_name: str) -> None:
-        pm = get_project_manager()
-
-        def _downgrade() -> None:
-            project_dir = pm.get_project_path(project_name)
-            drafts_dir = episode_drafts_dir(project_dir, 1)
-            drafts_dir.mkdir(parents=True, exist_ok=True)
-            (drafts_dir / NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME).write_text(
-                '{"legacy": "retired-quarantine-bytes"}', encoding="utf-8"
-            )
-            project_file = project_dir / "project.json"
-            data = json.loads(project_file.read_bytes())
-            data["schema_version"] = 20
-            atomic_write_json(project_file, data)
-
-        await asyncio.to_thread(_downgrade)
 
     @control.post("/history/{project_name}")
     async def seed_history(project_name: str) -> None:

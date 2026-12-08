@@ -183,6 +183,11 @@ MESSAGES = {
     "arch_import_validation_failed": "Kiểm tra gói nhập thất bại",
     "arch_artifact_activation_failed": "Trạng thái sản phẩm của dự án nhập không nhất quán: {reason}",
     "arch_project_migration_failed": "Không thể nâng cấp dữ liệu dự án trong gói lên phiên bản hiện tại: {reason}",
+    "arch_project_schema_too_old": (
+        "Gói nhập dùng cấu trúc dự án v{version}, cũ hơn phiên bản hỗ trợ tối thiểu "
+        "v{min_version} ({min_app_version}). Hãy nhập và nâng cấp dự án trong ArcReel {min_app_version}, "
+        "xuất lại rồi mới nhập vào 1.0.0"
+    ),
     "arch_import_confirmation_required": "Khi nâng cấp gói, một số nội dung đã được điều chỉnh. Hãy xác nhận trước khi nhập",
     "arch_not_a_zip": "Tệp tải lên không phải gói ZIP hợp lệ",
     "arch_zip_encrypted_entry": "ZIP chứa mục đã mã hóa nên không thể nhập: {name}",

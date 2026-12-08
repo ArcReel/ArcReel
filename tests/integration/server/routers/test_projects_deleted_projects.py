@@ -1,6 +1,7 @@
 """删除的项目成为已删除项目：整体恢复时记录改回项目名，原名被占用时换名；彻底删除后不可恢复。"""
 
 import asyncio
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -13,6 +14,8 @@ from lib.db.repositories.task_repo import TaskRepository
 from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
 from lib.project import deleted_projects
 from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, MIN_SUPPORTED_APP_VERSION
+from lib.workflow.workflow_state import WorkflowStateService
 from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.routers import projects
 from server.services.project import project_retirement
@@ -316,3 +319,194 @@ def test_deleted_projects_expire_after_the_retention_period(tmp_path):
     now = datetime(2026, 11, 1, tzinfo=UTC)
     assert deleted_projects.purge_expired(layout, now=now) == ["old#deleted-20261001T000000Z"]
     assert [entry.name for entry in deleted_projects.list_entries(layout)] == ["fresh"]
+
+
+def _snapshot_files(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() or path.is_symlink()
+    }
+
+
+async def test_restore_deleted_v21_project_refuses_before_moving_or_restoring_db(tmp_path, monkeypatch, db_factory):
+    """整项目恢复遇到 v21 墓碑项目时，在搬移目录与恢复数据库记录前拒绝并返回升级提示。"""
+    manager = ProjectManager(tmp_path)
+    _create(manager, "Legacy")
+    old = await seed_project_records(db_factory)
+
+    with build_projects_client(monkeypatch, manager, session_factory=db_factory) as client:
+        assert client.delete("/api/v1/projects/demo").status_code == 200
+        [entry] = client.get(DELETED).json()["projects"]
+        tombstone_dir = manager.layout.deleted_projects_dir / entry["id"]
+        project_file = tombstone_dir / "project.json"
+        data = json.loads(project_file.read_text(encoding="utf-8"))
+        data["schema_version"] = 21
+        project_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        before = _snapshot_files(tombstone_dir)
+
+        restored = client.post(f"{DELETED}/{quote(entry['id'], safe='')}/restore")
+        assert restored.status_code == 409, restored.text
+        assert MIN_SUPPORTED_APP_VERSION in restored.json()["detail"]
+
+        assert [p["id"] for p in client.get(DELETED).json()["projects"]] == [entry["id"]]
+        assert not (manager.layout.projects_dir / "demo").exists()
+        assert _snapshot_files(tombstone_dir) == before
+
+    async with db_factory() as session:
+        tasks = TaskRepository(session)
+        assert (await tasks.get(old["queued"]) or {})["project_name"] == entry["id"]
+        assert (await tasks.list_tasks(project_name="demo"))["total"] == 0
+
+
+async def test_patch_overview_rejects_v21_and_v23_without_mutating_disk_while_list_reports_needs_repair(
+    tmp_path, monkeypatch, db_factory
+):
+    """PATCH /projects/{name}/overview 拒绝 v21 与 v23 且不改盘，同时项目列表仍只读返回 needs_repair=true。"""
+    manager = ProjectManager(tmp_path)
+    snapshots: dict[str, dict[str, bytes]] = {}
+    for name, version in (("legacy-v21", 21), ("future-v23", CURRENT_PROJECT_SCHEMA_VERSION + 1)):
+        project_dir = manager.layout.projects_dir / name
+        project_dir.mkdir(parents=True)
+        (project_dir / "project.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": version,
+                    "title": f"Title {version}",
+                    "content_mode": "narration",
+                    "episodes": [],
+                    "overview": {"synopsis": "unchanged"},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        snapshots[name] = _snapshot_files(project_dir)
+
+    with build_projects_client(
+        monkeypatch, manager, fake_summaries=WorkflowStateService(manager), session_factory=db_factory
+    ) as client:
+        for name, expected_token in (("legacy-v21", MIN_SUPPORTED_APP_VERSION), ("future-v23", "v23")):
+            resp = client.patch(
+                f"/api/v1/projects/{name}/overview",
+                json={"synopsis": "should not persist"},
+            )
+            assert resp.status_code == 409, resp.text
+            assert expected_token in resp.json()["detail"]
+            assert _snapshot_files(manager.layout.projects_dir / name) == snapshots[name]
+
+        listed = client.get("/api/v1/projects")
+        assert listed.status_code == 200, listed.text
+        by_name = {item["name"]: item for item in listed.json()["projects"]}
+        for name in ("legacy-v21", "future-v23"):
+            assert by_name[name]["status"]["needs_repair"] is True
+            assert by_name[name]["status"]["repair_reason"]
+            assert _snapshot_files(manager.layout.projects_dir / name) == snapshots[name]
+
+
+async def test_restore_deleted_tombstone_missing_project_json_refuses_before_moving(tmp_path, monkeypatch, db_factory):
+    """墓碑目录缺少 project.json 时，恢复入口必须在移回目录与恢复数据库记录前拒绝。"""
+    manager = ProjectManager(tmp_path)
+    _create(manager, "Broken")
+    old = await seed_project_records(db_factory)
+
+    with build_projects_client(monkeypatch, manager, session_factory=db_factory) as client:
+        assert client.delete("/api/v1/projects/demo").status_code == 200
+        [entry] = client.get(DELETED).json()["projects"]
+        tombstone_dir = manager.layout.deleted_projects_dir / entry["id"]
+        (tombstone_dir / "project.json").unlink()
+
+        restored = client.post(f"{DELETED}/{quote(entry['id'], safe='')}/restore")
+        assert restored.status_code == 409, restored.text
+        assert not (manager.layout.projects_dir / "demo").exists()
+        assert tombstone_dir.is_dir()
+
+    async with db_factory() as session:
+        tasks = TaskRepository(session)
+        assert (await tasks.get(old["queued"]) or {})["project_name"] == entry["id"]
+
+
+async def test_incompatible_v21_project_guards_block_cascade_locks_reconcile_and_trash_expiry(
+    tmp_path, monkeypatch, db_factory
+):
+    """不兼容 v21 项目被 rename_asset、reconcile_project_references、远端对象扫描与后台过期回收站清理零副作用保护。"""
+    import pytest
+
+    from lib.material.formal_objects import reconcile_project_references, retain_formal_objects
+    from lib.material.remote_holders import ActiveProjectsHolder
+    from lib.project.project_migration_failure import UnsupportedProjectSchemaError, load_migration_verdict
+    from lib.project.project_schema import inspect_project_schema
+    from lib.project.project_trash import trash_dir
+    from server.services.project import trash_expiry
+
+    manager = ProjectManager(tmp_path)
+    project_dir = manager.layout.projects_dir / "legacy-v21"
+    (project_dir / "drafts" / "episode_1").mkdir(parents=True)
+    (project_dir / "project.json").write_text(
+        json.dumps({"schema_version": 21, "title": "Legacy", "characters": {"Hero": {}}}),
+        encoding="utf-8",
+    )
+    (project_dir / "drafts" / "episode_1" / "script_plan_normalized_script.json").write_text("{}", encoding="utf-8")
+    expired_record = trash_dir(project_dir) / "20200101T000000Z-deadbeef"
+    expired_record.mkdir(parents=True)
+    (expired_record / "record.json").write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "object": {"kind": "file"},
+                "files": ["source/chapter.txt"],
+                "schema_version": 21,
+                "deleted_at": "2020-01-01T00:00:00+00:00",
+                "origin": "user",
+                "size": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    before = _snapshot_files(project_dir)
+
+    with pytest.raises(UnsupportedProjectSchemaError):
+        manager.rename_asset("legacy-v21", "characters", "Hero", "NewHero")
+    assert _snapshot_files(project_dir) == before
+
+    with pytest.raises(UnsupportedProjectSchemaError):
+        await reconcile_project_references("legacy-v21", project_dir, session_factory=db_factory)
+    assert _snapshot_files(project_dir) == before
+
+    holder = ActiveProjectsHolder(manager.layout)
+    with pytest.raises(UnsupportedProjectSchemaError):
+        await holder.enumerate_remote_items(1, "bucket")
+    assert await holder.permanent_candidates({"deadbeef"}) == []
+    assert _snapshot_files(project_dir) == before
+
+    assert await retain_formal_objects(manager.layout.projects_dir, session_factory=db_factory) == 0
+    assert _snapshot_files(project_dir) == before
+
+    sweep_done = asyncio.Event()
+    release_sleep = asyncio.Event()
+
+    async def fake_sleep(_seconds: float) -> None:
+        sweep_done.set()
+        await release_sleep.wait()
+
+    monkeypatch.setattr(trash_expiry.asyncio, "sleep", fake_sleep)
+    sweep_task = asyncio.create_task(trash_expiry._sweep_loop(manager.layout))
+    try:
+        await asyncio.wait_for(sweep_done.wait(), timeout=5.0)
+    finally:
+        sweep_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sweep_task
+    assert expired_record.is_dir()
+    assert _snapshot_files(project_dir) == before
+
+    # Unreadable project.json (real OSError carrying host absolute path) must strip host path from public verdict
+    unreadable_dir = manager.layout.projects_dir / "unreadable-project"
+    (unreadable_dir / "project.json").mkdir(parents=True)
+    status = inspect_project_schema(unreadable_dir)
+    assert status.state == "invalid"
+    assert status.reason is not None
+    assert str(tmp_path) not in status.reason
+    verdict = load_migration_verdict(unreadable_dir)
+    assert verdict is not None
+    assert str(tmp_path) not in verdict.reason

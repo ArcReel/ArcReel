@@ -564,7 +564,7 @@ class TestFilesRouter:
             project_dir = pm.get_project_path("demo")
             target = project_dir / first.json()["path"]
             manifest = project_dir / ".arcreel_artifacts.json"
-            from tests.legacy_project_shapes import read_version_history
+            from tests.factories import read_version_history
 
             def _durable_state():
                 snapshots = sorted(path.name for path in (project_dir / "versions" / "characters").iterdir())

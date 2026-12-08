@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from PIL import Image
 
-from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ProviderModel
-from lib.project.project_migrations.runner import migrate_project_dir
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.services.tasks.generation_context import GenerationContext, ImageLaneResult
+from tests.factories import activate_project_manifest
 
 
 def _image_ctx(
@@ -101,7 +101,7 @@ def project_with_script(tmp_path, bound_db_factory):
             {
                 "name": "test-project",
                 "title": "Test",
-                "schema_version": 7,
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "content_mode": "narration",
                 "style": "realistic",
                 "style_description": "胶片颗粒，低饱和",
@@ -149,8 +149,7 @@ def project_with_script(tmp_path, bound_db_factory):
     (p / "drafts" / "episode_1" / "script_plan_segments.json").write_text(
         json.dumps({"episode": 1, "segments": []}), encoding="utf-8"
     )
-    activate_artifact_target_state(p, bump_schema=True)
-    migrate_project_dir(p)
+    activate_project_manifest(p)
     return p
 
 

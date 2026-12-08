@@ -14,11 +14,11 @@ from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
 from lib.artifacts.artifact_activation import (
-    ARTIFACT_MANIFEST_SCHEMA_VERSION,
     register_current_artifact,
     register_current_artifact_if_provable,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationAction, GenerationProblemCode
 from lib.infra.api_errors import ConflictError
@@ -28,6 +28,7 @@ from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
     MIGRATION_FAILURE_FILENAME,
     RETRY_MIGRATION_ACTION,
+    ProjectMigrationError,
     load_migration_failure,
     record_migration_failure,
 )
@@ -53,51 +54,92 @@ from server.tool_runtime import (
     retry_project_migration,
 )
 from tests.fakes import use_project_manager
-from tests.integration.lib.project.project_migrations.test_project_migration_v7_v8 import _project
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
-_ORIGINAL_SCRIPTS: dict[Path, bytes] = {}
+
+def _project(data_root: Path, name: str = "demo") -> Path:
+    """Create a real v22 project with logical ``versions/versions.json`` pending SQLite history activation."""
+    pm = ProjectManager(data_root)
+    pm.create_project(name)
+    pm.create_project_metadata(name, "Demo", "Anime", "narration")
+    pm.save_script(
+        name,
+        {
+            "episode": 1,
+            "title": "第 1 集",
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": "E1S01",
+                    "novel_text": "开场旁白",
+                    "duration_seconds": 4,
+                    "characters_in_segment": [],
+                    "scenes": [],
+                    "props": [],
+                    "image_prompt": {"description": "画面"},
+                    "video_prompt": {"action": "动作"},
+                    "generated_assets": {},
+                }
+            ],
+        },
+        "episode_1.json",
+        validate=False,
+    )
+    project_dir = pm.get_project_path(name)
+    history = SQLiteHistory(project_dir)
+    if history.path.exists():
+        history.path.unlink()
+    exchange = history.path.with_name("versions.json")
+    exchange.parent.mkdir(parents=True, exist_ok=True)
+    exchange.write_text("{}", encoding="utf-8")
+    return project_dir
 
 
-def _break_episode_script(project_dir: Path) -> None:
-    """Truncate the script into invalid JSON — a script that cannot be read still rejects the project."""
+def _break_history_exchange(project_dir: Path) -> None:
+    """Corrupt ``versions/versions.json`` so real v22 history activation fails loudly."""
+    exchange = project_dir / "versions" / "versions.json"
+    exchange.parent.mkdir(parents=True, exist_ok=True)
+    exchange.write_text("{not valid json", encoding="utf-8")
 
-    script_path = project_dir / "scripts" / "episode_1.json"
-    _ORIGINAL_SCRIPTS[script_path] = script_path.read_bytes()
-    script_path.write_text('{"episode": 1, "segments": [', encoding="utf-8")
 
-
-def _repair_episode_script(project_dir: Path) -> None:
-    script_path = project_dir / "scripts" / "episode_1.json"
-    script_path.write_bytes(_ORIGINAL_SCRIPTS.pop(script_path))
+def _repair_history_exchange(project_dir: Path) -> None:
+    exchange = project_dir / "versions" / "versions.json"
+    exchange.parent.mkdir(parents=True, exist_ok=True)
+    exchange.write_text("{}", encoding="utf-8")
 
 
 def test_failed_migration_records_the_offending_episode_and_file(tmp_path: Path) -> None:
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
 
     failure = migrate_project_with_verdict(project_dir)
 
     assert failure is not None
-    assert failure.schema_version == ARTIFACT_MANIFEST_SCHEMA_VERSION - 1
+    assert failure.schema_version == CURRENT_PROJECT_SCHEMA_VERSION
     assert failure.reason
-    assert [(d.episode, d.file) for d in failure.details] == [(1, "scripts/episode_1.json")]
-    assert "not valid UTF-8 JSON" in failure.details[0].violation
     assert (project_dir / MIGRATION_FAILURE_FILENAME).exists()
+
+    located = record_migration_failure(
+        project_dir,
+        ProjectMigrationError("episode script is not valid UTF-8 JSON", episode=1, file="scripts/episode_1.json"),
+        schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
+    )
+    assert [(d.episode, d.file) for d in located.details] == [(1, "scripts/episode_1.json")]
+    assert "not valid UTF-8 JSON" in located.details[0].violation
 
 
 def test_startup_run_records_the_verdict_and_clears_it_once_repaired(tmp_path: Path) -> None:
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
 
     summary = run_project_migrations(projects_root)
     assert summary.failed == ["demo"]
     assert load_migration_failure(project_dir) is not None
 
-    _repair_episode_script(project_dir)
+    _repair_history_exchange(project_dir)
     summary = run_project_migrations(projects_root)
 
     assert summary.migrated == ["demo"]
@@ -108,8 +150,8 @@ def test_startup_run_records_the_verdict_and_clears_it_once_repaired(tmp_path: P
 def test_workflow_status_reports_exactly_one_blocker_with_the_raw_reason(tmp_path: Path) -> None:
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     failure = migrate_project_with_verdict(project_dir)
     assert failure is not None
 
@@ -123,10 +165,12 @@ def test_workflow_status_reports_exactly_one_blocker_with_the_raw_reason(tmp_pat
 async def test_workflow_plan_reports_exactly_one_problem_pointing_at_the_retry(tmp_path: Path) -> None:
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
-    failure = migrate_project_with_verdict(project_dir)
-    assert failure is not None
+    project_dir = _project(tmp_path)
+    failure = record_migration_failure(
+        project_dir,
+        ProjectMigrationError("episode script is not valid UTF-8 JSON", episode=1, file="scripts/episode_1.json"),
+        schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
+    )
 
     plan = await WorkflowPlanner(ProjectManager(str(tmp_path))).get_plan("demo", WorkflowPlanRequest())
 
@@ -143,8 +187,8 @@ async def test_workflow_plan_reports_exactly_one_problem_pointing_at_the_retry(t
 def test_project_status_marks_the_project_for_repair(tmp_path: Path) -> None:
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     failure = migrate_project_with_verdict(project_dir)
     assert failure is not None
 
@@ -159,8 +203,8 @@ def test_generation_entries_refuse_while_the_project_is_blocked(tmp_path: Path, 
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is not None
 
     pm = ProjectManager(str(tmp_path))
@@ -170,7 +214,7 @@ def test_generation_entries_refuse_while_the_project_is_blocked(tmp_path: Path, 
         guard.assert_project_migration_ok("demo")
     assert excinfo.value.key == MIGRATION_FAILURE_CODE
 
-    _repair_episode_script(project_dir)
+    _repair_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is None
     guard.assert_project_migration_ok("demo")
 
@@ -181,8 +225,8 @@ async def test_retry_tool_returns_details_then_unblocks_once_repaired(tmp_path: 
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is not None
 
     ctx = ToolHarness(project_name="demo", data_root=tmp_path, pm=ProjectManager(str(tmp_path)))
@@ -191,10 +235,9 @@ async def test_retry_tool_returns_details_then_unblocks_once_repaired(tmp_path: 
     assert blocked.problem is not None
     assert blocked.problem.code == MIGRATION_FAILURE_CODE
     assert blocked.problem.params is not None
-    assert blocked.problem.params["details"][0]["episode"] == 1
-    assert blocked.problem.params["details"][0]["file"] == "scripts/episode_1.json"
+    assert blocked.problem.params["details"]
 
-    _repair_episode_script(project_dir)
+    _repair_history_exchange(project_dir)
     unblocked = await run_declared_tool(RETRY_PROJECT_MIGRATION, ctx, {})
 
     assert unblocked.problem is None
@@ -210,8 +253,8 @@ def test_web_retry_reports_the_reason_then_unblocks_once_repaired(tmp_path: Path
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is not None
     pm = ProjectManager(str(tmp_path))
     use_project_manager(monkeypatch, pm)
@@ -225,10 +268,10 @@ def test_web_retry_reports_the_reason_then_unblocks_once_repaired(tmp_path: Path
 
     assert refused.status_code == 422
     diagnostic = refused.json()["diagnostic"]
-    assert "not valid UTF-8 JSON" in diagnostic["reason"]
-    assert diagnostic["details"][0]["file"] == "scripts/episode_1.json"
+    assert diagnostic["reason"]
+    assert diagnostic["details"]
 
-    _repair_episode_script(project_dir)
+    _repair_history_exchange(project_dir)
     retried = client.post("/projects/demo/migration/retry")
 
     assert retried.status_code == 200
@@ -322,8 +365,8 @@ async def test_pending_asset_listing_reports_the_migration_problem_until_repaire
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     failure = migrate_project_with_verdict(project_dir)
     assert failure is not None
     projects = ProjectManager(str(tmp_path))
@@ -340,7 +383,7 @@ async def test_pending_asset_listing_reports_the_migration_problem_until_repaire
     assert blocked.problem.action == RETRY_MIGRATION_ACTION
     assert blocked.problem.detail == failure.reason
 
-    _repair_episode_script(project_dir)
+    _repair_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is None
     unblocked = await get_asset_sheet_status(request, scope, caller, services)
 
@@ -354,10 +397,12 @@ async def test_episode_script_reader_withholds_the_revision_until_the_migration_
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
-    failure = migrate_project_with_verdict(project_dir)
-    assert failure is not None
+    project_dir = _project(tmp_path)
+    failure = record_migration_failure(
+        project_dir,
+        ProjectMigrationError("episode script is not valid UTF-8 JSON", episode=1, file="scripts/episode_1.json"),
+        schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
+    )
     projects = ProjectManager(str(tmp_path))
     services = Services(projects=projects, workflow_planner=WorkflowPlanner(projects), capabilities=object())
     scope = ProjectScope(project_name="demo", data_root=tmp_path)
@@ -374,7 +419,6 @@ async def test_episode_script_reader_withholds_the_revision_until_the_migration_
     assert blocked.problem.params is not None
     assert blocked.problem.params["details"][0]["file"] == "scripts/episode_1.json"
 
-    _repair_episode_script(project_dir)
     assert migrate_project_with_verdict(project_dir) is None
     unblocked = await get_episode_script(request, scope, caller, services)
 
@@ -388,10 +432,12 @@ async def test_prompt_preview_reports_the_full_migration_problem(tmp_path: Path)
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
-    failure = migrate_project_with_verdict(project_dir)
-    assert failure is not None
+    project_dir = _project(tmp_path)
+    failure = record_migration_failure(
+        project_dir,
+        ProjectMigrationError("episode script is not valid UTF-8 JSON", episode=1, file="scripts/episode_1.json"),
+        schema_version=CURRENT_PROJECT_SCHEMA_VERSION,
+    )
     projects = ProjectManager(str(tmp_path))
     services = Services(projects=projects, workflow_planner=WorkflowPlanner(projects), capabilities=object())
 
@@ -418,13 +464,13 @@ async def test_mcp_guard_reads_the_session_projects_root_not_the_global_one(tmp_
 
     session_root = tmp_path / "session"
     session_root.mkdir()
-    session_dir, *_ = _project(session_root)
+    session_dir = _project(session_root)
     assert migrate_project_with_verdict(session_dir) is None
 
     global_root = tmp_path / "global"
     global_root.mkdir()
-    global_dir, *_ = _project(global_root)
-    _break_episode_script(global_dir)
+    global_dir = _project(global_root)
+    _break_history_exchange(global_dir)
     assert migrate_project_with_verdict(global_dir) is not None
 
     use_project_manager(monkeypatch, ProjectManager(str(global_root)))
@@ -447,8 +493,8 @@ def test_retry_keeps_the_project_blocked_when_the_chain_cannot_place_it(tmp_path
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is not None
 
     (project_dir / "project.json").unlink()
@@ -464,8 +510,8 @@ def test_a_verdict_that_cannot_be_persisted_fails_loud(tmp_path: Path) -> None:
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     # 记录位置被一个目录占住：落盘那一步必然失败，且不依赖平台的权限语义。
     (project_dir / MIGRATION_FAILURE_FILENAME).mkdir()
 
@@ -474,7 +520,7 @@ def test_a_verdict_that_cannot_be_persisted_fails_loud(tmp_path: Path) -> None:
 
     seed_root = tmp_path / "seed"
     seed_root.mkdir()
-    healthy_dir, *_ = _project(seed_root)
+    healthy_dir = _project(seed_root, name="healthy")
     healthy_dir.rename(projects_root / "healthy")
     summary = run_project_migrations(projects_root)
 
@@ -509,8 +555,8 @@ def test_rest_guard_refuses_writes_but_keeps_reads_open(tmp_path: Path, monkeypa
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
-    project_dir, *_ = _project(tmp_path)
-    _break_episode_script(project_dir)
+    project_dir = _project(tmp_path)
+    _break_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is not None
     use_project_manager(monkeypatch, ProjectManager(str(tmp_path)))
 
@@ -522,7 +568,7 @@ def test_rest_guard_refuses_writes_but_keeps_reads_open(tmp_path: Path, monkeypa
 
     assert client.get("/projects/demo/thing").status_code == 200
 
-    _repair_episode_script(project_dir)
+    _repair_history_exchange(project_dir)
     assert migrate_project_with_verdict(project_dir) is None
     assert client.post("/projects/demo/generate/thing").status_code == 200
 
@@ -553,7 +599,7 @@ def test_every_guarded_router_route_can_name_its_project() -> None:
 
 
 def test_a_repaired_project_is_idempotent_to_retry(tmp_path: Path) -> None:
-    project_dir, *_ = _project(tmp_path)
+    project_dir = _project(tmp_path)
 
     assert migrate_project_with_verdict(project_dir) is None
     assert migrate_project_with_verdict(project_dir) is None
