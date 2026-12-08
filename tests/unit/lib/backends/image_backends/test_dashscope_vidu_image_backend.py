@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 import pytest
 from PIL import Image
 
@@ -145,11 +145,11 @@ def _vidu_entry() -> CatalogEntry:
     return parse_entry(raw)
 
 
-def _submit_resp(task_id: str = "vidu-task-1") -> httpx.Response:
-    return httpx.Response(200, json={"output": {"task_id": task_id, "task_status": "PENDING"}})
+def _submit_resp(task_id: str = "vidu-task-1") -> httpx2.Response:
+    return httpx2.Response(200, json={"output": {"task_id": task_id, "task_status": "PENDING"}})
 
 
-def _poll_resp(status: str = "SUCCEEDED", *, sr: str | None = "2K", image_count: int = 1) -> httpx.Response:
+def _poll_resp(status: str = "SUCCEEDED", *, sr: str | None = "2K", image_count: int = 1) -> httpx2.Response:
     payload: dict[str, Any] = {"output": {"task_status": status}}
     if status == "SUCCEEDED":
         payload["output"]["choices"] = [{"message": {"content": [{"image": IMAGE_DOWNLOAD_URL}]}}]
@@ -160,7 +160,7 @@ def _poll_resp(status: str = "SUCCEEDED", *, sr: str | None = "2K", image_count:
     elif status == "FAILED":
         payload["output"]["code"] = "InvalidParameter"
         payload["output"]["message"] = "upstream rejected"
-    return httpx.Response(200, json=payload)
+    return httpx2.Response(200, json=payload)
 
 
 class TestViduRequestsAndUrlSupply:
@@ -176,7 +176,7 @@ class TestViduRequestsAndUrlSupply:
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-t2i"))
             poll_route = router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-t2i").mock(return_value=_poll_resp(sr="2K"))
-            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"png-bytes"))
+            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"png-bytes"))
 
             result = await backend.generate(
                 ImageGenerationRequest(
@@ -228,7 +228,7 @@ class TestViduRequestsAndUrlSupply:
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-i2i"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-i2i").mock(return_value=_poll_resp(sr="4K"))
-            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"png-4k"))
+            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"png-4k"))
 
             result = await backend.generate(
                 ImageGenerationRequest(
@@ -269,7 +269,7 @@ class TestViduRequestsAndUrlSupply:
         with frozen_image_descriptors({remote_ref: descriptor}), capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-remote"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-remote").mock(return_value=_poll_resp(sr="1K"))
-            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"ok"))
+            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"ok"))
 
             await backend.generate(
                 ImageGenerationRequest(
@@ -313,7 +313,7 @@ class TestViduRequestsAndUrlSupply:
             ("FAILED", RuntimeError, "settled"),
             ("CANCELED", RuntimeError, "settled"),
             ("UNKNOWN", ImageTaskExpiredError, "settled"),
-            ("SUCCEEDED", httpx.HTTPStatusError, "settled"),
+            ("SUCCEEDED", httpx2.HTTPStatusError, "settled"),
             ("RUNNING", TimeoutError, "ambiguous"),
         ],
     )
@@ -358,7 +358,7 @@ class TestViduRequestsAndUrlSupply:
                 return_value=_submit_resp("vidu-fb")
             )
             poll_route = router.get(f"{fallback_host}/api/v1/tasks/vidu-fb").mock(return_value=_poll_resp(sr=None))
-            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"fb"))
+            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"fb"))
 
             result = await backend.generate(
                 ImageGenerationRequest(prompt="Fallback host", output_path=tmp_path / "fb.png", aspect_ratio="1:1")
@@ -503,7 +503,7 @@ class TestViduFailureRetryAndPricing:
         with capture_http() as router, bounded_poll_clock():
             router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-empty"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-empty").mock(
-                return_value=httpx.Response(200, json={"output": {"task_status": "SUCCEEDED", "choices": []}})
+                return_value=httpx2.Response(200, json={"output": {"task_status": "SUCCEEDED", "choices": []}})
             )
             with pytest.raises(ImageOutputMissingError):
                 await backend.generate(
@@ -522,8 +522,8 @@ class TestViduFailureRetryAndPricing:
         )
 
         with capture_http() as router, bounded_poll_clock():
-            submit_route = router.post(SUBMIT_URL).mock(return_value=httpx.Response(status_code, text="bad gateway"))
-            with pytest.raises(httpx.HTTPStatusError):
+            submit_route = router.post(SUBMIT_URL).mock(return_value=httpx2.Response(status_code, text="bad gateway"))
+            with pytest.raises(httpx2.HTTPStatusError):
                 await backend.generate(
                     ImageGenerationRequest(
                         prompt="p",
@@ -547,8 +547,8 @@ class TestViduFailureRetryAndPricing:
         )
 
         with capture_http() as router, bounded_poll_clock():
-            timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx.ReadTimeout("timeout"))
-            with pytest.raises(httpx.ReadTimeout):
+            timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx2.ReadTimeout("timeout"))
+            with pytest.raises(httpx2.ReadTimeout):
                 await backend.generate(
                     ImageGenerationRequest(
                         prompt="p",
@@ -564,7 +564,7 @@ class TestViduFailureRetryAndPricing:
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-dl"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/vidu-dl").mock(return_value=_poll_resp(sr="1K"))
             dl_route = router.get(IMAGE_DOWNLOAD_URL).mock(
-                side_effect=[httpx.Response(503, text="temp"), httpx.Response(200, content=b"recovered")]
+                side_effect=[httpx2.Response(503, text="temp"), httpx2.Response(200, content=b"recovered")]
             )
             result = await backend.generate(
                 ImageGenerationRequest(

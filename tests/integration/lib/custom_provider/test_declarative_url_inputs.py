@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -249,15 +249,15 @@ async def test_formal_object_direct_presign_video_and_image_zero_get_zero_put(
     captured_video_body: dict[str, Any] = {}
     with capture_http() as router:
 
-        def _submit_video(request: httpx.Request) -> httpx.Response:
+        def _submit_video(request: httpx2.Request) -> httpx2.Response:
             captured_video_body.update(json.loads(request.content))
-            return httpx.Response(200, json={"task_id": "job-v1"})
+            return httpx2.Response(200, json={"task_id": "job-v1"})
 
         router.post("https://api.example.com/v1/video/create").mock(side_effect=_submit_video)
         router.get("https://api.example.com/v1/video/fetch/job-v1").mock(
-            return_value=httpx.Response(200, json={"status": "completed", "video_url": "https://cdn.example/out.mp4"})
+            return_value=httpx2.Response(200, json={"status": "completed", "video_url": "https://cdn.example/out.mp4"})
         )
-        router.get("https://cdn.example/out.mp4").mock(return_value=httpx.Response(200, content=b"mp4-bytes"))
+        router.get("https://cdn.example/out.mp4").mock(return_value=httpx2.Response(200, content=b"mp4-bytes"))
 
         await video_backend.generate(
             VideoGenerationRequest(
@@ -298,20 +298,20 @@ async def test_formal_object_direct_presign_video_and_image_zero_get_zero_put(
     captured_image_body: dict[str, Any] = {}
     with capture_http() as router:
 
-        def _submit_image(request: httpx.Request) -> httpx.Response:
+        def _submit_image(request: httpx2.Request) -> httpx2.Response:
             captured_image_body.update(json.loads(request.content))
-            return httpx.Response(200, json={"data": [{"task_id": "job-i1"}]})
+            return httpx2.Response(200, json={"data": [{"task_id": "job-i1"}]})
 
         router.post("https://api.example.com/v1/images/generations").mock(side_effect=_submit_image)
         router.get("https://api.example.com/v1/tasks/job-i1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "data": {"status": "completed", "result": {"images": [{"url": ["https://cdn.example/out.png"]}]}}
                 },
             )
         )
-        router.get("https://cdn.example/out.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+        router.get("https://cdn.example/out.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
         await image_backend.generate(
             ImageGenerationRequest(
@@ -367,13 +367,13 @@ async def test_prefer_image_url_overrides_data_uri_only_and_keeps_base64_inline(
         router.post("https://api.example.com/v1/video/create").mock(
             side_effect=lambda req: (
                 captured.update(json.loads(req.content)),
-                httpx.Response(200, json={"task_id": "j1"}),
+                httpx2.Response(200, json={"task_id": "j1"}),
             )[1]
         )
         router.get("https://api.example.com/v1/video/fetch/j1").mock(
-            return_value=httpx.Response(200, json={"status": "completed", "video_url": "https://cdn.example/v.mp4"})
+            return_value=httpx2.Response(200, json={"status": "completed", "video_url": "https://cdn.example/v.mp4"})
         )
-        router.get("https://cdn.example/v.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+        router.get("https://cdn.example/v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
 
         await overridden.generate(
             VideoGenerationRequest(
@@ -412,13 +412,13 @@ async def test_asset_uri_priority_and_selective_supply_readiness(
         router.post("https://api.example.com/v1/video/create").mock(
             side_effect=lambda req: (
                 captured.append(json.loads(req.content)),
-                httpx.Response(200, json={"task_id": "j1"}),
+                httpx2.Response(200, json={"task_id": "j1"}),
             )[1]
         )
         router.get("https://api.example.com/v1/video/fetch/j1").mock(
-            return_value=httpx.Response(200, json={"status": "completed", "video_url": "https://cdn.example/v.mp4"})
+            return_value=httpx2.Response(200, json={"status": "completed", "video_url": "https://cdn.example/v.mp4"})
         )
-        router.get("https://cdn.example/v.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+        router.get("https://cdn.example/v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
 
         await backend.generate(VideoGenerationRequest(prompt="t2v", output_path=tmp_path / "t2v.mp4"))
         await backend.generate(
@@ -435,7 +435,7 @@ async def test_asset_uri_priority_and_selective_supply_readiness(
 
     with capture_http() as router:
         route = router.post("https://api.example.com/v1/video/create").mock(
-            return_value=httpx.Response(200, json={"task_id": "should-not-run"})
+            return_value=httpx2.Response(200, json={"task_id": "should-not-run"})
         )
         with pytest.raises(ExternalImageSupplyUnavailableError):
             await backend.generate(
@@ -449,13 +449,13 @@ async def test_asset_uri_priority_and_selective_supply_readiness(
         router.post("https://api.example.com/v1/video/create").mock(
             side_effect=lambda req: (
                 mixed_body.update(json.loads(req.content)),
-                httpx.Response(200, json={"task_id": "j2"}),
+                httpx2.Response(200, json={"task_id": "j2"}),
             )[1]
         )
         router.get("https://api.example.com/v1/video/fetch/j2").mock(
-            return_value=httpx.Response(200, json={"status": "completed", "video_url": "https://cdn.example/v.mp4"})
+            return_value=httpx2.Response(200, json={"status": "completed", "video_url": "https://cdn.example/v.mp4"})
         )
-        router.get("https://cdn.example/v.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+        router.get("https://cdn.example/v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
 
         await backend.generate(
             VideoGenerationRequest(
@@ -503,18 +503,18 @@ async def test_media_generator_skips_compression_for_url_slots_on_evicted_formal
         router.post("https://api.example.com/v1/images/generations").mock(
             side_effect=lambda req: (
                 captured.update(json.loads(req.content)),
-                httpx.Response(200, json={"data": [{"task_id": "img-j1"}]}),
+                httpx2.Response(200, json={"data": [{"task_id": "img-j1"}]}),
             )[1]
         )
         router.get("https://api.example.com/v1/tasks/img-j1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "data": {"status": "completed", "result": {"images": [{"url": ["https://cdn.example/out.png"]}]}}
                 },
             )
         )
-        router.get("https://cdn.example/out.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+        router.get("https://cdn.example/out.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
         out_path, version = await generator.generate_image_async(
             prompt="edit from url",
@@ -556,15 +556,15 @@ async def test_trial_run_issues_lease_redacts_tokens_and_cleans_up_public_relay(
 
     with capture_http() as router:
 
-        def _submit(request: httpx.Request) -> httpx.Response:
+        def _submit(request: httpx2.Request) -> httpx2.Response:
             body = json.loads(request.content)
             url = body["first_image_url"]
             captured_url.append(url)
-            return httpx.Response(200, json={"task_id": "trial-job-1", "echo_input_url": url})
+            return httpx2.Response(200, json={"task_id": "trial-job-1", "echo_input_url": url})
 
         router.post("https://relay.test/v1/video/create").mock(side_effect=_submit)
         router.get("https://relay.test/v1/video/fetch/trial-job-1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "status": "completed",
@@ -574,7 +574,7 @@ async def test_trial_run_issues_lease_redacts_tokens_and_cleans_up_public_relay(
                 },
             )
         )
-        router.get("https://relay.test/out.mp4").mock(return_value=httpx.Response(200, content=b"video-bytes"))
+        router.get("https://relay.test/out.mp4").mock(return_value=httpx2.Response(200, content=b"video-bytes"))
 
         run = await manager.start(target, params, assets={"start_image": staged_img})
         finished = await manager.wait(run.id)
@@ -634,10 +634,10 @@ async def test_trial_run_submit_rejection_redacts_error_and_marks_lease_rejected
 
     with capture_http() as router:
 
-        def _reject(request: httpx.Request) -> httpx.Response:
+        def _reject(request: httpx2.Request) -> httpx2.Response:
             url = json.loads(request.content)["first_image_url"]
             captured_url.append(url)
-            return httpx.Response(400, json={"error": {"message": f"failed to fetch {url}"}})
+            return httpx2.Response(400, json={"error": {"message": f"failed to fetch {url}"}})
 
         router.post("https://relay.test/v1/video/create").mock(side_effect=_reject)
 
@@ -683,7 +683,9 @@ async def test_declarative_unreadable_2xx_submit_and_poll_failure_mark_lease_amb
     from lib.custom_provider.declarative_backend import DeclarativeRuntimeError
 
     with capture_http() as router:
-        router.post("https://relay.test/v1/video/create").mock(return_value=httpx.Response(200, json={"unexpected": 1}))
+        router.post("https://relay.test/v1/video/create").mock(
+            return_value=httpx2.Response(200, json={"unexpected": 1})
+        )
         with pytest.raises(DeclarativeRuntimeError):
             await backend.generate(
                 VideoGenerationRequest(
@@ -698,12 +700,12 @@ async def test_declarative_unreadable_2xx_submit_and_poll_failure_mark_lease_amb
 
     with capture_http() as router, bounded_poll_clock():
         router.post("https://relay.test/v1/video/create").mock(
-            return_value=httpx.Response(200, json={"task_id": "job-poll-500"})
+            return_value=httpx2.Response(200, json={"task_id": "job-poll-500"})
         )
         poll_route = router.get("https://relay.test/v1/video/fetch/job-poll-500").mock(
-            return_value=httpx.Response(500, json={"error": "transient"})
+            return_value=httpx2.Response(500, json={"error": "transient"})
         )
-        with pytest.raises((DeclarativeRuntimeError, httpx.HTTPStatusError, TimeoutError)):
+        with pytest.raises((DeclarativeRuntimeError, httpx2.HTTPStatusError, TimeoutError)):
             await backend.generate(
                 VideoGenerationRequest(
                     prompt="poll failure",
@@ -791,19 +793,22 @@ async def test_cross_attempt_submit_lease(tmp_path, session_factory, media, time
         poll_url = "https://relay.test/v1/video/fetch/job"
         poll_body = {"status": "completed", "video_url": "https://cdn.test/out"}
     with capture_http() as router, bounded_poll_clock():
-        replies = [httpx.ReadTimeout("timeout")] if timed_out else []
+        replies = [httpx2.ReadTimeout("timeout")] if timed_out else []
         post = router.post().mock(
-            side_effect=[*replies, httpx.Response(status, json=submit_body if status == 200 else {"error": "rejected"})]
+            side_effect=[
+                *replies,
+                httpx2.Response(status, json=submit_body if status == 200 else {"error": "rejected"}),
+            ]
         )
         if status == 200:
-            router.get(poll_url).mock(return_value=httpx.Response(200, json=poll_body))
+            router.get(poll_url).mock(return_value=httpx2.Response(200, json=poll_body))
             router.get("https://cdn.test/out").mock(
-                return_value=httpx.Response(200, content=PNG_BYTES if media == "image" else b"mp4")
+                return_value=httpx2.Response(200, content=PNG_BYTES if media == "image" else b"mp4")
             )
             await backend.generate(request)
             assert request.output_path.is_file()
         else:
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(httpx2.HTTPStatusError):
                 await backend.generate(request)
     assert post.call_count == 1 + int(timed_out)
     async with session_factory() as session:

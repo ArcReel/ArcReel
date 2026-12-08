@@ -1,4 +1,4 @@
-"""Python 端点的路径覆盖：经端点注册表构造调用通道，respx 捕获 transport 层改写后的真实请求。"""
+"""Python 端点的路径覆盖：经端点注册表构造调用通道，capture_http() 捕获 transport 层改写后的真实请求。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import base64
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.image_backends.base import ImageGenerationRequest, ReferenceImage
@@ -24,14 +24,14 @@ async def test_async_video_overriding_only_poll_keeps_submit_on_the_default_path
     )
     with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
         submit = router.post("https://relay.example/proxy/api/v1/services/aigc/video-generation/video-synthesis").mock(
-            return_value=httpx.Response(200, json={"output": {"task_id": "t-1", "task_status": "PENDING"}})
+            return_value=httpx2.Response(200, json={"output": {"task_id": "t-1", "task_status": "PENDING"}})
         )
         poll = router.get("https://relay.example/proxy/relay/tasks/t-1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.example/tasks/r.mp4"}}
             )
         )
-        download = router.get("https://cdn.example/tasks/r.mp4").mock(return_value=httpx.Response(200, content=b"v"))
+        download = router.get("https://cdn.example/tasks/r.mp4").mock(return_value=httpx2.Response(200, content=b"v"))
         await backend.generate(
             VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", resolution="720p", task_id="w-1")
         )
@@ -61,7 +61,7 @@ async def test_openai_images_overriding_only_edit_skips_v1_and_keeps_generate_no
     )
     ref = tmp_path / "ref.png"
     ref.write_bytes(image_bytes())
-    image = httpx.Response(200, json={"created": 1, "data": [{"b64_json": base64.b64encode(b"png").decode()}]})
+    image = httpx2.Response(200, json={"created": 1, "data": [{"b64_json": base64.b64encode(b"png").decode()}]})
 
     with capture_http() as router:
         edit = router.post("https://relay.example/proxy/img/gpt-image-1/edit").mock(return_value=image)

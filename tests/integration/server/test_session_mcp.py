@@ -24,6 +24,7 @@ from typing import Any, cast
 
 import anyio
 import httpx
+import httpx2
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client as spawn_stdio_client
@@ -119,7 +120,7 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
         SessionMCPLoopbackServer(host, bind_host="0.0.0.0")
 
     async with host.run():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://127.0.0.1") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=host), base_url="http://127.0.0.1") as client:
             anon = await client.post(
                 SESSION_MCP_PATH,
                 headers={"Accept": "application/json, text/event-stream"},
@@ -150,8 +151,8 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
             )
             assert forwarded.status_code == 403
 
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=host, client=("198.51.100.10", 54321)),
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host, client=("198.51.100.10", 54321)),
             base_url="http://127.0.0.1",
         ) as remote_client:
             rejected_ip = await remote_client.post(
@@ -164,8 +165,8 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
             )
             assert rejected_ip.status_code == 403
 
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=host),
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host),
             base_url="http://evil.example.com",
         ) as evil_host_client:
             rejected_host = await evil_host_client.post(
@@ -178,7 +179,7 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
             )
             assert rejected_host.status_code == 403
 
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=host), base_url="http://127.0.0.1") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=host), base_url="http://127.0.0.1") as client:
             ok = await client.post(
                 SESSION_MCP_PATH,
                 headers={

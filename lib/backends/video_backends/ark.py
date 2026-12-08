@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-import httpx
+import httpx2
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
@@ -134,7 +134,7 @@ SEEDANCE_2_5 = SeedanceEndpoint(
 def _retry_ark_download(exc: Exception) -> bool:
     """产物下载共用谓词 ⊕ Ark 特有的「任务已成功但产物未就绪」形态（400 video_not_ready）。"""
     if (
-        isinstance(exc, httpx.HTTPStatusError)
+        isinstance(exc, httpx2.HTTPStatusError)
         and exc.response.status_code == 400
         and "video_not_ready" in str(exc.response.text)
     ):
@@ -582,7 +582,7 @@ SEEDANCE_BACKENDS: Mapping[str, type[ArkVideoBackend]] = {
 }
 
 
-def _ark_error_details(response: httpx.Response) -> dict:
+def _ark_error_details(response: httpx2.Response) -> dict:
     try:
         payload = response.json()
     except ValueError:
@@ -606,7 +606,7 @@ def _is_ark_not_found(exc: BaseException) -> bool:
     ``expired`` 字串保留：Ark 自身 ``_poll_until_done`` 把 status in (failed, expired)
     转成 ``RuntimeError("Ark 任务失败 ... status=expired")``，要靠该字串识别回 ResumeExpiredError。
     """
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, httpx2.HTTPStatusError):
         if exc.response.status_code == 404:
             return True
         msg = exc.response.text.lower()

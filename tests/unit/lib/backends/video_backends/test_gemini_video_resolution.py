@@ -1,29 +1,39 @@
 """测试 GeminiVideoBackend 对 resolution 与 duration 的透传。"""
 
-from unittest.mock import AsyncMock, MagicMock
+import base64
 
 import pytest
+from google.genai.errors import ClientError
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
+from lib.backends.gemini_shared import aclose_gemini_client
 from lib.backends.video_backends.gemini import GeminiVideoBackend
 from tests.factories import image_bytes
+from tests.http_capture import PathPrefixRewrite, capture_http, only_request, request_json
+
+_MODEL = "veo-3.1-lite-generate-preview"
+_SUBMIT = f"https://veo.example/v1beta/models/{_MODEL}:predictLongRunning"
 
 
-def _make_backend(model="veo-3.1-lite-generate-preview", backend_type="aistudio"):
-    backend = GeminiVideoBackend.__new__(GeminiVideoBackend)
-    backend._rate_limiter = None
-    backend._video_model = model
-    backend._backend_type = backend_type
-    backend._types = MagicMock()
-    backend._client = MagicMock()
-    backend._client.aio.models.generate_videos = AsyncMock(side_effect=RuntimeError("stop"))
-    backend._capabilities = set()
-    return backend
+async def _sent_payload(request):
+    backend = GeminiVideoBackend(
+        api_key="test-key",
+        base_url="https://veo.example",
+        video_model=_MODEL,
+        transport_layer=PathPrefixRewrite("/", "/"),
+    )
+    try:
+        with capture_http() as router:
+            route = router.post(_SUBMIT).respond(400, json={"error": {"message": "invalid"}})
+            with pytest.raises(ClientError):
+                await backend.generate(request)
+        return request_json(only_request(route))
+    finally:
+        await aclose_gemini_client(backend._client)
 
 
 @pytest.mark.asyncio
 async def test_resolution_none_not_in_config(tmp_path):
-    backend = _make_backend()
     req = VideoGenerationRequest(
         prompt="x",
         output_path=tmp_path / "o.mp4",
@@ -31,16 +41,12 @@ async def test_resolution_none_not_in_config(tmp_path):
         duration_seconds=8,
         resolution=None,
     )
-    with pytest.raises(RuntimeError):
-        await backend._create_task(req)
-
-    cfg_call = backend._types.GenerateVideosConfig.call_args
-    assert "resolution" not in cfg_call.kwargs
+    parameters = (await _sent_payload(req))["parameters"]
+    assert "resolution" not in parameters
 
 
 @pytest.mark.asyncio
 async def test_resolution_string_passed_through(tmp_path):
-    backend = _make_backend()
     req = VideoGenerationRequest(
         prompt="x",
         output_path=tmp_path / "o.mp4",
@@ -48,29 +54,22 @@ async def test_resolution_string_passed_through(tmp_path):
         duration_seconds=8,
         resolution="1080p",
     )
-    with pytest.raises(RuntimeError):
-        await backend._create_task(req)
-
-    cfg_call = backend._types.GenerateVideosConfig.call_args
-    assert cfg_call.kwargs["resolution"] == "1080p"
+    parameters = (await _sent_payload(req))["parameters"]
+    assert parameters["resolution"] == "1080p"
 
 
 @pytest.mark.parametrize("seconds", [3, 4, 5, 6, 7, 8, 10, 12, 15])
 @pytest.mark.asyncio
-async def test_duration_passthrough_str(tmp_path, seconds):
-    """删除 _normalize_duration 后，duration_seconds 应原值（str）透传到 SDK config。"""
-    backend = _make_backend()
+async def test_duration_passthrough(tmp_path, seconds):
+    """durationSeconds 按整数原值发送。"""
     req = VideoGenerationRequest(
         prompt="x",
         output_path=tmp_path / "o.mp4",
         aspect_ratio="9:16",
         duration_seconds=seconds,
     )
-    with pytest.raises(RuntimeError):
-        await backend._create_task(req)
-
-    cfg_call = backend._types.GenerateVideosConfig.call_args
-    assert cfg_call.kwargs["duration_seconds"] == str(seconds)
+    parameters = (await _sent_payload(req))["parameters"]
+    assert parameters["durationSeconds"] == seconds
 
 
 def _frame(tmp_path, name="frame.png"):
@@ -83,7 +82,6 @@ def _frame(tmp_path, name="frame.png"):
 @pytest.mark.asyncio
 async def test_generate_passes_constrained_duration_through(tmp_path, resolution):
     """参考图与高分辨率下的非 8 秒请求也原样下发，超出范围由上游拒绝。"""
-    backend = _make_backend()
     req = VideoGenerationRequest(
         prompt="x",
         output_path=tmp_path / "o.mp4",
@@ -91,8 +89,35 @@ async def test_generate_passes_constrained_duration_through(tmp_path, resolution
         resolution=resolution,
         reference_images=[_frame(tmp_path, "ref.png")],
     )
-    with pytest.raises(RuntimeError):
-        await backend.generate(req)
+    payload = await _sent_payload(req)
+    assert payload["parameters"]["durationSeconds"] == 4
+    assert payload["instances"][0]["referenceImages"] == [
+        {
+            "image": {
+                "bytesBase64Encoded": base64.b64encode((tmp_path / "ref.png").read_bytes()).decode(),
+                "mimeType": "image/png",
+            },
+            "referenceType": "ASSET",
+        }
+    ]
 
-    backend._client.aio.models.generate_videos.assert_awaited_once()
-    assert backend._types.GenerateVideosConfig.call_args.kwargs["duration_seconds"] == "4"
+
+async def test_first_and_last_frames_use_aistudio_image_fields(tmp_path):
+    first = _frame(tmp_path, "first.png")
+    last = tmp_path / "last.jpg"
+    last.write_bytes(image_bytes(fmt="JPEG"))
+    payload = await _sent_payload(
+        VideoGenerationRequest(
+            prompt="transition",
+            start_image=first,
+            end_image=last,
+            output_path=tmp_path / "out.mp4",
+        )
+    )
+    assert payload["instances"] == [
+        {
+            "prompt": "transition",
+            "image": {"bytesBase64Encoded": base64.b64encode(first.read_bytes()).decode(), "mimeType": "image/png"},
+            "lastFrame": {"bytesBase64Encoded": base64.b64encode(last.read_bytes()).decode(), "mimeType": "image/jpeg"},
+        }
+    ]

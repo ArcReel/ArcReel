@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import asdict
 from typing import Any
 
-import httpx
+import httpx2
 from anthropic import (
     AsyncAnthropic,
     BadRequestError,
@@ -54,14 +54,23 @@ class AnthropicTextBackend:
     def __init__(
         self, *, api_key: str, model: str, base_url: str | None = None, transport_layer: TransportLayer | None = None
     ):
+        effective_base = (base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL
+        origin = httpx2.URL(effective_base).origin
+
+        async def use_endpoint_api_key(request: httpx2.Request) -> None:
+            request.headers.pop("Authorization", None)
+            if request.url.origin == origin:
+                request.headers["x-api-key"] = api_key
+            else:
+                request.headers.pop("x-api-key", None)
+
+        http_client = DefaultAsyncHttpxClient(event_hooks={"request": [use_endpoint_api_key]})
         self._client = AsyncAnthropic(
             api_key=api_key,
-            base_url=(base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL,
+            base_url=effective_base,
             max_retries=0,
-            timeout=httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
-            http_client=(
-                layer_async_client(DefaultAsyncHttpxClient(), transport_layer) if transport_layer is not None else None
-            ),
+            timeout=httpx2.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
+            http_client=layer_async_client(http_client, transport_layer),
         )
         self._model = model
 
@@ -129,6 +138,7 @@ class AnthropicTextBackend:
             raise
 
         snapshot: ParsedMessage[Any] | None = None
+        json_bufs: dict[int, bytes] = {}
         delivered = False
         try:
             async with stream:
@@ -140,7 +150,7 @@ class AnthropicTextBackend:
                         event.usage = MessageDeltaUsage.model_construct(
                             output_tokens=getattr(snapshot.usage, "output_tokens", None) if snapshot else None
                         )
-                    snapshot = accumulate_event(event=event, current_snapshot=snapshot)
+                    snapshot = accumulate_event(event=event, current_snapshot=snapshot, json_bufs=json_bufs)
                     if event.type == "content_block_delta":
                         if event.delta.type == "text_delta":
                             yield TextDelta(event.delta.text)

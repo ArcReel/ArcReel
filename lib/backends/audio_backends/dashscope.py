@@ -16,7 +16,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from lib.backends.artifact_download_guard import (
     AUDIO_ARTIFACT_MAX_BYTES,
@@ -179,7 +179,7 @@ class DashScopeAudioBackend:
         ):
             if resp.status_code >= 400:
                 logger.warning("DashScope 音频下载返回 %s: %s", resp.status_code, safe_url)
-                raise httpx.HTTPStatusError(
+                raise httpx2.HTTPStatusError(
                     f"DashScope 音频下载返回 {resp.status_code}: {safe_url}",
                     request=resp.request,
                     response=await buffered_error_response(resp),

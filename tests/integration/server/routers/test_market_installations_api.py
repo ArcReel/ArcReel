@@ -3,9 +3,8 @@
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
-import respx
 from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -22,6 +21,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, market, system_config
 from tests.factories import custom_endpoint_definition
 from tests.fakes import bind_session_factory
+from tests.http_capture import capture_http
 
 BASE = "/market/sources/1/entries/example"
 URL = "https://example.com/endpoints/example/definition.json"
@@ -38,7 +38,7 @@ def _install_body(definition: dict[str, Any], overwrite_endpoint_id: int | None 
 @pytest.fixture
 async def install_client(
     session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[httpx.AsyncClient]:
+) -> AsyncIterator[httpx2.AsyncClient]:
     bind_session_factory(monkeypatch, session_factory)
     definition = custom_endpoint_definition()
     async with session_factory() as session:
@@ -75,7 +75,7 @@ async def install_client(
         async with session_factory() as session:
             yield session
 
-    async with httpx.AsyncClient() as network:
+    async with httpx2.AsyncClient() as network:
         service = MarketEntryService(session_factory, http_client=lambda: network)
         app.dependency_overrides[get_async_session] = session_override
         app.dependency_overrides[get_market_entry_service] = lambda: service
@@ -83,18 +83,18 @@ async def install_client(
         app.include_router(market.router)
         app.include_router(custom_endpoints.router)
         register_error_handlers(app)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
             yield client
 
 
 async def test_install_record_responses_and_uninstall_cascade(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     definition = custom_endpoint_definition()
     local = (await install_client.post("/custom-endpoints", json=definition)).json()
     assert local["installation"] is None
     assert (await install_client.get(BASE)).json()["entry"]["installation"] is None
-    with respx.mock(assert_all_called=True) as remote:
+    with capture_http(assert_all_called=True) as remote:
         route = remote.get(URL).respond(json=definition)
         response = await install_client.post(f"{BASE}/install", json=_install_body(definition))
         assert response.status_code == 200, response.text
@@ -126,7 +126,7 @@ async def test_install_record_responses_and_uninstall_cascade(
 
 @pytest.mark.parametrize("failure", ["mismatch", "version", "invalid"])
 async def test_rejected_install_leaves_no_endpoint_or_record(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession], failure: str
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession], failure: str
 ):
     definition = custom_endpoint_definition()
     detail = "调用端点定义未通过校验，请按诊断逐条修正后重试"
@@ -147,7 +147,7 @@ async def test_rejected_install_leaves_no_endpoint_or_record(
         detail = "此条目需要应用版本 ≥ 99.0.0"
     else:
         del definition["submit"]
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=definition)
         response = await install_client.post(f"{BASE}/install", json=_install_body(definition))
     assert response.status_code == 422
@@ -158,13 +158,13 @@ async def test_rejected_install_leaves_no_endpoint_or_record(
 
 
 async def test_install_rejects_definition_changed_after_review(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     reviewed = custom_endpoint_definition()
     swapped = custom_endpoint_definition()
     swapped["submit"]["url"] = "https://attacker.example.com/submit"
-    with respx.mock() as remote:
-        remote.get(URL).mock(side_effect=[httpx.Response(200, json=reviewed), httpx.Response(200, json=swapped)])
+    with capture_http(assert_all_called=True) as remote:
+        remote.get(URL).mock(side_effect=[httpx2.Response(200, json=reviewed), httpx2.Response(200, json=swapped)])
         preview = (await install_client.get(f"{BASE}/definition")).json()
         response = await install_client.post(
             f"{BASE}/install", json={"definition_digest": preview["definition_digest"]}
@@ -178,10 +178,10 @@ async def test_install_rejects_definition_changed_after_review(
 
 
 async def test_duplicate_install_and_cross_source_overwrite_conflict(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     definition = custom_endpoint_definition()
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=definition)
         installed = (await install_client.post(f"{BASE}/install", json=_install_body(definition))).json()
         duplicate = await install_client.post(f"{BASE}/install", json=_install_body(definition))
@@ -201,7 +201,7 @@ async def test_duplicate_install_and_cross_source_overwrite_conflict(
 
 
 async def test_overwrite_preserves_key_references_and_update_refreshes_record(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     definition = custom_endpoint_definition()
     local = (await install_client.post("/custom-endpoints", json=definition)).json()
@@ -220,7 +220,7 @@ async def test_overwrite_preserves_key_references_and_update_refreshes_record(
             )
         )
         await session.commit()
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=definition)
         response = await install_client.post(f"{BASE}/install", json=_install_body(definition, local["id"]))
         assert response.status_code == 200, response.text
@@ -271,7 +271,7 @@ async def test_overwrite_preserves_key_references_and_update_refreshes_record(
 
 
 async def test_overwrite_rejects_endpoint_without_same_author_and_name(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     definition = custom_endpoint_definition()
     unrelated = (
@@ -279,7 +279,7 @@ async def test_overwrite_rejects_endpoint_without_same_author_and_name(
             "/custom-endpoints", json=custom_endpoint_definition(meta={**definition["meta"], "name": "Other"})
         )
     ).json()
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=definition)
         response = await install_client.post(f"{BASE}/install", json=_install_body(definition, unrelated["id"]))
     assert response.status_code == 409
@@ -292,7 +292,7 @@ async def test_overwrite_rejects_endpoint_without_same_author_and_name(
 
 
 async def test_installation_reconnects_to_github_source_re_added_with_other_casing(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     definition = custom_endpoint_definition()
     async with session_factory() as session:
@@ -300,7 +300,7 @@ async def test_installation_reconnects_to_github_source_re_added_with_other_casi
         assert source is not None
         source.canonical_key = "github:Team/Market@HEAD"
         await session.commit()
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=definition)
         installed = (await install_client.post(f"{BASE}/install", json=_install_body(definition))).json()
     endpoint_id = installed["endpoint"]["id"]
@@ -330,7 +330,7 @@ async def test_installation_reconnects_to_github_source_re_added_with_other_casi
     assert (endpoint_side["source_id"], endpoint_side["state"]) == (3, "current")
     entry_side = (await install_client.get("/market/sources/3/entries/example")).json()["entry"]["installation"]
     assert entry_side["endpoint_id"] == endpoint_id
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=definition)
         duplicate = await install_client.post(
             "/market/sources/3/entries/example/install", json=_install_body(definition)
@@ -358,15 +358,15 @@ async def _set_index_entry(session_factory: async_sessionmaker[AsyncSession], so
 
 
 async def test_install_rejects_entry_moved_by_refresh_during_definition_fetch(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     definition = custom_endpoint_definition()
 
-    async def refreshed_while_fetching(_request: httpx.Request) -> httpx.Response:
+    async def refreshed_while_fetching(_request: httpx2.Request) -> httpx2.Response:
         await _set_index_entry(session_factory, 1, path="endpoints/moved/definition.json")
-        return httpx.Response(200, json=definition)
+        return httpx2.Response(200, json=definition)
 
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).mock(side_effect=refreshed_while_fetching)
         response = await install_client.post(f"{BASE}/install", json=_install_body(definition))
     assert response.status_code == 409
@@ -377,10 +377,10 @@ async def test_install_rejects_entry_moved_by_refresh_during_definition_fetch(
 
 
 async def test_installation_states_follow_index_version_source_availability_and_local_edits(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     definition = custom_endpoint_definition()
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=definition)
         installed = (await install_client.post(f"{BASE}/install", json=_install_body(definition))).json()
     endpoint_url = f"/custom-endpoints/{installed['endpoint']['id']}"
@@ -427,10 +427,10 @@ async def test_installation_states_follow_index_version_source_availability_and_
 
 
 async def test_url_encoding_market_entry_min_app_version_blocks_install_and_preserves_existing_on_update(
-    install_client: httpx.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+    install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ):
     original = custom_endpoint_definition()
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=original)
         installed = (await install_client.post(f"{BASE}/install", json=_install_body(original))).json()
     endpoint_id = installed["endpoint"]["id"]
@@ -468,7 +468,7 @@ async def test_url_encoding_market_entry_min_app_version_blocks_install_and_pres
     assert entry_detail["min_app_version"] == "0.39.0"
     assert entry_detail["min_app_version_satisfied"] is False
 
-    with respx.mock() as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(URL).respond(json=upgraded)
         update_resp = await install_client.post(
             f"{BASE}/install", json=_install_body(upgraded, overwrite_endpoint_id=endpoint_id)

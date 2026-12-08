@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-import httpx
+import httpx2
 import pytest
 
 from lib.infra.logging_config import _install_httpx_url_redaction
@@ -56,7 +56,7 @@ class _CaptureHandler(logging.Handler):
 def test_http_and_s3_sdk_debug_loggers_redact_presigned_and_relay_tokens():
     _install_httpx_url_redaction()
 
-    for logger_name in ("httpx", "httpcore", "urllib3", "boto3", "botocore", "s3transfer"):
+    for logger_name in ("httpx", "httpcore", "httpx2", "httpcore2", "urllib3", "boto3", "botocore", "s3transfer"):
         sdk_logger = logging.getLogger(logger_name)
         records: list[str] = []
         handler = _CaptureHandler(records)
@@ -66,7 +66,7 @@ def test_http_and_s3_sdk_debug_loggers_redact_presigned_and_relay_tokens():
         sdk_logger.propagate = False
         sdk_logger.addHandler(handler)
         try:
-            sdk_logger.debug("HTTP Request: GET %s", httpx.URL(_PRESIGNED))
+            sdk_logger.debug("HTTP Request: GET %s", httpx2.URL(_PRESIGNED))
             sdk_logger.debug("raw url=%s relay=%s", _PRESIGNED, _RELAY_URL)
             sdk_logger.debug(
                 "send_request_headers target=%r headers=%s",

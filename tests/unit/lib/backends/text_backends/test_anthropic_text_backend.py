@@ -1,4 +1,4 @@
-"""anthropic-messages 调用通道：经端点注册表构造，真实 anthropic SDK 发出的请求由 respx 捕获。"""
+"""anthropic-messages 调用通道：经端点注册表构造，真实 anthropic SDK 发出的请求由 capture_http() 捕获。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 
-import httpx
+import httpx2
 import pytest
 from pydantic import BaseModel
 
@@ -29,7 +29,7 @@ def _provider(base_url: str = "https://relay.example.com/anthropic") -> SimpleNa
     return SimpleNamespace(provider_id="custom-7", base_url=base_url, api_key="sk-relay")
 
 
-def _sse(text: str, *, usage: dict, output_tokens: int, stop_reason: str = "end_turn") -> httpx.Response:
+def _sse(text: str, *, usage: dict, output_tokens: int, stop_reason: str = "end_turn") -> httpx2.Response:
     """按 Messages 流式协议拼一条只含单个文本块的回包。"""
     events = [
         (
@@ -68,7 +68,7 @@ def _sse(text: str, *, usage: dict, output_tokens: int, stop_reason: str = "end_
         ("message_stop", {"type": "message_stop"}),
     ]
     body = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events)
-    return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
 
 
 @pytest.mark.parametrize(("requested", "sent"), [(None, 16384), (4000, 4000)])
@@ -129,7 +129,7 @@ async def test_structured_output_with_image_is_encoded_natively(tmp_path: Path, 
                 "type": "object",
                 "title": "_Verdict",
                 "properties": {
-                    "label": {"type": "string", "enum": ["ok", "bad"], "title": "Label"},
+                    "label": {"enum": ["ok", "bad"], "title": "Label"},
                     "score": {"type": "integer", "title": "Score"},
                 },
                 "required": ["label", "score"],
@@ -142,6 +142,21 @@ async def test_structured_output_with_image_is_encoded_natively(tmp_path: Path, 
     assert result.model == "claude-x"
     assert (result.input_tokens, result.output_tokens) == (150, 12)
     assert (result.cache_read_tokens, result.cache_write_5m_tokens, result.cache_write_1h_tokens) == (30, 5, 15)
+
+
+async def test_cross_origin_redirect_strips_endpoint_api_key():
+    backend = create_custom_backend(provider=_provider(), model_id="claude-x", endpoint="anthropic-messages")
+    target = "https://redirect.example.net/v1/messages"
+    with capture_http(assert_all_called=True) as router:
+        original = router.post(_MESSAGES_URL).respond(307, headers={"location": target})
+        redirected = router.post(target).mock(return_value=_sse("ok", usage={"input_tokens": 3}, output_tokens=1))
+        result = await backend.generate(TextGenerationRequest(prompt="hi"))
+
+    assert result.text == "ok"
+    assert only_request(original).headers["x-api-key"] == "sk-relay"
+    assert "authorization" not in only_request(original).headers
+    assert "x-api-key" not in only_request(redirected).headers
+    assert "authorization" not in only_request(redirected).headers
 
 
 async def test_relay_ignoring_output_config_falls_back_to_prompt_injection():
@@ -206,7 +221,7 @@ async def test_parseable_json_without_message_stop_is_not_replayed():
     partial = complete.content.split(b"event: message_stop")[0]
     with capture_http() as router:
         route = router.post(_MESSAGES_URL).mock(
-            return_value=httpx.Response(200, headers=complete.headers, content=partial)
+            return_value=httpx2.Response(200, headers=complete.headers, content=partial)
         )
         with pytest.raises(RuntimeError, match="terminal"):
             await backend.generate(TextGenerationRequest(prompt="test", response_schema={"type": "object"}))
@@ -242,10 +257,10 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
     progress = []
     marker = "sensitive-model-output"
 
-    def replay(request: httpx.Request) -> httpx.Response:
+    def replay(request: httpx2.Request) -> httpx2.Response:
         assert request.extensions["timeout"]["connect"] == 15
         if outcome == "failed_without_usage":
-            return httpx.Response(
+            return httpx2.Response(
                 500, json={"type": "error", "error": {"type": "api_error", "message": "server error"}}
             )
         text = (
@@ -260,7 +275,7 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
 
         if outcome == "interrupted_after_usage":
             partial = response.content.split(b"event: message_stop")[0]
-            return httpx.Response(200, headers=response.headers, content=partial)
+            return httpx2.Response(200, headers=response.headers, content=partial)
         return response
 
     model = "gemini-3-flash-preview"
@@ -343,7 +358,7 @@ async def test_missing_usage_and_thinking_events():
     backend = AnthropicTextBackend(api_key="fake", model="claude")
     with capture_http() as router:
         router.post("https://api.anthropic.com/v1/messages").mock(
-            return_value=httpx.Response(200, headers={"content-type": "text/event-stream"}, text=sse_payload)
+            return_value=httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=sse_payload)
         )
         result = await backend.generate(
             TextGenerationRequest(prompt="q", response_schema={"type": "object"}, on_progress=progress.append)
@@ -369,7 +384,7 @@ async def test_model_capability_and_schema_rejection_select_prompt_fallback(nati
         if native:
             responses.insert(
                 0,
-                httpx.Response(
+                httpx2.Response(
                     400,
                     json={"type": "error", "error": {"type": "invalid_request_error", "message": "unsupported schema"}},
                 ),
@@ -453,7 +468,7 @@ async def test_valid_schema_and_rejected_effort_sends_single_request_without_fal
 
     backend = create_custom_backend(provider=_provider(), model_id="claude-sonnet-4-6", endpoint="anthropic-messages")
     with capture_http() as router:
-        route = router.post(_MESSAGES_URL).mock(return_value=httpx.Response(status, json=body))
+        route = router.post(_MESSAGES_URL).mock(return_value=httpx2.Response(status, json=body))
         with pytest.raises(APIStatusError) as exc_info:
             await backend.generate(TextGenerationRequest(prompt="q", response_schema=_Verdict, reasoning_effort="max"))
     assert route.call_count == 1
@@ -465,7 +480,7 @@ async def test_genuine_schema_incompatibility_with_effort_still_falls_back_prese
     with capture_http() as router:
         route = router.post(_MESSAGES_URL).mock(
             side_effect=[
-                httpx.Response(
+                httpx2.Response(
                     400,
                     json={
                         "type": "error",

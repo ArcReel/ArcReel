@@ -1,7 +1,7 @@
 """图片编辑选用声明了图生图的声明式图片端点：编辑指令随 prompt 下发，当前图作为参考图，产出新版本。
 
 真 ``ProjectManager`` + 真 ``MediaGenerator`` + 由端点投影装出的声明式图片 backend，出站请求由
-respx 在 transport 层应答。
+capture_http() 在 transport 层应答。
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, cast
 
-import httpx
+import httpx2
 import pytest
 
 from lib.custom_provider.endpoints import declarative_endpoint_spec
@@ -56,14 +56,14 @@ async def test_image_edit_on_a_declarative_image_to_image_endpoint_produces_a_ne
     edited = solid_png_bytes((240, 120, 20))
     with capture_http() as router, bounded_poll_clock():
         submit = router.post("https://relay.test/v1/images/generations").mock(
-            return_value=httpx.Response(200, json={"data": [{"task_id": "task_9"}]})
+            return_value=httpx2.Response(200, json={"data": [{"task_id": "task_9"}]})
         )
         router.get("https://relay.test/v1/tasks/task_9").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"data": {"status": "completed", "result": {"images": [{"url": [_RESULT_URL]}]}}}
             )
         )
-        router.get(_RESULT_URL).mock(return_value=httpx.Response(200, content=edited))
+        router.get(_RESULT_URL).mock(return_value=httpx2.Response(200, content=edited))
 
         result = await execute_image_edit_task(
             "demo", "阿岚", {"resource_type": "character", "prompt": "把头发改成红色"}, task_id="task-1"

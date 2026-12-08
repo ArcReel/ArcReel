@@ -6,9 +6,9 @@ description = "AI video generation workspace"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.138.2",
-    "starlette>=1.8.0",
-    "google-genai>=2.34.0",
+    "fastapi>=0.165.0",
+    "starlette>=1.10.0",
+    "google-genai>=3.6.0",
     "Pillow>=12.1.1",
     "pydantic>=2.12.5",
     "pydantic-core>=2.46.4",
@@ -23,7 +23,7 @@ dependencies = [
     "asyncpg>=0.31.0",
     "alembic>=1.18.4",
     "pwdlib[argon2]>=0.3.0",
-    "openai>=2.30.0",
+    "openai>=3.57.0",
     "xai-sdk>=1.20.0",
     "pyjianyingdraft>=0.3.0",
     "charset-normalizer>=3.4.6",
@@ -38,13 +38,14 @@ dependencies = [
     "mcp>=1.29.0,<2",
     "jsonschema>=4.26.0",
     "httpx>=0.28.1",
+    "httpx2>=2.12.0",
     "grpcio>=1.83.0",
     "numpy>=2.5.2",
     "jinja2>=3.1.6",
     "arcreel-market-core",
     "arcreel-catalog-core",
     "imageio-ffmpeg>=0.6.0",
-    "anthropic>=0.125.0,<1",
+    "anthropic>=2.0.0",
     "boto3>=1.44.13",
     "botocore>=1.44.13",
 ]
@@ -61,7 +62,6 @@ dev = [
     "import-linter>=2.13",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",
-    "respx>=0.22.0",
     "deptry>=0.24.0",
     "pytest-testmon>=2.2.0",
     "blockbuster>=1.5.29",
@@ -185,7 +185,7 @@ type = "forbidden"
 source_modules = ["lib.capabilities"]
 forbidden_modules = [
     "lib.video_runtime", "lib.backends", "lib.config", "lib.db", "lib.generation", "lib.custom_provider", "server",
-    "sqlalchemy", "httpx", "requests", "aiohttp",
+    "sqlalchemy", "httpx", "httpx2", "requests", "aiohttp",
 ]
 
 [[tool.importlinter.contracts]]
@@ -289,19 +289,18 @@ DEP002 = [
     "aiosqlite",        # SQLAlchemy 的 sqlite+aiosqlite 异步驱动
     "asyncpg",          # SQLAlchemy 的 postgresql+asyncpg 异步驱动
     "python-multipart", # Starlette 解析 multipart/form-data 的后端
-    "socksio",          # httpx 的 SOCKS 代理传输后端
+    "socksio",
     "lxml",             # BeautifulSoup 的 lxml / lxml-xml 解析器后端
     "pytest-testmon",   # pytest 插件，经 entry point 加载；按改动选测试，用法见 docs/agents/testing.md
 ]
 DEP004 = [
     "psutil",
-    "anyio",          # 回归测试直接构造 httpx 所用的 anyio 取消域
+    "anyio",
     "pytest",
     "coverage",
     "hypothesis",
     "_pytest",        # pytest 的内部模块，根 conftest 复用其选择参数解析器
     "pytest_asyncio", # pytest 的 asyncio 插件，测试内直接用 @pytest_asyncio.fixture（本规则按模块名匹配）
-    "respx",
     "blockbuster",    # 事件循环阻塞检测，tests/blocking_guard 护栏的拦截点来源
     "time_machine",   # scripts/e2e_record_backend.py 的 --perturb 前移系统时钟，核对 e2e 替身与录制日期无关
 ]

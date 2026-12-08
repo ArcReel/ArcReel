@@ -1,6 +1,6 @@
 """市场路由与官方服务的 HTTP 契约：安装上报、评分代理与聚合代理。
 
-官方服务出站由 respx 在 transport 层拦截；安装上报是后台任务，ASGI 传输下随响应一并完成。
+官方服务出站由 capture_http() 在 transport 层拦截；安装上报是后台任务，ASGI 传输下随响应一并完成。
 """
 
 import json
@@ -9,9 +9,8 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
-import respx
 from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -34,6 +33,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, market, system_config
 from tests.factories import custom_endpoint_definition
 from tests.fakes import bind_session_factory
+from tests.http_capture import capture_http
 
 OFFICIAL_SERVICE = "https://official.test"
 OFFICIAL_KEY = "github:ArcReel/arcreel-market@HEAD"
@@ -41,7 +41,7 @@ OFFICIAL_INDEX = "https://raw.githubusercontent.com/ArcReel/arcreel-market/HEAD/
 OFFICIAL_DEFINITION = "https://raw.githubusercontent.com/ArcReel/arcreel-market/HEAD/endpoints/example/definition.json"
 CUSTOM_DEFINITION = "https://example.com/endpoints/example/definition.json"
 
-ClientFactory = Callable[..., AbstractAsyncContextManager[httpx.AsyncClient]]
+ClientFactory = Callable[..., AbstractAsyncContextManager[httpx2.AsyncClient]]
 
 
 def _source(source_id: int, *, kind: str, canonical_key: str, index_url: str, slugs: list[str]) -> MarketSource:
@@ -100,9 +100,9 @@ async def market_client_factory(
             yield session
 
     @asynccontextmanager
-    async def factory(base_url: str = OFFICIAL_SERVICE) -> AsyncGenerator[httpx.AsyncClient]:
+    async def factory(base_url: str = OFFICIAL_SERVICE) -> AsyncGenerator[httpx2.AsyncClient]:
         app = FastAPI()
-        async with httpx.AsyncClient() as network:
+        async with httpx2.AsyncClient() as network:
             app.dependency_overrides[get_async_session] = session_override
             app.dependency_overrides[get_market_entry_service] = lambda: MarketEntryService(
                 session_factory, http_client=lambda: network
@@ -114,23 +114,23 @@ async def market_client_factory(
             app.include_router(market.router)
             app.include_router(custom_endpoints.router)
             register_error_handlers(app)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
                 yield client
 
     return factory
 
 
 async def _install(
-    client: httpx.AsyncClient, source_id: int = 1, overwrite_endpoint_id: int | None = None
-) -> httpx.Response:
+    client: httpx2.AsyncClient, source_id: int = 1, overwrite_endpoint_id: int | None = None
+) -> httpx2.Response:
     body: dict[str, Any] = {"definition_digest": definition_digest(custom_endpoint_definition())}
     if overwrite_endpoint_id is not None:
         body["overwrite_endpoint_id"] = overwrite_endpoint_id
     return await client.post(f"/market/sources/{source_id}/entries/example/install", json=body)
 
 
-async def _install_for_rating(client: httpx.AsyncClient) -> int:
-    with respx.mock(assert_all_called=True) as remote:
+async def _install_for_rating(client: httpx2.AsyncClient) -> int:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(OFFICIAL_DEFINITION).respond(json=custom_endpoint_definition())
         remote.post(f"{OFFICIAL_SERVICE}/api/v1/market/installs").respond(204)
         response = await _install(client)
@@ -144,7 +144,7 @@ async def test_rating_requires_current_local_installation(
 ):
     async with market_client_factory() as client:
         endpoint_id = await _install_for_rating(client) if previously_installed else None
-        with respx.mock(assert_all_called=False) as remote:
+        with capture_http() as remote:
             if endpoint_id is not None:
                 response = await client.delete(f"/custom-endpoints/{endpoint_id}")
                 assert response.status_code == 204, response.text
@@ -164,7 +164,7 @@ async def test_official_install_reports_once_with_instance_header(
     market_client_factory: ClientFactory, session_factory: async_sessionmaker[AsyncSession]
 ):
     async with market_client_factory() as client:
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.get(OFFICIAL_DEFINITION).respond(json=custom_endpoint_definition())
             report = remote.post(f"{OFFICIAL_SERVICE}/api/v1/market/installs").respond(204)
             installed = await _install(client)
@@ -187,15 +187,15 @@ async def test_official_install_reports_once_with_instance_header(
 
 @pytest.mark.parametrize(
     "failure",
-    [httpx.Response(503, json={"code": "instance_hash_unconfigured", "params": {}}), httpx.ReadTimeout("timed out")],
+    [httpx2.Response(503, json={"code": "instance_hash_unconfigured", "params": {}}), httpx2.ReadTimeout("timed out")],
 )
 async def test_install_succeeds_when_official_service_fails(
     market_client_factory: ClientFactory,
     session_factory: async_sessionmaker[AsyncSession],
-    failure: httpx.Response | Exception,
+    failure: httpx2.Response | Exception,
 ):
     async with market_client_factory() as client:
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.get(OFFICIAL_DEFINITION).respond(json=custom_endpoint_definition())
             report = remote.post(f"{OFFICIAL_SERVICE}/api/v1/market/installs").mock(side_effect=[failure])
             response = await _install(client)
@@ -217,7 +217,7 @@ async def test_no_outbound_to_official_service(
             await session.commit()
     source_id, definition_url = (2, CUSTOM_DEFINITION) if case == "third_party_source" else (1, OFFICIAL_DEFINITION)
     async with market_client_factory("" if case == "empty_url" else OFFICIAL_SERVICE) as client:
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.get(definition_url).respond(json=custom_endpoint_definition())
             response = await _install(client, source_id)
             assert response.status_code == 200, response.text
@@ -234,7 +234,7 @@ async def test_no_outbound_to_official_service(
 async def test_rating_is_forwarded_with_instance_header(market_client_factory: ClientFactory):
     async with market_client_factory() as client:
         await _install_for_rating(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             rating = remote.put(f"{OFFICIAL_SERVICE}/api/v1/market/ratings").respond(204)
             response = await client.put("/market/sources/1/entries/example/rating", json={"stars": 4})
             assert response.status_code == 204, response.text
@@ -256,7 +256,7 @@ async def test_rating_error_code_lands_in_local_response(
 ):
     async with market_client_factory() as client:
         await _install_for_rating(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.put(f"{OFFICIAL_SERVICE}/api/v1/market/ratings").respond(
                 status, json={"code": code, "params": params}
             )
@@ -265,13 +265,13 @@ async def test_rating_error_code_lands_in_local_response(
     assert response.json() == {"detail": detail, "diagnostic": {"official_service": {"code": code, "params": params}}}
 
 
-@pytest.mark.parametrize("failure", [httpx.Response(502, text="Bad Gateway"), httpx.ConnectTimeout("timed out")])
+@pytest.mark.parametrize("failure", [httpx2.Response(502, text="Bad Gateway"), httpx2.ConnectTimeout("timed out")])
 async def test_rating_reports_unreachable_official_service_without_retry(
-    market_client_factory: ClientFactory, failure: httpx.Response | Exception
+    market_client_factory: ClientFactory, failure: httpx2.Response | Exception
 ):
     async with market_client_factory() as client:
         await _install_for_rating(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             rating = remote.put(f"{OFFICIAL_SERVICE}/api/v1/market/ratings").mock(side_effect=[failure])
             response = await client.put("/market/sources/1/entries/example/rating", json={"stars": 3})
             assert rating.call_count == 1
@@ -291,7 +291,7 @@ async def test_rating_rejected_locally_without_outbound(
     market_client_factory: ClientFactory, path: str, stars: int, status: int, detail: str | None
 ):
     async with market_client_factory() as client:
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             response = await client.put(path, json={"stars": stars})
             assert remote.calls.call_count == 0
     assert response.status_code == status
@@ -301,7 +301,7 @@ async def test_rating_rejected_locally_without_outbound(
 
 async def test_aggregates_only_query_official_entries(market_client_factory: ClientFactory):
     async with market_client_factory() as client:
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             route = remote.post(f"{OFFICIAL_SERVICE}/api/v1/market/aggregates").respond(
                 json={
                     "items": [
@@ -333,9 +333,9 @@ async def test_aggregates_only_query_official_entries(market_client_factory: Cli
 @pytest.mark.parametrize(
     "failure",
     [
-        httpx.Response(200, json={"items": []}),
+        httpx2.Response(200, json={"items": []}),
         *(
-            httpx.Response(
+            httpx2.Response(
                 200,
                 json={
                     "items": [
@@ -355,15 +355,15 @@ async def test_aggregates_only_query_official_entries(market_client_factory: Cli
                 ("example", {"installs": 0, "rating_count": 0, "rating_average": None}),
             )
         ),
-        httpx.Response(503, json={"code": "instance_hash_unconfigured", "params": {}}),
-        httpx.ReadTimeout("timed out"),
+        httpx2.Response(503, json={"code": "instance_hash_unconfigured", "params": {}}),
+        httpx2.ReadTimeout("timed out"),
     ],
 )
 async def test_aggregates_failure_is_an_error_response(
-    market_client_factory: ClientFactory, failure: httpx.Response | Exception
+    market_client_factory: ClientFactory, failure: httpx2.Response | Exception
 ):
     async with market_client_factory() as client:
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.post(f"{OFFICIAL_SERVICE}/api/v1/market/aggregates").mock(side_effect=[failure])
             response = await client.get("/market/entries/aggregates")
     assert response.status_code in {502, 503}
@@ -382,14 +382,14 @@ async def test_aggregates_split_into_batches_of_one_hundred(
         ).cached_index
         await session.commit()
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(request: httpx2.Request) -> httpx2.Response:
         items = json.loads(request.content)["items"]
-        return httpx.Response(
+        return httpx2.Response(
             200, json={"items": [{**item, "installs": 1, "rating_count": 0, "rating_average": None} for item in items]}
         )
 
     async with market_client_factory() as client:
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             route = remote.post(f"{OFFICIAL_SERVICE}/api/v1/market/aggregates").mock(side_effect=respond)
             response = await client.get("/market/entries/aggregates")
             batch_sizes = [len(json.loads(call.request.content)["items"]) for call in route.calls]

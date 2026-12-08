@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import event, text
@@ -254,7 +254,7 @@ async def test_session_unbound_guard_penetrates_real_error_handler_and_never_tou
     async def _missing_segment() -> None:
         raise NotFoundError("segment_not_found", id="E1S01")
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         with pytest.raises(pytest.fail.Exception, match="Unbound default database access"):
             await client.get("/missing-segment")
 
@@ -293,8 +293,8 @@ async def test_real_lifespan_startup_request_shutdown_share_single_isolated_db_w
                     seeded_sources = (await session.execute(text("SELECT COUNT(*) FROM market_source"))).scalar_one()
                     assert seeded_sources >= 1
 
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app_module.app), base_url="http://test"
+                async with httpx2.AsyncClient(
+                    transport=httpx2.ASGITransport(app=app_module.app), base_url="http://test"
                 ) as client:
                     sources_resp = await client.get("/api/v1/market/sources")
                     assert sources_resp.status_code == 200, sources_resp.text

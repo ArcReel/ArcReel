@@ -182,7 +182,7 @@ async def test_antigravity_manifest_only_installs_the_version_it_describes(
     monkeypatch: pytest.MonkeyPatch, requested: str | None
 ) -> None:
     """Antigravity 清单只描述最新一版：指定其他版本时拒绝，而不是把最新制品登记成请求的版本。"""
-    import httpx
+    import httpx2
 
     from server.agent_runtime import cli_manager
 
@@ -191,13 +191,13 @@ async def test_antigravity_manifest_only_installs_the_version_it_describes(
         "version": "1.5.16",
         "platforms": {plat: {"url": "https://example.invalid/agy", "sha256": "a" * 64}},
     }
-    real_client = httpx.AsyncClient
+    real_client = httpx2.AsyncClient
 
     def _client(**kwargs):
         kwargs.pop("transport", None)
-        return real_client(transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=manifest)), **kwargs)
+        return real_client(transport=httpx2.MockTransport(lambda _req: httpx2.Response(200, json=manifest)), **kwargs)
 
-    monkeypatch.setattr(cli_manager.httpx, "AsyncClient", _client)
+    monkeypatch.setattr(cli_manager.httpx2, "AsyncClient", _client)
     if requested == "1.4.0":
         with pytest.raises(cli_manager.CliLifecycleError):
             await cli_manager.fetch_official_managed_artifact("acp", version=requested)

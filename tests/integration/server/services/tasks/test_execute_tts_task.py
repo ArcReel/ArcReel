@@ -1,13 +1,13 @@
 """旁白配音执行使用项目快照，不能付费调用回退模型。"""
 
 import pytest
-import respx
 
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.project.project_manager import ProjectManager
 from lib.speech.narration_config import NarrationConfigError
 from server.services.tasks import generation_context, generation_tasks
 from tests.fakes import bind_session_factory, use_project_manager
+from tests.http_capture import capture_http
 
 
 async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_factory, tmp_path, monkeypatch):
@@ -51,7 +51,7 @@ async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_facto
     use_project_manager(monkeypatch, manager)
     generation_context.invalidate_backend_cache()
     try:
-        with respx.mock, pytest.raises(NarrationConfigError) as caught:
+        with capture_http(), pytest.raises(NarrationConfigError) as caught:
             await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "旁白"})
         assert caught.value.code == "narration_tts_model_invalid"
         assert manager.load_project("demo") == original

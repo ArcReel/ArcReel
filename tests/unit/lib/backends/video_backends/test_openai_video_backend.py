@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import httpx
+import httpx2
 import pytest
 from openai import InternalServerError
 from openai.types.video_create_error import VideoCreateError
@@ -863,7 +863,7 @@ def _video_json(video_id: str, status: str) -> dict:
 class TestSubmittedBaseUrlReplay:
     """挂在自定义供应商下的 OpenAI 视频协议：提交时落下实际请求域名，续跑按该域名轮询与取件。
 
-    真实 SDK client，respx 在 transport 层拦截。
+    真实 SDK client，capture_http() 在 transport 层拦截。
     """
 
     async def test_generate_persists_request_base_url(self, tmp_path: Path):
@@ -871,12 +871,12 @@ class TestSubmittedBaseUrlReplay:
 
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
             router.post(f"{_RELAY_A}/videos").mock(
-                return_value=httpx.Response(200, json=_video_json("vid-a", "queued"))
+                return_value=httpx2.Response(200, json=_video_json("vid-a", "queued"))
             )
             router.get(f"{_RELAY_A}/videos/vid-a").mock(
-                return_value=httpx.Response(200, json=_video_json("vid-a", "completed"))
+                return_value=httpx2.Response(200, json=_video_json("vid-a", "completed"))
             )
-            router.get(f"{_RELAY_A}/videos/vid-a/content").mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get(f"{_RELAY_A}/videos/vid-a/content").mock(return_value=httpx2.Response(200, content=b"mp4"))
 
             await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=f"{_RELAY_A}/").generate(
                 VideoGenerationRequest(
@@ -891,13 +891,13 @@ class TestSubmittedBaseUrlReplay:
 
         with capture_http() as router, bounded_poll_clock():
             poll = router.get(f"{_RELAY_A}/videos/vid-a").mock(
-                return_value=httpx.Response(200, json=_video_json("vid-a", "completed"))
+                return_value=httpx2.Response(200, json=_video_json("vid-a", "completed"))
             )
             content = router.get(f"{_RELAY_A}/videos/vid-a/content").mock(
-                return_value=httpx.Response(200, content=b"resumed")
+                return_value=httpx2.Response(200, content=b"resumed")
             )
             current = router.get(url__regex=r"^https://relay-b\.example\.com/").mock(
-                return_value=httpx.Response(404, json={"error": {"message": "not found"}})
+                return_value=httpx2.Response(404, json={"error": {"message": "not found"}})
             )
 
             result = await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_B).resume_video(
@@ -916,14 +916,14 @@ class TestSubmittedBaseUrlReplay:
 
 
 class TestOpenAISubmitRetryBoundary:
-    """OpenAI SDK 视频创建提交边界：真实 AsyncOpenAI + respx 验证实际出站 POST 次数。"""
+    """OpenAI SDK 视频创建提交边界：真实 AsyncOpenAI + capture_http() 验证实际出站 POST 次数。"""
 
     @pytest.mark.parametrize("status", [502, 504])
     async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(self, tmp_path: Path, status: int):
         from lib.backends.video_backends.openai import OpenAIVideoBackend
 
         with capture_http() as router, bounded_poll_clock():
-            create = router.post(f"{_RELAY_A}/videos").mock(return_value=httpx.Response(status, text="bad gateway"))
+            create = router.post(f"{_RELAY_A}/videos").mock(return_value=httpx2.Response(status, text="bad gateway"))
 
             with pytest.raises(InternalServerError):
                 await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
@@ -934,7 +934,7 @@ class TestOpenAISubmitRetryBoundary:
 
     @pytest.mark.parametrize(
         "transport_exc",
-        [httpx.ReadTimeout("read timed out"), httpx.RemoteProtocolError("server disconnected")],
+        [httpx2.ReadTimeout("read timed out"), httpx2.RemoteProtocolError("server disconnected")],
         ids=["read-timeout", "remote-disconnect"],
     )
     async def test_transport_error_retries_single_layer_budget(self, tmp_path: Path, transport_exc: Exception):
@@ -952,22 +952,22 @@ class TestOpenAISubmitRetryBoundary:
                 )
 
         assert create.call_count == 3
-        if isinstance(transport_exc, httpx.ReadTimeout):
+        if isinstance(transport_exc, httpx2.ReadTimeout):
             assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
 
     @pytest.mark.parametrize(
         "first_failure",
         [
-            httpx.ConnectError("refused"),
-            httpx.ConnectTimeout("connect timed out"),
-            httpx.ReadTimeout("read timed out"),
-            httpx.Response(408, text="timeout"),
-            httpx.Response(409, text="conflict"),
-            httpx.Response(429, text="rate limited"),
-            httpx.Response(500, text="internal error"),
-            httpx.Response(502, text="bad gateway"),
-            httpx.Response(503, text="unavailable"),
-            httpx.Response(504, text="gateway timeout"),
+            httpx2.ConnectError("refused"),
+            httpx2.ConnectTimeout("connect timed out"),
+            httpx2.ReadTimeout("read timed out"),
+            httpx2.Response(408, text="timeout"),
+            httpx2.Response(409, text="conflict"),
+            httpx2.Response(429, text="rate limited"),
+            httpx2.Response(500, text="internal error"),
+            httpx2.Response(502, text="bad gateway"),
+            httpx2.Response(503, text="unavailable"),
+            httpx2.Response(504, text="gateway timeout"),
         ],
         ids=["connect-error", "connect-timeout", "read-timeout", "408", "409", "429", "500", "502", "503", "504"],
     )
@@ -976,12 +976,12 @@ class TestOpenAISubmitRetryBoundary:
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/videos").mock(
-                side_effect=[first_failure, httpx.Response(200, json=_video_json("vid-ok", "queued"))]
+                side_effect=[first_failure, httpx2.Response(200, json=_video_json("vid-ok", "queued"))]
             )
             router.get(f"{_RELAY_A}/videos/vid-ok").mock(
-                return_value=httpx.Response(200, json=_video_json("vid-ok", "completed"))
+                return_value=httpx2.Response(200, json=_video_json("vid-ok", "completed"))
             )
-            router.get(f"{_RELAY_A}/videos/vid-ok/content").mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get(f"{_RELAY_A}/videos/vid-ok/content").mock(return_value=httpx2.Response(200, content=b"mp4"))
 
             result = await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
                 VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
@@ -995,7 +995,7 @@ class TestOpenAISubmitRetryBoundary:
         from lib.backends.video_backends.openai import OpenAIVideoBackend
 
         with capture_http() as router, bounded_poll_clock():
-            create = router.post(f"{_RELAY_A}/videos").mock(return_value=httpx.Response(503, text="unavailable"))
+            create = router.post(f"{_RELAY_A}/videos").mock(return_value=httpx2.Response(503, text="unavailable"))
 
             with pytest.raises(InternalServerError):
                 await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
@@ -1012,7 +1012,7 @@ class TestOpenAISubmitRetryBoundary:
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/videos").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "rejected"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
             )
 
             with pytest.raises(APIStatusError) as ei:
@@ -1028,16 +1028,16 @@ class TestOpenAISubmitRetryBoundary:
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/videos").mock(
-                return_value=httpx.Response(200, json=_video_json("vid-poll", "queued"))
+                return_value=httpx2.Response(200, json=_video_json("vid-poll", "queued"))
             )
             retrieve = router.get(f"{_RELAY_A}/videos/vid-poll").mock(
                 side_effect=[
-                    httpx.Response(502, text="bad gateway"),
-                    httpx.ReadTimeout("poll timeout"),
-                    httpx.Response(200, json=_video_json("vid-poll", "completed")),
+                    httpx2.Response(502, text="bad gateway"),
+                    httpx2.ReadTimeout("poll timeout"),
+                    httpx2.Response(200, json=_video_json("vid-poll", "completed")),
                 ]
             )
-            router.get(f"{_RELAY_A}/videos/vid-poll/content").mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get(f"{_RELAY_A}/videos/vid-poll/content").mock(return_value=httpx2.Response(200, content=b"mp4"))
 
             result = await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
                 VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)

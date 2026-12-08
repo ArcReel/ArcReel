@@ -15,7 +15,7 @@ import wave
 from functools import partial
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from lib.backends.audio_backends import AudioSynthesisRequest
@@ -279,33 +279,33 @@ async def test_malformed_http_framing_does_not_leak_response_bytes(tmp_path: Pat
     assert not (tmp_path / "o.wav").exists()
 
 
-class _RaiseOnSend(httpx.AsyncBaseTransport):
+class _RaiseOnSend(httpx2.AsyncBaseTransport):
     """每次发送都抛同一个传输异常，并记下尝试次数：模拟请求在建立连接阶段就失败。"""
 
-    def __init__(self, error: httpx.RequestError) -> None:
+    def __init__(self, error: httpx2.RequestError) -> None:
         self.error = error
         self.attempts = 0
 
-    def __call__(self, inner: httpx.AsyncBaseTransport, /) -> httpx.AsyncBaseTransport:
+    def __call__(self, inner: httpx2.AsyncBaseTransport, /) -> httpx2.AsyncBaseTransport:
         return self
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         self.attempts += 1
         raise self.error
 
 
-class _KeepHttpsToLoopback(httpx.AsyncBaseTransport):
+class _KeepHttpsToLoopback(httpx2.AsyncBaseTransport):
     """把请求改投到本机端口但保留 https：对端不说 TLS，握手在线路上失败。"""
 
     def __init__(self, port: int) -> None:
         self.port = port
-        self._inner: httpx.AsyncBaseTransport | None = None
+        self._inner: httpx2.AsyncBaseTransport | None = None
 
-    def __call__(self, inner: httpx.AsyncBaseTransport, /) -> httpx.AsyncBaseTransport:
+    def __call__(self, inner: httpx2.AsyncBaseTransport, /) -> httpx2.AsyncBaseTransport:
         self._inner = inner
         return self
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         assert self._inner is not None
         request.url = request.url.copy_with(host="127.0.0.1", port=self.port)
         return await self._inner.handle_async_request(request)
@@ -334,16 +334,16 @@ def _assert_unreachable_without_raw_text(error: Exception | None) -> None:
     ("error", "record_code"),
     [
         (
-            httpx.ConnectError("[Errno 8] nodename nor servname provided, or not known"),
+            httpx2.ConnectError("[Errno 8] nodename nor servname provided, or not known"),
             "ark_agent_plan_tts_unreachable",
         ),
         (
-            httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"),
+            httpx2.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"),
             "ark_agent_plan_tts_unreachable",
         ),
-        (httpx.ConnectTimeout("timed out"), "timeout"),
-        (httpx.PoolTimeout("pool timed out"), "timeout"),
-        (httpx.ProxyError("407 Proxy Authentication Required"), "ark_agent_plan_tts_unreachable"),
+        (httpx2.ConnectTimeout("timed out"), "timeout"),
+        (httpx2.PoolTimeout("pool timed out"), "timeout"),
+        (httpx2.ProxyError("407 Proxy Authentication Required"), "ark_agent_plan_tts_unreachable"),
     ],
     ids=["dns", "tls-verify", "connect-timeout", "pool-timeout", "proxy"],
 )
@@ -364,7 +364,7 @@ async def test_connection_failures_become_a_localized_reason_after_retries(
 
 
 async def test_local_protocol_error_is_not_retried_and_never_logs_its_text(tmp_path: Path, caplog, poll_clock):
-    layer = _RaiseOnSend(httpx.LocalProtocolError("Illegal header value b'plan-key'"))
+    layer = _RaiseOnSend(httpx2.LocalProtocolError("Illegal header value b'plan-key'"))
     backend = ArkAgentPlanAudioBackend(api_key="plan-key", model=_MODEL, transport_layer=layer)
     with pytest.raises(ApiError) as caught:
         await backend.synthesize(_request(tmp_path))

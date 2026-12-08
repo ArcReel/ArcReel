@@ -1,8 +1,8 @@
-"""OpenAI 连通性探针单元测试（经共享连通性服务与 respx 拦截出站 HTTP）。"""
+"""OpenAI 连通性探针单元测试（经共享连通性服务与 capture_http() 拦截出站 HTTP）。"""
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 import pytest
 
 from lib.backends.connectivity import run_builtin_connectivity_check
@@ -111,7 +111,7 @@ class TestOpenAIConnectivityProbe:
 
     async def test_timeout_maps_to_timeout_error_code(self):
         with capture_http(assert_all_called=True) as http:
-            http.get(_DEFAULT_MODELS_URL).mock(side_effect=httpx.ReadTimeout("timed out"))
+            http.get(_DEFAULT_MODELS_URL).mock(side_effect=httpx2.ReadTimeout("timed out"))
             result = await run_builtin_connectivity_check("openai", {"api_key": "sk-test"}, _t)
 
         assert result is not None
@@ -120,7 +120,7 @@ class TestOpenAIConnectivityProbe:
 
     async def test_network_error_maps_to_network_error_code(self):
         with capture_http(assert_all_called=True) as http:
-            http.get(_DEFAULT_MODELS_URL).mock(side_effect=httpx.ConnectError("connection refused"))
+            http.get(_DEFAULT_MODELS_URL).mock(side_effect=httpx2.ConnectError("connection refused"))
             result = await run_builtin_connectivity_check("openai", {"api_key": "sk-test"}, _t)
 
         assert result is not None

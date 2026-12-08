@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
-import httpx
+import httpx2
 
 from lib.agent.cli_lifecycle import CliLease, CliPathInvalidError, CliPathUnsafeError, resolve_cli_executable
 from lib.agent.permissions import (
@@ -1934,7 +1934,7 @@ class CodexDriver:
             local_url = f"http://127.0.0.1:{state.expected_callback_port}{state.expected_callback_path}"
             if parsed.query:
                 local_url = f"{local_url}?{parsed.query}"
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False, trust_env=False) as client:
+            async with httpx2.AsyncClient(timeout=10.0, follow_redirects=False, trust_env=False) as client:
                 await client.get(local_url)
         elif code and code.strip():
             raise ValueError("Codex remote callback requires pasting the full localhost callback URL")

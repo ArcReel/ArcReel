@@ -1,4 +1,4 @@
-"""AudioBackend 家族测试：registry 注册/创建 + DashScopeAudioBackend（mock httpx，同步端点）
+"""AudioBackend 家族测试：registry 注册/创建 + DashScopeAudioBackend（mock httpx2，同步端点）
 + OpenAIAudioBackend（mock SDK client，/v1/audio/speech）+ extract_audio_url。"""
 
 from __future__ import annotations
@@ -14,9 +14,8 @@ from types import SimpleNamespace
 from typing import Any, NamedTuple
 from unittest.mock import patch
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 from lib.backends.artifact_download_guard import (
     AUDIO_ARTIFACT_MAX_BYTES,
@@ -38,7 +37,7 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import (
 from lib.backends.dashscope_shared import extract_audio_url
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from tests.fakes import captured_openai_clients
-from tests.http_capture import capture_http, only_request, request_json
+from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
 
 
@@ -86,31 +85,31 @@ _AUDIO_URL = "https://x/out.wav"
 
 
 class _DashScopeRoutes(NamedTuple):
-    synthesize: respx.Route
-    download: respx.Route
+    synthesize: HttpMockRoute
+    download: HttpMockRoute
 
 
 @contextmanager
 def _dashscope_audio_routes(
     *,
-    synth: httpx.Response | None = None,
-    download: httpx.Response | list[httpx.Response | Exception] | None = None,
+    synth: httpx2.Response | None = None,
+    download: httpx2.Response | list[httpx2.Response | Exception] | None = None,
     audio_url: str = _AUDIO_URL,
     synth_url: str = _SYNTH_URL,
 ) -> Generator[_DashScopeRoutes]:
     """DashScope TTS 的两条出站流：合成 POST 与音频 GET。
 
-    走 respx 在 transport 层拦截，断言对象是真实序列化后的请求（URL 拼接、鉴权头、body 编码
+    走 capture_http() 在 transport 层拦截，断言对象是真实序列化后的请求（URL 拼接、鉴权头、body 编码
     都在断言范围内），而不是客户端替身记录的调用参数。
     """
     with capture_http() as router:
         synth_route = router.post(synth_url)
-        synth_route.mock(return_value=synth or httpx.Response(200, json={"output": {"audio": {"url": audio_url}}}))
+        synth_route.mock(return_value=synth or httpx2.Response(200, json={"output": {"audio": {"url": audio_url}}}))
         download_route = router.get(audio_url)
         if isinstance(download, list):
             download_route.mock(side_effect=download)
         else:
-            download_route.mock(return_value=download or httpx.Response(200, content=b"fake-audio"))
+            download_route.mock(return_value=download or httpx2.Response(200, content=b"fake-audio"))
         yield _DashScopeRoutes(synthesize=synth_route, download=download_route)
 
 
@@ -153,7 +152,7 @@ class TestDashScopeAudioBackend:
     async def test_synthesize_request_and_download(self, tmp_path: Path):
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
-        with _dashscope_audio_routes(download=httpx.Response(200, content=b"audio-bytes")) as routes:
+        with _dashscope_audio_routes(download=httpx2.Response(200, content=b"audio-bytes")) as routes:
             b = DashScopeAudioBackend(api_key="sk", model="qwen3-tts-flash", base_url="https://dashscope.aliyuncs.com")
             out = tmp_path / "o.wav"
             result = await b.synthesize(
@@ -196,7 +195,7 @@ class TestDashScopeAudioBackend:
 
         out = tmp_path / "speech.wav"
         with _dashscope_audio_routes(
-            synth_url=synth_url, download=httpx.Response(200, content=bytes(streamed))
+            synth_url=synth_url, download=httpx2.Response(200, content=bytes(streamed))
         ) as routes:
             await backend_cls(api_key="sk").synthesize(
                 AudioSynthesisRequest(text="hi", output_path=out, voice="Cherry")
@@ -221,7 +220,7 @@ class TestDashScopeAudioBackend:
         self, tmp_path: Path, backend_cls: type[DashScopeAudioBackend], synth_url: str
     ):
         out = tmp_path / "speech.wav"
-        invalid_wav = httpx.Response(200, content=b"RIFF\x04\x00\x00\x00WAVE")
+        invalid_wav = httpx2.Response(200, content=b"RIFF\x04\x00\x00\x00WAVE")
         with (
             _dashscope_audio_routes(synth_url=synth_url, download=invalid_wav) as routes,
             pytest.raises(ValueError, match="Invalid WAV"),
@@ -249,12 +248,12 @@ class TestDashScopeAudioBackend:
     async def test_http_error_raises(self, tmp_path: Path):
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
-        with _dashscope_audio_routes(synth=httpx.Response(400, text="bad request")) as routes:
+        with _dashscope_audio_routes(synth=httpx2.Response(400, text="bad request")) as routes:
             b = DashScopeAudioBackend(api_key="sk")
-            with pytest.raises(httpx.HTTPStatusError) as excinfo:
+            with pytest.raises(httpx2.HTTPStatusError) as excinfo:
                 await b.synthesize(AudioSynthesisRequest(text="x", output_path=tmp_path / "e.wav", voice="Cherry"))
 
-        assert type(excinfo.value) is httpx.HTTPStatusError
+        assert type(excinfo.value) is httpx2.HTTPStatusError
         assert "bad request" not in str(excinfo.value)
         assert routes.synthesize.call_count == 1
         assert routes.download.call_count == 0
@@ -264,11 +263,11 @@ class TestDashScopeAudioBackend:
 
         host = "https://dashscope-503.example.com"
         with _dashscope_audio_routes(
-            synth=httpx.Response(400, text="bad request"),
+            synth=httpx2.Response(400, text="bad request"),
             synth_url=f"{host}/api/v1/services/aigc/multimodal-generation/generation",
         ) as routes:
             b = DashScopeAudioBackend(api_key="sk", base_url=host)
-            with pytest.raises(httpx.HTTPStatusError) as ei:
+            with pytest.raises(httpx2.HTTPStatusError) as ei:
                 await b.synthesize(AudioSynthesisRequest(text="x", output_path=tmp_path / "e.wav", voice="Cherry"))
 
         assert "503" in str(ei.value)
@@ -280,7 +279,7 @@ class TestDashScopeAudioBackend:
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         with _dashscope_audio_routes(
-            download=[httpx.ConnectError("transient"), httpx.Response(200, content=b"ok")]
+            download=[httpx2.ConnectError("transient"), httpx2.Response(200, content=b"ok")]
         ) as routes:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "d.wav"
@@ -294,7 +293,7 @@ class TestDashScopeAudioBackend:
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
         from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
-        with _dashscope_audio_routes(download=httpx.Response(200, content=b"")) as routes:
+        with _dashscope_audio_routes(download=httpx2.Response(200, content=b"")) as routes:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "empty.wav"
             with pytest.raises(RuntimeError, match="空内容"):
@@ -308,7 +307,7 @@ class TestDashScopeAudioBackend:
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         with _dashscope_audio_routes(
-            download=[httpx.Response(200, content=b""), httpx.Response(200, content=b"ok")]
+            download=[httpx2.Response(200, content=b""), httpx2.Response(200, content=b"ok")]
         ) as routes:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "recover.wav"
@@ -322,10 +321,10 @@ class TestDashScopeAudioBackend:
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
         signed_url = "https://x/out.wav?Expires=1&Signature=topsecret"
-        with _dashscope_audio_routes(audio_url=signed_url, download=httpx.Response(404)) as routes:
+        with _dashscope_audio_routes(audio_url=signed_url, download=httpx2.Response(404)) as routes:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "err.wav"
-            with pytest.raises(httpx.HTTPStatusError) as excinfo:
+            with pytest.raises(httpx2.HTTPStatusError) as excinfo:
                 await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice="Cherry"))
 
         assert "Signature" not in str(excinfo.value)
@@ -342,7 +341,7 @@ class TestDashScopeAudioBackend:
         out = GatedWritePath(tmp_path / "gated.wav").attach(gate)
         written = tmp_path / "gated.wav"
 
-        with _dashscope_audio_routes(download=httpx.Response(200, content=b"audio-bytes")):
+        with _dashscope_audio_routes(download=httpx2.Response(200, content=b"audio-bytes")):
             b = DashScopeAudioBackend(api_key="sk")
             steps = await cancel_during_write(
                 lambda: b.synthesize(AudioSynthesisRequest(text="你好", output_path=out, voice="Cherry")), gate
@@ -354,7 +353,7 @@ class TestDashScopeAudioBackend:
     async def test_download_over_audio_limit_is_rejected_without_retry(self, tmp_path: Path, poll_clock):
         from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 
-        oversized = httpx.Response(200, headers={"Content-Length": str(AUDIO_ARTIFACT_MAX_BYTES + 1)}, content=b"")
+        oversized = httpx2.Response(200, headers={"Content-Length": str(AUDIO_ARTIFACT_MAX_BYTES + 1)}, content=b"")
         with _dashscope_audio_routes(download=oversized) as routes:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "big.wav"
@@ -394,7 +393,7 @@ class _RecordingSpeechClient:
     @asynccontextmanager
     async def _create(self, **kwargs: Any) -> AsyncGenerator[SimpleNamespace]:
         self.requests.append(kwargs)
-        yield SimpleNamespace(http_response=httpx.Response(200, headers=self._headers, content=self._content))
+        yield SimpleNamespace(http_response=httpx2.Response(200, headers=self._headers, content=self._content))
 
 
 def _mock_speech_client(

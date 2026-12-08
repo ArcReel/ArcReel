@@ -12,7 +12,6 @@ import asyncio
 import base64
 import logging
 from dataclasses import replace
-from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -32,7 +31,6 @@ from lib.backends.backend_runtime import (
     should_retry_poll,
     submit_sdk,
 )
-from lib.backends.gemini_shared import disable_gemini_interactions_retries
 from lib.backends.providers import PROVIDER_GEMINI
 from lib.backends.video_backends.gemini import GeminiVideoBackend, write_atomically
 from lib.backends.video_backends.metering import video_usage
@@ -67,10 +65,6 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
 
     audio_track: ClassVar[VideoAudioMode] = VideoAudioMode.ALWAYS_ON
     default_model: ClassVar[str] = "gemini-omni-1.2-flash"
-
-    @cached_property
-    def _interactions(self):
-        return disable_gemini_interactions_retries(self._client.aio.interactions)
 
     @classmethod
     def describe_video_endpoint(cls, model: str, entry: CatalogEntry | None = None) -> Endpoint:
@@ -213,7 +207,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
             if self._rate_limiter:
                 await self._rate_limiter.acquire_async(self._video_model)
             await self._refresh_vertex_token()
-            return await self._interactions.create(
+            return await self._client.aio.interactions.create(
                 model=self._video_model,
                 input=parts,
                 response_format=response_format,
@@ -244,7 +238,7 @@ class GeminiInteractionsVideoBackend(GeminiVideoBackend):
 
     async def _get_interaction(self, interaction_id: str) -> Any:
         await self._refresh_vertex_token()
-        return await self._interactions.get(interaction_id)
+        return await self._client.aio.interactions.get(interaction_id)
 
     async def _poll_interaction(self, interaction: Any, request: VideoGenerationRequest) -> Any:
         """轮询到终态；``completed`` 之外的终态抛 ``RuntimeError``，瞬态错误只重试当次查询。"""

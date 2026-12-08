@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 
 from lib.agent.cli_lifecycle import CliLease, resolve_cli_executable
 from lib.agent.permissions import (
@@ -1191,7 +1191,7 @@ class ClaudeCodeDriver:
             local_url = f"http://127.0.0.1:{port}{parsed.path}"
             if parsed.query:
                 local_url = f"{local_url}?{parsed.query}"
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            async with httpx2.AsyncClient(timeout=10.0, follow_redirects=False) as client:
                 await client.get(local_url)
         elif code and code.strip():
             proc = state.process

@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -173,7 +173,7 @@ async def test_builtin_credential_with_default_endpoint_keeps_its_confirmed_bind
     )
     with capture_http() as router:
         submit = router.post(f"{ARK_DEFAULT}/contents/generations/tasks").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 400, json={"error": {"code": "InputImageSensitiveContentDetected", "message": "image rejected"}}
             )
         )

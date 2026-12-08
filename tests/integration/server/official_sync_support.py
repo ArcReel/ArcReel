@@ -1,4 +1,4 @@
-"""经应用启动时的入口跑一轮官方目录同步：上游发布的数据由 respx 供给，``done`` 成立后停掉同步循环。"""
+"""经应用启动时的入口跑一轮官方目录同步：上游发布的数据由 capture_http() 供给，``done`` 成立后停掉同步循环。"""
 
 from __future__ import annotations
 
@@ -9,15 +9,14 @@ import json
 from collections.abc import Callable
 from typing import Any
 
-import httpx
-import respx
+import httpx2
 from starlette.datastructures import State
 
 from arcreel_catalog_core import CatalogData, dump_entry
 from lib.catalog import official_sync
 from lib.catalog import query as catalog
 from server import app as server_app
-from tests.http_capture import capture_http
+from tests.http_capture import HttpMockRouter, capture_http
 
 NEWER = "2099-01-01T00:00:00Z"
 
@@ -25,7 +24,7 @@ NEWER = "2099-01-01T00:00:00Z"
 async def sync_as_app_starts_it(
     monkeypatch,
     db_factory,
-    serve: Callable[[respx.MockRouter], None],
+    serve: Callable[[HttpMockRouter], None],
     done: Callable[[], bool],
     *,
     worker: Any = None,
@@ -63,7 +62,7 @@ async def sync_as_app_starts_it(
         return official_sync.start_official_sync(session_factory, http_client, on_applied=after_applied)
 
     monkeypatch.setattr(server_app, "start_official_sync", start_sync)
-    async with httpx.AsyncClient() as client:
+    async with httpx2.AsyncClient() as client:
         with capture_http() as router:
             serve(router)
             task = server_app.start_catalog_sync(session_factory, lambda: client)
@@ -109,11 +108,11 @@ def _published_files(data: CatalogData) -> tuple[bytes, bytes]:
     return json.dumps(manifest).encode(), content
 
 
-def serve_dataset(data: CatalogData) -> Callable[[respx.MockRouter], None]:
+def serve_dataset(data: CatalogData) -> Callable[[HttpMockRouter], None]:
     """上游发布 ``data``。"""
     manifest, content = _published_files(data)
 
-    def serve(router: respx.MockRouter) -> None:
+    def serve(router: HttpMockRouter) -> None:
         router.get(official_sync.MANIFEST_URL).respond(content=manifest)
         router.get(official_sync.CATALOG_URL).respond(content=content)
 

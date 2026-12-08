@@ -1,7 +1,7 @@
 """自定义供应商可挂接的 Python 调用通道把注入的 transport 层交给自己的 HTTP 客户端。
 
 路径覆盖（docs/adr/0101）在 transport 层改写请求：注入层改写过的路径就是实际发出的路径，
-SDK（OpenAI、Anthropic、google-genai）与直连 httpx 的调用通道都一样。
+SDK（OpenAI、Anthropic、google-genai）与直连 httpx2 的调用通道都一样。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
@@ -160,7 +160,7 @@ async def test_requests_leave_on_the_path_rewritten_by_the_injected_layer(call: 
     layer = PathPrefixRewrite("/", "/rewritten/")
     with capture_http() as router, bounded_poll_clock():
         rewritten = router.route(host="relay.example", path__startswith="/rewritten/").mock(
-            return_value=httpx.Response(400, json={"error": {"message": "stop here"}})
+            return_value=httpx2.Response(400, json={"error": {"message": "stop here"}})
         )
         with contextlib.suppress(Exception):
             await call(layer, tmp_path)

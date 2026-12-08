@@ -1,6 +1,6 @@
 """对象存储连接配置 API。
 
-boto3 / botocore 基于 urllib3，不经 httpx；对象存储的网络边界在 ``create_sdk_client`` 一处替换为内存替身。
+boto3 / botocore 基于 urllib3，不经 httpx2；对象存储的网络边界在 ``create_sdk_client`` 一处替换为内存替身。
 """
 
 from __future__ import annotations
@@ -9,9 +9,8 @@ import asyncio
 from collections.abc import Generator
 from typing import Any, ClassVar
 
-import httpx
+import httpx2
 import pytest
-import respx
 from botocore.exceptions import EndpointConnectionError, ParamValidationError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -27,6 +26,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, s3_client_error, use_object_storage_sdk
+from tests.http_capture import capture_http
 
 AK = "TEST-S3-AK-0001"
 SK = "TEST-S3-SECRET-0001"
@@ -230,9 +230,9 @@ async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_targe
         assert second_conn is not None
         assert second_conn.id > first_id
 
-    with respx.mock(assert_all_called=False) as http_mock:
+    with capture_http() as http_mock:
         http_mock.get(url__regex=r"^https://arcreel-relay-2\.example/.*").mock(
-            side_effect=lambda req: httpx.Response(
+            side_effect=lambda req: httpx2.Response(
                 200,
                 content=fake_s3["objects"][("arcreel-relay-2", req.url.path.lstrip("/"))][0],
             )
@@ -396,12 +396,12 @@ def test_connection_test_presigned_get_digest_mismatch_and_redacts_query(storage
     storage_api.put("/api/v1/object-storage/connection", json=_BODY)
     seen_headers: list[dict[str, str]] = []
 
-    with respx.mock(assert_all_called=False) as http_mock:
+    with capture_http() as http_mock:
 
-        def _tampered(req: httpx.Request) -> httpx.Response:
+        def _tampered(req: httpx2.Request) -> httpx2.Response:
             seen_headers.append(dict(req.headers))
             original = fake_s3["objects"][(_BODY["bucket"], req.url.path.lstrip("/"))][0]
-            return httpx.Response(200, content=bytes([original[0] ^ 1]) + original[1:])
+            return httpx2.Response(200, content=bytes([original[0] ^ 1]) + original[1:])
 
         http_mock.get(url__regex=r"^https://arcreel-relay\.example/.*").mock(side_effect=_tampered)
         resp = storage_api.post("/api/v1/object-storage/connection/test", headers={"Accept-Language": "zh"})
@@ -427,10 +427,10 @@ def test_connection_test_presigned_get_digest_mismatch_and_redacts_query(storage
 def test_connection_test_presigned_get_network_error_strips_presigned_query(storage_api: TestClient, fake_s3):
     storage_api.put("/api/v1/object-storage/connection", json=_BODY)
 
-    with respx.mock(assert_all_called=False) as http_mock:
+    with capture_http() as http_mock:
 
-        def _network_fail(req: httpx.Request) -> httpx.Response:
-            raise httpx.ConnectError(f"failed connecting to {req.url}", request=req)
+        def _network_fail(req: httpx2.Request) -> httpx2.Response:
+            raise httpx2.ConnectError(f"failed connecting to {req.url}", request=req)
 
         http_mock.get(url__regex=r"^https://arcreel-relay\.example/.*").mock(side_effect=_network_fail)
         resp = storage_api.post("/api/v1/object-storage/connection/test", headers={"Accept-Language": "zh"})
@@ -451,9 +451,9 @@ def test_probe_rejects_credential_bearing_provider_codes(storage_api, fake_s3, s
     code = "https://s3.example/key?X-Amz-Signature=secret-value"
     if step == "head_bucket":
         fake_s3["failures"]["head_bucket"] = s3_client_error(403, code)
-    with respx.mock(assert_all_called=False) as http_mock:
+    with capture_http() as http_mock:
         http_mock.get(url__regex=r"^https://arcreel-relay[.]example/.*").mock(
-            return_value=httpx.Response(403, text=f"<Error><Code>{code}</Code></Error>")
+            return_value=httpx2.Response(403, text=f"<Error><Code>{code}</Code></Error>")
         )
         response = storage_api.post("/api/v1/object-storage/connection/test")
     failed = next(entry for entry in response.json()["steps"] if entry["step"] == step)
@@ -473,9 +473,9 @@ async def test_connection_test_delete_failure_reports_residual_and_keeps_endpoin
         await session.commit()
 
     fake_s3["failures"]["delete_object"] = s3_client_error(403, "AccessDenied", "delete denied")
-    with respx.mock(assert_all_called=False) as http_mock:
+    with capture_http() as http_mock:
         http_mock.get(url__regex=r"^https://arcreel-relay\.example/.*").mock(
-            side_effect=lambda req: httpx.Response(
+            side_effect=lambda req: httpx2.Response(
                 200,
                 content=fake_s3["objects"][("arcreel-relay", req.url.path.lstrip("/"))][0],
             )
@@ -497,9 +497,9 @@ async def test_connection_test_delete_failure_reports_residual_and_keeps_endpoin
     assert storage_api.get("/api/v1/object-storage/connection").json()["connection"]["needs_endpoint_review"] is True
 
     fake_s3["failures"].clear()
-    with respx.mock(assert_all_called=False) as http_mock:
+    with capture_http() as http_mock:
         http_mock.get(url__regex=r"^https://arcreel-relay\.example/.*").mock(
-            side_effect=lambda req: httpx.Response(
+            side_effect=lambda req: httpx2.Response(
                 200,
                 content=fake_s3["objects"][("arcreel-relay", req.url.path.lstrip("/"))][0],
             )
@@ -560,7 +560,7 @@ async def test_presigned_timeout_still_deletes_probe(fake_s3):
         await asyncio.Event().wait()
         raise AssertionError("the probe deadline should interrupt the request")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(slow_response)) as http_client:
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(slow_response)) as http_client:
         result = await probe.probe_connection(
             ObjectStorageClient(config), http_client=http_client, timeout_factory=lambda seconds: deadline
         )
@@ -586,9 +586,9 @@ async def test_config_rotation_during_probe_preserves_review(storage_api, storag
             assert current is not None
             current.secret_access_key = NEW_SK
             await session.commit()
-        return httpx.Response(200, content=fake_s3["objects"][(_BODY["bucket"], request.url.path.lstrip("/"))][0])
+        return httpx2.Response(200, content=fake_s3["objects"][(_BODY["bucket"], request.url.path.lstrip("/"))][0])
 
-    with respx.mock() as http_mock:
+    with capture_http(assert_all_called=True) as http_mock:
         http_mock.get(url__regex=r"^https://arcreel-relay[.]example/.*").mock(side_effect=rotate_during_get)
         result = storage_api.post("/api/v1/object-storage/connection/test").json()
     assert result["success"]

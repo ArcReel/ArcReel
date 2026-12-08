@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 import pytest
 from PIL import Image
 
@@ -151,11 +151,11 @@ def _pixverse_entry(*, text_to_video: bool, first_frame: bool) -> CatalogEntry:
     return parse_entry(raw)
 
 
-def _submit_resp(task_id: str = "pv-task-1") -> httpx.Response:
-    return httpx.Response(200, json={"output": {"task_id": task_id, "task_status": "PENDING"}})
+def _submit_resp(task_id: str = "pv-task-1") -> httpx2.Response:
+    return httpx2.Response(200, json={"output": {"task_id": task_id, "task_status": "PENDING"}})
 
 
-def _poll_resp(status: str = "SUCCEEDED", *, duration: int | None = 6) -> httpx.Response:
+def _poll_resp(status: str = "SUCCEEDED", *, duration: int | None = 6) -> httpx2.Response:
     payload: dict[str, Any] = {"output": {"task_status": status}}
     if status == "SUCCEEDED":
         payload["output"]["video_url"] = VIDEO_DOWNLOAD_URL
@@ -164,7 +164,7 @@ def _poll_resp(status: str = "SUCCEEDED", *, duration: int | None = 6) -> httpx.
     elif status == "FAILED":
         payload["output"]["code"] = "InvalidParameter"
         payload["output"]["message"] = "bad prompt"
-    return httpx.Response(200, json=payload)
+    return httpx2.Response(200, json=payload)
 
 
 class TestPixVerseRequestsAndUrlSupply:
@@ -180,7 +180,7 @@ class TestPixVerseRequestsAndUrlSupply:
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("pv-t2v"))
             poll_route = router.get(f"{MAAS_HOST}/api/v1/tasks/pv-t2v").mock(return_value=_poll_resp(duration=8))
-            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"mp4-bytes"))
+            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"mp4-bytes"))
 
             result = await backend.generate(
                 VideoGenerationRequest(
@@ -232,7 +232,7 @@ class TestPixVerseRequestsAndUrlSupply:
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("pv-it2v"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/pv-it2v").mock(return_value=_poll_resp(duration=5))
-            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"mp4-it2v"))
+            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"mp4-it2v"))
 
             result = await backend.generate(
                 VideoGenerationRequest(
@@ -274,7 +274,7 @@ class TestPixVerseRequestsAndUrlSupply:
         with frozen_image_descriptors({remote_handle: descriptor}), capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("pv-remote"))
             router.get(f"{MAAS_HOST}/api/v1/tasks/pv-remote").mock(return_value=_poll_resp(duration=5))
-            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"ok"))
+            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"ok"))
 
             await backend.generate(
                 VideoGenerationRequest(
@@ -352,7 +352,7 @@ class TestPixVerseRequestsAndUrlSupply:
                 return_value=_submit_resp("pv-fb")
             )
             poll_route = router.get(f"{fallback_host}/api/v1/tasks/pv-fb").mock(return_value=_poll_resp(duration=4))
-            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"fb"))
+            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"fb"))
 
             await backend.generate(
                 VideoGenerationRequest(prompt="Fallback host", output_path=tmp_path / "fb.mp4", duration_seconds=4)
@@ -488,8 +488,8 @@ class TestPixVerseRetryResumeAndPricing:
         )
 
         with capture_http() as router, bounded_poll_clock():
-            submit_route = router.post(SUBMIT_URL).mock(return_value=httpx.Response(status_code, text="bad gateway"))
-            with pytest.raises(httpx.HTTPStatusError):
+            submit_route = router.post(SUBMIT_URL).mock(return_value=httpx2.Response(status_code, text="bad gateway"))
+            with pytest.raises(httpx2.HTTPStatusError):
                 await backend.generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=frame)
                 )
@@ -508,8 +508,8 @@ class TestPixVerseRetryResumeAndPricing:
         )
 
         with capture_http() as router, bounded_poll_clock():
-            timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx.ReadTimeout("timed out"))
-            with pytest.raises(httpx.ReadTimeout):
+            timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx2.ReadTimeout("timed out"))
+            with pytest.raises(httpx2.ReadTimeout):
                 await backend.generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=frame)
                 )
@@ -517,8 +517,8 @@ class TestPixVerseRetryResumeAndPricing:
         assert fake_url_supply.outcomes[-1] == (("lease-1",), "ambiguous")
 
         with capture_http() as router, bounded_poll_clock():
-            reject_route = router.post(SUBMIT_URL).mock(return_value=httpx.Response(400, json={"code": "Invalid"}))
-            with pytest.raises(httpx.HTTPStatusError):
+            reject_route = router.post(SUBMIT_URL).mock(return_value=httpx2.Response(400, json={"code": "Invalid"}))
+            with pytest.raises(httpx2.HTTPStatusError):
                 await backend.generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=frame)
                 )
@@ -540,7 +540,7 @@ class TestPixVerseRetryResumeAndPricing:
             router.get("https://ws-new.cn-beijing.maas.aliyuncs.com/api/v1/tasks/pv-persist").mock(
                 return_value=_poll_resp(duration=5)
             )
-            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=b"ok"))
+            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"ok"))
             await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "p.mp4", task_id="task-1"))
         assert persisted[0]["base_url"] == "https://ws-new.cn-beijing.maas.aliyuncs.com/api/v1"
 

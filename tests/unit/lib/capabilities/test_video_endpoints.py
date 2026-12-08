@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -126,7 +126,7 @@ async def test_fixed_workflow_keeps_its_duration_reason_across_model_and_setting
     )
     with capture_http() as router:
         submit = router.post("https://comfy.test/prompt").mock(
-            return_value=httpx.Response(400, json={"error": {"message": "stop"}})
+            return_value=httpx2.Response(400, json={"error": {"message": "stop"}})
         )
         with pytest.raises(ComfyuiError, match="comfyui_node_errors"):
             await backend.generate(

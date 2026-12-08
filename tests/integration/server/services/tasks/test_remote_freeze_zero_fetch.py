@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -460,11 +460,11 @@ async def test_image_edit_evicted_remote_url_endpoint_is_zero_get_zero_put(remot
     mark = len(env.s3.calls)
     with capture_http() as router:
         submit = router.post(DASHSCOPE_IMAGE_URL).mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"output": {"choices": [{"message": {"content": [{"image": DASHSCOPE_RESULT_URL}]}}]}}
             )
         )
-        router.get(DASHSCOPE_RESULT_URL).mock(return_value=httpx.Response(200, content=edited_bytes))
+        router.get(DASHSCOPE_RESULT_URL).mock(return_value=httpx2.Response(200, content=edited_bytes))
         outcome = await image_edit_tasks.execute_image_edit_task(
             "demo",
             "Alice",
@@ -527,10 +527,10 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
     mark = len(env.s3.calls)
     with capture_http() as router:
         submit = router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            return_value=httpx.Response(200, json={"code": 0, "data": {"task_id": "kling-job-1"}})
+            return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "kling-job-1"}})
         )
         router.get("https://api-beijing.klingai.com/v1/videos/image2video/kling-job-1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "code": 0,
@@ -541,7 +541,7 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
                 },
             )
         )
-        router.get("https://cdn.kling.test/v1.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+        router.get("https://cdn.kling.test/v1.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
         outcome = await generation_tasks.execute_video_task(
             "demo",
@@ -604,7 +604,7 @@ async def test_reference_video_submits_asset_uri_and_signed_url_without_fetch(re
     mark = len(env.s3.calls)
     with capture_http() as router:
         submit = ark_video_routes(router, "cgt-r2v-url-1", "https://ark-cdn.test/r2v-1.mp4", tokens=40)
-        router.get("https://ark-cdn.test/r2v-1.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+        router.get("https://ark-cdn.test/r2v-1.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
         await reference_video_tasks.execute_reference_video_task(
             "demo",
             "E1U1",
@@ -646,7 +646,7 @@ async def test_reference_video_only_fetches_inline_slot(remote_freeze_env: _Harn
     mark_inline = len(env.s3.calls)
     with capture_http() as router:
         submit = ark_video_routes(router, "cgt-r2v-inline-1", "https://ark-cdn.test/r2v-2.mp4", tokens=40)
-        router.get("https://ark-cdn.test/r2v-2.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+        router.get("https://ark-cdn.test/r2v-2.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
         await reference_video_tasks.execute_reference_video_task(
             "demo",
             "E1U1",
@@ -892,10 +892,10 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit(remote_freeze_
 
     with capture_http() as router, bounded_poll_clock():
         router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            return_value=httpx.Response(200, json={"code": 0, "data": {"task_id": "kling-resume-job-1"}})
+            return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "kling-resume-job-1"}})
         )
         router.get("https://api-beijing.klingai.com/v1/videos/image2video/kling-resume-job-1").mock(
-            side_effect=httpx.ConnectError("simulated crash during poll")
+            side_effect=httpx2.ConnectError("simulated crash during poll")
         )
         with pytest.raises(RuntimeError, match="simulated crash during poll"):
             await generation_tasks.execute_video_task(
@@ -920,10 +920,10 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit(remote_freeze_
     mark_resume = len(env.s3.calls)
     with capture_http() as router:
         resubmit = router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            return_value=httpx.Response(500, json={"message": "must not resubmit"})
+            return_value=httpx2.Response(500, json={"message": "must not resubmit"})
         )
         poll = router.get("https://api-beijing.klingai.com/v1/videos/image2video/kling-resume-job-1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "code": 0,
@@ -934,7 +934,7 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit(remote_freeze_
                 },
             )
         )
-        router.get("https://cdn.kling.test/resumed.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+        router.get("https://cdn.kling.test/resumed.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
         resumed = await resume_executor.execute_resume_video_task(task_row, job_id=persisted_job_id)
 
@@ -961,9 +961,9 @@ async def test_ambiguous_remote_submit_retains_lease(remote_freeze_env: _Harness
 
     with capture_http() as router, bounded_poll_clock():
         submit = router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            side_effect=httpx.ReadTimeout("ambiguous timeout after submit")
+            side_effect=httpx2.ReadTimeout("ambiguous timeout after submit")
         )
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await generation_tasks.execute_video_task(
                 "demo",
                 "E1S01",

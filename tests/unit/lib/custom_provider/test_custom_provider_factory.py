@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 from lib.backends.image_backends.ark import SEEDREAM_BACKENDS
@@ -130,7 +130,7 @@ class TestEndpointDispatch:
         assert isinstance(backend, CustomTextBackend)
         with capture_http() as router:
             route = router.post("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     headers={"content-type": "text/event-stream"},
                     text='data: {"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',

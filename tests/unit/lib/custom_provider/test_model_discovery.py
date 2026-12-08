@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 import pytest
 
 from tests.http_capture import capture_http, only_request
@@ -168,7 +168,7 @@ class TestDiscoverModelsOpenAI:
 
         with capture_http() as http:
             http.get("https://unreachable.example.com/v1/models").mock(
-                side_effect=httpx.ConnectError("Connection refused")
+                side_effect=httpx2.ConnectError("Connection refused")
             )
             with pytest.raises(Exception, match="Connection"):
                 await discover_models(
@@ -419,7 +419,7 @@ class TestDiscoverModelsAnthropic:
 
         with capture_http() as http:
             http.get(host="relay.example.com").respond(status_code=401, text="unauthorized sk-body-secret")
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            with pytest.raises(httpx2.HTTPStatusError) as exc_info:
                 await discover_models(discovery_format="anthropic", base_url=base_url, api_key="sk-ant")
 
         assert str(exc_info.value) == "401 response for https://relay.example.com/anthropic/v1/models"

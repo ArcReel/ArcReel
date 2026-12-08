@@ -8,7 +8,7 @@ from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import asdict
 from typing import cast
 
-import httpx
+import httpx2
 from google import genai
 from google.genai import types
 from google.genai.errors import ClientError
@@ -186,19 +186,19 @@ class GeminiTextBackend:
 
     @asynccontextmanager
     async def _session(self) -> AsyncGenerator[genai.client.AsyncClient]:
-        timeout = httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT)
+        timeout = httpx2.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT)
 
-        async def configure_timeout(wire: httpx.Request) -> None:
+        async def configure_timeout(wire: httpx2.Request) -> None:
             wire.extensions["timeout"] = timeout.as_dict()
 
         async with AsyncExitStack() as stack:
 
-            async def track_response(response: httpx.Response) -> None:
+            async def track_response(response: httpx2.Response) -> None:
                 stack.push_async_callback(response.aclose)
 
-            def build_http() -> httpx.AsyncClient:
+            def build_http() -> httpx2.AsyncClient:
                 http = layer_async_client(
-                    httpx.AsyncClient(
+                    httpx2.AsyncClient(
                         follow_redirects=True,
                         event_hooks={"request": [configure_timeout], "response": [track_response]},
                     ),

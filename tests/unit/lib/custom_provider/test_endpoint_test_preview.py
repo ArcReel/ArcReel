@@ -28,7 +28,7 @@ CREDENTIALS = EndpointTestCredentials(base_url="https://api.example.com", api_ke
 
 
 class TestCostsNothing:
-    """两种模式的卖点就是不外发：出站被 respx 全量拦截，任何一次请求都会当场抛错。"""
+    """两种模式的卖点就是不外发：出站被 capture_http() 全量拦截，任何一次请求都会当场抛错。"""
 
     def test_preview_sends_no_request(self):
         with capture_http() as router:

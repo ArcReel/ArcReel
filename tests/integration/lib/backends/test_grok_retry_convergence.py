@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import grpc
-import httpx
+import httpx2
 import pytest
 from xai_sdk.proto import deferred_pb2, image_pb2, image_pb2_grpc, video_pb2, video_pb2_grpc
 
@@ -127,7 +127,7 @@ async def test_grok_video_grpc_submit_retry_and_poll_isolation(tmp_path: Path):
             bounded_poll_clock(),
         ):
             dl = router.get("https://cdn.grok.test/vid.mp4").mock(
-                side_effect=[httpx.Response(503, text="cdn down"), httpx.Response(200, content=b"grok-mp4")]
+                side_effect=[httpx2.Response(503, text="cdn down"), httpx2.Response(200, content=b"grok-mp4")]
             )
             result = await GrokVideoBackend(api_key="xai-k").generate(
                 VideoGenerationRequest(prompt="cat", output_path=tmp_path / "gv.mp4", duration_seconds=5)
@@ -154,7 +154,7 @@ async def test_grok_video_grpc_submit_retry_and_poll_isolation(tmp_path: Path):
 
 @pytest.mark.parametrize(
     "download_failure",
-    [httpx.ReadTimeout("download timeout"), httpx.Response(502, text="bad gateway")],
+    [httpx2.ReadTimeout("download timeout"), httpx2.Response(502, text="bad gateway")],
     ids=["timeout", "5xx"],
 )
 @pytest.mark.usefixtures("_reap_grpc_aio_poller")
@@ -171,7 +171,7 @@ async def test_grok_image_download_failure_never_resubmits(tmp_path: Path, downl
             bounded_poll_clock(),
         ):
             dl = router.get("https://cdn.grok.test/out.png").mock(
-                side_effect=[download_failure, httpx.Response(200, content=image_bytes())]
+                side_effect=[download_failure, httpx2.Response(200, content=image_bytes())]
             )
             result = await GrokImageBackend(api_key="xai-k").generate(
                 ImageGenerationRequest(prompt="cat", output_path=tmp_path / "grok.png")

@@ -1,6 +1,6 @@
 """角色衍生资产图的生成任务：出站请求形态、准入拒绝、产物坐标与过期判定。
 
-判据落在真实发出去的那次请求上（respx 在 transport 层拦截），断言它是**以本体资产图为
+判据落在真实发出去的那次请求上（capture_http() 在 transport 层拦截），断言它是**以本体资产图为
 输入**的图像编辑请求，且守卫与反向约束经过资产图模版渲染。
 """
 
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
@@ -56,11 +56,11 @@ def _backend() -> DashScopeImageBackend:
 
 def _routes(router, *, result_bytes: bytes):
     submit = router.post(GENERATION_URL).mock(
-        return_value=httpx.Response(
+        return_value=httpx2.Response(
             200, json={"output": {"choices": [{"message": {"content": [{"image": RESULT_URL}]}}]}}
         )
     )
-    router.get(RESULT_URL).mock(return_value=httpx.Response(200, content=result_bytes))
+    router.get(RESULT_URL).mock(return_value=httpx2.Response(200, content=result_bytes))
     return submit
 
 

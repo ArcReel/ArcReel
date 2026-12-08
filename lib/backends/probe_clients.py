@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 
 from lib.backends.agnes_shared import agnes_base_url
 from lib.backends.dashscope_shared import dashscope_text_base_url
@@ -69,8 +69,8 @@ def validate_probe_base_url(raw: str | None) -> str:
     try:
         host = parsed.hostname
         _ = parsed.port
-        httpx.URL(cleaned)
-    except (ValueError, httpx.InvalidURL) as exc:
+        httpx2.URL(cleaned)
+    except (ValueError, httpx2.InvalidURL) as exc:
         raise ProbeConfigError("connectivity_error_invalid_endpoint", error_code="invalid_endpoint") from exc
     if parsed.scheme not in ("http", "https") or not host:
         raise ProbeConfigError("connectivity_error_invalid_endpoint", error_code="invalid_endpoint")
@@ -145,11 +145,11 @@ def open_openai_probe_client(
     )
     effective_key = key or "no-key"
 
-    def _enforce_auth_header(request: httpx.Request) -> None:
+    def _enforce_auth_header(request: httpx2.Request) -> None:
         enforce_openai_auth_header(request, cleaned_key=key)
 
     with (
-        httpx.Client(
+        httpx2.Client(
             timeout=timeout,
             follow_redirects=True,
             event_hooks={"request": [_enforce_auth_header]},

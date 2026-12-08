@@ -13,7 +13,7 @@ import wave
 from dataclasses import replace
 from functools import partial
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_catalog_core import parse_entry
@@ -211,14 +211,14 @@ async def test_incomplete_stream_records_a_failed_call_and_keeps_no_version(
     assert "plan-key" not in json.dumps(record) + caplog.text
 
 
-class _ConnectTimeoutLayer(httpx.AsyncBaseTransport):
+class _ConnectTimeoutLayer(httpx2.AsyncBaseTransport):
     """每次发送都在建立连接阶段超时。"""
 
-    def __call__(self, inner: httpx.AsyncBaseTransport, /) -> httpx.AsyncBaseTransport:
+    def __call__(self, inner: httpx2.AsyncBaseTransport, /) -> httpx2.AsyncBaseTransport:
         return self
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectTimeout("timed out")
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectTimeout("timed out")
 
 
 @pytest.mark.parametrize(("resource_id", "target"), _TARGETS)

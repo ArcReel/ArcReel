@@ -1,4 +1,4 @@
-"""DashScopeImageBackend 单元测试（respx 捕获出站请求，同步端点）。"""
+"""DashScopeImageBackend 单元测试（capture_http() 捕获出站请求，同步端点）。"""
 
 from __future__ import annotations
 
@@ -7,9 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 from lib.backends.http_status_errors import ProviderRejectedError
 from lib.backends.image_backends.base import (
@@ -21,23 +20,23 @@ from lib.backends.image_backends.base import (
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
-from tests.http_capture import capture_http, only_request, request_json
+from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
 _DEFAULT_HOST = "https://dashscope.aliyuncs.com"
 _IMAGE_PATH = "/api/v1/services/aigc/multimodal-generation/generation"
 
 
-def _img_response(url: str = "https://x/out.png") -> httpx.Response:
-    return httpx.Response(200, json={"output": {"choices": [{"message": {"content": [{"image": url}]}}]}})
+def _img_response(url: str = "https://x/out.png") -> httpx2.Response:
+    return httpx2.Response(200, json={"output": {"choices": [{"message": {"content": [{"image": url}]}}]}})
 
 
 @contextmanager
 def _generate_route(
-    response: httpx.Response,
+    response: httpx2.Response,
     download: AsyncMock,
     *,
     host: str = _DEFAULT_HOST,
-) -> Generator[respx.Route]:
+) -> Generator[HttpMockRoute]:
     """拦截建图 POST 并挡住产物下载，产出该路由供断言真实请求。"""
     with (
         capture_http() as router,
@@ -52,7 +51,7 @@ def _make_ref(tmp_path: Path, name: str) -> ReferenceImage:
     return ReferenceImage(path=str(p))
 
 
-def _sent_size(route: respx.Route) -> str:
+def _sent_size(route: HttpMockRoute) -> str:
     return request_json(only_request(route))["parameters"]["size"]
 
 
@@ -344,11 +343,11 @@ class TestCapabilityGating:
 class TestErrorResponse:
     async def test_http_error_surfaces_httpstatuserror(self, tmp_path: Path):
         download = AsyncMock()
-        with _generate_route(httpx.Response(400, text="bad request"), download) as route:
+        with _generate_route(httpx2.Response(400, text="bad request"), download) as route:
             from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
             b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
-            with pytest.raises(httpx.HTTPStatusError) as ei:
+            with pytest.raises(httpx2.HTTPStatusError) as ei:
                 await b.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
         assert ei.value.response.status_code == 400
         assert route.call_count == 1
@@ -359,12 +358,12 @@ class TestErrorResponse:
         host = "https://dashscope-503.example.com"
         with (
             bounded_poll_clock(),
-            _generate_route(httpx.Response(400, text="bad request"), download, host=host) as route,
+            _generate_route(httpx2.Response(400, text="bad request"), download, host=host) as route,
         ):
             from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
             b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0", base_url=host)
-            with pytest.raises(httpx.HTTPStatusError) as ei:
+            with pytest.raises(httpx2.HTTPStatusError) as ei:
                 await b.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
         assert "503" in str(ei.value)
         assert ei.value.response.status_code == 400
@@ -373,11 +372,11 @@ class TestErrorResponse:
 
     async def test_413_surfaces_httpstatuserror_no_retry(self, tmp_path: Path):
         download = AsyncMock()
-        with _generate_route(httpx.Response(413, text="Request Entity Too Large"), download) as route:
+        with _generate_route(httpx2.Response(413, text="Request Entity Too Large"), download) as route:
             from lib.backends.image_backends.dashscope import DashScopeImageBackend
 
             b = DashScopeImageBackend(api_key="sk", model="qwen-image-2.0")
-            with pytest.raises(httpx.HTTPStatusError) as ei:
+            with pytest.raises(httpx2.HTTPStatusError) as ei:
                 await b.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
         assert ei.value.response.status_code == 413
         assert route.call_count == 1
@@ -386,7 +385,7 @@ class TestErrorResponse:
     async def test_rejection_body_becomes_a_redacted_provider_reason(self, tmp_path: Path):
         """图像后端 4xx 与视频侧同路：拒因摘要脱敏截断后挂在异常上。"""
         download = AsyncMock()
-        rejection = httpx.Response(
+        rejection = httpx2.Response(
             400, json={"code": "DataInspectionFailed", "message": "input data may contain inappropriate content"}
         )
         with _generate_route(rejection, download):

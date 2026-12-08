@@ -6,9 +6,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
-import respx
 import sqlalchemy as sa
 from alembic.config import Config
 from sqlalchemy.orm import Session
@@ -19,6 +18,7 @@ from lib.custom_provider.backends import CustomVideoBackend
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from tests.custom_backend_support import create_custom_backend
 from tests.factories import image_bytes
+from tests.http_capture import capture_http
 
 _REFERENCE = "vidu-video-q3-reference"
 _MIX = "vidu-video-q3-mix"
@@ -101,16 +101,16 @@ def test_legacy_official_mix_upgrade_uses_the_existing_mix_request_contract(
         generate_audio=True,
         reference_images=[reference],
     )
-    with respx.mock(assert_all_mocked=True) as router:
+    with capture_http(assert_all_called=True) as router:
         submit = router.post("https://api.vidu.cn/ent/v2/reference2video").mock(
-            return_value=httpx.Response(200, json={"task_id": "local-job"})
+            return_value=httpx2.Response(200, json={"task_id": "local-job"})
         )
         router.get("https://api.vidu.cn/ent/v2/tasks/local-job/creations").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"state": "success", "creations": [{"url": "https://media.test/out.mp4"}]}
             )
         )
-        router.get("https://media.test/out.mp4").mock(return_value=httpx.Response(200, content=b"local video"))
+        router.get("https://media.test/out.mp4").mock(return_value=httpx2.Response(200, content=b"local video"))
 
         async def generate() -> None:
             for backend in backends:

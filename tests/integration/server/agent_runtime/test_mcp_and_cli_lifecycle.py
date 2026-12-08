@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -82,7 +82,7 @@ async def test_mcp_registry_api_crud_secret_encryption_and_project_override(
     manager.create_project("demo-proj")
     use_project_manager(monkeypatch, manager)
     test_app = _build_test_app(session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=test_app), base_url="http://test") as client:
         create_resp = await client.post(
             "/api/v1/mcp-servers",
             json={
@@ -157,8 +157,8 @@ async def test_import_marks_stripped_args_and_url_secrets_missing_on_readback(
         "http": {"url": "https://fixture-user:fixture-pw@mcp.example/mcp?exaApiKey=fixture-url-value&lang=en"},
     }
     (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
-    transport = httpx.ASGITransport(app=_build_test_app(session_factory))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    transport = httpx2.ASGITransport(app=_build_test_app(session_factory))
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
         listing = await client.get("/api/v1/mcp-servers/discover")
         imported = await client.post(
             "/api/v1/mcp-servers/import",
@@ -376,7 +376,7 @@ async def test_agent_cli_api_status_explicit_path_install_and_manual_policy(
     )
 
     test_app = _build_test_app(session_factory, cli_manager=cli_manager)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=test_app), base_url="http://test") as client:
         rel_resp = await client.put("/api/v1/agent/cli/claude_code/path", json={"cli_path": "relative/claude"})
         assert rel_resp.status_code == 422
 
@@ -436,7 +436,7 @@ async def test_embedded_registry_read_only(session_factory, monkeypatch, method,
     app = _build_test_app(session_factory)
     del app.dependency_overrides[get_current_user]
     base = "/api/v1/mcp-servers"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         client.headers["Authorization"] = "Bearer " + create_token("creator")
         if method in {"DELETE", "PATCH"}:
             seeded = await client.post(base, json={"name": "seeded", "command": "sample"})
@@ -458,7 +458,7 @@ async def test_embedded_agent_cannot_mint_api_key_to_reach_creator_routes(sessio
     app.include_router(api_keys_router, prefix="/api/v1")
     del app.dependency_overrides[get_current_user]
     stdio = {"name": "minted", "command": "sample", "enabled": True}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         embedded = {"Authorization": "Bearer " + create_token("embedded-agent")}
         assert (await client.post("/api/v1/api-keys", json={"name": "agent"}, headers=embedded)).status_code == 403
         assert (await client.get("/api/v1/api-keys", headers=embedded)).status_code == 403
@@ -476,7 +476,7 @@ async def test_project_scoped_writes_require_a_live_project(session_factory, mon
     manager.create_project("live")
     use_project_manager(monkeypatch, manager)
     app = _build_test_app(session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         stdio = {"name": "tools", "command": "sample", "scope": "project"}
         assert (await client.post("/api/v1/mcp-servers", json={**stdio, "scope_id": "gone"})).status_code == 404
         imported = await client.post(
@@ -489,7 +489,7 @@ async def test_project_scoped_writes_require_a_live_project(session_factory, mon
 
 async def test_registry_localized_validation(session_factory):
     app = _build_test_app(session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         base = "/api/v1/mcp-servers"
         for req, code in [
             ({"name": "arcreel", "command": "example"}, 422),
@@ -507,7 +507,7 @@ async def test_registry_localized_validation(session_factory):
 
 async def test_invalid_ipv6_url_is_422(session_factory):
     app = _build_test_app(session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         res = await client.post("/api/v1/mcp-servers", json={"name": "demo", "transport": "http", "url": "http://[::1"})
         assert res.status_code == 422
 
@@ -551,7 +551,7 @@ async def test_concurrent_patch_merges_secret_keys(concurrent_session_factory, t
         row = await McpServerRepository(db, data_root=tmp_path).create(name="example", command="example")
         await db.commit()
         url = f"/api/v1/mcp-servers/{row.id}"
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         results = await asyncio.gather(
             *(client.patch(url, json={"secret_headers": {key: "fixture"}}) for key in ("First", "Second", "Third"))
         )
@@ -619,7 +619,7 @@ async def test_cli_mutations_require_creator_identity(session_factory, tmp_path,
     app = _build_test_app(session_factory, cli_manager=manager)
     del app.dependency_overrides[get_current_user]
     monkeypatch.setenv("AUTH_ENABLED", "true")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         route = f"/api/v1/agent/cli/claude_code/{action}"
         for subject, expected in ((EMBEDDED_AGENT_SUB, 403), ("admin", 200)):
             headers = {"Authorization": f"Bearer {create_token(subject)}"}
@@ -637,7 +637,7 @@ async def test_cli_path_and_job_errors_follow_request_language(session_factory, 
     failed.fail(CliChecksumVerificationError("digest mismatch"))
     monkeypatch.setattr(manager, "get_job", lambda job_id: failed if job_id == "sample" else None)
     app = _build_test_app(session_factory, cli_manager=manager)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         for lang, expected in [("zh", "绝对路径"), ("en", "absolute path")]:
             response = await client.put(
                 "/api/v1/agent/cli/claude_code/path", json={"cli_path": "relative"}, headers={"Accept-Language": lang}
@@ -681,7 +681,7 @@ async def test_import_retains_disabled_codex_definition(session_factory, tmp_pat
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex/config.toml").write_text('[mcp_servers.paused]\ncommand="example"\nenabled=false\n')
     app = _build_test_app(session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         res = await client.post(
             "/api/v1/mcp-servers/import", json={"items": [{"source_cli": "codex", "name": "paused"}]}
         )
@@ -699,7 +699,7 @@ async def test_legacy_import_cannot_acknowledge_a_lost_argument_location(session
         await db.commit()
         row_id = row.id
     app = _build_test_app(session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         res = await client.patch(f"/api/v1/mcp-servers/{row_id}", json={"secret_env": {"arg:--token": "fixture"}})
         assert res.status_code == 422
         assert "重新导入" in res.json()["detail"]
@@ -714,7 +714,7 @@ async def test_legacy_literal_is_hidden_on_read_and_encrypted_on_editor_save(ses
         row.args_json = ["--token=old-literal-value"]
         await db.commit()
     app = _build_test_app(session_factory)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         listing = await client.get("/api/v1/mcp-servers")
         assert "old-literal-value" not in listing.text
         [visible] = listing.json()["servers"]
@@ -808,8 +808,8 @@ async def test_editor_header_with_default_reaches_claude(session_factory, tmp_pa
     template = "Bearer ${MCP_TOKEN:-offline}"
     protected = "${MCP_TOKEN:-sk-fixture-default}"
     literal = "literal-${MCP_TOKEN:-offline}"
-    transport = httpx.ASGITransport(app=_build_test_app(session_factory))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    transport = httpx2.ASGITransport(app=_build_test_app(session_factory))
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
         res = await client.post(
             "/api/v1/mcp-servers",
             json={

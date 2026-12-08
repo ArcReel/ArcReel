@@ -1,6 +1,8 @@
 import logging
 
 import httpx
+import httpx2
+import pytest
 
 from lib.infra.logging_config import _HANDLER_ATTR, setup_logging
 
@@ -50,13 +52,14 @@ class TestSetupLogging:
         our_handlers = [h for h in root.handlers if getattr(h, _HANDLER_ATTR, False)]
         assert len(our_handlers) == 1
 
-    def test_httpx_request_log_drops_signed_query(self, caplog):
+    @pytest.mark.parametrize("http_module", [httpx, httpx2])
+    def test_httpx_request_log_drops_signed_query(self, caplog, http_module):
         setup_logging()
         setup_logging()
-        httpx_logger = logging.getLogger("httpx")
+        httpx_logger = logging.getLogger(http_module.__name__)
         assert len([f for f in httpx_logger.filters if type(f).__name__ == "_StripUrlQueryFilter"]) == 1
-        url = httpx.URL("https://assets.example/a.png?X-Tos-Signature=TEST-SIGNATURE")
-        with caplog.at_level(logging.INFO, logger="httpx"):
+        url = http_module.URL("https://assets.example/a.png?X-Tos-Signature=TEST-SIGNATURE")
+        with caplog.at_level(logging.INFO, logger=http_module.__name__):
             httpx_logger.info('HTTP Request: %s %s "%s %d %s"', "GET", url, "HTTP/1.1", 200, "OK")
         assert "https://assets.example/a.png" in caplog.text
         assert "TEST-SIGNATURE" not in caplog.text

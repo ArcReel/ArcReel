@@ -210,7 +210,7 @@ async def finalize_external_image_leases(
 def is_definite_external_submit_rejection(exc: BaseException) -> bool:
     """判断提交阶段异常是否属于上游明确未受理（可安全按 ``rejected`` 立即清理租约）。
 
-    兼容 httpx、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
+    兼容 httpx2、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
     """
     if isinstance(exc, asyncio.CancelledError):
         return False

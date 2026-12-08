@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator
 
-import httpx
+import httpx2
 import pytest
-import respx
 from fastapi import FastAPI
 from sqlalchemy import event
 
@@ -25,6 +24,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import projects as projects_router
 from server.routers import system_config as system_config_router
 from tests.fakes import bind_session_factory, use_project_manager
+from tests.http_capture import capture_http
 
 
 def _openai_sse(text: str = "OK") -> str:
@@ -55,7 +55,7 @@ async def _seed_custom_text_provider(
 
 
 @pytest.fixture
-async def api_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
+async def api_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx2.AsyncClient]:
     bind_session_factory(monkeypatch, db_factory)
     test_app = FastAPI()
     register_error_handlers(test_app)
@@ -67,8 +67,8 @@ async def api_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
             yield session
 
     test_app.dependency_overrides[get_async_session] = _override_session
-    transport = httpx.ASGITransport(app=test_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+    transport = httpx2.ASGITransport(app=test_app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
         yield client
 
 
@@ -114,11 +114,11 @@ class TestTextReasoningTierResolution:
             )
 
         captured_bodies: list[dict] = []
-        with respx.mock(assert_all_called=False) as router:
+        with capture_http() as router:
 
-            def _handle(request: httpx.Request) -> httpx.Response:
+            def _handle(request: httpx2.Request) -> httpx2.Response:
                 captured_bodies.append(json.loads(request.content.decode()))
-                return httpx.Response(
+                return httpx2.Response(
                     200,
                     headers={"content-type": "text/event-stream"},
                     text=_openai_sse("OK"),
@@ -185,9 +185,9 @@ class TestTextReasoningTierResolution:
             await svc.set_setting("text_reasoning_effort_complex", "high")
 
         runtime = TextRuntime(ConfigResolver(db_factory))
-        with respx.mock(assert_all_called=False) as router:
+        with capture_http() as router:
             route = router.post("https://relay-4248.test/v1/chat/completions").mock(
-                return_value=httpx.Response(200, headers={"content-type": "text/event-stream"}, text=_openai_sse())
+                return_value=httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=_openai_sse())
             )
             with pytest.raises(UnsupportedReasoningEffortError):
                 await runtime.for_task(TextTaskType.SCRIPT)
@@ -196,7 +196,7 @@ class TestTextReasoningTierResolution:
 
 class TestTextModelConfigAndTestApi:
     async def test_capabilities_save_validation_and_connection_test_never_mutates_saved_config(
-        self, db_factory, api_client: httpx.AsyncClient, caplog
+        self, db_factory, api_client: httpx2.AsyncClient, caplog
     ):
         pid = await _seed_custom_text_provider(
             db_factory,
@@ -271,12 +271,12 @@ class TestTextModelConfigAndTestApi:
         assert "Choose an available level: low, medium" in spaced.json()["detail"]
 
         sent_payloads: list[dict] = []
-        with respx.mock(assert_all_called=False) as router:
+        with capture_http() as router:
             router.route(host="testserver").pass_through()
 
-            def _ok(request: httpx.Request) -> httpx.Response:
+            def _ok(request: httpx2.Request) -> httpx2.Response:
                 sent_payloads.append(json.loads(request.content.decode()))
-                return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=_openai_sse("OK"))
+                return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=_openai_sse("OK"))
 
             router.post("https://relay-4248.test/v1/chat/completions").mock(side_effect=_ok)
             test_ok = await api_client.post(
@@ -300,10 +300,10 @@ class TestTextModelConfigAndTestApi:
         assert after["text_reasoning_effort_simple"] == "low"
         assert after["text_reasoning_effort_complex"] == "medium"
 
-        with respx.mock(assert_all_called=False) as router:
+        with capture_http() as router:
             router.route(host="testserver").pass_through()
             route = router.post("https://relay-4248.test/v1/chat/completions").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     400,
                     json={
                         "error": {
@@ -342,7 +342,7 @@ async def test_explicit_custom_model_never_substitutes_default(db_factory, model
     )
     resolver = ConfigResolver(db_factory)
     selected = ProviderModel(pid, model)
-    with respx.mock() as router:
+    with capture_http(assert_all_called=True) as router:
         for operation in (inspect_text_model_capabilities, run_text_model_test):
             with pytest.raises(ValueError, match="custom text model not found or disabled"):
                 await operation(resolver, selected)

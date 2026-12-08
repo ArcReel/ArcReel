@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 import pytest
 
 from lib.object_storage.client import (
@@ -106,7 +106,7 @@ async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_
         assert info.size == len(payload)
 
         presigned = await client.presign_get(key, expires_seconds=300)
-        async with httpx.AsyncClient(trust_env=False) as http:
+        async with httpx2.AsyncClient(trust_env=False) as http:
             resp = await http.get(presigned)
         assert resp.status_code == 200
         assert resp.content == payload

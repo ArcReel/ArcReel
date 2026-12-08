@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from google.genai import errors as genai_errors
 from openai import APIStatusError as OpenAIAPIStatusError
@@ -60,16 +60,16 @@ class TestDirectHttpSubmitCounts:
     async def test_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
         backend = DashScopeImageBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
         with capture_http() as router, bounded_poll_clock():
-            route = router.post(self._SUBMIT_URL).mock(return_value=httpx.Response(status, text="transient"))
-            with pytest.raises(httpx.HTTPStatusError):
+            route = router.post(self._SUBMIT_URL).mock(return_value=httpx2.Response(status, text="transient"))
+            with pytest.raises(httpx2.HTTPStatusError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 3
 
     async def test_timeout_sends_three_attempts(self, tmp_path: Path):
         backend = DashScopeImageBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
         with capture_http() as router, bounded_poll_clock():
-            route = router.post(self._SUBMIT_URL).mock(side_effect=httpx.ReadTimeout("slow"))
-            with pytest.raises(httpx.ReadTimeout):
+            route = router.post(self._SUBMIT_URL).mock(side_effect=httpx2.ReadTimeout("slow"))
+            with pytest.raises(httpx2.ReadTimeout):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 3
 
@@ -78,9 +78,9 @@ class TestDirectHttpSubmitCounts:
         backend = DashScopeImageBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post(self._SUBMIT_URL).mock(
-                return_value=httpx.Response(status, json={"message": "rejected"})
+                return_value=httpx2.Response(status, json={"message": "rejected"})
             )
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(httpx2.HTTPStatusError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 1
 
@@ -90,14 +90,14 @@ class TestDirectHttpSubmitCounts:
         with capture_http() as router, bind_clock(clock):
             route = router.post(self._SUBMIT_URL).mock(
                 side_effect=[
-                    httpx.Response(429, headers={"Retry-After": "11"}, text="rate limited"),
-                    httpx.Response(
+                    httpx2.Response(429, headers={"Retry-After": "11"}, text="rate limited"),
+                    httpx2.Response(
                         200,
                         json={"output": {"choices": [{"message": {"content": [{"image": "https://cdn.test/a.png"}]}}]}},
                     ),
                 ]
             )
-            router.get("https://cdn.test/a.png").mock(return_value=httpx.Response(200, content=image_bytes()))
+            router.get("https://cdn.test/a.png").mock(return_value=httpx2.Response(200, content=image_bytes()))
             result = await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 2
         assert clock.sleeps == [11.0]
@@ -108,9 +108,9 @@ class TestDirectHttpSubmitCounts:
         backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://ark.test/api/v3/images/generations").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "transient"}})
             )
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(httpx2.HTTPStatusError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 3
 
@@ -119,7 +119,7 @@ class TestDirectHttpSubmitCounts:
         backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://ark.test/api/v3/images/generations").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "rejected"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
             )
             with pytest.raises(ProviderRejectedError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
@@ -134,7 +134,7 @@ class TestSdkSubmitCountsWithoutStacking:
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://openai.test/v1/images/generations").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "transient"}})
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
@@ -144,7 +144,7 @@ class TestSdkSubmitCountsWithoutStacking:
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://openai.test/v1/images/generations").mock(
-                side_effect=httpx.ReadTimeout("timeout")
+                side_effect=httpx2.ReadTimeout("timeout")
             )
             with pytest.raises(OpenAIAPITimeoutError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
@@ -155,7 +155,7 @@ class TestSdkSubmitCountsWithoutStacking:
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://openai.test/v1/images/generations").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "rejected"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
@@ -167,11 +167,11 @@ class TestSdkSubmitCountsWithoutStacking:
         with capture_http() as router, bind_clock(clock):
             route = router.post("https://openai.test/v1/images/generations").mock(
                 side_effect=[
-                    httpx.Response(429, headers={"Retry-After": "7"}, json={"error": {"message": "limit"}}),
-                    httpx.Response(200, json={"data": [{"url": "https://cdn.openai.test/out.png"}]}),
+                    httpx2.Response(429, headers={"Retry-After": "7"}, json={"error": {"message": "limit"}}),
+                    httpx2.Response(200, json={"data": [{"url": "https://cdn.openai.test/out.png"}]}),
                 ]
             )
-            router.get("https://cdn.openai.test/out.png").mock(return_value=httpx.Response(200, content=image_bytes()))
+            router.get("https://cdn.openai.test/out.png").mock(return_value=httpx2.Response(200, content=image_bytes()))
             await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 2
         assert clock.sleeps == [7.0]
@@ -189,7 +189,7 @@ class TestSdkSubmitCountsWithoutStacking:
         url = "https://gemini.test/v1beta/models/gemini-3.1-flash-image:generateContent"
         with capture_http() as router, bounded_poll_clock():
             route = router.post(url).mock(
-                return_value=httpx.Response(status, json={"error": {"code": status, "message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "transient"}})
             )
             with pytest.raises(genai_errors.APIError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
@@ -208,7 +208,7 @@ class TestSdkSubmitCountsWithoutStacking:
         url = "https://gemini.test/v1beta/models/gemini-3.1-flash-image:generateContent"
         with capture_http() as router, bounded_poll_clock():
             route = router.post(url).mock(
-                return_value=httpx.Response(status, json={"error": {"code": status, "message": "rejected"}})
+                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "rejected"}})
             )
             with pytest.raises(genai_errors.APIError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
@@ -219,7 +219,7 @@ class TestSdkSubmitCountsWithoutStacking:
         backend = OpenAIAudioBackend(api_key="sk-test", model="tts-1", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://openai.test/v1/audio/speech").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "transient"}})
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.synthesize(
@@ -232,7 +232,7 @@ class TestSdkSubmitCountsWithoutStacking:
         backend = OpenAIAudioBackend(api_key="sk-test", model="tts-1", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://openai.test/v1/audio/speech").mock(
-                return_value=httpx.Response(status, json={"error": {"message": "rejected"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.synthesize(
@@ -246,14 +246,14 @@ class TestRetrievalFailureNeverResubmits:
 
     @pytest.mark.parametrize(
         "download_failure",
-        [httpx.ReadTimeout("download timeout"), httpx.Response(503, text="cdn error")],
+        [httpx2.ReadTimeout("download timeout"), httpx2.Response(503, text="cdn error")],
         ids=["timeout", "5xx"],
     )
     async def test_dashscope_image_download_failure_never_resubmits(self, tmp_path: Path, download_failure):
         backend = DashScopeImageBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
         with capture_http() as router, bounded_poll_clock():
             submit = router.post("https://dashscope.test/api/v1/services/aigc/multimodal-generation/generation").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "output": {"choices": [{"message": {"content": [{"image": "https://cdn.ds.test/out.png"}]}}]}
@@ -261,7 +261,7 @@ class TestRetrievalFailureNeverResubmits:
                 )
             )
             dl = router.get("https://cdn.ds.test/out.png").mock(
-                side_effect=[download_failure, httpx.Response(200, content=image_bytes())]
+                side_effect=[download_failure, httpx2.Response(200, content=image_bytes())]
             )
             result = await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "ds.png"))
         assert submit.call_count == 1
@@ -272,7 +272,7 @@ class TestRetrievalFailureNeverResubmits:
             submit_exhaust = router.post(
                 "https://dashscope.test/api/v1/services/aigc/multimodal-generation/generation"
             ).mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "output": {"choices": [{"message": {"content": [{"image": "https://cdn.ds.test/fail.png"}]}}]}
@@ -290,17 +290,17 @@ class TestRetrievalFailureNeverResubmits:
 
     @pytest.mark.parametrize(
         "download_failure",
-        [httpx.ReadTimeout("download timeout"), httpx.Response(503, text="cdn down")],
+        [httpx2.ReadTimeout("download timeout"), httpx2.Response(503, text="cdn down")],
         ids=["timeout", "5xx"],
     )
     async def test_openai_image_url_branch_download_failure_never_resubmits(self, tmp_path: Path, download_failure):
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             submit = router.post("https://openai.test/v1/images/generations").mock(
-                return_value=httpx.Response(200, json={"data": [{"url": "https://cdn.openai.test/out.png"}]})
+                return_value=httpx2.Response(200, json={"data": [{"url": "https://cdn.openai.test/out.png"}]})
             )
             dl = router.get("https://cdn.openai.test/out.png").mock(
-                side_effect=[download_failure, httpx.Response(200, content=image_bytes())]
+                side_effect=[download_failure, httpx2.Response(200, content=image_bytes())]
             )
             result = await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "oa.png"))
         assert submit.call_count == 1
@@ -309,7 +309,7 @@ class TestRetrievalFailureNeverResubmits:
 
     @pytest.mark.parametrize(
         "retrieval_failure",
-        [httpx.ReadTimeout("retrieval timeout"), httpx.Response(503, text="upstream busy")],
+        [httpx2.ReadTimeout("retrieval timeout"), httpx2.Response(503, text="upstream busy")],
         ids=["timeout", "5xx"],
     )
     async def test_dashscope_async_video_poll_and_download_failure_never_resubmits(
@@ -318,19 +318,19 @@ class TestRetrievalFailureNeverResubmits:
         backend = DashScopeVideoBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
         with capture_http() as router, bounded_poll_clock():
             submit = router.post("https://dashscope.test/api/v1/services/aigc/video-generation/video-synthesis").mock(
-                return_value=httpx.Response(200, json={"output": {"task_id": "ds-job-4287"}})
+                return_value=httpx2.Response(200, json={"output": {"task_id": "ds-job-4287"}})
             )
             poll = router.get("https://dashscope.test/api/v1/tasks/ds-job-4287").mock(
                 side_effect=[
                     retrieval_failure,
-                    httpx.Response(
+                    httpx2.Response(
                         200,
                         json={"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.ds.test/vid.mp4"}},
                     ),
                 ]
             )
             dl = router.get("https://cdn.ds.test/vid.mp4").mock(
-                side_effect=[retrieval_failure, httpx.Response(200, content=b"fake-mp4")]
+                side_effect=[retrieval_failure, httpx2.Response(200, content=b"fake-mp4")]
             )
             result = await backend.generate(
                 VideoGenerationRequest(prompt="cat running", output_path=tmp_path / "out.mp4", duration_seconds=5)
@@ -342,12 +342,12 @@ class TestRetrievalFailureNeverResubmits:
 
 
 async def test_audio_body_disconnect_after_success_never_resubmits(tmp_path):
-    class BrokenStream(httpx.AsyncByteStream):
+    class BrokenStream(httpx2.AsyncByteStream):
         closed = False
 
         async def __aiter__(self):
             yield b"partial"
-            raise httpx.RemoteProtocolError("incomplete response")
+            raise httpx2.RemoteProtocolError("incomplete response")
 
         async def aclose(self):
             self.closed = True
@@ -355,8 +355,8 @@ async def test_audio_body_disconnect_after_success_never_resubmits(tmp_path):
     stream = BrokenStream()
     backend = OpenAIAudioBackend(api_key="sk-test", model="tts-1", base_url="https://openai.test/v1")
     with capture_http() as router, bounded_poll_clock():
-        route = router.post().mock(return_value=httpx.Response(200, stream=stream))
-        with pytest.raises(httpx.RemoteProtocolError):
+        route = router.post().mock(return_value=httpx2.Response(200, stream=stream))
+        with pytest.raises(httpx2.RemoteProtocolError):
             await backend.synthesize(
                 AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy")
             )
@@ -369,8 +369,8 @@ async def test_sdk_retry_warning_redacts_authorization(tmp_path, caplog):
     with capture_http() as router, bounded_poll_clock():
         route = router.post().mock(
             side_effect=[
-                httpx.Response(502, json={"error": {"message": "Authorization: Bearer sk-secret-test-token"}}),
-                httpx.Response(200, content=b"audio"),
+                httpx2.Response(502, json={"error": {"message": "Authorization: Bearer sk-secret-test-token"}}),
+                httpx2.Response(200, content=b"audio"),
             ]
         )
         await backend.synthesize(AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy"))
@@ -382,7 +382,7 @@ async def test_sdk_retry_warning_redacts_authorization(tmp_path, caplog):
 async def test_poll_warning_redacts_sdk_error(caplog):
     from lib.backends.backend_runtime import poll_with_retry, should_retry_poll
 
-    response = httpx.Response(502, request=httpx.Request("GET", "https://upstream.test/job"))
+    response = httpx2.Response(502, request=httpx2.Request("GET", "https://upstream.test/job"))
     error = OpenAIAPIStatusError("Authorization: Bearer sk-secret-test-token", response=response, body=None)
     calls = 0
 

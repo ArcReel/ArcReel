@@ -2,7 +2,7 @@
 
 生成侧的判据落在「发往图像供应商的那次请求」上，因此这里搭的是一条真实通路：真
 ``ProjectManager`` + 真 ``MediaGenerator`` + 真图像后端，只把记账账本换成不碰数据库的
-替身，出站流量交给 respx 在 transport 层拦截。
+替身，出站流量交给 capture_http() 在 transport 层拦截。
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 from PIL import Image
 
 from lib.artifacts.artifact_manifest import ArtifactKey
@@ -176,7 +176,7 @@ def run_derivative_generation(
     owner: str = "阿岚",
     derivative: str = "战斗装",
 ) -> bytes:
-    """跑一次真实的衍生资产图生成（出站请求由 respx 应答），返回落盘的图片字节。"""
+    """跑一次真实的衍生资产图生成（出站请求由 capture_http() 应答），返回落盘的图片字节。"""
     from lib.backends.image_backends.dashscope import DashScopeImageBackend
     from server.services.tasks import derivative_sheet_tasks
     from tests.http_capture import capture_http
@@ -188,11 +188,11 @@ def run_derivative_generation(
     result_bytes = solid_png_bytes(result_rgb)
     with capture_http() as router:
         router.post(GENERATION_URL).mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"output": {"choices": [{"message": {"content": [{"image": RESULT_URL}]}}]}}
             )
         )
-        router.get(RESULT_URL).mock(return_value=httpx.Response(200, content=result_bytes))
+        router.get(RESULT_URL).mock(return_value=httpx2.Response(200, content=result_bytes))
         asyncio.run(
             derivative_sheet_tasks.execute_character_derivative_task(
                 "demo", f"{owner}/{derivative}", {}, task_id="task-1"

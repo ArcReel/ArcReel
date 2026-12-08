@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.transport_layer import TransportLayer
@@ -32,11 +32,11 @@ def ark_auth_headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
 
 
-def ark_http_client(base_url: str, api_key: str, transport_layer: TransportLayer | None) -> httpx.AsyncClient:
+def ark_http_client(base_url: str, api_key: str, transport_layer: TransportLayer | None) -> httpx2.AsyncClient:
     return artifact_http_client(
         base_url=base_url,
         headers=ark_auth_headers(api_key),
-        timeout=httpx.Timeout(600.0, connect=60.0),
+        timeout=httpx2.Timeout(600.0, connect=60.0),
         follow_redirects=True,
         transport_layer=transport_layer,
     )

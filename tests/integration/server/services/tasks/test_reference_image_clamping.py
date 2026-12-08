@@ -6,7 +6,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 from PIL import Image
 
@@ -172,7 +172,7 @@ class TestLimitComesFromTheResolvedBackend:
 
         with capture_http() as router:
             route = router.post("https://api.vidu.com/ent/v2/reference2image").mock(
-                return_value=httpx.Response(400, json={"code": 1013, "message": "nope"})
+                return_value=httpx2.Response(400, json={"code": 1013, "message": "nope"})
             )
             with pytest.raises(ImageCapabilityError, match="image_reference_images_exceeded"):
                 await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
@@ -210,7 +210,7 @@ class TestGrokLaneLimit:
         Image.new("RGB", (8, 8), "red").save(buffer, format="PNG")
 
         with capture_http() as router:
-            router.get("https://grok.test/out.png").mock(return_value=httpx.Response(200, content=buffer.getvalue()))
+            router.get("https://grok.test/out.png").mock(return_value=httpx2.Response(200, content=buffer.getvalue()))
             with pytest.raises(ImageCapabilityError) as caught:
                 await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
             assert caught.value.params["limit"] == 5
@@ -269,9 +269,9 @@ class TestOpenRouterCatalogLimit:
         image_b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
 
         with capture_http() as router:
-            models = router.get(f"{self.BASE_URL}/images/models").mock(return_value=httpx.Response(200, json=catalog))
+            models = router.get(f"{self.BASE_URL}/images/models").mock(return_value=httpx2.Response(200, json=catalog))
             route = router.post(f"{self.BASE_URL}/images").mock(
-                return_value=httpx.Response(200, json={"data": [{"b64_json": image_b64}]})
+                return_value=httpx2.Response(200, json={"data": [{"b64_json": image_b64}]})
             )
             with pytest.raises(ImageCapabilityError) as caught:
                 await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)

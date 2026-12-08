@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
-import httpx
+import httpx2
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -263,8 +263,8 @@ def normalize_public_base_url(raw: str) -> str:
     if len(normalized) > _MAX_PUBLIC_BASE_URL_LENGTH:
         raise PublicBaseUrlInvalidError()
     try:
-        httpx.URL(normalized)
-    except httpx.InvalidURL as exc:
+        httpx2.URL(normalized)
+    except httpx2.InvalidURL as exc:
         raise PublicBaseUrlInvalidError() from exc
     return normalized
 

@@ -5,7 +5,7 @@ import json
 import os
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_market_core.video_backend_contract import (
@@ -259,8 +259,8 @@ class TestArkRetryBehavior:
 
         poll = router.get(_TASKS + "/cgt-retry-test").mock(
             side_effect=[
-                httpx.ConnectError("connection reset"),
-                httpx.Response(200, json=_ark_task_json("cgt-retry-test")),
+                httpx2.ConnectError("connection reset"),
+                httpx2.Response(200, json=_ark_task_json("cgt-retry-test")),
             ]
         )
         router.get(_ARK_VIDEO_URL).respond(200, content=b"video")
@@ -278,7 +278,10 @@ class TestArkRetryBehavior:
         output = tmp_path / "out.mp4"
 
         submit = router.post(_TASKS).mock(
-            side_effect=[httpx.ConnectError("connection refused"), httpx.Response(200, json={"id": "cgt-create-retry"})]
+            side_effect=[
+                httpx2.ConnectError("connection refused"),
+                httpx2.Response(200, json={"id": "cgt-create-retry"}),
+            ]
         )
 
         router.get(_TASKS + "/cgt-create-retry").respond(
@@ -298,8 +301,8 @@ class TestArkRetryBehavior:
         submit = ark_video_routes(router, "job", url)
         download = router.get(url).mock(
             side_effect=[
-                httpx.Response(400, json={"error": "video_not_ready"}),
-                httpx.Response(200, content=b"ready"),
+                httpx2.Response(400, json={"error": "video_not_ready"}),
+                httpx2.Response(200, content=b"ready"),
             ]
         )
         with bounded_poll_clock():
@@ -554,12 +557,12 @@ class TestArkSubmittedBaseUrlReplay:
     async def test_generate_persists_request_base_url(self, tmp_path):
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
             router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx.Response(200, json={"id": "cgt-a"})
+                return_value=httpx2.Response(200, json={"id": "cgt-a"})
             )
             router.get(f"{_RELAY_A}/contents/generations/tasks/cgt-a").mock(
-                return_value=httpx.Response(200, json=_ark_task_json("cgt-a"))
+                return_value=httpx2.Response(200, json=_ark_task_json("cgt-a"))
             )
-            router.get(_ARK_VIDEO_URL).mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get(_ARK_VIDEO_URL).mock(return_value=httpx2.Response(200, content=b"mp4"))
 
             await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=f"{_RELAY_A}/").generate(
                 VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", task_id="db-task-a")
@@ -570,12 +573,12 @@ class TestArkSubmittedBaseUrlReplay:
     async def test_resume_polls_submitted_base_url_after_config_change(self, tmp_path):
         with capture_http() as router, bounded_poll_clock():
             submitted = router.get(f"{_RELAY_A}/contents/generations/tasks/cgt-a").mock(
-                return_value=httpx.Response(200, json=_ark_task_json("cgt-a"))
+                return_value=httpx2.Response(200, json=_ark_task_json("cgt-a"))
             )
             current = router.get(url__regex=r"^https://relay-b\.example\.com/").mock(
-                return_value=httpx.Response(404, json={"error": {"code": "ResourceNotFound", "message": "not found"}})
+                return_value=httpx2.Response(404, json={"error": {"code": "ResourceNotFound", "message": "not found"}})
             )
-            router.get(_ARK_VIDEO_URL).mock(return_value=httpx.Response(200, content=b"resumed"))
+            router.get(_ARK_VIDEO_URL).mock(return_value=httpx2.Response(200, content=b"resumed"))
 
             result = await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_B).resume_video(
                 "cgt-a",
@@ -857,7 +860,7 @@ class TestArkProviderAssets:
         error = {"code": self._PRIVACY_CODE, "message": "input image may contain a real person"}
         with capture_http() as router:
             router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx.Response(400, json={"error": error})
+                return_value=httpx2.Response(400, json={"error": error})
             )
             with pytest.raises(ProviderInputImageRejectedError) as excinfo:
                 await backend.generate(request)
@@ -919,10 +922,10 @@ class TestArkSubmitRetryBoundary:
     async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(self, tmp_path, status: int):
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx.Response(status, text="bad gateway")
+                return_value=httpx2.Response(status, text="bad gateway")
             )
 
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(httpx2.HTTPStatusError):
                 await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
                 )
@@ -931,7 +934,7 @@ class TestArkSubmitRetryBoundary:
 
     @pytest.mark.parametrize(
         "transport_exc",
-        [httpx.ReadTimeout("read timed out"), httpx.RemoteProtocolError("server disconnected")],
+        [httpx2.ReadTimeout("read timed out"), httpx2.RemoteProtocolError("server disconnected")],
         ids=["read-timeout", "remote-disconnect"],
     )
     async def test_transport_error_retries_single_layer_budget(self, tmp_path, transport_exc: Exception):
@@ -946,34 +949,34 @@ class TestArkSubmitRetryBoundary:
                 )
 
         assert create.call_count == 3
-        if isinstance(transport_exc, httpx.ReadTimeout):
+        if isinstance(transport_exc, httpx2.ReadTimeout):
             assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
 
     @pytest.mark.parametrize(
         "first_failure",
         [
-            httpx.ConnectError("refused"),
-            httpx.ConnectTimeout("connect timed out"),
-            httpx.ReadTimeout("read timed out"),
-            httpx.Response(408, text="timeout"),
-            httpx.Response(409, text="conflict"),
-            httpx.Response(429, text="rate limited"),
-            httpx.Response(500, text="internal"),
-            httpx.Response(502, text="bad gateway"),
-            httpx.Response(503, text="unavailable"),
-            httpx.Response(504, text="gateway timeout"),
+            httpx2.ConnectError("refused"),
+            httpx2.ConnectTimeout("connect timed out"),
+            httpx2.ReadTimeout("read timed out"),
+            httpx2.Response(408, text="timeout"),
+            httpx2.Response(409, text="conflict"),
+            httpx2.Response(429, text="rate limited"),
+            httpx2.Response(500, text="internal"),
+            httpx2.Response(502, text="bad gateway"),
+            httpx2.Response(503, text="unavailable"),
+            httpx2.Response(504, text="gateway timeout"),
         ],
         ids=["connect-error", "connect-timeout", "read-timeout", "408", "409", "429", "500", "502", "503", "504"],
     )
     async def test_retryable_submit_errors_retry_and_succeed(self, tmp_path, first_failure):
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                side_effect=[first_failure, httpx.Response(200, json={"id": "cgt-ok"})]
+                side_effect=[first_failure, httpx2.Response(200, json={"id": "cgt-ok"})]
             )
             router.get(f"{_RELAY_A}/contents/generations/tasks/cgt-ok").mock(
-                return_value=httpx.Response(200, json=_ark_task_json("cgt-ok"))
+                return_value=httpx2.Response(200, json=_ark_task_json("cgt-ok"))
             )
-            router.get(_ARK_VIDEO_URL).mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get(_ARK_VIDEO_URL).mock(return_value=httpx2.Response(200, content=b"mp4"))
 
             result = await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                 VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
@@ -986,10 +989,10 @@ class TestArkSubmitRetryBoundary:
     async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(self, tmp_path):
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx.Response(503, text="unavailable")
+                return_value=httpx2.Response(503, text="unavailable")
             )
 
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(httpx2.HTTPStatusError):
                 await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
                 )
@@ -1000,7 +1003,7 @@ class TestArkSubmitRetryBoundary:
     async def test_deterministic_4xx_sends_single_post(self, tmp_path, status: int):
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx.Response(status, json={"error": {"code": "Invalid", "message": "rejected"}})
+                return_value=httpx2.Response(status, json={"error": {"code": "Invalid", "message": "rejected"}})
             )
 
             with pytest.raises(ProviderRejectedError) as ei:
@@ -1014,16 +1017,16 @@ class TestArkSubmitRetryBoundary:
     async def test_poll_still_retries_gateway_and_read_timeout_without_recreating(self, tmp_path):
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx.Response(200, json={"id": "cgt-poll"})
+                return_value=httpx2.Response(200, json={"id": "cgt-poll"})
             )
             poll = router.get(f"{_RELAY_A}/contents/generations/tasks/cgt-poll").mock(
                 side_effect=[
-                    httpx.Response(502, text="bad gateway"),
-                    httpx.ReadTimeout("poll timeout"),
-                    httpx.Response(200, json=_ark_task_json("cgt-poll")),
+                    httpx2.Response(502, text="bad gateway"),
+                    httpx2.ReadTimeout("poll timeout"),
+                    httpx2.Response(200, json=_ark_task_json("cgt-poll")),
                 ]
             )
-            router.get(_ARK_VIDEO_URL).mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get(_ARK_VIDEO_URL).mock(return_value=httpx2.Response(200, content=b"mp4"))
 
             result = await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
                 VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
@@ -1036,13 +1039,13 @@ class TestArkSubmitRetryBoundary:
     @pytest.mark.parametrize(
         ("response", "exc_match"),
         [
-            (httpx.Response(200, text="not-json"), r"Expecting value"),
-            (httpx.Response(200, json=["not", "a", "dict"]), r"缺少任务 ID"),
-            (httpx.Response(200, json={"id": ""}), r"缺少任务 ID"),
+            (httpx2.Response(200, text="not-json"), r"Expecting value"),
+            (httpx2.Response(200, json=["not", "a", "dict"]), r"缺少任务 ID"),
+            (httpx2.Response(200, json={"id": ""}), r"缺少任务 ID"),
         ],
     )
     async def test_2xx_parse_failure_broadcasts_resubmit_unsafe_and_raises_value_error(
-        self, tmp_path, response: httpx.Response, exc_match: str
+        self, tmp_path, response: httpx2.Response, exc_match: str
     ):
         unsafe_calls = 0
 
