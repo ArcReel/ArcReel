@@ -107,8 +107,8 @@ const RESTRICT_SCROLL_HEIGHT = {
 };
 
 const RESTRICT_VIEWPORT_BREAKPOINT = classGuards(
-  String.raw`/(^|[\s:])((max-|min-)?(sm|md|lg|xl|2xl)|(max-|min-)\[[^\]]+\]):/`,
-  "业务组件禁用视口断点前缀（sm: / md: / lg: / xl: / 2xl: / min-[...]: / max-[...]:）：外壳内一律用容器查询（@container 与 @md: 等），确需按视口切换的文件登记进 VIEWPORT_BREAKPOINT_ALLOWLIST。",
+  String.raw`/(^|[\s:])((max-|min-)?(sm|md|lg|xl|2xl)|(max-|min-)\[[^\]]+\]|\[@media\b[^\]]*width[^\]]*\]):/`,
+  "业务组件禁用视口断点前缀（sm: / md: / lg: / xl: / 2xl: / min-[...]: / max-[...]: / [@media(...width...)]:）：外壳内一律用容器查询（@container 与 @md: 等），确需按视口切换的文件登记进 VIEWPORT_BREAKPOINT_ALLOWLIST。",
 );
 
 const RESTRICT_MOTION_VARIANT = classGuards(
@@ -178,6 +178,42 @@ const RESTRICT_UI_PRIMITIVE_IMPORTS = {
 // 故为这几个原语单列不限类别的契约。新增条目前先确认该原语在 components/ui 中确实不带样式。
 const UNSTYLED_PRIMITIVES = ["Collapsible", "DialogTrigger", "InfoTipTrigger", "PopoverTrigger", "TooltipTrigger"];
 
+const FIXED_BW_COLOR_PREFIXES = [
+  "bg",
+  "text",
+  "border",
+  "border-x",
+  "border-y",
+  "border-s",
+  "border-e",
+  "border-t",
+  "border-r",
+  "border-b",
+  "border-l",
+  "ring",
+  "ring-offset",
+  "outline",
+  "divide",
+  "decoration",
+  "accent",
+  "caret",
+  "fill",
+  "stroke",
+  "from",
+  "via",
+  "to",
+  "shadow",
+  "inset-ring",
+  "inset-shadow",
+  "placeholder",
+];
+const DENY_FIXED_BW_COLORS = FIXED_BW_COLOR_PREFIXES.flatMap((prefix) => [
+  `${prefix}-black`,
+  `${prefix}-white`,
+  `${prefix}-black/*`,
+  `${prefix}-white/*`,
+]);
+
 const SHADCN_RULES = {
   "shadcn/no-restyle": [
     "error",
@@ -193,7 +229,7 @@ const SHADCN_RULES = {
         "num",
         "display-serif",
       ],
-      deny: ["*-black", "*-white", "*-black/*", "*-white/*"],
+      deny: DENY_FIXED_BW_COLORS,
       contracts: [{ pattern: `^(${UNSTYLED_PRIMITIVES.join("|")})$`, allow: ["*"] }],
     },
   ],

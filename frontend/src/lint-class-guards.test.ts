@@ -53,6 +53,10 @@ const LAYOUT_GUARDS = {
     code: literalFixture("max-md:hidden"),
     message: "业务组件禁用视口断点前缀",
   },
+  arbitraryMediaWidthBreakpoint: {
+    code: literalFixture("[@media(min-width:640px)]:grid"),
+    message: "业务组件禁用视口断点前缀",
+  },
   rawZIndex: { code: literalFixture("relative z-10"), message: "调用处不写数值层级" },
   arbitraryZIndex: { code: literalFixture("hover:z-[60]"), message: "调用处不写数值层级" },
   rawDuration: { code: literalFixture("transition-colors duration-150"), message: "时长与缓动只用 token" },
@@ -88,6 +92,7 @@ const LAYOUT_ENFORCED: Record<string, LayoutGuard[]> = {
     "arbitraryMinBreakpoint",
     "arbitraryMaxBreakpoint",
     "maxNamedBreakpoint",
+    "arbitraryMediaWidthBreakpoint",
   ),
   "src/actions/fixture.tsx": ALL_LAYOUT_GUARDS,
   "src/hooks/useModelCapabilities.ts": ALL_LAYOUT_GUARDS,
@@ -184,7 +189,7 @@ describe("类名守卫", () => {
 
     const deniedJsx = [
       `export const Responsive = () => (`,
-      `  <div className="flex md:grid min-[640px]:flex max-[48rem]:hidden">bad</div>`,
+      `  <div className="flex md:grid min-[640px]:flex max-[48rem]:hidden [@media(min-width:640px)]:grid">bad</div>`,
       `);`,
       "",
     ].join("\n");
@@ -197,7 +202,7 @@ describe("类名守卫", () => {
     const allowedCode = [
       `import { Button } from "@/components/ui/button";`,
       `export const Demo = () => (`,
-      `  <Button className="bg-card text-muted-foreground border-border shadow-sm shadow-overlay backdrop-blur-sm text-sm font-medium num display-serif">ok</Button>`,
+      `  <Button className="bg-card text-muted-foreground border-border shadow-sm shadow-overlay backdrop-blur-sm text-sm font-medium font-black hover:font-black num display-serif">ok</Button>`,
       `);`,
       "",
     ].join("\n");
