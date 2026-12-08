@@ -25,6 +25,7 @@ Create Date: 2026-12-08 16:00:00.000000
 
 import json
 import logging
+import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -516,9 +517,35 @@ def _rebuild_agent_connections_sqlite(bind: sa.Connection, pre_delete_hw: int) -
         )
 
 
+def _ensure_sqlite_ddl_transaction(bind: sa.Connection) -> None:
+    """Start an explicit SQLite transaction before DDL so failed upgrades roll back columns and data together."""
+    if bind.dialect.name != "sqlite":
+        return
+    raw = getattr(bind.connection, "dbapi_connection", None)
+    if raw is not None and not getattr(raw, "in_transaction", False):
+        bind.exec_driver_sql("BEGIN")
+
+
+def _effective_builtin_multiplier(bind: sa.Connection, provider_id: str) -> float:
+    raw = bind.scalar(
+        sa.text("SELECT value FROM provider_config WHERE provider = :provider AND key = 'price_multiplier'"),
+        {"provider": provider_id},
+    )
+    if isinstance(raw, str):
+        try:
+            parsed = float(raw.strip())
+        except ValueError:
+            return 1.0
+        if math.isfinite(parsed) and parsed >= 0:
+            return parsed
+    return 1.0
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     now = datetime.now(UTC)
+
+    _ensure_sqlite_ddl_transaction(bind)
 
     op.add_column(
         "agent_sessions",
@@ -543,6 +570,12 @@ def upgrade() -> None:
         default_conn_id = int(default_conn_val.strip())
 
     legacy_model = bind.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'anthropic_model'"))
+    saved_default_model_val = bind.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_model'"))
+    saved_default_model = (
+        saved_default_model_val.strip()
+        if isinstance(saved_default_model_val, str) and saved_default_model_val.strip()
+        else None
+    )
 
     all_conns = (
         bind.execute(
@@ -556,6 +589,10 @@ def upgrade() -> None:
         .mappings()
         .all()
     )
+    existing_conn_ids = {int(conn["id"]) for conn in all_conns}
+    effective_default_conn_id = default_conn_id if default_conn_id in existing_conn_ids else None
+    active_conn_id = next((int(conn["id"]) for conn in all_conns if conn["is_active"]), None)
+    default_model_owner_id = effective_default_conn_id if effective_default_conn_id is not None else active_conn_id
 
     for conn in all_conns:
         display_name = (conn["display_name"] or "").strip()
@@ -619,6 +656,12 @@ def upgrade() -> None:
         if not model and not session_models and wire_protocol == "anthropic" and isinstance(legacy_model, str):
             model = legacy_model.strip() or None
         all_models = ([model] if model else []) + session_models
+        if (
+            conn_id == default_model_owner_id
+            and saved_default_model is not None
+            and saved_default_model not in all_models
+        ):
+            all_models.append(saved_default_model)
 
         builtin_match = None
         if preset_id != "arcreel" and abs(multiplier - 1.0) <= 1e-9 and entry_binding is None:
@@ -626,14 +669,22 @@ def upgrade() -> None:
 
         if builtin_match is not None:
             builtin_pid, canonical_base_url, effective_billing = builtin_match
-            cred_id = _get_or_create_builtin_credential(
-                bind,
-                provider_id=builtin_pid,
-                name=str(conn["display_name"] or builtin_pid),
-                api_key=api_key,
-                base_url=canonical_base_url,
-                billing_mode=effective_billing,
-                now=now,
+            multiplier_compatible = (
+                effective_billing != "metered"
+                or abs(_effective_builtin_multiplier(bind, builtin_pid) - multiplier) <= 1e-9
+            )
+            cred_id = (
+                _get_or_create_builtin_credential(
+                    bind,
+                    provider_id=builtin_pid,
+                    name=str(conn["display_name"] or builtin_pid),
+                    api_key=api_key,
+                    base_url=canonical_base_url,
+                    billing_mode=effective_billing,
+                    now=now,
+                )
+                if multiplier_compatible
+                else None
             )
             if cred_id is not None:
                 migrated[conn_id] = _MigratedTarget(builtin_pid, "builtin", cred_id, wire_protocol, engine_kind, model)
@@ -702,9 +753,9 @@ def upgrade() -> None:
     )
 
     chosen_default_target: _MigratedTarget | None = None
-    if default_conn_id is not None and default_conn_id in migrated:
-        chosen_default_target = migrated[default_conn_id]
-    elif default_conn_id is None and migrated_active_id is not None and migrated_active_id in migrated:
+    if effective_default_conn_id is not None and effective_default_conn_id in migrated:
+        chosen_default_target = migrated[effective_default_conn_id]
+    elif effective_default_conn_id is None and migrated_active_id is not None and migrated_active_id in migrated:
         chosen_default_target = migrated[migrated_active_id]
 
     if chosen_default_target is not None:
@@ -812,7 +863,7 @@ def _restore_provider_connections(bind: sa.Connection, high_water: int) -> None:
     connections = sa.Table("agent_connections", sa.MetaData(), autoload_with=bind)
     used = set(bind.scalars(sa.select(connections.c.id)))
     defaults = dict(
-        bind.execute(sa.text("SELECT key, value FROM system_setting WHERE key LIKE 'agent_default_%'")).tuples().all()
+        bind.execute(sa.text("SELECT key, value FROM system_setting WHERE key LIKE 'agent_default_%'")).all()
     )
     reserved = {
         int(ns)

@@ -86,4 +86,11 @@ describe("AddCredentialModal", () => {
 
     expect(await screen.findByText("打开授权链接后输入一次性设备码：ABCD-1234")).toBeInTheDocument();
   });
+
+  it("disables submit before the initial OAuth probe confirms a logged-in account", () => {
+    vi.spyOn(API, "probeAgentOAuth").mockImplementation(() => new Promise(() => {}));
+    render(<AddCredentialModal open onSubmit={vi.fn()} onClose={vi.fn()} />);
+
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+  });
 });

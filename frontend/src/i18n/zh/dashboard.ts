@@ -1646,6 +1646,7 @@ export default {
   agent_oauth_submit_callback: "完成登录",
   diagnosis_cli_missing: "未检测到对应的引擎 CLI。",
   diagnosis_oauth_not_logged_in: "尚未登录对应的订阅账号。",
+  diagnosis_acp_handshake_failed: "本地 ACP 会话握手失败，请检查 CLI 参数或配置。",
   wakeup_terminal_result_title: "后台任务终态结果",
   wakeup_terminal_payload_details: "查看结构化结果详情",
   wakeup_reason_dispatch_unconfirmed_after_crash: "服务中断前未能确认智能体已接纳本次唤醒，已直接呈现终态结果且未重放任务。",

@@ -1692,6 +1692,7 @@ export default {
   agent_oauth_submit_callback: "Завершить вход",
   diagnosis_cli_missing: "Исполняемый файл CLI движка не найден.",
   diagnosis_oauth_not_logged_in: "Вход в аккаунт подписки не выполнен.",
+  diagnosis_acp_handshake_failed: "Не удалось установить локальную сессию ACP. Проверьте аргументы CLI или конфигурацию.",
   wakeup_terminal_result_title: "Итог фоновой задачи",
   wakeup_terminal_payload_details: "Показать структурированный результат",
   wakeup_reason_dispatch_unconfirmed_after_crash: "Подтвердить запуск пробуждения до перезапуска не удалось; показан итог без повтора задачи.",

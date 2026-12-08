@@ -317,6 +317,54 @@ async def test_unsafe_fallback_cli_path_during_probe_is_422_not_500(agent_config
 
 
 @pytest.mark.asyncio
+async def test_legacy_api_key_create_without_auth_mode_is_rejected_without_echoing_secret(
+    agent_config_client,
+) -> None:
+    secret = "sk-legacy-secret-do-not-echo"
+    resp = await agent_config_client.post(
+        "/api/v1/agent/connections",
+        json={"preset_id": "deepseek", "api_key": secret, "base_url": "https://api.deepseek.com/anthropic"},
+    )
+    assert resp.status_code == 422
+    assert secret not in resp.text
+    assert (await agent_config_client.get("/api/v1/agent/connections")).json()["connections"] == []
+
+
+@pytest.mark.asyncio
+async def test_local_acp_connection_test_fails_when_session_handshake_fails(
+    agent_config_app, agent_config_client
+) -> None:
+    from server.agent_runtime.driver import EngineAuthProbe
+
+    class FailingHandshakeAcpDriver(FakeEngineDriver):
+        async def probe_auth(self, *args, **kwargs):
+            return EngineAuthProbe(
+                engine_kind="acp",
+                cli_installed=True,
+                cli_path=sys.executable,
+                logged_in=False,
+                auth_method="acp",
+            )
+
+    registry = DriverRegistry({"acp": FailingHandshakeAcpDriver(engine_kind="acp")})
+    agent_config_app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+
+    created = await agent_config_client.post(
+        "/api/v1/agent/connections",
+        json={"auth_mode": "local_acp", "engine_kind": "acp", "cli_path": sys.executable, "display_name": "Bad ACP"},
+    )
+    assert created.status_code == 201
+    conn_id = created.json()["id"]
+
+    tested = await agent_config_client.post(f"/api/v1/agent/connections/{conn_id}/test")
+    assert tested.status_code == 200
+    payload = tested.json()
+    assert payload["overall"] == "fail"
+    assert payload["diagnosis"] == "acp_handshake_failed"
+    assert payload["messages_probe"]["success"] is False
+
+
+@pytest.mark.asyncio
 async def test_session_defaults_show_available_claude_permission_modes(agent_config_client, monkeypatch) -> None:
     set_effective_uid(monkeypatch, 0)
     path = "/api/v1/agent/session-defaults"

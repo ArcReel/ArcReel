@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import ReasoningEffort
@@ -410,7 +410,24 @@ class ConnectionListResponse(BaseModel):
     connections: list[ConnectionResponse]
 
 
+_LEGACY_API_KEY_CONNECTION_FIELDS: frozenset[str] = frozenset(
+    {
+        "api_key",
+        "base_url",
+        "protocol",
+        "from_custom_provider_id",
+        "haiku_model",
+        "sonnet_model",
+        "opus_model",
+        "subagent_model",
+        "multiplier",
+    }
+)
+
+
 class CreateConnectionRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     display_name: str | None = None
     auth_mode: AuthMode = "oauth"
     billing_mode: BillingMode | None = None
@@ -589,6 +606,15 @@ async def create_connection(
     _t: Translator,
     session: AsyncSession = Depends(get_async_session),
 ) -> ConnectionResponse:
+    legacy_fields = sorted(set((body.model_extra or {}).keys()) & _LEGACY_API_KEY_CONNECTION_FIELDS)
+    if legacy_fields:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Legacy API-key connection fields are no longer supported on /agent/connections "
+                f"({', '.join(legacy_fields)}); configure unified API providers instead."
+            ),
+        )
     try:
         auth_mode = normalize_auth_mode(body.auth_mode)
         billing_mode = normalize_billing_mode(body.billing_mode, auth_mode=auth_mode)
@@ -1181,15 +1207,19 @@ async def run_connection_test(
             )
         else:
             probe = await driver.probe_auth(cli_path=effective_cli_path, state_dir=conn.state_dir)
-    ok = probe.cli_installed and (probe.logged_in if conn.auth_mode == "oauth" else True)
+    ok = probe.cli_installed and probe.logged_in
     diagnosis: str | None = None
     error_msg: str | None = None
     if not probe.cli_installed:
         diagnosis = "cli_missing"
         error_msg = "CLI executable not found"
     elif not ok:
-        diagnosis = "oauth_not_logged_in"
-        error_msg = "CLI not logged in"
+        if conn.auth_mode == "local_acp":
+            diagnosis = "acp_handshake_failed"
+            error_msg = "Local ACP session handshake failed; check CLI arguments or configuration"
+        else:
+            diagnosis = "oauth_not_logged_in"
+            error_msg = "CLI not logged in"
     return TestConnectionResponseModel(
         overall="ok" if ok else "fail",
         messages_probe=ProbeResultModel(

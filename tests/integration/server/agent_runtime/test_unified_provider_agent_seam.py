@@ -102,6 +102,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             await cred_repo.create(
                 provider="ark-coding-plan", name="Ark Coding", api_key="sk-ark-coding", billing_mode="subscription"
             )
+            await cred_repo.create(provider="gemini-aistudio", name="Gemini AI Studio", api_key="AIza-test-key")
             await cred_repo.create(
                 provider="gemini-vertex", name="Vertex", credentials_path=str(tmp_path / "vertex.json")
             )
@@ -162,7 +163,9 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         opts = opts_resp.json()
         pids = [g["provider_id"] for g in opts["provider_groups"]]
         assert "gemini-vertex" not in pids
-        assert {"anthropic", "deepseek", "ark", "ark-coding-plan", cp_provider_id}.issubset(set(pids))
+        assert {"anthropic", "deepseek", "ark", "ark-coding-plan", "gemini-aistudio", cp_provider_id}.issubset(
+            set(pids)
+        )
         assert {c["id"] for c in opts["direct_connections"]} == {oauth_id, local.id}
 
         ark_coding_group = next(g for g in opts["provider_groups"] if g["provider_id"] == "ark-coding-plan")
@@ -384,6 +387,21 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         )
 
         await _wait_idle(service, ant_sid)
+        managed_ant = service.session_manager.sessions[ant_sid]
+        managed_ant.status = "running"
+        async with factory() as db:
+            await CredentialRepository(db).update(ant_cred_a_id, api_key="sk-ant-key-A-rotated-busy")
+            await db.commit()
+        from server.agent_runtime.session_manager import SessionBusyError
+
+        with pytest.raises(SessionBusyError):
+            await service.send_or_create("demo", "must not queue on stale key", session_id=ant_sid)
+        managed_ant.status = "idle"
+        await service.send_or_create("demo", "now idle reconnects with rotated key", session_id=ant_sid)
+        await _wait_idle(service, ant_sid)
+        assert claude.opened_specs[-1].api_binding is not None
+        assert claude.opened_specs[-1].api_binding.api_key == "sk-ant-key-A-rotated-busy"
+
         async with factory() as db:
             cred_repo = CredentialRepository(db)
             await cred_repo.delete(ant_cred_a_id)

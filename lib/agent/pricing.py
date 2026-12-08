@@ -3,8 +3,10 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from arcreel_catalog_core import normalize_model_name
 from lib.agent.protocols import AgentCredentialType, BillingMode, WireProtocol, validate_state_namespace
 from lib.backends.providers import PROVIDER_ANTHROPIC
+from lib.catalog import query as catalog
 from lib.config.url_utils import OFFICIAL_ANTHROPIC_BASE_URL
 
 
@@ -48,7 +50,17 @@ class AgentPricing:
     def matches_model(self, model: str | None) -> bool:
         if model is None or self.model is None:
             return True
-        return model.strip().casefold() == self.model.strip().casefold()
+        if normalize_model_name(model) == normalize_model_name(self.model):
+            return True
+        reported_entry = catalog.find_entry(model, media_type="text")
+        if reported_entry is None:
+            return False
+        primary_entry = catalog.find_entry(
+            self.model,
+            media_type="text",
+            binding=catalog.binding_key(self.entry_binding, "text"),
+        )
+        return primary_entry is not None and reported_entry.key == primary_entry.key
 
     def entry_binding_for(self, model: str | None = None) -> str | None:
         if self.entry_binding is None:

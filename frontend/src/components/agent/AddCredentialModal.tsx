@@ -293,7 +293,7 @@ export function AddCredentialModal({
       Boolean(pendingLoginId) ||
       Boolean(oauthProbeError && !detectedAccount) ||
       Boolean(completedLogin && !account?.account_ref && !account?.account_label) ||
-      (mode === "create" && oauthProbe !== null && !detectedAccount) ||
+      (mode === "create" && (probingOAuth || !detectedAccount)) ||
       (mode === "edit" && !form.isDirty(initial) && !accountChanged);
 
   const closeUnlessSubmitting = (nextOpen: boolean) => {

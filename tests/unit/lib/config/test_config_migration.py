@@ -44,8 +44,9 @@ async def test_migrate_provider_configs(db_session: AsyncSession, json_file: Pat
     assert config["api_key"] == "ark-test-key"
 
 
-async def test_migrate_system_settings(db_session: AsyncSession, json_file: Path):
-    await migrate_json_to_db(db_session, json_file.parent)
+async def test_migrate_system_settings(db_session: AsyncSession, json_file: Path, caplog: pytest.LogCaptureFixture):
+    with caplog.at_level("WARNING"):
+        await migrate_json_to_db(db_session, json_file.parent)
     repo = SystemSettingRepository(db_session)
     val = await repo.get("default_video_backend")
     assert val == "gemini-vertex/veo-3.1-fast-generate-001"
@@ -54,6 +55,8 @@ async def test_migrate_system_settings(db_session: AsyncSession, json_file: Path
     settings = await repo.get_all()
     assert "anthropic_api_key" not in settings
     assert "anthropic_base_url" not in settings
+    assert "anthropic_api_key" in caplog.text
+    assert "sk-ant-test" not in caplog.text
 
 
 async def test_migrate_renames_file(db_session: AsyncSession, json_file: Path):

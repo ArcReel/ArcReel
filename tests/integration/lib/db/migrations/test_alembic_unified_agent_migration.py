@@ -399,6 +399,88 @@ def test_credential_migration_failure_hides_bound_parameters(alembic_at):
     assert "fixture-key-redaction" not in str(error.value)
     assert "parameters hidden" in str(error.value)
 
+    engine = sa.create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        cols = {c["name"] for c in sa.inspect(conn).get_columns("agent_sessions")}
+        assert "source_kind" not in cols
+        conn.execute(sa.text("DROP TRIGGER refuse_credential"))
+    engine.dispose()
+
+    command.upgrade(cfg, "head")
+    engine = sa.create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        cols = {c["name"] for c in sa.inspect(conn).get_columns("agent_sessions")}
+        assert "source_kind" in cols
+        assert conn.execute(sa.text("SELECT display_name FROM custom_provider")).one() == ("Fixture",)
+    engine.dispose()
+
+
+def test_migration_preserves_saved_default_model_dangling_default_and_builtin_multiplier_conflict(alembic_at):
+    cfg, path = alembic_at("e5f3b9a8c412")
+    engine = sa.create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO provider_credential (provider, name, api_key, is_active, created_at, updated_at) "
+                "VALUES ('anthropic', 'Unified Ant', 'sk-shared', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO provider_config (provider, key, value, is_secret, updated_at) "
+                "VALUES ('anthropic', 'price_multiplier', '2.0', false, CURRENT_TIMESTAMP)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_connections "
+                "(id, user_id, auth_mode, preset_id, display_name, api_key, model, multiplier, is_active, created_at, updated_at) VALUES "
+                "(10, 'default', 'api_key', 'anthropic-official', 'Legacy Ant 1x', 'sk-shared', 'relay-a', 1.0, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),"
+                "(11, 'default', 'oauth', '__custom__', 'Inactive OAuth', '', NULL, 1.0, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO system_setting (key, value, updated_at) VALUES "
+                "('agent_default_connection_id', '999', CURRENT_TIMESTAMP),"
+                "('agent_default_model', 'relay-b', CURRENT_TIMESTAMP)"
+            )
+        )
+    engine.dispose()
+
+    command.upgrade(cfg, "head")
+    engine = sa.create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        assert (
+            conn.scalar(
+                sa.text("SELECT value FROM provider_config WHERE provider = 'anthropic' AND key = 'price_multiplier'")
+            )
+            == "2.0"
+        )
+        cp_id = conn.scalar(sa.text("SELECT id FROM custom_provider WHERE display_name = 'Legacy Ant 1x'"))
+        assert cp_id is not None
+        models = {
+            row[0]
+            for row in conn.execute(
+                sa.text("SELECT model_id FROM custom_provider_model WHERE provider_id = :pid"),
+                {"pid": cp_id},
+            ).fetchall()
+        }
+        assert {"relay-a", "relay-b"}.issubset(models)
+        assert (
+            conn.scalar(
+                sa.text("SELECT value FROM provider_config WHERE provider = :p AND key = 'price_multiplier'"),
+                {"p": f"custom-{cp_id}"},
+            )
+            is None
+        )
+        assert (
+            conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_provider_id'"))
+            == f"custom-{cp_id}"
+        )
+        assert conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_model'")) == "relay-b"
+    engine.dispose()
+
 
 async def test_empty_upgrade_can_downgrade_to_base(alembic_at):
     async with _database_at("e5f3b9a8c412", alembic_at) as (cfg, engine):

@@ -31,7 +31,7 @@ _SYSTEM_SETTING_KEYS: list[str] = [
     "video_generate_audio",
 ]
 
-_HANDLED_KEYS = {
+_RETIRED_ANTHROPIC_KEYS = (
     "anthropic_api_key",
     "anthropic_base_url",
     "anthropic_model",
@@ -39,6 +39,10 @@ _HANDLED_KEYS = {
     "anthropic_default_opus_model",
     "anthropic_default_sonnet_model",
     "claude_code_subagent_model",
+)
+
+_HANDLED_KEYS = {
+    *_RETIRED_ANTHROPIC_KEYS,
     "gemini_api_key",
     "gemini_base_url",
     "vertex_gcs_bucket",
@@ -122,6 +126,13 @@ async def migrate_json_to_db(session: AsyncSession, data_root: Path) -> None:
             await provider_repo.set(provider_id, "image_max_workers", str(image_max), is_secret=False)
         if video_max is not None and "video" in media_types:
             await provider_repo.set(provider_id, "video_max_workers", str(video_max), is_secret=False)
+
+    retired_present = sorted(key for key in _RETIRED_ANTHROPIC_KEYS if overrides.get(key) is not None)
+    if retired_present:
+        logger.warning(
+            "跳过已退场的旧版 Anthropic JSON 配置键（%s）；请改在统一 API 供应商中配置。",
+            ", ".join(retired_present),
+        )
 
     for key, value in overrides.items():
         if key not in _HANDLED_KEYS:

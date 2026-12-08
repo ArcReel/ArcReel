@@ -165,6 +165,7 @@ export type DiagnosisCode =
   | "timeout"
   | "cli_missing"
   | "oauth_not_logged_in"
+  | "acp_handshake_failed"
   | "unknown";
 
 export interface SuggestionAction {

@@ -1646,6 +1646,7 @@ export default {
   agent_oauth_submit_callback: "Complete login",
   diagnosis_cli_missing: "Engine CLI executable was not found.",
   diagnosis_oauth_not_logged_in: "Subscription account is not signed in.",
+  diagnosis_acp_handshake_failed: "Local ACP session handshake failed. Check the CLI arguments or configuration.",
   wakeup_terminal_result_title: "Background task result",
   wakeup_terminal_payload_details: "View structured payload",
   wakeup_reason_dispatch_unconfirmed_after_crash: "Wakeup acceptance could not be confirmed before restart; showing final result without replaying work.",

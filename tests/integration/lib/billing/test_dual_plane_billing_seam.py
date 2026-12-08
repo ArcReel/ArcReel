@@ -529,6 +529,72 @@ async def test_official_anthropic_submodel_fallback_uses_reported_model_pricing(
 
 
 @pytest.mark.parametrize("model_multiplier", [2.5, 0.0])
+async def test_primary_model_catalog_alias_keeps_frozen_binding_and_multiplier(session_factory, model_multiplier):
+    async with session_factory() as db:
+        cp = await CustomProviderRepository(db).create_provider(
+            display_name="Alias Proxy",
+            discovery_format="anthropic",
+            base_url="https://proxy.example.com/v1",
+            api_key="sk-proxy",
+            billing_mode="metered",
+            models=[
+                {
+                    "model_id": "claude-haiku-4-5",
+                    "display_name": "Claude Haiku 4.5",
+                    "endpoint": "anthropic-messages",
+                    "is_default": True,
+                    "is_enabled": True,
+                    "multiplier": model_multiplier,
+                    "entry_binding": "anthropic/claude-haiku-4-5",
+                }
+            ],
+        )
+        await db.commit()
+        runtime_source = await resolve_session_runtime_source(
+            db,
+            source_kind="provider",
+            provider_id=f"custom-{cp.id}",
+            credential_type="custom",
+            credential_id=cp.id,
+            wire_protocol="anthropic",
+            engine_kind="claude_code",
+            model="claude-haiku-4-5",
+        )
+        assert runtime_source.pricing.matches_model("claude-haiku-4-5-20251001") is True
+        assert runtime_source.pricing.entry_binding_for("claude-haiku-4-5-20251001") == "anthropic/claude-haiku-4-5"
+        assert runtime_source.pricing.model_multiplier_for("claude-haiku-4-5-20251001") == pytest.approx(
+            model_multiplier
+        )
+
+        repo = UsageRepository(db)
+        usage = (Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),)
+        ids = await repo.record_agent_turn(
+            project_name="demo",
+            session_id="sess-alias",
+            prompt="hello",
+            user_id="default",
+            provider=f"custom-{cp.id}",
+            pricing=runtime_source.pricing,
+            status=CallStatus.SUCCESS,
+            calls=[
+                AgentModelCall(
+                    model="claude-haiku-4-5-20251001",
+                    requests=usage,
+                    input_tokens=1_000_000,
+                    output_tokens=0,
+                    cache_read_tokens=0,
+                    cache_write_5m_tokens=0,
+                    cache_write_1h_tokens=0,
+                )
+            ],
+            billing_mode="metered",
+        )
+        row = await db.get(ApiCall, ids[0])
+        assert row is not None
+        assert row.cost_amount == pytest.approx(1.0 * model_multiplier)
+
+
+@pytest.mark.parametrize("model_multiplier", [2.5, 0.0])
 def test_builtin_subscription_video_quote_excludes_model_multiplier(model_multiplier):
     from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
 

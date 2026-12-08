@@ -1642,6 +1642,7 @@ export default {
   agent_oauth_submit_callback: "Hoàn tất đăng nhập",
   diagnosis_cli_missing: "Không tìm thấy tệp thực thi CLI của engine.",
   diagnosis_oauth_not_logged_in: "Chưa đăng nhập tài khoản gói thuê bao.",
+  diagnosis_acp_handshake_failed: "Bắt tay phiên ACP cục bộ thất bại. Hãy kiểm tra tham số CLI hoặc cấu hình.",
   wakeup_terminal_result_title: "Kết quả tác vụ nền",
   wakeup_terminal_payload_details: "Xem chi tiết dữ liệu kết quả",
   wakeup_reason_dispatch_unconfirmed_after_crash: "Không thể xác nhận lượt đánh thức trước khi khởi động lại; hiển thị kết quả cuối mà không chạy lại tác vụ.",

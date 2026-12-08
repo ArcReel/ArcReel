@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import hashlib
 import hmac
 import json
 import logging
@@ -368,14 +369,14 @@ class PendingApproval:
     submitting: bool = False
 
 
-_CREDENTIAL_FINGERPRINT_KEY = secrets.token_bytes(32)
+_CREDENTIAL_FINGERPRINT_SALT = secrets.token_bytes(16)
 
 
 def _credential_fingerprint(binding: UpstreamApiBinding | None) -> str | None:
     if binding is None:
         return None
     values = json.dumps((binding.api_key, binding.base_url, binding.billing_mode)).encode()
-    return hmac.digest(_CREDENTIAL_FINGERPRINT_KEY, values, "sha256").hex()
+    return hashlib.scrypt(values, salt=_CREDENTIAL_FINGERPRINT_SALT, n=16384, r=8, p=1).hex()
 
 
 def _same_credential_fingerprint(left: str | None, right: str | None) -> bool:
@@ -1521,14 +1522,14 @@ class SessionManager:
         async with resident.send_lock if resident else contextlib.nullcontext():
             current = self.sessions.get(session_id)
             if current is not None:
-                if (
-                    current is not resident
-                    or current.status == "running"
-                    or meta.source_kind != "provider"
-                    or _same_credential_fingerprint(
-                        current.credential_fingerprint, _credential_fingerprint(runtime_source.api_binding)
+                credential_changed = meta.source_kind == "provider" and not _same_credential_fingerprint(
+                    current.credential_fingerprint, _credential_fingerprint(runtime_source.api_binding)
+                )
+                if credential_changed and current.status == "running":
+                    raise SessionBusyError(
+                        "Credential was updated while a turn is running; retry once the current turn finishes."
                     )
-                ):
+                if current is not resident or current.status == "running" or not credential_changed:
                     return current
                 if not current.handle.capabilities.supports_cold_resume and await self.event_log_store.has_entries(
                     session_id
