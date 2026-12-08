@@ -52,6 +52,15 @@ def _decode_json(value: Any) -> Any:
     return value
 
 
+def _expected_entry_binding(raw_tier_bindings: Any) -> str | None:
+    parsed = _decode_json(raw_tier_bindings)
+    if isinstance(parsed, dict):
+        val = parsed.get("model")
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return None
+
+
 def _read_sqlite_baseline() -> _PreUpgradeBaseline:
     assert hashlib.sha256(_V040_DB.read_bytes()).hexdigest() == _V040_DB_SHA256
     conn = sqlite3.connect(_V040_DB)
@@ -95,8 +104,8 @@ def _read_sqlite_baseline() -> _PreUpgradeBaseline:
                 "FROM custom_provider ORDER BY id"
             ),
             custom_provider_models=fetch(
-                "SELECT id, provider_id, model_id, display_name, is_default, is_enabled, endpoint, multiplier "
-                "FROM custom_provider_model ORDER BY id"
+                "SELECT id, provider_id, model_id, display_name, is_default, is_enabled, endpoint, multiplier, "
+                "entry_binding FROM custom_provider_model ORDER BY id"
             ),
         )
     finally:
@@ -170,6 +179,9 @@ async def _assert_post_upgrade_contracts(
         assert {"ix_provider_credential_provider", "uq_provider_credential_one_active"} <= await conn.run_sync(
             _index_names, "provider_credential"
         )
+        assert {"ix_agent_connection_user", "uq_agent_connection_one_active_per_user"} <= await conn.run_sync(
+            _index_names, "agent_connections"
+        )
 
         batch_rows = (
             (
@@ -240,77 +252,223 @@ async def _assert_post_upgrade_contracts(
             (src["batch_id"], src["task_id"], src["unit_id"], bool(src["deduped"])) for src in baseline.batch_tasks
         ]
 
-        conn_rows = (
+        conn_columns = await conn.run_sync(_column_names, "agent_connections")
+        assert {
+            "protocol",
+            "engine_override",
+            "base_url",
+            "api_key",
+            "haiku_model",
+            "sonnet_model",
+            "opus_model",
+            "subagent_model",
+            "multiplier",
+            "tier_bindings",
+        }.isdisjoint(conn_columns)
+        assert {
+            "id",
+            "user_id",
+            "engine_kind",
+            "auth_mode",
+            "billing_mode",
+            "preset_id",
+            "display_name",
+            "model",
+            "is_active",
+            "cli_path",
+            "cli_args",
+        } <= conn_columns
+        assert (await conn.execute(text("SELECT id FROM agent_connections ORDER BY id"))).all() == []
+
+        custom_rows = (
             (
                 await conn.execute(
                     text(
-                        "SELECT id, user_id, engine_kind, auth_mode, protocol, billing_mode, preset_id, display_name, "
-                        "base_url, api_key, model, haiku_model, sonnet_model, opus_model, subagent_model, is_active, "
-                        "multiplier, tier_bindings, cli_args FROM agent_connections ORDER BY id"
+                        "SELECT id, display_name, base_url, api_key, discovery_format, image_max_workers, billing_mode "
+                        "FROM custom_provider ORDER BY id"
                     )
                 )
             )
             .mappings()
             .all()
         )
-        assert len(conn_rows) == len(baseline.agent_credentials) == 2
-        for migrated, src in zip(conn_rows, baseline.agent_credentials, strict=True):
-            assert (
-                migrated["id"],
-                migrated["user_id"],
-                migrated["engine_kind"],
-                migrated["auth_mode"],
-                migrated["protocol"],
-                migrated["billing_mode"],
-                migrated["preset_id"],
-                migrated["display_name"],
-                migrated["base_url"],
-                migrated["api_key"],
-                migrated["model"],
-                migrated["haiku_model"],
-                migrated["sonnet_model"],
-                migrated["opus_model"],
-                migrated["subagent_model"],
-                bool(migrated["is_active"]),
-                migrated["multiplier"],
-                _decode_json(migrated["tier_bindings"]),
-                migrated["cli_args"],
-            ) == (
+        original_cp_ids = {int(src["id"]) for src in baseline.custom_providers}
+        original_custom_rows = [r for r in custom_rows if int(r["id"]) in original_cp_ids]
+        migrated_custom_rows = [r for r in custom_rows if int(r["id"]) not in original_cp_ids]
+        assert [
+            (
+                r["id"],
+                r["display_name"],
+                r["base_url"],
+                r["api_key"],
+                r["discovery_format"],
+                r["image_max_workers"],
+                r["billing_mode"],
+            )
+            for r in original_custom_rows
+        ] == [
+            (
                 src["id"],
-                src["user_id"],
-                "claude_code",
-                "api_key",
-                "anthropic",
-                "metered",
-                src["preset_id"],
                 src["display_name"],
                 src["base_url"],
                 src["api_key"],
-                src["model"],
-                src["haiku_model"],
-                src["sonnet_model"],
-                src["opus_model"],
-                src["subagent_model"],
-                bool(src["is_active"]),
-                src["multiplier"],
-                _decode_json(src["tier_bindings"]),
-                None,
+                src["discovery_format"],
+                src["image_max_workers"],
+                "metered",
             )
+            for src in baseline.custom_providers
+        ]
+        assert len(migrated_custom_rows) == len(baseline.agent_credentials) == 2
+        migrated_cp_id_by_cred_id: dict[int, int] = {}
+        for migrated, src in zip(migrated_custom_rows, baseline.agent_credentials, strict=True):
+            assert (
+                migrated["display_name"],
+                migrated["base_url"],
+                migrated["api_key"],
+                migrated["discovery_format"],
+                migrated["image_max_workers"],
+                migrated["billing_mode"],
+            ) == (
+                src["display_name"],
+                src["base_url"],
+                src["api_key"],
+                "anthropic",
+                None,
+                "metered",
+            )
+            migrated_cp_id_by_cred_id[int(src["id"])] = int(migrated["id"])
+
+        custom_model_rows = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT id, provider_id, model_id, display_name, is_default, is_enabled, endpoint, "
+                        "multiplier, entry_binding FROM custom_provider_model ORDER BY id"
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        original_model_rows = [r for r in custom_model_rows if int(r["provider_id"]) in original_cp_ids]
+        migrated_model_rows = [r for r in custom_model_rows if int(r["provider_id"]) not in original_cp_ids]
+        assert [
+            (
+                r["id"],
+                r["provider_id"],
+                r["model_id"],
+                r["display_name"],
+                bool(r["is_default"]),
+                bool(r["is_enabled"]),
+                r["endpoint"],
+                r["multiplier"],
+                r["entry_binding"],
+            )
+            for r in original_model_rows
+        ] == [
+            (
+                src["id"],
+                src["provider_id"],
+                src["model_id"],
+                src["display_name"],
+                bool(src["is_default"]),
+                bool(src["is_enabled"]),
+                src["endpoint"],
+                src["multiplier"],
+                src["entry_binding"],
+            )
+            for src in baseline.custom_provider_models
+        ]
+        assert [
+            (
+                int(r["provider_id"]),
+                r["model_id"],
+                r["display_name"],
+                bool(r["is_default"]),
+                bool(r["is_enabled"]),
+                r["endpoint"],
+                r["multiplier"],
+                r["entry_binding"],
+            )
+            for r in migrated_model_rows
+        ] == [
+            (
+                migrated_cp_id_by_cred_id[int(src["id"])],
+                src["model"],
+                src["model"],
+                True,
+                True,
+                "anthropic-messages",
+                1.0,
+                _expected_entry_binding(src["tier_bindings"]),
+            )
+            for src in baseline.agent_credentials
+        ]
+
+        provider_config_rows = (
+            (
+                await conn.execute(
+                    text("SELECT provider, key, value, is_secret FROM provider_config ORDER BY provider, key")
+                )
+            )
+            .mappings()
+            .all()
+        )
+        expected_multiplier_rows = [
+            (
+                f"custom-{migrated_cp_id_by_cred_id[int(src['id'])]}",
+                "price_multiplier",
+                float(src["multiplier"]),
+                False,
+            )
+            for src in baseline.agent_credentials
+            if abs(float(src["multiplier"]) - 1.0) > 1e-9
+        ]
+        assert len(expected_multiplier_rows) == 1
+        assert [
+            (r["provider"], r["key"], float(r["value"]), bool(r["is_secret"])) for r in provider_config_rows
+        ] == expected_multiplier_rows
 
         settings = {
             str(r["key"]): str(r["value"])
             for r in (await conn.execute(text("SELECT key, value FROM system_setting"))).mappings().all()
         }
-        assert settings.get("agent_default_connection_id") == "1"
+        primary_cred = baseline.agent_credentials[0]
+        assert int(primary_cred["id"]) == 1
+        assert settings.get("agent_default_source_kind") == "provider"
+        assert settings.get("agent_default_provider_id") == f"custom-{migrated_cp_id_by_cred_id[1]}"
+        assert settings.get("agent_default_wire_protocol") == "anthropic"
+        assert settings.get("agent_default_engine_kind") == "claude_code"
+        assert settings.get("agent_default_model") == primary_cred["model"]
         assert "agent_default_credential_id" not in settings
+        assert "agent_default_connection_id" not in settings
+        assert {
+            "anthropic_api_key",
+            "anthropic_base_url",
+            "anthropic_model",
+            "anthropic_default_haiku_model",
+            "anthropic_default_sonnet_model",
+            "anthropic_default_opus_model",
+            "claude_code_subagent_model",
+        }.isdisjoint(settings)
 
-        assert "credential_id" not in await conn.run_sync(_column_names, "agent_sessions")
+        session_columns = await conn.run_sync(_column_names, "agent_sessions")
+        assert {
+            "source_kind",
+            "provider_id",
+            "credential_type",
+            "credential_id",
+            "wire_protocol",
+            "state_namespace",
+        } <= session_columns
         session_rows = (
             (
                 await conn.execute(
                     text(
                         "SELECT id, sdk_session_id, engine_kind, connection_id, engine_thread_id, title, "
-                        "archived_readonly, migration_status FROM agent_sessions ORDER BY id"
+                        "model, archived_readonly, migration_status, source_kind, provider_id, "
+                        "credential_type, credential_id, wire_protocol, state_namespace "
+                        "FROM agent_sessions ORDER BY id"
                     )
                 )
             )
@@ -323,13 +481,48 @@ async def _assert_post_upgrade_contracts(
                 r["engine_kind"],
                 r["connection_id"],
                 r["engine_thread_id"],
+                r["model"],
                 bool(r["archived_readonly"]),
                 r["migration_status"],
+                r["source_kind"],
+                r["provider_id"],
+                r["credential_type"],
+                r["credential_id"],
+                r["wire_protocol"],
+                r["state_namespace"],
             )
             for r in session_rows
         ] == [
-            ("sess-v040-backfill", "legacy_sdk", 1, "sdk-v040-backfill", True, "migrated_readonly"),
-            ("sess-v040-logged", "legacy_sdk", 2, "sdk-v040-logged", True, "migrated_readonly"),
+            (
+                "sess-v040-backfill",
+                "legacy_sdk",
+                1,
+                "sdk-v040-backfill",
+                "claude-sonnet-4-6",
+                True,
+                "migrated_readonly",
+                "direct",
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            (
+                "sess-v040-logged",
+                "legacy_sdk",
+                2,
+                "sdk-v040-logged",
+                "doubao-seed-code",
+                True,
+                "migrated_readonly",
+                "direct",
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
         ]
         assert session_rows[0]["title"] == "Plan episode 1 harbor opening scene."
         assert session_rows[1]["title"] == "Existing Logged Session"
@@ -377,13 +570,17 @@ async def _assert_post_upgrade_contracts(
             for src in baseline.logged_events
         ]
 
+        cred_display_name_by_provider = {
+            f"agent-{int(cred['id'])}": cred["display_name"] for cred in baseline.agent_credentials
+        }
         api_call_rows = (
             (
                 await conn.execute(
                     text(
                         "SELECT id, project_name, call_type, model, prompt, status, output_path, cost_amount, "
                         "currency, provider, usage_tokens, user_id, input_tokens, output_tokens, segment_id, "
-                        "task_id, purpose, session_id, billing_mode, api_equivalent_cost "
+                        "task_id, purpose, session_id, billing_mode, api_equivalent_cost, "
+                        "billing_snapshot_json, provider_display_name "
                         "FROM api_calls ORDER BY id"
                     )
                 )
@@ -414,6 +611,8 @@ async def _assert_post_upgrade_contracts(
                 migrated["session_id"],
                 migrated["billing_mode"],
                 migrated["api_equivalent_cost"],
+                migrated["billing_snapshot_json"],
+                migrated["provider_display_name"],
             ) == (
                 src["id"],
                 src["project_name"],
@@ -435,12 +634,17 @@ async def _assert_post_upgrade_contracts(
                 src["session_id"],
                 "metered",
                 None,
+                None,
+                cred_display_name_by_provider.get(src["provider"]),
             )
-        assert [(r["provider"], r["call_type"], r["status"], r["purpose"]) for r in api_call_rows] == [
-            ("agent-1", "text", "success", "assistant_session"),
-            ("agent-5", "text", "success", "assistant_session"),
-            ("ark-agent-plan", "image", "success", None),
-            ("gemini-aistudio", "image", "success", None),
+        assert [
+            (r["provider"], r["provider_display_name"], r["call_type"], r["status"], r["purpose"])
+            for r in api_call_rows
+        ] == [
+            ("agent-1", "Fixture Primary Claude", "text", "success", "assistant_session"),
+            ("agent-5", None, "text", "success", "assistant_session"),
+            ("ark-agent-plan", None, "image", "success", None),
+            ("gemini-aistudio", None, "image", "success", None),
         ]
 
         provider_rows = (
@@ -470,96 +674,31 @@ async def _assert_post_upgrade_contracts(
             for src in baseline.provider_credentials
         ]
 
-        custom_rows = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT id, display_name, base_url, api_key, discovery_format, image_max_workers, billing_mode "
-                        "FROM custom_provider ORDER BY id"
-                    )
-                )
-            )
-            .mappings()
-            .all()
-        )
-        assert [
-            (
-                r["id"],
-                r["display_name"],
-                r["base_url"],
-                r["api_key"],
-                r["discovery_format"],
-                r["image_max_workers"],
-                r["billing_mode"],
-            )
-            for r in custom_rows
-        ] == [
-            (
-                src["id"],
-                src["display_name"],
-                src["base_url"],
-                src["api_key"],
-                src["discovery_format"],
-                src["image_max_workers"],
-                "metered",
-            )
-            for src in baseline.custom_providers
-        ]
-
-        custom_model_rows = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT id, provider_id, model_id, display_name, is_default, is_enabled, endpoint, multiplier "
-                        "FROM custom_provider_model ORDER BY id"
-                    )
-                )
-            )
-            .mappings()
-            .all()
-        )
-        assert [
-            (
-                r["id"],
-                r["provider_id"],
-                r["model_id"],
-                r["display_name"],
-                bool(r["is_default"]),
-                bool(r["is_enabled"]),
-                r["endpoint"],
-                r["multiplier"],
-            )
-            for r in custom_model_rows
-        ] == [
-            (
-                src["id"],
-                src["provider_id"],
-                src["model_id"],
-                src["display_name"],
-                bool(src["is_default"]),
-                bool(src["is_enabled"]),
-                src["endpoint"],
-                src["multiplier"],
-            )
-            for src in baseline.custom_provider_models
-        ]
-
         if is_sqlite:
             seq_map = dict((await conn.execute(text("SELECT name, seq FROM sqlite_sequence"))).all())
             assert seq_map["agent_connections"] >= 5
             assert seq_map["provider_credential"] >= 7
+            assert seq_map["custom_provider"] >= 3
 
     async with engine.connect() as probe_conn:
         try:
-            inserted_conn_id = (
-                await probe_conn.execute(
-                    text(
-                        "INSERT INTO agent_connections (user_id, display_name, created_at, updated_at) "
-                        "VALUES ('default', 'Post Upgrade Probe', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+            probe_conn_row = (
+                (
+                    await probe_conn.execute(
+                        text(
+                            "INSERT INTO agent_connections (user_id, display_name, created_at, updated_at) "
+                            "VALUES ('default', 'Post Upgrade Probe', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
+                            "RETURNING id, auth_mode, billing_mode, preset_id"
+                        )
                     )
                 )
-            ).scalar_one()
-            assert inserted_conn_id >= 6
+                .mappings()
+                .one()
+            )
+            assert int(probe_conn_row["id"]) >= 6
+            assert probe_conn_row["auth_mode"] == "oauth"
+            assert probe_conn_row["billing_mode"] == "subscription"
+            assert probe_conn_row["preset_id"] is None
 
             inserted_cred_id = (
                 await probe_conn.execute(
@@ -572,6 +711,23 @@ async def _assert_post_upgrade_contracts(
                 )
             ).scalar_one()
             assert inserted_cred_id >= 8
+
+            probe_cp_row = (
+                (
+                    await probe_conn.execute(
+                        text(
+                            "INSERT INTO custom_provider (display_name, discovery_format, base_url, api_key, "
+                            "created_at, updated_at) VALUES ('Post Upgrade Custom Probe', 'anthropic', "
+                            "'https://probe.example.invalid', 'probe-key', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
+                            "RETURNING id, billing_mode"
+                        )
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            assert int(probe_cp_row["id"]) >= 4
+            assert probe_cp_row["billing_mode"] == "metered"
         finally:
             await probe_conn.rollback()
 
