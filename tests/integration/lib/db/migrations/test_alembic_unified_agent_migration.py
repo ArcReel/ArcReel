@@ -510,7 +510,7 @@ async def _upgrade_legacy_utc_timestamps(
         return observed
 
 
-@pytest.mark.invariant
+# Not marked invariant: the Nightly suite has no PostgreSQL and rejects skipped registrations.
 @pytest.mark.uses_db
 @pytest.mark.skipif(not _POSTGRES, reason="PostgreSQL timestamp DDL")
 @io_property_settings()
