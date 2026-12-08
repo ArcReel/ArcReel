@@ -1,4 +1,4 @@
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -33,8 +33,8 @@ async def asset_writes(tmp_path, monkeypatch, file_db_factory):
     override_auth(app)
     for router in (characters, derivative_uploads, files, generate, products, versions):
         app.include_router(router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test/api/v1/projects/demo/"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test/api/v1/projects/demo/"
     ) as client:
         yield client, manager, queue
 

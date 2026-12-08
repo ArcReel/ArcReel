@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-import httpx
+import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import (
@@ -116,7 +116,7 @@ def _with_retained(manifest: bytes, content: bytes, current: CatalogData) -> tup
     return merged, json.dumps(raw, ensure_ascii=False).encode()
 
 
-async def _fetch(client: httpx.AsyncClient, url: str, max_bytes: int, proxy_prefix: str) -> bytes:
+async def _fetch(client: httpx2.AsyncClient, url: str, max_bytes: int, proxy_prefix: str) -> bytes:
     response = await fetch_bytes(
         client, url, max_bytes=max_bytes, proxy_prefix=proxy_prefix, deadline_seconds=_FETCH_DEADLINE_SECONDS
     )
@@ -145,7 +145,7 @@ async def _record(
 
 async def sync_once(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+    http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """检查一次：数据集版本比本地新时取回并整批应用，随后调用 ``on_applied``。失败只记下原因，本地目录不变。"""
@@ -173,7 +173,7 @@ async def sync_once(
 
 async def _sync_loop(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient],
+    http_client: Callable[[], httpx2.AsyncClient],
     on_applied: Callable[[], Awaitable[None]] | None,
 ) -> None:
     while True:
@@ -189,7 +189,7 @@ async def _sync_loop(
 
 def start_official_sync(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+    http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> asyncio.Task[None] | None:
     """立即检查一次，之后每天一次；每次装入新数据后调用 ``on_applied``。离线录制设 ARCREEL_SKIP_CATALOG_SYNC=1 跳过网络同步。"""

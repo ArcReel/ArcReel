@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 
 from lib.agent.cli_lifecycle import CliLease, resolve_cli_executable
 from lib.agent.permissions import (
@@ -32,6 +32,7 @@ from lib.agent.permissions import (
 from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
@@ -1191,7 +1192,7 @@ class ClaudeCodeDriver:
             local_url = f"http://127.0.0.1:{port}{parsed.path}"
             if parsed.query:
                 local_url = f"{local_url}?{parsed.query}"
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            async with httpx2.AsyncClient(timeout=10.0, follow_redirects=False, verify=default_ssl_context()) as client:
                 await client.get(local_url)
         elif code and code.strip():
             proc = state.process

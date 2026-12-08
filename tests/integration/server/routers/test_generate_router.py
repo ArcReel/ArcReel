@@ -1700,7 +1700,7 @@ class TestDedupedPassthrough:
 
 @pytest.mark.parametrize("submitted_duration", [None, 6])
 def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
-    tmp_path, monkeypatch, db_engine, respx_mock, submitted_duration
+    tmp_path, monkeypatch, db_engine, http_mock, submitted_duration
 ):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -1741,5 +1741,5 @@ def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
     assert response.status_code == 422, response.text
     assert "首尾帧" in response.json()["detail"]
     assert fake_queue.calls == []
-    assert len(respx_mock.calls) == 0
+    assert len(http_mock.calls) == 0
     assert item["duration_seconds"] == 8

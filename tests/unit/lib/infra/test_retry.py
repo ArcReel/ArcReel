@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 
 from lib.infra.retry import (
@@ -91,7 +91,7 @@ class TestShouldRetry:
     def test_timeout_patterns(self):
         assert should_retry(RuntimeError("Connection timed out"), ()) is True
         assert should_retry(RuntimeError("read timeout"), ()) is True
-        assert should_retry(RuntimeError("httpx.ReadTimeout"), ()) is True
+        assert should_retry(RuntimeError("httpx2.ReadTimeout"), ()) is True
 
     def test_unrelated_error_message(self):
         exc = RuntimeError("Invalid API key")
@@ -359,16 +359,16 @@ class TestRetryAsync:
         assert clock.sleeps == [5.25]
 
     async def test_respects_retry_after_header_and_falls_back_when_above_max(self):
-        req = httpx.Request("POST", "https://api.example.invalid/v1/images")
-        r1 = httpx.HTTPStatusError(
+        req = httpx2.Request("POST", "https://api.example.invalid/v1/images")
+        r1 = httpx2.HTTPStatusError(
             "rate limited",
             request=req,
-            response=httpx.Response(429, headers={"Retry-After": "9"}, request=req),
+            response=httpx2.Response(429, headers={"Retry-After": "9"}, request=req),
         )
-        r2 = httpx.HTTPStatusError(
+        r2 = httpx2.HTTPStatusError(
             "overloaded",
             request=req,
-            response=httpx.Response(503, headers={"Retry-After": "999"}, request=req),
+            response=httpx2.Response(503, headers={"Retry-After": "999"}, request=req),
         )
         operation = AsyncMock(side_effect=[r1, r2, "ok"])
         clock = _FakeClock()
@@ -386,13 +386,13 @@ class TestRetryAsync:
         assert clock.sleeps == [9.0, 4.0]
 
     def test_retry_after_seconds_parses_numeric_and_http_date_and_ignores_invalid(self):
-        req = httpx.Request("POST", "https://api.example.invalid/v1/images")
+        req = httpx2.Request("POST", "https://api.example.invalid/v1/images")
 
-        def _err(header: str) -> httpx.HTTPStatusError:
-            return httpx.HTTPStatusError(
+        def _err(header: str) -> httpx2.HTTPStatusError:
+            return httpx2.HTTPStatusError(
                 "429",
                 request=req,
-                response=httpx.Response(429, headers={"Retry-After": header}, request=req),
+                response=httpx2.Response(429, headers={"Retry-After": header}, request=req),
             )
 
         assert retry_after_seconds(_err("12")) == 12.0

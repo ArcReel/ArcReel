@@ -1,4 +1,4 @@
-"""AgnesImageBackend 单元测试（respx 捕获出站请求，单步同步 OpenAI 兼容端点）。"""
+"""AgnesImageBackend 单元测试（capture_http() 捕获出站请求，单步同步 OpenAI 兼容端点）。"""
 
 from __future__ import annotations
 
@@ -9,9 +9,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 from lib.backends.image_backends.base import (
     ImageCapability,
@@ -22,17 +21,17 @@ from lib.backends.image_backends.base import (
 from lib.backends.providers import PROVIDER_AGNES
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
-from tests.http_capture import capture_http, only_request, request_json
+from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
 _ENDPOINT = "https://apihub.agnes-ai.com/v1/images/generations"
 
 
-def _img_response(url: str = "https://x/out.png") -> httpx.Response:
-    return httpx.Response(200, json={"created": 1, "data": [{"url": url}]})
+def _img_response(url: str = "https://x/out.png") -> httpx2.Response:
+    return httpx2.Response(200, json={"created": 1, "data": [{"url": url}]})
 
 
-def _b64_response(b64: str) -> httpx.Response:
-    return httpx.Response(200, json={"created": 1, "data": [{"b64_json": b64}]})
+def _b64_response(b64: str) -> httpx2.Response:
+    return httpx2.Response(200, json={"created": 1, "data": [{"b64_json": b64}]})
 
 
 def _make_ref(tmp_path: Path, name: str) -> ReferenceImage:
@@ -42,7 +41,7 @@ def _make_ref(tmp_path: Path, name: str) -> ReferenceImage:
 
 
 @contextmanager
-def _generate_route(response: httpx.Response, download: AsyncMock | None = None) -> Generator[respx.Route]:
+def _generate_route(response: httpx2.Response, download: AsyncMock | None = None) -> Generator[HttpMockRoute]:
     """拦截建图 POST 并（可选）挡住产物下载，产出该路由供断言真实请求。"""
     with capture_http() as router:
         route = router.post(_ENDPOINT).mock(return_value=response)
@@ -292,7 +291,7 @@ class TestResponseHandling:
 
     async def test_empty_data_raises_runtime(self, tmp_path: Path):
         download = AsyncMock()
-        with _generate_route(httpx.Response(200, json={"created": 1, "data": []}), download):
+        with _generate_route(httpx2.Response(200, json={"created": 1, "data": []}), download):
             from lib.backends.image_backends.agnes import AgnesImageBackend
 
             b = AgnesImageBackend(api_key="sk")
@@ -302,7 +301,7 @@ class TestResponseHandling:
     async def test_url_download_failure_falls_back_to_b64(self, tmp_path: Path):
         raw = b"\x89PNG\r\nfallback"
         b64 = base64.b64encode(raw).decode("ascii")
-        response = httpx.Response(200, json={"created": 1, "data": [{"url": "https://x/out.png", "b64_json": b64}]})
+        response = httpx2.Response(200, json={"created": 1, "data": [{"url": "https://x/out.png", "b64_json": b64}]})
         download = AsyncMock(side_effect=RuntimeError("download boom"))
         out = tmp_path / "o.png"
         with _generate_route(response, download):
@@ -325,7 +324,7 @@ class TestResponseHandling:
                 await b.generate(ImageGenerationRequest(prompt="x", output_path=tmp_path / "o.png"))
 
     async def test_missing_url_b64_log_redacts_body(self, tmp_path: Path, caplog):
-        response = httpx.Response(
+        response = httpx2.Response(
             200,
             json={
                 "created": 1,
@@ -350,11 +349,11 @@ class TestResponseHandling:
 class TestHttpErrors:
     async def test_400_surfaces_httpstatuserror_single_call(self, tmp_path: Path):
         download = AsyncMock()
-        with _generate_route(httpx.Response(400, text="boom"), download) as route:
+        with _generate_route(httpx2.Response(400, text="boom"), download) as route:
             from lib.backends.image_backends.agnes import AgnesImageBackend
 
             b = AgnesImageBackend(api_key="sk")
-            with pytest.raises(httpx.HTTPStatusError) as ei:
+            with pytest.raises(httpx2.HTTPStatusError) as ei:
                 await b.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
         assert ei.value.response.status_code == 400
         assert route.call_count == 1
@@ -365,7 +364,7 @@ class TestRetryScope:
     async def test_download_failure_does_not_retrigger_generation(self, tmp_path: Path):
         from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
-        download = AsyncMock(side_effect=httpx.ConnectError("conn reset"))
+        download = AsyncMock(side_effect=httpx2.ConnectError("conn reset"))
         with bounded_poll_clock(), _generate_route(_img_response(), download) as route:
             from lib.backends.image_backends.agnes import AgnesImageBackend
 

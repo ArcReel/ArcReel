@@ -796,7 +796,7 @@ async def test_reference_prompt_preview_reaches_both_hosts(
     reference_preview_project,
     services,
     set_video_request_facts,
-    respx_mock,
+    http_mock,
     unit_id,
     unavailable,
 ):
@@ -873,4 +873,4 @@ async def test_reference_prompt_preview_reaches_both_hosts(
             assert video["text"] == shared["text"]
             assert [warning["key"] for warning in video["warnings"]] == shared["warnings"]
     assert await asyncio.to_thread(snapshot) == before
-    assert not respx_mock.calls
+    assert not http_mock.calls

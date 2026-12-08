@@ -323,7 +323,7 @@ class OpenAIVideoBackend(
     async def _create_video(self, request: VideoGenerationRequest, **kwargs):
         """仅创建视频任务（经共享提交执行器单层重试）；SDK 内建重试已关闭，轮询交由 _poll_until_complete 自管。"""
         return await submit_sdk(
-            lambda: self._client.videos.create(**kwargs),
+            lambda: self._client.videos.create(**kwargs),  # pyright: ignore[reportDeprecated]  # 兼容网关仍提供 Videos API
             on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
             transport_errors=OPENAI_TRANSPORT_ERRORS,
         )
@@ -335,7 +335,7 @@ class OpenAIVideoBackend(
         对接返回非标状态（如 NOT_START）的 OpenAI 兼容网关时会提前退出，导致下载未就绪任务。
         """
         return await poll_with_retry(
-            poll_fn=lambda: client.videos.retrieve(video_id),
+            poll_fn=lambda: client.videos.retrieve(video_id),  # pyright: ignore[reportDeprecated]  # 兼容网关仍提供 Videos API
             is_done=lambda v: _video_status(v) in TERMINAL_PROVIDER_STATUSES,
             is_failed=lambda v: (
                 f"Sora 视频生成失败: {_video_error_message(v)}"
@@ -356,7 +356,7 @@ class OpenAIVideoBackend(
         SDK 内建重试已关闭，由共用的产物下载预算按状态码与传输错误统一重试。
         """
         return await with_artifact_retry(
-            lambda: client.videos.download_content(video_id),
+            lambda: client.videos.download_content(video_id),  # pyright: ignore[reportDeprecated]  # 兼容网关仍提供 Videos API
             label="OpenAI",
             retry_if=_should_retry_openai_poll,
         )

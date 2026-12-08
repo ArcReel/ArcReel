@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-import httpx
+import httpx2
 import pytest
 from google.genai.errors import ClientError
 
@@ -24,8 +24,8 @@ PROVIDER = cast("Any", SimpleNamespace(provider_id="custom-g", base_url=BASE, ap
 OPERATION = "models/veo-x/operations/op1"
 
 
-def _stop_here() -> httpx.Response:
-    return httpx.Response(400, json={"error": {"code": 400, "message": "stop here", "status": "INVALID_ARGUMENT"}})
+def _stop_here() -> httpx2.Response:
+    return httpx2.Response(400, json={"error": {"code": 400, "message": "stop here", "status": "INVALID_ARGUMENT"}})
 
 
 async def _generate(endpoint: str, model: str, overrides: dict[str, str], tmp_path: Path) -> list[str]:
@@ -90,12 +90,14 @@ class TestGeminiVideo:
         }
         with capture_http() as router, bounded_poll_clock():
             route = router.route(host="relay.example")
-            route.side_effect = lambda req: (
-                httpx.Response(200, json={"name": OPERATION, "done": False})
-                if req.method == "POST"
-                else httpx.Response(200, json=done)
-                if "abc123" not in req.url.path
-                else httpx.Response(200, content=b"mp4")
+            route.mock(
+                side_effect=lambda req: (
+                    httpx2.Response(200, json={"name": OPERATION, "done": False})
+                    if req.method == "POST"
+                    else httpx2.Response(200, json=done)
+                    if "abc123" not in req.url.path
+                    else httpx2.Response(200, content=b"mp4")
+                )
             )
             await backend.generate(request)
         return [f"{c.request.method} {c.request.url.raw_path.decode()}" for c in route.calls]

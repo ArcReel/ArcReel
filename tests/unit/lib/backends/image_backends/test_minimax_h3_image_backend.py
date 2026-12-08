@@ -1,4 +1,4 @@
-"""MiniMaxH3ImageBackend 单元测试（respx 拦截全部出站 HTTP，不调用真实供应商）。
+"""MiniMaxH3ImageBackend 单元测试（capture_http() 拦截全部出站 HTTP，不调用真实供应商）。
 
 请求与响应形状取自官方文档：
 https://platform.minimax.cn/docs/api-reference/image-generation-h3-generations
@@ -12,9 +12,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 from arcreel_catalog_core import (
     Meter,
@@ -39,6 +38,7 @@ from lib.billing.metering import Priced, Unpriced, UnpricedReason, price_usage
 from lib.catalog import query as catalog
 from tests.factories import image_bytes
 from tests.http_capture import (
+    HttpMockRoute,
     capture_http,
     only_request,
     request_form_fields,
@@ -63,7 +63,7 @@ _USAGE = {
 }
 
 
-def _image_response(*, item: dict | None = None, usage: dict | None = None) -> httpx.Response:
+def _image_response(*, item: dict | None = None, usage: dict | None = None) -> httpx2.Response:
     body: dict = {
         "created": 1763000000,
         "data": [item if item is not None else {"url": _RESULT_URL, "size": "1536x2720", "revised_prompt": "p"}],
@@ -72,7 +72,7 @@ def _image_response(*, item: dict | None = None, usage: dict | None = None) -> h
     }
     if usage is not None:
         body["usage"] = usage
-    return httpx.Response(200, json=body)
+    return httpx2.Response(200, json=body)
 
 
 def _refs(tmp_path: Path, count: int, suffix: str = ".png") -> list[ReferenceImage]:
@@ -85,13 +85,15 @@ def _refs(tmp_path: Path, count: int, suffix: str = ".png") -> list[ReferenceIma
 
 
 @contextmanager
-def _routes(response: httpx.Response | list[httpx.Response]) -> Generator[tuple[respx.Route, respx.Route, respx.Route]]:
-    """文生图、参考图编辑与结果 URL 下载三条真实 httpx 路由。"""
+def _routes(
+    response: httpx2.Response | list[httpx2.Response],
+) -> Generator[tuple[HttpMockRoute, HttpMockRoute, HttpMockRoute]]:
+    """文生图、参考图编辑与结果 URL 下载三条真实 httpx2 路由。"""
     with capture_http() as router:
         mock = {"side_effect": response} if isinstance(response, list) else {"return_value": response}
         generations = router.post(url__regex=_GENERATIONS).mock(**mock)
         edits = router.post(url__regex=_EDITS).mock(**mock)
-        download = router.get(_RESULT_URL).mock(return_value=httpx.Response(200, content=_DOWNLOADED_BYTES))
+        download = router.get(_RESULT_URL).mock(return_value=httpx2.Response(200, content=_DOWNLOADED_BYTES))
         yield generations, edits, download
 
 
@@ -364,8 +366,8 @@ class TestUsage:
 class TestSubmissionRetryBoundary:
     async def test_read_timeout_retries_three_times(self, tmp_path: Path, poll_clock):
         with _routes(_image_response()) as (generations, _, download):
-            generations.side_effect = httpx.ReadTimeout("read timed out")
-            with pytest.raises(httpx.ReadTimeout):
+            generations.mock(side_effect=httpx2.ReadTimeout("read timed out"))
+            with pytest.raises(httpx2.ReadTimeout):
                 await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
 
         assert generations.call_count == 3
@@ -373,8 +375,8 @@ class TestSubmissionRetryBoundary:
 
     @pytest.mark.parametrize("status", [408, 409, 429, 500, 502, 503, 504])
     async def test_transient_status_retries_three_times(self, tmp_path: Path, poll_clock, status: int):
-        error = httpx.Response(status, json={"type": "error", "error": {"type": "server_error", "message": "x"}})
-        with _routes(error) as (_, edits, _download), pytest.raises(httpx.HTTPStatusError):
+        error = httpx2.Response(status, json={"type": "error", "error": {"type": "server_error", "message": "x"}})
+        with _routes(error) as (_, edits, _download), pytest.raises(httpx2.HTTPStatusError):
             await _backend().generate(
                 ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))
             )
@@ -383,8 +385,8 @@ class TestSubmissionRetryBoundary:
 
     @pytest.mark.parametrize("status", [400, 401, 403, 422])
     async def test_client_error_is_not_retried(self, tmp_path: Path, poll_clock, status: int):
-        error = httpx.Response(status, json={"type": "error", "error": {"type": "invalid_request", "message": "x"}})
-        with _routes(error) as (_, edits, _download), pytest.raises(httpx.HTTPStatusError):
+        error = httpx2.Response(status, json={"type": "error", "error": {"type": "invalid_request", "message": "x"}})
+        with _routes(error) as (_, edits, _download), pytest.raises(httpx2.HTTPStatusError):
             await _backend().generate(
                 ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))
             )
@@ -392,7 +394,7 @@ class TestSubmissionRetryBoundary:
         assert edits.call_count == 1
 
     async def test_rate_limited_submission_is_retried(self, tmp_path: Path, poll_clock):
-        limited = httpx.Response(429, json={"type": "error", "error": {"type": "rate_limit_error", "message": "x"}})
+        limited = httpx2.Response(429, json={"type": "error", "error": {"type": "rate_limit_error", "message": "x"}})
         with _routes([limited, _image_response()]) as (generations, _, download):
             await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
 
@@ -403,7 +405,7 @@ class TestSubmissionRetryBoundary:
         from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
         with _routes(_image_response()) as (generations, _, download):
-            download.mock(side_effect=httpx.ConnectError("conn reset"))
+            download.mock(side_effect=httpx2.ConnectError("conn reset"))
             with pytest.raises(RuntimeError, match="conn reset"):
                 await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
 
@@ -426,7 +428,7 @@ class TestCustomProviderEndpoint:
         with capture_http() as router:
             edits = router.post("https://203.0.113.11/v1/h3/edits").mock(return_value=_image_response())
             generations = router.post("https://203.0.113.11/v1/images/generations").mock(return_value=_image_response())
-            download = router.get(_RESULT_URL).mock(return_value=httpx.Response(200, content=_DOWNLOADED_BYTES))
+            download = router.get(_RESULT_URL).mock(return_value=httpx2.Response(200, content=_DOWNLOADED_BYTES))
             await backend.generate(
                 ImageGenerationRequest(prompt="p", output_path=tmp_path / "a.png", reference_images=_refs(tmp_path, 1))
             )

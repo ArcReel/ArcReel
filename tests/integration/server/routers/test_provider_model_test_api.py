@@ -7,7 +7,7 @@ from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -233,7 +233,7 @@ class TestTextModelConnectionTest:
         await _seed_builtin_credential(model_test_session_factory, "openai", api_key="sk-openai-live-secret")
         with capture_http() as router:
             route = router.post("https://api.openai.com/v1/responses").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     headers={"content-type": "text/event-stream"},
                     text=_openai_responses_sse(text="OK"),
@@ -289,7 +289,7 @@ class TestTextModelConnectionTest:
         )
         with capture_http() as router:
             route = router.post("https://local-ollama.test/v1/chat/completions").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     headers={"content-type": "text/event-stream"},
                     text=_openai_chat_sse("OK"),
@@ -324,7 +324,7 @@ class TestTextModelConnectionTest:
         )
         with capture_http() as router:
             route = router.post("https://relay.test/v1/chat/completions").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     headers={"content-type": "text/event-stream"},
                     text=_openai_chat_sse(
@@ -366,7 +366,7 @@ class TestTextModelConnectionTest:
         )
         with capture_http() as router:
             router.post("https://relay.test/v1/responses").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     headers={"content-type": "text/event-stream"},
                     text=_openai_responses_sse(
@@ -405,7 +405,7 @@ class TestTextModelConnectionTest:
         for status_code, expected_code in cases:
             with capture_http() as router:
                 router.post("https://relay.test/v1/chat/completions").mock(
-                    return_value=httpx.Response(
+                    return_value=httpx2.Response(
                         status_code,
                         json={"error": {"message": "bad key sk-custom-secret-9999"}},
                     )
@@ -423,7 +423,7 @@ class TestTextModelConnectionTest:
 
         with capture_http() as router:
             router.post("https://relay.test/v1/chat/completions").mock(
-                side_effect=httpx.ReadTimeout("timed out with sk-custom-secret-9999")
+                side_effect=httpx2.ReadTimeout("timed out with sk-custom-secret-9999")
             )
             resp_timeout = model_test_client.post(
                 f"/api/v1/providers/{pid}/models/test",
@@ -447,7 +447,7 @@ class TestAudioAndUnsupportedModelTests:
         )
         with capture_http() as router:
             route = router.post("https://relay.test/v1/audio/speech").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200, headers={"content-type": "audio/wav"}, content=b"RIFF\x00\x00\x00\x00WAVEfmt "
                 )
             )
@@ -484,7 +484,7 @@ class TestAudioAndUnsupportedModelTests:
         await _seed_builtin_credential(model_test_session_factory, "minimax", api_key="minimax-secret-key")
         with capture_http() as router:
             route = router.post("https://api.minimaxi.com/v1/t2a_v2").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "base_resp": {"status_code": 0, "status_msg": "success"},
@@ -621,10 +621,10 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
         )
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post("https://kling-proxy.test/v1/images/generations").mock(
-                return_value=httpx.Response(200, json={"code": 0, "data": {"task_id": "img-task-1"}})
+                return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "img-task-1"}})
             )
             router.get("https://kling-proxy.test/v1/images/generations/img-task-1").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "code": 0,
@@ -635,7 +635,7 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
                     },
                 )
             )
-            router.get("https://kling-proxy.test/out.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get("https://kling-proxy.test/out.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
             created = model_test_client.post(
                 "/api/v1/custom-endpoints/trial-runs",
@@ -683,10 +683,10 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
         )
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post("https://minimax.test/v2/video_generation").mock(
-                return_value=httpx.Response(200, json={"task_id": "mm-task-1", "base_resp": {"status_code": 0}})
+                return_value=httpx2.Response(200, json={"task_id": "mm-task-1", "base_resp": {"status_code": 0}})
             )
             router.get("https://minimax.test/v2/query/video_generation/mm-task-1").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "task": {"status": "succeeded", "content": {"url": "https://minimax.test/out.mp4"}},
@@ -694,7 +694,7 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
                     },
                 )
             )
-            router.get("https://minimax.test/out.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+            router.get("https://minimax.test/out.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
             created = model_test_client.post(
                 "/api/v1/custom-endpoints/trial-runs",
@@ -841,14 +841,14 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
             return make_provider_id(provider.id)
 
     @pytest.mark.parametrize(
-        ("upstream", "expected"), [(httpx.Response(401), "auth_failed"), (httpx.ReadTimeout("timeout"), "timeout")]
+        ("upstream", "expected"), [(httpx2.Response(401), "auth_failed"), (httpx2.ReadTimeout("timeout"), "timeout")]
     )
     def test_comfy_upload_failure_diagnostic(
         self, model_test_client, model_test_trial_runs, comfy_i2i_provider, upstream, expected
     ):
         with capture_http() as router:
             route = router.post("https://comfy.test/upload/image")
-            if isinstance(upstream, httpx.Response):
+            if isinstance(upstream, httpx2.Response):
                 route.mock(return_value=upstream)
             else:
                 route.mock(side_effect=upstream)
@@ -871,18 +871,18 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
     ) -> None:
         with capture_http() as router, bounded_poll_clock():
             upload_route = router.post("https://comfy.test/upload/image").mock(
-                return_value=httpx.Response(200, json={"name": "probe.png", "subfolder": "arcreel"})
+                return_value=httpx2.Response(200, json={"name": "probe.png", "subfolder": "arcreel"})
             )
             prompt_route = router.post("https://comfy.test/prompt").mock(
-                return_value=httpx.Response(200, json={"prompt_id": "p-i2i"})
+                return_value=httpx2.Response(200, json={"prompt_id": "p-i2i"})
             )
             router.get("https://comfy.test/queue").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200, json={"queue_running": [[0, "p-i2i", {}, [], {}]], "queue_pending": []}
                 )
             )
             router.get("https://comfy.test/history/p-i2i").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "p-i2i": {
@@ -892,7 +892,7 @@ class TestBuiltinImageAndDefaultParamTrialRuns:
                     },
                 )
             )
-            router.get("https://comfy.test/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get("https://comfy.test/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
             created = model_test_client.post(
                 "/api/v1/custom-endpoints/trial-runs",

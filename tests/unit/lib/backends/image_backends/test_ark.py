@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from lib.backends.ark_shared import ARK_BASE_URL
@@ -105,7 +105,7 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
 
         with capture_http() as router:
             route = router.post(f"{ARK_BASE_URL}/images/generations").mock(
-                return_value=httpx.Response(200, json={"model": model, "created": 1, "data": [{"b64_json": FAKE_B64}]})
+                return_value=httpx2.Response(200, json={"model": model, "created": 1, "data": [{"b64_json": FAKE_B64}]})
             )
             result = await backend.generate(
                 ImageGenerationRequest(prompt="merge", output_path=tmp_path / "out.png", reference_images=refs)
@@ -278,7 +278,7 @@ class TestArkImageBackendGenerate:
                 await backend.generate(request)
 
     async def test_t2i_url_fallback(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """网关只返回 url 时，应走 httpx 下载分支。"""
+        """网关只返回 url 时，应走 httpx2 下载分支。"""
         monkeypatch.delenv("ARK_API_KEY", raising=False)
         response = {"data": [{"url": "https://gateway/img.png"}]}
         downloaded = b"downloaded-from-gateway"
@@ -289,7 +289,7 @@ class TestArkImageBackendGenerate:
 
         with capture_http() as router:
             router.post(_GENERATIONS_URL).respond(200, json=response)
-            download = router.get("https://gateway/img.png").mock(return_value=httpx.Response(200, content=downloaded))
+            download = router.get("https://gateway/img.png").mock(return_value=httpx2.Response(200, content=downloaded))
             result = await backend.generate(request)
 
         assert only_request(download).url.host == "gateway"
@@ -315,8 +315,8 @@ class TestArkImageBackendGenerate:
             submit = router.post(_GENERATIONS_URL).respond(200, json=response)
             download = router.get("https://gateway/retry.png").mock(
                 side_effect=[
-                    httpx.ReadTimeout("transient download timeout"),
-                    httpx.Response(200, content=downloaded),
+                    httpx2.ReadTimeout("transient download timeout"),
+                    httpx2.Response(200, content=downloaded),
                 ]
             )
             result = await backend.generate(request)

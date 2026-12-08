@@ -13,7 +13,7 @@ import io
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -190,13 +190,13 @@ async def test_openrouter_remote_probe_outside_db_without_catalog_reread_and_app
 
     probe_active_sessions: list[int] = []
 
-    def _models_response(_request: httpx.Request) -> httpx.Response:
+    def _models_response(_request: httpx2.Request) -> httpx2.Response:
         probe_active_sessions.append(active_sessions)
         install_catalog(
             monkeypatch,
             with_entry_facts(catalog.factory_snapshot(), "grok", "grok-imagine-image", max_reference_images=1),
         )
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "data": [

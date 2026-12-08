@@ -9,7 +9,7 @@ from contextlib import aclosing
 from dataclasses import asdict
 from typing import cast
 
-import httpx
+import httpx2
 from grpc import StatusCode
 from grpc.aio import AioRpcError
 from xai_sdk import chat as xai_chat
@@ -111,7 +111,7 @@ class GrokTextBackend:
             async with asyncio.timeout(self._connect_timeout):
                 await self._client.wait_connected()
         except TimeoutError as exc:
-            raise httpx.ConnectTimeout("Grok gRPC channel connect timeout") from exc
+            raise httpx2.ConnectTimeout("Grok gRPC channel connect timeout") from exc
 
         pending = RequestTokens()
         response = None

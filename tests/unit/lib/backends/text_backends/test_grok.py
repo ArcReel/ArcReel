@@ -6,7 +6,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import grpc
-import httpx
+import httpx2
 import pytest
 from xai_sdk.proto import chat_pb2, chat_pb2_grpc, sample_pb2, usage_pb2
 
@@ -156,7 +156,7 @@ async def test_pydantic_schema_omits_docstrings(replay, model):
 async def test_connection_deadline_retries_before_rpc(replay, channel):
     backend, rpc = replay(connect_timeout=0)
     channel.return_value.channel_ready.side_effect = asyncio.Event().wait
-    with bounded_poll_clock(step=0.1), pytest.raises(httpx.ConnectTimeout):
+    with bounded_poll_clock(step=0.1), pytest.raises(httpx2.ConnectTimeout):
         await backend.generate(TextGenerationRequest(prompt="hi"))
     assert channel.return_value.channel_ready.await_count == 3
     rpc.assert_not_called()

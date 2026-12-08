@@ -1,6 +1,6 @@
 """分享提交的 HTTP 契约：本地预检、代理创建提交、状态查询与错误码落地。
 
-官方服务出站由 respx 在 transport 层拦截。
+官方服务出站由 capture_http() 在 transport 层拦截。
 """
 
 import asyncio
@@ -11,9 +11,8 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
-import respx
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -23,6 +22,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import custom_endpoints, market_submissions
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.fakes import bind_session_factory
+from tests.http_capture import capture_http
 
 OFFICIAL_SERVICE = "https://official.test"
 SUBMISSIONS_URL = f"{OFFICIAL_SERVICE}/api/v1/market/submissions"
@@ -30,7 +30,7 @@ TOKEN = "3f1c" + "0" * 28
 PR_URL = "https://github.com/ArcReel/arcreel-market/pull/101"
 SQUARE_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"></svg>'
 
-ClientFactory = Callable[..., AbstractAsyncContextManager[httpx.AsyncClient]]
+ClientFactory = Callable[..., AbstractAsyncContextManager[httpx2.AsyncClient]]
 
 
 def _client_factory(session_factory: async_sessionmaker[AsyncSession]) -> ClientFactory:
@@ -41,9 +41,9 @@ def _client_factory(session_factory: async_sessionmaker[AsyncSession]) -> Client
             yield session
 
     @asynccontextmanager
-    async def factory(base_url: str = OFFICIAL_SERVICE) -> AsyncGenerator[httpx.AsyncClient]:
+    async def factory(base_url: str = OFFICIAL_SERVICE) -> AsyncGenerator[httpx2.AsyncClient]:
         app = FastAPI()
-        async with httpx.AsyncClient() as network:
+        async with httpx2.AsyncClient() as network:
             app.dependency_overrides[get_async_session] = session_override
             app.dependency_overrides[get_official_service_gateway] = lambda: OfficialServiceGateway(
                 session_factory, base_url=base_url, http_client=lambda: network
@@ -51,7 +51,7 @@ def _client_factory(session_factory: async_sessionmaker[AsyncSession]) -> Client
             app.include_router(market_submissions.router)
             app.include_router(custom_endpoints.router)
             register_error_handlers(app)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
                 yield client
 
     return factory
@@ -74,7 +74,7 @@ async def concurrent_client_factory(
     return _client_factory(concurrent_session_factory)
 
 
-async def _create_endpoint(client: httpx.AsyncClient, **overrides: Any) -> int:
+async def _create_endpoint(client: httpx2.AsyncClient, **overrides: Any) -> int:
     response = await client.post("/custom-endpoints", json=custom_endpoint_definition(**overrides))
     assert response.status_code == 201, response.text
     return response.json()["id"]
@@ -91,7 +91,7 @@ def _b64(content: bytes) -> str:
 async def test_submission_proxies_definition_icon_and_meta(client_factory: ClientFactory):
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             create = remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
             response = await client.post(
                 "/market/submissions",
@@ -129,7 +129,7 @@ async def test_check_reports_local_diagnostics(client_factory: ClientFactory):
     wide_svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"></svg>'
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             clean = await client.post("/market/submissions/check", json={"endpoint_id": endpoint_id, "slug": "acme"})
             bad_slug = await client.post(
                 "/market/submissions/check", json={"endpoint_id": endpoint_id, "slug": "Acme!"}
@@ -153,7 +153,7 @@ async def test_check_reports_local_diagnostics(client_factory: ClientFactory):
 async def test_submission_rejected_locally_without_outbound(client_factory: ClientFactory):
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             response = await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "-bad"})
             assert not remote.calls
     assert response.status_code == 422
@@ -165,7 +165,7 @@ async def test_submission_rejected_locally_without_outbound(client_factory: Clie
 async def test_icon_that_is_not_base64_is_rejected_locally(client_factory: ClientFactory, path: str, content: str):
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             response = await client.post(
                 path,
                 json={
@@ -182,7 +182,7 @@ async def test_icon_that_is_not_base64_is_rejected_locally(client_factory: Clien
 async def test_disabled_official_service_makes_no_outbound(client_factory: ClientFactory):
     async with client_factory(base_url="") as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             created = await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme"})
             listed = await client.get("/market/submissions")
             assert not remote.calls
@@ -204,7 +204,7 @@ async def test_submission_error_code_lands_in_local_response(
 ):
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.post(SUBMISSIONS_URL).respond(status, json={"code": code, "params": params})
             response = await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme"})
         listed = await _list_without_outbound(client)
@@ -213,8 +213,8 @@ async def test_submission_error_code_lands_in_local_response(
     assert listed == []
 
 
-async def _list_without_outbound(client: httpx.AsyncClient) -> list[dict[str, Any]]:
-    with respx.mock():
+async def _list_without_outbound(client: httpx2.AsyncClient) -> list[dict[str, Any]]:
+    with capture_http(assert_all_called=True):
         response = await client.get("/market/submissions")
     assert response.status_code == 200, response.text
     return response.json()["submissions"]
@@ -233,7 +233,7 @@ async def test_remote_schema_diagnostics_are_translated(client_factory: ClientFa
     }
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.post(SUBMISSIONS_URL).respond(422, json={"code": "submission_invalid", "params": params})
             response = await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme"})
     assert response.status_code == 422
@@ -253,10 +253,10 @@ async def test_remote_schema_diagnostics_are_translated(client_factory: ClientFa
 async def test_status_refresh_lands_in_local_response(client_factory: ClientFactory):
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
             await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             status = remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("merged"))
             merged = await client.get("/market/submissions")
             assert status.call_count == 1
@@ -272,11 +272,11 @@ async def test_unreachable_official_service_keeps_last_status(client_factory: Cl
         first = await _create_endpoint(client)
         second = await _create_endpoint(client, meta={"name": "另一个", "author": "ArcReel", "version": "0.1.0"})
         for endpoint_id, token in ((first, TOKEN), (second, "a" * 32)):
-            with respx.mock(assert_all_called=True) as remote:
+            with capture_http(assert_all_called=True) as remote:
                 remote.post(SUBMISSIONS_URL).respond(201, json={**_status_body(), "token": token})
                 await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
-        with respx.mock(assert_all_called=True) as remote:
-            route = remote.get(url__startswith=f"{SUBMISSIONS_URL}/").mock(side_effect=httpx.ConnectError("down"))
+        with capture_http(assert_all_called=True) as remote:
+            route = remote.get(url__startswith=f"{SUBMISSIONS_URL}/").mock(side_effect=httpx2.ConnectError("down"))
             response = await client.get("/market/submissions")
             assert route.call_count == 1
     assert response.status_code == 200
@@ -289,14 +289,14 @@ async def test_unreachable_official_service_keeps_last_status(client_factory: Cl
 async def test_status_for_another_submission_is_not_recorded(client_factory: ClientFactory):
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
             await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             other = {**_status_body("merged", slug="other"), "token": "c" * 32}
             remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=other)
             response = await client.get("/market/submissions")
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             again = remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body())
             await client.get("/market/submissions")
             assert again.call_count == 1
@@ -309,10 +309,10 @@ async def test_resubmission_replaces_the_endpoint_binding(client_factory: Client
     async with client_factory() as client:
         endpoint_id = await _create_endpoint(client)
         for status in ("closed", "open"):
-            with respx.mock(assert_all_called=True) as remote:
+            with capture_http(assert_all_called=True) as remote:
                 remote.post(SUBMISSIONS_URL).respond(201, json=_status_body(status))
                 await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("open"))
             response = await client.get("/market/submissions")
     assert [(s["endpoint_id"], s["status"]) for s in response.json()["submissions"]] == [(endpoint_id, "open")]
@@ -332,7 +332,7 @@ async def test_literal_credentials_block_sharing_without_outbound(client_factory
         saved = await client.post("/custom-endpoints", json=definition)
         assert saved.status_code == 201, saved.text
         body = {"endpoint_id": saved.json()["id"], "slug": "acme"}
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             checked = await client.post("/market/submissions/check", json=body)
             assert [d["code"] for d in checked.json()["diagnostics"]] == ["val_ce_auth_literal_credential"]
             submitted = await client.post("/market/submissions", json=body)
@@ -347,7 +347,7 @@ async def _checked_credential_paths(client_factory: ClientFactory, definition: d
         saved = await client.post("/custom-endpoints", json=definition)
         assert saved.status_code == 201, saved.text
         body = {"endpoint_id": saved.json()["id"], "slug": "acme"}
-        with respx.mock() as remote:
+        with capture_http(assert_all_called=True) as remote:
             checked = await client.post("/market/submissions/check", json=body)
             submitted = await client.post("/market/submissions", json=body)
             assert not remote.calls
@@ -442,13 +442,13 @@ async def test_response_extract_paths_are_not_credentials(client_factory: Client
 async def test_concurrent_submissions_for_one_endpoint_both_succeed(concurrent_client_factory: ClientFactory):
     both_arrived = asyncio.Barrier(2)
 
-    async def accept(request: httpx.Request) -> httpx.Response:
+    async def accept(request: httpx2.Request) -> httpx2.Response:
         await both_arrived.wait()
-        return httpx.Response(201, json=_status_body())
+        return httpx2.Response(201, json=_status_body())
 
     async with concurrent_client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.post(SUBMISSIONS_URL).mock(side_effect=accept)
             async with asyncio.timeout(10):
                 responses = await asyncio.gather(
@@ -467,17 +467,17 @@ async def test_status_refresh_does_not_overwrite_a_newer_submission(concurrent_c
     refreshing = asyncio.Event()
     resubmitted = asyncio.Event()
 
-    async def old_status(request: httpx.Request) -> httpx.Response:
+    async def old_status(request: httpx2.Request) -> httpx2.Response:
         refreshing.set()
         await resubmitted.wait()
-        return httpx.Response(200, json=_status_body("closed"))
+        return httpx2.Response(200, json=_status_body("closed"))
 
     async with concurrent_client_factory() as client:
         endpoint_id = await _create_endpoint(client)
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
             await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
-        with respx.mock(assert_all_called=True) as remote:
+        with capture_http(assert_all_called=True) as remote:
             remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").mock(side_effect=old_status)
             remote.post(SUBMISSIONS_URL).respond(201, json={**_status_body(), "token": new_token})
             async with asyncio.timeout(10):
@@ -491,8 +491,8 @@ async def test_status_refresh_does_not_overwrite_a_newer_submission(concurrent_c
                     resubmitted.set()
                 await listing
         assert created.status_code == 200
-        with respx.mock(assert_all_called=True) as remote:
-            latest = remote.get(f"{SUBMISSIONS_URL}/{new_token}").mock(side_effect=httpx.ConnectError("down"))
+        with capture_http(assert_all_called=True) as remote:
+            latest = remote.get(f"{SUBMISSIONS_URL}/{new_token}").mock(side_effect=httpx2.ConnectError("down"))
             response = await client.get("/market/submissions")
             assert latest.call_count == 1
     assert [(s["endpoint_id"], s["status"], s["stale"]) for s in response.json()["submissions"]] == [
@@ -500,9 +500,9 @@ async def test_status_refresh_does_not_overwrite_a_newer_submission(concurrent_c
     ]
 
 
-async def _list_without_outbound_after_merge(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+async def _list_without_outbound_after_merge(client: httpx2.AsyncClient) -> list[dict[str, Any]]:
     """把唯一的开放中提交刷新为已采纳，再确认之后的列表不再出站。"""
-    with respx.mock(assert_all_called=True) as remote:
+    with capture_http(assert_all_called=True) as remote:
         remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("merged"))
         await client.get("/market/submissions")
     return await _list_without_outbound(client)

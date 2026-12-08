@@ -12,7 +12,6 @@ providers / media_generator 等模块复用，避免循环依赖。
 - load_vertex_credentials — Vertex 服务账号凭证加载
 - gemini_http_options — 统一关闭 SDK 内建重试的 http_options（含 base_url 与 transport 注入）
 - create_gemini_client — google-genai 客户端统一工厂（AI Studio 与 Vertex 共用）
-- disable_gemini_interactions_retries — 关闭 Interactions 内嵌客户端重试
 """
 
 from __future__ import annotations
@@ -20,17 +19,20 @@ from __future__ import annotations
 import asyncio
 import json as json_module
 import logging
+import os
 import threading
 import time
 from collections import deque
+from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
-import httpx
+import httpx2
 
 from lib.backends.transport_layer import TransportLayer, layer_async_client, layer_sync_client
 from lib.config.system_config import resolve_vertex_credentials_path
 from lib.config.url_utils import normalize_base_url
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.retry import BASE_RETRYABLE_ERRORS
 
 if TYPE_CHECKING:
@@ -48,7 +50,6 @@ __all__ = [
     "VertexCredentialsError",
     "aclose_gemini_client",
     "create_gemini_client",
-    "disable_gemini_interactions_retries",
     "gemini_http_options",
     "get_shared_rate_limiter",
     "load_vertex_credentials",
@@ -258,46 +259,87 @@ def _genai_timeout_ms(timeout: float | None) -> int | None:
     return max(1, int(timeout * 1000))
 
 
+@cache
+def _cached_vertex_mtls_enabled(
+    _use_client_cert: str | None,
+    _context_aware_use_client_cert: str | None,
+    _cert_config: str | None,
+    _context_aware_config: str | None,
+    _cloud_sdk_config: str | None,
+    _home: str | None,
+) -> bool:
+    from google.auth.transport import mtls
+
+    should_use = getattr(mtls, "should_use_client_cert", None)
+    return bool(should_use()) if callable(should_use) else False
+
+
+def _vertex_mtls_enabled() -> bool:
+    return _cached_vertex_mtls_enabled(
+        os.environ.get("GOOGLE_API_USE_CLIENT_CERTIFICATE"),
+        os.environ.get("CLOUDSDK_CONTEXT_AWARE_USE_CLIENT_CERTIFICATE"),
+        os.environ.get("GOOGLE_API_CERTIFICATE_CONFIG"),
+        os.environ.get("CLOUDSDK_CONTEXT_AWARE_CERTIFICATE_CONFIG_FILE_PATH"),
+        os.environ.get("CLOUDSDK_CONFIG"),
+        os.environ.get("HOME"),
+    )
+
+
 def gemini_http_options(
     base_url: str | None,
     transport_layer: TransportLayer | None,
     *,
+    api_version: str = "v1beta",
     timeout: float | None = None,
-    httpx_async_client: httpx.AsyncClient | None = None,
+    httpx_async_client: httpx2.AsyncClient | None = None,
+    vertexai: bool = False,
 ) -> HttpOptions | HttpOptionsDict:
     """构造统一关闭 SDK 内建重试的 ``http_options``（支持显式 ``base_url``、``timeout`` 与传输注入）。
 
-    在 ``google-genai==2.34.0`` 中，``retry_options={"attempts": 1}`` 同时关闭 SDK 的 tenacity 重试与
+    ``retry_options={"attempts": 1}`` 同时关闭 SDK 的 tenacity 重试与
     aiohttp 通道在 ``ServerDisconnectedError`` / ``ClientOSError`` 上的隐式二次重试，确保生成调用只在
     共享提交执行器（``submit_sdk``）或文本流式运行时保留唯一一层重试。
 
-    注入的 ``transport_layer`` 叠在同步与异步两条 httpx 通道上（timeout 设为 None，对齐 SDK 自身
-    httpx 客户端默认值，避免命中 httpx 5 秒默认超时）。异步通道必须显式交给 SDK：未传
+    注入的 ``transport_layer`` 叠在同步与异步两条 httpx2 通道上（timeout 设为 None，对齐 SDK 自身
+    httpx2 客户端默认值，避免命中 httpx2 5 秒默认超时）。异步通道必须显式交给 SDK：未传
     ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
     """
     timeout_ms = _genai_timeout_ms(timeout)
+    use_default_ssl = not (vertexai and _vertex_mtls_enabled())
     if transport_layer is None and httpx_async_client is None:
-        options: dict[str, Any] = {"retry_options": {"attempts": 1}}
+        options: HttpOptionsDict = {"api_version": api_version, "retry_options": {"attempts": 1}}
+        if use_default_ssl:
+            options["client_args"] = {"verify": default_ssl_context(combine_env_ca=True)}
+            options["async_client_args"] = {"verify": default_ssl_context(combine_env_ca=True)}
         if base_url:
             options["base_url"] = base_url
         if timeout_ms is not None:
             options["timeout"] = timeout_ms
-        return cast("HttpOptionsDict", options)
+        return options
     from google.genai.types import HttpOptions, HttpRetryOptions
 
     if httpx_async_client is not None:
         return HttpOptions(
+            api_version=api_version,
             base_url=base_url or None,
             timeout=timeout_ms,
             retry_options=HttpRetryOptions(attempts=1),
+            client_args={"verify": default_ssl_context(combine_env_ca=True)} if use_default_ssl else None,
             httpx_async_client=httpx_async_client,
         )
     return HttpOptions(
+        api_version=api_version,
         base_url=base_url or None,
         timeout=timeout_ms,
         retry_options=HttpRetryOptions(attempts=1),
-        httpx_client=layer_sync_client(httpx.Client(follow_redirects=True, timeout=None), transport_layer),
-        httpx_async_client=layer_async_client(httpx.AsyncClient(follow_redirects=True, timeout=None), transport_layer),
+        httpx_client=layer_sync_client(
+            httpx2.Client(follow_redirects=True, timeout=None, verify=default_ssl_context(combine_env_ca=True)),
+            transport_layer,
+        ),
+        httpx_async_client=layer_async_client(
+            httpx2.AsyncClient(follow_redirects=True, timeout=None, verify=default_ssl_context(combine_env_ca=True)),
+            transport_layer,
+        ),
     )
 
 
@@ -313,7 +355,7 @@ def create_gemini_client(
     timeout: float | None = None,
     allow_empty_api_key: bool = False,
     transport_layer: TransportLayer | None = None,
-    httpx_async_client: httpx.AsyncClient | None = None,
+    httpx_async_client: httpx2.AsyncClient | None = None,
 ) -> genai.Client:
     """创建 ``google.genai.Client`` 的统一工厂，支持 AI Studio 与 Vertex AI。
 
@@ -348,35 +390,29 @@ def create_gemini_client(
     options = gemini_http_options(
         effective_base_url,
         transport_layer,
+        api_version="v1beta1" if mode == "vertex" else "v1beta",
         timeout=timeout,
         httpx_async_client=httpx_async_client,
+        vertexai=(mode == "vertex"),
     )
     return _genai.Client(**client_kwargs, http_options=options)
 
 
 async def aclose_gemini_client(client: genai.Client) -> None:
-    """关闭 ``genai.Client`` 及其通过 :func:`create_gemini_client` 注入的外部 httpx 客户端。"""
-    await client.aio.aclose()
-    client.close()
+    """关闭 ``genai.Client`` 及其通过 :func:`create_gemini_client` 注入的外部 httpx2 客户端。"""
+    from contextlib import AsyncExitStack
+
     api_client = getattr(client, "_api_client", None)
     options = getattr(api_client, "_http_options", None)
     httpx_async = getattr(options, "httpx_async_client", None)
-    if isinstance(httpx_async, httpx.AsyncClient):
-        await httpx_async.aclose()
     httpx_sync = getattr(options, "httpx_client", None)
-    if isinstance(httpx_sync, httpx.Client):
-        httpx_sync.close()
-
-
-def disable_gemini_interactions_retries(resource: Any) -> Any:
-    """关闭 Google GenAI Interactions 内嵌客户端的重试并返回该资源对象。
-
-    在 ``google-genai==2.34.0`` 中，Interactions 的内嵌客户端把 ``attempts`` 解释为额外重试次数，
-    而父客户端初始化时又会把 ``0`` 改写成 ``1``；因此在资源初始化后直接将
-    ``sdk_configuration.retry_config`` 置为 ``None``，确保内嵌客户端不发生任何隐式重试。
-    """
-    resource.sdk_configuration.retry_config = None
-    return resource
+    async with AsyncExitStack() as stack:
+        if isinstance(httpx_sync, httpx2.Client):
+            stack.callback(httpx_sync.close)
+        if isinstance(httpx_async, httpx2.AsyncClient):
+            stack.push_async_callback(httpx_async.aclose)
+        stack.callback(client.close)
+        stack.push_async_callback(client.aio.aclose)
 
 
 _shared_rate_limiter: RateLimiter | None = None

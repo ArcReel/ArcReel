@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 
 from lib.infra.retry import NonRetryableError
 
@@ -20,10 +20,10 @@ class TextWaitTimeout(NonRetryableError):
         super().__init__("本地已停止等待，但供应商仍可能继续完成请求并计费。确认结果后再重试")
 
 
-class ProviderRejectedError(httpx.HTTPStatusError):
+class ProviderRejectedError(httpx2.HTTPStatusError):
     """上游确定性 4xx 拒绝，可另带脱敏截断后的拒因摘要。
 
-    仍是 ``httpx.HTTPStatusError``：重试谓词与既有 ``except httpx.HTTPStatusError`` 分支
+    仍是 ``httpx2.HTTPStatusError``：重试谓词与既有 ``except httpx2.HTTPStatusError`` 分支
     照常按 status_code 判定，只是多出一个 ``provider_reason`` 供落库侧单独取用——摘要是
     上游原文，与本地化文案分开存放，读侧才能把它按原文展示而不塞进译文模板。
 
@@ -35,8 +35,8 @@ class ProviderRejectedError(httpx.HTTPStatusError):
         self,
         message: str,
         *,
-        request: httpx.Request,
-        response: httpx.Response,
+        request: httpx2.Request,
+        response: httpx2.Response,
         provider_reason: str | None = None,
     ) -> None:
         super().__init__(message, request=request, response=response)
@@ -53,7 +53,7 @@ class ArtifactDownloadError(RuntimeError):
         super().__init__(detail)
 
 
-def redacted_status_error(exc: httpx.HTTPStatusError, *, provider_reason: str | None = None) -> httpx.HTTPStatusError:
+def redacted_status_error(exc: httpx2.HTTPStatusError, *, provider_reason: str | None = None) -> httpx2.HTTPStatusError:
     """同一个响应，换一条不含查询串与 userinfo 的消息。
 
     ``raise_for_status`` 把整条请求 URL 写进异常消息，而按 query 传凭证的通道会把 api_key
@@ -66,10 +66,10 @@ def redacted_status_error(exc: httpx.HTTPStatusError, *, provider_reason: str | 
     """
     if provider_reason:
         return provider_rejected_error(exc, provider_reason=provider_reason)
-    return httpx.HTTPStatusError(_redacted_message(exc), request=exc.request, response=exc.response)
+    return httpx2.HTTPStatusError(_redacted_message(exc), request=exc.request, response=exc.response)
 
 
-def provider_rejected_error(exc: httpx.HTTPStatusError, *, provider_reason: str | None) -> ProviderRejectedError:
+def provider_rejected_error(exc: httpx2.HTTPStatusError, *, provider_reason: str | None) -> ProviderRejectedError:
     """确定性 4xx 的提交被拒：同一响应，换一条不含查询串与 userinfo 的消息，摘要可缺席。
 
     摘要有无都走这条：读侧靠异常类型认出「被拒」，据此渲染本地化文案并给出 FIX_INPUT；
@@ -80,21 +80,21 @@ def provider_rejected_error(exc: httpx.HTTPStatusError, *, provider_reason: str 
     )
 
 
-def _redacted_message(exc: httpx.HTTPStatusError) -> str:
+def _redacted_message(exc: httpx2.HTTPStatusError) -> str:
     return f"{exc.response.status_code} response for {exc.request.url.copy_with(query=None, userinfo=b'')}"
 
 
-def raise_for_status_redacted(response: httpx.Response) -> None:
+def raise_for_status_redacted(response: httpx2.Response) -> None:
     """校验响应状态；失败时抛出不含查询串与 userinfo 的 ``HTTPStatusError``。"""
     try:
         response.raise_for_status()
-    except httpx.HTTPStatusError as exc:
+    except httpx2.HTTPStatusError as exc:
         raise redacted_status_error(exc) from None
 
 
 def provider_http_status_code(exc: BaseException) -> int | None:
     """提取 HTTP / SDK 状态异常携带的 HTTP 状态码（100～599）；非状态异常返回 None。"""
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, httpx2.HTTPStatusError):
         return exc.response.status_code
     response = getattr(exc, "response", None)
     if response is not None:

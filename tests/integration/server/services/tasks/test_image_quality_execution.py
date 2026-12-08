@@ -5,9 +5,8 @@ import base64
 import json
 from collections.abc import Callable
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 from lib.catalog import official_sync
 from lib.catalog import query as catalog
@@ -21,7 +20,7 @@ from server.services.admission.cost_estimation import estimate_image_batch_cost
 from server.services.tasks import generation_context, generation_tasks
 from tests.catalog_support import install_catalog, with_dataset_version, with_entry_changes, with_entry_facts
 from tests.fakes import bind_session_factory, use_image_assembler, use_project_manager
-from tests.http_capture import capture_http, only_request, request_json
+from tests.http_capture import HttpMockRouter, capture_http, only_request, request_json
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.official_sync_support import (
     NEWER,
@@ -136,7 +135,7 @@ async def relay_project(tmp_path, db_factory, monkeypatch):
     official_sync.reset_for_tests()
 
 
-async def _sent_image_request(base_url: str = _RELAY) -> httpx.Request:
+async def _sent_image_request(base_url: str = _RELAY) -> httpx2.Request:
     """跑一次真实的分镜图任务，返回发往 ``base_url`` 的那一个出图请求。"""
     with capture_http() as router:
         route = router.post(f"{base_url}/images/generations").respond(
@@ -160,7 +159,7 @@ def _usd(tokens: int) -> float:
     return tokens * 30 / 1_000_000
 
 
-def _serve_manifest_failure(router: respx.MockRouter) -> None:
+def _serve_manifest_failure(router: HttpMockRouter) -> None:
     router.get(official_sync.MANIFEST_URL).respond(status_code=500)
 
 
@@ -208,7 +207,7 @@ async def test_backend_cache_is_kept_unless_the_sync_applies_new_data(relay_proj
     assert builds == 1
 
     current = catalog.official_data()
-    serve: Callable[[respx.MockRouter], None]
+    serve: Callable[[HttpMockRouter], None]
     if outcome == "failed":
         serve = _serve_manifest_failure
     else:

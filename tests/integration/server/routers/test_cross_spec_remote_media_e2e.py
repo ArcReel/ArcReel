@@ -16,7 +16,7 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -270,20 +270,20 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
     allow_finish_event = asyncio.Event()
     captured_payload: dict[str, Any] = {}
 
-    def _serve_presigned(request: httpx.Request) -> httpx.Response:
+    def _serve_presigned(request: httpx2.Request) -> httpx2.Response:
         assert "cookie" not in request.headers
         assert "authorization" not in request.headers
         if str(request.url) not in s3.issued_urls:
-            return httpx.Response(403)
+            return httpx2.Response(403)
         key = request.url.path.lstrip("/")
         data = s3.objects.get((BUCKET, key))
         if data is None:
-            return httpx.Response(404)
-        return httpx.Response(200, content=data)
+            return httpx2.Response(404)
+        return httpx2.Response(200, content=data)
 
-    async def _poll_video(_request: httpx.Request) -> httpx.Response:
+    async def _poll_video(_request: httpx2.Request) -> httpx2.Response:
         await allow_finish_event.wait()
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "code": 0,
@@ -294,15 +294,15 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
             },
         )
 
-    def _submit_video(request: httpx.Request) -> httpx.Response:
+    def _submit_video(request: httpx2.Request) -> httpx2.Response:
         captured_payload.update(json.loads(request.content))
         submitted_event.set()
-        return httpx.Response(200, json={"code": 0, "data": {"task_id": "kling-cross-1"}})
+        return httpx2.Response(200, json={"code": 0, "data": {"task_id": "kling-cross-1"}})
 
     with capture_http() as router:
         router.post("https://kling.test/v1/videos/image2video").mock(side_effect=_submit_video)
         router.get("https://kling.test/v1/videos/image2video/kling-cross-1").mock(side_effect=_poll_video)
-        router.get("https://kling.test/out.mp4").mock(return_value=httpx.Response(200, content=b"fake-mp4"))
+        router.get("https://kling.test/out.mp4").mock(return_value=httpx2.Response(200, content=b"fake-mp4"))
         router.get(url__regex=rf"^https://{BUCKET}\.s3\.example/.*").mock(side_effect=_serve_presigned)
 
         backend = KlingVideoBackend(
@@ -339,9 +339,9 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
             assert end_url in s3.issued_urls
             assert [op for op, _b, _k in s3.calls if op in ("get", "put")] == []
 
-            async with httpx.AsyncClient() as anon_client:
+            async with httpx2.AsyncClient() as anon_client:
                 for url in (start_url, end_url):
-                    unsigned = httpx.URL(url).copy_with(query=None)
+                    unsigned = httpx2.URL(url).copy_with(query=None)
                     assert (await anon_client.get(unsigned)).status_code == 403
                 fetched_end = await anon_client.get(end_url)
                 assert fetched_end.status_code == 200
@@ -370,7 +370,7 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
             assert len(task_refs) >= 2
             assert len(active_leases) >= 2
 
-            async with httpx.AsyncClient() as anon_client:
+            async with httpx2.AsyncClient() as anon_client:
                 fetched_after_delete = await anon_client.get(end_url)
                 assert fetched_after_delete.status_code == 200
                 assert (
@@ -402,7 +402,7 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
                 assert progress.status_code == 200, progress.text
                 assert progress.json()["phase"] == "converging"
                 assert not gen_task.done()
-                async with httpx.AsyncClient() as anon_client:
+                async with httpx2.AsyncClient() as anon_client:
                     for url, expected in ((start_url, start_frame_bytes), (end_url, end_frame_bytes)):
                         fetched = await anon_client.get(url)
                         assert fetched.status_code == 200
@@ -416,7 +416,7 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
             assert run_reloc.json()["status"] == "completed"
             assert run_reloc.json()["new_image_target"] == "local"
             assert not gen_task.done()
-            async with httpx.AsyncClient() as anon_client:
+            async with httpx2.AsyncClient() as anon_client:
                 for url in (start_url, end_url):
                     assert (await anon_client.get(url)).status_code == 404
 

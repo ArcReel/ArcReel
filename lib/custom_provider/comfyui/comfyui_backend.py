@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 from uuid import uuid4
 
-import httpx
+import httpx2
 
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
@@ -239,7 +239,7 @@ class ComfyuiVideoBackend(UrlImageInputMixin, ProviderJobIdPersistenceMixin):
         )
 
     async def _upload_media(
-        self, http: httpx.AsyncClient, request: VideoGenerationRequest, *, job_label: str
+        self, http: httpx2.AsyncClient, request: VideoGenerationRequest, *, job_label: str
     ) -> MediaInputs:
         """上传绑定的首尾帧，以及已通过槽位容量校验的全部参考图。"""
         images = await asyncio.to_thread(read_video_images, request, self.model)
@@ -268,7 +268,7 @@ class ComfyuiVideoBackend(UrlImageInputMixin, ProviderJobIdPersistenceMixin):
 
     async def _upload_one(
         self,
-        http: httpx.AsyncClient,
+        http: httpx2.AsyncClient,
         path: Path | None,
         key: str,
         images: Mapping[Path, ReferenceImageData],

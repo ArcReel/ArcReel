@@ -1,6 +1,6 @@
 """音色接口从静态声明读取自定义端点的能力和本地化音色。"""
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -27,7 +27,7 @@ async def tts_config_client(db_factory, monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides[system_config.get_async_session] = get_session
     override_auth(app)
     app.include_router(system_config.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as api:
         yield api
 
 

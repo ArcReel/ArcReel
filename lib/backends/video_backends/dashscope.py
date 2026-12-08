@@ -22,7 +22,7 @@ from pathlib import Path
 from types import EllipsisType
 from typing import ClassVar
 
-import httpx
+import httpx2
 from PIL import Image
 
 from arcreel_catalog_core import CatalogEntry
@@ -596,7 +596,7 @@ class DashScopeVideoBackend(
                 item["reference_voice"] = uri
 
     async def _create_task(
-        self, client: httpx.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
+        self, client: httpx2.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
     ) -> str:
         resp = await submit_post(
             lambda: client.post(
@@ -609,7 +609,7 @@ class DashScopeVideoBackend(
         )
         return extract_task_id(resp.json())
 
-    async def _poll_once(self, client: httpx.AsyncClient, task_id: str, base_url: str) -> dict:
+    async def _poll_once(self, client: httpx2.AsyncClient, task_id: str, base_url: str) -> dict:
         resp = await client.get(
             f"{base_url}/tasks/{task_id}",
             headers=dashscope_headers(self._api_key),
@@ -619,7 +619,7 @@ class DashScopeVideoBackend(
 
     async def _poll_and_build(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
         task_id: str,
         request: VideoGenerationRequest,
         *,

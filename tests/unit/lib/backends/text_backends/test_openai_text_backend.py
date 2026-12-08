@@ -2,7 +2,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
@@ -40,7 +40,7 @@ def data(frame):
 
 
 def sse(*frames):
-    return httpx.Response(
+    return httpx2.Response(
         200, content=b"".join(map(data, frames)) + b"data: [DONE]\n\n", headers={"content-type": "text/event-stream"}
     )
 
@@ -137,7 +137,7 @@ async def test_gateway_rejects_usage_option(error_body, response_schema, expecte
     with capture_http() as router:
         route = router.post(URL).mock(
             side_effect=[
-                httpx.Response(400, json=error_body),
+                httpx2.Response(400, json=error_body),
                 sse(frame({"content": expected_text}, "stop")),
             ]
         )
@@ -156,7 +156,7 @@ async def test_gateway_rejects_usage_option(error_body, response_schema, expecte
 async def test_cancellation_preserves_partial_usage():
     waiting = asyncio.Event()
 
-    class Partial(httpx.AsyncByteStream):
+    class Partial(httpx2.AsyncByteStream):
         async def __aiter__(self):
             yield data({"choices": [], "usage": USAGE})
             waiting.set()
@@ -166,7 +166,7 @@ async def test_cancellation_preserves_partial_usage():
     backend = OpenAITextBackend(api_key="k", transport_layer=PathPrefixRewrite("/v1/", "/gateway/"))
     with capture_http() as router:
         route = router.post(URL.replace("/v1/", "/gateway/")).mock(
-            return_value=httpx.Response(200, stream=Partial(), headers={"content-type": "text/event-stream"})
+            return_value=httpx2.Response(200, stream=Partial(), headers={"content-type": "text/event-stream"})
         )
         task = asyncio.create_task(backend.generate(TextGenerationRequest("q", on_usage=observed.append)))
         await waiting.wait()
@@ -197,7 +197,7 @@ async def test_status_retries_use_only_runtime_budget():
     from openai import RateLimitError
 
     with capture_http() as router, bounded_poll_clock(step=0.1):
-        route = router.post(URL).mock(return_value=httpx.Response(429, json={"error": {"code": "rate_limit"}}))
+        route = router.post(URL).mock(return_value=httpx2.Response(429, json={"error": {"code": "rate_limit"}}))
         with pytest.raises(RateLimitError):
             await OpenAITextBackend(api_key="k").generate(TextGenerationRequest("q"))
     assert route.call_count == 3
@@ -207,7 +207,7 @@ async def test_status_retries_use_only_runtime_budget():
 async def test_coded_generic_rejection_without_effort_falls_back(status):
     def handle(request):
         if "response_format" in request_json(request):
-            return httpx.Response(
+            return httpx2.Response(
                 status, json={"error": {"code": "invalid_request_error", "message": "Invalid request"}}
             )
         return sse(frame({"content": "{}"}, "stop"))
@@ -226,7 +226,7 @@ async def test_gateway_wraps_schema_rejection_in_rate_limit():
     with capture_http() as router, bounded_poll_clock(step=0.1):
         route = router.post(URL).mock(
             side_effect=[
-                httpx.Response(429, json={"error": {"param": "response_format.json_schema"}}),
+                httpx2.Response(429, json={"error": {"param": "response_format.json_schema"}}),
                 sse(frame({"content": "{}"}, "stop")),
             ]
         )
@@ -303,7 +303,7 @@ async def test_rejected_reasoning_effort_with_schema_never_falls_back(status, er
 
     backend = OpenAITextBackend(api_key="k", endpoint="openai-chat")
     with capture_http() as router:
-        route = router.post(URL).mock(return_value=httpx.Response(status, json=error_body))
+        route = router.post(URL).mock(return_value=httpx2.Response(status, json=error_body))
         with pytest.raises(APIStatusError) as exc_info:
             await backend.generate(
                 TextGenerationRequest("q", response_schema={"type": "object"}, reasoning_effort="max")

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
@@ -170,7 +170,7 @@ async def test_asset_admission_contention(asset_project, file_db_factory, monkey
     override_auth(app)
     for router in (assets.router, generate.router):
         app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
 
         async def submit(operation):
             if operation == "edit":
@@ -236,7 +236,7 @@ async def apply_client(asset_project, file_db_factory, monkeypatch):
     override_auth(app)
     for router in (assets.router, characters.router, generate.router):
         app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         yield client
 
 
@@ -435,7 +435,7 @@ async def test_same_batch_derivative_queues_with_parent_while_independent_deriva
     override_auth(app)
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
         batch_response = await http.post("/api/v1/projects/demo/asset-sheets/batch", json={"asset_type": "character"})
         assert batch_response.status_code == 200, batch_response.text
         members = {member["unit_id"]: member for member in batch_response.json()["members"]}
@@ -502,7 +502,7 @@ async def test_web_asset_batch_reports_busy_target_and_enqueues_idle_assets(
     override_auth(app)
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
         response = await http.post("/api/v1/projects/demo/asset-sheets/batch", json={"asset_type": "character"})
 
     assert response.status_code == 200, response.text

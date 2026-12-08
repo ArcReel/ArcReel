@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -171,12 +172,12 @@ def test_remote_mcp_rejects_mismatched_projects_roots(tmp_path: Path) -> None:
         build_remote_mcp_server(projects=projects, services=services)
 
 
-async def _post_initialize(app: FastAPI, token: str | None = None) -> httpx.Response:
+async def _post_initialize(app: FastAPI, token: str | None = None) -> httpx2.Response:
     headers = {"Accept": "application/json, text/event-stream"}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://localhost", follow_redirects=True
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://localhost", follow_redirects=True
     ) as client:
         return await client.post(
             "/mcp",
@@ -209,7 +210,7 @@ async def test_remote_mcp_serves_endpoint_without_redirect(remote_server, path: 
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client,
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as client,
     ):
         response = await client.post(
             path,
@@ -226,7 +227,7 @@ async def test_remote_mcp_serves_endpoint_without_redirect(remote_server, path: 
 async def test_remote_mcp_does_not_advertise_oauth_discovery(remote_server, metadata_path: str) -> None:
     """只认静态 arc- API Key、没有授权服务器：401 是普通 Bearer challenge，也不提供受保护资源元数据。"""
     app = _mounted(remote_server)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as client:
         challenge = await client.post(
             "/mcp", headers={"Accept": "application/json, text/event-stream"}, json=_INITIALIZE_REQUEST
         )
@@ -255,8 +256,8 @@ async def test_remote_mcp_accepts_non_loopback_host_header(remote_server) -> Non
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="https://arcreel.example.com",
             follow_redirects=True,
         ) as client,
@@ -300,8 +301,8 @@ async def test_remote_mcp_mount_inherits_app_cors_allowlist(
 
     async with (
         host.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="https://arcreel.example.com",
         ) as client,
     ):

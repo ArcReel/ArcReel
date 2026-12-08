@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import httpx
+import httpx2
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -82,7 +82,7 @@ async def test_storyboard_admission_reserves_every_image_in_the_later_submit(
                 capture_http() as router,
             ):
                 submit = router.post("https://api.vidu.com/reference2image").mock(
-                    return_value=httpx.Response(200, json={})
+                    return_value=httpx2.Response(200, json={})
                 )
                 with pytest.raises(RuntimeError, match="task_id"):
                     await generator.generate_image_async(

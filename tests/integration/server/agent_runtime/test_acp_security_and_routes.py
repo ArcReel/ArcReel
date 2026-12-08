@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -96,7 +96,7 @@ async def test_cli_path_safety_blocks_project_unmanaged_data_and_symlinks_on_sav
     )
 
     app = _build_app(session_factory, data_root=data_root)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         for unsafe_path in (str(project_evil), str(memory_evil), str(symlink_evil)):
             r_cli = await client.put("/api/v1/agent/cli/acp/path", json={"cli_path": unsafe_path})
             assert r_cli.status_code == 422
@@ -158,7 +158,7 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
     safe_bin = _make_exec(tmp_path / "external" / "local-acp")
 
     creator_app = _build_app(session_factory, data_root=data_root, sub="creator")
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=creator_app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=creator_app), base_url="http://test") as client:
         reg = await client.get("/api/v1/agent/acp/registry")
         assert reg.status_code == 200
         entries = {e["entry_id"]: e for e in reg.json()["entries"]}
@@ -176,7 +176,7 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
         assert confirmed.json()["allow_silent_auto_update"] is False
 
     embedded_app = _build_app(session_factory, data_root=data_root, sub=EMBEDDED_AGENT_SUB)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=embedded_app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=embedded_app), base_url="http://test") as client:
         checks = [
             ("GET", "/api/v1/agent/acp/registry", None),
             ("POST", "/api/v1/agent/acp/registry/gemini-cli-acp/install", {"confirmed": True}),
@@ -213,7 +213,7 @@ async def test_registry_preset_default_command_goes_through_path_safety_on_save(
     monkeypatch.setattr(cli_lifecycle, "cli_search_path", lambda *_a, **_kw: str(evil_bin.parent))
 
     app = _build_app(session_factory, data_root=data_root)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             "/api/v1/agent/connections",
             json={

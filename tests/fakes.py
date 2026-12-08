@@ -26,10 +26,10 @@ import portalocker
 
 if TYPE_CHECKING:
     import pytest
-    import respx
 
     from lib.artifacts.version_manager import PaidVersionCommit
     from lib.generation.media_generator import MediaGenerator
+    from tests.http_capture import HttpMockRoute, HttpMockRouter
 
 
 _NO_SDK_MESSAGES: tuple[dict[str, Any], ...] = ()
@@ -589,8 +589,8 @@ def captured_provider_job_ids(fail: Exception | None = None) -> Generator[list[d
 
 
 def ark_video_routes(
-    router: respx.MockRouter, task_id: str, video_url: str, *, seed: int | None = None, tokens: int | None = None
-) -> respx.Route:
+    router: HttpMockRouter, task_id: str, video_url: str, *, seed: int | None = None, tokens: int | None = None
+) -> HttpMockRoute:
     """为内置方舟视频注册一次成功提交和轮询，返回提交路由供断言。"""
     tasks = "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks"
     submit = router.post(tasks).respond(200, json={"id": task_id})
@@ -929,7 +929,7 @@ def bind_session_factory(monkeypatch: pytest.MonkeyPatch, factory: Any, *, engin
 def use_object_storage_sdk(monkeypatch, factory: Callable[..., Any]) -> None:
     """对象存储的网络边界：``create_sdk_client`` 改调 *factory*（收 ``ObjectStorageConfig``，返回 S3 SDK 客户端替身）。
 
-    boto3 / botocore 基于 urllib3，不经 httpx，respx 拦不到；所有对象存取都经这一处构造客户端。
+    boto3 / botocore 基于 urllib3，不经 httpx2，capture_http() 拦不到；所有对象存取都经这一处构造客户端。
     """
     monkeypatch.setattr("lib.object_storage.client.create_sdk_client", factory)
 

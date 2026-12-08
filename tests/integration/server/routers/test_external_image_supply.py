@@ -11,9 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-import httpx
+import httpx2
 import pytest
-import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -183,18 +182,18 @@ class _FakeVolcControl:
         self.asset_status = asset_status
         self.created_urls: list[str] = []
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         action = request.url.params.get("Action")
         if action == "ListAssetGroups":
-            return httpx.Response(200, json={"Result": {"Items": []}})
+            return httpx2.Response(200, json={"Result": {"Items": []}})
         if action == "CreateAssetGroup":
-            return httpx.Response(200, json={"Result": {"Id": "grp-1"}})
+            return httpx2.Response(200, json={"Result": {"Id": "grp-1"}})
         if action == "CreateAsset":
             body = json.loads(request.content.decode("utf-8"))
             self.created_urls.append(body["URL"])
-            return httpx.Response(200, json={"Result": {"Id": "asset-public-1"}})
+            return httpx2.Response(200, json={"Result": {"Id": "asset-public-1"}})
         if action == "GetAsset":
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "Result": {
@@ -429,33 +428,33 @@ async def test_public_base_url_validation_and_reachability_probe(supply_api, sup
     assert api.get("/api/v1/external-image-relay/ping").status_code == 404
     assert api.get("/api/v1/external-image-relay/ping?challenge=forged").status_code == 404
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=test_app), base_url="https://arcreel.example.com"
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=test_app), base_url="https://arcreel.example.com"
     ) as asgi_client:
         ok = await probe_public_base_url("https://arcreel.example.com", http_client=asgi_client)
         assert ok.success is True
         assert ok.self_check_only is True
         assert ok.tested_url == "https://arcreel.example.com/api/v1/external-image-relay/ping"
 
-    with respx.mock(assert_all_called=True) as router:
+    with capture_http(assert_all_called=True) as router:
         router.get("https://arcreel.example.com/api/v1/external-image-relay/ping").mock(
-            return_value=httpx.Response(302, headers={"Location": "https://other.example.com/ping"})
+            return_value=httpx2.Response(302, headers={"Location": "https://other.example.com/ping"})
         )
         redir = await probe_public_base_url("https://arcreel.example.com")
         assert redir.success is False
         assert redir.error_kind == "redirect_blocked"
 
-    with respx.mock(assert_all_called=True) as router:
+    with capture_http(assert_all_called=True) as router:
         router.get("https://arcreel.example.com/api/v1/external-image-relay/ping").mock(
-            return_value=httpx.Response(200, content=b"x" * 5000)
+            return_value=httpx2.Response(200, content=b"x" * 5000)
         )
         oversized = await probe_public_base_url("https://arcreel.example.com")
         assert oversized.success is False
         assert oversized.error_kind == "response_too_large"
 
-    with respx.mock(assert_all_called=True) as router:
+    with capture_http(assert_all_called=True) as router:
         router.get("https://arcreel.example.com/api/v1/external-image-relay/ping").mock(
-            return_value=httpx.Response(200, json={"ok": True, "service": "other-app"})
+            return_value=httpx2.Response(200, json={"ok": True, "service": "other-app"})
         )
         mismatch = await probe_public_base_url("https://arcreel.example.com")
         assert mismatch.success is False
@@ -725,11 +724,11 @@ async def test_public_relay_rejects_non_ascii_token_and_ping_challenge_without_5
 
 async def test_public_base_url_probe_rejects_spoofed_challenge_echo_and_compressed_body():
     """外部服务仅回显 challenge 的 SHA-256 或返回压缩响应时，自测必须拒绝。"""
-    with respx.mock(assert_all_called=True) as router:
+    with capture_http(assert_all_called=True) as router:
 
-        def _spoof(request: httpx.Request) -> httpx.Response:
+        def _spoof(request: httpx2.Request) -> httpx2.Response:
             challenge = request.url.params.get("challenge", "")
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 json={
                     "ok": True,
@@ -743,9 +742,9 @@ async def test_public_base_url_probe_rejects_spoofed_challenge_echo_and_compress
         assert spoofed.success is False
         assert spoofed.error_kind == "mismatch"
 
-    with respx.mock(assert_all_called=True) as router:
+    with capture_http(assert_all_called=True) as router:
         router.get("https://arcreel.example.com/api/v1/external-image-relay/ping").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 headers={"Content-Encoding": "gzip"},
                 content=b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03",
@@ -828,8 +827,8 @@ async def test_ingest_persists_error_before_lease_write(
     def respond(request):
         if request.url.params.get("Action") == action:
             if unknown:
-                raise httpx.ReadTimeout("read timed out", request=request)
-            return httpx.Response(
+                raise httpx2.ReadTimeout("read timed out", request=request)
+            return httpx2.Response(
                 403, json={"ResponseMetadata": {"Error": {"Code": "AccessDenied", "Message": "denied"}}}
             )
         return control(request)
@@ -939,7 +938,7 @@ async def test_public_probe_handles_parser_recursion_error():
     assert len(deeply_nested) < 4096
     with capture_http() as router:
         router.get("https://pub.example.com/api/v1/external-image-relay/ping").mock(
-            return_value=httpx.Response(200, content=deeply_nested)
+            return_value=httpx2.Response(200, content=deeply_nested)
         )
         result = await probe_public_base_url("https://pub.example.com")
     assert result.success is False

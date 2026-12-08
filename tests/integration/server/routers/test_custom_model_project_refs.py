@@ -11,9 +11,8 @@ import io
 import wave
 from collections.abc import Generator
 
-import httpx
+import httpx2
 import pytest
-import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -32,6 +31,7 @@ from server.routers import custom_providers, provider_models
 from server.services.tasks.generation_tasks import execute_tts_task
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, use_project_manager
+from tests.http_capture import capture_http
 
 VIDEO_BUCKET_KEYS = ("video_provider_i2v", "video_provider_r2v")
 CLEARED_ON_DELETE = tuple(k for k in PROJECT_MODEL_SETTING_KEYS if k not in VIDEO_BUCKET_KEYS)
@@ -327,9 +327,9 @@ async def test_deleted_tts_override_inherits_and_synthesizes_again(
     root = manager.get_project_path("demo")
     relative = "audio/segment_E1S01.wav"
     payload = {"script_file": "episode_1.json"}
-    with respx.mock as upstream:
+    with capture_http(assert_all_called=True) as upstream:
         upstream.post("https://relay.example.com/v1/audio/speech").mock(
-            return_value=httpx.Response(200, content=_sample_wav(1), headers={"Content-Type": "audio/wav"})
+            return_value=httpx2.Response(200, content=_sample_wav(1), headers={"Content-Type": "audio/wav"})
         )
         await execute_tts_task("demo", "E1S01", payload)
     assert (root / relative).read_bytes() == _sample_wav(1)
@@ -367,9 +367,9 @@ async def test_deleted_tts_override_inherits_and_synthesizes_again(
         await session.commit()
     key = ArtifactKey.episode_audio(1, "E1S01")
     assert ArtifactCurrencyResolver(root).compare(key, artifact_path=relative).status is ArtifactStatus.CURRENT
-    with respx.mock as upstream:
+    with capture_http(assert_all_called=True) as upstream:
         upstream.post("https://api.minimaxi.com/v1/t2a_v2").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"base_resp": {"status_code": 0}, "data": {"audio": _sample_wav(2).hex()}}
             )
         )

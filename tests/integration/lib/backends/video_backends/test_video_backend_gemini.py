@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
@@ -37,7 +38,9 @@ async def test_generated_video_lands_as_faststart(tmp_path: Path):
 
         backend = GeminiVideoBackend(backend_type="aistudio", api_key="test-key")
     backend._client = MagicMock()
-    backend._client.aio.models.generate_videos = AsyncMock(return_value=_done_operation())
+    backend._client._api_client.vertexai = False
+    backend._client._api_client.async_request = AsyncMock(return_value=SimpleNamespace(body="{}"))
+    backend._types.GenerateVideosOperation.from_api_response.return_value = _done_operation()
     backend._client.files.download.side_effect = download
 
     output = tmp_path / "out.mp4"

@@ -1583,7 +1583,7 @@ async def test_single_save_validates_overrides_with_newly_bound_model_facts(mode
 async def test_silent_dashscope_model_from_settings_to_billed_request(models_client, db_factory, tmp_path):
     from dataclasses import replace
 
-    import httpx
+    import httpx2
 
     from lib.backends.video_backends.dashscope import DashScopeVideoBackend
     from lib.backends.video_backends.registry import backend_metered_usage
@@ -1631,14 +1631,14 @@ async def test_silent_dashscope_model_from_settings_to_billed_request(models_cli
     async with ledger.record(project_name="demo", model=model, provider="dashscope", call_type="video") as call:
         with capture_http(assert_all_called=True) as http:
             submit = http.post(url__regex=r".*/video-synthesis$").mock(
-                return_value=httpx.Response(200, json={"output": {"task_id": "job"}})
+                return_value=httpx2.Response(200, json={"output": {"task_id": "job"}})
             )
             http.get(url__regex=r".*/tasks/job$").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200, json={"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.test/video.mp4"}}
                 )
             )
-            http.get("https://cdn.test/video.mp4").mock(return_value=httpx.Response(200, content=b"local-video"))
+            http.get("https://cdn.test/video.mp4").mock(return_value=httpx2.Response(200, content=b"local-video"))
             result = await backend.generate(request)
             assert "audio" not in request_json(only_request(submit))["parameters"]
         call.success(result, usage=backend_metered_usage(backend, request, result))

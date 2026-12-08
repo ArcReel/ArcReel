@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -231,7 +232,7 @@ async def test_read_keys_isolate_users_windows_and_injected_sources(tmp_path, mo
     app.dependency_overrides[get_current_user] = lambda: user
     durations = {"E1S01": 4, "E1S02": 5}
     payload = {"episode_id": 1, "confirmed_request_durations": durations}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         url = "/projects/demo/workflow-plan"
 
         async def plan_key(body):

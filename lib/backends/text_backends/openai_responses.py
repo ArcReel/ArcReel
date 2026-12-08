@@ -11,7 +11,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from dataclasses import asdict
 
-import httpx
+import httpx2
 from openai import BadRequestError, UnprocessableEntityError
 from openai.types.responses import ResponseUsage
 
@@ -53,7 +53,7 @@ class OpenAIResponsesTextBackend:
             api_key=api_key,
             base_url=base_url,
             transport_layer=transport_layer,
-            timeout=httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
+            timeout=httpx2.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
         )
         self._model = model or DEFAULT_MODEL
         self._provider_name = provider_name

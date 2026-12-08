@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -449,7 +449,7 @@ async def test_codex_rewrite_rejected_before_native_fork(
     app.include_router(assistant.router, prefix="/api/v1/projects/{project_name}/assistant")
     register_error_handlers(app)
     try:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(
                 f"/api/v1/projects/demo/assistant/sessions/{origin.id}/rewrite",
                 headers={"Accept-Language": "en"},
@@ -520,7 +520,7 @@ async def test_codex_review_refuses_start_when_mcp_set_unverifiable(tmp_path: Pa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_stage", ["start", "completed"])
-async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_stage: str, respx_mock) -> None:
+async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_stage: str, http_mock) -> None:
     error = "Login denied for Bearer sk-test-oauth-secret at https://example.test/?access_token=query-secret"
     if failure_stage == "start":
         frames = [{"id": 2, "error": {"code": -32000, "message": error}}]
@@ -543,7 +543,7 @@ async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_s
     login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
     if login.status == "pending":
         callback_url = "http://127.0.0.1:1455/auth/callback?code=test&state=oauth-st-1"
-        respx_mock.get(callback_url).respond(200)
+        http_mock.get(callback_url).respond(200)
         await driver.complete_oauth_callback(login.login_id, callback_url=callback_url)
     result = await driver.poll_oauth_login(login.login_id)
     assert result.status == "failed"
@@ -857,7 +857,7 @@ async def test_protocol_routing_matrix_api_and_embedded_agent_guard(
     creator_headers = {"Authorization": f"Bearer {create_token('admin')}"}
     embedded_headers = {"Authorization": f"Bearer {create_token(EMBEDDED_AGENT_SUB)}"}
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=test_app), base_url="http://test") as client:
         proto_resp = await client.get("/api/v1/agent/protocols", headers=creator_headers)
         assert proto_resp.status_code == 200
         by_proto = {p["protocol"]: p for p in proto_resp.json()["protocols"]}
@@ -1251,18 +1251,18 @@ async def test_codex_oauth_callback_forwarding_bypasses_env_proxies(tmp_path: Pa
     driver = CodexDriver(default_cli_path=str(cli))
     login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
     seen: list[tuple[str, bool]] = []
-    real_client = httpx.AsyncClient
+    real_client = httpx2.AsyncClient
 
     def recording_client(**kwargs):
         seen_trust = kwargs.get("trust_env", True)
 
-        def handler(request: httpx.Request) -> httpx.Response:
+        def handler(request: httpx2.Request) -> httpx2.Response:
             seen.append((str(request.url), seen_trust))
-            return httpx.Response(200)
+            return httpx2.Response(200)
 
-        return real_client(**kwargs, transport=httpx.MockTransport(handler))
+        return real_client(**kwargs, transport=httpx2.MockTransport(handler))
 
-    monkeypatch.setattr(httpx, "AsyncClient", recording_client)
+    monkeypatch.setattr(httpx2, "AsyncClient", recording_client)
     with pytest.raises(ValueError, match="port"):
         await driver.complete_oauth_callback(
             login.login_id,

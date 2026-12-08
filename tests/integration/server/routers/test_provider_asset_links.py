@@ -1,7 +1,7 @@
 """供应商素材库与内容版本关联：上传入库、状态查询、中转副本清理，以及从素材库选择已有图片导入。
 
 真实编排：资产图经文件路由上传成版本，入库经关联路由或 Agent 工具创建，后台处理直接调用 ``ingest.run_once``。
-只替换外部边界：控制面请求与素材下载经 respx 拦截（控制面按 Action 分派），TOS SDK 在 ``create_sdk_client``
+只替换外部边界：控制面请求与素材下载经 capture_http() 拦截（控制面按 Action 分派），TOS SDK 在 ``create_sdk_client``
 换成内存桶，素材地址的主机解析换成固定的公网地址。
 """
 
@@ -18,7 +18,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -140,26 +140,26 @@ class ControlPlane:
     def actions(self, name: str) -> list[dict[str, Any]]:
         return [body for action, body in self.calls if action == name]
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
         action = request.url.params["Action"]
         body = request_json(request)
         self.calls.append((action, body))
         if action == "ListAssetGroups":
-            return httpx.Response(200, json={"Result": {"Items": []}})
+            return httpx2.Response(200, json={"Result": {"Items": []}})
         if action == "CreateAssetGroup":
-            return httpx.Response(200, json={"Result": {"Id": "group-arcreel"}})
+            return httpx2.Response(200, json={"Result": {"Id": "group-arcreel"}})
         if action == "CreateAsset":
             if isinstance(self.create_error, Exception):
                 raise self.create_error
             if isinstance(self.create_error, dict):
-                return httpx.Response(400, json={"ResponseMetadata": {"Error": self.create_error}})
-            return httpx.Response(200, json={"Result": {"Id": "asset-20261103-a"}})
+                return httpx2.Response(400, json={"ResponseMetadata": {"Error": self.create_error}})
+            return httpx2.Response(200, json={"Result": {"Id": "asset-20261103-a"}})
         if action == "GetAsset":
             status = self.asset_status.pop(0) if self.asset_status else {"Status": "Processing"}
-            return httpx.Response(200, json={"Result": {"Id": body["Id"], **status}})
+            return httpx2.Response(200, json={"Result": {"Id": body["Id"], **status}})
         if action == "ListAssets":
-            return httpx.Response(200, json={"Result": {"Items": self.listed_assets, "TotalCount": 1}})
-        return httpx.Response(404, json={"ResponseMetadata": {"Error": {"Code": "UnknownAction"}}})
+            return httpx2.Response(200, json={"Result": {"Items": self.listed_assets, "TotalCount": 1}})
+        return httpx2.Response(404, json={"ResponseMetadata": {"Error": {"Code": "UnknownAction"}}})
 
 
 @pytest.fixture
@@ -524,7 +524,7 @@ async def test_uncertain_submission_is_recovered_by_name_without_recreating(api,
     _upload_sheet(api, solid_png_bytes((9, 9, 9), size=(400, 400)))
     job = _start_upload(api, account_id)
 
-    control = ControlPlane(create_error=httpx.ReadTimeout("timed out"))
+    control = ControlPlane(create_error=httpx2.ReadTimeout("timed out"))
     t0 = utc_now()
     await _run(sessions, control, t0)
     link = await _link(sessions, job["id"])
@@ -835,7 +835,9 @@ async def test_late_provider_poll_cannot_revive_ingest_failed_by_connection_disp
         polling = asyncio.create_task(ingest.run_once(sessions, now=t0 + timedelta(minutes=1)))
         try:
             await asyncio.wait_for(entered.wait(), 10)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://test") as client:
+            async with httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=api.app), base_url="http://test"
+            ) as client:
                 result = await client.delete("/api/v1/object-storage/connection")
                 assert result.status_code == 200, result.text
         finally:
@@ -875,7 +877,7 @@ async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records
         return result
 
     uploading = asyncio.create_task(_run(sessions, ControlPlane(), utc_now()))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api.app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=api.app), base_url="http://test") as client:
         try:
             await asyncio.wait_for(entered.wait(), 10)
             monkeypatch.setattr(shared_lock, "acquire", observed_acquire)
@@ -933,7 +935,7 @@ def _active_image(url: str = f"{ASSET_URL}?{ASSET_SIGNATURE}", **overrides: Any)
     }
 
 
-def _import(api: TestClient, account_id: int, asset_id: str = "asset-20261103-b") -> httpx.Response:
+def _import(api: TestClient, account_id: int, asset_id: str = "asset-20261103-b") -> httpx2.Response:
     return api.post(
         IMPORT,
         json={"resource_type": "characters", "resource_id": "Alice", "account_id": account_id, "asset_id": asset_id},
@@ -957,7 +959,7 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     api, sessions, project, public_dns, caplog, monkeypatch, large_original
 ):
     """导入闭环：取回素材原图保存为成品新版本，关联属于这个版本且可用；切回旧版本不继承关联。"""
-    httpx_logger = logging.getLogger("httpx")
+    httpx_logger = logging.getLogger("httpx2")
     monkeypatch.setattr(httpx_logger, "filters", httpx_logger.filters.copy())
     _install_httpx_url_redaction()
     caplog.set_level(logging.INFO)
@@ -975,7 +977,7 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     control = ControlPlane(asset_status=[_active_image()])
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
-        download = router.get(ASSET_URL).mock(return_value=httpx.Response(200, content=image_b))
+        download = router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=image_b))
         resp = _import(api, account_id)
     assert resp.status_code == 201, resp.text
     body = resp.json()
@@ -1046,9 +1048,9 @@ def _fail_after_link(monkeypatch) -> None:
             False,
             id="internal-destination",
         ),
-        pytest.param(_active_image(), httpx.Response(403), 502, "无法取回", True, id="download-denied"),
+        pytest.param(_active_image(), httpx2.Response(403), 502, "无法取回", True, id="download-denied"),
         pytest.param(
-            _active_image(), httpx.Response(200, content=b"<html>expired</html>"), 422, "PNG", True, id="not-an-image"
+            _active_image(), httpx2.Response(200, content=b"<html>expired</html>"), 422, "PNG", True, id="not-an-image"
         ),
     ],
 )
@@ -1063,7 +1065,7 @@ async def test_import_that_cannot_get_real_content_is_refused(
     control = ControlPlane(asset_status=[status])
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
-        route = router.get(ASSET_URL).mock(return_value=download or httpx.Response(500))
+        route = router.get(ASSET_URL).mock(return_value=download or httpx2.Response(500))
         resp = _import(api, account_id)
     assert resp.status_code == status_code, resp.text
     assert detail in resp.json()["detail"]
@@ -1087,7 +1089,7 @@ async def test_import_refuses_a_hostname_that_resolves_to_a_private_address(api,
     control = ControlPlane(asset_status=[_active_image()])
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
-        route = router.get(ASSET_URL).mock(return_value=httpx.Response(200))
+        route = router.get(ASSET_URL).mock(return_value=httpx2.Response(200))
         resp = _import(api, account_id)
 
     assert resp.status_code == 502, resp.text
@@ -1111,7 +1113,7 @@ async def test_import_commit_failure_keeps_selected_version_and_no_link(
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
         router.get(ASSET_URL).mock(
-            return_value=httpx.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
+            return_value=httpx2.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
         )
         with pytest.raises(RuntimeError):
             _import(api, account_id)
@@ -1127,9 +1129,9 @@ async def test_import_into_an_asset_deleted_during_download_writes_nothing(api, 
     sheet = project.get_project_path("demo") / "characters" / "Alice.png"
     assert not sheet.exists()
 
-    async def _download(_request: httpx.Request) -> httpx.Response:
+    async def _download(_request: httpx2.Request) -> httpx2.Response:
         await run_sync_transaction(project.delete_asset, "demo", "characters", "Alice")
-        return httpx.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
+        return httpx2.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
 
     control = ControlPlane(asset_status=[_active_image()])
     with capture_http() as router:
@@ -1160,7 +1162,7 @@ async def test_import_follows_the_storage_choice_and_keeps_the_original_bytes(
     control = ControlPlane(asset_status=[_active_image(), _active_image()])
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
-        router.get(ASSET_URL).mock(return_value=httpx.Response(200, content=original))
+        router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=original))
         resp = _import(api, account_id)
         assert resp.status_code == 201, resp.text
         before = _versions(api)
@@ -1181,7 +1183,7 @@ async def test_import_follows_the_storage_choice_and_keeps_the_original_bytes(
 
         bucket["fail_put"] = True
         router.get(ASSET_URL).mock(
-            return_value=httpx.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
+            return_value=httpx2.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
         )
         failed = _import(api, account_id, asset_id="asset-20261103-c")
     assert failed.status_code == 502, failed.text
@@ -1222,7 +1224,7 @@ def _derivative_versions(api: TestClient) -> dict[str, Any]:
     return resp.json()
 
 
-def _import_derivative(api: TestClient, account_id: int) -> httpx.Response:
+def _import_derivative(api: TestClient, account_id: int) -> httpx2.Response:
     return api.post(IMPORT, json={**DERIVATIVE, "account_id": account_id, "asset_id": "asset-20261103-b"})
 
 
@@ -1253,7 +1255,7 @@ async def test_derivative_import_saves_original_pixels_as_uploaded_version_with_
     control = ControlPlane(asset_status=[_active_image()])
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
-        router.get(ASSET_URL).mock(return_value=httpx.Response(200, content=original))
+        router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=original))
         resp = _import_derivative(api, account_id)
     assert resp.status_code == 201, resp.text
     body = resp.json()
@@ -1309,7 +1311,7 @@ async def test_import_cancellation_after_link_preserves_committed_image_and_link
     control = ControlPlane(asset_status=[_active_image()])
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
-        router.get(ASSET_URL).mock(return_value=httpx.Response(200, content=original))
+        router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=original))
         async with sessions() as session:
             task = asyncio.create_task(
                 import_provider_asset(
@@ -1351,7 +1353,7 @@ async def test_derivative_import_failing_after_link_keeps_selected_version_and_n
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
         router.get(ASSET_URL).mock(
-            return_value=httpx.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
+            return_value=httpx2.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
         )
         with pytest.raises(RuntimeError):
             _import_derivative(api, account_id)
@@ -1486,7 +1488,7 @@ async def test_agent_selects_an_existing_library_image_as_a_new_version(api, ses
 
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
-        router.get(ASSET_URL).mock(return_value=httpx.Response(200, content=image_b))
+        router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=image_b))
         listed, listed_json = await _embedded(
             agent_services, "query_provider_assets", {"view": "library", "account_id": account_id}
         )
@@ -1523,7 +1525,7 @@ async def test_agent_selects_a_library_image_for_a_character_derivative(
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
         router.get(ASSET_URL).mock(
-            return_value=httpx.Response(200, content=solid_png_bytes((10, 10, 200), size=(400, 400)))
+            return_value=httpx2.Response(200, content=solid_png_bytes((10, 10, 200), size=(400, 400)))
         )
         selected, selected_json = await _embedded(
             agent_services,
@@ -1588,10 +1590,10 @@ async def test_provider_image_import_preserves_the_busy_target(
     if not enqueue_during_download:
         await enqueue_conflict()
 
-    async def download_asset(_request: httpx.Request) -> httpx.Response:
+    async def download_asset(_request: httpx2.Request) -> httpx2.Response:
         if enqueue_during_download:
             await enqueue_conflict()
-        return httpx.Response(200, content=solid_png_bytes((10, 40, 80), size=(400, 400)))
+        return httpx2.Response(200, content=solid_png_bytes((10, 40, 80), size=(400, 400)))
 
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=ControlPlane(asset_status=[_active_image()]))

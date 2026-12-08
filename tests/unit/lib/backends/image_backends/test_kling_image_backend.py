@@ -1,4 +1,4 @@
-"""KlingImageBackend 单元测试（respx 在 transport 层拦截，不打真实 HTTP）。
+"""KlingImageBackend 单元测试（capture_http() 在 transport 层拦截，不打真实 HTTP）。
 
 覆盖：JWT / Bearer 双模式鉴权注入、请求体构建（文生图 / 图生图 image 数组）、参考图完整传输与单图超量拒绝、
 缺失参考图 fail-loud、脱敏日志视图、submit→轮询→取 image_url→下载端到端、失败终态、多图取首张。
@@ -16,10 +16,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
 
-import httpx
+import httpx2
 import jwt
 import pytest
-import respx
 
 from lib.backends.image_backends.base import (
     ImageCapability,
@@ -32,7 +31,7 @@ from lib.backends.image_backends.kling import KlingImageBackend
 from lib.backends.providers import PROVIDER_KLING
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
-from tests.http_capture import capture_http, only_request
+from tests.http_capture import HttpMockRoute, capture_http, only_request
 
 _SECRET = "s" * 40
 _GENERATIONS_URL = "https://api-beijing.klingai.com/v1/images/generations"
@@ -41,9 +40,9 @@ _GENERATIONS_URL = "https://api-beijing.klingai.com/v1/images/generations"
 class _KlingImageRoutes(NamedTuple):
     """Kling 图像的三条出站流量：建任务、任务轮询、成图下载。"""
 
-    submit: respx.Route
-    poll: respx.Route
-    download: respx.Route
+    submit: HttpMockRoute
+    poll: HttpMockRoute
+    download: HttpMockRoute
 
 
 @contextmanager
@@ -56,8 +55,8 @@ def _kling_image_api() -> Generator[_KlingImageRoutes]:
         )
 
 
-def _resp(json_body: dict, status_code: int = 200) -> httpx.Response:
-    return httpx.Response(status_code, json=json_body)
+def _resp(json_body: dict, status_code: int = 200) -> httpx2.Response:
+    return httpx2.Response(status_code, json=json_body)
 
 
 def _submit(task_id: str = "t-1") -> dict:
@@ -212,7 +211,7 @@ class TestGenerateHappyPath:
                     _resp(_query("succeed", urls=["https://x/final.png"])),
                 ]
             )
-            routes.download.mock(return_value=httpx.Response(200, content=b"png-bytes"))
+            routes.download.mock(return_value=httpx2.Response(200, content=b"png-bytes"))
 
             result = await _jwt_backend().generate(_request(tmp_path))
 
@@ -230,7 +229,7 @@ class TestGenerateHappyPath:
         with _kling_image_api() as routes:
             routes.submit.mock(return_value=_resp(_submit()))
             routes.poll.mock(return_value=_resp(_query("succeed", urls=["https://x/1.png", "https://x/2.png"])))
-            routes.download.mock(return_value=httpx.Response(200, content=b""))
+            routes.download.mock(return_value=httpx2.Response(200, content=b""))
 
             result = await _jwt_backend().generate(_request(tmp_path))
 
@@ -242,7 +241,7 @@ class TestGenerateHappyPath:
         with _kling_image_api() as routes:
             routes.submit.mock(return_value=_resp(_submit()))
             routes.poll.mock(return_value=_resp(_query("succeed", urls=["https://x/v.png"])))
-            routes.download.mock(return_value=httpx.Response(200, content=b""))
+            routes.download.mock(return_value=httpx2.Response(200, content=b""))
 
             await _jwt_backend().generate(_request(tmp_path))
 
@@ -255,7 +254,7 @@ class TestGenerateHappyPath:
         with _kling_image_api() as routes:
             routes.submit.mock(return_value=_resp(_submit()))
             routes.poll.mock(return_value=_resp(_query("succeed", urls=["https://x/v.png"])))
-            routes.download.mock(return_value=httpx.Response(200, content=b""))
+            routes.download.mock(return_value=httpx2.Response(200, content=b""))
 
             await _bearer_backend().generate(_request(tmp_path))
 
@@ -273,9 +272,9 @@ class TestGenerateHappyPath:
 
     async def test_http_error_raises_and_no_retry_on_4xx(self, tmp_path):
         with _kling_image_api() as routes, bounded_poll_clock():
-            routes.submit.mock(return_value=httpx.Response(400, text="Bad Request"))
+            routes.submit.mock(return_value=httpx2.Response(400, text="Bad Request"))
 
-            with pytest.raises(httpx.HTTPStatusError):
+            with pytest.raises(httpx2.HTTPStatusError):
                 await _jwt_backend().generate(_request(tmp_path))
 
             assert routes.submit.call_count == 1
@@ -333,7 +332,7 @@ async def test_endpoint_request_shape_and_input_metering(
     with _kling_image_api() as routes:
         routes.submit.mock(return_value=_resp(_submit()))
         routes.poll.mock(return_value=_resp(_query("succeed", urls=["https://x/final.png"])))
-        routes.download.mock(return_value=httpx.Response(200, content=b"png-bytes"))
+        routes.download.mock(return_value=httpx2.Response(200, content=b"png-bytes"))
         result = await backend.generate(_request(tmp_path, reference_images=refs, image_size=image_size))
         payload = json.loads(only_request(routes.submit).content)
 

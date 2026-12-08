@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-import httpx
+import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.transport_layer import TransportLayer
@@ -42,11 +42,11 @@ def encode_ark_json_body(payload: Mapping[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-def ark_http_client(base_url: str, api_key: str, transport_layer: TransportLayer | None) -> httpx.AsyncClient:
+def ark_http_client(base_url: str, api_key: str, transport_layer: TransportLayer | None) -> httpx2.AsyncClient:
     return artifact_http_client(
         base_url=base_url,
         headers=ark_auth_headers(api_key),
-        timeout=httpx.Timeout(600.0, connect=60.0),
+        timeout=httpx2.Timeout(600.0, connect=60.0),
         follow_redirects=True,
         transport_layer=transport_layer,
     )

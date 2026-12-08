@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import sys
 
-import httpx
+import httpx2
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 
 from lib.agent.cli_lifecycle import CliPathUnsafeError
 from lib.config.repository import SystemSettingRepository
@@ -253,12 +253,12 @@ async def test_gemini_probe_targets_the_versioned_models_endpoint(
     """Gemini 探测与 SDK 对齐：根地址补 /v1beta，已带版本段的地址不重复追加。"""
     seen: list[str] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen.append(str(request.url))
-        return httpx.Response(200, json={"models": []})
+        return httpx2.Response(200, json={"models": []})
 
     monkeypatch.setattr(
-        agent_config, "artifact_http_client", lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        agent_config, "artifact_http_client", lambda **kw: httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     )
     await agent_config_client.post(
         "/api/v1/agent/test-connection",

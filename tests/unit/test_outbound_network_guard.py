@@ -2,7 +2,7 @@ import errno
 import socket
 from concurrent.futures import ThreadPoolExecutor
 
-import httpx
+import httpx2
 import pytest
 
 _BLOCKED = "Non-loopback network blocked"
@@ -27,7 +27,7 @@ def test_blocks_httpx_before_external_hostname_resolution(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(_socket, "getaddrinfo", unexpected_dns)
     with (
-        httpx.Client(trust_env=False) as client,
+        httpx2.Client(trust_env=False) as client,
         pytest.raises(AssertionError, match=rf"{_BLOCKED}.*provider\.invalid"),
     ):
         client.get("https://provider.invalid")
@@ -58,7 +58,7 @@ async def test_blocks_async_httpx_before_external_socket_connection(monkeypatch:
     with socket.socket() as closed:
         closed.close()
         monkeypatch.setattr(socket.socket, "connect", lambda _sock, address: connect(closed, address))
-        async with httpx.AsyncClient(trust_env=False) as client:
+        async with httpx2.AsyncClient(trust_env=False) as client:
             with pytest.RaisesGroup(AssertionError) as blocked:
                 await client.get("https://203.0.113.10")
     assert f"{_BLOCKED} for ('203.0.113.10', 443)" in str(blocked.value.exceptions[0])

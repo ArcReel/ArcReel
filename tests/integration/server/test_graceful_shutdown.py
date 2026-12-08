@@ -5,7 +5,7 @@ import sqlite3
 import sys
 from contextlib import AsyncExitStack
 
-import httpx
+import httpx2
 import pytest
 
 
@@ -41,7 +41,7 @@ async def test_one_sigterm_ends_three_streams_and_drains_only_the_running_task(t
             stderr=log,
         )
         try:
-            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{unused_tcp_port}", trust_env=False) as client:
+            async with httpx2.AsyncClient(base_url=f"http://127.0.0.1:{unused_tcp_port}", trust_env=False) as client:
                 async with asyncio.timeout(45):
                     while True:
                         assert proc.returncode is None, log_path.read_text()
@@ -50,7 +50,7 @@ async def test_one_sigterm_ends_three_streams_and_drains_only_the_running_task(t
                                 "first"
                             ) == "running":
                                 break
-                        except httpx.ConnectError:
+                        except httpx2.ConnectError:
                             pass
                         await asyncio.sleep(0.05)
                 assert await asyncio.to_thread(states) == {"first": "running", "second": "queued"}

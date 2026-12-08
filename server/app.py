@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.datastructures import Headers
 from fastapi.middleware.cors import CORSMiddleware
@@ -703,7 +703,7 @@ async def start_session_mcp_loopback(fastapi_app: FastAPI) -> AsyncGenerator[Non
 
 def start_catalog_sync(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+    http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
 ) -> asyncio.Task[None] | None:
     """启动模型目录的官方同步；装入新数据后清 backend 实例缓存并重载 worker 容量。
 

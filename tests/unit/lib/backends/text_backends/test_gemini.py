@@ -3,7 +3,7 @@
 import asyncio
 import json
 
-import httpx
+import httpx2
 import pytest
 from google.genai.errors import ClientError, ServerError
 from google.oauth2.credentials import Credentials
@@ -27,7 +27,7 @@ from tests.unit.lib.backends.text_backends.response_schema_support import (
 
 
 def _sse(*frames):
-    return httpx.Response(
+    return httpx2.Response(
         200,
         headers={"Content-Type": "text/event-stream"},
         content="".join("data: " + json.dumps(frame) + "\n\n" for frame in frames),
@@ -116,7 +116,7 @@ async def test_cancel_after_partial_usage(channel):
     bills = []
     waiting = asyncio.Event()
 
-    class Paused(httpx.AsyncByteStream):
+    class Paused(httpx2.AsyncByteStream):
         async def __aiter__(self):
             yield _sse(_frame("partial", usage=TOKENS)).content
             waiting.set()
@@ -124,7 +124,7 @@ async def test_cancel_after_partial_usage(channel):
 
     with capture_http() as router:
         route = router.post(path__regex=":streamGenerateContent$").mock(
-            return_value=httpx.Response(200, stream=Paused())
+            return_value=httpx2.Response(200, stream=Paused())
         )
         task = asyncio.create_task(backend.generate(TextGenerationRequest(prompt="hello", on_usage=bills.append)))
         try:
@@ -353,7 +353,7 @@ async def test_native_rejection_falls_back(channel):
     backend, layer = channel
     with capture_http() as router:
         route = router.post(path__regex=":streamGenerateContent$").mock(
-            side_effect=[httpx.Response(400, json={"error": {"code": 400}}), _sse(_frame('{"answer":1}', "STOP"))]
+            side_effect=[httpx2.Response(400, json={"error": {"code": 400}}), _sse(_frame('{"answer":1}', "STOP"))]
         )
         result = await backend.generate(TextGenerationRequest(prompt="x", response_schema=Answer))
     assert result.text == '{"answer":1}'
@@ -364,15 +364,15 @@ async def test_read_timeout_bills_latest_partial_usage(channel):
     backend, layer = channel
     bills = []
 
-    class TimedOut(httpx.AsyncByteStream):
+    class TimedOut(httpx2.AsyncByteStream):
         async def __aiter__(self):
             yield _sse(_frame("partial", usage=TOKENS)).content
             yield _sse({"usageMetadata": {"thoughtsTokenCount": 7}}).content
-            raise httpx.ReadTimeout("stalled")
+            raise httpx2.ReadTimeout("stalled")
 
     with capture_http() as router:
         route = router.post(path__regex=":streamGenerateContent$").mock(
-            return_value=httpx.Response(200, stream=TimedOut())
+            return_value=httpx2.Response(200, stream=TimedOut())
         )
         with pytest.raises(TextWaitTimeout):
             await backend.generate(TextGenerationRequest(prompt="x", on_usage=bills.append))
@@ -435,7 +435,7 @@ async def test_inexpressible_reasoning_effort_rejected_before_http(backend, unsu
 async def test_rejected_thinking_config_with_schema_does_not_fall_back(backend):
     with capture_http() as router:
         route = router.post(path__regex=":streamGenerateContent$").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 400,
                 json={"error": {"code": 400, "message": "Thinking level is not supported for this model"}},
             )
@@ -467,7 +467,7 @@ async def test_production_google_clients_ignore_host_env_hijack(monkeypatch: pyt
         ).mock(return_value=_sse(_frame("ok-vx", "STOP")))
         regional_route = router.get(
             url__startswith="https://us-central1-aiplatform.googleapis.com/",
-        ).mock(return_value=httpx.Response(200, json={"models": []}))
+        ).mock(return_value=httpx2.Response(200, json={"models": []}))
 
         ai_backend = GeminiTextBackend(api_key="test-key")
         ai_res = await ai_backend.generate(TextGenerationRequest(prompt="hi"))

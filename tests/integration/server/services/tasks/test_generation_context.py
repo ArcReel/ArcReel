@@ -1364,7 +1364,7 @@ async def test_video_execution_reads_one_configuration_through_provider_submissi
 async def test_unlisted_model_keeps_frozen_entry_through_video_submission(
     patched_session_factory, project_env, monkeypatch, provider, endpoint
 ):
-    import httpx
+    import httpx2
     from openai import BadRequestError
 
     model = "unlisted-video"
@@ -1385,7 +1385,7 @@ async def test_unlisted_model_keeps_frozen_entry_through_video_submission(
         monkeypatch.setattr(catalog, "find_entry", unexpected)
         with capture_http() as http:
             submit = http.post(path="/v1/videos").respond(400, json={"error": {"message": "mock rejection"}})
-            with pytest.raises((httpx.HTTPStatusError, BadRequestError)):
+            with pytest.raises((httpx2.HTTPStatusError, BadRequestError)):
                 await ctx.generator.generate_video_async(
                     "prompt", "videos", "E1S01", duration_seconds=4, generate_audio=True
                 )

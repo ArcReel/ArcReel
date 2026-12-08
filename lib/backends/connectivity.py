@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-import httpx
+import httpx2
 
 from lib.backends.ark_shared import ARK_TASKS_PATH, ark_auth_headers, ark_base_url
 from lib.backends.artifact_download_guard import (
@@ -154,7 +154,7 @@ def _operation_label(operation: ConnectivityOperation | None, _t: Callable[..., 
 
 
 def _is_timeout_exception(exc: BaseException) -> bool:
-    if isinstance(exc, (TimeoutError, httpx.TimeoutException, TextWaitTimeout)):
+    if isinstance(exc, (TimeoutError, httpx2.TimeoutException, TextWaitTimeout)):
         return True
     try:
         from openai import APITimeoutError
@@ -174,7 +174,7 @@ def _is_timeout_exception(exc: BaseException) -> bool:
 
 
 def _is_network_exception(exc: BaseException) -> bool:
-    if isinstance(exc, (httpx.NetworkError, httpx.ProtocolError, ConnectionError, OSError)):
+    if isinstance(exc, (httpx2.NetworkError, httpx2.ProtocolError, ConnectionError, OSError)):
         return True
     if GEMINI_TRANSPORT_ERRORS and isinstance(exc, GEMINI_TRANSPORT_ERRORS):
         return True
@@ -321,7 +321,7 @@ def _probe_ark(config: Mapping[str, str], timeout: float) -> str | None:
     if not key:
         raise ProbeConfigError("missing_credentials")
     base = validate_probe_base_url(ark_base_url(config.get("base_url")))
-    with httpx.Client(base_url=base, timeout=timeout, follow_redirects=True) as client:
+    with httpx2.Client(base_url=base, timeout=timeout, follow_redirects=True) as client:
         response = client.get(ARK_TASKS_PATH, params={"page_size": 1}, headers=ark_auth_headers(key))
         raise_for_status_redacted(response)
         if not isinstance(response.json(), dict):
@@ -363,7 +363,7 @@ def probe_kling_connection(config: Mapping[str, str], timeout: float = DEFAULT_P
     root = base_url.removesuffix("/v1")
     now_ms = int(time.time() * 1000)
     one_day_ms = 24 * 60 * 60 * 1000
-    with httpx.Client(timeout=timeout) as client:
+    with httpx2.Client(timeout=timeout) as client:
         resp = client.get(
             f"{root}/account/costs",
             params={"start_time": now_ms - one_day_ms, "end_time": now_ms},

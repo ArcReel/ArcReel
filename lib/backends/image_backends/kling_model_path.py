@@ -20,7 +20,7 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
-import httpx
+import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
@@ -241,7 +241,7 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
             dimensions={"resolution": resolution},
         )
 
-    async def _query_task(self, client: httpx.AsyncClient, task_id: str) -> dict:
+    async def _query_task(self, client: httpx2.AsyncClient, task_id: str) -> dict:
         resp = await client.get(
             f"{self._base_url}/{TASKS_PATH}",
             params={"task_ids": task_id},

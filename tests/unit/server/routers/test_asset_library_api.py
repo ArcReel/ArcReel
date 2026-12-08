@@ -1,6 +1,6 @@
 """供应商素材库 API：控制面账号、推理凭证绑定与素材浏览。
 
-只替换供应商网络边界：控制面请求经 respx 拦截，断言实发主机、签名与请求体。
+只替换供应商网络边界：控制面请求经 capture_http() 拦截，断言实发主机、签名与请求体。
 """
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Generator
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -291,7 +291,7 @@ class TestBrowseAssets:
     def test_network_failure(self, asset_api: TestClient):
         account = _create_account(asset_api)
         with capture_http() as router:
-            router.post(VOLC_HOST).mock(side_effect=httpx.ConnectError("boom"))
+            router.post(VOLC_HOST).mock(side_effect=httpx2.ConnectError("boom"))
             resp = asset_api.get(
                 f"/api/v1/asset-library/accounts/{account['id']}/assets", headers={"Accept-Language": "zh"}
             )

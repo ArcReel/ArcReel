@@ -10,9 +10,8 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
-import respx
 import sqlalchemy as sa
 from alembic.config import Config
 from fastapi import FastAPI
@@ -33,6 +32,7 @@ from server.error_handlers import register_error_handlers
 from server.routers import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, s3_client_error, use_object_storage_sdk
+from tests.http_capture import capture_http
 
 _NOW = "2026-11-20 00:00:00"
 _REVISION_PATTERN = "*_object_storage_s3_unification.py"
@@ -426,9 +426,9 @@ def test_upgraded_legacy_tos_connection_works_end_to_end_via_high_level_apis(
         register_error_handlers(app)
 
         try:
-            with TestClient(app) as api, respx.mock(assert_all_called=False) as http_mock:
+            with TestClient(app) as api, capture_http() as http_mock:
                 http_mock.get(url__regex=r"^https://legacy-bucket\.tos-s3-cn-beijing\.volces\.com/.*").mock(
-                    side_effect=lambda req: httpx.Response(
+                    side_effect=lambda req: httpx2.Response(
                         200,
                         content=bucket_objects.get(("legacy-bucket", req.url.path.lstrip("/")), b""),
                     )

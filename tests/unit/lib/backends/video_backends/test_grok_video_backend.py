@@ -7,9 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
-import respx
 from xai_sdk.proto import deferred_pb2, video_pb2
 
 from arcreel_market_core.video_backend_contract import (
@@ -21,7 +20,7 @@ from arcreel_market_core.video_backend_contract import (
 from lib.backends.providers import PROVIDER_GROK
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
-from tests.http_capture import capture_http
+from tests.http_capture import HttpMockRoute, capture_http
 
 
 def _done_poll_response(url: str = "https://vidgen.x.ai/test/video.mp4", duration: int = 5):
@@ -49,10 +48,10 @@ def _mock_video_client(
 
 
 @contextmanager
-def _video_download(url: str, content: bytes) -> Generator[respx.Route]:
-    """成片下载的出站流：base 层用真实 httpx 流式取字节，走 respx 在 transport 层拦截。"""
+def _video_download(url: str, content: bytes) -> Generator[HttpMockRoute]:
+    """成片下载的出站流：base 层用真实 httpx2 流式取字节，走 capture_http() 在 transport 层拦截。"""
     with capture_http() as router:
-        yield router.get(url).mock(return_value=httpx.Response(200, content=content))
+        yield router.get(url).mock(return_value=httpx2.Response(200, content=content))
 
 
 @pytest.fixture

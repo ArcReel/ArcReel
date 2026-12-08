@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Annotated, Literal, NoReturn
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1394,7 +1394,7 @@ async def _probe_non_anthropic_connection(
         )
     except ArtifactDestinationRejectedError as exc:
         raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         elapsed = int((time.perf_counter() - started) * 1000)
         return TestConnectionResponseModel(
             overall="fail",
@@ -1403,7 +1403,7 @@ async def _probe_non_anthropic_connection(
             suggestion=None,
             messages_url=probe_url,
         )
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         elapsed = int((time.perf_counter() - started) * 1000)
         return TestConnectionResponseModel(
             overall="fail",

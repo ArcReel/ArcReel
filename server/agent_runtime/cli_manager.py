@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
-import httpx
+import httpx2
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -49,6 +49,7 @@ from lib.db import async_session_factory
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.process_env import build_allowlisted_base_env, build_claude_cli_env
 
@@ -154,7 +155,7 @@ def _current_antigravity_platform_key() -> str:
 
 async def fetch_official_managed_artifact(engine_kind: str, *, version: str | None = None) -> ManagedReleaseArtifact:
     """Resolve official managed CLI artifact URL + verified SHA-256 checksum from vendor release manifest."""
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+    async with httpx2.AsyncClient(timeout=20.0, follow_redirects=True, verify=default_ssl_context()) as client:
         if engine_kind == "claude_code":
             target_version = (version or "").strip()
             if not target_version:
@@ -264,7 +265,7 @@ async def fetch_official_managed_artifact(engine_kind: str, *, version: str | No
 
 
 def _default_download_to(url: str, destination: Path) -> None:
-    with httpx.Client(timeout=180.0, follow_redirects=True) as client, client.stream("GET", url) as resp:
+    with httpx2.Client(timeout=180.0, follow_redirects=True) as client, client.stream("GET", url) as resp:
         resp.raise_for_status()
         with destination.open("wb") as fh:
             for chunk in resp.iter_bytes(chunk_size=65536):

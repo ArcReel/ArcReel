@@ -32,7 +32,7 @@ import sqlite3
 import tempfile
 import threading
 import uuid as _uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +44,7 @@ from _pytest.main import resolve_collection_argument
 from sqlalchemy import create_mock_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
+from tests.http_capture import HttpMockRouter, capture_http
 from tests.memory_db_guard import install_shared_connection_write_guard
 
 _OWNED_TEST_HOME_DIR = tempfile.mkdtemp(prefix="arcreel-test-home-")
@@ -452,11 +453,17 @@ def pytest_runtest_protocol(item: pytest.Item):
         return (yield)
 
 
+@pytest.fixture
+def http_mock() -> Generator[HttpMockRouter]:
+    with capture_http() as router:
+        yield router
+
+
 @pytest.fixture(autouse=True)
 def offline_dns(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
     """事件循环的 ``getaddrinfo`` 对主机名一律回 ``_OFFLINE_DNS_ADDRESS``，不发真实 DNS 查询。
 
-    产物下载入口在每次请求前解析目标主机；出站流量由 respx 在 transport 层拦截，解析这一步
+    产物下载入口在每次请求前解析目标主机；出站流量由 capture_http() 在 transport 层拦截，解析这一步
     却会落到本机解析器上。IP 字面量与 ``localhost``（本地数据库、测试服务器）仍走真实解析。
     """
     if request.node.get_closest_marker("e2e") is not None:

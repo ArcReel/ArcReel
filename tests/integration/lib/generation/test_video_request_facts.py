@@ -783,7 +783,7 @@ async def test_aistudio_bills_audio_in_estimate_and_ledger(resolver, db_factory,
 async def test_vidu_tail_frame_quote_preserves_submission_inputs(resolver, db_factory, tmp_path):
     from dataclasses import replace
 
-    import httpx
+    import httpx2
 
     from lib.backends.video_backends.vidu import Vidu2VideoBackend
     from lib.generation.video_request_facts import VideoRequestCostFacts
@@ -811,14 +811,14 @@ async def test_vidu_tail_frame_quote_preserves_submission_inputs(resolver, db_fa
     backend = Vidu2VideoBackend(api_key="test", model="vidu2.0")
     with capture_http(assert_all_called=True) as http:
         submit = http.post(url__regex=r".*/start-end2video$").mock(
-            return_value=httpx.Response(200, json={"task_id": "vidu-job"})
+            return_value=httpx2.Response(200, json={"task_id": "vidu-job"})
         )
         http.get(url__regex=r".*/tasks/vidu-job/creations$").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"state": "success", "creations": [{"url": "https://cdn.test/video.mp4"}]}
             )
         )
-        http.get("https://cdn.test/video.mp4").mock(return_value=httpx.Response(200, content=b"local-video"))
+        http.get("https://cdn.test/video.mp4").mock(return_value=httpx2.Response(200, content=b"local-video"))
         result = await backend.generate(real_request)
     payload = request_json(only_request(submit))
     assert payload["duration"] == quote.request_duration_seconds
@@ -838,7 +838,7 @@ async def test_vidu_tail_frame_quote_preserves_submission_inputs(resolver, db_fa
 async def test_kling_request_tier_matches_quote_and_payload(resolver, resolution, tier, mode, supports_tail, tmp_path):
     from dataclasses import replace
 
-    import httpx
+    import httpx2
 
     from lib.backends.video_backends.kling import KLING_BACKENDS
     from lib.generation.video_request_facts import VideoRequestCostFacts
@@ -889,10 +889,10 @@ async def test_kling_request_tier_matches_quote_and_payload(resolver, resolution
         )
         with capture_http(assert_all_called=True) as http:
             submit = http.post(url__regex=r".*/videos/image2video$").mock(
-                return_value=httpx.Response(200, json={"code": 0, "data": {"task_id": "kling-job"}})
+                return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "kling-job"}})
             )
             http.get(url__regex=r".*/videos/image2video/kling-job$").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "code": 0,
@@ -903,7 +903,7 @@ async def test_kling_request_tier_matches_quote_and_payload(resolver, resolution
                     },
                 )
             )
-            http.get("https://cdn.test/video.mp4").mock(return_value=httpx.Response(200, content=b"local-video"))
+            http.get("https://cdn.test/video.mp4").mock(return_value=httpx2.Response(200, content=b"local-video"))
             await backend.generate(real_request)
         payload = request_json(only_request(submit))
         assert payload["mode"] == mode

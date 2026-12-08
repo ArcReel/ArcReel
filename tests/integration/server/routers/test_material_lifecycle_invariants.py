@@ -8,7 +8,7 @@ from contextvars import copy_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from hypothesis import strategies as st
@@ -88,7 +88,7 @@ class MaterialLifecycle(RuleBasedStateMachine):
             self.runner.run(_remote(self.sessions))
             app = FastAPI()
             app.include_router(assets.router)
-            self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+            self.client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test")
             self.resources.callback(lambda: self.runner.run(self.client.aclose()))
             self.pending = []
             self.library = {}

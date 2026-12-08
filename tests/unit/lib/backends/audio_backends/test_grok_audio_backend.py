@@ -1,11 +1,11 @@
-"""内置 grok 供应商的语音合成：经实际装配路径发出的 ``POST /v1/tts`` 请求，respx 在 transport 层捕获。"""
+"""内置 grok 供应商的语音合成：经实际装配路径发出的 ``POST /v1/tts`` 请求，capture_http() 在 transport 层捕获。"""
 
 from __future__ import annotations
 
 from functools import partial
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_catalog_core import endpoint_version_floor
@@ -37,8 +37,8 @@ def _backend(model: str | None = _MODEL):
     )
 
 
-def _audio(body: bytes = b"RIFFwave", content_type: str = "audio/wav") -> httpx.Response:
-    return httpx.Response(200, content=body, headers={"Content-Type": content_type})
+def _audio(body: bytes = b"RIFFwave", content_type: str = "audio/wav") -> httpx2.Response:
+    return httpx2.Response(200, content=body, headers={"Content-Type": content_type})
 
 
 def _request(tmp_path: Path, *, name: str = "o.wav", text: str = "你好世界", **kwargs) -> AudioSynthesisRequest:
@@ -153,15 +153,15 @@ def test_declares_speed_and_the_official_voice_list():
 
 async def test_read_timeout_is_retried_up_to_three_attempts(tmp_path: Path, poll_clock):
     with capture_http() as router:
-        route = router.post(_TTS_URL).mock(side_effect=httpx.ReadTimeout("boom"))
-        with pytest.raises(httpx.ReadTimeout):
+        route = router.post(_TTS_URL).mock(side_effect=httpx2.ReadTimeout("boom"))
+        with pytest.raises(httpx2.ReadTimeout):
             await _backend().synthesize(_request(tmp_path))
     assert route.call_count == 3
 
 
 async def test_explicit_server_error_is_retried(tmp_path: Path, poll_clock):
     with capture_http() as router:
-        route = router.post(_TTS_URL).mock(side_effect=[httpx.Response(503), _audio(b"RIFFok")])
+        route = router.post(_TTS_URL).mock(side_effect=[httpx2.Response(503), _audio(b"RIFFok")])
         await _backend().synthesize(_request(tmp_path))
     assert route.call_count == 2
     assert (tmp_path / "o.wav").read_bytes() == b"RIFFok"
@@ -179,13 +179,13 @@ async def test_write_failure_does_not_synthesize_again(tmp_path: Path):
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(200, content=b"", headers={"Content-Type": "audio/wav"}),
-        httpx.Response(200, json={"error": "nope"}),
-        httpx.Response(200, text="<html>gateway</html>", headers={"Content-Type": "text/html"}),
+        httpx2.Response(200, content=b"", headers={"Content-Type": "audio/wav"}),
+        httpx2.Response(200, json={"error": "nope"}),
+        httpx2.Response(200, text="<html>gateway</html>", headers={"Content-Type": "text/html"}),
     ],
     ids=["empty", "json", "html"],
 )
-async def test_non_audio_success_body_never_becomes_an_artifact(tmp_path: Path, response: httpx.Response):
+async def test_non_audio_success_body_never_becomes_an_artifact(tmp_path: Path, response: httpx2.Response):
     with capture_http() as router:
         route = router.post(_TTS_URL).mock(return_value=response)
         with pytest.raises(RuntimeError):

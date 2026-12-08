@@ -1,6 +1,6 @@
 """供应商并发字段随目录 lane 显隐，隐藏时保留用户配置。"""
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -148,7 +148,7 @@ async def test_synced_lane_shows_field_and_follows_saved_value_until_sync_remove
         await sync_as_app_starts_it(monkeypatch, file_db_factory, serve_dataset(upstream), done, worker=worker)
 
     try:
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
 
             async def field_keys() -> set[str]:
                 response = await client.get("/api/v1/providers/grok/config")

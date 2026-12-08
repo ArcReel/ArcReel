@@ -1,6 +1,6 @@
 """Gemini Interactions API 视频调用通道：请求形状、轮询终态、取件、计量与续跑。
 
-SDK 保持真实，出站 HTTP 由 respx 拦截，断言落在序列化后的请求与落盘的成片上。
+SDK 保持真实，出站 HTTP 由 capture_http() 拦截，断言落在序列化后的请求与落盘的成片上。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_market_core.video_backend_contract import (
@@ -93,14 +93,14 @@ class TestSubmit:
     @pytest.mark.parametrize(
         "failure",
         [
-            httpx.ReadTimeout("read timed out"),
-            httpx.Response(408, json={"error": {"message": "timeout"}}),
-            httpx.Response(409, json={"error": {"message": "conflict"}}),
-            httpx.Response(429, json={"error": {"message": "quota"}}),
-            httpx.Response(500, json={"error": {"message": "internal"}}),
-            httpx.Response(502, json={"error": {"message": "bad gateway"}}),
-            httpx.Response(503, json={"error": {"message": "unavailable"}}),
-            httpx.Response(504, json={"error": {"message": "gateway timeout"}}),
+            httpx2.ReadTimeout("read timed out"),
+            httpx2.Response(408, json={"error": {"message": "timeout"}}),
+            httpx2.Response(409, json={"error": {"message": "conflict"}}),
+            httpx2.Response(429, json={"error": {"message": "quota"}}),
+            httpx2.Response(500, json={"error": {"message": "internal"}}),
+            httpx2.Response(502, json={"error": {"message": "bad gateway"}}),
+            httpx2.Response(503, json={"error": {"message": "unavailable"}}),
+            httpx2.Response(504, json={"error": {"message": "gateway timeout"}}),
         ],
         ids=["read-timeout", "408", "409", "429", "500", "502", "503", "504"],
     )
@@ -108,7 +108,7 @@ class TestSubmit:
         request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
         with capture_http() as router, bounded_poll_clock():
             create = router.post(AISTUDIO_INTERACTIONS).mock(
-                side_effect=[failure, httpx.Response(200, json=_completed())]
+                side_effect=[failure, httpx2.Response(200, json=_completed())]
             )
             await _aistudio().generate(request)
         assert create.call_count == 2
@@ -116,14 +116,14 @@ class TestSubmit:
 
     @pytest.mark.parametrize(
         "failure",
-        [httpx.ConnectError("refused"), httpx.Response(429, json={"error": {"message": "quota"}})],
+        [httpx2.ConnectError("refused"), httpx2.Response(429, json={"error": {"message": "quota"}})],
         ids=["connect-error", "429"],
     )
     async def test_unaccepted_submission_retries(self, tmp_path, failure):
         request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
         with capture_http() as router, bounded_poll_clock():
             create = router.post(AISTUDIO_INTERACTIONS).mock(
-                side_effect=[failure, httpx.Response(200, json=_completed())]
+                side_effect=[failure, httpx2.Response(200, json=_completed())]
             )
             await _aistudio().generate(request)
         assert create.call_count == 2
@@ -239,7 +239,7 @@ class TestPollAndCollect:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
             router.post(AISTUDIO_INTERACTIONS).respond(200, json=_running())
             router.get(f"{AISTUDIO_INTERACTIONS}/int-1").mock(
-                side_effect=[httpx.Response(200, json=_running()), httpx.Response(200, json=_completed(tokens=46336))]
+                side_effect=[httpx2.Response(200, json=_running()), httpx2.Response(200, json=_completed(tokens=46336))]
             )
             result = await _aistudio().generate(request)
 
@@ -282,7 +282,7 @@ class TestPollAndCollect:
         with capture_http() as router, bounded_poll_clock():
             router.post(AISTUDIO_INTERACTIONS).respond(200, json=_running())
             router.get(f"{AISTUDIO_INTERACTIONS}/int-1").mock(
-                side_effect=[httpx.ConnectError("reset"), httpx.Response(200, json=_completed())]
+                side_effect=[httpx2.ConnectError("reset"), httpx2.Response(200, json=_completed())]
             )
             await _aistudio().generate(request)
 
@@ -297,9 +297,9 @@ class TestResume:
             create = router.post(AISTUDIO_INTERACTIONS).respond(500)
             router.get(f"{AISTUDIO_INTERACTIONS}/int-9").mock(
                 side_effect=[
-                    httpx.ReadTimeout("read timed out"),
-                    httpx.Response(200, json=_running("int-9")),
-                    httpx.Response(200, json=_completed("int-9")),
+                    httpx2.ReadTimeout("read timed out"),
+                    httpx2.Response(200, json=_running("int-9")),
+                    httpx2.Response(200, json=_completed("int-9")),
                 ]
             )
             result = await _aistudio().resume_video("int-9", request)

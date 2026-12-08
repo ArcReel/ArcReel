@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.audio_backends.base import (
@@ -140,7 +140,7 @@ def _business_error(code: int | None) -> BadGatewayError:
     return BadGatewayError("ark_agent_plan_tts_failed", code=code)
 
 
-def _response_business_code(response: httpx.Response) -> int | None:
+def _response_business_code(response: httpx2.Response) -> int | None:
     try:
         payload: Any = response.json()
     except ValueError:
@@ -148,7 +148,7 @@ def _response_business_code(response: httpx.Response) -> int | None:
     return _int_code(payload.get("code")) if isinstance(payload, dict) else None
 
 
-def _rejection(exc: httpx.HTTPStatusError) -> BadGatewayError:
+def _rejection(exc: httpx2.HTTPStatusError) -> BadGatewayError:
     """把 HTTP 错误状态换成领域错误。"""
     response = exc.response
     code = _response_business_code(response)
@@ -159,12 +159,12 @@ def _rejection(exc: httpx.HTTPStatusError) -> BadGatewayError:
     return BadGatewayError("ark_agent_plan_tts_failed", code=response.status_code)
 
 
-def _timeout_cause(exc: BaseException | None) -> httpx.TimeoutException | None:
+def _timeout_cause(exc: BaseException | None) -> httpx2.TimeoutException | None:
     """替换掉原异常的因果链：只保留「是超时」这一事实供使用记录分类为 ``timeout``，不带底层异常原文。"""
-    return httpx.TimeoutException("语音合成请求超时") if isinstance(exc, httpx.TimeoutException) else None
+    return httpx2.TimeoutException("语音合成请求超时") if isinstance(exc, httpx2.TimeoutException) else None
 
 
-def _transport_failure(exc: httpx.RequestError) -> BadGatewayError:
+def _transport_failure(exc: httpx2.RequestError) -> BadGatewayError:
     """传输或超时耗尽重试后的领域错误；底层原文可能回显敏感信息，仅记异常类型。"""
     logger.warning("方舟 Agent Plan 语音合成传输失败: %s", type(exc).__name__)
     return BadGatewayError("ark_agent_plan_tts_unreachable")
@@ -222,9 +222,9 @@ class ArkAgentPlanAudioBackend:
         upstream_format, wrap_wav = _format_for(request.output_path)
         try:
             artifact, billed_characters = await self._request_speech(request, upstream_format, wrap_wav)
-        except httpx.HTTPStatusError as exc:
+        except httpx2.HTTPStatusError as exc:
             raise _rejection(exc) from exc
-        except httpx.RequestError as exc:
+        except httpx2.RequestError as exc:
             raise _transport_failure(exc) from _timeout_cause(exc)
         await run_noninterruptible_sync(request.output_path.write_bytes, artifact)
         logger.info("方舟 Agent Plan 语音合成完成: %s", request.output_path)
@@ -252,7 +252,7 @@ class ArkAgentPlanAudioBackend:
             len(request.text),
         )
 
-        async def _post(client: httpx.AsyncClient) -> httpx.Response:
+        async def _post(client: httpx2.AsyncClient) -> httpx2.Response:
             headers = {
                 "X-Api-Key": self._api_key,
                 "X-Api-Resource-Id": _RESOURCE_ID,

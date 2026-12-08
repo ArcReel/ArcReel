@@ -1,4 +1,4 @@
-"""KlingModelPathImageBackend 单元测试（respx 拦截全部出站 HTTP，不调用真实供应商）。
+"""KlingModelPathImageBackend 单元测试（capture_http() 拦截全部出站 HTTP，不调用真实供应商）。
 
 覆盖可灵新版图像 API（``POST /image-generation/<model>`` + ``GET /tasks?task_ids=``）的：
 - Bearer 鉴权与 base_url 版本段剥离（拒绝 JWT / 缺失 API Key）
@@ -18,9 +18,8 @@ from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 from arcreel_catalog_core import (
     check_catalog,
@@ -55,7 +54,7 @@ from lib.video_runtime.builtin import build_builtin_backend
 from tests.custom_backend_support import create_custom_backend
 from tests.factories import image_bytes, make_display_names
 from tests.fakes import bounded_poll_clock
-from tests.http_capture import capture_http, only_request, request_json
+from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
 _BASE = "https://api-beijing.klingai.com"
 _ENDPOINT = "kling-image-model-path"
@@ -63,21 +62,21 @@ _DOWNLOAD_URL = "https://cdn.test/final.png"
 _IMAGE_BYTES = b"\x89PNG\r\n\x1a\nkling4-image"
 
 
-def _submitted(task_id: str = "img-task-1") -> httpx.Response:
-    return httpx.Response(
+def _submitted(task_id: str = "img-task-1") -> httpx2.Response:
+    return httpx2.Response(
         200,
         json={"code": 0, "message": "SUCCEED", "request_id": "req-1", "data": {"id": task_id, "status": "submitted"}},
     )
 
 
-def _task(status: str, *, task_id: str = "img-task-1", message: str = "", **extra) -> httpx.Response:
+def _task(status: str, *, task_id: str = "img-task-1", message: str = "", **extra) -> httpx2.Response:
     task: dict = {"id": task_id, "status": status, "message": message, **extra}
-    return httpx.Response(200, json={"code": 0, "message": "SUCCEED", "request_id": "req-q", "data": [task]})
+    return httpx2.Response(200, json={"code": 0, "message": "SUCCEED", "request_id": "req-q", "data": [task]})
 
 
 def _succeeded(
     urls: list[str] | None = None, *, task_id: str = "img-task-1", outputs: list[dict] | None = None
-) -> httpx.Response:
+) -> httpx2.Response:
     items = (
         outputs
         if outputs is not None
@@ -114,7 +113,9 @@ def _refs(tmp_path: Path, count: int) -> list[ReferenceImage]:
 
 
 @contextmanager
-def _routes(base: str = _BASE, *, model: str = "kling-4.0") -> Generator[tuple[respx.Route, respx.Route, respx.Route]]:
+def _routes(
+    base: str = _BASE, *, model: str = "kling-4.0"
+) -> Generator[tuple[HttpMockRoute, HttpMockRoute, HttpMockRoute]]:
     with capture_http() as router:
         submit = router.post(f"{base}/image-generation/{model}")
         poll = router.get(f"{base}/tasks")
@@ -146,7 +147,7 @@ class TestConstructionAndCapabilities:
         with _routes(expected_base) as (submit, poll, download):
             submit.mock(return_value=_submitted("t-base"))
             poll.mock(return_value=_succeeded(task_id="t-base"))
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             await _backend(base_url=configured).generate(_request(tmp_path))
 
@@ -197,7 +198,7 @@ class TestPayloadAndValidation:
         with _routes() as (submit, poll, download):
             submit.mock(return_value=_submitted())
             poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             await _backend().generate(_request(tmp_path, image_size="4K", aspect_ratio="3:4"))
 
@@ -218,7 +219,7 @@ class TestPayloadAndValidation:
         with _routes(model="kling-4.0") as (submit, poll, download):
             submit.mock(return_value=_submitted())
             poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             result = await backend.generate(_request(tmp_path))
 
@@ -236,7 +237,7 @@ class TestPayloadAndValidation:
         with _routes() as (submit, poll, download):
             submit.mock(return_value=_submitted())
             poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             await _backend().generate(_request(tmp_path, image_size=image_size))
 
@@ -271,7 +272,7 @@ class TestPayloadAndValidation:
         with _routes() as (submit, poll, download):
             submit.mock(return_value=_submitted())
             poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             await _backend().generate(_request(tmp_path, aspect_ratio=aspect_ratio))
 
@@ -290,7 +291,7 @@ class TestPayloadAndValidation:
         with _routes() as (submit, poll, download):
             submit.mock(return_value=_submitted())
             poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             await _backend().generate(_request(tmp_path, reference_images=refs, image_size="8K"))
 
@@ -347,7 +348,7 @@ class TestPayloadAndValidation:
         ):
             submit.mock(return_value=_submitted())
             poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             await _backend().generate(_request(tmp_path, prompt=secret_prompt, reference_images=refs))
 
@@ -369,7 +370,7 @@ class TestGenerateFlow:
                     _succeeded(task_id="task-40"),
                 ]
             )
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             result = await _backend().generate(_request(tmp_path, image_size="4K"))
 
@@ -406,7 +407,7 @@ class TestGenerateFlow:
                     ],
                 )
             )
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             result = await _backend().generate(_request(tmp_path, reference_images=refs, image_size="8K"))
 
@@ -423,8 +424,8 @@ class TestGenerateFlow:
             poll.mock(return_value=_succeeded(task_id="task-dl"))
             download.mock(
                 side_effect=[
-                    httpx.Response(404, text="not ready"),
-                    httpx.Response(200, content=_IMAGE_BYTES),
+                    httpx2.Response(404, text="not ready"),
+                    httpx2.Response(200, content=_IMAGE_BYTES),
                 ]
             )
 
@@ -457,7 +458,7 @@ class TestGenerateFlow:
     async def test_submit_error_envelope_raises(self, tmp_path: Path):
         with _routes() as (submit, poll, _download):
             submit.mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200, json={"code": 1102, "message": "flagship resource pack required", "data": None}
                 )
             )
@@ -468,8 +469,8 @@ class TestGenerateFlow:
 
     async def test_http_4xx_does_not_retry(self, tmp_path: Path):
         with _routes() as (submit, _poll, _download), bounded_poll_clock():
-            submit.mock(return_value=httpx.Response(400, json={"code": 1201, "message": "invalid parameter"}))
-            with pytest.raises(httpx.HTTPStatusError):
+            submit.mock(return_value=httpx2.Response(400, json={"code": 1201, "message": "invalid parameter"}))
+            with pytest.raises(httpx2.HTTPStatusError):
                 await _backend().generate(_request(tmp_path))
 
         assert submit.call_count == 1
@@ -520,7 +521,7 @@ class TestMeteringAndRegionalPricing:
         with _routes() as (submit, poll, download):
             submit.mock(return_value=_submitted())
             poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
             result = await _backend().generate(_request(tmp_path, image_size=image_size, reference_images=refs))
 
         estimate = KlingModelPathImageBackend.estimate_usage(
@@ -651,7 +652,7 @@ class TestAssemblyAndCustomProvider:
         with _routes(_BASE) as (submit, poll, download):
             submit.mock(return_value=_submitted("t-builtin"))
             poll.mock(return_value=_succeeded(task_id="t-builtin"))
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
             result = await backend.generate(_request(tmp_path))
 
         assert only_request(submit).headers["Authorization"] == "Bearer sk-api-1"
@@ -680,7 +681,7 @@ class TestAssemblyAndCustomProvider:
         with _routes("https://api-singapore.klingai.com") as (submit, poll, download):
             submit.mock(return_value=_submitted("t-sg"))
             poll.mock(return_value=_succeeded(task_id="t-sg"))
-            download.mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             result = await backend.generate(_request(tmp_path))
 
@@ -698,7 +699,7 @@ class TestAssemblyAndCustomProvider:
         with capture_http() as router:
             submit = router.post("https://relay.test/kling/v2/img/kling-4.0").mock(return_value=_submitted("t-1"))
             poll = router.get("https://relay.test/kling/v2/tasks").mock(return_value=_succeeded(task_id="t-1"))
-            router.get(_DOWNLOAD_URL).mock(return_value=httpx.Response(200, content=_IMAGE_BYTES))
+            router.get(_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
 
             await backend.generate(_request(tmp_path))
 

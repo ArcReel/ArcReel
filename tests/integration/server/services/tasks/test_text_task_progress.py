@@ -3,7 +3,7 @@ import json
 import logging
 from contextlib import aclosing
 
-import httpx
+import httpx2
 from fastapi import FastAPI, Request
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -34,7 +34,7 @@ def _response(content):
         {"choices": [{"index": 0, "delta": {"content": "nk>" + content}, "finish_reason": "stop"}]},
         {"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 30}},
     ]
-    return httpx.Response(
+    return httpx2.Response(
         200,
         headers={"Content-Type": "text/event-stream"},
         content="".join(f"data: {json.dumps(frame)}\n\n" for frame in frames) + "data: [DONE]\n\n",
@@ -100,9 +100,9 @@ async def test_worker_stream_snapshot_and_partial_settlement(file_db_factory, mo
             return _response(marker)
         fallback_attempts += 1
         if fallback_attempts == 1:
-            return httpx.Response(429, json={"error": {"message": "busy"}})
+            return httpx2.Response(429, json={"error": {"message": "busy"}})
         await allow_failure.wait()
-        return httpx.Response(400, json={"error": {"message": "rejected"}})
+        return httpx2.Response(400, json={"error": {"message": "rejected"}})
 
     caplog.set_level(logging.INFO)
     progress = []
@@ -116,7 +116,7 @@ async def test_worker_stream_snapshot_and_partial_settlement(file_db_factory, mo
         async with (
             asyncio.timeout(15),
             aclosing(stream_project_events("demo", request, service)) as stream,
-            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://app") as client,
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://app") as client,
         ):
             with capture_http(assert_all_called=True) as http, bounded_poll_clock(step=0.01):
                 http.post("https://relay.example/v1/chat/completions").mock(side_effect=upstream)

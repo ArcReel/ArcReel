@@ -50,9 +50,9 @@ paths:
 
 seam 指带有生产默认值、且不改变生产行为的构造参数或关键字参数，例如 `retry_async(operation, *, clock=..., jitter=...)`。它适用于轮询时钟、间隔、退避、HTTP 探测客户端、文件系统与子进程。模块级的可替换全局变量不算 seam，因为它会让测试之间共享可变状态。可测性改造同样不得改变生产行为，前端仅允许抽取纯函数及进行 hook 级的结构性拆分。
 
-### 出站 HTTP 用 respx 拦截，FastAPI 依赖用 `dependency_overrides`
+### 出站 HTTP 用 `capture_http()` 拦截，FastAPI 依赖用 `dependency_overrides`
 
-respx 保留真实 httpx 客户端、在 transport 层拦截（`AsyncOpenAI` 的流量同样被捕获），断言的是真实序列化后的请求。路由依赖用 `app.dependency_overrides` 替换，不 patch。
+`capture_http()` 保留真实 `httpx2` 客户端、在 transport 层拦截（`AsyncOpenAI` 的流量同样被捕获），断言的是真实序列化后的请求。路由依赖用 `app.dependency_overrides` 替换，不 patch。
 
 ### 前端页面级套件的接口替身从真实后端录制
 
@@ -68,7 +68,7 @@ respx 保留真实 httpx 客户端、在 transport 层拦截（`AsyncOpenAI` 的
 
 ### 每条用例保护一个可观察的契约
 
-断言落在真实产出上：返回值的类型与属性、respx 捕获的真实请求、可观察状态。`audit_tests` 已经拦下只断言替身调用记录、patch 私有符号和同文件重复用例；下面四种形态它判定不了，由审查指出：
+断言落在真实产出上：返回值的类型与属性、`capture_http()` 捕获的真实请求、可观察状态。`audit_tests` 已经拦下只断言替身调用记录、patch 私有符号和同文件重复用例；下面四种形态它判定不了，由审查指出：
 
 - **重复弱化**：与另一条用例覆盖同一路径，断言却是它的真子集。
 - **过度表征**：断言日志文本、字典键序、私有属性等实现细节，而不是契约。
