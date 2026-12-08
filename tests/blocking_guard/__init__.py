@@ -33,7 +33,7 @@ asyncpg 建连时解析连接参数、coverage 记录覆盖数据时等待自身
 启动与关停路径改了就同步删掉对应条目。
 
 **已知局限。** 无上限缓存的放行分不清键集合固定与键随输入增长：后者每个新键都阻塞一次，
-靠审查按「事件循环线程只做调度」识别。护栏只覆盖用例跑到的路径：没有用例的路由，或用例把
+靠审查识别（详见 docs/agents/testing.md「事件循环阻塞」）。护栏只覆盖用例跑到的路径：没有用例的路由，或用例把
 文件系统整体换成替身的路由，阻塞照样漏网；给这类路由补用例时让替身保留真实 I/O 的那一步。
 """
 
@@ -475,7 +475,7 @@ def _describe(violations: list[Violation]) -> str:
         lines.extend(f"      {frame}" for frame in items[0].stack)
     lines.append(
         "把这段同步工作整体放进 asyncio.to_thread（写正式文件用 run_sync_transaction），"
-        "或改用异步锁；见 docs/standards/backend.md「事件循环线程只做调度」。"
+        "或改用异步锁；见 docs/agents/testing.md「事件循环阻塞」与 docs/standards/backend.md「供应商返回之后的落账段不可中断」。"
     )
     return "\n".join(lines)
 

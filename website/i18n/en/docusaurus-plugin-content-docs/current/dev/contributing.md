@@ -179,12 +179,14 @@ Version numbers and the changelog are maintained automatically by [release-pleas
 |-------------|---------|-----------|
 | `feat`      | minor   | ✨ 新功能 |
 | `fix`       | patch   | 🐛 Bug 修复 |
-| `feat!` / any type + `!` / footer containing `BREAKING CHANGE:` | **major** (minor when version <1.0.0) | ⚠️ BREAKING CHANGES (at the top of the changelog) |
+| `feat!` / any type + `!` / footer containing `BREAKING CHANGE:` | **major** | ⚠️ BREAKING CHANGES (at the top of the changelog) |
 | `chore` / `ci` / `build` / `test` / `style` | No increment | Hidden |
 
 `perf`, `refactor`, `docs`, and `revert` also appear in the changelog.
 
 The `version` fields in `pyproject.toml` and `frontend/package.json` are maintained automatically by release-please (see the `# managed by release-please` comment in `pyproject.toml`) and are **read-only for developers**. `uv.lock` is likewise synchronized automatically by `uv lock` in the release-please workflow on the Release PR branch. The factory model-catalog snapshot (`lib/catalog/snapshot/`) is refreshed on the Release PR branch the same way: the workflow fetches the latest data from the catalog data repository and commits it once it passes the validator; if the fetch fails or validation fails, the snapshot is left unchanged and the workflow shows a notice. The actual version state is defined by the git tag and `.release-please-manifest.json`.
+
+This repository is configured for the standard SemVer (`1.0.0`) release track (both `bump-minor-pre-major` and `bump-patch-for-minor-pre-major` are set to `false` in `.release-please-config.json`). When cutting the `v1.0.0` release, do not add a persistent `release-as` key to `.release-please-config.json` (which would pin every subsequent release to `1.0.0`); instead, add a one-shot `Release-As: 1.0.0` commit footer to the actual `1.0.0` cutover commit.
 
 ### commit examples {#commit-examples}
 
@@ -201,7 +203,7 @@ feat(grid): 支持 grid_12 布局
 将多宫格分镜系统扩展到 12 宫格，适用于长篇剧集的批量预览。
 ```
 
-**This repository does not use breaking-change markers.** The frontend and backend are released together from one repository, and the backend API makes no versioned external guarantees—the bundled frontend evolves with each version, while external integrations use `/agent-installation-guide.md` to find the current installation entry point rather than depending on a version number. Classify API removals and changes normally as `fix`/`refactor`; do not add a `!` suffix or write a `BREAKING CHANGE:` footer. Correct an incorrectly marked merge according to its merge method: for an ordinary squash PR, edit the PR body to append a `BEGIN_COMMIT_OVERRIDE`/`END_COMMIT_OVERRIDE` block, then wait for the next main push or rerun the workflow manually; for an AFK rebase stage, after the final main push has updated the Release PR, correct its version and changelog artifacts directly, pass the integrity checks, and then merge the Release PR. During the 0.x stage, `bump-minor-pre-major` only limits the version jump caused by an incorrect marker to minor; it does not correct the changelog.
+**This repository does not use breaking-change markers.** The frontend and backend are released together from one repository, and the backend API makes no versioned external guarantees—the bundled frontend evolves with each version, while external integrations use `/agent-installation-guide.md` to find the current installation entry point rather than depending on a version number. Classify API removals and changes normally as `fix`/`refactor`; do not add a `!` suffix or write a `BREAKING CHANGE:` footer. Correct an incorrectly marked merge according to its merge method: for an ordinary squash PR, edit the PR body to append a `BEGIN_COMMIT_OVERRIDE`/`END_COMMIT_OVERRIDE` block, then wait for the next main push or rerun the workflow manually; for an AFK rebase stage, after the final main push has updated the Release PR, update its version files, `CHANGELOG.md`, and the Release PR title and body (release-please parses the tag version and release notes from the PR title and body on merge), pass the integrity checks, and then merge the Release PR. Because `bump-minor-pre-major` is disabled in this repository, an accidental breaking-change marker directly triggers a major version bump and also requires correcting the changelog.
 
 The following syntax is documented only to help identify incorrect markers. There are two equivalent ways to mark a **breaking change**:
 
@@ -217,6 +219,6 @@ BREAKING CHANGE: /api/v1/api-keys 的返回结构改为 { items: [...] }，
 ```
 
 In both forms, release-please will:
-- Bump the version number to major; when the current version is <1.0.0, the `bump-minor-pre-major` configuration limits this to a minor bump
+- Bump the version number to major (with `bump-minor-pre-major` disabled, even an accidental marker during 0.x jumps directly to `1.0.0`)
 - Insert a separate **⚠️ BREAKING CHANGES** section at the top of the changelog, summarizing the description of each breaking change
 - Keep the commit's regular entry under the corresponding type section (such as `✨ 新功能`)

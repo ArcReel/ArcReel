@@ -16,16 +16,16 @@ ArcReel 的代码规范：审查 diff 时需要判断、工具替代不了的项
 | [`docs/standards/docs.md`](docs/standards/docs.md) | `website/docs/**`, `website/i18n/*/docusaurus-plugin-content-docs/current/**`, `README.md`, `README.en.md`, `CONTRIBUTING.md` |
 | [`docs/standards/frontend.md`](docs/standards/frontend.md) | `frontend/src/**` |
 | [`docs/standards/general.md`](docs/standards/general.md) | `**` |
-| [`docs/standards/providers.md`](docs/standards/providers.md) | `lib/backends/**`, `lib/custom_provider/**`, `lib/config/**`, `lib/billing/**`, `lib/agent/agent_provider_catalog.py`, `lib/prompts/prompt_builders*.py`, `agent_runtime_profile/**`, `docs/api-docs/**` |
+| [`docs/standards/providers.md`](docs/standards/providers.md) | `lib/backends/**`, `lib/custom_provider/**`, `lib/config/**`, `lib/billing/**`, `lib/prompts/prompt_builders*.py`, `agent_runtime_profile/**`, `docs/api-docs/**` |
 | [`docs/standards/testing.md`](docs/standards/testing.md) | `tests/**`, `packages/*/tests/**`, `frontend/src/**/*.test.*`, `frontend/src/test/**`, `frontend/src/__mocks__/**`, `frontend/e2e/**`, `frontend/playwright.config.ts`, `frontend/vitest.config.ts`, `scripts/e2e_record_backend.py`, `scripts/local_instance.py` |
 <!-- standards-index:end -->
 
 ## 维护
 
-值得改进环境的错经收尾自查提交为教训候选，由巡检记入 `docs/LESSONS.md` 并按阈值晋升；记录、计数、晋升与退出规则见 `lessons` 与 `lessons-sweep` skill，项目配置在 [`docs/agents/lessons-sweep.md`](docs/agents/lessons-sweep.md)。新增、修改或删除规则时按以下判据：
+重复发生的工程问题经 `correct` / `reflect` 固化进结构、自动化检查或规范，不再维护独立的散文教训库。新增、修改或删除规则时按以下判据：
 
-- **放在哪里**：按 [retro](.agents/skills/retro/SKILL.md) 的分类决定载体，机械可判的做成 lint 规则、测试或 `scripts/audit_conventions.py` 中的检查。按返工代价划分实现期与审查期：做错后返工代价高的知识（选错层或结构，例如会话调用经 SessionActor 串行、写入后刷新经 `refreshAfterWrite`、可编辑内容接入 `useEditUnit`）写进架构或参考文档，由导航指针在实现期读到；返工代价低的写进规范，在审查期读到。
-- **该不该存在**：反事实检验。只有去掉这条规则后 reviewer 会漏掉一类真实发生、并且会再发生的问题，这条规则才有存在的理由。
+- **放在哪里**：机械可判的做成 lint 规则、测试或 `scripts/audit_conventions.py` 中的检查。按返工代价划分实现期与审查期：做错后返工代价高的结构性约定（例如会话按 `keyed_locks.py` 串行、写入后刷新经 `refreshAfterWrite`、可编辑内容接入 `useEditUnit`）写进架构或参考文档，由 `.claude/rules/` 指针在实现期读到；审查期判断项写进 `docs/standards/`。
+- **准入四门（默认删除）**：一条规则只有在同时满足四点时才进入 `docs/standards/`：(1) ArcReel 专属且非显而易见；(2) 高爆炸半径（真实扣费损失、数据损坏、安全泄露或跨端契约破坏）；(3) 无法由 lint/类型/`audit_tests.py`/`audit_conventions.py` 或已安装 skill 守护；(4) 已验证的持久不变量（不收纳一次性排障备忘）。
 - **怎么拆分**：只在适用路径差别明显时拆分规范文件。拆分的唯一收益是 reviewer 只读命中的部分。
 
 适用路径以各文件 frontmatter 的 `paths` 为准。上表和 `.coderabbit.yaml` 中的路径映射都由 `uv run python scripts/audit_conventions.py --fix` 生成，CI 中校验它们与 frontmatter 一致。

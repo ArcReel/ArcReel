@@ -4,7 +4,8 @@
   "bootstrap-sha": "dc19732ece340d651d55fd7c93d2674ba1f1e155",
   "include-component-in-tag": false,
   "include-v-in-tag": true,
-  "bump-minor-pre-major": true,
+  "bump-minor-pre-major": false,
+  "bump-patch-for-minor-pre-major": false,
   "packages": {
     ".": {
       "package-name": "arcreel",

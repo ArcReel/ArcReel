@@ -107,8 +107,8 @@ const RESTRICT_SCROLL_HEIGHT = {
 };
 
 const RESTRICT_VIEWPORT_BREAKPOINT = classGuards(
-  String.raw`/(^|[\s:])(max-|min-)?(sm|md|lg|xl|2xl|\[[^\]]+\]):/`,
-  "业务组件禁用视口断点前缀（sm: / md: / lg: / xl: / 2xl:）：外壳内一律用容器查询（@container 与 @md: 等），确需按视口切换的文件登记进 VIEWPORT_BREAKPOINT_ALLOWLIST。",
+  String.raw`/(^|[\s:])((max-|min-)?(sm|md|lg|xl|2xl)|(max-|min-)\[[^\]]+\]|\[@media\b[^\]]*width[^\]]*\]):/`,
+  "业务组件禁用视口断点前缀（sm: / md: / lg: / xl: / 2xl: / min-[...]: / max-[...]: / [@media(...width...)]:）：外壳内一律用容器查询（@container 与 @md: 等），确需按视口切换的文件登记进 VIEWPORT_BREAKPOINT_ALLOWLIST。",
 );
 
 const RESTRICT_MOTION_VARIANT = classGuards(
@@ -131,19 +131,9 @@ const RESTRICT_UNPOSITIONED_SCROLL = [
   },
 ];
 
-const RESTRICT_SCROLLBAR_STYLE = classGuards(
-  String.raw`/(^|[\s:\[])(no-scrollbar|scrollbar-(?!gutter)[\w-]+)|::-webkit-scrollbar/`,
-  "禁止在组件里写滚动条样式（scrollbar-none、no-scrollbar、[scrollbar-width:*]、::-webkit-scrollbar 等）：滚动条始终可见，样式只在 index.css 定义。",
-);
-
 const RESTRICT_RAW_Z_INDEX = classGuards(
   String.raw`/(^|[\s:])-?z-(\d+|\[)/`,
   "调用处不写数值层级（z-10、z-[…]）：弹层、提示、引导分别由原语自带的 z-overlay、z-toast、z-onboarding 负责；#app-root 是独立层叠上下文（isolation: isolate），挂在 body 上的 Portal 总在应用之上。应用内吸顶的工具栏用 z-sticky。",
-);
-
-const RESTRICT_BACKDROP_BLUR = classGuards(
-  String.raw`/(^|[\s:])backdrop-blur(?![\w-]*-0\b)/`,
-  "不使用背景模糊（backdrop-blur-*）：弹层遮罩用 bg-scrim，表面用 bg-popover 加 shadow-overlay。半透明表面的文字对比度会随背后画面变化，背景模糊在大面积重绘时开销也大。",
 );
 
 const RESTRICT_RAW_MOTION_TOKEN = classGuards(
@@ -154,9 +144,7 @@ const RESTRICT_RAW_MOTION_TOKEN = classGuards(
 const SOURCE_CLASS_GUARDS = [
   ...RESTRICT_MOTION_VARIANT,
   ...RESTRICT_UNPOSITIONED_SCROLL,
-  ...RESTRICT_SCROLLBAR_STYLE,
   ...RESTRICT_RAW_Z_INDEX,
-  ...RESTRICT_BACKDROP_BLUR,
   ...RESTRICT_RAW_MOTION_TOKEN,
 ];
 
@@ -190,11 +178,58 @@ const RESTRICT_UI_PRIMITIVE_IMPORTS = {
 // 故为这几个原语单列不限类别的契约。新增条目前先确认该原语在 components/ui 中确实不带样式。
 const UNSTYLED_PRIMITIVES = ["Collapsible", "DialogTrigger", "InfoTipTrigger", "PopoverTrigger", "TooltipTrigger"];
 
+const FIXED_BW_COLOR_PREFIXES = [
+  "bg",
+  "text",
+  "border",
+  "border-x",
+  "border-y",
+  "border-s",
+  "border-e",
+  "border-t",
+  "border-r",
+  "border-b",
+  "border-l",
+  "ring",
+  "ring-offset",
+  "outline",
+  "divide",
+  "decoration",
+  "accent",
+  "caret",
+  "fill",
+  "stroke",
+  "from",
+  "via",
+  "to",
+  "shadow",
+  "inset-ring",
+  "inset-shadow",
+  "placeholder",
+];
+const DENY_FIXED_BW_COLORS = FIXED_BW_COLOR_PREFIXES.flatMap((prefix) => [
+  `${prefix}-black`,
+  `${prefix}-white`,
+  `${prefix}-black/*`,
+  `${prefix}-white/*`,
+]);
+
 const SHADCN_RULES = {
   "shadcn/no-restyle": [
     "error",
     {
-      allow: ["layout"],
+      allow: [
+        "layout",
+        "color",
+        "typography",
+        "shadow",
+        "backdrop-blur",
+        "glass-*",
+        "surface-*",
+        "num",
+        "display-serif",
+      ],
+      deny: DENY_FIXED_BW_COLORS,
       contracts: [{ pattern: `^(${UNSTYLED_PRIMITIVES.join("|")})$`, allow: ["*"] }],
     },
   ],
