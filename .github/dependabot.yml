@@ -27,6 +27,8 @@ updates:
           - "version-update:semver-patch"
       - dependency-name: "packaging"
         versions: [">=26"]
+      - dependency-name: "tree-sitter-language-pack"
+        versions: [">=1"]
     groups:
       fastapi-stack:
         patterns:
