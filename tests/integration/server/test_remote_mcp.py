@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
+import logging
 from pathlib import Path
 
 import httpx2
@@ -1225,28 +1227,43 @@ async def test_remote_mcp_host_initializes_first_request_and_can_restart() -> No
 
 
 async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monkeypatch: pytest.MonkeyPatch) -> None:
-    """远程工具未捕获异常走 MCPServer 的 UnexpectedToolError 边界，不向外部调用方泄露原始堆栈/路径/凭据。"""
+    """远程工具未捕获异常走 MCPServer 的 UnexpectedToolError 边界，响应与 MCP 异常日志均不泄露凭据。"""
+    from lib.infra.logging_config import _default_log_formatter, _StripUrlQueryFilter
     from server.agent_toolset import remote as remote_toolset
 
     async def _crash(*_args, **_kwargs):
         raise RuntimeError("boom token=sk-secret-999 path=/srv/arcreel/private.db")
 
     monkeypatch.setattr(remote_toolset, "invoke_declaration", _crash)
+    log_stream = io.StringIO()
+    log_handler = logging.StreamHandler(log_stream)
+    log_handler.setFormatter(_default_log_formatter())
+    log_handler.addFilter(_StripUrlQueryFilter())
+    mcp_logger = logging.getLogger("mcp.server.mcpserver.server")
+    mcp_logger.addHandler(log_handler)
     app = _mounted(remote_server)
-    async with (
-        remote_server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app),
-            base_url="http://localhost",
-            headers={"Authorization": "Bearer arc-valid"},
-            follow_redirects=True,
-        ) as client,
-        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
-    ):
-        result = await session.call_tool("get_project_content", {"project": "demo"})
+    try:
+        async with (
+            remote_server.session_manager.run(),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                base_url="http://localhost",
+                headers={"Authorization": "Bearer arc-valid"},
+                follow_redirects=True,
+            ) as client,
+            Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+        ):
+            result = await session.call_tool("get_project_content", {"project": "demo"})
+    finally:
+        mcp_logger.removeHandler(log_handler)
 
     assert result.is_error is True
     rendered = "".join(block.text for block in result.content if isinstance(block, TextContent))
     assert "Error executing tool get_project_content" in rendered
     assert "sk-secret-999" not in rendered
     assert "/srv/arcreel/private.db" not in rendered
+
+    formatted_logs = log_stream.getvalue()
+    assert "UnexpectedToolError: Error executing tool get_project_content" in formatted_logs
+    assert "sk-secret-999" not in formatted_logs
+    assert "token=••••" in formatted_logs

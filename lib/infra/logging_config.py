@@ -23,7 +23,7 @@ from lib.infra.logging_utils import (
 _HANDLER_ATTR = "_arcreel_logging"
 _FILE_HANDLER_ATTR = "_arcreel_file_logging"
 _DISABLED_TRUTHY = frozenset({"1", "true", "yes"})
-_REDACTED_LOGGERS = ("httpx2", "httpcore2", "urllib3", "boto3", "botocore", "s3transfer")
+_REDACTED_LOGGERS = ("httpx2", "httpcore2", "mcp", "urllib3", "boto3", "botocore", "s3transfer")
 
 
 def _redact_default_log_text(value: str) -> str:

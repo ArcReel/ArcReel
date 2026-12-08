@@ -491,20 +491,7 @@ def test_stdio_bridge_url_validation_rejects_non_loopback_and_embedded_secrets()
 
 
 @pytest.mark.local_port
-async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from server import session_mcp as session_mcp_module
-
-    captured_tool_call_ids: list[str | None] = []
-    original_invoke = session_mcp_module.invoke_declaration
-
-    async def _recording_invoke(declaration, arguments, scope, caller, services):
-        captured_tool_call_ids.append(getattr(caller, "tool_call_id", None))
-        return await original_invoke(declaration, arguments, scope, caller, services)
-
-    monkeypatch.setattr(session_mcp_module, "invoke_declaration", _recording_invoke)
-
+async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: Path) -> None:
     pm = _seed_project(tmp_path)
     registry = SessionMCPTokenRegistry()
     host = SessionMCPHost(
@@ -536,10 +523,9 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(
                     await stdio_client.initialize()
                     tools = {t.name for t in (await stdio_client.list_tools()).tools}
                     assert tools == set(REVIEW_ROLE_TOOL_IDS)
-                    ok = await stdio_client.call_tool("get_project_content", {}, meta={"callId": "call_stdio_bridge_1"})
+                    ok = await stdio_client.call_tool("get_project_content", {})
                     assert ok.is_error is False
                     assert ok.structured_content["project_content"]["project"]["title"] == "Demo"
-                    assert captured_tool_call_ids == ["call_stdio_bridge_1"]
                     refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
                     assert refused.is_error is True
                     assert refused.structured_content["problem"]["code"] == "tool_not_allowed_in_review_role"
@@ -559,6 +545,63 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(
                 await proc_client.initialize()
                 tools = {t.name for t in (await proc_client.list_tools()).tools}
                 assert tools == set(REVIEW_ROLE_TOOL_IDS)
+
+
+async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: Path) -> None:
+    """经 SessionMCPHost(declarations=...) 注入声明，验证 stdio 桥接透传 _meta.callId 到 CallerContext.tool_call_id。"""
+    from pydantic import BaseModel
+
+    from server.agent_toolset.declaration import Exempt, ToolDeclaration
+    from server.tool_runtime import CallerContext, ProjectScope, ToolOutcome
+
+    class _EchoCallIdRequest(BaseModel):
+        pass
+
+    async def _echo_handler(
+        _req: _EchoCallIdRequest, _scope: ProjectScope, caller: CallerContext, _services: Services
+    ) -> ToolOutcome[dict[str, str | None]]:
+        return ToolOutcome(value={"tool_call_id": caller.tool_call_id})
+
+    echo_declaration = ToolDeclaration(
+        name="echo_tool_call_id",
+        description="Echo caller tool_call_id.",
+        request_model=_EchoCallIdRequest,
+        migration=Exempt("test"),
+        domain_key="echo",
+        handler=_echo_handler,
+    )
+    pm = _seed_project(tmp_path)
+    registry = SessionMCPTokenRegistry()
+    host = SessionMCPHost(
+        registry=registry,
+        declarations=(echo_declaration,),
+        services_factory=lambda _grant: Services(
+            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver()
+        ),
+    )
+    issued = registry.issue(session_id="sess-meta", project_name="demo", data_root=pm.data_root, role="main")
+
+    async with (
+        host.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": f"Bearer {issued.token}"},
+        ) as http_client,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=http_client)) as remote,
+    ):
+        bridge = build_stdio_bridge_server(remote)
+        c2s_send, c2s_recv = anyio.create_memory_object_stream(16)
+        s2c_send, s2c_recv = anyio.create_memory_object_stream(16)
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(bridge.run, c2s_recv, s2c_send, bridge.create_initialization_options())
+            async with ClientSession(s2c_recv, c2s_send) as stdio_client:
+                await stdio_client.initialize()
+                ok = await stdio_client.call_tool("echo_tool_call_id", {}, meta={"callId": "call_stdio_bridge_1"})
+                assert ok.is_error is False
+                assert ok.structured_content == {"echo": {"tool_call_id": "call_stdio_bridge_1"}}
+            tg.cancel_scope.cancel()
 
 
 async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(

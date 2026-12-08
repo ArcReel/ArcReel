@@ -1,6 +1,8 @@
+import io
 import logging
 
 import httpx2
+from mcp.server.mcpserver.exceptions import UnexpectedToolError
 
 from lib.infra.logging_config import _HANDLER_ATTR, setup_logging
 
@@ -60,6 +62,30 @@ class TestSetupLogging:
             httpx_logger.info('HTTP Request: %s %s "%s %d %s"', "GET", url, "HTTP/1.1", 200, "OK")
         assert "https://assets.example/a.png" in caplog.text
         assert "TEST-SIGNATURE" not in caplog.text
+
+    def test_mcp_exception_log_redacts_secrets_in_chained_traceback(self):
+        setup_logging(file=False)
+        root = logging.getLogger()
+        our_handler = next(h for h in root.handlers if getattr(h, _HANDLER_ATTR, False))
+        assert isinstance(our_handler, logging.StreamHandler)
+        buf = io.StringIO()
+        previous_stream = our_handler.setStream(buf)
+        mcp_logger = logging.getLogger("mcp.server.mcpserver.server")
+        try:
+            try:
+                try:
+                    raise RuntimeError("boom token=sk-secret-999 path=/srv/arcreel/private.db")
+                except RuntimeError as exc:
+                    raise UnexpectedToolError("Error executing tool demo") from exc
+            except UnexpectedToolError:
+                mcp_logger.exception("Tool %r raised an unexpected exception", "demo")
+        finally:
+            our_handler.setStream(previous_stream)
+
+        output = buf.getvalue()
+        assert "UnexpectedToolError: Error executing tool demo" in output
+        assert "sk-secret-999" not in output
+        assert "token=••••" in output
 
     def teardown_method(self):
         """每个测试后清理 root logger handlers。"""
