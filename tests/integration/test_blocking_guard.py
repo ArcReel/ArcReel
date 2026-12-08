@@ -261,7 +261,11 @@ async def test_postgres_connect():
 async def test_httpx2_linux_default_ssl_context(monkeypatch):
     import httpcore2._ssl as httpcore2_ssl
 
+    from lib.infra import httpx_shared
+
     monkeypatch.setattr(httpcore2_ssl.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(httpx_shared.platform, "system", lambda: "Linux")
+    await samples.construct_httpx2_client()
     await samples.construct_httpx2_client()
 
 

@@ -8,24 +8,16 @@ import pytest
 from lib.infra import httpx_shared
 
 
-def test_default_ssl_context_reuses_cached_context_and_respects_trust_env(
+def test_default_ssl_context_returns_fresh_contexts_and_respects_trust_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.delenv("SSL_CERT_DIR", raising=False)
-    default_ctx = httpx_shared.default_ssl_context()
-    assert isinstance(default_ctx, ssl.SSLContext)
-    assert httpx_shared.default_ssl_context() is default_ctx
-    assert httpx_shared.default_ssl_context(trust_env=False) is default_ctx
-
-    cert_dir = tmp_path / "certs"
-    cert_dir.mkdir()
-    monkeypatch.setenv("SSL_CERT_DIR", str(cert_dir))
-    env_ctx = httpx_shared.default_ssl_context(trust_env=True)
-    assert isinstance(env_ctx, ssl.SSLContext)
-    assert env_ctx is not default_ctx
-    assert httpx_shared.default_ssl_context(trust_env=True) is env_ctx
-    assert httpx_shared.default_ssl_context(trust_env=False) is default_ctx
+    ctx_a = httpx_shared.default_ssl_context()
+    ctx_b = httpx_shared.default_ssl_context()
+    assert isinstance(ctx_a, ssl.SSLContext)
+    assert isinstance(ctx_b, ssl.SSLContext)
+    assert ctx_a is not ctx_b
 
     recorded: list[tuple[str | None, str | None]] = []
 
@@ -33,11 +25,40 @@ def test_default_ssl_context_reuses_cached_context_and_respects_trust_env(
         recorded.append((cafile, capath))
         return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
+    cert_dir = tmp_path / "certs"
+    cert_dir.mkdir()
     cert_file = tmp_path / "ca.pem"
     cert_file.write_text("")
     monkeypatch.setattr(httpx_shared.ssl, "create_default_context", fake_create_default_context)
+    monkeypatch.setenv("SSL_CERT_DIR", str(cert_dir))
+    assert isinstance(httpx_shared.default_ssl_context(trust_env=True), ssl.SSLContext)
+    assert isinstance(httpx_shared.default_ssl_context(trust_env=False), ssl.SSLContext)
+
     monkeypatch.setenv("SSL_CERT_FILE", str(cert_file))
     file_first_ctx = httpx_shared.default_ssl_context(trust_env=True)
     combined_ctx = httpx_shared.default_ssl_context(trust_env=True, combine_env_ca=True)
     assert file_first_ctx is not combined_ctx
-    assert recorded == [(str(cert_file), None), (str(cert_file), str(cert_dir))]
+    assert recorded == [
+        (None, str(cert_dir)),
+        (str(cert_file), None),
+        (str(cert_file), str(cert_dir)),
+    ]
+
+
+def test_linux_default_ssl_context_caches_ca_scan_but_isolates_contexts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setattr(httpx_shared.platform, "system", lambda: "Linux")
+    httpx_shared._linux_default_ca.cache_clear()
+    try:
+        ctx_a = httpx_shared.default_ssl_context(trust_env=False)
+        ctx_b = httpx_shared.default_ssl_context(trust_env=False)
+        assert isinstance(ctx_a, ssl.SSLContext)
+        assert isinstance(ctx_b, ssl.SSLContext)
+        assert ctx_a is not ctx_b
+        assert httpx_shared._linux_default_ca.cache_info().misses == 1
+        assert httpx_shared._linux_default_ca.cache_info().hits == 1
+    finally:
+        httpx_shared._linux_default_ca.cache_clear()

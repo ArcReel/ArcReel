@@ -262,6 +262,7 @@ def _genai_timeout_ms(timeout: float | None) -> int | None:
 @cache
 def _cached_vertex_mtls_enabled(
     _use_client_cert: str | None,
+    _context_aware_use_client_cert: str | None,
     _cert_config: str | None,
     _context_aware_config: str | None,
     _cloud_sdk_config: str | None,
@@ -276,6 +277,7 @@ def _cached_vertex_mtls_enabled(
 def _vertex_mtls_enabled() -> bool:
     return _cached_vertex_mtls_enabled(
         os.environ.get("GOOGLE_API_USE_CLIENT_CERTIFICATE"),
+        os.environ.get("CLOUDSDK_CONTEXT_AWARE_USE_CLIENT_CERTIFICATE"),
         os.environ.get("GOOGLE_API_CERTIFICATE_CONFIG"),
         os.environ.get("CLOUDSDK_CONTEXT_AWARE_CERTIFICATE_CONFIG_FILE_PATH"),
         os.environ.get("CLOUDSDK_CONFIG"),
@@ -303,14 +305,12 @@ def gemini_http_options(
     ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
     """
     timeout_ms = _genai_timeout_ms(timeout)
-    ssl_client_args = (
-        None if (vertexai and _vertex_mtls_enabled()) else {"verify": default_ssl_context(combine_env_ca=True)}
-    )
+    use_default_ssl = not (vertexai and _vertex_mtls_enabled())
     if transport_layer is None and httpx_async_client is None:
         options: HttpOptionsDict = {"api_version": api_version, "retry_options": {"attempts": 1}}
-        if ssl_client_args is not None:
-            options["client_args"] = ssl_client_args
-            options["async_client_args"] = ssl_client_args
+        if use_default_ssl:
+            options["client_args"] = {"verify": default_ssl_context(combine_env_ca=True)}
+            options["async_client_args"] = {"verify": default_ssl_context(combine_env_ca=True)}
         if base_url:
             options["base_url"] = base_url
         if timeout_ms is not None:
@@ -324,20 +324,21 @@ def gemini_http_options(
             base_url=base_url or None,
             timeout=timeout_ms,
             retry_options=HttpRetryOptions(attempts=1),
-            client_args=ssl_client_args,
+            client_args={"verify": default_ssl_context(combine_env_ca=True)} if use_default_ssl else None,
             httpx_async_client=httpx_async_client,
         )
-    ssl_context = default_ssl_context(combine_env_ca=True)
     return HttpOptions(
         api_version=api_version,
         base_url=base_url or None,
         timeout=timeout_ms,
         retry_options=HttpRetryOptions(attempts=1),
         httpx_client=layer_sync_client(
-            httpx2.Client(follow_redirects=True, timeout=None, verify=ssl_context), transport_layer
+            httpx2.Client(follow_redirects=True, timeout=None, verify=default_ssl_context(combine_env_ca=True)),
+            transport_layer,
         ),
         httpx_async_client=layer_async_client(
-            httpx2.AsyncClient(follow_redirects=True, timeout=None, verify=ssl_context), transport_layer
+            httpx2.AsyncClient(follow_redirects=True, timeout=None, verify=default_ssl_context(combine_env_ca=True)),
+            transport_layer,
         ),
     )
 

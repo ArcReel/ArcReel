@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import ssl
 import threading
 import time
 import urllib.error
@@ -19,11 +20,19 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, VERTEX_SCOPES, gemini_http_options
-from lib.infra.httpx_shared import default_ssl_context
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http
 from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
+
+
+@pytest.fixture(autouse=True)
+def _isolate_host_google_mtls_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("GOOGLE_API_USE_CLIENT_CERTIFICATE", raising=False)
+    monkeypatch.delenv("CLOUDSDK_CONTEXT_AWARE_USE_CLIENT_CERTIFICATE", raising=False)
+    monkeypatch.delenv("GOOGLE_API_CERTIFICATE_CONFIG", raising=False)
+    monkeypatch.delenv("CLOUDSDK_CONTEXT_AWARE_CERTIFICATE_CONFIG_FILE_PATH", raising=False)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path / "empty-gcloud"))
 
 
 class _RecordingRateLimiter:
@@ -100,18 +109,17 @@ def gemini_backend(mock_rate_limiter):
 class TestGeminiVideoBackendProperties:
     def test_name(self, gemini_backend):
         assert gemini_backend.name == "gemini-aistudio"
-        ssl_args = {"verify": default_ssl_context()}
-        gemini_backend._test_genai.Client.assert_called_once_with(
-            vertexai=False,
-            api_key="test-key",
-            http_options={
-                "retry_options": {"attempts": 1},
-                "base_url": "https://generativelanguage.googleapis.com/",
-                "api_version": "v1beta",
-                "client_args": ssl_args,
-                "async_client_args": ssl_args,
-            },
-        )
+        gemini_backend._test_genai.Client.assert_called_once()
+        kwargs = gemini_backend._test_genai.Client.call_args.kwargs
+        assert kwargs["vertexai"] is False
+        assert kwargs["api_key"] == "test-key"
+        http_options = kwargs["http_options"]
+        assert http_options["retry_options"] == {"attempts": 1}
+        assert http_options["base_url"] == "https://generativelanguage.googleapis.com/"
+        assert http_options["api_version"] == "v1beta"
+        assert isinstance(http_options["client_args"]["verify"], ssl.SSLContext)
+        assert isinstance(http_options["async_client_args"]["verify"], ssl.SSLContext)
+        assert http_options["client_args"]["verify"] is not http_options["async_client_args"]["verify"]
 
     def test_video_capabilities_aistudio(self, gemini_backend):
         caps = gemini_backend.video_capabilities
@@ -137,20 +145,19 @@ class TestGeminiVideoBackendProperties:
             )
             assert b.name == "gemini-vertex"
             from_service_account_file.assert_called_once_with(str(creds_file), scopes=VERTEX_SCOPES)
-            ssl_args = {"verify": default_ssl_context(combine_env_ca=True)}
-            genai_mock.Client.assert_called_once_with(
-                vertexai=True,
-                project="test-project",
-                location="global",
-                credentials=from_service_account_file.return_value,
-                http_options={
-                    "retry_options": {"attempts": 1},
-                    "base_url": "https://aiplatform.googleapis.com/",
-                    "api_version": "v1beta1",
-                    "client_args": ssl_args,
-                    "async_client_args": ssl_args,
-                },
-            )
+            genai_mock.Client.assert_called_once()
+            kwargs = genai_mock.Client.call_args.kwargs
+            assert kwargs["vertexai"] is True
+            assert kwargs["project"] == "test-project"
+            assert kwargs["location"] == "global"
+            assert kwargs["credentials"] is from_service_account_file.return_value
+            http_options = kwargs["http_options"]
+            assert http_options["retry_options"] == {"attempts": 1}
+            assert http_options["base_url"] == "https://aiplatform.googleapis.com/"
+            assert http_options["api_version"] == "v1beta1"
+            assert isinstance(http_options["client_args"]["verify"], ssl.SSLContext)
+            assert isinstance(http_options["async_client_args"]["verify"], ssl.SSLContext)
+            assert http_options["client_args"]["verify"] is not http_options["async_client_args"]["verify"]
 
     def test_vertex_auto_enabled_workload_mtls_preserves_sdk_client_cert_discovery(self, monkeypatch, tmp_path):
         cert_config = tmp_path / "certificate_config.json"
@@ -171,8 +178,13 @@ class TestGeminiVideoBackendProperties:
             "https://generativelanguage.googleapis.com/", None, api_version="v1beta", vertexai=False
         )
         assert isinstance(aistudio_options, dict)
-        assert aistudio_options.get("client_args") == {"verify": default_ssl_context(combine_env_ca=True)}
-        assert aistudio_options.get("async_client_args") == {"verify": default_ssl_context(combine_env_ca=True)}
+        client_args = aistudio_options.get("client_args")
+        async_client_args = aistudio_options.get("async_client_args")
+        assert isinstance(client_args, dict)
+        assert isinstance(async_client_args, dict)
+        assert isinstance(client_args.get("verify"), ssl.SSLContext)
+        assert isinstance(async_client_args.get("verify"), ssl.SSLContext)
+        assert client_args.get("verify") is not async_client_args.get("verify")
 
 
 def _make_done_operation(video_uri="gs://bucket/video.mp4"):
@@ -829,18 +841,17 @@ class TestGeminiSubmittedBaseUrlReplay:
             genai_mock.Client.return_value = replay_client
             await gemini_backend.resume_video("op-a", request)
 
-        ssl_args = {"verify": default_ssl_context()}
-        genai_mock.Client.assert_called_once_with(
-            vertexai=False,
-            api_key="test-key",
-            http_options={
-                "api_version": "v1beta",
-                "base_url": "https://relay-a.example.com/",
-                "retry_options": {"attempts": 1},
-                "client_args": ssl_args,
-                "async_client_args": ssl_args,
-            },
-        )
+        genai_mock.Client.assert_called_once()
+        kwargs = genai_mock.Client.call_args.kwargs
+        assert kwargs["vertexai"] is False
+        assert kwargs["api_key"] == "test-key"
+        http_options = kwargs["http_options"]
+        assert http_options["api_version"] == "v1beta"
+        assert http_options["base_url"] == "https://relay-a.example.com/"
+        assert http_options["retry_options"] == {"attempts": 1}
+        assert isinstance(http_options["client_args"]["verify"], ssl.SSLContext)
+        assert isinstance(http_options["async_client_args"]["verify"], ssl.SSLContext)
+        assert http_options["client_args"]["verify"] is not http_options["async_client_args"]["verify"]
         assert request.output_path.read_bytes() == b"from-relay-a"
         gemini_backend._client.files.download.assert_not_called()
         replay_client.aio.aclose.assert_awaited_once()
