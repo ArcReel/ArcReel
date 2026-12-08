@@ -343,3 +343,57 @@ async def test_corrupt_and_missing_references_are_reported_before_submission(tmp
     assert caught.value.code == "image_reference_images_unreadable"
     assert caught.value.params["names"] == "broken.png, gone.png"
     assert not router.calls
+
+
+@pytest.mark.parametrize(
+    ("response", "exc_match"),
+    [
+        (httpx.Response(200, text="<html>not json</html>"), r"Expecting value"),
+        (httpx.Response(200, json=["not", "a", "dict"]), r"不是 JSON 对象"),
+    ],
+)
+async def test_non_json_or_non_dict_200_keeps_external_image_lease_ambiguous(
+    tmp_path: Path, response: httpx.Response, exc_match: str
+) -> None:
+    """2xx 响应解析失败属于提交后歧义态，外部取图租约必须保留为 ambiguous 而非提前按 settled 回收。"""
+    from lib.backends.external_image_inputs import (
+        external_image_lease_context,
+        get_external_image_supply_adapter,
+        install_external_image_supply_adapter,
+    )
+
+    outcomes: list[tuple[tuple[str, ...], str]] = []
+
+    class _Adapter:
+        async def ensure_ready(self, session_factory) -> None:
+            return None
+
+        async def issue_url_for_path(self, session_factory, *, path, holder_kind, holder_id, data_root):
+            return f"https://signed.example.invalid/{path.name}", "ark-lease-1"
+
+        async def mark_outcome(self, session_factory, *, lease_ids, outcome) -> None:
+            outcomes.append((tuple(lease_ids), outcome))
+
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(image_bytes())
+    backend = ArkImageBackend(api_key="test-key").with_prefer_image_url(True)
+    request = ImageGenerationRequest(
+        prompt="p",
+        output_path=tmp_path / "out.png",
+        reference_images=[ReferenceImage(path=str(ref))],
+    )
+
+    previous = get_external_image_supply_adapter()
+    install_external_image_supply_adapter(_Adapter())
+    try:
+        with (
+            capture_http() as router,
+            external_image_lease_context(session_factory=object(), holder_kind="task", holder_id="t-1"),
+        ):
+            router.post(_GENERATIONS_URL).mock(return_value=response)
+            with pytest.raises(ValueError, match=exc_match):
+                await backend.generate(request)
+    finally:
+        install_external_image_supply_adapter(previous)
+
+    assert outcomes == [(("ark-lease-1",), "ambiguous")]

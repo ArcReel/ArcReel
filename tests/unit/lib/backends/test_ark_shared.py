@@ -43,3 +43,28 @@ class TestApiKeyResolution:
     def test_blank_raises(self):
         with pytest.raises(ValueError, match=r"请到系统配置页填写 Ark API Key"):
             resolve_ark_api_key("   ")
+
+
+class TestArkConnectivityProbe:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"text": "<html><body>SPA fallback</body></html>"},
+            {"json": ["not", "a", "dict"]},
+        ],
+    )
+    async def test_probe_ark_rejects_non_json_or_non_dict_200(self, payload: dict):
+        import httpx
+
+        from lib.backends.connectivity import run_builtin_connectivity_check
+        from tests.http_capture import capture_http
+
+        with capture_http() as router:
+            route = router.get(f"{ARK_BASE_URL}/contents/generations/tasks", params={"page_size": "1"}).mock(
+                return_value=httpx.Response(200, **payload)
+            )
+            result = await run_builtin_connectivity_check("ark", {"api_key": "sk-test"}, lambda key, **_kw: key)
+
+        assert route.call_count == 1
+        assert result.success is False
+        assert result.error_code == "invalid_endpoint"

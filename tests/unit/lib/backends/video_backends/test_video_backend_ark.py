@@ -1032,3 +1032,34 @@ class TestArkSubmitRetryBoundary:
         assert create.call_count == 1
         assert poll.call_count == 3
         assert result.task_id == "cgt-poll"
+
+    @pytest.mark.parametrize(
+        ("response", "exc_match"),
+        [
+            (httpx.Response(200, text="not-json"), r"Expecting value"),
+            (httpx.Response(200, json=["not", "a", "dict"]), r"缺少任务 ID"),
+            (httpx.Response(200, json={"id": ""}), r"缺少任务 ID"),
+        ],
+    )
+    async def test_2xx_parse_failure_broadcasts_resubmit_unsafe_and_raises_value_error(
+        self, tmp_path, response: httpx.Response, exc_match: str
+    ):
+        unsafe_calls = 0
+
+        def _mark_unsafe() -> None:
+            nonlocal unsafe_calls
+            unsafe_calls += 1
+
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(return_value=response)
+            with pytest.raises(ValueError, match=exc_match):
+                await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
+                    VideoGenerationRequest(
+                        prompt="p",
+                        output_path=tmp_path / "o.mp4",
+                        on_provider_resubmit_unsafe=_mark_unsafe,
+                    )
+                )
+
+        assert create.call_count == 1
+        assert unsafe_calls == 1

@@ -136,9 +136,12 @@ class ArkImageBackend(UrlImageInputMixin):
                     lambda: client.post("/images/generations", json=kwargs), provider=self.name, log_response_body=False
                 )
             url_session.mark_submitted()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError(f"Ark 图片生成响应不是 JSON 对象: {type(payload).__name__}")
             url_session.mark_settled()
 
-            data = response.json().get("data") or []
+            data = payload.get("data") or []
             if not data:
                 raise RuntimeError(
                     f"Ark 图片生成响应 data 为空 (model={self._model})，可能触发内容安全过滤或上游服务异常"

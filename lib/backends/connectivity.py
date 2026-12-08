@@ -321,9 +321,11 @@ def _probe_ark(config: Mapping[str, str], timeout: float) -> str | None:
     if not key:
         raise ProbeConfigError("missing_credentials")
     base = validate_probe_base_url(ark_base_url(config.get("base_url")))
-    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-        response = client.get(f"{base}{ARK_TASKS_PATH}", params={"page_size": 1}, headers=ark_auth_headers(key))
+    with httpx.Client(base_url=base, timeout=timeout, follow_redirects=True) as client:
+        response = client.get(ARK_TASKS_PATH, params={"page_size": 1}, headers=ark_auth_headers(key))
         raise_for_status_redacted(response)
+        if not isinstance(response.json(), dict):
+            raise ProbeConfigError("connectivity_error_invalid_response", error_code="invalid_endpoint")
     return None
 
 

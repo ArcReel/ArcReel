@@ -413,7 +413,10 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             except ProviderRejectedError as exc:
                 self._raise_for_input_image_rejection(request, _ark_error_details(exc.response))
                 raise
-        task_id = response.json().get("id")
+        if request.on_provider_resubmit_unsafe is not None:
+            request.on_provider_resubmit_unsafe()
+        payload = response.json()
+        task_id = payload.get("id") if isinstance(payload, dict) else None
         if not isinstance(task_id, str) or not task_id:
             raise ValueError("Ark 视频创建响应缺少任务 ID")
         logger.info("Ark 任务已创建: %s", task_id)
