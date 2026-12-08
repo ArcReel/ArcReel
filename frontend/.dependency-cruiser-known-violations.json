@@ -1,226 +1,595 @@
 [
   {
-    "type": "dependency",
-    "from": "src/api/transport.ts",
-    "to": "src/onboarding/demo-project.ts",
-    "unresolvedTo": "@/onboarding/demo-project",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "api-no-upward-imports"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/hooks/useModelCapabilities.ts",
-    "to": "src/onboarding/demo-project.ts",
-    "unresolvedTo": "@/onboarding/demo-project",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "hooks-stores-no-components"
-    }
-  },
-  {
-    "type": "dependency",
+    "type": "reachability",
     "from": "src/hooks/useProjectEventsSSE.ts",
     "to": "src/components/shared/edit-unit/LeaveGuard.tsx",
-    "unresolvedTo": "@/components/shared/edit-unit/LeaveGuard",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
+    "from": "src/hooks/useProjectEventsSSE.ts",
+    "to": "src/components/ui/alert-dialog.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useProjectEventsSSE.ts",
+    "to": "src/components/ui/button.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/button.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
     "from": "src/hooks/useReferenceDurationGate.ts",
     "to": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
-    "unresolvedTo": "@/components/canvas/reference/ReferenceDurationConfirmDialog",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "type-only",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/shared/episode-item/EpisodeItemRef.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/episode-item/EpisodeItemRef.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/shared/episode-item/ItemPositionBadge.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/episode-item/EpisodeItemRef.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/episode-item/ItemPositionBadge.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/shared/episode-item/useEpisodeItem.ts",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/episode-item/EpisodeItemRef.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/episode-item/useEpisodeItem.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/shared/TruncatedText.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/episode-item/EpisodeItemRef.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/TruncatedText.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/ui/alert-dialog.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/ui/button.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/button.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useReferenceDurationGate.ts",
+    "to": "src/components/ui/tooltip.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/ReferenceDurationConfirmDialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/episode-item/EpisodeItemRef.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/shared/TruncatedText.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/tooltip.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
     "from": "src/hooks/useScriptPlanSubmit.ts",
     "to": "src/components/shared/prefill-assistant.ts",
-    "unresolvedTo": "@/components/shared/prefill-assistant",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/shared/prefill-assistant.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
     "from": "src/hooks/useScriptReviewDraft.ts",
     "to": "src/components/canvas/shared/refreshAfterWrite.ts",
-    "unresolvedTo": "@/components/canvas/shared/refreshAfterWrite",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/shared/refreshAfterWrite.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
     "from": "src/hooks/useScriptReviewDraft.ts",
     "to": "src/components/shared/edit-unit/edit-unit-retention.ts",
-    "unresolvedTo": "@/components/shared/edit-unit/edit-unit-retention",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/edit-unit-retention.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
     "from": "src/hooks/useScriptReviewDraft.ts",
     "to": "src/components/shared/edit-unit/LeaveGuard.tsx",
-    "unresolvedTo": "@/components/shared/edit-unit/LeaveGuard",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/ui/alert-dialog.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/ui/button.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/button.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
     "from": "src/hooks/useTaskFailureNotifications.ts",
     "to": "src/components/canvas/reference/prompt-authoring-partial.ts",
-    "unresolvedTo": "@/components/canvas/reference/prompt-authoring-partial",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/prompt-authoring-partial.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
     "from": "src/hooks/useUnitPromptHighlight.ts",
     "to": "src/components/canvas/reference/asset-colors.ts",
-    "unresolvedTo": "@/components/canvas/reference/asset-colors",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "type-only",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "hooks-stores-no-components"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/stores/cost-store.ts",
-    "to": "src/onboarding/demo-project.ts",
-    "unresolvedTo": "@/onboarding/demo-project",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "hooks-stores-no-components"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/stores/item-locations-store.ts",
-    "to": "src/onboarding/demo-project.ts",
-    "unresolvedTo": "@/onboarding/demo-project",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "hooks-stores-no-components"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/stores/projects-store.ts",
-    "to": "src/onboarding/demo-project.ts",
-    "unresolvedTo": "@/onboarding/demo-project",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "hooks-stores-no-components"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/asset-colors.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
   },
   {
     "type": "cycle",
@@ -413,38 +782,46 @@
     ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
     "from": "src/components/shared/ScriptHighlight.tsx",
     "to": "src/components/canvas/reference/asset-colors.ts",
-    "unresolvedTo": "@/components/canvas/reference/asset-colors",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "shared-components-no-feature-pages"
-    }
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/reference/asset-colors.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
   },
   {
-    "type": "dependency",
+    "type": "reachability",
     "from": "src/utils/providers/provider-models.ts",
     "to": "src/stores/endpoint-catalog-store.ts",
-    "unresolvedTo": "@/stores/endpoint-catalog-store",
-    "dependencyTypes": [
-      "aliased",
-      "aliased-tsconfig",
-      "aliased-tsconfig-paths",
-      "local",
-      "type-only",
-      "import"
-    ],
     "rule": {
       "severity": "error",
       "name": "utils-no-upward-imports"
-    }
+    },
+    "via": [
+      {
+        "name": "src/stores/endpoint-catalog-store.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "type-only",
+          "import"
+        ]
+      }
+    ]
   }
 ]

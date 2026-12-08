@@ -52,7 +52,10 @@ function enqueueShapedDomainApiMethods(): string[] {
   const apiDir = resolve(cwd, "src/api");
   const cfg = ts.readConfigFile(resolve(cwd, "tsconfig.json"), (p) => ts.sys.readFile(p)).config as unknown;
   const parsed = ts.parseJsonConfigFileContent(cfg, ts.sys, cwd);
-  const program = ts.createProgram(parsed.fileNames, parsed.options);
+  const apiRootFiles = readdirSync(apiDir)
+    .filter((entry) => entry.endsWith(".ts") && !entry.endsWith(".test.ts"))
+    .map((entry) => resolve(apiDir, entry));
+  const program = ts.createProgram(apiRootFiles, parsed.options);
   const checker = program.getTypeChecker();
 
   const matches: string[] = [];

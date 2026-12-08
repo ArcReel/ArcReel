@@ -121,10 +121,13 @@ def test_private_patch_detects_module_and_instance_level_and_allows_dunder(tmp_p
         "tests/unit/test_private.py",
         """
         from unittest.mock import patch
+        from unittest.mock import patch as replace
 
         def test_cases(monkeypatch, service):
             monkeypatch.setattr(service, "_internal_save", lambda: None)
             with patch.object(service, "_hidden_helper", return_value=1):
+                pass
+            with replace.object(service, "_aliased_private", return_value=1):
                 pass
             with patch("lib.billing.ledger._compute_raw"):
                 pass
@@ -139,6 +142,7 @@ def test_private_patch_detects_module_and_instance_level_and_allows_dunder(tmp_p
     assert [(v.rule, v.target) for v in violations] == [
         ("PRIVATE-PATCH", "service._internal_save"),
         ("PRIVATE-PATCH", "service._hidden_helper"),
+        ("PRIVATE-PATCH", "service._aliased_private"),
         ("PRIVATE-PATCH", "lib.billing.ledger._compute_raw"),
         ("PRIVATE-PATCH", "service._via_context"),
     ]
@@ -151,56 +155,88 @@ def test_integration_core_collaborator_mock_rejected(tmp_path: Path) -> None:
         """
         from unittest.mock import MagicMock, patch
         from lib.artifacts.artifact_manifest import ArtifactManifest
+        from lib.config.service import ConfigService
         from lib.project.project_manager import ProjectManager
 
-        def test_bad_mocks(monkeypatch, tmp_path):
+        def test_bad_mocks(monkeypatch, tmp_path, typed_pm: ProjectManager):
             monkeypatch.setattr(ArtifactManifest, "register_descriptor", lambda *a, **kw: None)
             pm = ProjectManager(tmp_path)
             monkeypatch.setattr(pm, "load_project", lambda name: {})
+            monkeypatch.setattr(typed_pm, "load_project", lambda name: {})
+            svc = MagicMock(spec=ConfigService)
+            _ = svc
             with patch("server.routers.projects.projects.get_project_manager", return_value=MagicMock()):
+                pass
+            with patch("server.routers.projects.projects.get_project_manager", return_value={}):
                 pass
             # 真实 ProjectManager 实例接入允许
             monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: typed_pm)
         """,
     )
     violations = audit_tests.audit(tmp_path, [tmp_path / "tests"])
     assert [(v.rule, v.target) for v in violations] == [
         ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
         ("INTEG-CORE-MOCK", "ProjectManager.load_project"),
+        ("INTEG-CORE-MOCK", "ProjectManager.load_project"),
+        ("INTEG-CORE-MOCK", "MagicMock(ConfigService)"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
     ]
 
 
-def test_integration_storage_io_fault_injection_exempted_and_bare_comment_rejected(tmp_path: Path) -> None:
+def test_integration_storage_io_fault_injection_exempted_and_bypass_rejected(tmp_path: Path) -> None:
     _write(
         tmp_path,
         "tests/integration/test_io_fault.py",
         """
         from pathlib import Path
+        from unittest.mock import patch
         from lib.artifacts.artifact_manifest import ArtifactManifest
+        from lib.project.project_manager import ProjectManager
 
-        def test_io_boundaries(monkeypatch):
+        def _boom(*a, **kw):
+            raise OSError("disk full")
+
+        def test_io_boundaries(monkeypatch, tmp_path):
             # 存储/外部 IO 边界天然放行
             monkeypatch.setattr(Path, "unlink", lambda self: (_ for _ in ()).throw(OSError("busy")))
             monkeypatch.setattr("lib.material.storage.upload_bytes", lambda *a, **kw: (_ for _ in ()).throw(OSError()))
-            # 带理由的定向 IO 故障注入豁免
+            # 带理由的真实故障注入豁免
             monkeypatch.setattr(
                 ArtifactManifest,
                 "register_descriptor",
                 lambda *a, **kw: (_ for _ in ()).throw(OSError("disk full")),
             )  # audit-tests: io-fault-injection -- 模拟磁盘满时的原子回滚
+            monkeypatch.setattr(
+                ArtifactManifest,
+                "register_descriptor",
+                _boom,
+            )  # audit-tests: io-fault-injection -- 模拟写盘失败
             # 不带理由的裸豁免注释不放行
             monkeypatch.setattr(
                 ArtifactManifest,
                 "register_descriptor",
-                lambda *a, **kw: None,
+                _boom,
             )  # audit-tests: io-fault-injection
+            # 字符串字面量伪造注释标记不放行
+            pm = ProjectManager(tmp_path)
+            monkeypatch.setattr(pm, "load_project", lambda name: "# audit-tests: io-fault-injection -- fake")
+            # 用真实注释掩盖非故障成功替身也不放行
+            with patch.object(
+                ArtifactManifest,
+                "register_descriptor",
+                return_value={"ok": True},
+            ):  # audit-tests: io-fault-injection -- 假装故障
+                pass
         """,
     )
     violations = audit_tests.audit(tmp_path, [tmp_path / "tests"])
-    assert len(violations) == 1
-    assert violations[0].rule == "INTEG-CORE-MOCK"
-    assert violations[0].line == 15
+    assert [(v.rule, v.target) for v in violations] == [
+        ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
+        ("INTEG-CORE-MOCK", "ProjectManager.load_project"),
+        ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
+    ]
 
 
 def test_baseline_ratchet_allows_frozen_blocks_new_and_flags_stale(tmp_path: Path) -> None:

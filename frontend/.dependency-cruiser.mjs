@@ -23,6 +23,8 @@ export default {
       },
       to: {
         path: '^src/(hooks|stores|components|actions|onboarding|router)',
+        pathNot: '^src/onboarding/demo-(project|placeholder)\\.ts$',
+        reachable: true,
       },
     },
     {
@@ -35,6 +37,8 @@ export default {
       },
       to: {
         path: '^src/(hooks|stores|components|actions|onboarding|router)',
+        pathNot: '^src/onboarding/demo-(project|placeholder)\\.ts$',
+        reachable: true,
       },
     },
     {
@@ -47,6 +51,8 @@ export default {
       },
       to: {
         path: '^src/(components|onboarding|router)',
+        pathNot: '^src/onboarding/demo-(project|placeholder)\\.ts$',
+        reachable: true,
       },
     },
     {
@@ -59,6 +65,8 @@ export default {
       },
       to: {
         path: '^src/(components/(pages|canvas|layout|workflow|copilot|assets|usage|agent-memory|agent-settings)|stores|api|actions|onboarding|router)',
+        pathNot: '^src/onboarding/demo-(project|placeholder)\\.ts$',
+        reachable: true,
       },
     },
     {
@@ -71,10 +79,14 @@ export default {
       },
       to: {
         path: '^src/(components/(pages|canvas|layout|workflow|copilot|assets|usage|agent-memory|agent-settings)|router)',
+        reachable: true,
       },
     },
   ],
   options: {
+    baseline: {
+      staleEntriesSeverity: 'error',
+    },
     doNotFollow: {
       path: ['node_modules'],
     },

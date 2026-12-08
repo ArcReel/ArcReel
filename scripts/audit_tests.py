@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""静态审计测试目录的确定性结构护栏（stdlib-only，只用 `ast`）。
+"""静态审计测试目录的确定性结构护栏（stdlib-only，只用 `ast` 与 `tokenize`）。
 
 零基线结构护栏：PARSE-FAIL、CONFTEST-IMPORT、FIXTURE-OVERRIDE、CONFTEST-SHADOW、
 NAME-SPLIT、FE-TESTS-DIR。
 
 只减不增红线（Wave 2 #4413 存量登记于 `scripts/audit_tests_baseline.json`）：
-- PRIVATE-PATCH：拦截 patch / patch.object / monkeypatch.setattr|delattr 私有符号（含实例级私有属性）
-- INTEG-CORE-MOCK：`tests/integration/` 禁止 mock 核心业务协作者；存储与外部 IO 边界天然放行，
-  适配器边界定向故障注入可用 `# audit-tests: io-fault-injection -- <理由>` 显式豁免
+- PRIVATE-PATCH：拦截 patch / patch.object / monkeypatch.setattr|delattr 私有符号（含实例级私有属性与别名导入）
+- INTEG-CORE-MOCK：`tests/integration/` 禁止 mock 核心业务协作者（含 MagicMock(spec=...)、类型注解 fixture
+  实例与非真实实例的 getter 打桩）；存储/外部 IO 边界定向故障注入可用真实注释
+  `# audit-tests: io-fault-injection -- <理由>` 显式豁免（仅放行抛错/故障注入，不放行成功替身）
 - BASELINE-STALE：基线条目已修复或计数下降时必须同步删减
 """
 
 import argparse
 import ast
+import io
 import json
 import re
 import sys
+import tokenize
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -30,6 +33,7 @@ MONKEYPATCH_SETTERS = frozenset({"setattr", "delattr"})
 MOCK_FACTORIES = frozenset(
     {"MagicMock", "AsyncMock", "Mock", "NonCallableMock", "NonCallableMagicMock", "create_autospec"}
 )
+FAKE_NAME_MARKERS = ("fake", "mock", "stub", "dummy")
 CORE_BUSINESS_COLLABORATORS = frozenset(
     {
         "ProjectManager",
@@ -106,6 +110,18 @@ def _resolve_target(target: str, module_aliases: dict[str, str], local_aliases: 
 
 def _is_private_attr(name: str) -> bool:
     return name.startswith("_") and not name.startswith("__")
+
+
+def _io_fault_comment_lines(text: str) -> frozenset[int]:
+    """仅从真实 Python 注释 token 收集 IO 故障注入豁免行号，忽略字符串字面量。"""
+    lines: set[int] = set()
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT and IO_FAULT_EXEMPT_RE.search(tok.string):
+                lines.add(tok.start[0])
+    except tokenize.TokenError, IndentationError:
+        return frozenset()
+    return frozenset(lines)
 
 
 def _module_level_fixtures(tree: ast.Module) -> list[tuple[str, int]]:
@@ -216,77 +232,232 @@ def _kw_arg(node: ast.Call, name: str) -> ast.expr | None:
 
 
 def _extract_patch_call(
-    node: ast.Call, mp_aliases: dict[str, list[tuple[int, int]]]
-) -> tuple[str, str | None, ast.expr | None, bool] | None:
-    """提取 patch 调用，返回 (raw_target, explicit_attr, receiver_expr, is_unittest_patch)。"""
-    name = call_name(node)
-    if name is None:
+    node: ast.Call,
+    mp_aliases: dict[str, list[tuple[int, int]]],
+    module_aliases: dict[str, str],
+    local_aliases: dict[str, str],
+) -> tuple[str, str | None, ast.expr | None, bool, bool] | None:
+    """提取 patch 调用，返回 (raw_target, explicit_attr, receiver_expr, is_unittest_patch, is_patch_object)。"""
+    raw_name = call_name(node)
+    if raw_name is None:
         return None
-    if name in PATCH_OBJECT_FUNCS:
+    resolved_name = _resolve_target(raw_name, module_aliases, local_aliases)
+    if resolved_name in PATCH_OBJECT_FUNCS:
         receiver_expr = node.args[0] if node.args else _kw_arg(node, "target")
         attr = const_str(node.args[1] if len(node.args) >= 2 else _kw_arg(node, "attribute"))
         if receiver_expr is None or not attr:
             return None
-        return f"{dotted(receiver_expr) or ast.unparse(receiver_expr)}.{attr}", attr, receiver_expr, True
-    if name in PATCH_FUNCS:
+        return f"{dotted(receiver_expr) or ast.unparse(receiver_expr)}.{attr}", attr, receiver_expr, True, True
+    if resolved_name in PATCH_FUNCS:
         literal = const_str(node.args[0] if node.args else _kw_arg(node, "target"))
-        return (literal, None, None, True) if literal else None
-    receiver, _, method = name.rpartition(".")
+        return (literal, None, None, True, False) if literal else None
+    receiver, _, method = raw_name.rpartition(".")
     in_alias = any(start <= node.lineno <= end for start, end in mp_aliases.get(receiver, ()))
     if method in MONKEYPATCH_SETTERS and ("monkeypatch" in receiver or in_alias):
         target_expr = node.args[0] if node.args else _kw_arg(node, "target")
         if target_expr is None:
             return None
         if (literal := const_str(target_expr)) is not None:
-            return literal, None, None, False
+            return literal, None, None, False, False
         attr = const_str(node.args[1] if len(node.args) >= 2 else _kw_arg(node, "name"))
         if not attr:
             return None
-        return f"{dotted(target_expr) or ast.unparse(target_expr)}.{attr}", attr, target_expr, False
+        return f"{dotted(target_expr) or ast.unparse(target_expr)}.{attr}", attr, target_expr, False, False
     return None
 
 
-def _is_mock_replacement(node: ast.Call, *, is_unittest_patch: bool) -> bool:
-    if any(isinstance(sub, ast.Name) and sub.id in MOCK_FACTORIES for sub in ast.walk(node)):
+def _core_class_from_expr(
+    expr: ast.expr | None, module_aliases: dict[str, str], local_aliases: dict[str, str]
+) -> str | None:
+    if expr is None:
+        return None
+    for sub in ast.walk(expr):
+        if isinstance(sub, (ast.Name, ast.Attribute)):
+            raw = dotted(sub)
+            if raw:
+                resolved = _resolve_target(raw, module_aliases, local_aliases)
+                leaf = resolved.split(".")[-1]
+                if leaf in CORE_BUSINESS_COLLABORATORS:
+                    return leaf
+    return None
+
+
+def _mock_factory_core_target(
+    node: ast.Call, module_aliases: dict[str, str], local_aliases: dict[str, str]
+) -> str | None:
+    """识别 `MagicMock(spec=ConfigService)` / `create_autospec(ProjectManager)` 等直接核心 mock 构造。"""
+    raw_name = call_name(node)
+    if raw_name is None:
+        return None
+    resolved = _resolve_target(raw_name, module_aliases, local_aliases)
+    leaf = resolved.split(".")[-1]
+    if leaf not in MOCK_FACTORIES:
+        return None
+    spec_exprs = [kw.value for kw in node.keywords if kw.arg in {"spec", "spec_set"}]
+    if leaf == "create_autospec" and node.args:
+        spec_exprs.append(node.args[0])
+    for expr in spec_exprs:
+        cls_name = _core_class_from_expr(expr, module_aliases, local_aliases)
+        if cls_name is not None:
+            return f"{leaf}({cls_name})"
+    return None
+
+
+def _patch_replacement_expr(node: ast.Call, *, is_unittest_patch: bool, is_patch_object: bool) -> ast.expr | None:
+    if is_unittest_patch:
+        for key in ("new", "return_value", "side_effect"):
+            if (val := _kw_arg(node, key)) is not None:
+                return val
+        pos = 2 if is_patch_object else 1
+        return node.args[pos] if len(node.args) > pos else None
+    if (val := _kw_arg(node, "value")) is not None:
+        return val
+    if node.args and const_str(node.args[0]) is not None:
+        return node.args[1] if len(node.args) >= 2 else None
+    return node.args[2] if len(node.args) >= 3 else None
+
+
+def _is_mocked_getter_replacement(
+    node: ast.Call,
+    *,
+    is_unittest_patch: bool,
+    is_patch_object: bool,
+    core_vars: dict[str, str],
+    module_aliases: dict[str, str],
+    local_aliases: dict[str, str],
+) -> bool:
+    """区分真实核心实例注入（如 `lambda: pm`）与 mock/fake/字面量替身（如 `return_value={}`）。"""
+    for sub in ast.walk(node):
+        if isinstance(sub, (ast.Name, ast.Attribute)):
+            raw = dotted(sub)
+            if raw:
+                leaf = _resolve_target(raw, module_aliases, local_aliases).split(".")[-1]
+                if leaf in MOCK_FACTORIES or leaf == "SimpleNamespace":
+                    return True
+    repl = _patch_replacement_expr(node, is_unittest_patch=is_unittest_patch, is_patch_object=is_patch_object)
+    if repl is None:
+        return is_unittest_patch
+    expr = repl.body if isinstance(repl, ast.Lambda) else repl
+    if isinstance(expr, (ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set)):
         return True
-    if not is_unittest_patch:
+    if isinstance(expr, ast.Call):
+        callee = dotted(expr.func) or ""
+        leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
+        return leaf not in CORE_BUSINESS_COLLABORATORS
+    if isinstance(expr, ast.Name):
+        if expr.id in core_vars:
+            return False
+        lowered = expr.id.lower()
+        return expr.id.startswith("_") or any(marker in lowered for marker in FAKE_NAME_MARKERS)
+    return False
+
+
+def _raising_func_names(tree: ast.AST) -> frozenset[str]:
+    names: set[str] = set()
+    for sub in ast.walk(tree):
+        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+            isinstance(inner, ast.Raise) for inner in ast.walk(sub)
+        ):
+            names.add(sub.name)
+    return frozenset(names)
+
+
+def _is_fault_injecting_patch(
+    node: ast.Call,
+    *,
+    is_unittest_patch: bool,
+    is_patch_object: bool,
+    raising_funcs: frozenset[str],
+) -> bool:
+    """确认 IO 豁免确实在注入故障/异常，而非用注释掩盖普通成功返回值替身。"""
+    if is_unittest_patch:
+        side_effect = _kw_arg(node, "side_effect")
+        if side_effect is not None:
+            if isinstance(side_effect, ast.Name):
+                return side_effect.id in raising_funcs or side_effect.id.endswith(("Error", "Exception"))
+            if isinstance(side_effect, ast.Call):
+                callee = (dotted(side_effect.func) or "").split(".")[-1]
+                return callee.endswith(("Error", "Exception")) or callee in raising_funcs
+            return not isinstance(side_effect, (ast.Constant, ast.Dict))
+        if _kw_arg(node, "return_value") is not None:
+            return False
+    repl = _patch_replacement_expr(node, is_unittest_patch=is_unittest_patch, is_patch_object=is_patch_object)
+    if repl is None or isinstance(repl, (ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set)):
         return False
-    has_explicit = len(node.args) >= (3 if call_name(node) in PATCH_OBJECT_FUNCS else 2) or any(
-        kw.arg in {"new", "return_value", "side_effect", "wraps"} for kw in node.keywords
+    if isinstance(repl, ast.Name):
+        return repl.id in raising_funcs or repl.id.endswith(("Error", "Exception"))
+    if isinstance(repl, ast.Call):
+        callee = (dotted(repl.func) or "").split(".")[-1]
+        return callee.endswith(("Error", "Exception")) or callee in raising_funcs
+    if isinstance(repl, ast.Lambda):
+        for sub in ast.walk(repl.body):
+            if not isinstance(sub, ast.Call):
+                continue
+            if (dotted(sub.func) or "").split(".")[-1] in raising_funcs:
+                return True
+            if isinstance(sub.func, ast.Attribute) and sub.func.attr == "throw":
+                return True
+        return False
+    return False
+
+
+def _has_valid_io_fault_exemption(
+    comment_lines: frozenset[int],
+    node: ast.Call,
+    *,
+    is_unittest_patch: bool,
+    is_patch_object: bool,
+    raising_funcs: frozenset[str],
+) -> bool:
+    end = node.end_lineno or node.lineno
+    if not any(ln in comment_lines for ln in range(node.lineno, end + 1)):
+        return False
+    return _is_fault_injecting_patch(
+        node,
+        is_unittest_patch=is_unittest_patch,
+        is_patch_object=is_patch_object,
+        raising_funcs=raising_funcs,
     )
-    return not has_explicit
 
 
-def _has_io_fault_exemption(lines: Sequence[str], node: ast.Call) -> bool:
-    start, end = max(1, node.lineno), min(len(lines), node.end_lineno or node.lineno)
-    return any(IO_FAULT_EXEMPT_RE.search(lines[idx - 1]) for idx in range(start, end + 1))
-
-
-def _local_core_instances(fn: ast.AST) -> dict[str, str]:
+def _local_core_instances(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    module_aliases: dict[str, str],
+    local_aliases: dict[str, str],
+) -> dict[str, str]:
     var_types: dict[str, str] = {}
+    for arg in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs):
+        cls_name = _core_class_from_expr(arg.annotation, module_aliases, local_aliases)
+        if cls_name is not None:
+            var_types[arg.arg] = cls_name
     for sub in ast.walk(fn):
         if isinstance(sub, ast.Assign) and isinstance(sub.value, ast.Call):
-            cls_name = (dotted(sub.value.func) or "").split(".")[-1]
-            if cls_name in CORE_BUSINESS_COLLABORATORS:
+            cls_name = _core_class_from_expr(sub.value.func, module_aliases, local_aliases)
+            if cls_name is not None:
                 for target in sub.targets:
                     if isinstance(target, ast.Name):
                         var_types[target.id] = cls_name
-        elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name) and isinstance(sub.value, ast.Call):
-            cls_name = (dotted(sub.value.func) or "").split(".")[-1]
-            if cls_name in CORE_BUSINESS_COLLABORATORS:
+        elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
+            cls_name = _core_class_from_expr(sub.annotation, module_aliases, local_aliases)
+            if cls_name is None and isinstance(sub.value, ast.Call):
+                cls_name = _core_class_from_expr(sub.value.func, module_aliases, local_aliases)
+            if cls_name is not None:
                 var_types[sub.target.id] = cls_name
     return var_types
 
 
-def _scan_patches(rel: str, tree: ast.Module, lines: Sequence[str], *, is_integration: bool) -> list[Violation]:
+def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool) -> list[Violation]:
     module_aliases = alias_map_from(tree)
     mp_aliases = _monkeypatch_context_aliases(tree)
+    comment_lines = _io_fault_comment_lines(text) if is_integration else frozenset()
+    raising_funcs = _raising_func_names(tree) if is_integration else frozenset()
     enclosing_aliases: dict[int, dict[str, str]] = {}
     enclosing_core_vars: dict[int, dict[str, str]] = {}
 
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            local_aliases, core_vars = alias_map_from(node), _local_core_instances(node)
+            local_aliases = alias_map_from(node)
+            core_vars = _local_core_instances(node, module_aliases, local_aliases)
             start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
             for ln in range(start, (node.end_lineno or node.lineno) + 1):
                 enclosing_aliases.setdefault(ln, local_aliases)
@@ -296,11 +467,22 @@ def _scan_patches(rel: str, tree: ast.Module, lines: Sequence[str], *, is_integr
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        extracted = _extract_patch_call(node, mp_aliases)
+        local_aliases = enclosing_aliases.get(node.lineno, {})
+        extracted = _extract_patch_call(node, mp_aliases, module_aliases, local_aliases)
         if extracted is None:
+            if is_integration and (factory_target := _mock_factory_core_target(node, module_aliases, local_aliases)):
+                findings.append(
+                    Violation(
+                        "INTEG-CORE-MOCK",
+                        rel,
+                        node.lineno,
+                        f"tests/integration/ 禁止构造核心业务协作者 mock `{factory_target}`；改走真实协作",
+                        factory_target,
+                    )
+                )
             continue
-        raw_target, explicit_attr, receiver_expr, is_unittest_patch = extracted
-        resolved = _resolve_target(raw_target, module_aliases, enclosing_aliases.get(node.lineno, {}))
+        raw_target, explicit_attr, receiver_expr, is_unittest_patch, is_patch_object = extracted
+        resolved = _resolve_target(raw_target, module_aliases, local_aliases)
 
         is_private = (explicit_attr is not None and _is_private_attr(explicit_attr)) or (
             resolved.startswith(PRODUCTION_PREFIXES) and any(_is_private_attr(seg) for seg in resolved.split(".")[1:])
@@ -317,7 +499,13 @@ def _scan_patches(rel: str, tree: ast.Module, lines: Sequence[str], *, is_integr
             )
             continue
 
-        if not is_integration or _has_io_fault_exemption(lines, node):
+        if not is_integration or _has_valid_io_fault_exemption(
+            comment_lines,
+            node,
+            is_unittest_patch=is_unittest_patch,
+            is_patch_object=is_patch_object,
+            raising_funcs=raising_funcs,
+        ):
             continue
 
         segments = resolved.split(".")
@@ -325,8 +513,15 @@ def _scan_patches(rel: str, tree: ast.Module, lines: Sequence[str], *, is_integr
         receiver_root = (dotted(receiver_expr) or "").split(".")[0] if receiver_expr is not None else ""
         hits_core_class = any(seg in CORE_BUSINESS_COLLABORATORS for seg in segments)
         hits_core_instance = bool(receiver_root and receiver_root in core_vars)
-        hits_core_getter_mock = bool(segments and segments[-1] in CORE_SINGLETON_GETTERS) and _is_mock_replacement(
-            node, is_unittest_patch=is_unittest_patch
+        hits_core_getter_mock = bool(segments and segments[-1] in CORE_SINGLETON_GETTERS) and (
+            _is_mocked_getter_replacement(
+                node,
+                is_unittest_patch=is_unittest_patch,
+                is_patch_object=is_patch_object,
+                core_vars=core_vars,
+                module_aliases=module_aliases,
+                local_aliases=local_aliases,
+            )
         )
         if hits_core_class or hits_core_instance or hits_core_getter_mock:
             target_label = (
@@ -441,7 +636,7 @@ def audit(
         parsed.append((path, tree))
         rel_to_tests = path.relative_to(tests_dir)
         is_integration = bool(rel_to_tests.parts and rel_to_tests.parts[0] == "integration")
-        raw_violations.extend(_scan_patches(rel, tree, text.splitlines(), is_integration=is_integration))
+        raw_violations.extend(_scan_patches(rel, tree, text, is_integration=is_integration))
 
     raw_violations.extend(_scan_shared_facilities(root, parsed))
     frontend_files = _frontend_test_files(frontend_src) if frontend_src and frontend_src.is_dir() else []

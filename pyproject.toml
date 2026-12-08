@@ -236,18 +236,18 @@ source_modules = [
     "server.http.episode_params",
     "server.tool_runtime",
 ]
-forbidden_modules = ["mcp"]
+forbidden_modules = ["mcp", "anthropic", "openai", "claude_agent_sdk"]
 # 仅豁免远程 MCP 宿主适配器本身；其余工具声明与媒体工具包级全覆盖，新增模块不再漏网。
 ignore_imports = [
     "server.agent_toolset.remote -> mcp",
 ]
 
 [[tool.importlinter.contracts]]
-name = "服务端入口层与服务层分层契约（routers / agent_toolset → services）"
+name = "服务端入口层与服务层分层契约（routers / agent_toolset / http → services）"
 type = "layers"
 containers = ["server"]
 layers = [
-    "routers : agent_toolset",
+    "routers : agent_toolset : http",
     "services",
 ]
 # 仅允许 Wave 2 (#4411) 待拆的 server.tool_runtime 过渡边；只减不增，拆完即清零。

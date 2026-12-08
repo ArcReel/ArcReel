@@ -692,3 +692,74 @@ def test_relative_retry_alias_in_decorator(repo: Path) -> None:
         "from ...infra.retry import with_retry_async as retry_call\n@retry_call()\nasync def generate(): pass\n",
     )
     assert [v.line for v in audit(repo) if v.rule == "MEDIA-BACKEND-RETRY-DECORATOR"] == [1, 2]
+
+
+def test_baseline_ratchet_blocks_growth_and_allows_shrink(repo: Path, monkeypatch) -> None:
+    import subprocess
+
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+
+    def _git(*args: str) -> None:
+        subprocess.run(
+            ("git", *args),
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    _git("init", "-b", "main")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test")
+    _write(
+        repo,
+        "scripts/audit_tests_baseline.json",
+        json.dumps({"entries": {"PRIVATE-PATCH tests/unit/a.py::svc._x": 2}}),
+    )
+    _write(
+        repo,
+        "frontend/.dependency-cruiser-known-violations.json",
+        json.dumps([{"rule": {"name": "no-circular"}, "from": "src/a.ts", "to": "src/b.ts"}]),
+    )
+    _git("add", ".")
+    _git("commit", "-m", "base")
+    _git("checkout", "-b", "feature")
+
+    # 缩小或删减基线放行
+    _write(
+        repo,
+        "scripts/audit_tests_baseline.json",
+        json.dumps({"entries": {"PRIVATE-PATCH tests/unit/a.py::svc._x": 1}}),
+    )
+    _write(repo, "frontend/.dependency-cruiser-known-violations.json", json.dumps([]))
+    assert [v for v in audit(repo) if v.rule == "BASELINE-GROWTH"] == []
+
+    # 调大计数或新增条目（Python 与前端双基线）一律阻断
+    _write(
+        repo,
+        "scripts/audit_tests_baseline.json",
+        json.dumps(
+            {
+                "entries": {
+                    "PRIVATE-PATCH tests/unit/a.py::svc._x": 3,
+                    "INTEG-CORE-MOCK tests/integration/b.py::MagicMock(ConfigService)": 1,
+                }
+            }
+        ),
+    )
+    _write(
+        repo,
+        "frontend/.dependency-cruiser-known-violations.json",
+        json.dumps(
+            [
+                {"rule": {"name": "no-circular"}, "from": "src/a.ts", "to": "src/b.ts"},
+                {"rule": {"name": "utils-no-upward-imports"}, "from": "src/utils/u.ts", "to": "src/components/C.tsx"},
+            ]
+        ),
+    )
+    growth = [v for v in audit(repo) if v.rule == "BASELINE-GROWTH"]
+    assert [(v.path.as_posix(), v.rule) for v in growth] == [
+        ("scripts/audit_tests_baseline.json", "BASELINE-GROWTH"),
+        ("scripts/audit_tests_baseline.json", "BASELINE-GROWTH"),
+        ("frontend/.dependency-cruiser-known-violations.json", "BASELINE-GROWTH"),
+    ]

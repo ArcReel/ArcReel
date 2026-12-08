@@ -68,7 +68,11 @@ def test_triggers_only_name_known_domains() -> None:
                 "e2e-record",
             ],
         ),
-        (".github/workflows/test.yml", ["tests", "conventions", "workflows"]),
+        (
+            ".github/workflows/test.yml",
+            ["backend", "tests", "conventions", "workflows", "frontend", "website", "e2e-live", "e2e-freshness"],
+        ),
+        ("Dockerfile", ["tests", "conventions"]),
         ("CONTRIBUTING.md", ["tests", "conventions", "website"]),
     ],
 )
@@ -181,10 +185,12 @@ def test_ci_e2e_live_triggers_match_local_gate() -> None:
     assert "needs.changes.outputs.backend == 'true'" in condition
     assert "needs.changes.outputs.frontend == 'true'" in condition
     filters = _ci_filters()
-    for ci_domain in ("backend", "frontend"):
+    for ci_domain in ("backend", "frontend", "workflow"):
         for pattern in filters[ci_domain]:
             sample = _sample_path(pattern)
             assert "e2e-live" in select_domains([sample]), f"{ci_domain}:{pattern}"
+    for docker_only in ("Dockerfile", ".dockerignore", "public/logo.png"):
+        assert "e2e-live" not in select_domains([docker_only]), docker_only
 
 
 @pytest.mark.parametrize(

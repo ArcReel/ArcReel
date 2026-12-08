@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from server.http.sse_channel import IDLE, DropSubscriber, EvictNonCriticalAndSignal, SseChannel
+from server.services.sse_channel import IDLE, DropSubscriber, EvictNonCriticalAndSignal, SseChannel
 
 
 def _is_critical(message) -> bool:

@@ -33,9 +33,12 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tokenize
 import tomllib
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -896,6 +899,114 @@ def check_sdk_client_factories(root: Path, out: list[Violation]) -> None:
         out.extend(sorted(found, key=lambda v: v.line))
 
 
+_BASELINE_RATCHET_FILES = (
+    "scripts/audit_tests_baseline.json",
+    "frontend/.dependency-cruiser-known-violations.json",
+)
+
+
+def _git_merge_base(root: Path) -> str | None:
+    git_bin = shutil.which("git")
+    if git_bin is None or not (root / ".git").exists():
+        return None
+    candidates: list[str] = []
+    if base_ref := os.environ.get("GITHUB_BASE_REF", "").strip():
+        candidates.extend((f"origin/{base_ref}", base_ref))
+    candidates.extend(("origin/main", "main"))
+    for ref in candidates:
+        res = subprocess.run(
+            (git_bin, "merge-base", ref, "HEAD"),
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return None
+
+
+def _git_show_file(root: Path, rev: str, rel: str) -> str | None:
+    git_bin = shutil.which("git")
+    if git_bin is None:
+        return None
+    res = subprocess.run(
+        (git_bin, "show", f"{rev}:{rel}"),
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout if res.returncode == 0 else None
+
+
+def _depcruise_counts(raw: object) -> Counter[str]:
+    if not isinstance(raw, list):
+        return Counter()
+    counts: Counter[str] = Counter()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        rule = item.get("rule")
+        rule_name = rule.get("name", "") if isinstance(rule, dict) else ""
+        counts[f"{rule_name}: {item.get('from', '')} -> {item.get('to', '')}"] += 1
+    return counts
+
+
+def check_baseline_ratchets(root: Path, out: list[Violation]) -> None:
+    """只减不增基线棘轮：对比 git merge-base，禁止新增条目或调大计数（首次引入基线时放行）。"""
+    merge_base = _git_merge_base(root)
+    if merge_base is None:
+        return
+
+    for rel_str in _BASELINE_RATCHET_FILES:
+        current_path = root / rel_str
+        if not current_path.is_file():
+            continue
+        base_text = _git_show_file(root, merge_base, rel_str)
+        if base_text is None:
+            continue
+        rel = Path(rel_str)
+        try:
+            base_data = json.loads(base_text)
+            cur_data = json.loads(current_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if rel_str.endswith("audit_tests_baseline.json"):
+            base_entries = base_data.get("entries", {}) if isinstance(base_data, dict) else {}
+            cur_entries = cur_data.get("entries", {}) if isinstance(cur_data, dict) else {}
+            if not isinstance(base_entries, dict) or not isinstance(cur_entries, dict):
+                continue
+            for key, raw_count in sorted(cur_entries.items()):
+                cur_count = int(raw_count)
+                base_count = int(base_entries.get(key, 0))
+                if key not in base_entries:
+                    out.append(Violation("BASELINE-GROWTH", rel, 1, f"禁止向只减不增基线新增条目 `{key}`"))
+                elif cur_count > base_count:
+                    out.append(
+                        Violation(
+                            "BASELINE-GROWTH",
+                            rel,
+                            1,
+                            f"禁止调大只减不增基线条目 `{key}`（{base_count} → {cur_count}）",
+                        )
+                    )
+        else:
+            base_counts = _depcruise_counts(base_data)
+            cur_counts = _depcruise_counts(cur_data)
+            for key, cur_count in sorted(cur_counts.items()):
+                base_count = base_counts.get(key, 0)
+                if cur_count > base_count:
+                    out.append(
+                        Violation(
+                            "BASELINE-GROWTH",
+                            rel,
+                            1,
+                            f"禁止向只减不增前端依赖基线新增或增加条目 `{key}`（{base_count} → {cur_count}）",
+                        )
+                    )
+
+
 def audit(root: Path = ROOT, *, fix: bool = False) -> list[Violation]:
     out: list[Violation] = []
     standards = load_standards(root, out)
@@ -909,6 +1020,7 @@ def audit(root: Path = ROOT, *, fix: bool = False) -> list[Violation]:
     check_root_fixture_patched_names(root, out)
     check_media_backend_retry_decorators(root, out)
     check_sdk_client_factories(root, out)
+    check_baseline_ratchets(root, out)
     return out
 
 
