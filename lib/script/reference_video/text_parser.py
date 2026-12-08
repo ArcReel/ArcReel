@@ -53,6 +53,12 @@ def _is_legacy_mention_char(ch: str) -> bool:
     return ch == "_" or (ch.isascii() and ch.isalnum()) or ("\u4e00" <= ch <= "\u9fff")
 
 
+def _find_or_end(text: str, target: str, start: int) -> int:
+    """``text`` 中 ``start`` 起第一个 ``target`` 的位置；没有时返回 ``len(text)``。"""
+    pos = text.find(target, start)
+    return len(text) if pos == -1 else pos
+
+
 def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
     """Yield (start, end, name) for @名称 / @[名称] mentions.
 
@@ -63,6 +69,7 @@ def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
     single wrapped form.
     """
     n = len(text)
+    next_close = next_lf = next_cr = -1
     i = text.find("@")
     while i != -1:
         if (i > 0 and _is_ascii_word_char(text[i - 1])) or i + 1 >= n:
@@ -71,8 +78,14 @@ def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
 
         if text[i + 1] == "[":
             start = i + 2
-            close = text.find("]", start)
-            if close > start and text.find("\n", start, close) == -1 and text.find("\r", start, close) == -1:
+            if next_close < start:
+                next_close = _find_or_end(text, "]", start)
+            if next_lf < start:
+                next_lf = _find_or_end(text, "\n", start)
+            if next_cr < start:
+                next_cr = _find_or_end(text, "\r", start)
+            close = next_close
+            if start < close < min(next_lf, next_cr):
                 yield i, close + 1, text[start:close]
                 i = text.find("@", close + 1)
                 continue
