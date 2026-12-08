@@ -20,18 +20,19 @@ _client: httpx2.AsyncClient | None = None
 
 @cache
 def _cached_ssl_context(cafile: str | None, capath: str | None) -> ssl.SSLContext:
-    if cafile:
-        return ssl.create_default_context(cafile=cafile)
-    if capath:
-        return ssl.create_default_context(capath=capath)
+    if cafile or capath:
+        return ssl.create_default_context(cafile=cafile, capath=capath)
     return httpx2.create_ssl_context(trust_env=False)
 
 
-def default_ssl_context(*, trust_env: bool = True) -> ssl.SSLContext:
-    """返回进程内复用的默认 ``SSLContext``，保持 ``httpx2`` 证书环境变量语义。"""
+def default_ssl_context(*, trust_env: bool = True, combine_env_ca: bool = False) -> ssl.SSLContext:
+    """返回进程内复用的默认 ``SSLContext``，保持 ``httpx2`` 证书环境变量语义。
+
+    ``combine_env_ca=True`` 时同时传递 ``SSL_CERT_FILE`` 与 ``SSL_CERT_DIR``，与 ``google-genai`` 一致。
+    """
     if trust_env:
         cafile = os.environ.get("SSL_CERT_FILE") or None
-        capath = None if cafile else (os.environ.get("SSL_CERT_DIR") or None)
+        capath = (os.environ.get("SSL_CERT_DIR") or None) if (combine_env_ca or not cafile) else None
         return _cached_ssl_context(cafile, capath)
     return _cached_ssl_context(None, None)
 

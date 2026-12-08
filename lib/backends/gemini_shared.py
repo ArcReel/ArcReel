@@ -23,6 +23,7 @@ import os
 import threading
 import time
 from collections import deque
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -258,6 +259,30 @@ def _genai_timeout_ms(timeout: float | None) -> int | None:
     return max(1, int(timeout * 1000))
 
 
+@cache
+def _cached_vertex_mtls_enabled(
+    _use_client_cert: str | None,
+    _cert_config: str | None,
+    _context_aware_config: str | None,
+    _cloud_sdk_config: str | None,
+    _home: str | None,
+) -> bool:
+    from google.auth.transport import mtls
+
+    should_use = getattr(mtls, "should_use_client_cert", None)
+    return bool(should_use()) if callable(should_use) else False
+
+
+def _vertex_mtls_enabled() -> bool:
+    return _cached_vertex_mtls_enabled(
+        os.environ.get("GOOGLE_API_USE_CLIENT_CERTIFICATE"),
+        os.environ.get("GOOGLE_API_CERTIFICATE_CONFIG"),
+        os.environ.get("CLOUDSDK_CONTEXT_AWARE_CERTIFICATE_CONFIG_FILE_PATH"),
+        os.environ.get("CLOUDSDK_CONFIG"),
+        os.environ.get("HOME"),
+    )
+
+
 def gemini_http_options(
     base_url: str | None,
     transport_layer: TransportLayer | None,
@@ -265,6 +290,7 @@ def gemini_http_options(
     api_version: str = "v1beta",
     timeout: float | None = None,
     httpx_async_client: httpx2.AsyncClient | None = None,
+    vertexai: bool = False,
 ) -> HttpOptions | HttpOptionsDict:
     """构造统一关闭 SDK 内建重试的 ``http_options``（支持显式 ``base_url``、``timeout`` 与传输注入）。
 
@@ -277,7 +303,9 @@ def gemini_http_options(
     ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
     """
     timeout_ms = _genai_timeout_ms(timeout)
-    ssl_client_args = None if os.environ.get("GOOGLE_API_USE_CLIENT_CERTIFICATE") else {"verify": default_ssl_context()}
+    ssl_client_args = (
+        None if (vertexai and _vertex_mtls_enabled()) else {"verify": default_ssl_context(combine_env_ca=True)}
+    )
     if transport_layer is None and httpx_async_client is None:
         options: HttpOptionsDict = {"api_version": api_version, "retry_options": {"attempts": 1}}
         if ssl_client_args is not None:
@@ -299,7 +327,7 @@ def gemini_http_options(
             client_args=ssl_client_args,
             httpx_async_client=httpx_async_client,
         )
-    ssl_context = default_ssl_context()
+    ssl_context = default_ssl_context(combine_env_ca=True)
     return HttpOptions(
         api_version=api_version,
         base_url=base_url or None,
@@ -364,6 +392,7 @@ def create_gemini_client(
         api_version="v1beta1" if mode == "vertex" else "v1beta",
         timeout=timeout,
         httpx_async_client=httpx_async_client,
+        vertexai=(mode == "vertex"),
     )
     return _genai.Client(**client_kwargs, http_options=options)
 

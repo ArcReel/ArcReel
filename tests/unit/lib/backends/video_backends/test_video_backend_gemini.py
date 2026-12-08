@@ -18,7 +18,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, VERTEX_SCOPES
+from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, VERTEX_SCOPES, gemini_http_options
 from lib.infra.httpx_shared import default_ssl_context
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
@@ -137,7 +137,7 @@ class TestGeminiVideoBackendProperties:
             )
             assert b.name == "gemini-vertex"
             from_service_account_file.assert_called_once_with(str(creds_file), scopes=VERTEX_SCOPES)
-            ssl_args = {"verify": default_ssl_context()}
+            ssl_args = {"verify": default_ssl_context(combine_env_ca=True)}
             genai_mock.Client.assert_called_once_with(
                 vertexai=True,
                 project="test-project",
@@ -151,6 +151,28 @@ class TestGeminiVideoBackendProperties:
                     "async_client_args": ssl_args,
                 },
             )
+
+    def test_vertex_auto_enabled_workload_mtls_preserves_sdk_client_cert_discovery(self, monkeypatch, tmp_path):
+        cert_config = tmp_path / "certificate_config.json"
+        cert_config.write_text('{"cert_configs": {"workload": {"cert_path": "/tmp/cert.pem"}}}')
+        monkeypatch.delenv("GOOGLE_API_USE_CLIENT_CERTIFICATE", raising=False)
+        monkeypatch.setenv("GOOGLE_API_CERTIFICATE_CONFIG", str(cert_config))
+
+        vertex_options = gemini_http_options(
+            "https://aiplatform.googleapis.com/", None, api_version="v1beta1", vertexai=True
+        )
+        assert isinstance(vertex_options, dict)
+        assert vertex_options == {
+            "retry_options": {"attempts": 1},
+            "base_url": "https://aiplatform.googleapis.com/",
+            "api_version": "v1beta1",
+        }
+        aistudio_options = gemini_http_options(
+            "https://generativelanguage.googleapis.com/", None, api_version="v1beta", vertexai=False
+        )
+        assert isinstance(aistudio_options, dict)
+        assert aistudio_options.get("client_args") == {"verify": default_ssl_context(combine_env_ca=True)}
+        assert aistudio_options.get("async_client_args") == {"verify": default_ssl_context(combine_env_ca=True)}
 
 
 def _make_done_operation(video_uri="gs://bucket/video.mp4"):
