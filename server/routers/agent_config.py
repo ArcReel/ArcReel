@@ -48,6 +48,8 @@ from lib.agent.protocols import (
     resolve_engine_for_direct_connection,
 )
 from lib.agent.session_config import (
+    DEFAULT_PROVIDER_SETTING_KEY,
+    DEFAULT_SOURCE_KIND_SETTING_KEY,
     InvalidAgentConnectionSelectionError,
     InvalidAgentReasoningEffortError,
     MissingAgentConnectionError,
@@ -671,7 +673,13 @@ async def create_connection(
     should_activate = body.activate is True or (body.activate is None and await repo.get_active() is None)
     if should_activate:
         await repo.set_active(conn.id)
-        await clear_agent_session_defaults(session)
+        settings = await SystemSettingRepository(session).get_prefixed("agent_default_")
+        if (
+            body.activate is True
+            or settings.get(DEFAULT_SOURCE_KIND_SETTING_KEY) != "provider"
+            or not settings.get(DEFAULT_PROVIDER_SETTING_KEY, "").strip()
+        ):
+            await clear_agent_session_defaults(session)
     await session.commit()
     await session.refresh(conn)
     return _conn_to_response(conn)

@@ -261,6 +261,8 @@ async def send_message(
         raise UnprocessableError("agent_permission_mode_unsupported", mode=exc.requested) from exc
     except CapabilityUnsupportedError as exc:
         raise _capability_unsupported(exc) from exc
+    except InvalidAgentConnectionSelectionError as exc:
+        raise UnprocessableError("request_invalid") from exc
     except InvalidAgentReasoningEffortError as exc:
         raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
     except UnsupportedAgentReasoningEffortError as exc:

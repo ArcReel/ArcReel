@@ -1,7 +1,5 @@
 """High-value Seam 1: Unified API provider Agent cutover, isolation, delegation, and least-privilege auth guards."""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from typing import Any
@@ -11,7 +9,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from lib.agent.session_config import MissingAgentConnectionError
+from lib.agent.session_config import AgentSessionConfig, MissingAgentConnectionError, resolve_switch_target
 from lib.config.env_keys import PROVIDER_SECRET_KEYS
 from lib.db import get_async_session
 from lib.db.base import Base
@@ -30,6 +28,7 @@ from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, create_token, get_c
 from server.error_handlers import register_error_handlers
 from server.routers import (
     agent_config,
+    assistant,
     custom_endpoints,
     custom_providers,
     endpoint_tests,
@@ -38,6 +37,7 @@ from server.routers import (
     system_config,
 )
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import custom_endpoint_definition
 from tests.fakes import bind_session_factory
 
 
@@ -71,7 +71,9 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
 
     claude = FakeEngineDriver(
         engine_kind="claude_code",
-        capabilities=EngineCapabilities(engine_kind="claude_code", supports_cold_resume=True),
+        capabilities=EngineCapabilities(
+            engine_kind="claude_code", supports_cold_resume=True, supports_hot_model_switch=True
+        ),
     )
     codex = FakeEngineDriver(
         engine_kind="codex",
@@ -81,7 +83,8 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         engine_kind="pi",
         capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
     )
-    registry = DriverRegistry({"claude_code": claude, "codex": codex, "pi": pi})
+    acp = FakeEngineDriver(engine_kind="acp", capabilities=EngineCapabilities(engine_kind="acp"))
+    registry = DriverRegistry({"claude_code": claude, "codex": codex, "pi": pi, "acp": acp})
     service = AssistantService(
         project_root=tmp_path,
         data_root=data_root,
@@ -120,13 +123,20 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             oauth_conn = await AgentConnectionRepository(db).create(
                 display_name="Claude OAuth", auth_mode="oauth", billing_mode="subscription", engine_kind="claude_code"
             )
+            local = await AgentConnectionRepository(db).create(
+                display_name="Local ACP", auth_mode="local_acp", engine_kind="acp", cli_path="fixture-acp"
+            )
             await db.commit()
             ant_cred_a_id = ant_cred_a.id
             ds_cred_id = ds_cred.id
             cp_provider_id = f"custom-{cp.id}"
             oauth_id = oauth_conn.id
 
+        monkeypatch.setattr(assistant, "assistant_service", service)
         app = FastAPI()
+        app.include_router(
+            assistant.router, prefix="/api/v1/projects/{project_name}/assistant", dependencies=AUTH_DEPENDENCIES
+        )
         register_error_handlers(app)
         app.include_router(agent_config.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="admin", role="admin")
@@ -139,13 +149,21 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         app.dependency_overrides[get_async_session] = _override_db
 
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+            send_url = "/api/v1/projects/demo/assistant/sessions/send"
+            rejected = await client.post(send_url, json={"content": "hello", "provider_id": "gemini-vertex"})
+            assert rejected.status_code == 422, rejected.text
+            local_send = await client.post(send_url, json={"content": "hello", "connection_id": local.id})
+            assert local_send.status_code == 200, local_send.text
+            await _wait_idle(service, local_send.json()["session_id"])
+            assert acp.opened_specs[-1].connection is not None
+            assert acp.opened_specs[-1].connection.id == local.id
             opts_resp = await client.get("/api/v1/agent/model-options")
         assert opts_resp.status_code == 200
         opts = opts_resp.json()
         pids = [g["provider_id"] for g in opts["provider_groups"]]
         assert "gemini-vertex" not in pids
         assert {"anthropic", "deepseek", "ark", "ark-coding-plan", cp_provider_id}.issubset(set(pids))
-        assert [c["id"] for c in opts["direct_connections"]] == [oauth_id]
+        assert {c["id"] for c in opts["direct_connections"]} == {oauth_id, local.id}
 
         ark_coding_group = next(g for g in opts["provider_groups"] if g["provider_id"] == "ark-coding-plan")
         assert ark_coding_group["billing_mode"] == "subscription"
@@ -176,6 +194,19 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         assert ds_spec.env_overrides["CLAUDE_CODE_SUBAGENT_MODEL"] == "deepseek-v4-pro"
         for other_secret in PROVIDER_SECRET_KEYS - {"ANTHROPIC_API_KEY"}:
             assert ds_spec.env_overrides.get(other_secret, "") == ""
+
+        switched = await service.update_session_config(
+            "demo", r_ds["session_id"], model_provided=True, model="deepseek-v4-flash"
+        )
+        assert switched["switch_mode"] == "reconnect"
+        for key in (
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "CLAUDE_CODE_SUBAGENT_MODEL",
+        ):
+            assert claude.opened_specs[-1].env_overrides[key] == "deepseek-v4-flash"
+        assert claude.opened_specs[-1].pricing.entry_binding == "deepseek/deepseek-v4-flash"
 
         r_pi = await service.send_or_create(
             "demo",
@@ -244,11 +275,18 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         assert claude.opened_specs[-1].api_binding is not None
         assert claude.opened_specs[-1].api_binding.credential_id == ant_cred_b_id
         assert claude.opened_specs[-1].api_binding.api_key == "sk-ant-key-B"
+        managed = service.session_manager.sessions[r_ant_b["session_id"]]
+        hot = await service.update_session_config(
+            "demo", r_ant_b["session_id"], model_provided=True, model="claude-opus-4-7"
+        )
+        assert hot["switch_mode"] == "hot"
+        assert service.session_manager.sessions[r_ant_b["session_id"]] is managed
+        assert managed.agent_pricing.entry_binding == "anthropic/claude-opus-4-7"
 
         async with factory() as db:
             await CredentialRepository(db).update(ant_cred_a_id, api_key="sk-ant-key-A-rotated")
             await db.commit()
-        await service.session_manager.close_session(ant_sid, reason="rotated key resume")
+        assert ant_sid in service.session_manager.sessions
         await service.send_or_create("demo", "after rotation", session_id=ant_sid)
         await _wait_idle(service, ant_sid)
         assert claude.opened_specs[-1].api_binding is not None
@@ -291,6 +329,21 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         )
         scope = ProjectScope(project_name="demo", data_root=data_root)
         async with loopback.run():
+            for i, overrides in enumerate(({"model": "missing-model"}, {"engine_kind": "codex"})):
+                invalid = await orchestrator.delegate(
+                    DelegateTaskRequest(role="review", task="check", mode="wait", **overrides),
+                    scope=scope,
+                    caller=CallerContext(
+                        user_id=DEFAULT_USER_ID,
+                        source="session_mcp",
+                        session_id=ant_sid,
+                        tool_call_id=f"invalid-{i}",
+                        role="main",
+                    ),
+                )
+                assert invalid.value is not None
+                assert invalid.value.status == "failed"
+                assert next(iter(overrides.values())) in (invalid.value.error or "")
             delegated_default = await orchestrator.delegate(
                 DelegateTaskRequest(role="review", task="check script", mode="async", title="Default review"),
                 scope=scope,
@@ -330,7 +383,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             for spec in codex.opened_specs
         )
 
-        await service.session_manager.close_session(ant_sid, reason="pre-delete")
+        await _wait_idle(service, ant_sid)
         async with factory() as db:
             cred_repo = CredentialRepository(db)
             await cred_repo.delete(ant_cred_a_id)
@@ -339,7 +392,11 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             assert ant_cred_c.id > ant_cred_b_id > ant_cred_a_id
 
         with pytest.raises(MissingAgentConnectionError):
+            await service.update_session_config("demo", ant_sid, permission_mode_provided=True, permission_mode="auto")
+        with pytest.raises(MissingAgentConnectionError):
             await service.send_or_create("demo", "must fail after delete", session_id=ant_sid)
+
+        assert ant_sid not in service.session_manager.sessions
 
         async with factory() as db:
             delivery = await WakeupDeliveryRepository(db).create(
@@ -359,6 +416,25 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         entries = await service.event_log.list_entries(ant_sid)
         wakeup_entries = [e for e in entries if e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT]
         assert wakeup_entries[-1]["reason"] == "connection_deleted"
+        meta = await service.meta_store.get(ant_sid)
+        assert meta is not None
+        async with factory() as db:
+            rebound = await resolve_switch_target(
+                db,
+                AgentSessionConfig(
+                    source_kind=meta.source_kind,
+                    provider_id=meta.provider_id,
+                    credential_type=meta.credential_type,
+                    credential_id=meta.credential_id,
+                    model=meta.model,
+                    wire_protocol=meta.wire_protocol,
+                    state_namespace=meta.state_namespace,
+                    engine_kind=meta.engine_kind,
+                ),
+                provider_id_provided=True,
+                provider_id="anthropic",
+            )
+        assert rebound.config.credential_id == ant_cred_b_id
     finally:
         await service.shutdown()
         await engine.dispose()
@@ -450,7 +526,26 @@ async def test_embedded_agent_auth_guards_block_provider_writes_but_allow_adapt_
 
             ep_list = await client.get("/api/v1/custom-endpoints", headers=embedded_headers)
             assert ep_list.status_code == 200
-            ep_preview = await client.post("/api/v1/endpoint-tests/preview", headers=embedded_headers, json={})
-            assert ep_preview.status_code != 403
+            definition = custom_endpoint_definition()
+            base = "/api/v1/custom-endpoints"
+            preview = await client.post(
+                f"{base}/preview-request",
+                headers=embedded_headers,
+                json={
+                    "definition": definition,
+                    "parameters": {"model": "video-x", "prompt": "paper boat", "duration_seconds": 5},
+                    "credentials": {"base_url": "https://relay.example", "api_key": "fixture-key"},
+                },
+            )
+            assert preview.status_code == 200, preview.text
+            assert preview.json()["submit"]["url"] == "https://relay.example/v1/video/create"
+            validated = await client.post(f"{base}/validate", headers=embedded_headers, json=definition)
+            assert validated.status_code == 200
+            assert validated.json()["errors"] == []
+            created = await client.post(base, headers=embedded_headers, json=definition)
+            assert created.status_code == 201, created.text
+            saved = await client.put(f"{base}/{created.json()['id']}", headers=embedded_headers, json=definition)
+            assert saved.status_code == 200
+            assert saved.json()["definition"] == definition
     finally:
         await engine.dispose()

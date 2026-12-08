@@ -6,6 +6,7 @@ import { Link } from "wouter";
 import { API } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
 import { AgentCliSection } from "@/components/agent/AgentCliSection";
+import { AgentSessionConfigBar } from "@/components/copilot/AgentSessionConfigBar";
 import { CredentialsSection } from "@/components/agent/CredentialsSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
@@ -14,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
-import type { GetSystemConfigResponse, SystemConfigPatch } from "@/types";
+import type { AgentSessionConfigPatch, AgentSessionDefaultsResponse, GetSystemConfigResponse, SystemConfigPatch } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
 
 import { ConfigIssueNotice } from "./settings/ConfigIssueNotice";
@@ -50,6 +51,8 @@ function buildPatch(fields: AgentRuntimeFields, saved: AgentRuntimeFields): Syst
 
 export function AgentConfigTab() {
   const { t } = useTranslation("dashboard");
+  const [connectionsRevision, setConnectionsRevision] = useState(0);
+  const refreshDefaults = useCallback(() => setConnectionsRevision((value) => value + 1), []);
   const issues = useSectionConfigIssues("arcreel-agent");
 
   return (
@@ -70,7 +73,8 @@ export function AgentConfigTab() {
         </p>
       </header>
       <ConfigIssueNotice issues={issues} />
-      <CredentialsSection />
+      <CredentialsSection onChange={refreshDefaults} />
+      <AgentSessionDefaultsSection key={connectionsRevision} />
       <AgentCliSection />
       <RuntimeSettings />
       <p className="text-sm text-muted-foreground">
@@ -87,6 +91,63 @@ export function AgentConfigTab() {
           }}
         />
       </p>
+    </section>
+  );
+}
+
+function AgentSessionDefaultsSection() {
+  const { t } = useTranslation("dashboard");
+  const [defaults, setDefaults] = useState<AgentSessionDefaultsResponse | null>(null);
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    API.getAgentSessionDefaults({ signal: controller.signal }).then(
+      (data) => {
+        if (!controller.signal.aborted) setDefaults(data);
+      },
+      (err: unknown) => {
+        if (!controller.signal.aborted) setError(errMsg(err));
+      },
+    );
+    return () => controller.abort();
+  }, []);
+
+  async function save(patch: AgentSessionConfigPatch) {
+    setSaving(true);
+    setError(null);
+    try {
+      setDefaults(await API.updateAgentSessionDefaults(patch));
+      return true;
+    } catch (err) {
+      setError(errMsg(err));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="agent-defaults-title" className="flex flex-col gap-3">
+      <h3 id="agent-defaults-title" className="text-base font-medium">{t("agent_default_session_settings")}</h3>
+      <AgentSessionConfigBar
+        sessionConfig={defaults && {
+          ...defaults,
+          capabilities: defaults.capabilities ?? null,
+          engine_kind: defaults.engine_kind ?? undefined,
+          account_changed: false,
+          archived_readonly: false,
+          connection_missing: false,
+        }}
+        hasExistingSession={false}
+        disabled={!defaults}
+        switching={saving}
+        pickerOpen={open}
+        onPickerOpenChange={setOpen}
+        onSwitchConfig={save}
+      />
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
   );
 }

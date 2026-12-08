@@ -30,6 +30,8 @@ def price_builtin_call(
     media_type: str,
     requests: Sequence[Usage],
     provider_multiplier: float,
+    model_multiplier: float | None = None,
+    entry_binding: str | None = None,
     estimate: bool = False,
 ) -> Cost:
     """一次内置供应商调用的参考费用。
@@ -38,7 +40,19 @@ def price_builtin_call(
     :func:`lib.billing.metering.price_usage`。
     """
     target = catalog.provider_model_price(provider, model, media_type)
-    multiplier = provider_multiplier * (target.multiplier if target is not None else 1.0)
+    if model_multiplier is None:
+        model_multiplier = target.multiplier if target is not None else 1.0
+    if target is None and entry_binding:
+        return price_custom_call(
+            model=model,
+            media_type=media_type,
+            requests=requests,
+            entry_binding=entry_binding,
+            provider_multiplier=provider_multiplier,
+            model_multiplier=model_multiplier,
+            estimate=estimate,
+        )
+    multiplier = provider_multiplier * model_multiplier
     return price_requests(
         target.price if target is not None else None,
         requests,

@@ -267,7 +267,7 @@ export function AgentSessionConfigBar({
 
   const controlsDisabled = disabled || switching;
   const lockedEngine =
-    hasExistingSession && !sessionConfig?.connection_missing ? (sessionConfig?.engine_kind ?? null) : null;
+    hasExistingSession && sessionConfig?.engine_kind !== "legacy_sdk" ? (sessionConfig?.engine_kind ?? null) : null;
   const hasAnyOption = options.direct_connections.length > 0 || options.provider_groups.length > 0;
   const selectedProviderModel = useMemo(
     () => findSelectedProviderModel(draft, options.provider_groups),
@@ -275,7 +275,7 @@ export function AgentSessionConfigBar({
   );
   const previewCap = useCandidateCapabilities(pickerOpen, draft);
 
-  const hasChanges = Boolean(draft && (sessionConfig?.connection_missing || !sameDraft(draft, sessionConfig)));
+  const hasChanges = Boolean(draft && (!lockedEngine || draft.engineKind === lockedEngine) && (sessionConfig?.connection_missing || !sameDraft(draft, sessionConfig)));
   const currentEffort = sessionConfig?.reasoning_effort ?? null;
   const effortWillReset = Boolean(
     currentEffort &&

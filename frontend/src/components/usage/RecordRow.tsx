@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -127,15 +128,16 @@ function DurationLabel({ record }: { record: UsageRecordView }) {
   return record.status === "pending" ? <ElapsedCell record={record} /> : <>{formatDurationMs(record.durationMs, t)}</>;
 }
 
-function costText(record: UsageRecordView, unpricedLabel: string, subscriptionBadge: string): string {
+function costText(record: UsageRecordView, t: TFunction<"dashboard">): string {
   if (record.status === "pending") return "—";
   if (record.billingMode === "subscription") {
     if (record.apiEquivalentCost !== null) {
-      return `${subscriptionBadge} (${formatCurrencyAmount(record.currency, record.apiEquivalentCost, { maximumFractionDigits: 4 })})`;
+      const amount = formatCurrencyAmount(record.currency, record.apiEquivalentCost, { maximumFractionDigits: 4 });
+      return t("usage_cost_subscription_estimate", { amount });
     }
-    return subscriptionBadge;
+    return t("usage_cost_subscription_included");
   }
-  if (record.costAmount === null) return unpricedLabel;
+  if (record.costAmount === null) return t("usage_cost_unpriced");
   return formatCurrencyAmount(record.currency, record.costAmount, { maximumFractionDigits: 4 });
 }
 
@@ -227,7 +229,7 @@ export function RecordRow({
         {formatShortDateTime(record.startedAt) ?? "—"}
       </td>
       <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">
-        {costText(record, t("usage_cost_unpriced"), t("usage_cost_subscription_included"))}
+        {costText(record, t)}
       </td>
       <td className="py-2 pr-3 text-right">
         {trailing ??

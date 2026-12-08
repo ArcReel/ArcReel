@@ -29,6 +29,9 @@ _GEMINI_RATE_KEYS: list[tuple[str, str]] = [
 
 _SYSTEM_SETTING_KEYS: list[str] = [
     "video_generate_audio",
+]
+
+_HANDLED_KEYS = {
     "anthropic_api_key",
     "anthropic_base_url",
     "anthropic_model",
@@ -36,9 +39,6 @@ _SYSTEM_SETTING_KEYS: list[str] = [
     "anthropic_default_opus_model",
     "anthropic_default_sonnet_model",
     "claude_code_subagent_model",
-]
-
-_HANDLED_KEYS = {
     "gemini_api_key",
     "gemini_base_url",
     "vertex_gcs_bucket",

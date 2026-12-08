@@ -23,8 +23,6 @@ Create Date: 2026-12-08 16:00:00.000000
    API-key/5-tier columns, and preserves SQLite ``sqlite_sequence`` high-water marks.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 from collections.abc import Iterator, Sequence
@@ -35,6 +33,7 @@ from typing import Any, NamedTuple
 import sqlalchemy as sa
 
 from alembic import op
+from lib.config.registry import resolve_builtin_protocol_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -260,6 +259,10 @@ def _highest_agent_connection_id(bind: sa.Connection) -> int:
 def _preserve_sqlite_agent_sequence(bind: sa.Connection, floor: int) -> Iterator[None]:
     high_water = max(floor, _highest_agent_connection_id(bind))
     yield
+    _set_sqlite_agent_sequence_floor(bind, high_water)
+
+
+def _set_sqlite_agent_sequence_floor(bind: sa.Connection, high_water: int) -> None:
     if bind.dialect.name != "sqlite" or high_water <= 0:
         return
     params = {"table": "agent_connections", "hw": high_water}
@@ -314,12 +317,12 @@ def _get_or_create_builtin_credential(
     base_url: str | None,
     billing_mode: str,
     now: datetime,
-) -> int:
+) -> int | None:
     existing_rows = (
         bind.execute(
             sa.text(
                 "SELECT id, api_key, base_url, billing_mode, is_active "
-                "FROM provider_credential WHERE provider = :provider ORDER BY id ASC"
+                "FROM provider_credential WHERE provider = :provider ORDER BY is_active DESC, id ASC"
             ),
             {"provider": provider_id},
         )
@@ -328,16 +331,23 @@ def _get_or_create_builtin_credential(
     )
 
     target_url = _effective_cred_url(provider_id, base_url)
-    has_active = False
+    has_active = any(row["is_active"] for row in existing_rows)
     for row in existing_rows:
-        if row["is_active"]:
-            has_active = True
         if (
             (row["api_key"] or "").strip() == api_key
             and _effective_cred_url(provider_id, row["base_url"]) == target_url
             and (row["billing_mode"] or "metered") == billing_mode
         ):
+            if not row["is_active"]:
+                if has_active:
+                    return None
+                bind.execute(
+                    sa.text("UPDATE provider_credential SET is_active = true, updated_at = :now WHERE id = :id"),
+                    {"id": row["id"], "now": now},
+                )
             return int(row["id"])
+    if has_active:
+        return None
 
     cred_table = sa.table(
         "provider_credential",
@@ -359,7 +369,7 @@ def _get_or_create_builtin_credential(
             api_key=api_key or None,
             base_url=base_url,
             billing_mode=billing_mode,
-            is_active=not has_active,
+            is_active=True,
             created_at=now,
             updated_at=now,
         )
@@ -525,13 +535,23 @@ def upgrade() -> None:
 
     pre_delete_hw = _highest_agent_connection_id(bind)
 
+    default_conn_val = bind.scalar(
+        sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_connection_id'")
+    )
+    default_conn_id: int | None = None
+    if isinstance(default_conn_val, str) and default_conn_val.strip().isdigit():
+        default_conn_id = int(default_conn_val.strip())
+
+    legacy_model = bind.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'anthropic_model'"))
+
     all_conns = (
         bind.execute(
             sa.text(
                 "SELECT id, user_id, engine_kind, auth_mode, protocol, billing_mode, preset_id, "
                 "display_name, base_url, api_key, model, is_active, multiplier, tier_bindings, cli_path, cli_args "
-                "FROM agent_connections ORDER BY id ASC"
-            )
+                "FROM agent_connections ORDER BY CASE WHEN id = :default_id THEN 0 WHEN is_active THEN 1 ELSE 2 END, id"
+            ),
+            {"default_id": default_conn_id},
         )
         .mappings()
         .all()
@@ -551,7 +571,8 @@ def upgrade() -> None:
     bind.execute(
         sa.text(
             "UPDATE api_calls SET provider = 'legacy-anthropic' "
-            "WHERE provider = 'anthropic' AND (purpose = 'assistant_session' OR session_id IS NOT NULL)"
+            "WHERE provider = 'anthropic' AND (purpose = 'assistant_session' OR session_id IS NOT NULL "
+            "OR (purpose IS NULL AND task_id IS NULL))"
         )
     )
 
@@ -565,9 +586,9 @@ def upgrade() -> None:
         user_id = str(conn["user_id"] or _DEFAULT_USER_ID)
         if user_id != _DEFAULT_USER_ID:
             logger.warning(
-                "Skipping api_key agent_connection id=%s for non-default user_id=%r during unified provider migration",
+                "Skipping non-default user api_key connection id=%s without cross-user merge; "
+                "the row is removed as agent_connections retires api_key mode",
                 conn_id,
-                user_id,
             )
             continue
 
@@ -595,6 +616,8 @@ def upgrade() -> None:
                 {"cid": conn_id},
             ).fetchall()
         ]
+        if not model and not session_models and wire_protocol == "anthropic" and isinstance(legacy_model, str):
+            model = legacy_model.strip() or None
         all_models = ([model] if model else []) + session_models
 
         builtin_match = None
@@ -612,37 +635,37 @@ def upgrade() -> None:
                 billing_mode=effective_billing,
                 now=now,
             )
-            target = _MigratedTarget(
-                provider_id=builtin_pid,
-                credential_type="builtin",
-                credential_id=cred_id,
-                wire_protocol=wire_protocol,
-                engine_kind=engine_kind,
-                model=model,
+            if cred_id is not None:
+                migrated[conn_id] = _MigratedTarget(builtin_pid, "builtin", cred_id, wire_protocol, engine_kind, model)
+                if conn["is_active"]:
+                    migrated_active_id = conn_id
+                continue
+            billing_mode = effective_billing
+            base_url = (
+                base_url
+                or resolve_builtin_protocol_base_url(builtin_pid, wire_protocol, canonical_base_url)
+                or _effective_cred_url(builtin_pid, canonical_base_url)
             )
-        else:
-            cp_id = _create_custom_provider(
-                bind,
-                display_name=str(
-                    conn["display_name"] or ("ArcReel API" if preset_id == "arcreel" else "Custom Provider")
-                ),
-                wire_protocol=wire_protocol,
-                base_url=base_url or ("https://api.arc-reel.com" if preset_id == "arcreel" else ""),
-                api_key=api_key,
-                billing_mode=billing_mode,
-                models=all_models,
-                entry_binding=entry_binding,
-                multiplier=multiplier,
-                now=now,
-            )
-            target = _MigratedTarget(
-                provider_id=f"custom-{cp_id}",
-                credential_type="custom",
-                credential_id=cp_id,
-                wire_protocol=wire_protocol,
-                engine_kind=engine_kind,
-                model=model or (all_models[0] if all_models else None),
-            )
+        cp_id = _create_custom_provider(
+            bind,
+            display_name=str(conn["display_name"] or ("ArcReel API" if preset_id == "arcreel" else "Custom Provider")),
+            wire_protocol=wire_protocol,
+            base_url=base_url or ("https://api.arc-reel.com" if preset_id == "arcreel" else ""),
+            api_key=api_key,
+            billing_mode=billing_mode,
+            models=all_models,
+            entry_binding=entry_binding,
+            multiplier=multiplier,
+            now=now,
+        )
+        target = _MigratedTarget(
+            provider_id=f"custom-{cp_id}",
+            credential_type="custom",
+            credential_id=cp_id,
+            wire_protocol=wire_protocol,
+            engine_kind=engine_kind,
+            model=model or (all_models[0] if all_models else None),
+        )
 
         migrated[conn_id] = target
         if conn["is_active"]:
@@ -677,13 +700,6 @@ def upgrade() -> None:
         sa.text("UPDATE agent_sessions SET archived_readonly = :ro WHERE engine_kind = 'legacy_sdk'"),
         {"ro": True},
     )
-
-    default_conn_val = bind.scalar(
-        sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_connection_id'")
-    )
-    default_conn_id: int | None = None
-    if isinstance(default_conn_val, str) and default_conn_val.strip().isdigit():
-        default_conn_id = int(default_conn_val.strip())
 
     chosen_default_target: _MigratedTarget | None = None
     if default_conn_id is not None and default_conn_id in migrated:
@@ -720,7 +736,8 @@ def upgrade() -> None:
         new_auth_mode = "local_acp" if (engine_kind == "acp" and preset_id != "antigravity") else "oauth"
         bind.execute(
             sa.text(
-                "UPDATE agent_connections SET auth_mode = :auth_mode, billing_mode = 'subscription' WHERE id = :id"
+                "UPDATE agent_connections SET auth_mode = :auth_mode, billing_mode = CASE "
+                "WHEN billing_mode IN ('metered', 'subscription') THEN billing_mode ELSE 'subscription' END WHERE id = :id"
             ),
             {"auth_mode": new_auth_mode, "id": conn_id},
         )
@@ -764,6 +781,113 @@ def upgrade() -> None:
         )
 
     bind.execute(sa.text("UPDATE agent_connections SET preset_id = NULL WHERE preset_id = '__custom__'"))
+
+
+def _restore_provider_connections(bind: sa.Connection, high_water: int) -> None:
+    sessions = sa.Table("agent_sessions", sa.MetaData(), autoload_with=bind)
+    columns = [
+        sessions.c[name]
+        for name in (
+            "user_id",
+            "credential_type",
+            "credential_id",
+            "provider_id",
+            "wire_protocol",
+            "engine_kind",
+            "state_namespace",
+        )
+    ]
+    groups = (
+        bind.execute(
+            sa.select(*columns, sa.func.min(sessions.c.model).label("model"))
+            .where(sessions.c.source_kind == "provider")
+            .group_by(*columns)
+            .order_by(*columns)
+        )
+        .mappings()
+        .all()
+    )
+    if not groups:
+        return
+    connections = sa.Table("agent_connections", sa.MetaData(), autoload_with=bind)
+    used = set(bind.scalars(sa.select(connections.c.id)))
+    defaults = dict(
+        bind.execute(sa.text("SELECT key, value FROM system_setting WHERE key LIKE 'agent_default_%'")).tuples().all()
+    )
+    reserved = {
+        int(ns)
+        for row in groups
+        if isinstance(ns := row["state_namespace"], str) and ns.isascii() and ns.isdigit() and 0 < int(ns) <= 2147483647
+    }
+    next_id = max(used | reserved | {high_water}) + 1
+    now = datetime.now(UTC)
+    restored_default = False
+    for row in groups:
+        if row["credential_type"] == "builtin":
+            lookup = (
+                "SELECT name AS display_name, api_key, base_url, billing_mode, is_active FROM provider_credential "
+                "WHERE id = :credential_id AND provider = :provider_id"
+            )
+        elif row["credential_type"] == "custom":
+            lookup = "SELECT display_name, api_key, base_url, billing_mode, true AS is_active FROM custom_provider WHERE id = :credential_id"
+        else:
+            continue
+        credential = bind.execute(sa.text(lookup), dict(row)).mappings().first()
+        namespace = row["state_namespace"] or ""
+        old_id = int(namespace) if namespace.isascii() and namespace.isdigit() else 0
+        if old_id not in reserved or old_id in used:
+            old_id = next_id
+            next_id += 1
+        used.add(old_id)
+        if credential is not None:
+            base_url = credential["base_url"]
+            if row["credential_type"] == "builtin":
+                base_url = (
+                    resolve_builtin_protocol_base_url(row["provider_id"], row["wire_protocol"], base_url) or base_url
+                )
+            bind.execute(
+                connections.insert().values(
+                    display_name=credential["display_name"],
+                    api_key=credential["api_key"],
+                    base_url=base_url,
+                    billing_mode=credential["billing_mode"],
+                    id=old_id,
+                    user_id=row["user_id"],
+                    engine_kind=row["engine_kind"],
+                    protocol=row["wire_protocol"],
+                    auth_mode="api_key",
+                    model=row["model"],
+                    is_active=False,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        bind.execute(
+            sessions.update()
+            .where(sessions.c.source_kind == "provider", *(col == row[col.name] for col in columns))
+            .values(connection_id=old_id)
+        )
+        if (
+            not restored_default
+            and credential is not None
+            and credential["is_active"]
+            and row["user_id"] == _DEFAULT_USER_ID
+            and defaults.get("agent_default_source_kind") == "provider"
+            and defaults.get("agent_default_provider_id") == row["provider_id"]
+            and defaults.get("agent_default_wire_protocol", row["wire_protocol"]) == row["wire_protocol"]
+            and defaults.get("agent_default_engine_kind", row["engine_kind"]) == row["engine_kind"]
+        ):
+            _upsert_system_setting(bind, "agent_default_connection_id", str(old_id), now)
+            restored_default = True
+    _set_sqlite_agent_sequence_floor(bind, max(used, default=0))
+    if bind.dialect.name == "postgresql" and used:
+        bind.execute(
+            sa.text(
+                "SELECT setval(seq, GREATEST(:max_id, pg_sequence_last_value(seq))) "
+                "FROM (SELECT pg_get_serial_sequence('agent_connections', 'id')::regclass AS seq) s"
+            ),
+            {"max_id": max(used)},
+        )
 
 
 def downgrade() -> None:
@@ -852,6 +976,7 @@ def downgrade() -> None:
         sa.text("UPDATE agent_connections SET auth_mode = 'subscription' WHERE auth_mode IN ('oauth', 'local_acp')")
     )
 
+    _restore_provider_connections(bind, pre_hw)
     op.drop_column("api_calls", "provider_display_name")
     op.drop_column("api_calls", "billing_snapshot_json")
 

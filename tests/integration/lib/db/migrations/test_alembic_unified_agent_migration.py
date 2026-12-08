@@ -1,79 +1,103 @@
 """High-value Seam 3: Dual-startpoint lossless Alembic upgrade (v0.40.0 f9c4e2a1b803 & recent 1.0 main e5f3b9a8c412)."""
 
-from __future__ import annotations
-
+import asyncio
 import logging
+import os
+import uuid
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 from alembic.config import Config
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 from alembic import command
-
-_TS = "2026-12-01 00:00:00"
-
-
-def _seed_v040_fixture(engine: sa.Engine) -> None:
-    with engine.begin() as conn:
-        conn.execute(
-            sa.text(
-                "INSERT INTO provider_credential (id, provider, name, api_key, base_url, is_active, created_at, updated_at) "
-                "VALUES (10, 'deepseek', 'Existing DS', 'sk-ds-dup', NULL, 1, :ts, :ts)"
-            ),
-            {"ts": _TS},
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO agent_anthropic_credentials "
-                "(id, user_id, preset_id, display_name, base_url, api_key, model, is_active, multiplier, created_at, updated_at) VALUES "
-                "(1, 'default', 'arcreel', 'ArcReel API', 'https://api.arc-reel.com', 'sk-arcreel', 'claude-sonnet-4-6', 1, 0.5, :ts, :ts), "
-                "(2, 'default', 'deepseek', 'DeepSeek Agent', 'https://api.deepseek.com/anthropic', 'sk-ds-dup', 'deepseek-v4-pro', 0, 1.0, :ts, :ts), "
-                "(3, 'default', 'anthropic-official', 'Anthropic Official', 'https://api.anthropic.com', 'sk-ant-1', 'claude-opus-4-7', 0, 1.0, :ts, :ts), "
-                "(4, 'default', 'ark-agent-plan', 'Ark Agent Plan', 'https://ark.cn-beijing.volces.com/api/plan', 'sk-ark-plan', 'doubao-seed-evolving', 0, 1.0, :ts, :ts), "
-                "(5, 'other-user', 'deepseek', 'Other User DS', 'https://api.deepseek.com/anthropic', 'sk-other-secret', 'deepseek-v4-pro', 0, 1.0, :ts, :ts)"
-            ),
-            {"ts": _TS},
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO agent_sessions (id, user_id, sdk_session_id, project_name, title, status, credential_id, model, created_at, updated_at) "
-                "VALUES ('legacy-s1', 'default', 'sdk-legacy-1', 'demo', 'Legacy', 'idle', 1, 'claude-sonnet-4-6', :ts, :ts)"
-            ),
-            {"ts": _TS},
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO api_calls (user_id, project_name, call_type, model, status, started_at, provider, purpose, session_id, created_at, updated_at) VALUES "
-                "('default', 'demo', 'text', 'claude-sonnet-4-6', 'success', :ts, 'agent-1', 'assistant_session', 'legacy-s1', :ts, :ts), "
-                "('default', 'demo', 'text', 'claude-sonnet-4-6', 'success', :ts, 'anthropic', 'assistant_session', 'legacy-s1', :ts, :ts)"
-            ),
-            {"ts": _TS},
-        )
-        conn.execute(
-            sa.text(
-                "INSERT INTO system_setting (key, value, updated_at) VALUES "
-                "('agent_default_credential_id', '1', :ts), "
-                "('anthropic_api_key', 'sk-old-legacy', :ts)"
-            ),
-            {"ts": _TS},
-        )
+from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
 
-def test_upgrade_from_v040_f9c4e2a1b803_to_head(
+@asynccontextmanager
+async def _database_at(revision: str, alembic_at: Callable[[str], tuple[Config, Path]]):
+    configured = os.environ.get("DATABASE_URL", "")
+    admin = None
+    name = f"unified_agent_{uuid.uuid4().hex}"
+    if configured.startswith("postgresql"):
+        admin = create_async_engine(configured, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+        async with admin.connect() as conn:
+            await conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
+        url = sa.make_url(configured).set(database=name)
+        cfg = make_alembic_config()
+        cfg.attributes["database_url"] = url
+    else:
+        cfg, path = await asyncio.to_thread(alembic_at, revision)
+        url = sa.make_url(f"sqlite+aiosqlite:///{path}")
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        if admin is not None:
+            await asyncio.to_thread(command.upgrade, cfg, revision)
+        yield cfg, engine
+    finally:
+        await engine.dispose()
+        if admin is not None:
+            async with admin.connect() as conn:
+                await conn.execute(sa.text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+            await admin.dispose()
+
+
+def _seed_v040_fixture(conn: sa.Connection) -> None:
+    conn.execute(
+        sa.text(
+            "INSERT INTO provider_credential (id, provider, name, api_key, base_url, is_active, created_at, updated_at) "
+            "VALUES (10, 'deepseek', 'Existing DS', 'sk-ds-dup', NULL, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ),
+    )
+    conn.execute(
+        sa.text(
+            "INSERT INTO agent_anthropic_credentials "
+            "(id, user_id, preset_id, display_name, base_url, api_key, model, is_active, multiplier, created_at, updated_at) VALUES "
+            "(1, 'default', 'arcreel', 'ArcReel API', 'https://api.arc-reel.com', 'sk-arcreel', 'claude-sonnet-4-6', true, 0.5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+            "(2, 'default', 'deepseek', 'DeepSeek Agent', 'https://api.deepseek.com/anthropic', 'sk-ds-dup', 'deepseek-v4-pro', false, 1.0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+            "(3, 'default', 'anthropic-official', 'Anthropic Official', 'https://api.anthropic.com', 'sk-ant-1', 'claude-opus-4-7', false, 1.0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+            "(4, 'default', 'ark-agent-plan', 'Ark Agent Plan', 'https://ark.cn-beijing.volces.com/api/plan', 'sk-ark-plan', 'doubao-seed-evolving', false, 1.0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+            "(5, 'other-user', 'deepseek', 'Other User DS', 'https://api.deepseek.com/anthropic', 'sk-other-secret', 'deepseek-v4-pro', false, 1.0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ),
+    )
+    conn.execute(
+        sa.text(
+            "INSERT INTO agent_sessions (id, user_id, sdk_session_id, project_name, title, status, credential_id, model, created_at, updated_at) "
+            "VALUES ('legacy-s1', 'default', 'sdk-legacy-1', 'demo', 'Legacy', 'idle', 1, 'claude-sonnet-4-6', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ),
+    )
+    conn.execute(
+        sa.text(
+            "INSERT INTO api_calls (user_id, project_name, call_type, model, status, started_at, provider, purpose, session_id, created_at, updated_at) VALUES "
+            "('default', 'demo', 'text', 'claude-sonnet-4-6', 'success', CURRENT_TIMESTAMP, 'agent-1', 'assistant_session', 'legacy-s1', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+            "('default', 'demo', 'text', 'claude-sonnet-4-6', 'success', CURRENT_TIMESTAMP, 'anthropic', 'assistant_session', 'legacy-s1', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ),
+    )
+    conn.execute(
+        sa.text(
+            "INSERT INTO system_setting (key, value, updated_at) VALUES "
+            "('agent_default_credential_id', '1', CURRENT_TIMESTAMP), "
+            "('anthropic_api_key', 'sk-old-legacy', CURRENT_TIMESTAMP)"
+        ),
+    )
+
+
+async def test_upgrade_from_v040_f9c4e2a1b803_to_head(
     alembic_at: Callable[[str], tuple[Config, Path]], caplog: pytest.LogCaptureFixture
 ) -> None:
-    cfg, db_path = alembic_at("f9c4e2a1b803")
-    engine = sa.create_engine(f"sqlite:///{db_path}")
-    try:
-        _seed_v040_fixture(engine)
+    async with _database_at("f9c4e2a1b803", alembic_at) as (cfg, engine):
+        async with engine.begin() as ac:
+            await ac.run_sync(_seed_v040_fixture)
         with caplog.at_level(logging.WARNING):
-            command.upgrade(cfg, "head")
+            await asyncio.to_thread(command.upgrade, cfg, "head")
 
-        assert any("other-user" in rec.getMessage() for rec in caplog.records)
+        assert any("without cross-user merge" in rec.getMessage() for rec in caplog.records)
 
-        with engine.begin() as conn:
+        def verify(conn: sa.Connection) -> None:
             all_keys = {r[0] for r in conn.execute(sa.text("SELECT api_key FROM provider_credential")).fetchall()} | {
                 r[0] for r in conn.execute(sa.text("SELECT api_key FROM custom_provider")).fetchall()
             }
@@ -157,67 +181,82 @@ def test_upgrade_from_v040_f9c4e2a1b803_to_head(
             new_id = conn.execute(
                 sa.text(
                     "INSERT INTO agent_connections (user_id, engine_kind, auth_mode, billing_mode, display_name, is_active, created_at, updated_at) "
-                    "VALUES ('default', 'claude_code', 'oauth', 'subscription', 'New OAuth', 1, :ts, :ts) RETURNING id"
+                    "VALUES ('default', 'claude_code', 'oauth', 'subscription', 'New OAuth', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
                 ),
-                {"ts": _TS},
             ).scalar_one()
             assert int(new_id) > 5
-    finally:
-        engine.dispose()
+
+        async with engine.begin() as ac:
+            await ac.run_sync(verify)
 
 
-def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
+async def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
     alembic_at: Callable[[str], tuple[Config, Path]], caplog: pytest.LogCaptureFixture
 ) -> None:
-    cfg, db_path = alembic_at("e5f3b9a8c412")
-    engine = sa.create_engine(f"sqlite:///{db_path}")
-    try:
-        with engine.begin() as conn:
+    async with _database_at("e5f3b9a8c412", alembic_at) as (cfg, engine):
+
+        def seed(conn: sa.Connection) -> None:
             conn.execute(
                 sa.text(
                     "INSERT INTO agent_connections "
                     "(id, user_id, engine_kind, auth_mode, protocol, billing_mode, engine_override, preset_id, "
                     " display_name, base_url, api_key, model, is_active, multiplier, tier_bindings, cli_path, cli_args, created_at, updated_at) VALUES "
-                    "(11, 'default', 'claude_code', 'api_key', 'anthropic', 'metered', 0, 'arcreel', 'ArcReel API', 'https://api.arc-reel.com', 'sk-arc', 'claude-sonnet-4-6', 1, 1.0, NULL, NULL, NULL, :ts, :ts), "
-                    "(12, 'default', 'codex', 'api_key', 'openai_responses', 'metered', 0, '__custom__', 'Custom Resp', 'https://resp.example/v1', 'sk-resp', 'gpt-5.4', 0, 1.5, '{\"model\": \"openai/gpt-5.4\"}', NULL, NULL, :ts, :ts), "
-                    "(13, 'default', 'claude_code', 'subscription', NULL, 'subscription', 0, '__custom__', 'Claude OAuth', NULL, NULL, NULL, 0, 1.0, NULL, NULL, NULL, :ts, :ts), "
-                    "(14, 'default', 'acp', 'subscription', NULL, 'subscription', 0, 'antigravity', 'Antigravity', NULL, NULL, NULL, 0, 1.0, NULL, NULL, NULL, :ts, :ts), "
-                    "(15, 'default', 'acp', 'subscription', NULL, 'subscription', 0, 'acp-custom', 'My Local ACP', NULL, NULL, NULL, 0, 1.0, NULL, '/usr/local/bin/my-acp', '[\"--stdio\"]', :ts, :ts), "
-                    "(16, 'team-b', 'claude_code', 'api_key', 'anthropic', 'metered', 0, 'anthropic-official', 'Team B Ant', 'https://api.anthropic.com', 'sk-team-b', 'claude-sonnet-4-6', 0, 1.0, NULL, NULL, NULL, :ts, :ts)"
+                    "(11, 'default', 'claude_code', 'api_key', 'anthropic', 'metered', false, 'anthropic-official', 'Agent API', NULL, 'sk-arc', NULL, true, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "(12, 'default', 'codex', 'api_key', 'openai_responses', 'metered', false, '__custom__', 'Custom Resp', 'https://resp.example/v1', 'sk-resp', 'gpt-5.4', false, 1.5, '{\"model\": \"openai/gpt-5.4\"}', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "(13, 'default', 'claude_code', 'subscription', NULL, 'subscription', false, '__custom__', 'Claude OAuth', NULL, NULL, NULL, false, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "(14, 'default', 'acp', 'subscription', NULL, 'subscription', false, 'antigravity', 'Antigravity', NULL, NULL, NULL, false, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "(15, 'default', 'acp', 'subscription', NULL, 'metered', false, 'acp-custom', 'My Local ACP', NULL, NULL, NULL, false, 1.0, NULL, '/usr/local/bin/my-acp', '[\"--stdio\"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "(16, 'team-b', 'claude_code', 'api_key', 'anthropic', 'metered', false, 'anthropic-official', 'Team B Ant', 'https://api.anthropic.com', 'sk-team-b', 'claude-sonnet-4-6', false, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
                 ),
-                {"ts": _TS},
             )
             conn.execute(
                 sa.text(
                     "INSERT INTO agent_sessions "
                     "(id, user_id, sdk_session_id, project_name, title, status, engine_kind, connection_id, model, archived_readonly, created_at, updated_at) VALUES "
-                    "('native-claude', 'default', 'sdk-c1', 'demo', 'Native Claude', 'idle', 'claude_code', 11, 'claude-sonnet-4-6', 0, :ts, :ts), "
-                    "('native-codex', 'default', 'sdk-x1', 'demo', 'Native Codex', 'idle', 'codex', 12, 'gpt-5.4', 0, :ts, :ts), "
-                    "('legacy-ro', 'default', 'sdk-l1', 'demo', 'Legacy RO', 'idle', 'legacy_sdk', 11, 'claude-sonnet-4-6', 1, :ts, :ts)"
+                    "('native-claude', 'default', 'sdk-c1', 'demo', 'Native Claude', 'idle', 'claude_code', 11, NULL, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "('native-codex', 'default', 'sdk-x1', 'demo', 'Native Codex', 'idle', 'codex', 12, 'gpt-5.4', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "('legacy-ro', 'default', 'sdk-l1', 'demo', 'Legacy RO', 'idle', 'legacy_sdk', 11, NULL, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
                 ),
-                {"ts": _TS},
             )
             conn.execute(
                 sa.text(
                     "INSERT INTO api_calls (user_id, project_name, call_type, model, status, started_at, provider, purpose, session_id, created_at, updated_at) VALUES "
-                    "('default', 'demo', 'text', 'gpt-5.4', 'success', :ts, 'agent-12', 'assistant_session', 'native-codex', :ts, :ts), "
-                    "('default', 'demo', 'text', 'claude-sonnet-4-6', 'success', :ts, 'anthropic', 'assistant_session', 'legacy-ro', :ts, :ts)"
+                    "('default', 'demo', 'text', 'gpt-5.4', 'success', CURRENT_TIMESTAMP, 'agent-12', 'assistant_session', 'native-codex', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "('default', 'demo', 'text', 'claude-sonnet-4-6', 'success', CURRENT_TIMESTAMP, 'anthropic', 'assistant_session', 'legacy-ro', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "('default', 'demo', 'text', 'legacy', 'success', CURRENT_TIMESTAMP, 'anthropic', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
+                    "('default', 'demo', 'text', 'pipeline', 'success', CURRENT_TIMESTAMP, 'anthropic', 'script_generation', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
                 ),
-                {"ts": _TS},
             )
             conn.execute(
                 sa.text(
-                    "INSERT INTO system_setting (key, value, updated_at) VALUES ('agent_default_connection_id', '12', :ts)"
+                    "INSERT INTO system_setting (key, value, updated_at) VALUES ('agent_default_connection_id', '11', CURRENT_TIMESTAMP)"
                 ),
-                {"ts": _TS},
             )
 
+            conn.execute(
+                sa.text(
+                    "INSERT INTO system_setting (key, value, updated_at) VALUES "
+                    "('anthropic_model', 'legacy-text', CURRENT_TIMESTAMP)"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO provider_credential "
+                    "(provider, name, api_key, billing_mode, is_active, created_at, updated_at) VALUES "
+                    "('anthropic', 'Pipeline', 'fixture-pipeline', 'metered', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                )
+            )
+            if conn.dialect.name == "postgresql":
+                conn.execute(sa.text("SELECT setval(pg_get_serial_sequence('agent_connections', 'id'), 16)"))
+
+        async with engine.begin() as ac:
+            await ac.run_sync(seed)
         with caplog.at_level(logging.WARNING):
-            command.upgrade(cfg, "head")
+            await asyncio.to_thread(command.upgrade, cfg, "head")
 
-        assert any("team-b" in rec.getMessage() for rec in caplog.records)
+        assert any("without cross-user merge" in rec.getMessage() for rec in caplog.records)
 
-        with engine.begin() as conn:
+        def verify(conn: sa.Connection) -> None:
             remaining = (
                 conn.execute(
                     sa.text("SELECT id, auth_mode, engine_kind, preset_id FROM agent_connections ORDER BY id ASC")
@@ -231,7 +270,8 @@ def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
                 (15, "local_acp", "acp"),
             ]
 
-            cols = {row[1] for row in conn.execute(sa.text("PRAGMA table_info(agent_connections)")).fetchall()}
+            assert conn.scalar(sa.text("SELECT billing_mode FROM agent_connections WHERE id = 15")) == "metered"
+            cols = {col["name"] for col in sa.inspect(conn).get_columns("agent_connections")}
             assert not ({"protocol", "api_key", "base_url", "tier_bindings", "haiku_model", "multiplier"} & cols)
 
             s_claude = (
@@ -246,6 +286,17 @@ def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
             assert s_claude["source_kind"] == "provider"
             assert s_claude["credential_type"] == "custom"
             assert s_claude["wire_protocol"] == "anthropic"
+            assert (
+                conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_provider_id'"))
+                == s_claude["provider_id"]
+            )
+            assert (
+                conn.scalar(
+                    sa.text("SELECT model_id FROM custom_provider_model WHERE provider_id = :pid"),
+                    {"pid": int(s_claude["provider_id"].split("-")[1])},
+                )
+                == "legacy-text"
+            )
             assert s_claude["state_namespace"] == "11"
             assert s_claude["connection_id"] is None
 
@@ -282,13 +333,117 @@ def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
             assert calls[0]["provider_display_name"] == "Custom Resp"
             assert calls[1]["provider"] == "legacy-anthropic"
 
+            assert [call["provider"] for call in calls[2:]] == ["legacy-anthropic", "anthropic"]
             new_id = conn.execute(
                 sa.text(
                     "INSERT INTO agent_connections (user_id, engine_kind, auth_mode, billing_mode, display_name, is_active, created_at, updated_at) "
-                    "VALUES ('default', 'codex', 'oauth', 'subscription', 'After Upgrade', 1, :ts, :ts) RETURNING id"
+                    "VALUES ('default', 'codex', 'oauth', 'subscription', 'After Upgrade', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
                 ),
-                {"ts": _TS},
             ).scalar_one()
             assert int(new_id) > 16
-    finally:
-        engine.dispose()
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_sessions (id, sdk_session_id, user_id, project_name, engine_kind, source_kind, "
+                    "provider_id, credential_type, credential_id, wire_protocol, state_namespace, created_at, updated_at) "
+                    "VALUES ('deleted', 'sdk-deleted', 'default', 'demo', 'claude_code', 'provider', 'anthropic', "
+                    "'builtin', 999, 'anthropic', '100', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                )
+            )
+
+        async with engine.begin() as ac:
+            await ac.run_sync(verify)
+        await asyncio.to_thread(command.downgrade, cfg, "e5f3b9a8c412")
+        async with engine.begin() as ac:
+            restored = (
+                await ac.execute(
+                    sa.text(
+                        "SELECT s.connection_id, c.api_key, c.model FROM agent_sessions s "
+                        "JOIN agent_connections c ON c.id = s.connection_id "
+                        "WHERE s.engine_kind != 'legacy_sdk' ORDER BY c.id"
+                    )
+                )
+            ).all()
+            assert restored == [(11, "sk-arc", "legacy-text"), (12, "sk-resp", "gpt-5.4")]
+            assert await ac.scalar(sa.text("SELECT connection_id FROM agent_sessions WHERE id = 'deleted'")) == 100
+            next_id = await ac.scalar(
+                sa.text(
+                    "INSERT INTO agent_connections (user_id, display_name, created_at, updated_at) "
+                    "VALUES ('default', 'After rollback', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
+                )
+            )
+            assert next_id > 100
+            assert (
+                await ac.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_connection_id'"))
+                == "11"
+            )
+
+
+def test_credential_migration_failure_hides_bound_parameters(alembic_at):
+    cfg, path = alembic_at("e5f3b9a8c412")
+    engine = sa.create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_connections (user_id, display_name, api_key, is_active, created_at, updated_at) "
+                "VALUES ('default', 'Fixture', 'fixture-key-redaction', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TRIGGER refuse_credential BEFORE INSERT ON custom_provider BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            )
+        )
+    engine.dispose()
+    with pytest.raises(sa.exc.IntegrityError, match="refused") as error:
+        command.upgrade(cfg, "head")
+    assert "fixture-key-redaction" not in str(error.value)
+    assert "parameters hidden" in str(error.value)
+
+
+async def test_empty_upgrade_can_downgrade_to_base(alembic_at):
+    async with _database_at("e5f3b9a8c412", alembic_at) as (cfg, engine):
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        await asyncio.to_thread(command.downgrade, cfg, "base")
+        async with engine.connect() as conn:
+            assert not await conn.run_sync(lambda sync_conn: sa.inspect(sync_conn).has_table("agent_sessions"))
+
+
+def test_default_connection_claims_inactive_matching_credential_before_active_connection(alembic_at):
+    cfg, path = alembic_at("e5f3b9a8c412")
+    engine = sa.create_engine(f"sqlite:///{path}")
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO provider_credential (provider, name, api_key, is_active, created_at, updated_at) "
+                "VALUES ('anthropic', 'Saved', 'fixture-default', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO agent_connections (id, user_id, preset_id, display_name, api_key, is_active, created_at, updated_at) VALUES "
+                "(1, 'default', 'anthropic-official', 'Active', 'fixture-active', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),"
+                "(2, 'default', 'anthropic-official', 'Default', 'fixture-default', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO system_setting (key, value, updated_at) VALUES "
+                "('agent_default_connection_id', '2', CURRENT_TIMESTAMP)"
+            )
+        )
+    command.upgrade(cfg, "head")
+    with engine.begin() as conn:
+        assert conn.execute(sa.text("SELECT name, api_key, is_active FROM provider_credential")).one() == (
+            "Saved",
+            "fixture-default",
+            True,
+        )
+        assert conn.execute(sa.text("SELECT display_name, api_key FROM custom_provider")).one() == (
+            "Active",
+            "fixture-active",
+        )
+        assert (
+            conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_provider_id'"))
+            == "anthropic"
+        )
+    engine.dispose()

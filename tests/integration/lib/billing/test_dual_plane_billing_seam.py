@@ -1,7 +1,7 @@
 """High-value Seam 2: Full-path dual-plane billing snapshot, settlement, summary, and cost estimation closure."""
 
-from __future__ import annotations
-
+import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -10,11 +10,14 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from lib.agent.pricing import AgentPricing
+from arcreel_market_core.video_backend_contract import VideoGenerationResult
+from lib.agent.session_config import resolve_session_runtime_source
 from lib.backends.providers import CallStatus
-from lib.billing.metering import Usage, token_usage
+from lib.billing.ledger import Ledger
+from lib.billing.metering import RequestTokens, Usage, token_usage
 from lib.billing.multipliers import get_default_provider_multiplier, set_provider_multiplier
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
+from lib.catalog import query as catalog
 from lib.db.base import Base
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
@@ -76,8 +79,8 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
                         "is_enabled": True,
                     },
                     {
-                        "model_id": "gpt-image-1.5",
-                        "display_name": "GPT Image 1.5",
+                        "model_id": "grok-imagine-image",
+                        "display_name": "Grok Imagine Image",
                         "endpoint": "openai-image",
                         "is_default": True,
                         "is_enabled": True,
@@ -113,7 +116,7 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
             image_call_id = await repo.start_call(
                 project_name="demo",
                 call_type="image",
-                model="gpt-image-1.5",
+                model="grok-imagine-image",
                 provider=sub_cp_pid,
                 resolution="1024x1024",
             )
@@ -134,6 +137,29 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
             )
             await db.commit()
 
+            source = await resolve_session_runtime_source(
+                db,
+                source_kind="provider",
+                provider_id="ark-agent-plan",
+                credential_type="builtin",
+                credential_id=sub_cred_id,
+                wire_protocol="anthropic",
+                model="doubao-seed-evolving",
+            )
+            ledger = Ledger(session_factory=factory)
+            consumed = {}
+
+            async def consume_then_stop(error, status):
+                async with ledger.record(
+                    project_name="demo", call_type="text", model="doubao-seed-evolving", provider="ark-agent-plan"
+                ) as call:
+                    call.record_request(RequestTokens(input_tokens=500, output_tokens=40))
+                    consumed[call.call_id] = status
+                    raise error()
+
+            for error, status in ((asyncio.CancelledError, CallStatus.CANCELLED), (RuntimeError, CallStatus.FAILED)):
+                with pytest.raises(error):
+                    await consume_then_stop(error, status)
             await CredentialRepository(db).delete(sub_cred_id)
             await set_provider_multiplier(db, "anthropic", 0.5)
             await db.commit()
@@ -145,18 +171,20 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
                     usage=(Usage(quantities=token_usage(input_tokens=1000, output_tokens=500)),)
                 ),
             )
-            await repo.finish_call(
-                video_call_id,
-                status=CallStatus.SUCCESS,
-                settlement=SettlementInput(
-                    usage=(Usage(quantities={"seconds": 4}, dimensions={"resolution": "720p"}),)
-                ),
+            video = VideoGenerationResult(tmp_path / "video.mp4", sub_cp_pid, "sora-2-pro", 4)
+            assert (
+                await ledger.resume_success(
+                    call_id=video_call_id,
+                    result=video,
+                    usage=Usage(quantities={"output_seconds": 4}, dimensions={"resolution": "720p"}),
+                )
+                == 1
             )
             await repo.finish_call(
                 image_call_id,
                 status=CallStatus.SUCCESS,
                 settlement=SettlementInput(
-                    usage=(Usage(quantities={"images": 1}, dimensions={"resolution": "1024x1024"}),)
+                    usage=(Usage(quantities={"output_images": 1}, dimensions={"resolution": "1024x1024"}),)
                 ),
             )
             await repo.finish_call(
@@ -166,21 +194,15 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
                     usage=(Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),)
                 ),
             )
-            await repo.settle_interrupted_pending_calls(
-                taskless_started_before=datetime.now(UTC) + timedelta(minutes=1)
-            )
+            await ledger.settle_interrupted_calls(taskless_started_before=datetime.now(UTC) + timedelta(minutes=1))
 
-            await repo.record_agent_turn(
+            await ledger.record_agent_turn(
                 project_name="demo",
                 session_id="sess-1",
                 prompt="hello",
                 user_id="default",
                 provider="ark-agent-plan",
-                pricing=AgentPricing(
-                    provider_id="ark-agent-plan",
-                    source_kind="builtin",
-                    billing_mode="subscription",
-                ),
+                pricing=source.pricing,
                 status=CallStatus.SUCCESS,
                 billing_mode="subscription",
                 calls=[
@@ -195,11 +217,48 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
                     )
                 ],
             )
+            await ledger.record_agent_turn(
+                project_name="demo",
+                session_id="sess-1-cancelled",
+                prompt="stop",
+                user_id="default",
+                provider="ark-agent-plan",
+                pricing=source.pricing,
+                status=CallStatus.CANCELLED,
+                billing_mode="subscription",
+                calls=[
+                    AgentModelCall(
+                        model="doubao-seed-evolving",
+                        requests=(Usage(quantities=token_usage(input_tokens=300, output_tokens=100)),),
+                        input_tokens=300,
+                        output_tokens=100,
+                        cache_read_tokens=0,
+                        cache_write_5m_tokens=0,
+                        cache_write_1h_tokens=0,
+                    )
+                ],
+            )
             await db.commit()
 
             by_id = {row.id: row for row in (await db.execute(select(ApiCall))).scalars().all()}
-            for sub_id in (text_call_id, video_call_id, image_call_id, interrupted_call_id):
+            agent_id = next(row.id for row in by_id.values() if row.session_id == "sess-1")
+            agent_cancelled_id = next(row.id for row in by_id.values() if row.session_id == "sess-1-cancelled")
+            failed_text_id = next(cid for cid, st in consumed.items() if st == CallStatus.FAILED)
+            cancelled_text_id = next(cid for cid, st in consumed.items() if st == CallStatus.CANCELLED)
+            assert by_id[failed_text_id].status == CallStatus.FAILED
+            assert by_id[failed_text_id].input_tokens == 500
+            assert by_id[cancelled_text_id].status == CallStatus.CANCELLED
+            assert by_id[cancelled_text_id].billing_mode == "subscription"
+            assert by_id[cancelled_text_id].cost_amount is None
+            assert by_id[cancelled_text_id].unpriced_reason is None
+            assert by_id[interrupted_call_id].status == CallStatus.FAILED
+            assert by_id[interrupted_call_id].billing_mode == "subscription"
+            assert by_id[interrupted_call_id].cost_amount is None
+            assert by_id[interrupted_call_id].unpriced_reason is None
+            for sub_id in (text_call_id, video_call_id, image_call_id, agent_id, agent_cancelled_id, failed_text_id):
                 row = by_id[sub_id]
+                assert row.api_equivalent_cost is not None
+                assert row.api_equivalent_cost > 0
                 assert row.billing_mode == "subscription"
                 assert row.cost_amount is None
                 assert row.unpriced_reason is None
@@ -220,8 +279,8 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
             assert kpi["cost"] == {"USD": pytest.approx(6.0)}
             assert kpi["unpriced_calls"] == 0
             sub_plane = cast(dict[str, Any], summary["subscription"])
-            assert sub_plane["calls"] == 5
-            assert sub_plane["text_calls"] == 2
+            assert sub_plane["calls"] == 8
+            assert sub_plane["text_calls"] == 5
             assert sub_plane["image_calls"] == 1
             assert sub_plane["video_calls"] == 2
             assert sub_plane["media_calls"] == 3
@@ -230,17 +289,46 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
         await engine.dispose()
 
 
-def test_video_quote_and_batch_admission_recognize_subscription_plane() -> None:
+async def test_video_quote_and_batch_admission_recognize_subscription_plane(session_factory) -> None:
     from lib.custom_provider.metering import CustomPriceSource
     from lib.db.repositories.custom_provider_repo import CustomModelPricing
     from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE, UnitAdmissionTicket
-    from lib.generation.generation_result import GenerationAction, GenerationProblem, GenerationSelectionMode
+    from lib.generation.generation_result import (
+        GenerationAction,
+        GenerationProblem,
+        GenerationSelection,
+        GenerationSelectionMode,
+    )
     from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
+    from server.services.admission.storyboard_batch import (
+        StoryboardVideoBatchPlan,
+        estimate_storyboard_video_batch_cost,
+    )
+    from server.services.admission.video_quote import quote_sheet
 
+    async with session_factory() as db:
+        cp = await CustomProviderRepository(db).create_provider(
+            display_name="Plan",
+            discovery_format="openai",
+            base_url="https://relay.example",
+            api_key="fixture",
+            billing_mode="subscription",
+            models=[
+                {
+                    "model_id": "sora-2-pro",
+                    "display_name": "Video",
+                    "endpoint": "openai-video",
+                    "is_default": True,
+                    "is_enabled": True,
+                    "entry_binding": "openai/sora-2-pro",
+                }
+            ],
+        )
+        await db.commit()
     req_facts = VideoRequestFacts(
         route="storyboard",
         generation_type="i2v",
-        provider_id="custom-9",
+        provider_id=f"custom-{cp.id}",
         model_id="sora-2-pro",
         resolution="720p",
         supported_durations=(4, 8),
@@ -300,3 +388,65 @@ def test_video_quote_and_batch_admission_recognize_subscription_plane() -> None:
     assert len(tiers) == 1
     assert tiers[0].unpriced_count == 0
     assert tiers[0].cost_amount is None
+
+    tier = tiers[0].to_payload()
+    assert tier["subscription_count"] == 1
+    assert tier["api_equivalent_amount"] == quote.api_equivalent_amount
+    assert tier["api_equivalent_currency"] == quote.currency
+    sheet = quote_sheet(admission)
+    assert sheet.unpriced_count == 0
+    assert sheet.estimated_total == {}
+    assert "套餐包含" in sheet.summary()
+    estimate = await estimate_storyboard_video_batch_cost(
+        StoryboardVideoBatchPlan(
+            script_file="script.json",
+            selection=GenerationSelection(GenerationSelectionMode.EXPLICIT),
+            states={},
+            skips=(),
+            specs=(),
+            admission=admission,
+            facts_by_unit={"u-1": req_facts},
+            durations={"u-1": 4},
+        ),
+        session_factory,
+    )
+    assert estimate.total == {}
+    assert estimate.unpriced_count == 0
+
+
+@pytest.mark.parametrize("removed", [True, False], ids=["deleted", "edited"])
+@pytest.mark.parametrize("billing_mode", ["metered", "subscription"])
+async def test_builtin_call_freezes_user_model_price_inputs(session_factory, removed, billing_mode):
+    model = catalog.UserAddedModel(
+        "anthropic", "fixture-alias", "text", multiplier=2.5, entry_binding="anthropic/claude-sonnet-4-6"
+    )
+    catalog.install_user_added_models([model])
+    try:
+        async with session_factory() as db:
+            repo = UsageRepository(db)
+            await set_provider_multiplier(db, "anthropic", 2.0)
+            call_id = await repo.start_call(
+                project_name="demo",
+                provider="anthropic",
+                model=model.model_id,
+                call_type="text",
+                billing_mode=billing_mode,
+            )
+            catalog.install_user_added_models([] if removed else [replace(model, multiplier=0)])
+            await repo.finish_call(
+                call_id,
+                status=CallStatus.SUCCESS,
+                settlement=SettlementInput(
+                    usage=(Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),)
+                ),
+            )
+            row = await db.get(ApiCall, call_id)
+            assert row is not None
+            if billing_mode == "subscription":
+                assert row.cost_amount is None
+                assert row.api_equivalent_cost == pytest.approx(3.0)
+            else:
+                assert row.cost_amount == pytest.approx(15.0)
+                assert row.api_equivalent_cost is None
+    finally:
+        catalog.install_user_added_models([])

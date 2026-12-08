@@ -9,7 +9,24 @@ import { usageRecordToView } from "./usage-record-view";
 const providerLabel = (provider: string | null) =>
   provider === "google" ? "Google" : (provider ?? "—");
 
-describe("RecordRow compact layout", () => {
+describe("RecordRow", () => {
+  it("labels the API equivalent of a subscription call as an estimate", () => {
+    render(
+      <table>
+        <tbody>
+          <RecordRow
+            record={usageRecordToView(makeUsageRecord({
+              billing_mode: "subscription", cost_amount: null, api_equivalent_cost: 1.23,
+            }))}
+            layout="table"
+            providerLabel={providerLabel}
+          />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByText(/套餐包含（约 .*1.23）/)).toBeInTheDocument();
+  });
+
   it("stacks target and model and opens the detail from anywhere on the row", async () => {
     const onOpenDetail = vi.fn();
     render(

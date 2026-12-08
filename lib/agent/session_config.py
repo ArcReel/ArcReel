@@ -585,6 +585,7 @@ async def _resolve_builtin_binding_from_credential(
     billing_mode = _normalize_billing(cred.billing_mode, default=meta.default_billing_mode)
     multiplier = await get_provider_multiplier(session, provider_id)
     entry = catalog.provider_model_entry(provider_id, model, "text") if model else None
+    target = catalog.provider_model_price(provider_id, model, "text") if model else None
     binding = UpstreamApiBinding(
         provider_id=provider_id,
         credential_type="builtin",
@@ -599,7 +600,7 @@ async def _resolve_builtin_binding_from_credential(
         provider_id=provider_id,
         source_kind="builtin",
         multiplier=multiplier,
-        model_multiplier=1.0,
+        model_multiplier=target.multiplier if target is not None else 1.0,
         entry_binding=entry.key.ref if entry is not None else None,
         billing_mode=billing_mode,
     )
@@ -780,6 +781,7 @@ async def _resolve_provider_target_for_channel(
     preserve_credential_id: int | None = None,
     preserve_credential_type: AgentCredentialType | None = None,
     preserve_state_namespace: str | None = None,
+    strict_preserve_credential: bool = False,
 ) -> tuple[AgentSessionConfig, UpstreamApiBinding, AgentPricing, AgentModelCapability]:
     """Validate and resolve a unified API provider ``(provider_id, model, wire_protocol, engine_kind)`` target."""
     if is_custom_provider(provider_id):
@@ -834,6 +836,10 @@ async def _resolve_provider_target_for_channel(
         candidate = await cred_repo.get_by_id(preserve_credential_id)
         if candidate is not None and candidate.provider == provider_id:
             cred = candidate
+        elif strict_preserve_credential:
+            raise MissingAgentConnectionError(
+                provider_id=provider_id, credential_type="builtin", credential_id=preserve_credential_id
+            )
     if cred is None:
         cred = await cred_repo.get_active(provider_id)
     if cred is None:
@@ -1210,6 +1216,7 @@ async def resolve_switch_target(
                     preserve_credential_id=preserve_cred_id,
                     preserve_credential_type=preserve_cred_type,
                     preserve_state_namespace=preserve_ns,
+                    strict_preserve_credential=not source_changed and not provider_id_provided,
                 )
             except InvalidAgentConnectionSelectionError:
                 resolved_cfg, binding, pricing, cap = await _resolve_provider_target_for_channel(
@@ -1222,6 +1229,7 @@ async def resolve_switch_target(
                     preserve_credential_id=preserve_cred_id,
                     preserve_credential_type=preserve_cred_type,
                     preserve_state_namespace=preserve_ns,
+                    strict_preserve_credential=not source_changed and not provider_id_provided,
                 )
         else:
             resolved_cfg, binding, pricing, cap = await _resolve_provider_target_for_channel(
@@ -1234,6 +1242,7 @@ async def resolve_switch_target(
                 preserve_credential_id=preserve_cred_id,
                 preserve_credential_type=preserve_cred_type,
                 preserve_state_namespace=preserve_ns,
+                strict_preserve_credential=not source_changed and not provider_id_provided,
             )
 
         target_engine = resolved_cfg.engine_kind

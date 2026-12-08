@@ -181,6 +181,8 @@ async def test_session_defaults_supports_unified_provider_and_clears_on_activate
             "model": "claude-sonnet-4-6",
             "wire_protocol": "anthropic",
             "engine_kind": "claude_code",
+            "reasoning_effort": "high",
+            "permission_mode": "auto",
         },
     )
     assert saved.status_code == 200
@@ -195,6 +197,18 @@ async def test_session_defaults_supports_unified_provider_and_clears_on_activate
     assert cap.status_code == 200
     assert cap.json()["provider_id"] == "anthropic"
 
+    first = await agent_config_client.post(
+        "/api/v1/agent/connections",
+        json={
+            "auth_mode": "oauth",
+            "engine_kind": "claude_code",
+            "display_name": "First direct",
+        },
+    )
+    assert first.status_code == 201
+    assert first.json()["is_active"]
+    preserved = (await agent_config_client.get("/api/v1/agent/session-defaults")).json()
+    assert preserved == saved.json()
     active = (
         await agent_config_client.post(
             "/api/v1/agent/connections",
@@ -202,6 +216,8 @@ async def test_session_defaults_supports_unified_provider_and_clears_on_activate
         )
     ).json()
     defaults = (await agent_config_client.get("/api/v1/agent/session-defaults")).json()
+    assert defaults["reasoning_effort"] is None
+    assert defaults["permission_mode"] == "auto"
     assert defaults["source_kind"] == "direct"
     assert defaults["connection_id"] == active["id"]
 

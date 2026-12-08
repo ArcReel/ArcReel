@@ -119,6 +119,9 @@ class BatchConfirmationTier:
     cost_amount: float | None
     cost_currency: str | None
     unpriced_count: int = 0
+    subscription_count: int = 0
+    api_equivalent_amount: float | None = None
+    api_equivalent_currency: str | None = None
 
     @property
     def unit_count(self) -> int:
@@ -132,6 +135,9 @@ class BatchConfirmationTier:
             "cost_amount": self.cost_amount,
             "cost_currency": self.cost_currency,
             "unpriced_count": self.unpriced_count,
+            "subscription_count": self.subscription_count,
+            "api_equivalent_amount": self.api_equivalent_amount,
+            "api_equivalent_currency": self.api_equivalent_currency,
         }
 
 
@@ -195,15 +201,19 @@ class BatchAdmission:
             grouped.setdefault(ticket.request_duration_seconds, []).append(ticket)
         tiers: list[BatchConfirmationTier] = []
         for seconds, members in sorted(grouped.items(), key=lambda pair: (pair[0] is None, pair[0])):
-            billable = [
-                member
-                for member in members
-                if not (
-                    isinstance(member.request_cost, Mapping)
-                    and member.request_cost.get("billing_mode") == "subscription"
-                )
-            ]
-            quoted = [(_cost_amount(member.request_cost), _cost_currency(member.request_cost)) for member in billable]
+            quoted = []
+            equivalent = []
+            for member in members:
+                cost = member.request_cost
+                if cost and cost.get("billing_mode") == "subscription":
+                    equivalent.append((_cost_amount(cost, "api_equivalent_amount"), _cost_currency(cost)))
+                else:
+                    quoted.append((_cost_amount(cost), _cost_currency(cost)))
+            equivalent_currencies = {currency for _, currency in equivalent}
+            equivalent_currency = equivalent[0][1] if len(equivalent_currencies) == 1 else None
+            equivalent_amount = None
+            if equivalent_currency and all(amount is not None for amount, _ in equivalent):
+                equivalent_amount = sum(amount for amount, _ in equivalent if amount is not None)
             priced = [(amount, currency) for amount, currency in quoted if amount is not None and currency is not None]
             currencies = {currency for _, currency in priced}
             total = sum(amount for amount, _ in priced) if len(currencies) == 1 else None
@@ -214,6 +224,9 @@ class BatchAdmission:
                     cost_amount=total,
                     cost_currency=next(iter(currencies)) if len(currencies) == 1 else None,
                     unpriced_count=len(quoted) - len(priced),
+                    subscription_count=len(equivalent),
+                    api_equivalent_amount=equivalent_amount,
+                    api_equivalent_currency=equivalent_currency,
                 )
             )
         return tuple(tiers)
@@ -330,10 +343,10 @@ def batch_admission_withheld_problem(holding_unit_ids: Sequence[str]) -> Generat
     )
 
 
-def _cost_amount(cost: Mapping[str, object] | None) -> float | None:
+def _cost_amount(cost: Mapping[str, object] | None, field: str = "amount") -> float | None:
     if cost is None:
         return None
-    amount = cost.get("amount")
+    amount = cost.get(field)
     return float(amount) if isinstance(amount, (int, float)) and not isinstance(amount, bool) else None
 
 

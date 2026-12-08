@@ -28,7 +28,7 @@ import type {
 } from "@/types/agent-connection";
 import { errMsg, voidCall } from "@/utils/async";
 
-export function CredentialsSection() {
+export function CredentialsSection({ onChange }: { onChange?: () => void }) {
   const { t } = useTranslation("dashboard");
 
   const [connections, setConnections] = useState<AgentConnection[]>([]);
@@ -64,8 +64,9 @@ export function CredentialsSection() {
 
   const afterChange = useCallback(async () => {
     await loadConnections();
+    onChange?.();
     voidCall(useConfigStatusStore.getState().refresh());
-  }, [loadConnections]);
+  }, [loadConnections, onChange]);
 
   const handleCreate = useCallback(
     async (req: CreateAgentConnectionRequest) => {

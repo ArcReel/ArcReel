@@ -180,11 +180,6 @@ class AssistantService:
 
             meta = await self._service._ensure_session_config_initialized(meta)
             try:
-                await self._service._require_session_connection_exists(meta)
-            except MissingAgentConnectionError as exc:
-                raise WakeupBlockedError("connection_deleted", str(exc)) from exc
-
-            try:
                 receipt = await self._service.session_manager.send_wakeup_message(
                     envelope.origin_session_id,
                     envelope.summary_text,
@@ -517,7 +512,6 @@ class AssistantService:
                     if existing_accepted is not None:
                         return self._accepted_response(session_id, existing_accepted)
                 meta = await self._ensure_session_config_initialized(meta)
-                await self._require_session_connection_exists(meta)
                 prompt = self._prepare_content(content, images)
                 accepted = await self.session_manager.send_message(
                     session_id,

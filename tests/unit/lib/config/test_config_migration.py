@@ -51,8 +51,9 @@ async def test_migrate_system_settings(db_session: AsyncSession, json_file: Path
     assert val == "gemini-vertex/veo-3.1-fast-generate-001"
     val = await repo.get("default_image_backend")
     assert val == "gemini-aistudio/gemini-3.1-flash-image-preview"
-    val = await repo.get("anthropic_api_key")
-    assert val == "sk-ant-test"
+    settings = await repo.get_all()
+    assert "anthropic_api_key" not in settings
+    assert "anthropic_base_url" not in settings
 
 
 async def test_migrate_renames_file(db_session: AsyncSession, json_file: Path):

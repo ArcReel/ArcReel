@@ -661,6 +661,8 @@ async def estimate_storyboard_video_batch_cost(
         except ValueError:
             unpriced += 1
             continue
+        if quote.billing_mode == "subscription":
+            continue
         if quote.amount is None or quote.currency is None:
             unpriced += 1
             continue

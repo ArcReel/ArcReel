@@ -7,15 +7,14 @@ from typing import Literal, cast
 
 from arcreel_catalog_core import AGENT_WIRE_PROTOCOLS as VALID_WIRE_PROTOCOLS
 from arcreel_catalog_core import AgentWireProtocol as WireProtocol
+from lib.config.registry import VALID_BILLING_MODES, BillingMode
 
 EngineKind = Literal["claude_code", "codex", "acp", "pi", "fake", "legacy_sdk"]
 AuthMode = Literal["oauth", "local_acp"]
-BillingMode = Literal["metered", "subscription"]
 AgentSourceKind = Literal["provider", "direct"]
 AgentCredentialType = Literal["builtin", "custom"]
 
 VALID_AUTH_MODES: frozenset[str] = frozenset({"oauth", "local_acp"})
-VALID_BILLING_MODES: frozenset[str] = frozenset({"metered", "subscription"})
 VALID_SOURCE_KINDS: frozenset[str] = frozenset({"provider", "direct"})
 VALID_CREDENTIAL_TYPES: frozenset[str] = frozenset({"builtin", "custom"})
 VALID_OAUTH_ENGINE_KINDS: frozenset[str] = frozenset({"claude_code", "codex", "acp"})

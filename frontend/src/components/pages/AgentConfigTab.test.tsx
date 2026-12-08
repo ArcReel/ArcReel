@@ -56,6 +56,11 @@ function makeConnection(overrides?: Partial<AgentConnection>): AgentConnection {
 }
 
 function setupBaseMocks(opts?: { credentials?: AgentConnection[] }) {
+  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue({
+    connection_id: null, model: null, reasoning_effort: null, permission_mode: "auto",
+    reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: false,
+  });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: opts?.credentials ?? [], provider_groups: [] });
   vi.spyOn(API, "getSystemConfig").mockResolvedValue(makeConfigResponse());
   vi.spyOn(API, "listAgentConnections").mockResolvedValue({
     connections: opts?.credentials ?? [],
@@ -120,6 +125,20 @@ describe("AgentConfigTab", () => {
     const acpItem = screen.getByRole("listitem", { name: "My ACP CLI" });
     expect(within(acpItem).getByText("本地 ACP 命令")).toBeInTheDocument();
     expect(within(acpItem).getByText("/usr/local/bin/my-acp --stdio")).toBeInTheDocument();
+  });
+
+  it("saves a direct connection as the new-session default", async () => {
+    const connection = makeConnection();
+    setupBaseMocks({ credentials: [connection] });
+    const saved = await API.getAgentSessionDefaults();
+    vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({ ...saved, connection_id: connection.id });
+    const user = userEvent.setup();
+    renderSection();
+    const section = await screen.findByRole("region", { name: "新会话默认设置" });
+    await user.click(within(section).getByTestId("agent-model-switcher-trigger"));
+    await user.click(await screen.findByTestId("agent-model-switcher-apply"));
+    await waitFor(() => expect(within(section).getByText(connection.display_name)).toBeInTheDocument());
+    expect(API.updateAgentSessionDefaults).toHaveBeenCalledWith({ source_kind: "direct", connection_id: connection.id, model: null });
   });
 
   it("删除智能体接入先经确认，确认后从列表移除", async () => {

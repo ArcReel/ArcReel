@@ -6,11 +6,10 @@ import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, and_, case, func, null, or_, select, update
 
-from lib.agent.pricing import AgentPricing
 from lib.backends.providers import CALL_TYPE_TEXT, CallPurpose, CallStatus, CallType
 from lib.billing.call_failure import CallErrorCode
 from lib.billing.catalog_pricing import (
@@ -22,6 +21,7 @@ from lib.billing.catalog_pricing import (
 from lib.billing.metering import Priced, UnpricedReason, Usage
 from lib.billing.multipliers import get_provider_multiplier
 from lib.billing.usage_summary import UsageFilterOptions, UsageSummaryRow
+from lib.catalog import query as catalog
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.db.base import DEFAULT_USER_ID, as_utc, utc_now
 from lib.db.models.api_call import ApiCall
@@ -32,6 +32,9 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.display_names import provider_display_names
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.i18n import DEFAULT_LOCALE
+
+if TYPE_CHECKING:
+    from lib.agent.pricing import AgentPricing
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +210,7 @@ class UsageRepository(BaseRepository):
         *,
         provider: str | None,
         model: str,
+        call_type: str,
         explicit_billing_mode: str | None = None,
     ) -> tuple[str, str | None]:
         """在 ``start_call`` 时刻冻结计费平面（metered / subscription）与倍率/条目绑定快照。"""
@@ -224,6 +228,10 @@ class UsageRepository(BaseRepository):
                 else:
                     spec = PROVIDER_REGISTRY.get(provider_id)
                     billing_mode = spec.default_billing_mode if spec is not None else "metered"
+            target = catalog.provider_model_price(provider_id, model, call_type)
+            entry = catalog.provider_model_entry(provider_id, model, call_type)
+            snapshot["model_multiplier"] = target.multiplier if target is not None else 1.0
+            snapshot["entry_binding"] = entry.key.ref if entry is not None else None
             snapshot["provider_multiplier"] = await get_provider_multiplier(self.session, provider_id)
         elif provider_id and is_custom_provider(provider_id):
             cp_repo = CustomProviderRepository(self.session)
@@ -269,6 +277,7 @@ class UsageRepository(BaseRepository):
         resolved_billing_mode, snapshot_json = await self._resolve_billing_plane_and_snapshot(
             provider=provider,
             model=model,
+            call_type=call_type,
             explicit_billing_mode=billing_mode,
         )
 
@@ -366,81 +375,57 @@ class UsageRepository(BaseRepository):
         unpriced_reason: str | None = None
         provider = row.provider or ""
 
-        if is_subscription:
-            if settlement.cost_amount is not None:
-                if settlement.cost_amount > 0:
-                    api_equivalent_cost = settlement.cost_amount
-                    currency = settlement.currency or base_currency
-            elif auto_calc and is_builtin_provider(provider):
+        if settlement.cost_amount is not None:
+            if not is_subscription:
+                cost_amount = settlement.cost_amount
+                currency = settlement.currency or base_currency
+            elif settlement.cost_amount > 0:
+                api_equivalent_cost = settlement.cost_amount
+                currency = settlement.currency or base_currency
+        elif auto_calc and (is_builtin_provider(provider) or is_custom_provider(provider)):
+            frozen = snapshot or {}
+            provider_mult = frozen.get("provider_multiplier")
+            if is_subscription:
+                provider_mult = 1.0
+            elif not isinstance(provider_mult, int | float):
+                provider_mult = await get_provider_multiplier(self.session, provider)
+            model_mult = frozen.get("model_multiplier")
+            if not isinstance(model_mult, int | float):
+                model_mult = None
+            entry_binding = frozen.get("entry_binding")
+            if not isinstance(entry_binding, str):
+                entry_binding = None
+            if is_builtin_provider(provider):
                 cost = price_builtin_call(
                     provider=provider,
                     model=row.model or "",
                     media_type=row.call_type,
                     requests=settlement.usage,
-                    provider_multiplier=1.0,
+                    provider_multiplier=provider_mult,
+                    model_multiplier=1.0 if is_subscription else model_mult,
+                    entry_binding=entry_binding,
                 )
-                if isinstance(cost, Priced):
-                    api_equivalent_cost, currency = cost.amount, cost.currency
-            elif auto_calc and is_custom_provider(provider):
-                if snapshot is not None and "entry_binding" in snapshot:
-                    entry_binding = snapshot.get("entry_binding")
-                else:
+            else:
+                if "entry_binding" not in frozen:
                     pricing = await CustomProviderRepository(self.session).resolve_pricing(provider, row.model or "")
-                    entry_binding = pricing.entry_binding
+                    entry_binding, model_mult = pricing.entry_binding, pricing.multiplier
                 cost = price_custom_call(
                     model=row.model or "",
                     media_type=row.call_type,
-                    entry_binding=entry_binding if isinstance(entry_binding, str) else None,
                     requests=settlement.usage,
-                    provider_multiplier=1.0,
-                    model_multiplier=1.0,
+                    provider_multiplier=provider_mult,
+                    model_multiplier=1.0 if is_subscription or model_mult is None else model_mult,
+                    entry_binding=entry_binding,
                 )
-                if isinstance(cost, Priced):
-                    api_equivalent_cost, currency = cost.amount, cost.currency
-        elif settlement.cost_amount is not None:
-            cost_amount = settlement.cost_amount
-            currency = settlement.currency or base_currency
-        elif auto_calc and is_builtin_provider(provider):
-            provider_mult = (
-                float(snapshot["provider_multiplier"])
-                if snapshot is not None and isinstance(snapshot.get("provider_multiplier"), int | float)
-                else await get_provider_multiplier(self.session, provider)
-            )
-            cost = price_builtin_call(
-                provider=provider,
-                model=row.model or "",
-                media_type=row.call_type,
-                requests=settlement.usage,
-                provider_multiplier=provider_mult,
-            )
             if isinstance(cost, Priced):
-                cost_amount, currency = cost.amount, cost.currency
-            else:
+                currency = cost.currency
+                if is_subscription:
+                    api_equivalent_cost = cost.amount
+                else:
+                    cost_amount = cost.amount
+            elif not is_subscription:
                 cost_amount, unpriced_reason = None, str(cost.reason)
-        elif auto_calc and is_custom_provider(provider):
-            if snapshot is not None and "provider_multiplier" in snapshot and "model_multiplier" in snapshot:
-                provider_mult = float(snapshot["provider_multiplier"])
-                model_mult = float(snapshot["model_multiplier"])
-                raw_binding = snapshot.get("entry_binding")
-                entry_binding = raw_binding if isinstance(raw_binding, str) else None
-            else:
-                pricing = await CustomProviderRepository(self.session).resolve_pricing(provider, row.model or "")
-                provider_mult = await get_provider_multiplier(self.session, provider)
-                model_mult = pricing.multiplier
-                entry_binding = pricing.entry_binding
-            cost = price_custom_call(
-                model=row.model or "",
-                media_type=row.call_type,
-                entry_binding=entry_binding,
-                requests=settlement.usage,
-                provider_multiplier=provider_mult,
-                model_multiplier=model_mult,
-            )
-            if isinstance(cost, Priced):
-                cost_amount, currency = cost.amount, cost.currency
-            else:
-                cost_amount, unpriced_reason = None, str(cost.reason)
-        elif auto_calc:
+        elif auto_calc and not is_subscription:
             cost_amount, unpriced_reason = None, str(UnpricedReason.NO_ENTRY)
 
         return _SettledCall(
@@ -636,6 +621,7 @@ class UsageRepository(BaseRepository):
                     model=call.model,
                     media_type=CALL_TYPE_TEXT,
                     requests=call.requests,
+                    model_multiplier=1.0 if is_subscription else pricing.model_multiplier,
                     provider_multiplier=1.0 if is_subscription else pricing.multiplier,
                 )
                 if not isinstance(cost, Priced):
@@ -643,7 +629,7 @@ class UsageRepository(BaseRepository):
                         model=call.model,
                         entry_binding=pricing.entry_binding_for(call.model),
                         requests=call.requests,
-                        multiplier=1.0 if is_subscription else pricing.multiplier,
+                        multiplier=1.0 if is_subscription else pricing.multiplier * pricing.model_multiplier,
                     )
             elif pricing.source_kind == "custom":
                 cost = price_custom_call(

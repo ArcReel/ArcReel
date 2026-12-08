@@ -1,7 +1,5 @@
 """Agent upstream API binding, subprocess Anthropic env synthesis, and turn pricing snapshot."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Literal
 
