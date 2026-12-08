@@ -64,6 +64,10 @@ class DelegateTaskRequest(BaseModel):
             raise ValueError("mode='async' 不接受 timeout_seconds 参数")
         if self.connection_id is not None and self.provider_id is not None:
             raise ValueError("connection_id 与 provider_id 不能同时指定")
+        if self.role == "general" and (self.connection_id is not None or self.provider_id is not None):
+            raise ValueError(
+                "role='general' 仅允许继承父会话凭据，禁止跨供应商或跨直连切换来源（跨源委派仅限只读 role='review'）"
+            )
         for field_name, limit in (
             ("title", 200),
             ("connection_id", 128),

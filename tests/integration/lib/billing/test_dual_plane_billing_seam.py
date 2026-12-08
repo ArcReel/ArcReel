@@ -594,6 +594,32 @@ async def test_primary_model_catalog_alias_keeps_frozen_binding_and_multiplier(s
         assert row.cost_amount == pytest.approx(1.0 * model_multiplier)
 
 
+def test_agent_pricing_separates_model_name_alias_identity_from_explicit_entry_binding():
+    from lib.agent.pricing import AgentPricing
+
+    haiku_bound_to_opus = AgentPricing(
+        provider_id="custom-1",
+        source_kind="custom",
+        model="claude-haiku-4-5",
+        model_multiplier=0.0,
+        entry_binding="anthropic/claude-opus-4-6",
+    )
+    assert haiku_bound_to_opus.matches_model("claude-haiku-4-5-20251001") is True
+    assert haiku_bound_to_opus.entry_binding_for("claude-haiku-4-5-20251001") == "anthropic/claude-opus-4-6"
+    assert haiku_bound_to_opus.model_multiplier_for("claude-haiku-4-5-20251001") == 0.0
+
+    sonnet_bound_to_haiku = AgentPricing(
+        provider_id="anthropic",
+        source_kind="builtin",
+        model="claude-sonnet-4-6",
+        model_multiplier=2.0,
+        entry_binding="anthropic/claude-haiku-4-5",
+    )
+    assert sonnet_bound_to_haiku.matches_model("claude-haiku-4-5-20251001") is False
+    assert sonnet_bound_to_haiku.entry_binding_for("claude-haiku-4-5-20251001") is None
+    assert sonnet_bound_to_haiku.model_multiplier_for("claude-haiku-4-5-20251001") == 1.0
+
+
 @pytest.mark.parametrize("model_multiplier", [2.5, 0.0])
 def test_builtin_subscription_video_quote_excludes_model_multiplier(model_multiplier):
     from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts

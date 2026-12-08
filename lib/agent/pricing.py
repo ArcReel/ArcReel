@@ -55,11 +55,7 @@ class AgentPricing:
         reported_entry = catalog.find_entry(model, media_type="text")
         if reported_entry is None:
             return False
-        primary_entry = catalog.find_entry(
-            self.model,
-            media_type="text",
-            binding=catalog.binding_key(self.entry_binding, "text"),
-        )
+        primary_entry = catalog.find_entry(self.model, media_type="text")
         return primary_entry is not None and reported_entry.key == primary_entry.key
 
     def entry_binding_for(self, model: str | None = None) -> str | None:

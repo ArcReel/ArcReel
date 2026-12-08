@@ -251,6 +251,8 @@ async def send_message(
         return await service.send_or_create(project_name, req.content, **kwargs)
     except SessionArchivedError as exc:
         raise ConflictError("agent_session_archived_readonly") from exc
+    except SessionBusyError as exc:
+        raise ConflictError("agent_session_busy_credential_rotated") from exc
     except MissingAgentConnectionError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
@@ -400,6 +402,8 @@ async def rewrite_message(
         )
     except SessionArchivedError as exc:
         raise ConflictError("agent_session_archived_readonly") from exc
+    except SessionBusyError as exc:
+        raise ConflictError("agent_session_busy_credential_rotated") from exc
     except MissingAgentConnectionError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
@@ -468,6 +472,8 @@ async def branch_from_summary(
         )
     except SessionArchivedError as exc:
         raise ConflictError("agent_session_archived_readonly") from exc
+    except SessionBusyError as exc:
+        raise ConflictError("agent_session_busy_credential_rotated") from exc
     except MissingAgentConnectionError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:
@@ -643,6 +649,8 @@ async def _act_on_queued_message(
         return await action(get_assistant_service())
     except SessionArchivedError as exc:
         raise ConflictError("agent_session_archived_readonly") from exc
+    except SessionBusyError as exc:
+        raise ConflictError("agent_session_busy_credential_rotated") from exc
     except MissingAgentConnectionError as exc:
         raise ConflictError("agent_session_connection_deleted") from exc
     except EngineAccountMismatchError as exc:

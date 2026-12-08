@@ -960,6 +960,7 @@ MESSAGES = {
     "agent_capability_unsupported_queue_withdrawal": "当前智能体引擎（{engine}）无法撤回已排队的消息。",
     "agent_capability_unsupported_interrupt": "当前智能体引擎（{engine}）无法中断正在进行的回复。",
     "agent_session_busy_switch_blocked": "会话正在运行或存在排队消息，请等待当前轮次结束并清空排队后再切换配置。",
+    "agent_session_busy_credential_rotated": "当前会话绑定的凭据已更新，请等待本轮结束后再发送新消息。",
     "agent_reasoning_effort_unsupported_with_allowed": "模型 {model} 不支持推理强度 {effort}。请选择可用档位：{allowed}。",
     "agent_reasoning_effort_unsupported_none": "模型 {model} 不支持显式推理强度 {effort}。请选择默认（不传参）。",
     "agent_session_config_switch_failed": "无法应用会话配置切换，已保留原配置。",

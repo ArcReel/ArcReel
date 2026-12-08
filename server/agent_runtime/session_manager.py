@@ -379,6 +379,12 @@ def _credential_fingerprint(binding: UpstreamApiBinding | None) -> str | None:
     return hashlib.scrypt(values, salt=_CREDENTIAL_FINGERPRINT_SALT, n=16384, r=8, p=1).hex()
 
 
+async def _credential_fingerprint_async(binding: UpstreamApiBinding | None) -> str | None:
+    if binding is None:
+        return None
+    return await asyncio.to_thread(_credential_fingerprint, binding)
+
+
 def _same_credential_fingerprint(left: str | None, right: str | None) -> bool:
     if left is None or right is None:
         return left is right
@@ -1026,6 +1032,7 @@ class SessionManager:
                 spec = replace(spec, verified_account_ref=live_account_ref)
 
             handle = await driver.open_session(spec)
+            fingerprint = await _credential_fingerprint_async(api_binding)
             channel = existing_channel or self._get_or_create_channel(session_id)
             managed = ManagedSession(
                 session_id=session_id,
@@ -1036,7 +1043,7 @@ class SessionManager:
                 session_allowed_rules=set(existing_allowed_rules or ()),
                 agent_pricing=pricing,
                 billing_mode=billing_mode,
-                credential_fingerprint=_credential_fingerprint(api_binding),
+                credential_fingerprint=fingerprint,
                 source_kind=runtime_source.source_kind,
                 connection_id=connection.id if connection is not None else None,
                 provider_id=api_binding.provider_id if api_binding is not None else None,
@@ -1519,11 +1526,16 @@ class SessionManager:
                 await self._teardown_managed(resident)
             raise
 
+        expected_fingerprint = (
+            await _credential_fingerprint_async(runtime_source.api_binding)
+            if resident is not None and meta.source_kind == "provider"
+            else None
+        )
         async with resident.send_lock if resident else contextlib.nullcontext():
             current = self.sessions.get(session_id)
             if current is not None:
                 credential_changed = meta.source_kind == "provider" and not _same_credential_fingerprint(
-                    current.credential_fingerprint, _credential_fingerprint(runtime_source.api_binding)
+                    current.credential_fingerprint, expected_fingerprint
                 )
                 if credential_changed and current.status == "running":
                     raise SessionBusyError(
@@ -2518,6 +2530,10 @@ class DriverDelegatedSessionRunner:
         self,
         spec: DelegatedSessionSpec,
     ) -> tuple[ResolvedRuntimeSource, dict[str, str], str | None]:
+        if spec.role == "general" and (spec.provider_id is not None or spec.connection_id is not None):
+            raise InvalidAgentConnectionSelectionError(
+                "Delegated general child sessions must inherit parent credentials and cannot switch provider_id or connection_id"
+            )
         parent_meta = await self._meta_store.get(spec.parent_session_id)
         async with self._session_factory() as db:
             settings = await SystemSettingRepository(db).get_all()

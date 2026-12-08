@@ -353,6 +353,14 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
                 caller=caller,
             )
             assert delegated_default.problem is None
+            with pytest.raises(ValueError, match="general"):
+                DelegateTaskRequest(
+                    role="general",
+                    task="attempt cross-provider credential pivot",
+                    mode="async",
+                    provider_id=cp_provider_id,
+                    model="relay-resp-model",
+                )
             delegated_codex = await orchestrator.delegate(
                 DelegateTaskRequest(
                     role="review",
@@ -396,6 +404,12 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
 
         with pytest.raises(SessionBusyError):
             await service.send_or_create("demo", "must not queue on stale key", session_id=ant_sid)
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+            busy_resp = await client.post(
+                "/api/v1/projects/demo/assistant/sessions/send",
+                json={"content": "must return 409", "session_id": ant_sid},
+            )
+        assert busy_resp.status_code == 409, busy_resp.text
         managed_ant.status = "idle"
         await service.send_or_create("demo", "now idle reconnects with rotated key", session_id=ant_sid)
         await _wait_idle(service, ant_sid)

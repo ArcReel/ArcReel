@@ -1016,6 +1016,7 @@ MESSAGES = {
     "agent_capability_unsupported_queue_withdrawal": "The selected agent engine ({engine}) cannot withdraw a queued message.",
     "agent_capability_unsupported_interrupt": "The selected agent engine ({engine}) cannot interrupt a reply in progress.",
     "agent_session_busy_switch_blocked": "Cannot switch session configuration while a turn is running or messages are queued. Wait until the session is idle.",
+    "agent_session_busy_credential_rotated": "The credential bound to this session was updated while a turn is running. Wait for the current turn to finish and retry.",
     "agent_reasoning_effort_unsupported_with_allowed": "Model {model} does not support reasoning effort {effort}. Choose an available level: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Model {model} does not support explicit reasoning effort {effort}. Choose Default (unset).",
     "agent_session_config_switch_failed": "Could not apply the session configuration switch. Previous settings were kept.",
