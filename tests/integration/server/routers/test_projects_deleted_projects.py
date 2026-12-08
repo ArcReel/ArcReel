@@ -500,15 +500,13 @@ async def test_incompatible_v21_project_guards_block_cascade_locks_reconcile_and
     assert expired_record.is_dir()
     assert _snapshot_files(project_dir) == before
 
-    # Unreadable project.json must strip host absolute path from public verdict reason
-    def raise_permission_error(self: Path, *args, **kwargs):
-        raise PermissionError(13, "Permission denied", str(self))
-
-    monkeypatch.setattr(Path, "read_text", raise_permission_error)
-    status = inspect_project_schema(project_dir)
+    # Unreadable project.json (real OSError carrying host absolute path) must strip host path from public verdict
+    unreadable_dir = manager.layout.projects_dir / "unreadable-project"
+    (unreadable_dir / "project.json").mkdir(parents=True)
+    status = inspect_project_schema(unreadable_dir)
     assert status.state == "invalid"
     assert status.reason is not None
     assert str(tmp_path) not in status.reason
-    verdict = load_migration_verdict(project_dir)
+    verdict = load_migration_verdict(unreadable_dir)
     assert verdict is not None
     assert str(tmp_path) not in verdict.reason
