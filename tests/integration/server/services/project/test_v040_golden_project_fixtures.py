@@ -1,0 +1,280 @@
+"""验证真实 v0.40.0 (199a2831a, schema v22) 项目黄金样本在启动加载、ZIP 导入与回收站恢复三条入口的契约。"""
+
+import hashlib
+import json
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
+from lib.artifacts.version_manager import VersionManager
+from lib.project import project_trash
+from lib.project.project_manager import ProjectManager
+from lib.project.project_migrations.runner import migrate_project_dir, run_project_migrations
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.workflow.workflow_state import WorkflowStateService
+from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
+
+pytestmark = pytest.mark.released_archive
+
+_V040_DIR = Path(__file__).resolve().parents[4] / "fixtures/released_archives/v0.40.0"
+_PROJECT_DIR_SNAPSHOT = _V040_DIR / "project-dir-v22.zip"
+_EXPORT_ARCHIVE = _V040_DIR / "export-full-v22.zip"
+_TRASH_SNAPSHOT = _V040_DIR / "project-trash-v22.zip"
+
+_EXPECTED_SHA256 = {
+    _PROJECT_DIR_SNAPSHOT: "003ebc8d4da8d919d1cf978a4760d616b9d3d90451401e5b4a3c029af9df6e8d",
+    _EXPORT_ARCHIVE: "53d0b61bdeece108b7ef745234f272845a3d2ea5fddb7487b1b54fd410d0b7bf",
+    _TRASH_SNAPSHOT: "23d73e24a466ea296a6db2338bc89b64d2f3a670fd09a47093e81d3f307a7ee1",
+}
+
+_EXPECTED_MEDIA_PATHS = (
+    "style_reference.png",
+    "characters/Lin.png",
+    "characters/refs/Lin.png",
+    "characters/refs_audio/Lin.wav",
+    "characters/Chen.png",
+    "characters/refs/Chen.png",
+    "scenes/Harbor.png",
+    "storyboards/scene_E1S1.png",
+    "audio/segment_E1S1.wav",
+    "videos/scene_E1S1.mp4",
+    "storyboards/scene_E2S1.png",
+    "audio/segment_E2S1.wav",
+)
+
+_EXPECTED_VERSIONED_RESOURCES = (
+    ("characters", "Lin", 1),
+    ("characters", "Chen", 1),
+    ("scenes", "Harbor", 1),
+    ("storyboards", "E1S1", 1),
+    ("storyboards", "E2S1", 1),
+    ("audio", "E1S1", 2),
+    ("audio", "E2S1", 1),
+    ("videos", "E1S1", 1),
+)
+
+_EXPECTED_MANIFEST_KEYS = (
+    ArtifactKey.asset_sheet("character", "Lin"),
+    ArtifactKey.asset_sheet("character", "Chen"),
+    ArtifactKey.asset_sheet("scene", "Harbor"),
+    ArtifactKey.episode_storyboard(1, "E1S1"),
+    ArtifactKey.episode_audio(1, "E1S1"),
+    ArtifactKey.episode_video(1, "E1S1"),
+    ArtifactKey.episode_storyboard(2, "E2S1"),
+    ArtifactKey.episode_audio(2, "E2S1"),
+)
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_bytes())
+
+
+def _extract_snapshot(snapshot: Path, dest: Path) -> Path:
+    assert hashlib.sha256(snapshot.read_bytes()).hexdigest() == _EXPECTED_SHA256[snapshot]
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(snapshot) as zf:
+        zf.extractall(dest)
+    return dest
+
+
+def _snapshot_media_bytes(snapshot: Path, *, strip_prefix: str = "") -> dict[str, bytes]:
+    with zipfile.ZipFile(snapshot) as zf:
+        return {rel: zf.read(f"{strip_prefix}{rel}") for rel in _EXPECTED_MEDIA_PATHS}
+
+
+def _snapshot_version_bytes(snapshot: Path, *, strip_prefix: str = "") -> dict[str, bytes]:
+    version_prefix = f"{strip_prefix}versions/"
+    excluded = {f"{version_prefix}history.sqlite3", f"{version_prefix}versions.json"}
+    result: dict[str, bytes] = {}
+    with zipfile.ZipFile(snapshot) as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            if not info.filename.startswith(version_prefix) or info.filename in excluded:
+                continue
+            rel = info.filename[len(strip_prefix) :]
+            result[rel] = zf.read(info.filename)
+    assert len(result) == 9
+    return result
+
+
+def _assert_profile_manifest_complete(snapshot: Path) -> None:
+    with zipfile.ZipFile(snapshot) as zf:
+        manifest = json.loads(zf.read(".arcreel_profile_manifest.json"))
+        entries = manifest["entries"]
+        assert entries
+        names = set(zf.namelist())
+        for rel, meta in entries.items():
+            assert rel in names, f"{snapshot.name} missing profile entry {rel}"
+            blob = zf.read(rel)
+            assert len(blob) == meta["size"], f"{rel} size mismatch"
+            assert hashlib.sha256(blob).hexdigest() == meta["sha256"], f"{rel} sha256 mismatch"
+
+
+def _assert_media_decodable(project_dir: Path) -> None:
+    mp4_bytes = (project_dir / "videos/scene_E1S1.mp4").read_bytes()
+    assert len(mp4_bytes) >= 512
+    assert b"ftyp" in mp4_bytes[:32]
+    assert b"moov" in mp4_bytes
+    assert b"mdat" in mp4_bytes
+
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        return
+
+    for rel, expected_codec_type, expected_codec in (
+        ("videos/scene_E1S1.mp4", "video", "h264"),
+        ("audio/segment_E1S1.wav", "audio", "pcm_s16le"),
+        ("storyboards/scene_E1S1.png", "video", "png"),
+    ):
+        output = subprocess.check_output(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name",
+                "-of",
+                "json",
+                str(project_dir / rel),
+            ],
+            text=True,
+        )
+        streams = json.loads(output).get("streams") or []
+        assert any(
+            s.get("codec_type") == expected_codec_type and s.get("codec_name") == expected_codec for s in streams
+        ), f"Unexpected ffprobe streams for {rel}: {streams}"
+
+
+def _assert_complete_project_state(
+    project_dir: Path,
+    expected_media: dict[str, bytes],
+    expected_versions: dict[str, bytes],
+) -> None:
+    project = _read_json(project_dir / "project.json")
+    assert project["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
+    assert set(project["characters"]) == {"Lin", "Chen"}
+    assert set(project["scenes"]) == {"Harbor"}
+    assert [ep["episode"] for ep in project["episodes"]] == [1, 2]
+
+    actual_media = {rel: (project_dir / rel).read_bytes() for rel in _EXPECTED_MEDIA_PATHS}
+    assert actual_media == expected_media
+    _assert_media_decodable(project_dir)
+
+    versions = VersionManager(project_dir)
+    seen_version_files: dict[str, bytes] = {}
+    for resource_type, resource_id, expected_count in _EXPECTED_VERSIONED_RESOURCES:
+        history = versions.get_versions(resource_type, resource_id)
+        records = sorted(history["versions"], key=lambda record: record["version"])
+        assert len(records) == expected_count
+        assert history["current_version"] == expected_count
+        for record in records:
+            rel_file = str(record["file"])
+            assert rel_file in expected_versions, f"Unexpected version path {rel_file}"
+            actual_bytes = (project_dir / rel_file).read_bytes()
+            assert actual_bytes == expected_versions[rel_file]
+            seen_version_files[rel_file] = actual_bytes
+    assert seen_version_files == expected_versions
+
+    audio_history = versions.get_versions("audio", "E1S1")
+    v1, v2 = sorted(audio_history["versions"], key=lambda record: record["version"])
+    v1_bytes = (project_dir / v1["file"]).read_bytes()
+    v2_bytes = (project_dir / v2["file"]).read_bytes()
+    assert v1_bytes == expected_versions[v1["file"]]
+    assert v2_bytes == expected_versions[v2["file"]] == expected_media["audio/segment_E1S1.wav"]
+    assert v1_bytes != v2_bytes
+
+    entries = ProjectArtifactManifestAdapter(project_dir).snapshot_entries()
+    resolver = ArtifactCurrencyResolver(project_dir)
+    for key in _EXPECTED_MANIFEST_KEYS:
+        assert key in entries
+        assert resolver.compare(key, artifact_path=entries[key].artifact_path).status is ArtifactStatus.CURRENT
+
+    manager = ProjectManager(project_dir.parent.parent)
+    loaded = manager.load_project(project_dir.name)
+    assert loaded["title"] == "Golden v0.40.0 Fixture"
+    ep1_status = WorkflowStateService(manager).get_status(project_dir.name, 1)
+    assert ep1_status.artifacts["storyboards"]["current_ids"] == ["E1S1"]
+    assert ep1_status.artifacts["audio"]["current_ids"] == ["E1S1"]
+    assert ep1_status.artifacts["videos"]["current_ids"] == ["E1S1"]
+
+
+def test_v040_project_dir_startup_load_and_idempotent_migration(tmp_path: Path) -> None:
+    _assert_profile_manifest_complete(_PROJECT_DIR_SNAPSHOT)
+    projects_dir = tmp_path / "projects"
+    project_dir = _extract_snapshot(_PROJECT_DIR_SNAPSHOT, projects_dir / "golden-v040")
+    assert _read_json(project_dir / "project.json")["schema_version"] == 22
+    expected_media = _snapshot_media_bytes(_PROJECT_DIR_SNAPSHOT)
+    expected_versions = _snapshot_version_bytes(_PROJECT_DIR_SNAPSHOT)
+
+    first = run_project_migrations(projects_dir)
+    assert first.failed == []
+    assert "golden-v040" in (first.migrated + first.skipped)
+    _assert_complete_project_state(project_dir, expected_media, expected_versions)
+
+    before_jsons = {p.relative_to(project_dir): p.read_bytes() for p in project_dir.rglob("*.json")}
+    second = run_project_migrations(projects_dir)
+    assert second.failed == []
+    assert second.migrated == []
+    assert second.skipped == ["golden-v040"]
+    assert {p.relative_to(project_dir): p.read_bytes() for p in project_dir.rglob("*.json")} == before_jsons
+
+
+def test_v040_exported_zip_archive_imports_losslessly(tmp_path: Path) -> None:
+    assert hashlib.sha256(_EXPORT_ARCHIVE.read_bytes()).hexdigest() == _EXPECTED_SHA256[_EXPORT_ARCHIVE]
+    with zipfile.ZipFile(_EXPORT_ARCHIVE) as zf:
+        envelope = json.loads(zf.read(f"golden-v040/{ARCHIVE_MANIFEST_NAME}"))
+        assert envelope["format_version"] == 2
+        assert envelope["scope"] == "full"
+        assert json.loads(zf.read("golden-v040/project.json"))["schema_version"] == 22
+
+    expected_media = _snapshot_media_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/")
+    expected_versions = _snapshot_version_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/")
+    manager = ProjectManager(tmp_path)
+    imported = ProjectArchiveService(manager).import_project_archive(_EXPORT_ARCHIVE, confirm_report=True)
+    root = manager.get_project_path(imported.project_name)
+
+    _assert_complete_project_state(root, expected_media, expected_versions)
+    assert not migrate_project_dir(root)
+
+
+def test_v040_trash_snapshot_restores_deleted_asset_and_episode(tmp_path: Path) -> None:
+    _assert_profile_manifest_complete(_TRASH_SNAPSHOT)
+    project_dir = _extract_snapshot(_TRASH_SNAPSHOT, tmp_path / "projects" / "golden-v040")
+    expected_media = _snapshot_media_bytes(_PROJECT_DIR_SNAPSHOT)
+    expected_versions = _snapshot_version_bytes(_PROJECT_DIR_SNAPSHOT)
+
+    before_project = _read_json(project_dir / "project.json")
+    assert before_project["schema_version"] == 22
+    assert "Chen" not in before_project["characters"]
+    assert [ep["episode"] for ep in before_project["episodes"]] == [1]
+
+    records = project_trash.list_records(project_dir)
+    by_kind = {str(record.object.get("kind")): record for record in records}
+    assert set(by_kind) == {"asset", "episode"}
+    assert by_kind["asset"].object.get("name") == "Chen"
+    assert by_kind["episode"].object.get("id") == 2
+
+    restored_asset = project_trash.restore(project_dir, by_kind["asset"].id)
+    assert restored_asset.object.get("name") == "Chen"
+
+    restored_episode = project_trash.restore(project_dir, by_kind["episode"].id)
+    assert restored_episode.object.get("id") == 2
+
+    assert project_trash.list_records(project_dir) == []
+    _assert_complete_project_state(project_dir, expected_media, expected_versions)
+    with zipfile.ZipFile(_PROJECT_DIR_SNAPSHOT) as zf:
+        expected_ep2_title = next(
+            ep["title"] for ep in json.loads(zf.read("project.json"))["episodes"] if ep["episode"] == 2
+        )
+    restored_ep2 = next(ep for ep in _read_json(project_dir / "project.json")["episodes"] if ep["episode"] == 2)
+    assert restored_ep2["title"] == expected_ep2_title == "Lantern by the Ferry"
+    assert (project_dir / "source/episode_2.txt").read_text(encoding="utf-8") == (
+        "Chen lights the dockside lantern and points toward the departing ferry.\n"
+    )
