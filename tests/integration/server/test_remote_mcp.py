@@ -5,12 +5,11 @@ import base64
 import json
 from pathlib import Path
 
-import httpx
 import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from mcp import ClientSession
+from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import ImageContent, TextContent
 
@@ -36,7 +35,13 @@ from server.agent_toolset.script_authoring import GENERATE_EPISODE_SCRIPT
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 from server.auth import create_download_token, create_token
 from server.cors_config import resolve_cors_policy
-from server.remote_mcp import ArcApiKeyVerifier, RemoteMCPHost, build_remote_mcp_server, mount_remote_mcp
+from server.remote_mcp import (
+    ArcApiKeyVerifier,
+    RemoteMCPHost,
+    build_remote_mcp_server,
+    mount_remote_mcp,
+    remote_mcp_app,
+)
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.tool_runtime import Services, TextGenerationResult
 from tests.factories import install_current_video, make_test_clip, register_project_sources
@@ -152,12 +157,13 @@ def remote_batch_server(remote_projects: ProjectManager, db_factory, monkeypatch
 
 def _mounted(server) -> FastAPI:
     app = FastAPI()
-    mount_remote_mcp(app, server.streamable_http_app())
+    mount_remote_mcp(app, remote_mcp_app(server))
     return app
 
 
 def test_remote_mcp_accepts_source_upload_sized_requests(remote_server) -> None:
-    assert remote_server.settings.max_request_body_size > 300 * 1024 * 1024
+    remote_mcp_app(remote_server)
+    assert remote_server.session_manager.max_request_body_size > 300 * 1024 * 1024
 
 
 def test_remote_mcp_rejects_mismatched_projects_roots(tmp_path: Path) -> None:
@@ -332,15 +338,13 @@ async def test_remote_mcp_describes_selecting_uploaded_video_versions(remote_ser
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         tools = await session.list_tools()
 
     description = next(tool.description for tool in tools.tools if tool.name == "restore_resource_version")
@@ -388,16 +392,14 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         tools = await session.list_tools()
         result = await session.call_tool("get_workflow_plan", {"project": " demo ", "episode_id": 1})
         capabilities = await session.call_tool("get_model_capabilities", {"project": "demo", "media_type": "video"})
@@ -419,7 +421,7 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
             "read_project_file", {"project": "escape", "path": "source/episode_1.txt"}
         )
 
-    assert not result.isError
+    assert not result.is_error
     migrated = {
         "plan_episodes",
         "reset_episode_planning",
@@ -487,9 +489,9 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
     assert migrated | readers | text_and_script | batches <= listed.keys()
     assert retired.isdisjoint(listed)
     assert all(
-        "project" in listed[name].inputSchema["required"] for name in migrated | readers | text_and_script | batches
+        "project" in listed[name].input_schema["required"] for name in migrated | readers | text_and_script | batches
     )
-    patch_schema = listed["patch_episode_script"].inputSchema
+    patch_schema = listed["patch_episode_script"].input_schema
     operations_schema = patch_schema["properties"]["operations"]
     operation_defs = patch_schema["$defs"]
     operation_branches = [
@@ -505,14 +507,14 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
         "split",
     }
     assert all(branch["additionalProperties"] is False for branch in operation_branches)
-    assert result.structuredContent is not None
-    schema = next(tool.outputSchema for tool in tools.tools if tool.name == "get_workflow_plan")
+    assert result.structured_content is not None
+    schema = next(tool.output_schema for tool in tools.tools if tool.name == "get_workflow_plan")
     assert schema is not None
     assert schema["$defs"]["WorkflowPlan"]["properties"]["schema_version"]["const"] == 3
-    plan = result.structuredContent["workflow_plan"]
+    plan = result.structured_content["workflow_plan"]
     assert plan["schema_version"] == plan["status"]["schema_version"] == 3
     assert plan["status"]["target"]["episode"] == 1
-    assert capabilities.structuredContent == {
+    assert capabilities.structured_content == {
         "model_capabilities": {
             "media_type": "video",
             "video": {
@@ -534,8 +536,8 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
             },
         }
     }
-    assert patched.structuredContent is not None
-    assert patched.structuredContent["project_patch"]["operation"] == "overview"
+    assert patched.structured_content is not None
+    assert patched.structured_content["project_patch"]["operation"] == "overview"
     for content_result in (
         project_content,
         source_files,
@@ -545,18 +547,18 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
         project_files,
         project_file,
     ):
-        assert not content_result.isError
-        assert content_result.structuredContent is not None
-        assert next(iter(content_result.structuredContent.values()))["revision"].startswith("sha256-v1:")
-    assert missing.isError
-    assert traversal.isError
-    assert nonexistent.isError
-    assert empty.isError
-    assert escape.isError
+        assert not content_result.is_error
+        assert content_result.structured_content is not None
+        assert next(iter(content_result.structured_content.values()))["revision"].startswith("sha256-v1:")
+    assert missing.is_error
+    assert traversal.is_error
+    assert nonexistent.is_error
+    assert empty.is_error
+    assert escape.is_error
     for declared in (declared_missing, declared_escape):
-        assert declared.isError
-        assert declared.structuredContent is not None
-        assert declared.structuredContent["problem"]["code"] == "invalid_project"
+        assert declared.is_error
+        assert declared.structured_content is not None
+        assert declared.structured_content["problem"]["code"] == "invalid_project"
 
 
 async def test_remote_inspect_video_units_returns_contact_sheets_as_image_content(
@@ -573,24 +575,22 @@ async def test_remote_inspect_video_units_returns_contact_sheets_as_image_conten
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         result = await session.call_tool("inspect_video_units", {"project": "demo", "unit_ids": ["E1S01"], "frames": 3})
 
-    assert not result.isError
-    assert result.structuredContent is not None
-    (unit,) = result.structuredContent["inspect_video_units"]["units"]
+    assert not result.is_error
+    assert result.structured_content is not None
+    (unit,) = result.structured_content["inspect_video_units"]["units"]
     assert unit["status"] == "ok"
     images = [block for block in result.content if isinstance(block, ImageContent)]
-    assert [image.mimeType for image in images] == ["image/jpeg"]
+    assert [image.mime_type for image in images] == ["image/jpeg"]
     assert base64.b64decode(images[0].data).startswith(b"\xff\xd8")
 
 
@@ -606,25 +606,23 @@ async def test_remote_grid_list_only_returns_preview_without_a_batch(
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         result = await session.call_tool(
             "generate_grid",
             {"project": "demo", "script": "episode_1.json", "list_only": True},
         )
 
-    assert not result.isError
-    assert result.structuredContent is not None
-    assert set(result.structuredContent) == {"generate_grid"}
-    assert isinstance(result.structuredContent["generate_grid"], str)
+    assert not result.is_error
+    assert result.structured_content is not None
+    assert set(result.structured_content) == {"generate_grid"}
+    assert isinstance(result.structured_content["generate_grid"], str)
 
 
 async def test_remote_media_runtime_validates_shared_schema_and_forwards_nested_instruction(
@@ -651,16 +649,14 @@ async def test_remote_media_runtime_validates_shared_schema_and_forwards_nested_
     app = _mounted(remote_batch_server)
     async with (
         remote_batch_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         result = await session.call_tool(
             "edit_images",
             {"project": "demo", **args},
@@ -670,17 +666,17 @@ async def test_remote_media_runtime_validates_shared_schema_and_forwards_nested_
             {"project": "demo", "type": "not-an-asset-type"},
         )
 
-    assert not result.isError
-    assert result.structuredContent is not None
-    members = result.structuredContent["generation_batch"]["members"]
+    assert not result.is_error
+    assert result.structured_content is not None
+    members = result.structured_content["generation_batch"]["members"]
     assert [(member["unit_id"], member["status"]) for member in members] == [("张三", "queued")]
     tasks = (await queue.list_tasks(project_name="demo", task_type="image_edit"))["items"]
     assert len(tasks) == 1
     assert tasks[0]["payload"]["prompt"] == instruction
 
-    assert invalid.isError
-    assert invalid.structuredContent is not None
-    assert invalid.structuredContent["problem"]["code"] == "invalid_request"
+    assert invalid.is_error
+    assert invalid.structured_content is not None
+    assert invalid.structured_content["problem"]["code"] == "invalid_request"
 
 
 async def test_remote_media_submission_returns_complete_durable_batch_and_dedupes(
@@ -699,16 +695,14 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
     app = _mounted(remote_batch_server)
     async with (
         remote_batch_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         first = await session.call_tool(
             "generate_assets",
             {"project": "demo", "type": "character", "names": ["张三", "李四"]},
@@ -717,8 +711,8 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
             "generate_assets",
             {"project": "demo", "type": "character", "names": ["张三", "李四"]},
         )
-        first_batch = first.structuredContent["generation_batch"]
-        second_batch = second.structuredContent["generation_batch"]
+        first_batch = first.structured_content["generation_batch"]
+        second_batch = second.structured_content["generation_batch"]
         cancelled = await session.call_tool(
             "cancel_generation_batch",
             {"project": "demo", "batch_id": second_batch["batch_id"]},
@@ -728,8 +722,8 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
             {"project": "demo", "batch_id": first_batch["batch_id"]},
         )
 
-    assert not first.isError
-    assert not second.isError
+    assert not first.is_error
+    assert not second.is_error
     assert first_batch["batch_id"] != second_batch["batch_id"]
     assert first_batch["poll_after_seconds"] > 0
     assert [(member["unit_id"], member["status"]) for member in first_batch["members"]] == [
@@ -739,9 +733,9 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
     assert first_batch["members"][0]["task_id"] == second_batch["members"][0]["task_id"]
     assert second_batch["members"][0]["deduped"] is True
     assert len((await queue.list_tasks(project_name="demo"))["items"]) == 1
-    assert not cancelled.isError
-    assert not reread.isError
-    assert reread.structuredContent["generation_batch"]["members"][0]["status"] == "cancelled"
+    assert not cancelled.is_error
+    assert not reread.is_error
+    assert reread.structured_content["generation_batch"]["members"][0]["status"] == "cancelled"
 
 
 async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote_batch_server, remote_projects):
@@ -762,22 +756,20 @@ async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote
     app = _mounted(server)
     async with (
         server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         submitted = await session.call_tool(
             "generate_assets", {"project": "demo", "type": "character", "names": ["Before", "Busy", "After"]}
         )
-        assert not submitted.isError
-        assert submitted.structuredContent is not None
-        batch = submitted.structuredContent["generation_batch"]
+        assert not submitted.is_error
+        assert submitted.structured_content is not None
+        batch = submitted.structured_content["generation_batch"]
         members = {member["unit_id"]: member for member in batch["members"]}
         assert {unit_id for unit_id, member in members.items() if member["task_id"]} == {
             "character/Before",
@@ -791,12 +783,12 @@ async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote
 
         batch_args = {"project": "demo", "batch_id": batch["batch_id"]}
         cancelled = await session.call_tool("cancel_generation_batch", batch_args)
-        assert not cancelled.isError
+        assert not cancelled.is_error
         reread = await session.call_tool("get_generation_batch", batch_args)
 
-    assert not reread.isError
-    assert reread.structuredContent is not None
-    final_batch = reread.structuredContent["generation_batch"]
+    assert not reread.is_error
+    assert reread.structured_content is not None
+    final_batch = reread.structured_content["generation_batch"]
     assert final_batch["done"]
     final_members = {member["unit_id"]: member for member in final_batch["members"]}
     final_items = {item["unit_id"]: item for item in final_batch["generation_result"]["items"]}
@@ -846,16 +838,14 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
 
     async def call_as(token: str, tool: str, args: dict[str, object]):
         async with (
-            httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
                 base_url="http://localhost",
                 headers={"Authorization": f"Bearer {token}"},
                 follow_redirects=True,
             ) as client,
-            streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-            ClientSession(read, write) as session,
+            Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
         ):
-            await session.initialize()
             return await session.call_tool(tool, args)
 
     async with remote_batch_server.session_manager.run():
@@ -864,7 +854,7 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
             "generate_assets",
             {"project": "demo", "type": "character", "names": ["张三"]},
         )
-        first_batch = first.structuredContent["generation_batch"]
+        first_batch = first.structured_content["generation_batch"]
         foreign_read = await call_as(
             "arc-user-b",
             "get_generation_batch",
@@ -881,11 +871,11 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
             {"project": "demo", "batch_id": first_batch["batch_id"]},
         )
 
-    second_batch = second.structuredContent["generation_batch"]
-    assert not first.isError
-    assert not second.isError
-    assert not foreign_read.isError
-    assert not foreign_cancel.isError
+    second_batch = second.structured_content["generation_batch"]
+    assert not first.is_error
+    assert not second.is_error
+    assert not foreign_read.is_error
+    assert not foreign_cancel.is_error
     assert first_batch["members"][0]["deduped"] is False
     assert second_batch["members"][0]["deduped"] is True
     assert first_batch["members"][0]["task_id"] == second_batch["members"][0]["task_id"]
@@ -896,16 +886,14 @@ async def test_remote_mcp_entry_tools_share_one_projects_root(remote_server) -> 
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         created = await session.call_tool(
             "create_project",
             {
@@ -921,12 +909,12 @@ async def test_remote_mcp_entry_tools_share_one_projects_root(remote_server) -> 
             {"project": "new-project", "filename": "novel.txt", "content": "hello"},
         )
 
-    assert created.structuredContent is not None
-    assert created.structuredContent["project"]["name"] == "new-project"
-    assert projects.structuredContent is not None
-    assert {project["name"] for project in projects.structuredContent["projects"]} == {"demo", "new-project"}
-    assert uploaded.structuredContent is not None
-    assert uploaded.structuredContent["source"]["path"] == "source/novel.txt"
+    assert created.structured_content is not None
+    assert created.structured_content["project"]["name"] == "new-project"
+    assert projects.structured_content is not None
+    assert {project["name"] for project in projects.structured_content["projects"]} == {"demo", "new-project"}
+    assert uploaded.structured_content is not None
+    assert uploaded.structured_content["source"]["path"] == "source/novel.txt"
 
 
 async def test_remote_mcp_text_generation_and_script_patch_return_structured_content(
@@ -949,16 +937,14 @@ async def test_remote_mcp_text_generation_and_script_patch_return_structured_con
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         script_plan = await session.call_tool(
             "generate_script_plan",
             {
@@ -970,7 +956,7 @@ async def test_remote_mcp_text_generation_and_script_patch_return_structured_con
             progress_callback=record_progress,
         )
         refused = await session.call_tool("confirm_script_review", {"project": "demo", "episode_id": 1})
-        refused_problem = refused.structuredContent["problem"]
+        refused_problem = refused.structured_content["problem"]
         confirmed = await session.call_tool(
             "confirm_script_review",
             {
@@ -998,24 +984,24 @@ async def test_remote_mcp_text_generation_and_script_patch_return_structured_con
             },
         )
 
-    assert not script_plan.isError
-    assert set(script_plan.structuredContent) == {"text_generation"}
-    assert script_plan.structuredContent["text_generation"]["message"]
-    assert refused.isError
+    assert not script_plan.is_error
+    assert set(script_plan.structured_content) == {"text_generation"}
+    assert script_plan.structured_content["text_generation"]["message"]
+    assert refused.is_error
     assert refused_problem["code"] == "script_overwrite_required"
     assert refused_problem["params"]["script_overwrite"]["entries"] == []
     assert refused_problem["params"]["script_overwrite"]["text"] in refused_problem["detail"]
-    assert not confirmed.isError
-    assert confirmed.structuredContent["text_generation"]["message"]
-    assert not script.isError
-    assert set(script.structuredContent) == {"text_generation"}
-    assert "DRY RUN" in script.structuredContent["text_generation"]["message"]
-    assert scoped.isError
-    assert scoped.structuredContent["problem"]["code"] == "invalid_request"
-    assert "entry_ids" in scoped.structuredContent["problem"]["detail"]
+    assert not confirmed.is_error
+    assert confirmed.structured_content["text_generation"]["message"]
+    assert not script.is_error
+    assert set(script.structured_content) == {"text_generation"}
+    assert "DRY RUN" in script.structured_content["text_generation"]["message"]
+    assert scoped.is_error
+    assert scoped.structured_content["problem"]["code"] == "invalid_request"
+    assert "entry_ids" in scoped.structured_content["problem"]["detail"]
     assert progress_messages == []
-    assert patched.isError
-    assert patched.structuredContent["script_patch"]["problems"][0]["code"] == "revision_conflict"
+    assert patched.is_error
+    assert patched.structured_content["script_patch"]["problems"][0]["code"] == "revision_conflict"
 
 
 async def test_text_task_is_shared_by_remote_and_embedded_hosts_and_running_member_is_not_cancellable(
@@ -1089,16 +1075,14 @@ async def test_text_task_is_shared_by_remote_and_embedded_hosts_and_running_memb
     try:
         async with (
             server.session_manager.run(),
-            httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
                 base_url="http://localhost",
                 headers={"Authorization": "Bearer arc-valid"},
                 follow_redirects=True,
             ) as client,
-            streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-            ClientSession(read, write) as session,
+            Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
         ):
-            await session.initialize()
             remote = await session.call_tool("generate_episode_script", {"project": "demo", "episode_id": 1})
             await started.wait()
             embedded_ctx = ToolHarness(
@@ -1119,8 +1103,8 @@ async def test_text_task_is_shared_by_remote_and_embedded_hosts_and_running_memb
             await queue.deduped.wait()
 
             assert not embedded.done()
-            assert remote.structuredContent is not None
-            remote_batch = remote.structuredContent["generation_batch"]
+            assert remote.structured_content is not None
+            remote_batch = remote.structured_content["generation_batch"]
             assert remote_batch["members"][0]["deduped"] is False
             assert len(queue.batch_ids) == 2
 
@@ -1135,8 +1119,8 @@ async def test_text_task_is_shared_by_remote_and_embedded_hosts_and_running_memb
                 "get_generation_batch", {"project": "demo", "batch_id": remote_batch["batch_id"]}
             )
 
-        assert not cancel_result.isError
-        assert cancel_result.structuredContent["generation_batch_cancellation"] == {
+        assert not cancel_result.is_error
+        assert cancel_result.structured_content["generation_batch_cancellation"] == {
             "cancelled": [],
             "skipped_running": [task_id],
             "skipped_terminal": [],
@@ -1146,8 +1130,8 @@ async def test_text_task_is_shared_by_remote_and_embedded_hosts_and_running_memb
         assert not interrupted.is_set()
         assert isinstance(embedded_result.value, TextGenerationResult)
         assert embedded_result.value.message == "done"
-        assert terminal.structuredContent["generation_batch"]["done"] is True
-        assert terminal.structuredContent["generation_batch"]["members"][0]["status"] == "succeeded"
+        assert terminal.structured_content["generation_batch"]["done"] is True
+        assert terminal.structured_content["generation_batch"]["members"][0]["status"] == "succeeded"
         second = await queue.get_generation_batch(project_name="demo", batch_id=queue.batch_ids[1])
         assert second.members[0].task_id == task_id
         assert second.members[0].deduped is True
@@ -1203,21 +1187,19 @@ async def test_remote_workflow_plan_names_migration_failures_by_project_relative
     app = _mounted(server)
     async with (
         server.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-valid"},
             follow_redirects=True,
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         result = await session.call_tool("get_workflow_plan", {"project": "demo", "episode_id": 1})
 
-    assert not result.isError
-    plan = result.structuredContent["workflow_plan"]
-    message = json.dumps(result.structuredContent, ensure_ascii=False) + "".join(
+    assert not result.is_error
+    plan = result.structured_content["workflow_plan"]
+    message = json.dumps(result.structured_content, ensure_ascii=False) + "".join(
         block.text for block in result.content if isinstance(block, TextContent)
     )
     assert str(project_dir) not in message

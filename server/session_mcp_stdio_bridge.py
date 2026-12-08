@@ -13,13 +13,12 @@ import asyncio
 import os
 import sys
 from collections.abc import Sequence
-from typing import Any
 from urllib.parse import urlparse
 
-import httpx
-from mcp import ClientSession, types
+import httpx2
+from mcp import Client, types
 from mcp.client.streamable_http import streamable_http_client
-from mcp.server import Server
+from mcp.server import Server, ServerRequestContext
 from mcp.server.stdio import stdio_server
 
 from server.session_mcp import is_loopback_client_host
@@ -40,20 +39,18 @@ def validate_loopback_mcp_url(url: str) -> str:
     return url.strip()
 
 
-def build_stdio_bridge_server(remote_session: ClientSession) -> Server:
+def build_stdio_bridge_server(remote_session: Client) -> Server:
     """Build a thin MCP ``Server`` that proxies ``list_tools`` and ``call_tool`` to ``remote_session``."""
-    server = Server("arcreel-stdio-bridge", version="1.0.0")
 
-    @server.list_tools()
-    async def list_tools() -> list[types.Tool]:
-        listed = await remote_session.list_tools()
-        return list(listed.tools)
+    async def list_tools(
+        _ctx: ServerRequestContext, params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        return await remote_session.list_tools(cursor=params.cursor if params else None)
 
-    @server.call_tool(validate_input=False)
-    async def call_tool(tool_name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-        return await remote_session.call_tool(tool_name, arguments)
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
+        return await remote_session.call_tool(params.name, params.arguments, meta=ctx.meta)
 
-    return server
+    return Server("arcreel-stdio-bridge", version="1.0.0", on_list_tools=list_tools, on_call_tool=call_tool)
 
 
 async def run_stdio_bridge(*, url: str, bearer_token: str) -> None:
@@ -64,11 +61,9 @@ async def run_stdio_bridge(*, url: str, bearer_token: str) -> None:
 
     headers = {"Authorization": f"Bearer {bearer_token.strip()}"}
     async with (
-        httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(60.0, read=None)) as client,
-        streamable_http_client(validated_url, http_client=client) as (http_read, http_write, _),
-        ClientSession(http_read, http_write) as remote_session,
+        httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(60.0, read=None)) as client,
+        Client(streamable_http_client(validated_url, http_client=client)) as remote_session,
     ):
-        await remote_session.initialize()
         bridge = build_stdio_bridge_server(remote_session)
         async with stdio_server() as (stdio_read, stdio_write):
             await bridge.run(stdio_read, stdio_write, bridge.create_initialization_options())

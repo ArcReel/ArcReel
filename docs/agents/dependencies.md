@@ -4,7 +4,7 @@
 2. 在 [Dependabot 配置](../../.github/dependabot.yml)中，将新增的直接依赖归入对应生态的主题分组。运行 `uv run python scripts/audit_conventions.py --check` 会检出仅落入 `all-other` 的直接依赖。
 3. 主仓运行 `uv run deptry lib server alembic scripts tests`，涉及市场或目录子包时在子包目录另跑 `uv run deptry src tests`。直接 import 的第三方包需要声明，间接加载的运行时插件按 deptry 约定登记。
 
-MCP 1.x 的流式 HTTP 客户端仍使用 `httpx`，原先直接使用 `httpx` 的其他调用端点已迁至 `httpx2`。deptry 为 `socksio` 保留 DEP002 豁免，供 `httpx2` 按需加载 SOCKS 代理传输。取消回归测试直接使用 `anyio` 构造传输层取消域，因此为它保留 DEP004 豁免。
+MCP 2.x 的流式 HTTP 客户端使用 `httpx2`。deptry 为 `socksio` 保留 DEP002 豁免，供 `httpx2` 按需加载 SOCKS 代理传输。取消回归测试直接使用 `anyio` 构造传输层取消域，因此为它保留 DEP004 豁免。
 
 ## 已知版本约束
 

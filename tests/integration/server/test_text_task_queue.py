@@ -1226,7 +1226,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
         services=services,
         caller=lambda: CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
     ).run({"project": "demo", "batch_id": task["batch_id"]})
-    batch = remote.structuredContent["generation_batch"]
+    batch = remote.structured_content["generation_batch"]
     (member,) = batch["members"]
     assert member["status"] == "succeeded"
     assert batch["counts"]["succeeded"] == 1

@@ -22,7 +22,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from mcp import types
+from mcp import Client, types
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -1394,8 +1394,8 @@ async def _embedded(services: Services, name: str, arguments: dict[str, Any]) ->
     )
     token = _CURRENT_SESSION_GRANT.set(grant)
     try:
-        request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
-        result = (await server.request_handlers[types.CallToolRequest](request)).root
+        async with Client(server) as client:
+            result = await client.call_tool(name, arguments)
     finally:
         _CURRENT_SESSION_GRANT.reset(token)
     assert isinstance(result, types.CallToolResult)
@@ -1426,22 +1426,22 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
     target = {"resource_type": "character", "resource_id": "Alice", "account_id": account_id}
 
     refused, refused_json = await _embedded(agent_services, "upload_to_provider_asset_library", target)
-    assert refused.isError is True
+    assert refused.is_error is True
     assert refused_json["problem"]["code"] == "invalid_request"
     assert await _all_links(sessions) == []
 
     started, started_json = await _embedded(
         agent_services, "upload_to_provider_asset_library", {**target, "user_requested": True}
     )
-    assert started.isError is False
+    assert started.is_error is False
     job = started_json["provider_asset_link"]
     assert (job["state"], job["usable"], job["polling"]) == ("pending", False, True)
     assert [link["id"] for link in _panel(api)["links"]] == [job["id"]]
 
     again = await _remote(agent_services, "upload_to_provider_asset_library", {**target, "user_requested": True})
-    assert again.isError is True
-    assert again.structuredContent is not None
-    assert again.structuredContent["problem"]["code"] == "provider_asset_link_exists"
+    assert again.is_error is True
+    assert again.structured_content is not None
+    assert again.structured_content["problem"]["code"] == "provider_asset_link_exists"
 
     control = ControlPlane(asset_status=[{"Status": "Active", "Name": "x", "AssetType": "Image"}])
     t0 = utc_now()
@@ -1453,8 +1453,8 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
 
     embedded, embedded_json = await _embedded(agent_services, "query_provider_assets", query)
     remote = await _remote(agent_services, "query_provider_assets", query)
-    assert embedded.isError is remote.isError is False
-    assert embedded_json == remote.structuredContent
+    assert embedded.is_error is remote.is_error is False
+    assert embedded_json == remote.structured_content
     panel = {k: v for k, v in embedded_json["provider_assets"].items() if k != "view"}
     assert panel == _panel(api)
     [shown] = panel["links"]
@@ -1462,9 +1462,9 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
     assert [a["id"] for a in panel["accounts"]] == [account_id]
 
     released = await _remote(agent_services, "release_provider_asset_link", {"link_id": job["id"]})
-    assert released.isError is False
-    assert released.structuredContent is not None
-    assert released.structuredContent["provider_asset_link"]["selected"] is False
+    assert released.is_error is False
+    assert released.structured_content is not None
+    assert released.structured_content["provider_asset_link"]["selected"] is False
     assert _panel(api)["links"] == []
     assert _panel(api)["content_version"] is not None
     assert control.actions("DeleteAsset") == []
@@ -1503,9 +1503,9 @@ async def test_agent_selects_an_existing_library_image_as_a_new_version(api, ses
             },
         )
 
-    assert listed.isError is False
+    assert listed.is_error is False
     assert [item["id"] for item in listed_json["provider_assets"]["items"]] == ["asset-20261103-b"]
-    assert selected.isError is False
+    assert selected.is_error is False
     chosen = selected_json["provider_asset_selection"]
     assert chosen["content_version"]["version"] == 2
     assert (chosen["link"]["state"], chosen["link"]["usable"]) == ("active", True)
@@ -1538,7 +1538,7 @@ async def test_agent_selects_a_library_image_for_a_character_derivative(
             },
         )
 
-    assert selected.isError is False
+    assert selected.is_error is False
     chosen = selected_json["provider_asset_selection"]
     assert chosen["content_version"]["version"] == 1
     assert (chosen["link"]["state"], chosen["link"]["usable"]) == ("active", True)

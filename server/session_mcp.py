@@ -31,7 +31,7 @@ from typing import Any, Literal
 
 import uvicorn
 from mcp import types
-from mcp.server import Server
+from mcp.server import Server, ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
@@ -269,8 +269,8 @@ def _declaration_to_mcp_tool(declaration: AgentToolDeclaration) -> types.Tool:
     return types.Tool(
         name=declaration.name,
         description=_session_tool_description(declaration),
-        inputSchema=declaration.input_schema,
-        outputSchema=(
+        input_schema=declaration.input_schema,
+        output_schema=(
             declaration.output_model.model_json_schema(mode="serialization")
             if isinstance(declaration, ToolDeclaration) and declaration.output_model
             else None
@@ -282,8 +282,8 @@ def _delegate_mcp_tool() -> types.Tool:
     return types.Tool(
         name=DELEGATE_TASK_TOOL_NAME,
         description=_DELEGATE_TASK_DESCRIPTION,
-        inputSchema=request_json_schema(DelegateTaskRequest),
-        outputSchema=None,
+        input_schema=request_json_schema(DelegateTaskRequest),
+        output_schema=None,
     )
 
 
@@ -291,8 +291,8 @@ def _problem_call_result(problem: ToolProblem) -> types.CallToolResult:
     structured = {"problem": problem.model_dump(mode="json")}
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=json.dumps(structured, ensure_ascii=False))],
-        structuredContent=structured,
-        isError=True,
+        structured_content=structured,
+        is_error=True,
     )
 
 
@@ -302,12 +302,12 @@ def _outcome_call_result(declaration: AgentToolDeclaration, outcome: ToolOutcome
         content=[
             *(types.TextContent(type="text", text=text) for text in envelope.texts),
             *(
-                types.ImageContent(type="image", data=image.base64_data, mimeType=image.mime_type)
+                types.ImageContent(type="image", data=image.base64_data, mime_type=image.mime_type)
                 for image in envelope.images
             ),
         ],
-        structuredContent=envelope.structured,
-        isError=envelope.is_error,
+        structured_content=envelope.structured,
+        is_error=envelope.is_error,
     )
 
 
@@ -320,14 +320,9 @@ ENGINE_TOOL_USE_ID_META_KEYS: tuple[str, ...] = (
 )
 
 
-def _engine_tool_use_id(server: Server) -> str | None:
-    try:
-        meta = server.request_context.meta
-    except LookupError:
-        return None
-    extra = meta.model_extra if meta is not None else None
+def _engine_tool_use_id(meta: types.RequestParamsMeta | None) -> str | None:
     for key in ENGINE_TOOL_USE_ID_META_KEYS:
-        raw = (extra or {}).get(key)
+        raw = (meta or {}).get(key)
         if isinstance(raw, str) and raw.strip():
             return raw.strip()
     return None
@@ -344,8 +339,8 @@ def _delegate_outcome_result(outcome: ToolOutcome[Any]) -> types.CallToolResult:
             types.TextContent(type="text", text=summary),
             types.TextContent(type="text", text=json.dumps(structured, ensure_ascii=False)),
         ],
-        structuredContent=structured,
-        isError=False,
+        structured_content=structured,
+        is_error=False,
     )
 
 
@@ -387,26 +382,24 @@ def build_session_mcp_server(
         main_tools.append(_delegate_mcp_tool())
     review_tools = [_declaration_to_mcp_tool(d) for d in review_allowed.values()]
 
-    server = Server("arcreel", version="1.0.0")
-
-    @server.list_tools()
-    async def list_tools() -> list[types.Tool]:
+    async def list_tools(
+        _ctx: ServerRequestContext, _params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
         grant = _CURRENT_SESSION_GRANT.get()
         if grant is None:
-            return []
+            return types.ListToolsResult(tools=[])
         if grant.role == "review":
-            return list(review_tools)
-        if grant.allow_delegate:
-            return list(main_tools)
-        return list(general_tools)
+            return types.ListToolsResult(tools=review_tools)
+        return types.ListToolsResult(tools=main_tools if grant.allow_delegate else general_tools)
 
-    @server.call_tool(validate_input=False)
-    async def call_tool(tool_name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+    async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
+        tool_name = params.name
+        arguments = params.arguments or {}
         grant = _CURRENT_SESSION_GRANT.get()
         if grant is None:
             return _problem_call_result(ToolProblem("unauthorized", "缺少有效的会话级 MCP 令牌"))
 
-        tool_call_id = _engine_tool_use_id(server) or f"call-{uuid.uuid4().hex[:16]}"
+        tool_call_id = _engine_tool_use_id(ctx.meta) or f"call-{uuid.uuid4().hex[:16]}"
         caller = CallerContext(
             user_id=grant.user_id,
             source="session_mcp",
@@ -475,7 +468,7 @@ def build_session_mcp_server(
             outcome = await invoke_declaration(declaration, arguments, scope, caller, services)
         return _outcome_call_result(declaration, outcome)
 
-    return server
+    return Server("arcreel", version="1.0.0", on_list_tools=list_tools, on_call_tool=call_tool)
 
 
 class _LoopbackAndBearerAuthMiddleware:
