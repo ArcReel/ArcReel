@@ -85,7 +85,7 @@ class AssetRepository(BaseRepository):
     async def count_by_type(self, *, q: str | None) -> dict[str, int]:
         """按类型统计名称匹配 ``q`` 的条目数；没有匹配条目的类型不出现在结果里。"""
         stmt = _match_name(select(Asset.type, func.count()), q).group_by(Asset.type)
-        return dict((await self.session.execute(stmt)).tuples().all())
+        return dict((await self.session.execute(stmt)).all())
 
     async def update(self, asset_id: str, **fields: Any) -> Asset:
         asset = await self.get_by_id(asset_id)

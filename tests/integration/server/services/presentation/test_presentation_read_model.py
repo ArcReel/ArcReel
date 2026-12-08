@@ -652,7 +652,7 @@ async def test_cancelling_a_bundle_export_settles_the_packaging_and_removes_its_
 
 @pytest.mark.parametrize(
     ("video_shape", "video_microseconds", "audio_microseconds"),
-    [("silent_cfr", 6_000_000, 4_500_000), ("silent_vfr", 1_866_667, 1_000_000), ("audio_tail", 1_000_000, 500_000)],
+    [("silent_cfr", 6_000_000, 4_500_000), ("silent_vfr", 2_000_000, 1_000_000), ("audio_tail", 1_000_000, 500_000)],
 )
 async def test_real_media_presents_without_system_ffmpeg_or_ffprobe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, video_shape: str, video_microseconds: int, audio_microseconds: int

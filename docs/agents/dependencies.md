@@ -8,6 +8,8 @@ MCP 2.x 的流式 HTTP 客户端使用 `httpx2`。deptry 为 `socksio` 保留 DE
 
 ## 已知版本约束
 
+- **`packaging` 锁定在 25.x。** 直接依赖 `xai-sdk`（截至 `1.21.0`）声明 `packaging<26,>=25.0`，阻断解析 `packaging 26.x`（解锁条件：`xai-sdk` 放宽 `packaging` 上限至 `>=26`）。已在 [Dependabot 配置](../../.github/dependabot.yml)忽略 `>=26`。
+- **`tree-sitter-language-pack` 锁定在 `0.13.0`。** 自 `1.0.0` 起上游改为运行时从 GitHub Releases 按需下载语法共享库至用户缓存目录，违反 [ADR 0121](../adr/0121-source-comment-ratchet-and-decision-records.md)（不从网络临时下载解析器）及[测试规范](../standards/testing.md)（`unit` 档不触达网络且写文件只落在 `tmp_path`）；`0.13.0` 随 wheel 内置全部语法且兼容 `tree-sitter 0.27.x`（解锁条件：上游提供内置语法的离线 wheel，或修订 ADR 0121 并改用离线语法分发方案）。已在 [Dependabot 配置](../../.github/dependabot.yml)忽略 `>=1`。
 - **TypeScript 锁定在 6.x。** `frontend/` 受 `typescript-eslint` 尚不支持 TypeScript 7 约束（升级报错 `Error: typescript-eslint does not support TS 7.0.`，解锁条件：`typescript-eslint` 支持 TS 7）；`website/` 另受 `@docusaurus/tsconfig` 含已移除的 `baseUrl` 选项约束（解锁条件：`@docusaurus/tsconfig` 去掉 `baseUrl`）。两端已在 [Dependabot 配置](../../.github/dependabot.yml)各自忽略 `>=7`。
 - **`@types/node` 跟随 `frontend/package.json` `engines.node` 的 Node 主版本（当前 26）。** Dependabot 忽略其 semver-major 更新，随 Node 主版本升级手动调整。
 - **`pyproject.toml` 与 `frontend/package.json` 的 `version` 字段由 release-please 维护**，视为只读。

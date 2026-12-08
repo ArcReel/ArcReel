@@ -50,32 +50,46 @@ platform wheels redistribute an unmodified, statically linked FFmpeg
 executable. ArcReel runs that executable as a separate process for media
 processing, and the Docker image ships it.
 
-FFmpeg is Copyright (c) 2000-2024 the FFmpeg developers. The bundled builds are
+FFmpeg is Copyright (c) 2000-2026 the FFmpeg developers. The bundled builds are
 configured with --enable-gpl and include GPL components such as libx264, so
-they are licensed under the GNU General Public License. The Linux and Windows
-builds are additionally configured with --enable-version3 (GPL version 3 or
-later). The GPL version 3 text is in LICENSES/GPL-3.0-or-later.txt.
+they are licensed under the GNU General Public License: the Linux, Windows, and
+macOS x86_64 builds are additionally configured with --enable-version3 (GPL
+version 3 or later), while the macOS arm64 build is configured without
+--enable-version3 (GPL version 2 or later, compatible with and redistributable
+under GPL version 3 or later). The GPL version 3 text is in
+LICENSES/GPL-3.0-or-later.txt.
 
-Bundled builds (imageio-ffmpeg 0.6.0):
-  - Linux x86_64 / aarch64: FFmpeg 7.0.2, static build by John Van Sickle
-    (https://johnvansickle.com/ffmpeg/)
-  - Windows x86_64: FFmpeg 7.1, build by gyan.dev
+Bundled builds (imageio-ffmpeg 0.8.2):
+  - Linux x86_64 / aarch64: FFmpeg 9.0.2 (n9.0.2-17-g2a571b6068), static build
+    by BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds)
+  - Windows x86_64: FFmpeg 9.0.2, essentials static build by gyan.dev
     (https://www.gyan.dev/ffmpeg/builds/)
-  - macOS x86_64 / arm64: FFmpeg 7.1 static build
-The binaries are published at
-https://github.com/imageio/imageio-binaries/tree/master/ffmpeg
+  - Windows aarch64: FFmpeg 9.0.1 (n9.0.1-11-ge47273f4d9), static build by
+    BtbN/FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds)
+  - Windows x86 (win32): FFmpeg 4.2.2, static build by Zeranoe (via
+    https://github.com/imageio/imageio-binaries/tree/master/ffmpeg)
+  - macOS x86_64: FFmpeg 9.0.2, static build by evermeet.cx
+    (https://evermeet.cx/ffmpeg/)
+  - macOS arm64 (aarch64): FFmpeg 9.0, static build by osxexperts.net
+    (https://www.osxexperts.net/)
+The upstream binary manifest is pinned at
+https://github.com/imageio/imageio-ffmpeg/blob/v0.8.2/tools/ffmpeg-sources.json.
 
 Corresponding source code:
-  - FFmpeg release sources: https://ffmpeg.org/releases/ (ffmpeg-7.0.2 and
-    ffmpeg-7.1), git tags n7.0.2 and n7.1 at https://git.ffmpeg.org/ffmpeg.git
+  - FFmpeg release sources: https://ffmpeg.org/releases/ (ffmpeg-9.0,
+    ffmpeg-9.0.1, ffmpeg-9.0.2, and ffmpeg-4.2.2), git tags n9.0, n9.0.1,
+    n9.0.2, and n4.2.2 (plus the exact BtbN commit hashes above) at
+    https://git.ffmpeg.org/ffmpeg.git
   - The build configuration of each binary is printed by `ffmpeg -version`;
     the builders' pages above link the sources of the bundled libraries.
 
 ArcReel 依赖 Python 包 imageio-ffmpeg（BSD-2-Clause），其平台 wheel 再分发未经修改的
 静态链接 FFmpeg 可执行文件。ArcReel 以独立子进程调用它处理媒体，Docker 镜像亦随附
 该文件。随包构建启用了 --enable-gpl 并包含 libx264 等 GPL 组件，
-按 GNU 通用公共许可证授权（Linux 与 Windows 构建另启用 --enable-version3，即 GPL 第 3 版
-或更新版本），GPL 第 3 版全文见 LICENSES/GPL-3.0-or-later.txt。对应源码的获取方式见上。
+按 GNU 通用公共许可证授权：Linux、Windows 与 macOS x86_64 构建另启用
+--enable-version3（GPL 第 3 版或更新版本），macOS arm64 构建未启用
+--enable-version3（GPL 第 2 版或更新版本，兼容并可按 GPL 第 3 版或更新版本再分发）。
+GPL 第 3 版全文见 LICENSES/GPL-3.0-or-later.txt。对应源码的获取方式见上。
 
 ==== Third-party: Source Han Sans / 第三方组件：思源黑体 ====
 

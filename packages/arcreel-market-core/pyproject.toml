@@ -8,7 +8,7 @@ dependencies = [
     "httpx2>=2.12.0",
     "jsonpath-rfc9535>=1.0.0",
     "jsonschema>=4.26.0",
-    "packaging>=24.0",
+    "packaging>=25.0",
     "Pillow>=12.1.1",
 ]
 

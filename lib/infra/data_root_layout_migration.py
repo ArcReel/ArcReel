@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import NotNullable, or_, select, update
 
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.api_call import ApiCall
@@ -158,7 +158,7 @@ async def _relativize_call_output_paths(context: DataRootMigrationContext) -> No
     async with context.session_factory() as session:
         rows = (
             await session.execute(
-                select(ApiCall.id, ApiCall.project_name, ApiCall.output_path).where(
+                select(ApiCall.id, ApiCall.project_name, NotNullable(ApiCall.output_path)).where(
                     or_(
                         ApiCall.output_path.startswith("/"),
                         ApiCall.output_path.startswith("\\", autoescape=True),
@@ -233,7 +233,9 @@ async def _rename_global_assets_dir(context: DataRootMigrationContext) -> None:
             (AssetDerivative, AssetDerivative.image_path),
         ):
             rows = (
-                await session.execute(select(table.id, column).where(column.startswith(legacy_prefix, autoescape=True)))
+                await session.execute(
+                    select(table.id, NotNullable(column)).where(column.startswith(legacy_prefix, autoescape=True))
+                )
             ).all()
             for row_id, stored in rows:
                 legacy_file = layout.root / stored
