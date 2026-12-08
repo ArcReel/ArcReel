@@ -134,7 +134,7 @@ flowchart TB
 
 ### 用量和费用 {#usage-and-cost}
 
-调用通道与多引擎 Agent 驱动按实际请求报告用量。`lib/billing/` 根据模型目录的价目表与调用发起时冻结的 `billing_mode`（`metered` / `subscription`）、倍率与条目绑定计算费用：按量调用按目录单价乘以对应倍率计入现金参考花费汇总，无法确定价格时标记为「未定价」；订阅调用现金列记为空，按目录原价（固定倍率 `1`）推算 `api_equivalent_cost` 在套餐平面单独汇总，永不标记「未定价」。不同币种分别统计，历史费用以当时的记录为准。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md)、[ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)、[ADR 0102](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0102-agent-cost-computed-per-request-from-tokens.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
+调用通道与多引擎 Agent 驱动按实际请求报告用量。`lib/billing/` 根据模型目录的价目表与冻结的 `billing_mode`（`metered` / `subscription`）、倍率与条目绑定计算费用：媒体与文本流水线在 `start_call` 创建调用记录时冻结快照；Agent 会话在启动/冷恢复、切换配置或空闲时因凭证变更（密钥、地址或 `billing_mode`）重建句柄时冻结快照，驻留会话在凭证指纹未变时继续沿用原快照。按量调用按目录单价乘以对应倍率计入现金参考花费汇总（倍率乘积为 `0` 时直接记 `0`，非零倍率下无法确定价格时标记为「未定价」）；订阅调用现金列记为空，按目录原价（固定倍率 `1`）推算 `api_equivalent_cost` 在套餐平面单独汇总，永不标记「未定价」。不同币种分别统计，历史费用以当时的记录为准。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md)、[ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)、[ADR 0102](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0102-agent-cost-computed-per-request-from-tokens.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
 
 ## 剪辑、成片与导出 {#video-composition-and-export}
 
