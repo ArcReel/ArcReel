@@ -358,16 +358,19 @@ def create_gemini_client(
 
 async def aclose_gemini_client(client: genai.Client) -> None:
     """关闭 ``genai.Client`` 及其通过 :func:`create_gemini_client` 注入的外部 httpx2 客户端。"""
-    await client.aio.aclose()
-    client.close()
+    from contextlib import AsyncExitStack
+
     api_client = getattr(client, "_api_client", None)
     options = getattr(api_client, "_http_options", None)
     httpx_async = getattr(options, "httpx_async_client", None)
-    if isinstance(httpx_async, httpx2.AsyncClient):
-        await httpx_async.aclose()
     httpx_sync = getattr(options, "httpx_client", None)
-    if isinstance(httpx_sync, httpx2.Client):
-        httpx_sync.close()
+    async with AsyncExitStack() as stack:
+        if isinstance(httpx_sync, httpx2.Client):
+            stack.callback(httpx_sync.close)
+        if isinstance(httpx_async, httpx2.AsyncClient):
+            stack.push_async_callback(httpx_async.aclose)
+        stack.callback(client.close)
+        stack.push_async_callback(client.aio.aclose)
 
 
 _shared_rate_limiter: RateLimiter | None = None

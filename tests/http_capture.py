@@ -104,7 +104,7 @@ class HttpMockRoute:
 class _Match:
     method: str | None
     url: httpx2.URL | None
-    params: httpx2.QueryParams | None
+    params: tuple[tuple[str, str], ...] | None
     host: str | None
     path: str | None
     url__regex: str | re.Pattern[str] | None
@@ -117,7 +117,7 @@ class _Match:
         return (
             (self.method is None or self.method == request.method)
             and (self.url is None or self.url == url.copy_with(query=None))
-            and (self.params is None or self.params == url.params)
+            and (self.params is None or self.params == tuple(sorted(url.params.multi_items())))
             and (self.host is None or self.host == url.host)
             and (self.path is None or self.path == url.path)
             and (self.url__regex is None or re.search(self.url__regex, str(url)) is not None)
@@ -152,7 +152,7 @@ class HttpMockRouter:
         match = _Match(
             method.upper() if method else None,
             target.copy_with(query=None) if target else None,
-            query,
+            tuple(sorted(query.multi_items())) if query is not None else None,
             host,
             path,
             url__regex,
@@ -217,6 +217,8 @@ def capture_http(*, assert_all_called: bool = False) -> Generator[HttpMockRouter
         request.read()
         response = route.reply(request)
         if not isinstance(response, httpx2.Response):
+            if inspect.iscoroutine(response):
+                response.close()
             raise TypeError("A synchronous httpx2 client requires a synchronous response handler")
         return _transport_response(response, request, asynchronous=False)
 

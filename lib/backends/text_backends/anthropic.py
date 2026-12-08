@@ -54,19 +54,20 @@ class AnthropicTextBackend:
     def __init__(
         self, *, api_key: str, model: str, base_url: str | None = None, transport_layer: TransportLayer | None = None
     ):
+        cleaned_key = (api_key or "").strip()
         effective_base = (base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL
         origin = httpx2.URL(effective_base).origin
 
         async def use_endpoint_api_key(request: httpx2.Request) -> None:
             request.headers.pop("Authorization", None)
-            if request.url.origin == origin:
-                request.headers["x-api-key"] = api_key
+            if cleaned_key and request.url.origin == origin:
+                request.headers["x-api-key"] = cleaned_key
             else:
                 request.headers.pop("x-api-key", None)
 
         http_client = DefaultAsyncHttpxClient(event_hooks={"request": [use_endpoint_api_key]})
         self._client = AsyncAnthropic(
-            api_key=api_key,
+            api_key=cleaned_key,
             base_url=effective_base,
             max_retries=0,
             timeout=httpx2.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
