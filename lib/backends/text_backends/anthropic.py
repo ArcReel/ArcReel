@@ -62,8 +62,6 @@ class AnthropicTextBackend:
         transport_layer: TransportLayer | None = None,
     ):
         cleaned_key = (api_key or "").strip()
-        if not cleaned_key:
-            raise ValueError("Anthropic API Key is required")
         effective_base = (base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL
         origin = httpx2.URL(effective_base).origin
 

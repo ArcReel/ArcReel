@@ -72,10 +72,13 @@ def build_builtin_text(
             token_param="max_tokens",
         )
     if registry == "anthropic":
+        api_key = (credentials.get("api_key") or "").strip()
+        if not api_key:
+            raise ValueError(f"{provider_id} API Key is required")
         return text_backends.create_backend(
             registry,
             model=model,
-            api_key=credentials.get("api_key") or "",
+            api_key=api_key,
             base_url=credentials.get("base_url") or default_base_url,
             provider_name=provider_id,
         )

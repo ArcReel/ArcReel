@@ -500,6 +500,7 @@ function CredentialDialog({
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const fieldByKey = new Map(secretFields.map((f) => [f.key, f]));
   const labelForKey = (key: string) => secretFieldLabel(t, fieldByKey.get(key) ?? { key, label: key });
@@ -573,6 +574,7 @@ function CredentialDialog({
     (!editing && file !== null);
 
   const handleSubmit = async (): Promise<boolean> => {
+    if (formRef.current && !formRef.current.reportValidity()) return false;
     if (!name.trim()) return false;
     setSubmitting(true);
     setError(null);
@@ -602,6 +604,7 @@ function CredentialDialog({
     >
       <DialogContent initialFocus={nameRef}>
         <form
+          ref={formRef}
           className="flex min-h-0 flex-col"
           onSubmit={(e) => {
             e.preventDefault();

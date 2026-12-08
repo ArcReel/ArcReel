@@ -3,7 +3,7 @@ import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LeaveGuardProvider, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
+import { LeaveGuardProvider, useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { API } from "@/api";
 import { createDeferred } from "@/test/deferred";
 import type { CredentialSecretField, ProviderCredential } from "@/types";
@@ -143,6 +143,84 @@ describe("pages/CredentialList", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(discard).not.toHaveBeenCalled();
     expect(screen.getByText("倍率已修改")).toBeInTheDocument();
+  });
+
+  it("validates base_url on save-and-leave and keeps input open when invalid", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+    const create = vi.spyOn(API, "createCredential").mockResolvedValue(mockCred());
+    render(
+      <LeaveGuardProvider>
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={true}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+    const dialog = within(await openAddDialog());
+    await user.type(dialog.getByLabelText("名称"), "新凭证");
+    await user.type(dialog.getByLabelText("密钥"), "sk-valid");
+    await user.type(dialog.getByLabelText(BASE_URL_LABEL), "not-a-url");
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+
+    const leave = within(await screen.findByRole("alertdialog"));
+    await user.click(leave.getByRole("button", { name: "保存并离开" }));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(dialog.getByLabelText(BASE_URL_LABEL)).toHaveValue("not-a-url");
+  });
+
+  it("supersedes a pending global leave when closing the credential dialog locally", async () => {
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+    const parentDiscard = vi.fn();
+    const globalProceed = vi.fn();
+    function ParentSavingForm() {
+      const [saving, setSaving] = useState(true);
+      const confirmLeave = useConfirmLeave();
+      useLeaveGuard({
+        dirty: true,
+        saving,
+        save: async () => false,
+        discard: parentDiscard,
+      });
+      return (
+        <div>
+          <button type="button" onClick={() => confirmLeave(globalProceed)}>
+            触发全局离开
+          </button>
+          <button type="button" onClick={() => setSaving(false)}>
+            结束父保存
+          </button>
+        </div>
+      );
+    }
+    render(
+      <LeaveGuardProvider>
+        <ParentSavingForm />
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={false}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+
+    const dialog = within(await openAddDialog());
+    fireEvent.change(dialog.getByLabelText("名称"), { target: { value: "新凭证" } });
+    fireEvent.click(screen.getByRole("button", { name: "触发全局离开", hidden: true }));
+    fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+    const leave = within(await screen.findByRole("alertdialog"));
+    fireEvent.click(screen.getByRole("button", { name: "结束父保存", hidden: true }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(leave.getByRole("button", { name: "放弃修改" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(parentDiscard).not.toHaveBeenCalled();
+    expect(globalProceed).not.toHaveBeenCalled();
   });
 
   it("switches the active key immediately and reports the change", async () => {
