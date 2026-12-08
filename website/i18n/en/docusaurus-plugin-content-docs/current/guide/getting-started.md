@@ -43,7 +43,7 @@ ArcReel 1.0.0 manages all HTTP API keys under **Unified Providers**, with separa
 
 #### Unified Provider Credentials {#media-and-text-credentials}
 
-Configure built-in or custom provider API keys under Settings → Providers to drive text, image, video, narration audio (TTS), and ArcReel Agent from one place. See [Provider and Model Configuration](./providers.md#capability-matrix) for the 14 built-in vendor groups and their connection profiles.
+Configure built-in or custom provider keys under Settings → Providers to drive text, image, video, narration audio (TTS), and ArcReel Agent from one place. See [Provider and Model Configuration](./providers.md#capability-matrix) for how built-in vendors and connection profiles are organized, and check Settings → Providers for the models available in this version.
 
 #### Direct Agent Connections (Optional) {#assistant-credentials}
 
@@ -115,7 +115,7 @@ Then open **Settings**.
 
 ### 3.1 Configure Unified Providers and Default Models {#configure-media-providers}
 
-Add API keys under Settings → Providers (different plans from the same vendor, such as pay-as-you-go and subscription plans, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose global defaults under Settings → Default Models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models are automatically available to ArcReel Agent; see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence.
+Add keys under Settings → Providers (different plans from the same vendor, such as Pay-as-you-go and Plan / Subscription, can be configured independently with their own billing mode), enable the text, image, video, or audio models you need, and choose global defaults under Settings → Default Models. Before creating the project, check that the video model supports your [generation route](./workflows.md#video-production-routes). Enabled text models on supported API protocols with an available engine driver become available to ArcReel Agent automatically (excluding service-account channels such as Vertex AI); see [Configuration Layers](./providers.md#configuration-layers) for global and project precedence.
 
 ### 3.2 Configure Direct Agent Connections and New-Session Defaults (Optional) {#configure-assistant}
 

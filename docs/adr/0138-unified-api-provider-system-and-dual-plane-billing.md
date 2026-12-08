@@ -22,7 +22,7 @@ ArcReel 1.0.0 在多智能体引擎体系（[ADR 0135](0135-multi-agent-engine-r
   - 交互参考 T3 Code：订阅 OAuth 与本地 ACP 主动展示智能体引擎类型；API 供应商模型默认按协议自动路由并隐藏底层引擎，仅在次级入口按需提供受支持引擎覆写。
 - **双平面计费全面上提**：
   - `billing_mode`（`metered` / `subscription`）提升为内置凭证与自定义供应商的一等属性，取代 `ark-agent-plan` 靠 `multiplier=0` 归零的旧做法（自托管 ComfyUI 仍保留默认 `multiplier=0`）。
-  - 无论 Agent 还是媒体/文本流水线，在 `subscription` 凭证下发起的调用均记 `cost_amount=NULL`、按目录价目表写入估算的 `api_equivalent_cost`（使用记录表分两行展示「套餐包含」与带约数标记的本币等价估算，套餐汇总卡片按币种单独统计并标明为估算值，实际以供应商账单为准），绝不计入现金参考费用汇总。
+  - 无论 Agent 还是媒体/文本流水线，在 `subscription` 凭证下发起的调用均记 `cost_amount=NULL`、按目录价目表以固定倍率 `1` 写入估算的 `api_equivalent_cost`（已结算记录在使用记录表展示「套餐包含」，有可用估算时在第二行展示带约数标记的本币等价估算；套餐汇总卡片按币种单独统计并标明为估算值，实际以供应商账单为准），绝不计入现金参考费用汇总。
 - **1.0.0 干净迁移与 `ArcReel API` 退场**：
   - 面向 `1.0.0` 正式版通过两步 Alembic 迁移（`e5f3b9a8c412` 新增凭证与自定义供应商 `billing_mode` 及不可复用自增主键；`f6a4c2d9e523` 完成 Agent 切流、双平面快照与 `ArcReel API` 退场）一次性收敛，不留双栈运行时兼容层；`alembic/env.py` 启用 `hide_parameters=True` 防止迁移异常泄露明文密钥，SQLite 端在 `f6a4c2d9e523` 首个 DDL 前显式开启 `BEGIN` 事务并保留 `sqlite_sequence` 高水位，确保失败原子回滚与幂等重试。
   - 移除 `arcreel` 预设、`is_recommended` 标记与静态图标，存量 `preset_id="arcreel"` 记录干净退化为普通自定义供应商（保留显示名、地址、密钥、模型、倍率与计费模式）。
@@ -40,4 +40,4 @@ ArcReel 1.0.0 在多智能体引擎体系（[ADR 0135](0135-multi-agent-engine-r
 
 - 创作者配置一次厂商密钥即可同时驱动脚本、生图、生视频、配音与 ArcReel Agent，彻底消除重复配置与 `from_custom_provider_id` 单向拷贝债。
 - 设置页「智能体」区收敛为 CLI 生命周期、OAuth 订阅/本地 ACP 直连与默认会话配置；API 渠道全归「供应商」区统一管理。
-- 内嵌 Agent 的权限边界进一步收口至仅禁改供应商与凭证（见 [ADR 0069](0069-embedded-agent-http-api-access.md)），`adapt-custom-endpoint` 的端点适配工作流不受影响。
+- 内嵌 Agent 的权限边界进一步收口至拒收统一/自定义供应商写操作与测试接口、系统文本试跑以及全部 `/assistant/*` 会话控制面与审批路由（见 [ADR 0069](0069-embedded-agent-http-api-access.md)），同时保持 `adapt-custom-endpoint` 的端点适配工作流不受影响。

@@ -180,4 +180,4 @@ If a task reports multiple outputs but keeps only one, that is the current chann
 
 The ComfyUI provider multiplier defaults to 0, so generation and trial runs record a reference cost of 0. Usage Records still show the number of calls and execution time.
 
-To track an estimated cost, set a nonzero provider multiplier and review the catalog entry and price in [Model Settings](./providers.md#model-settings). A call without a matching unit price shows as Unpriced. Account for electricity, GPU time, and queueing separately when running ComfyUI yourself.
+To track an estimated cost, set a nonzero provider multiplier and review the catalog entry and price in [Model Settings](./providers.md#model-settings). A metered call without a matching unit price shows as Unpriced; subscription calls show "Included in plan" and are never marked Unpriced. Account for electricity, GPU time, and queueing separately when running ComfyUI yourself.

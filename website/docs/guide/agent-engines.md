@@ -16,15 +16,15 @@ ArcReel 内置四类驱动，覆盖五类主流智能体生态：
 | --- | --- | --- | --- |
 | Claude Code | `claude_code` | 官方订阅 OAuth 直连、统一供应商（Anthropic Messages 协议文本模型） | 支持 |
 | Codex | `codex` | 官方订阅 OAuth 直连、统一供应商（OpenAI Responses 协议文本模型） | 摘要分支 |
-| Pi | `pi` | 统一供应商（OpenAI Chat Completions / Gemini 协议文本模型） | 摘要分支 |
+| Pi | `pi` | 统一供应商（默认承载 OpenAI Chat Completions / Gemini；亦可覆写承载 Anthropic Messages / OpenAI Responses 文本模型） | 摘要分支 |
 | Antigravity | 共享 `acp` | 官方订阅 OAuth 直连（复用共享 ACP 驱动） | 摘要分支 |
 | 自定义本地 ACP | 共享 `acp` | 本地字面量命令或受支持的 ACP 注册条目 | 摘要分支 |
 
 ArcReel Agent 支持两类来源：
 
-- **统一供应商的 API 模型**：在「设置 → 供应商」配置内置或自定义供应商并启用文本模型后，即可直接在对话栏选用。ArcReel 按模型支持的线协议自动路由承载引擎，默认隐藏底层引擎，仅在多引擎兼容模型的次级入口按需提供引擎覆写：
-  - **Anthropic Messages** → Claude Code
-  - **OpenAI Responses** → Codex
+- **统一供应商的 API 模型**：在「设置 → 供应商」配置内置或自定义供应商并启用受支持的文本模型后，即可直接在对话栏选用。ArcReel 按模型支持的线协议自动路由承载引擎，默认隐藏底层引擎，仅在支持多引擎的模型次级入口按需提供引擎覆写：
+  - **Anthropic Messages** → 默认 Claude Code（可覆写为 Pi）
+  - **OpenAI Responses** → 默认 Codex（可覆写为 Pi）
   - **OpenAI Chat Completions / Gemini** → Pi
 - **智能体直连**：在「设置 → ArcReel Agent」添加官方订阅 OAuth 登录或自定义本地 ACP 命令；对话栏会主动显示直连对应的引擎类型。
 

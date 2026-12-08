@@ -16,15 +16,15 @@ ArcReel ships four engine drivers covering five agent ecosystems:
 | --- | --- | --- | --- |
 | Claude Code | `claude_code` | Official subscription OAuth direct connection, unified provider (Anthropic Messages text models) | Supported |
 | Codex | `codex` | Official subscription OAuth direct connection, unified provider (OpenAI Responses text models) | Summary branch |
-| Pi | `pi` | Unified provider (OpenAI Chat Completions / Gemini text models) | Summary branch |
+| Pi | `pi` | Unified provider (default for OpenAI Chat Completions / Gemini; also supports Anthropic Messages / OpenAI Responses via engine override) | Summary branch |
 | Antigravity | Shared `acp` | Official subscription OAuth direct connection (via shared ACP driver) | Summary branch |
 | Custom Local ACP | Shared `acp` | Local literal command or supported ACP registry entry | Summary branch |
 
 ArcReel Agent supports two source categories:
 
-- **Unified provider API models**: configure any built-in or custom provider under Settings → Providers and enable text models to select them directly from the chat composer. ArcReel automatically routes to the matching engine by wire protocol and hides the underlying engine by default, offering a secondary engine override only for multi-engine models:
-  - **Anthropic Messages** → Claude Code
-  - **OpenAI Responses** → Codex
+- **Unified provider API models**: configure any built-in or custom provider under Settings → Providers and enable supported text models to select them directly from the chat composer. ArcReel automatically routes to the matching engine by wire protocol and hides the underlying engine by default, offering a secondary engine override only for multi-engine models:
+  - **Anthropic Messages** → Claude Code by default (overrideable to Pi)
+  - **OpenAI Responses** → Codex by default (overrideable to Pi)
   - **OpenAI Chat Completions / Gemini** → Pi
 - **Direct Agent connections**: configure official subscription OAuth sign-in or custom local ACP commands under Settings → ArcReel Agent; the composer displays the engine type explicitly for direct connections.
 

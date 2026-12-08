@@ -63,7 +63,8 @@ Open the Agent on the right side of the project and simply ask it to “start pr
 If the Agent reports that you are not logged in, cannot start, or have no available model, check:
 
 - For unified provider models: confirm that a valid credential and at least one supported text model are enabled under Settings → Providers, and that the corresponding engine CLI is installed under Settings → ArcReel Agent.
-- For OAuth subscription or local ACP direct connections: confirm under Settings → ArcReel Agent that the connection is saved, OAuth is signed in, and the CLI is installed.
+- For OAuth subscription direct connections: confirm under Settings → ArcReel Agent that the connection is saved, OAuth is signed in, and the corresponding CLI is installed.
+- For local ACP direct connections: confirm under Settings → ArcReel Agent that the connection is saved and the local ACP command is configured and executable.
 
 A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID.
 
@@ -237,7 +238,7 @@ Built-in speech from the video model, character reference audio, and voice-over 
 
 ### Where can I view costs and Tokens? How can I control spending? {#view-and-control-cost}
 
-The project overview estimates image, video, and audio costs. Spent also includes reference costs for metered text and Agent calls. If text generation fails, any usage already metered and priced still counts. In Settings → Usage Records, filter by time range and provider to inspect individual calls: **Metered** (`metered`) calls roll into cash reference spend totals, while **Subscription** (`subscription`, including OAuth subscriptions and plan API keys) calls display as "Included in plan" and are summarized separately by currency as API-equivalent reference estimates without counting toward cash spend.
+The project overview estimates image, video, and audio costs. Spent also includes reference costs for metered text and Agent calls. If text generation fails, any usage already metered and priced still counts. In Settings → Usage Records, filter by time range and provider to inspect individual calls: **Pay-as-you-go** (`metered`) calls roll into cash reference spend totals, while **Plan / Subscription** (`subscription`, including OAuth subscriptions and plan API keys) calls display as "Included in plan" and are summarized separately by currency as API-equivalent reference estimates without counting toward cash spend. If you enable over-quota postpaid billing in a provider console (such as Ark Agent Plan), calls beyond the plan quota are still billed separately by the provider; see [Provider and Model Configuration · Subscription Plan Billing](./providers.md#capability-matrix).
 
 Estimates are based on the current model's declared prices and the project structure; they are not the provider's final bill. When a metered call maps to no known model in the model catalog, returns no usage, or has no applicable unit price, it is recorded as "Unpriced" and left out of the totals; subscription calls are never marked "Unpriced". Review different currencies separately instead of adding them together. The provider bill is the source of truth for the final amount.
 

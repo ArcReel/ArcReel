@@ -43,7 +43,7 @@ ArcReel 1.0.0 使用**统一供应商**管理全部 HTTP API 密钥，同时为�
 
 #### 统一供应商凭据 {#media-and-text-credentials}
 
-在「设置 → 供应商」配置内置或自定义供应商的 API 密钥即可同时驱动文本、图片、视频、旁白配音（TTS）与 ArcReel Agent。打开[供应商与模型配置](./providers.md#capability-matrix)查看内置 14 家厂商的接入方案与模型清单。
+在「设置 → 供应商」配置内置或自定义供应商的密钥即可同时驱动文本、图片、视频、旁白配音（TTS）与 ArcReel Agent。打开[供应商与模型配置](./providers.md#capability-matrix)查看内置厂商的分组与接入方案说明，并在「设置 → 供应商」查看当前版本开放的模型清单。
 
 #### 智能体直连（可选） {#assistant-credentials}
 
@@ -115,7 +115,7 @@ http://localhost:1241
 
 ### 3.1 配置统一供应商与默认模型 {#configure-media-providers}
 
-在「设置 → 供应商」添加所需厂商的 API 密钥（同一厂商的不同方案如按量与套餐可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。已启用的文本模型会自动可供 ArcReel Agent 选用；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。
+在「设置 → 供应商」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。
 
 ### 3.2 配置智能体直连与默认会话（可选） {#configure-assistant}
 
