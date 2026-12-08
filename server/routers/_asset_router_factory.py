@@ -336,7 +336,7 @@ def build_asset_router(
             ) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except (HTTPException, ApiError):
+        except HTTPException, ApiError:
             raise
         except Exception as exc:
             logger.exception("请求处理失败")
@@ -387,7 +387,7 @@ def build_asset_router(
         except ValueError as exc:
             logger.exception("资产重命名被校验拒绝")
             raise HTTPException(status_code=422, detail=_t("asset_rename_rejected", name=entry_name)) from exc
-        except (HTTPException, ApiError):
+        except HTTPException, ApiError:
             raise
         except Exception as exc:
             logger.exception("请求处理失败")
@@ -440,7 +440,7 @@ def build_asset_router(
             except ValueError as exc:
                 logger.exception("资产合并被校验拒绝")
                 raise HTTPException(status_code=422, detail=_t("asset_merge_rejected", name=entry_name)) from exc
-            except (HTTPException, ApiError):
+            except HTTPException, ApiError:
                 raise
             except Exception as exc:
                 logger.exception("请求处理失败")
@@ -475,7 +475,7 @@ def build_asset_router(
             raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except (HTTPException, ApiError):
+        except HTTPException, ApiError:
             raise
         except Exception as exc:
             logger.exception("请求处理失败")

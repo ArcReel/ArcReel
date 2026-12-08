@@ -49,6 +49,7 @@ runs:
             - 'frontend/pnpm-workspace.yaml'
             - 'pyproject.toml'
             - 'uv.lock'
+            - '.python-version'
             - 'frontend/e2e/record-fixtures.ts'
             - 'frontend/e2e/support/recorded.ts'
             - 'frontend/e2e/fixtures/comfyui.ts'
@@ -67,6 +68,7 @@ runs:
             - 'packages/**'
             - 'pyproject.toml'
             - 'uv.lock'
+            - '.python-version'
             # 后端契约测试直接读取这些前端源文件；它们同时命中 frontend 域。
             - 'frontend/src/i18n/*/dashboard.ts'
             - 'frontend/src/i18n/*/events.ts'
@@ -80,6 +82,7 @@ runs:
           docker:
             - 'Dockerfile'
             - '.dockerignore'
+            - '.python-version'
             - 'public/**'
             - 'README.md'
           website:

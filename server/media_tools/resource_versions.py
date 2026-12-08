@@ -140,7 +140,7 @@ def _script_item_ids(projects: ProjectManager, project_name: str, *, kind: str |
         try:
             script = projects.load_script_readonly(project_name, script_name)
             items, id_field, _resolved_kind = resolve_items(script, kind=kind)
-        except (ScriptEditError, ValueError, OSError):
+        except ScriptEditError, ValueError, OSError:
             logger.warning("查找剧本条目时跳过无法读取的剧本: %s", script_name, exc_info=True)
             continue
         found.update(str(item.get(id_field)) for item in items if isinstance(item, dict) and item.get(id_field))
@@ -415,7 +415,7 @@ async def _list_character_derivative_versions(
         project = services.projects.load_project(scope.project_name)
         try:
             target = resolve_derivative_target(project, owner_name, derivative_name)
-        except (KeyError, NotFoundError):
+        except KeyError, NotFoundError:
             return None, None, []
         canonical_id = derivative_artifact_id(target.owner_key, target.derivative_key)
         vm = VersionManager(services.projects.get_project_path(scope.project_name))
@@ -461,7 +461,7 @@ async def _restore_character_derivative_version(
         project = services.projects.load_project(scope.project_name)
         try:
             target = resolve_derivative_target(project, owner_name, derivative_name)
-        except (KeyError, NotFoundError):
+        except KeyError, NotFoundError:
             return None, VersionManager(services.projects.get_project_path(scope.project_name))
         canonical_id = derivative_artifact_id(target.owner_key, target.derivative_key)
         return canonical_id, VersionManager(services.projects.get_project_path(scope.project_name))

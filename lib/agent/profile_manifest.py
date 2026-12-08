@@ -190,7 +190,7 @@ def _project_lock(project_dir: Path):
             try:
                 portalocker.lock(f, portalocker.LOCK_EX | portalocker.LOCK_NB)
                 break
-            except (portalocker.AlreadyLocked, portalocker.LockException):
+            except portalocker.AlreadyLocked, portalocker.LockException:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.1)
@@ -461,7 +461,7 @@ def _sync_claude_projection(
         try:
             if claude_md.read_text(encoding="utf-8") == CLAUDE_BRIDGE_CONTENT:
                 claude_md.unlink()  # hard-delete: derived -- AGENTS.md 已删除，清理 @AGENTS.md 桥接文件
-        except (OSError, UnicodeError):
+        except OSError, UnicodeError:
             pass
 
 
@@ -782,7 +782,7 @@ def _unmanaged_claude_files(project_dir: Path, projections: dict[str, dict[str, 
         try:
             if claude_md.read_text(encoding="utf-8") != CLAUDE_BRIDGE_CONTENT:
                 out.add(_LEGACY_TOP_FILE)
-        except (OSError, UnicodeError):
+        except OSError, UnicodeError:
             out.add(_LEGACY_TOP_FILE)
 
     claude_root = project_dir / _LEGACY_TREE_ROOT
@@ -1112,7 +1112,7 @@ def get_profile_status(
             dest = _ensure_dest_within(project_dir, rel)
             if sha256_file(dest) != entry.get("sha256"):
                 customized.add(rel)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             customized.add(rel)
 
     for rel in mapping:

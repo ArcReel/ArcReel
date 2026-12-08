@@ -167,7 +167,7 @@ def fetch_health(
             if getattr(response, "status", 200) != 200:
                 return None
             payload = json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError, urllib.error.URLError):
+    except OSError, ValueError, urllib.error.URLError:
         return None
     if isinstance(payload, dict) and payload.get("status") == "ok":
         return payload

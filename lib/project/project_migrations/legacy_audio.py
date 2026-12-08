@@ -70,7 +70,7 @@ def build_current_audio_artifact_basis(
             settings = target.settings
         admission = admit_script_unit(skeleton_kind, item)
         current = ArtifactBasisDescriptor.from_basis(legacy_prepared_basis(admission.preparation, settings))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if target.basis.kind != current.kind:
         return None
@@ -113,7 +113,7 @@ def legacy_narrated_duration(
         current = V1_AUDIO_RULES.project(
             project=project, item=item, skeleton_kind=skeleton_kind, version_record=selected
         )
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     actual = selected.get("tts_actual_duration_seconds")
     planned = item.get("duration_seconds")

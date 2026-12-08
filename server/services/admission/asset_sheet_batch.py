@@ -578,7 +578,7 @@ def collect_asset_sheet_statuses(
             if filename := entry.get("script_file"):
                 try:
                     ref_names.update(payload_reference_names(projects.load_script_readonly(project_name, filename)))
-                except (OSError, ValueError):
+                except OSError, ValueError:
                     complete = False
         for row in rows:
             if derivative := row["derivative"]:

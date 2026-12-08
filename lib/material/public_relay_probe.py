@@ -228,7 +228,7 @@ async def probe_public_base_url(
 
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+    except UnicodeDecodeError, ValueError, RecursionError:
         return PublicBaseUrlProbeResult(
             success=False,
             tested_url=ping_base,

@@ -10,7 +10,7 @@ RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
-FROM python:3.12-slim AS production
+FROM python:3.14-slim AS production
 
 # APT_REFRESH 由 CI 按 ISO 周传入，值变化时本层缓存失效，保证系统包定期刷新
 ARG APT_REFRESH=unset
@@ -24,11 +24,10 @@ RUN echo "apt refresh: ${APT_REFRESH}" \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# 升级基础镜像预装的 pip：依赖全部由 uv 安装、运行时不调用 pip，
-# 但 python:3.12-slim 自带的旧 pip 会被镜像扫描器报 CVE，升级以清除这些告警
-RUN python -m pip install --no-cache-dir --upgrade pip
+RUN python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python*/ensurepip /root/.cache/pip
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
 
 WORKDIR /app
 

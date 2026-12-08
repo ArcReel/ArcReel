@@ -959,7 +959,7 @@ class WorkflowStateService:
             project: Any = self.pm.load_project(project_name)
         except FileNotFoundError:
             raise
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return WorkflowRead(EpisodeNextSteps(episodes=[]), {})
         if not isinstance(project, dict) or load_migration_verdict(project_path, project=project) is not None:
             return WorkflowRead(EpisodeNextSteps(episodes=[]), {})
@@ -1051,7 +1051,7 @@ class WorkflowStateService:
                 if currency == "registered"
                 else ArtifactCurrencyResolver(project_path, project=project)
             )
-        except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError):
+        except ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError:
             resolver = None
         with contextlib.ExitStack() as stack:
             if isinstance(resolver, RegisteredArtifactResolver):
@@ -1281,7 +1281,7 @@ class WorkflowStateService:
             return preloaded_scripts[script_file]
         try:
             return self.pm.load_script_readonly(project_name, script_file)
-        except (FileNotFoundError, OSError, ValueError, json.JSONDecodeError):
+        except FileNotFoundError, OSError, ValueError, json.JSONDecodeError:
             return None
 
     def _episode_script_status(

@@ -64,7 +64,7 @@ def compute_asset_fingerprints(project_path: Path, paths: set[str] | None = None
                 ):
                     continue
                 metadata = file.stat()
-            except (OSError, RuntimeError, ValueError):
+            except OSError, RuntimeError, ValueError:
                 continue
             if S_ISREG(metadata.st_mode):
                 fingerprints[name] = metadata.st_mtime_ns

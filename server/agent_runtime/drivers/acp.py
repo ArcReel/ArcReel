@@ -1635,7 +1635,7 @@ class AcpEngineDriver:
                     data_root=data_root,
                 )
                 resolved_exe = resolved.executable_path
-        except (CliPathUnsafeError, CliPathInvalidError):
+        except CliPathUnsafeError, CliPathInvalidError:
             return EngineAuthProbe(engine_kind="acp", cli_installed=False)
 
         if not resolved_exe:

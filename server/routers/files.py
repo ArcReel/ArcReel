@@ -220,7 +220,7 @@ def _regular_file_stat(path: Path) -> os.stat_result | None:
     """返回普通文件的 stat；不存在或不是普通文件时返回 None（与 ``Path.is_file`` 同口径）。"""
     try:
         stat_result = path.stat()
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     return stat_result if stat.S_ISREG(stat_result.st_mode) else None
 
@@ -752,7 +752,7 @@ async def upload_file(
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -826,7 +826,7 @@ async def delete_character_reference_audio(project_name: str, name: str, _t: Tra
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -1376,7 +1376,7 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except NoAvailableProviderError as exc:
         raise BadRequestError("text_default_model_not_set").with_diagnostic(
@@ -1388,7 +1388,7 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         raise BadRequestError(
             "vision_model_required", provider=e.provider_id, model=e.model_id, task=e.task_type.value
         ) from e
-    except (ModelNotInCatalogError, UnsupportedReasoningEffortError):
+    except ModelNotInCatalogError, UnsupportedReasoningEffortError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")

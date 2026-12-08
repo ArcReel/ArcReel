@@ -285,7 +285,7 @@ def bound_reason(reason: str, limit: int) -> str:
         return reason[:limit]
     try:
         parsed = json.loads(raw_params)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return reason[:limit]
     if not isinstance(parsed, dict):
         return reason[:limit]
@@ -393,7 +393,7 @@ def parse_failure(error_message: str | None) -> tuple[str, dict[str, Any]] | Non
         return code, {}
     try:
         parsed = json.loads(raw_params)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
     if not isinstance(parsed, dict):
         return None

@@ -54,7 +54,7 @@ def generation_result_outcome(
     return ToolOutcome(value=payload)
 
 
-def generation_batch_submission_outcome(result: GenerationBatchReadModel) -> ToolOutcome[GenerationBatchReadModel]:
+def generation_batch_submission_outcome(result: GenerationBatchReadModel) -> ToolOutcome[Any]:
     return ToolOutcome(value=result)
 
 

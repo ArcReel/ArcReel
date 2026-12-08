@@ -44,7 +44,7 @@ def parse(raw: str) -> Source:
         return Source(known=False)
     try:
         revision = json.loads(raw)["revision"]
-    except (ValueError, TypeError, KeyError):
+    except ValueError, TypeError, KeyError:
         return Source(known=False)
     if revision is not None and not isinstance(revision, str):
         return Source(known=False)

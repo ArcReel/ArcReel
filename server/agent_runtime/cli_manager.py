@@ -353,7 +353,7 @@ def _saved_managed_versions(engine_kind: str, data_root: Path, bridge: EventLoop
     for path in paths:
         try:
             real = Path(path).expanduser().resolve()
-        except (OSError, RuntimeError, ValueError):
+        except OSError, RuntimeError, ValueError:
             continue
         if version := managed_version_for_path(engine_kind, real, data_root=data_root):
             yield version
@@ -650,7 +650,7 @@ class CliLifecycleManager:
                     proc = await asyncio.shield(spawning)
                     async with asyncio.timeout(180.0):
                         stdout, _ = await proc.communicate()
-                except (TimeoutError, asyncio.CancelledError):
+                except TimeoutError, asyncio.CancelledError:
                     proc = await run_noninterruptible_async(spawning)
                     await run_noninterruptible_async(_terminate_updater(proc))
                     raise

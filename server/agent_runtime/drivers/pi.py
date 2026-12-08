@@ -1169,7 +1169,7 @@ class PiDriver:
     ) -> EngineAuthProbe:
         try:
             resolved = await asyncio.to_thread(resolve_pi_cli_path, cli_path or self._default_cli_path)
-        except (CliPathUnsafeError, CliPathInvalidError):
+        except CliPathUnsafeError, CliPathInvalidError:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)
         if not resolved:
             return EngineAuthProbe(engine_kind="pi", cli_installed=False)

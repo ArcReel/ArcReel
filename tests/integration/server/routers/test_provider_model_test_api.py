@@ -150,7 +150,7 @@ def model_test_client(
     model_test_session_factory: async_sessionmaker[AsyncSession],
     model_test_trial_runs: TrialRunManager,
     monkeypatch: pytest.MonkeyPatch,
-) -> Generator[TestClient, None, None]:
+) -> Generator[TestClient]:
     bind_session_factory(monkeypatch, model_test_session_factory)
     app = FastAPI()
 

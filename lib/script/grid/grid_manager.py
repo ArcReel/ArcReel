@@ -146,7 +146,7 @@ class GridManager:
                 return False
             try:
                 grid = self._get_unlocked(path)
-            except (OSError, UnicodeDecodeError, ValueError, KeyError, TypeError):
+            except OSError, UnicodeDecodeError, ValueError, KeyError, TypeError:
                 grid = None
             from lib.project.media_trash import trash_grid
 

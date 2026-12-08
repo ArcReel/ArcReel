@@ -38,7 +38,7 @@ class AssetTarget:
     def owner(self) -> tuple[str, str]:
         return self.asset_type, normalize_asset_name(self.name)
 
-    def overlaps(self, active: "AssetTarget") -> bool:
+    def overlaps(self, active: AssetTarget) -> bool:
         if self.owner != active.owner:
             return False
         if self.dimension == "whole_asset":

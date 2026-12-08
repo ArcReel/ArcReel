@@ -33,7 +33,7 @@ _KINDS = {
 def _upgrade_audio_metadata(metadata: dict, prompt: Any) -> tuple[str, ArtifactBasisDescriptor] | None:
     try:
         old = read_v1_audio_target({**metadata, "prompt": prompt})
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     new = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis_from_canonical_text(prompt))
     metadata.update(artifact_audio_basis=new.to_dict(), tts_basis_digest=new.digest, tts_speed=old.settings.speed)

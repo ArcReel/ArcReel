@@ -251,7 +251,7 @@ def stage_preserved_artifact_claims(project_dir: Path, preserved: ArtifactManife
         project = json.loads((project_dir / "project.json").read_bytes().decode("utf-8"))
         if not isinstance(project, Mapping) or parse_project_schema_version(project) < ARTIFACT_MANIFEST_SCHEMA_VERSION:
             return False
-    except (OSError, UnicodeError, ValueError):
+    except OSError, UnicodeError, ValueError:
         return False
     ProjectArtifactManifestAdapter(project_dir).replace_entries_atomically(preserved.entries)
     return True
@@ -263,7 +263,7 @@ def verified_legacy_json_claims(
     """在归档修复与版本迁移改写 JSON 前，用信封指纹核对原始文件。"""
     try:
         project = json.loads((project_dir / "project.json").read_bytes().decode("utf-8"))
-    except (OSError, UnicodeError, ValueError):
+    except OSError, UnicodeError, ValueError:
         return frozenset()
     if not isinstance(project, Mapping) or project_schema_is_current(project):
         return frozenset()
@@ -655,7 +655,7 @@ def _ensure_activation_backup(source: Path, *, stamp: int, from_version: int) ->
             if candidate.read_bytes() == content:
                 try:
                     os.utime(candidate, None, follow_symlinks=False)
-                except (NotImplementedError, OSError):
+                except NotImplementedError, OSError:
                     continue
                 return
         except OSError:

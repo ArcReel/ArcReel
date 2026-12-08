@@ -152,7 +152,7 @@ async def upload_shot_media(
         raise HTTPException(status_code=404, detail=_t("segment_not_found", id=shot_id)) from exc
     except ScriptEditError as e:
         raise HTTPException(status_code=400, detail=script_edit_detail(e, _t)) from e
-    except (HTTPException, ApiError):
+    except HTTPException, ApiError:
         raise
     except Exception as e:
         logger.exception("请求处理失败")

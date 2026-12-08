@@ -86,7 +86,7 @@ def _script_plan_paths(project_path: Path) -> list[tuple[str, Path]]:
 def _read_script_plan_manifest_entries(project_path: Path) -> Mapping[ArtifactKey, ArtifactManifestEntry]:
     try:
         return ProjectArtifactManifestAdapter(project_path).snapshot_entries()
-    except (ArtifactManifestError, OSError):
+    except ArtifactManifestError, OSError:
         return {}
 
 

@@ -118,7 +118,7 @@ def _commit_non_typed_restore_claim(
 
     try:
         basis = parse_image_version_basis(resource_type, resource_id, record or {})
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         basis = None
     if basis is None:
         forget_current_resource_artifact(
@@ -267,7 +267,7 @@ async def restore_non_typed_media_resource(
         ensure_grid_writable(project_manager.load_project(project_name))
         try:
             return GridManager(project_path).get(resource_id)
-        except (ValueError, KeyError, TypeError):
+        except ValueError, KeyError, TypeError:
             return None
 
     def _sync() -> dict[str, Any]:

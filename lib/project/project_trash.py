@@ -588,7 +588,7 @@ def _load(record_dir: Path) -> TrashRecord | None:
             download_only=bool(data.get("download_only", False)),
             media_locators=tuple(parsed_locators),
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return None
 
 
@@ -645,7 +645,7 @@ def _detach_skill_projection(project_dir: Path, name: str, rollback: ExitStack) 
     canonical = project_dir.resolve() / f".agents/skills/{name}"
     try:
         owned = link.resolve(strict=True) == canonical and canonical.is_dir()
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         owned = False
     if not owned:
         raise ConflictError("trash_restore_target_blocked", path=relative)

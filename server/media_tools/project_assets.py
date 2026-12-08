@@ -129,7 +129,7 @@ async def delete_asset(
                         value.name,
                         value.derivative_name,
                     )
-                except (KeyError, NotFoundError):
+                except KeyError, NotFoundError:
                     return tool_problem(
                         f"角色衍生「{value.name}/{value.derivative_name}」不存在；请先调用 list_character_derivatives 核对名称",
                         code="asset_derivative_not_found",

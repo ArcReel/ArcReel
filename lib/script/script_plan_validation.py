@@ -550,7 +550,7 @@ def read_episode_plan_source(project_path: Path, project: Mapping[str, Any], epi
             text = safe_join(project_path, relpath).read_text(encoding="utf-8")
             if text.strip():
                 return EpisodePlanSource(text, relpath)
-    except (OSError, UnicodeDecodeError, PathTraversalError):
+    except OSError, UnicodeDecodeError, PathTraversalError:
         pass
     return EpisodePlanSource(
         path=relpath,

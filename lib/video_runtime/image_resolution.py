@@ -102,7 +102,7 @@ class ImageRuntime:
             try:
                 async with resolver._open_session() as (session, _):
                     snapshot = (await _custom_image_spec(session, selected, bucket=bucket)).snapshot
-            except (ImageBucketCapabilityError, ModelDiscontinuedError):
+            except ImageBucketCapabilityError, ModelDiscontinuedError:
                 raise
             except ValueError:
                 return selected, None

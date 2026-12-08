@@ -92,7 +92,7 @@ def retry_after_seconds(
     except ValueError:
         try:
             retry_at = email.utils.parsedate_to_datetime(text)
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             return None
         if retry_at.tzinfo is None:
             retry_at = retry_at.replace(tzinfo=UTC)

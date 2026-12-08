@@ -50,7 +50,7 @@ def _persisted_size(value: object) -> int:
     """
     try:
         return len(json.dumps(value, default=str).encode("utf-8"))
-    except (TypeError, ValueError, RecursionError):
+    except TypeError, ValueError, RecursionError:
         return len(str(value).encode("utf-8"))
 
 
@@ -60,7 +60,7 @@ def bound_provider_response(body: object) -> object:
         return body
     try:
         text = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str)
-    except (TypeError, ValueError, RecursionError):
+    except TypeError, ValueError, RecursionError:
         text = str(body)
     prefix = text[: MAX_PROVIDER_RESPONSE_BYTES // 2]
     while prefix and _persisted_size({"truncated": True, "body": prefix}) > MAX_PROVIDER_RESPONSE_BYTES:
@@ -274,7 +274,7 @@ class UsageRepository(BaseRepository):
                 started_at = started_at.replace(tzinfo=UTC)
             settled_finished_at = finished_at if finished_at.tzinfo is not None else finished_at.replace(tzinfo=UTC)
             duration_ms = int((settled_finished_at - started_at).total_seconds() * 1000)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             duration_ms = 0
 
         effective_generate_audio = (

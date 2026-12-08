@@ -256,7 +256,7 @@ class ReferenceIndex:
                     return rel
                 parts.append(actual.name)
                 directory = actual
-        except (FileNotFoundError, NotADirectoryError):
+        except FileNotFoundError, NotADirectoryError:
             return rel
         except OSError as exc:
             if exc.errno != errno.ENAMETOOLONG:

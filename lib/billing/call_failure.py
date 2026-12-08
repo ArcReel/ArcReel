@@ -106,7 +106,7 @@ def classify_call_failure(exc: BaseException | str) -> CallFailure:
                 shrinkable.extend(nested_detail_slots(params))
                 if not shrink_json_strings(params, shrinkable, budget):
                     return CallFailure(message)
-        except (TypeError, ValueError, RecursionError):
+        except TypeError, ValueError, RecursionError:
             return CallFailure(message)
         return CallFailure(message, code, params)
     return CallFailure(message)
