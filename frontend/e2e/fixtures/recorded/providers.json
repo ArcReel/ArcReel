@@ -2207,8 +2207,7 @@
             "reference_route_audio_track": "always_off",
             "voice_consistency": "none",
             "agent_protocols": [
-              "openai_responses",
-              "openai_chat"
+              "openai_responses"
             ],
             "default_agent_protocol": "openai_responses"
           },
@@ -5271,6 +5270,29 @@
             "voice_consistency": "none",
             "agent_protocols": [
               "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-for-coding-highspeed": {
+            "display_name": "Kimi K2.7 Code HighSpeed",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
               "openai_chat"
             ],
             "default_agent_protocol": "anthropic"
@@ -5292,6 +5314,7 @@
             "voice_consistency": "none",
             "agent_protocols": [
               "anthropic",
+              "openai_responses",
               "openai_chat"
             ],
             "default_agent_protocol": "anthropic"
@@ -5313,6 +5336,7 @@
             "voice_consistency": "none",
             "agent_protocols": [
               "anthropic",
+              "openai_responses",
               "openai_chat"
             ],
             "default_agent_protocol": "anthropic"
@@ -5334,6 +5358,29 @@
             "voice_consistency": "none",
             "agent_protocols": [
               "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "k3-256k": {
+            "display_name": "Kimi K3 256K",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
               "openai_chat"
             ],
             "default_agent_protocol": "anthropic"
@@ -5359,6 +5406,7 @@
         "plan_risk_hint": true,
         "agent_protocols": [
           "anthropic",
+          "openai_responses",
           "openai_chat"
         ],
         "default_agent_protocol": "anthropic"

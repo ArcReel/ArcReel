@@ -257,6 +257,7 @@ _KIMI_CODE_SITE_PRESETS: tuple[SitePreset, ...] = (
         base_url=KIMI_CODE_CN_ANTHROPIC_BASE_URL,
         protocol_base_urls={
             "anthropic": KIMI_CODE_CN_ANTHROPIC_BASE_URL,
+            "openai_responses": KIMI_CODE_CN_OPENAI_BASE_URL,
             "openai_chat": KIMI_CODE_CN_OPENAI_BASE_URL,
         },
     ),
@@ -266,6 +267,7 @@ _KIMI_CODE_SITE_PRESETS: tuple[SitePreset, ...] = (
         base_url=KIMI_CODE_GLOBAL_ANTHROPIC_BASE_URL,
         protocol_base_urls={
             "anthropic": KIMI_CODE_GLOBAL_ANTHROPIC_BASE_URL,
+            "openai_responses": KIMI_CODE_GLOBAL_OPENAI_BASE_URL,
             "openai_chat": KIMI_CODE_GLOBAL_OPENAI_BASE_URL,
         },
     ),
@@ -565,10 +567,11 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
         secret_keys=["api_key"],
         default_base_url=KIMI_CODE_CN_ANTHROPIC_BASE_URL,
         site_presets=_KIMI_CODE_SITE_PRESETS,
-        agent_protocols=("anthropic", "openai_chat"),
+        agent_protocols=("anthropic", "openai_responses", "openai_chat"),
         default_agent_protocol="anthropic",
         protocol_base_urls={
             "anthropic": KIMI_CODE_CN_ANTHROPIC_BASE_URL,
+            "openai_responses": KIMI_CODE_CN_OPENAI_BASE_URL,
             "openai_chat": KIMI_CODE_CN_OPENAI_BASE_URL,
         },
     ),
@@ -690,24 +693,22 @@ def resolve_builtin_protocol_base_url(
     wire_protocol: str,
     configured_base_url: str | None = None,
 ) -> str | None:
-    """解析内置供应商通道在指定线协议下的基础地址（完全由受审代码注册表维护，绝不从同步目录 JSON 注入）。
-
-    1. 凭证填写了 ``configured_base_url`` 且命中该通道的某个 ``site_presets`` 时，返回该站点的对应协议地址；
-    2. 未填写 ``configured_base_url`` 或与 ``default_base_url`` 一致时，返回通道注册表声明的协议地址；
-    3. 填写了自定义代理/镜像地址时，单协议通道按配置地址透传（如 Anthropic、OpenAI），多协议通道在命中主协议时透传。
-    """
+    """在凭证配置的站点或代理内解析已声明协议的基础地址。"""
     meta = PROVIDER_REGISTRY.get(provider_id)
-    if meta is None:
+    if meta is None or wire_protocol not in meta.agent_protocols:
         return None
     cleaned = (configured_base_url or "").strip().rstrip("/")
-    if cleaned:
-        for preset in meta.site_presets:
-            if cleaned == preset.base_url.rstrip("/") or cleaned in {
-                u.rstrip("/") for u in preset.protocol_base_urls.values()
-            }:
-                return preset.protocol_base_urls.get(wire_protocol) or meta.protocol_base_urls.get(wire_protocol)
-        if meta.default_base_url and cleaned == meta.default_base_url.rstrip("/"):
-            return meta.protocol_base_urls.get(wire_protocol)
-        if len(meta.agent_protocols) <= 1 or wire_protocol == meta.default_agent_protocol:
-            return cleaned
-    return meta.protocol_base_urls.get(wire_protocol) or (cleaned or meta.default_base_url)
+    for preset in meta.site_presets:
+        if cleaned == preset.base_url.rstrip("/") or cleaned in {
+            u.rstrip("/") for u in preset.protocol_base_urls.values()
+        }:
+            return preset.protocol_base_urls.get(wire_protocol)
+
+    protocol_url = meta.protocol_base_urls.get(wire_protocol)
+    default_url = (meta.default_base_url or "").rstrip("/")
+    official_urls = {u.rstrip("/") for u in meta.protocol_base_urls.values() if u}
+    if not cleaned or cleaned == default_url or cleaned in official_urls:
+        return protocol_url
+    if len(official_urls) <= 1 or (default_url and (protocol_url or "").rstrip("/") == default_url):
+        return cleaned
+    return None

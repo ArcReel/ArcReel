@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from arcreel_catalog_core import BuiltinProviderListing, BuiltinProviderModel
@@ -41,6 +42,25 @@ def test_openai_form_lists_ids_from_provider_base_url(provider_id: str, base_url
 
     assert only_request(route).headers["authorization"] == "Bearer sk-test"
     assert sorted(ids) == ["a-model", "b-model"]
+
+
+@pytest.mark.parametrize("bearer_retry", [False, True])
+def test_anthropic_models_redirect_scopes_credentials_to_initial_origin(bearer_retry):
+    with capture_http() as http:
+        source = http.get("https://source.example/v1/models")
+        responses = [httpx.Response(401)] if bearer_retry else []
+        responses.append(httpx.Response(302, headers={"Location": "https://other.example/models"}))
+        source.mock(side_effect=responses)
+        target = http.get("https://other.example/models").respond(json={"data": [{"id": "test-model"}]})
+        ids = builtin_discovery.list_model_ids("anthropic", {"base_url": "https://source.example", "api_key": "test"})
+
+    assert ids == ["test-model"]
+    assert source.calls[0].request.headers["x-api-key"] == "test"
+    if bearer_retry:
+        assert source.calls[1].request.headers["Authorization"] == "Bearer test"
+    forwarded = only_request(target).headers
+    assert "x-api-key" not in forwarded
+    assert "Authorization" not in forwarded
 
 
 def test_openai_without_configured_base_url_ignores_the_environment_base_url(monkeypatch: pytest.MonkeyPatch):

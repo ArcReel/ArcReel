@@ -63,8 +63,35 @@ def test_multi_protocol_base_url_resolution_by_site_preset():
         resolve_builtin_protocol_base_url(
             "deepseek", "anthropic", configured_base_url="https://relay.example.com/custom"
         )
-        == "https://relay.example.com/custom"
+        is None
     )
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "protocol", "configured", "expected"),
+    [
+        ("unknown", "openai_chat", None, None),
+        ("deepseek", "gemini", None, None),
+        ("deepseek", "gemini", "https://proxy.example/v1", None),
+        ("deepseek", "openai_chat", " https://proxy.example/v1/ ", "https://proxy.example/v1"),
+        ("deepseek", "openai_chat", "https://api.deepseek.com/anthropic/", "https://api.deepseek.com/v1"),
+        ("deepseek", "anthropic", "https://api.deepseek.com/v1", "https://api.deepseek.com/anthropic"),
+        ("openai", "openai_chat", "https://proxy.example/v1/", "https://proxy.example/v1"),
+        ("openai", "openai_responses", "https://proxy.example/v1", "https://proxy.example/v1"),
+        ("kimi-code", "openai_responses", None, "https://api.kimi.com/coding/v1"),
+        ("kimi-code", "openai_responses", "https://api.kimi.ai/coding/", "https://api.kimi.ai/coding/v1"),
+        ("kimi-code", "anthropic", "https://api.kimi.ai/coding/v1/", "https://api.kimi.ai/coding"),
+    ],
+)
+def test_protocol_base_url_respects_channel_and_proxy(provider_id, protocol, configured, expected):
+    assert resolve_builtin_protocol_base_url(provider_id, protocol, configured) == expected
+
+
+def test_protocol_missing_from_site_stays_unavailable(monkeypatch):
+    meta = PROVIDER_REGISTRY["kimi-code"]
+    site = replace(meta.site_presets[-1], protocol_base_urls={"anthropic": meta.site_presets[-1].base_url})
+    monkeypatch.setitem(PROVIDER_REGISTRY, "kimi-code", replace(meta, site_presets=(site,)))
+    assert resolve_builtin_protocol_base_url("kimi-code", "openai_responses", site.base_url) is None
 
 
 def test_effective_builtin_agent_protocols_respects_overrides_and_vertex_exclusion():

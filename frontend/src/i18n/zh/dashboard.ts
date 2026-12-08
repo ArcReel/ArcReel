@@ -1980,7 +1980,7 @@ export default {
   'billing_mode_label': '计费模式',
   'billing_mode_metered': '按量付费',
   'billing_mode_subscription': '套餐 / 订阅',
-  'billing_mode_help': '按量付费按公开价目估算费用；套餐 / 订阅模式下记录用量不计入按量费用。',
+  'billing_mode_help': '按凭证的计费方式将用量标记为按量付费或套餐 / 订阅。',
   'provider_site_preset_label': '区域站点',
   'discovery_not_applicable': '「获取模型」对 ComfyUI 不适用：能调用什么由你导入的 workflow 决定。请到「调用端点」导入 ComfyUI 端点，再在模型的编辑区里选择它。',
   'cp_comfyui_connectivity_hint': '测试连接会把密钥作为 Bearer 凭证直接请求 /system_stats（密钥留空则不带凭证）。如果反向代理用自定义请求头鉴权，测试可能报告不可达，此时以端点的「试生成」为准。',

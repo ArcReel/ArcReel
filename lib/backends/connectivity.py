@@ -43,6 +43,7 @@ from lib.backends.kling_shared import (
 from lib.backends.probe_clients import (
     DEFAULT_PROBE_TIMEOUT_SECONDS,
     ProbeConfigError,
+    fetch_anthropic_models_sync,
     open_google_aistudio_probe_client,
     open_google_vertex_probe_client,
     open_openai_probe_client,
@@ -401,15 +402,7 @@ def _probe_anthropic_sync(
     base_url: str | None, api_key: str | None, timeout: float, *, require_api_key: bool
 ) -> str | None:
     """只读 Anthropic ``GET /v1/models`` 探针（同步，供线程调用），401 时回退 Bearer 头。"""
-    key = (api_key or "").strip()
-    if require_api_key and not key:
-        raise ProbeConfigError("missing_credentials")
-    normalized = validate_anthropic_base_url((base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL)
-    url = anthropic_endpoint_url(normalized, "/v1/models")
-    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-        resp = client.get(url, headers=anthropic_auth_headers(key))
-        if resp.status_code == 401 and key:
-            resp = client.get(url, headers=anthropic_auth_headers(key, bearer=True))
+    resp = fetch_anthropic_models_sync(base_url, api_key, timeout=timeout, require_api_key=require_api_key)
     raise_for_status_redacted(resp)
     return None
 
@@ -427,12 +420,13 @@ def _make_builtin_anthropic_probe(provider_id: str) -> Callable[[Mapping[str, st
     return _probe
 
 
+NO_READONLY_PROBE_PROVIDERS: frozenset[str] = frozenset({"ark-coding-plan", "xiaomi", "xiaomi-token-plan"})
+
 BUILTIN_CONNECTIVITY_PROBES: dict[str, BuiltinProbeSpec] = {
     "gemini-aistudio": BuiltinProbeSpec("list_models", _probe_gemini_aistudio),
     "gemini-vertex": BuiltinProbeSpec("list_models", _probe_gemini_vertex),
     "ark": BuiltinProbeSpec("list_tasks", _probe_ark),
     "ark-agent-plan": BuiltinProbeSpec("list_tasks", _probe_ark),
-    "ark-coding-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("ark-coding-plan")),
     "grok": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("grok")),
     "openai": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("openai")),
     "anthropic": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("anthropic")),
@@ -445,8 +439,6 @@ BUILTIN_CONNECTIVITY_PROBES: dict[str, BuiltinProbeSpec] = {
     "zhipu-coding-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("zhipu-coding-plan")),
     "moonshot": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("moonshot")),
     "kimi-code": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("kimi-code")),
-    "xiaomi": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("xiaomi")),
-    "xiaomi-token-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("xiaomi-token-plan")),
     "kling": BuiltinProbeSpec("account_costs", _probe_kling),
     "agnes": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("agnes")),
 }

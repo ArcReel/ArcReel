@@ -9474,6 +9474,22 @@
     },
     {
       "maker": "moonshot",
+      "name": "kimi-k3-256k",
+      "media_type": "text",
+      "display_name": "Kimi K3 256K",
+      "context_length": 262144,
+      "facts": {
+        "image_input": true,
+        "structured_output": true,
+        "reasoning_efforts": [
+          "low",
+          "high",
+          "max"
+        ]
+      }
+    },
+    {
+      "maker": "moonshot",
       "name": "kimi-k3.1-pro",
       "media_type": "text",
       "display_name": "Kimi K3.1 Pro",
@@ -16225,7 +16241,11 @@
         {
           "api_model_name": "o3-pro",
           "entry": "openai/o3-pro",
-          "endpoint": "openai-responses"
+          "endpoint": "openai-responses",
+          "agent_protocols": [
+            "openai_responses"
+          ],
+          "default_agent_protocol": "openai_responses"
         },
         {
           "api_model_name": "gpt-image-2.5-sunburst",
@@ -17218,6 +17238,18 @@
           "entry": "moonshot/kimi-k2.8-preview",
           "agent_protocols": [
             "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "kimi-for-coding-highspeed",
+          "entry": "moonshot/kimi-k2.7-code-highspeed",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
             "openai_chat"
           ],
           "default_agent_protocol": "anthropic",
@@ -17228,6 +17260,7 @@
           "entry": "moonshot/kimi-k3.1-pro",
           "agent_protocols": [
             "anthropic",
+            "openai_responses",
             "openai_chat"
           ],
           "default_agent_protocol": "anthropic",
@@ -17238,6 +17271,7 @@
           "entry": "moonshot/kimi-k3.1-pro-highspeed",
           "agent_protocols": [
             "anthropic",
+            "openai_responses",
             "openai_chat"
           ],
           "default_agent_protocol": "anthropic",
@@ -17248,6 +17282,18 @@
           "entry": "moonshot/kimi-k3",
           "agent_protocols": [
             "anthropic",
+            "openai_responses",
+            "openai_chat"
+          ],
+          "default_agent_protocol": "anthropic",
+          "endpoint": "anthropic-messages"
+        },
+        {
+          "api_model_name": "k3-256k",
+          "entry": "moonshot/kimi-k3-256k",
+          "agent_protocols": [
+            "anthropic",
+            "openai_responses",
             "openai_chat"
           ],
           "default_agent_protocol": "anthropic",

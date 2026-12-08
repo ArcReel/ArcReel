@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
 from arcreel_catalog_core import normalize_model_name
-from lib.agent.protocols import BillingMode
 from lib.catalog import query as catalog
 
 if TYPE_CHECKING:
+    from lib.agent.protocols import BillingMode
     from lib.db.models.agent_connection import AgentConnection
 
 Tier = Literal["model", "haiku", "sonnet", "opus", "subagent"]
@@ -99,7 +99,7 @@ def agent_pricing(connection: AgentConnection, settings: Mapping[str, str]) -> A
     bindings = connection.tier_bindings or {}
     names = tier_models(connection, settings)
     billing_mode: BillingMode = (
-        cast(BillingMode, connection.billing_mode)
+        cast("BillingMode", connection.billing_mode)
         if connection.billing_mode in ("metered", "subscription")
         else "metered"
     )

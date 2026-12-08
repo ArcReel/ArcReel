@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 import httpx2
 
 from lib.backends.agnes_shared import agnes_base_url
+from lib.backends.backend_runtime import url_origin
 from lib.backends.dashscope_shared import dashscope_text_base_url
 from lib.backends.gemini_shared import (
     OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
@@ -26,10 +27,14 @@ from lib.backends.gemini_shared import (
 )
 from lib.backends.minimax_shared import minimax_text_base_url
 from lib.backends.openai_shared import enforce_openai_auth_header
+from lib.config.anthropic_probe import anthropic_auth_headers
 from lib.config.url_utils import (
+    OFFICIAL_ANTHROPIC_BASE_URL,
     OFFICIAL_OPENAI_BASE_URL,
+    anthropic_endpoint_url,
     ensure_google_base_url,
     ensure_openai_base_url,
+    validate_anthropic_base_url,
 )
 
 if TYPE_CHECKING:
@@ -112,6 +117,35 @@ def resolve_google_aistudio_base_url(configured: str | None, *, require_explicit
         return OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
     validated = validate_probe_base_url(stripped)
     return ensure_google_base_url(validated) or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
+
+
+def fetch_anthropic_models_sync(
+    base_url: str | None, api_key: str | None, *, timeout: float, require_api_key: bool = True
+) -> httpx.Response:
+    key = (api_key or "").strip()
+    if require_api_key and not key:
+        raise ProbeConfigError("missing_credentials")
+    normalized = validate_anthropic_base_url((base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL)
+    url = anthropic_endpoint_url(normalized, "/v1/models")
+    origin = url_origin(url)
+    redirects = 0
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        request = client.build_request("GET", url, headers=anthropic_auth_headers(key))
+        while True:
+            response = client.send(request)
+            if response.status_code == 401 and key and "x-api-key" in request.headers:
+                request = client.build_request("GET", request.url, headers=anthropic_auth_headers(key, bearer=True))
+                continue
+            redirect = response.next_request
+            if redirect is None:
+                return response
+            if redirects == 5:
+                raise httpx.TooManyRedirects("Too many model-list redirects", request=request)
+            if url_origin(str(redirect.url)) != origin:
+                redirect.headers.pop("x-api-key", None)
+                redirect.headers.pop("Authorization", None)
+            request = redirect
+            redirects += 1
 
 
 def openai_probe_extra_headers(api_key: str | None) -> dict[str, Any] | None:

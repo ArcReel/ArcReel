@@ -111,3 +111,34 @@ def test_provider_billing_mode_and_credential_autoincrement_migration(
     command.upgrade(cfg, revision)
     assert "billing_mode" in _column_map(db_path, "provider_credential")
     assert "billing_mode" in _column_map(db_path, "custom_provider")
+
+
+@pytest.mark.parametrize("reupgrade", [False, True], ids=["downgrade", "round_trip"])
+def test_rebuild_preserves_deleted_ids(alembic_at, migration_revisions, reupgrade):
+    revision, parent = migration_revisions("*_provider_billing_mode_and_credential_autoincrement.py")
+    cfg, db_path = alembic_at(revision)
+    inserts = {
+        "provider_credential": """
+            INSERT INTO provider_credential (provider, name, is_active, created_at, updated_at)
+            VALUES ('ark', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """,
+        "custom_provider": """
+            INSERT INTO custom_provider (display_name, discovery_format, base_url, api_key, created_at, updated_at)
+            VALUES (?, 'openai', 'https://relay.example.com', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """,
+    }
+    with sqlite3.connect(db_path) as conn:
+        for table, statement in inserts.items():
+            assert conn.execute(statement, ("one",)).lastrowid == 1
+            assert conn.execute(statement, ("two",)).lastrowid == 2
+            conn.execute(f"DELETE FROM {table} WHERE id = 2")
+
+    command.downgrade(cfg, parent)
+    if reupgrade:
+        command.upgrade(cfg, revision)
+
+    with sqlite3.connect(db_path) as conn:
+        for statement in inserts.values():
+            new_id = conn.execute(statement, ("three",)).lastrowid
+            assert new_id is not None
+            assert new_id >= 3

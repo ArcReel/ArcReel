@@ -1980,7 +1980,7 @@ export default {
   'billing_mode_label': 'Billing Mode',
   'billing_mode_metered': 'Pay-as-you-go',
   'billing_mode_subscription': 'Plan / Subscription',
-  'billing_mode_help': 'Pay-as-you-go estimates cost from published pricing; Plan / Subscription records usage without metered cost.',
+  'billing_mode_help': 'Classify usage for this credential as pay-as-you-go or subscription.',
   'provider_site_preset_label': 'Regional Site',
   'discovery_not_applicable': 'Fetching models does not apply to ComfyUI: what can be called is decided by the workflows you import. Import a ComfyUI endpoint under "Endpoints", then pick it in the model\'s edit area.',
   'cp_comfyui_connectivity_hint': 'Test connection sends the key as a bare Bearer token to /system_stats (no credentials when the key is left blank). If your reverse proxy authenticates with a custom header, the test may report unreachable — rely on the endpoint\'s test instead.',

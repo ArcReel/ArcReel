@@ -56,7 +56,7 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         assert body["default_billing_mode"] == "subscription"
         assert body["plan_risk_hint"] is True
         assert [s["id"] for s in body["site_presets"]] == ["cn", "global"]
-        assert body["agent_protocols"] == ["anthropic", "openai_chat"]
+        assert body["agent_protocols"] == ["anthropic", "openai_responses", "openai_chat"]
         assert body["default_agent_protocol"] == "anthropic"
 
 
@@ -82,6 +82,9 @@ def test_multi_plan_channels_coexist_independently_with_billing_mode(custom_prov
             json={"name": "Ark Coding", "api_key": "sk-ark-coding", "billing_mode": "subscription"},
         )
         assert c_coding.status_code == 201
+        probe = client.post("/api/v1/providers/ark-coding-plan/test")
+        assert probe.status_code == 200
+        assert probe.json()["error_code"] == "unsupported"
         coding_id = c_coding.json()["id"]
         assert c_coding.json()["billing_mode"] == "subscription"
 
@@ -97,6 +100,27 @@ def test_multi_plan_channels_coexist_independently_with_billing_mode(custom_prov
         assert by_id["ark"]["status"] == "ready"
         assert by_id["ark-agent-plan"]["status"] == "ready"
         assert by_id["ark-coding-plan"]["status"] == "ready"
+
+
+def test_vertex_credential_upload_and_edit_billing_mode(custom_providers_app_session_factory):
+    app = _make_app(custom_providers_app_session_factory)
+    path = "/api/v1/providers/gemini-vertex/credentials"
+    contents = b'{"project_id":"test-vertex"}'
+    with TestClient(app) as client:
+        uploaded = client.post(
+            f"{path}/upload",
+            params={"name": "Vertex plan", "billing_mode": "subscription"},
+            files={"file": ("vertex.json", contents, "application/json")},
+        )
+        assert uploaded.status_code == 201
+        credential = uploaded.json()
+        assert credential["billing_mode"] == "subscription"
+        updated = client.patch(f"{path}/{credential['id']}", json={"name": "Vertex API", "billing_mode": "metered"})
+        assert updated.status_code == 204
+        [saved] = client.get(path).json()["credentials"]
+        assert (saved["name"], saved["billing_mode"]) == ("Vertex API", "metered")
+        assert credential["credentials_filename"]
+        assert saved["credentials_filename"] == credential["credentials_filename"]
 
 
 def test_custom_provider_anthropic_discovery_connectivity_and_billing_mode(custom_providers_app_session_factory):

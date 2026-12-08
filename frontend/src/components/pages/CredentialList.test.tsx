@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
@@ -371,7 +372,8 @@ describe("pages/CredentialList connectivity diagnostics, auto-verify and race pr
     vi.spyOn(API, "listCredentials")
       .mockResolvedValueOnce({ credentials: [] })
       .mockResolvedValue({ credentials: [vertexCred] });
-    vi.spyOn(API, "uploadVertexCredential").mockResolvedValue(vertexCred);
+    const upload = vi.spyOn(API, "uploadVertexCredential").mockResolvedValue(vertexCred);
+    const user = userEvent.setup();
     const checkSpy = vi.spyOn(API, "checkProviderConnectivity").mockResolvedValue({
       success: true,
       operation: "list_models",
@@ -383,6 +385,8 @@ describe("pages/CredentialList connectivity diagnostics, auto-verify and race pr
     renderList({ providerId: "gemini-vertex", secretFields: [], secretFieldGroups: [] });
     const dialog = await openAddDialog();
     fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "Vertex 凭证" } });
+    await user.click(within(dialog).getByRole("combobox", { name: "计费模式" }));
+    await user.click(await screen.findByRole("option", { name: "套餐 / 订阅" }));
     const fileInput = within(dialog).getByLabelText("导入 JSON 凭据文件");
     const jsonFile = new File(['{"project_id":"demo-project"}'], "sa.json", { type: "application/json" });
     fireEvent.change(fileInput, { target: { files: [jsonFile] } });
@@ -391,7 +395,27 @@ describe("pages/CredentialList connectivity diagnostics, auto-verify and race pr
     await vi.waitFor(() => {
       expect(checkSpy).toHaveBeenCalledWith("gemini-vertex", 9, { signal: expect.any(AbortSignal) });
     });
+    expect(upload).toHaveBeenCalledWith("Vertex 凭证", jsonFile, "subscription");
     expect(await screen.findByText("95 ms")).toBeInTheDocument();
+  });
+
+  it("edits a Vertex credential name and billing mode without requesting a new secret", async () => {
+    const user = userEvent.setup();
+    const cred = mockCred({ provider: "gemini-vertex", billing_mode: "subscription", credentials_filename: "sa.json" });
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [cred] });
+    const update = vi.spyOn(API, "updateCredential").mockResolvedValue();
+    renderList({ providerId: "gemini-vertex" });
+
+    const dialog = within(await openEditDialog(cred.name));
+    expect(dialog.queryByLabelText("导入 JSON 凭据文件")).not.toBeInTheDocument();
+    expect(dialog.queryByLabelText("密钥")).not.toBeInTheDocument();
+    expect(dialog.queryByLabelText(BASE_URL_LABEL)).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText("名称"), { target: { value: "Vertex API" } });
+    await user.click(dialog.getByRole("combobox", { name: "计费模式" }));
+    await user.click(await screen.findByRole("option", { name: "按量付费" }));
+    await user.click(dialog.getByRole("button", { name: "保存" }));
+
+    expect(update).toHaveBeenCalledWith("gemini-vertex", cred.id, { name: "Vertex API", billing_mode: "metered" });
   });
 
   it("discards stale in-flight test responses when a newer test starts or when the credential is edited or deleted", async () => {

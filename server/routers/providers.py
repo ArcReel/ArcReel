@@ -671,7 +671,8 @@ async def list_credentials(
     _validate_provider(provider_id, _t)
     repo = CredentialRepository(session)
     creds = await repo.list_by_provider(provider_id)
-    return CredentialListResponse(credentials=[_cred_to_response(c) for c in creds])
+    responses = await asyncio.to_thread(lambda: [_cred_to_response(cred) for cred in creds])
+    return CredentialListResponse(credentials=responses)
 
 
 @router.post("/{provider_id}/credentials", status_code=201, response_model=CredentialResponse)
@@ -812,6 +813,7 @@ async def upload_vertex_credential(
     request: Request,
     _t: Translator,
     name: str = "Vertex Credentials",
+    billing_mode: BillingMode | None = Query(default=None),
     session: AsyncSession = Depends(get_async_session),
     file: UploadFile = File(...),
 ) -> CredentialResponse:
@@ -833,7 +835,7 @@ async def upload_vertex_credential(
         raise HTTPException(status_code=400, detail=_t("vertex_json_missing_project_id"))
 
     repo = CredentialRepository(session)
-    cred = await repo.create(provider="gemini-vertex", name=name)
+    cred = await repo.create(provider="gemini-vertex", name=name, billing_mode=billing_mode)
 
     dest = DataRootLayout.current().vertex_credential_path(cred.id)
     await run_sync_transaction(_write_vertex_credential_file, dest, contents)

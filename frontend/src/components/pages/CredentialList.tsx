@@ -295,7 +295,7 @@ export function CredentialList({
               key={cred.id}
               cred={cred}
               secretFields={secretFields}
-              canEdit={!isVertex}
+              canEdit={true}
               testState={testStates[cred.id]}
               onTest={() => void runTest(cred.id)}
               onActivate={activate}
@@ -515,7 +515,7 @@ function CredentialDialog({
         setError(t("select_credential_file"));
         return null;
       }
-      const created = await API.uploadVertexCredential(name.trim(), file);
+      const created = await API.uploadVertexCredential(name.trim(), file, billingMode);
       return { mode: "add", created: created ?? null };
     }
     const groupSatisfied = (group: string[]) => group.every((k) => (secrets[k] ?? "").trim());
@@ -614,7 +614,7 @@ function CredentialDialog({
                 />
               </div>
 
-              {isVertex && !editing ? (
+              {isVertex && !editing && (
                 <div className="flex flex-col gap-1.5">
                   <span className={LABEL_CLS}>{t("credential_file")}</span>
                   <Button variant="outline" className="self-start" onClick={() => fileRef.current?.click()}>
@@ -633,7 +633,8 @@ function CredentialDialog({
                     }}
                   />
                 </div>
-              ) : (
+              )}
+              {!isVertex && (
                 <>
                   {orHint && <p className="text-xs text-muted-foreground">{orHint}</p>}
                   {secretFields.map((field) => {
@@ -690,30 +691,31 @@ function CredentialDialog({
                       />
                     </div>
                   )}
-                  <div className="flex flex-col gap-1.5">
-                    <label htmlFor={`${idPrefix}-billing-mode`} className={LABEL_CLS}>
-                      {t("billing_mode_label")}
-                    </label>
-                    <Select<BillingMode>
-                      value={billingMode}
-                      onValueChange={(next) => next && setBillingMode(next)}
-                      items={[
-                        { value: "metered", label: t("billing_mode_metered") },
-                        { value: "subscription", label: t("billing_mode_subscription") },
-                      ]}
-                    >
-                      <SelectTrigger id={`${idPrefix}-billing-mode`} className="w-56">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="metered">{t("billing_mode_metered")}</SelectItem>
-                        <SelectItem value="subscription">{t("billing_mode_subscription")}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">{t("billing_mode_help")}</p>
-                  </div>
                 </>
               )}
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={`${idPrefix}-billing-mode`} className={LABEL_CLS}>
+                  {t("billing_mode_label")}
+                </label>
+                <Select<BillingMode>
+                  value={billingMode}
+                  onValueChange={(next) => next && setBillingMode(next)}
+                  items={[
+                    { value: "metered", label: t("billing_mode_metered") },
+                    { value: "subscription", label: t("billing_mode_subscription") },
+                  ]}
+                >
+                  <SelectTrigger id={`${idPrefix}-billing-mode`} className="w-56">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="metered">{t("billing_mode_metered")}</SelectItem>
+                    <SelectItem value="subscription">{t("billing_mode_subscription")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{t("billing_mode_help")}</p>
+              </div>
 
               {error && (
                 <p role="alert" className="text-sm wrap-break-word text-destructive">

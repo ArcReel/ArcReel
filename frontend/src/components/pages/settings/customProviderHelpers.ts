@@ -31,7 +31,7 @@ export function urlPreviewFor(format: DiscoveryFormat, rawBaseUrl: string): stri
     return `${base}/models`;
   }
   if (format === "anthropic") {
-    const base = trimmed.replace(/\/v1\/messages$/, "").replace(/\/v1$/, "");
+    const base = trimmed.replace(/\/v1\/messages$/, "");
     return `${base}/v1/models`;
   }
   const base = trimmed.replace(/\/v\d+\w*$/, "");

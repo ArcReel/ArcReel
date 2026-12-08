@@ -1,6 +1,7 @@
 import { stripScriptsPrefix } from "@/utils/task-target";
 
 import type {
+  BillingMode,
   CharacterDerivativeStatus,
   ItemLocationsResponse,
   ProjectData,
@@ -3487,10 +3488,12 @@ class API {
     );
   }
 
-  static async uploadVertexCredential(name: string, file: File): Promise<ProviderCredential> {
+  static async uploadVertexCredential(name: string, file: File, billingMode?: BillingMode): Promise<ProviderCredential> {
     const formData = new FormData();
     formData.append("file", file);
-    const url = `/providers/gemini-vertex/credentials/upload?name=${encodeURIComponent(name)}`;
+    const params = new URLSearchParams({ name });
+    if (billingMode) params.set("billing_mode", billingMode);
+    const url = `/providers/gemini-vertex/credentials/upload?${params}`;
     const response = await fetch(
       `${API_BASE}${url}`,
       withAuth(url, { method: "POST", body: formData }),
