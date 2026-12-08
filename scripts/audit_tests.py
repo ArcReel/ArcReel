@@ -49,6 +49,40 @@ CORE_BUSINESS_COLLABORATORS = frozenset(
     }
 )
 CORE_SINGLETON_GETTERS = frozenset({"get_project_manager", "get_generation_queue"})
+IO_BOUNDARY_METHOD_TOKENS = frozenset(
+    {
+        "acquire",
+        "close",
+        "commit",
+        "copy",
+        "create",
+        "delete",
+        "detach",
+        "download",
+        "export",
+        "extract",
+        "fetch",
+        "flush",
+        "import",
+        "inspect",
+        "load",
+        "mkdir",
+        "open",
+        "put",
+        "read",
+        "register",
+        "release",
+        "remove",
+        "rename",
+        "replace",
+        "restore",
+        "save",
+        "sync",
+        "unlink",
+        "upload",
+        "write",
+    }
+)
 BASELINE_ELIGIBLE_RULES = frozenset({"PRIVATE-PATCH", "INTEG-CORE-MOCK"})
 SPLIT_SUFFIX_RE = re.compile(r"_(more|full|coverage|extra|additional)$")
 IO_FAULT_EXEMPT_RE = re.compile(r"#\s*audit-tests:\s*io-fault-injection\s*--\s*\S")
@@ -99,6 +133,34 @@ def alias_map_from(node: ast.AST) -> dict[str, str]:
             for alias in sub.names:
                 if alias.name != "*":
                     aliases[alias.asname or alias.name] = f"{sub.module}.{alias.name}"
+    return aliases
+
+
+def _top_level_aliases(tree: ast.Module) -> dict[str, str]:
+    """仅按模块词法作用域收集导入别名，不跨入函数或类体（避免无关函数内局部 import 污染模块绑定）。"""
+    aliases: dict[str, str] = {}
+
+    def _visit(stmts: Sequence[ast.stmt]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    aliases[alias.asname or alias.name] = alias.name
+            elif isinstance(stmt, ast.ImportFrom) and stmt.module:
+                for alias in stmt.names:
+                    if alias.name != "*":
+                        aliases[alias.asname or alias.name] = f"{stmt.module}.{alias.name}"
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            else:
+                for attr in ("body", "orelse", "finalbody"):
+                    sub = getattr(stmt, attr, None)
+                    if isinstance(sub, list):
+                        _visit(sub)
+                if isinstance(stmt, ast.Try):
+                    for handler in stmt.handlers:
+                        _visit(handler.body)
+
+    _visit(tree.body)
     return aliases
 
 
@@ -317,16 +379,52 @@ def _patch_replacement_expr(node: ast.Call, *, is_unittest_patch: bool, is_patch
     return node.args[2] if len(node.args) >= 3 else None
 
 
+def _is_mock_expr(expr: ast.expr, module_aliases: dict[str, str], local_aliases: dict[str, str]) -> bool:
+    if isinstance(expr, (ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set)):
+        return True
+    if isinstance(expr, ast.Call):
+        callee = dotted(expr.func) or ""
+        leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
+        return (
+            leaf in MOCK_FACTORIES
+            or leaf == "SimpleNamespace"
+            or any(marker in leaf.lower() for marker in FAKE_NAME_MARKERS)
+        )
+    return False
+
+
+def _local_mock_vars(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    module_aliases: dict[str, str],
+    local_aliases: dict[str, str],
+) -> frozenset[str]:
+    names: set[str] = set()
+    for sub in ast.walk(fn):
+        if isinstance(sub, ast.Assign) and _is_mock_expr(sub.value, module_aliases, local_aliases):
+            for target in sub.targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+        elif (
+            isinstance(sub, ast.AnnAssign)
+            and isinstance(sub.target, ast.Name)
+            and sub.value is not None
+            and _is_mock_expr(sub.value, module_aliases, local_aliases)
+        ):
+            names.add(sub.target.id)
+    return frozenset(names)
+
+
 def _is_mocked_getter_replacement(
     node: ast.Call,
     *,
     is_unittest_patch: bool,
     is_patch_object: bool,
     core_vars: dict[str, str],
+    mock_vars: frozenset[str],
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
 ) -> bool:
-    """区分真实核心实例注入（如 `lambda: pm`）与 mock/fake/字面量替身（如 `return_value={}`）。"""
+    """区分真实核心实例注入（如 `lambda: pm`）与 mock/fake/字面量替身（如 `return_value={}` 或先赋值的 mock）。"""
     for sub in ast.walk(node):
         if isinstance(sub, (ast.Name, ast.Attribute)):
             raw = dotted(sub)
@@ -347,6 +445,8 @@ def _is_mocked_getter_replacement(
     if isinstance(expr, ast.Name):
         if expr.id in core_vars:
             return False
+        if expr.id in mock_vars:
+            return True
         lowered = expr.id.lower()
         return expr.id.startswith("_") or any(marker in lowered for marker in FAKE_NAME_MARKERS)
     return False
@@ -362,6 +462,21 @@ def _raising_func_names(tree: ast.AST) -> frozenset[str]:
     return frozenset(names)
 
 
+def _is_error_expr(expr: ast.expr, raising_funcs: frozenset[str]) -> bool:
+    if isinstance(expr, ast.Name):
+        return expr.id in raising_funcs or expr.id.endswith(("Error", "Exception"))
+    if isinstance(expr, ast.Call):
+        callee = (dotted(expr.func) or "").split(".")[-1]
+        return callee.endswith(("Error", "Exception")) or callee in raising_funcs
+    return False
+
+
+def _is_io_boundary_target(resolved: str, explicit_attr: str | None) -> bool:
+    leaf = explicit_attr or resolved.rsplit(".", 1)[-1]
+    tokens = {part.lower() for part in leaf.split("_") if part}
+    return bool(tokens & IO_BOUNDARY_METHOD_TOKENS)
+
+
 def _is_fault_injecting_patch(
     node: ast.Call,
     *,
@@ -369,26 +484,31 @@ def _is_fault_injecting_patch(
     is_patch_object: bool,
     raising_funcs: frozenset[str],
 ) -> bool:
-    """确认 IO 豁免确实在注入故障/异常，而非用注释掩盖普通成功返回值替身。"""
+    """确认 IO 豁免确实在注入故障/异常，而非用注释掩盖普通成功返回值替身或无异常序列。"""
     if is_unittest_patch:
         side_effect = _kw_arg(node, "side_effect")
         if side_effect is not None:
-            if isinstance(side_effect, ast.Name):
-                return side_effect.id in raising_funcs or side_effect.id.endswith(("Error", "Exception"))
-            if isinstance(side_effect, ast.Call):
-                callee = (dotted(side_effect.func) or "").split(".")[-1]
-                return callee.endswith(("Error", "Exception")) or callee in raising_funcs
-            return not isinstance(side_effect, (ast.Constant, ast.Dict))
+            if _is_error_expr(side_effect, raising_funcs):
+                return True
+            if isinstance(side_effect, (ast.List, ast.Tuple)):
+                return any(_is_error_expr(elt, raising_funcs) for elt in side_effect.elts)
+            if isinstance(side_effect, ast.Lambda):
+                return any(
+                    isinstance(sub, ast.Call)
+                    and (
+                        (dotted(sub.func) or "").split(".")[-1] in raising_funcs
+                        or (isinstance(sub.func, ast.Attribute) and sub.func.attr == "throw")
+                    )
+                    for sub in ast.walk(side_effect.body)
+                )
+            return False
         if _kw_arg(node, "return_value") is not None:
             return False
     repl = _patch_replacement_expr(node, is_unittest_patch=is_unittest_patch, is_patch_object=is_patch_object)
     if repl is None or isinstance(repl, (ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set)):
         return False
-    if isinstance(repl, ast.Name):
-        return repl.id in raising_funcs or repl.id.endswith(("Error", "Exception"))
-    if isinstance(repl, ast.Call):
-        callee = (dotted(repl.func) or "").split(".")[-1]
-        return callee.endswith(("Error", "Exception")) or callee in raising_funcs
+    if _is_error_expr(repl, raising_funcs):
+        return True
     if isinstance(repl, ast.Lambda):
         for sub in ast.walk(repl.body):
             if not isinstance(sub, ast.Call):
@@ -405,12 +525,16 @@ def _has_valid_io_fault_exemption(
     comment_lines: frozenset[int],
     node: ast.Call,
     *,
+    resolved: str,
+    explicit_attr: str | None,
     is_unittest_patch: bool,
     is_patch_object: bool,
     raising_funcs: frozenset[str],
 ) -> bool:
     end = node.end_lineno or node.lineno
     if not any(ln in comment_lines for ln in range(node.lineno, end + 1)):
+        return False
+    if not _is_io_boundary_target(resolved, explicit_attr):
         return False
     return _is_fault_injecting_patch(
         node,
@@ -447,21 +571,24 @@ def _local_core_instances(
 
 
 def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool) -> list[Violation]:
-    module_aliases = alias_map_from(tree)
+    module_aliases = _top_level_aliases(tree)
     mp_aliases = _monkeypatch_context_aliases(tree)
     comment_lines = _io_fault_comment_lines(text) if is_integration else frozenset()
     raising_funcs = _raising_func_names(tree) if is_integration else frozenset()
     enclosing_aliases: dict[int, dict[str, str]] = {}
     enclosing_core_vars: dict[int, dict[str, str]] = {}
+    enclosing_mock_vars: dict[int, frozenset[str]] = {}
 
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             local_aliases = alias_map_from(node)
             core_vars = _local_core_instances(node, module_aliases, local_aliases)
+            mock_vars = _local_mock_vars(node, module_aliases, local_aliases)
             start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
             for ln in range(start, (node.end_lineno or node.lineno) + 1):
                 enclosing_aliases.setdefault(ln, local_aliases)
                 enclosing_core_vars.setdefault(ln, core_vars)
+                enclosing_mock_vars.setdefault(ln, mock_vars)
 
     findings: list[Violation] = []
     for node in ast.walk(tree):
@@ -502,6 +629,8 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
         if not is_integration or _has_valid_io_fault_exemption(
             comment_lines,
             node,
+            resolved=resolved,
+            explicit_attr=explicit_attr,
             is_unittest_patch=is_unittest_patch,
             is_patch_object=is_patch_object,
             raising_funcs=raising_funcs,
@@ -510,6 +639,7 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
 
         segments = resolved.split(".")
         core_vars = enclosing_core_vars.get(node.lineno, {})
+        mock_vars = enclosing_mock_vars.get(node.lineno, frozenset())
         receiver_root = (dotted(receiver_expr) or "").split(".")[0] if receiver_expr is not None else ""
         hits_core_class = any(seg in CORE_BUSINESS_COLLABORATORS for seg in segments)
         hits_core_instance = bool(receiver_root and receiver_root in core_vars)
@@ -519,6 +649,7 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
                 is_unittest_patch=is_unittest_patch,
                 is_patch_object=is_patch_object,
                 core_vars=core_vars,
+                mock_vars=mock_vars,
                 module_aliases=module_aliases,
                 local_aliases=local_aliases,
             )
@@ -587,7 +718,12 @@ def load_baseline(path: Path | None) -> dict[str, int]:
     return {str(k): int(v) for k, v in entries.items()}
 
 
-def apply_baseline(violations: Sequence[Violation], baseline: dict[str, int]) -> list[Violation]:
+def apply_baseline(
+    violations: Sequence[Violation],
+    baseline: dict[str, int],
+    *,
+    baseline_label: str = DEFAULT_BASELINE_FILE,
+) -> list[Violation]:
     """应用只减不增基线：新违规与计数增长均阻断，已消零或下降的过时条目报 BASELINE-STALE。"""
     if not baseline:
         return sorted(violations, key=lambda v: (v.rule, v.path, v.line))
@@ -609,8 +745,24 @@ def apply_baseline(violations: Sequence[Violation], baseline: dict[str, int]) ->
         actual = len(eligible_by_key.get(key, ()))
         if actual < allowed:
             msg = f"只减不增基线条目 `{key}` 已从 {allowed} 降至 {actual}，请同步删减基线"
-            active.append(Violation("BASELINE-STALE", DEFAULT_BASELINE_FILE, 1, msg, key))
+            active.append(Violation("BASELINE-STALE", baseline_label, 1, msg, key))
     return sorted(active, key=lambda v: (v.rule, v.path, v.line))
+
+
+def _display_baseline_path(root: Path, baseline_path: Path | None) -> str:
+    if baseline_path is None:
+        return DEFAULT_BASELINE_FILE
+    try:
+        return baseline_path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return baseline_path.as_posix()
+
+
+def _is_integration_path(rel_parts: tuple[str, ...]) -> bool:
+    for idx, part in enumerate(rel_parts):
+        if part == "tests" and idx + 1 < len(rel_parts) and rel_parts[idx + 1] == "integration":
+            return True
+    return False
 
 
 def audit(
@@ -619,12 +771,20 @@ def audit(
     frontend_src: Path | None = None,
     baseline_path: Path | None = None,
 ) -> list[Violation]:
-    py_files = [(path, tests_dir) for tests_dir in tests_dirs for path in sorted(tests_dir.rglob("*.py"))]
+    py_files: list[Path] = []
+    seen_files: set[Path] = set()
+    for tests_dir in tests_dirs:
+        for path in sorted(tests_dir.rglob("*.py")):
+            resolved = path.resolve()
+            if resolved not in seen_files:
+                seen_files.add(resolved)
+                py_files.append(path)
     parsed: list[tuple[Path, ast.Module]] = []
     raw_violations: list[Violation] = []
 
-    for path, tests_dir in py_files:
-        rel = path.relative_to(root).as_posix()
+    for path in py_files:
+        rel_path = path.relative_to(root)
+        rel = rel_path.as_posix()
         text = path.read_text(encoding="utf-8")
         try:
             tree = ast.parse(text)
@@ -634,15 +794,17 @@ def audit(
             )
             continue
         parsed.append((path, tree))
-        rel_to_tests = path.relative_to(tests_dir)
-        is_integration = bool(rel_to_tests.parts and rel_to_tests.parts[0] == "integration")
-        raw_violations.extend(_scan_patches(rel, tree, text, is_integration=is_integration))
+        raw_violations.extend(_scan_patches(rel, tree, text, is_integration=_is_integration_path(rel_path.parts)))
 
     raw_violations.extend(_scan_shared_facilities(root, parsed))
     frontend_files = _frontend_test_files(frontend_src) if frontend_src and frontend_src.is_dir() else []
-    raw_violations.extend(_scan_file_shape(root, [p for p, _ in py_files] + frontend_files))
+    raw_violations.extend(_scan_file_shape(root, py_files + frontend_files))
     raw_violations.extend(_scan_frontend_layout(root, frontend_files))
-    return apply_baseline(raw_violations, load_baseline(baseline_path))
+    return apply_baseline(
+        raw_violations,
+        load_baseline(baseline_path),
+        baseline_label=_display_baseline_path(root, baseline_path),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

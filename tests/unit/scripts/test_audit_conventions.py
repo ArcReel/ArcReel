@@ -196,6 +196,7 @@ def test_workspace_package_pyproject_dependencies_must_belong_to_named_dependabo
         repo,
         "packages/demo-core/pyproject.toml",
         '[project]\nname = "demo-core"\ndependencies = [\n    "fastapi>=0.100",\n    "unmapped-pkg>=1.0",\n]\n'
+        '[project.optional-dependencies]\nextra = [\n    "unmapped-opt>=1.0",\n]\n'
         '[dependency-groups]\ndev = [\n    "pytest>=9",\n    "unmapped-dev>=1.0",\n]\n',
     )
 
@@ -203,10 +204,12 @@ def test_workspace_package_pyproject_dependencies_must_belong_to_named_dependabo
 
     assert [(v.rule, v.path.as_posix(), v.line) for v in violations] == [
         ("DEPENDABOT-GROUP", "packages/demo-core/pyproject.toml", 5),
-        ("DEPENDABOT-GROUP", "packages/demo-core/pyproject.toml", 10),
+        ("DEPENDABOT-GROUP", "packages/demo-core/pyproject.toml", 9),
+        ("DEPENDABOT-GROUP", "packages/demo-core/pyproject.toml", 14),
     ]
     assert "`unmapped-pkg`" in violations[0].guidance
-    assert "`unmapped-dev`" in violations[1].guidance
+    assert "`unmapped-opt`" in violations[1].guidance
+    assert "`unmapped-dev`" in violations[2].guidance
 
 
 def test_tool_version_drift_between_pre_commit_and_workflow_is_reported(repo: Path) -> None:
@@ -722,7 +725,7 @@ def test_baseline_ratchet_blocks_growth_and_allows_shrink(repo: Path, monkeypatc
         json.dumps([{"rule": {"name": "no-circular"}, "from": "src/a.ts", "to": "src/b.ts"}]),
     )
     _git("add", ".")
-    _git("commit", "-m", "base")
+    _git("commit", "--no-gpg-sign", "-m", "base")
     _git("checkout", "-b", "feature")
 
     # 缩小或删减基线放行

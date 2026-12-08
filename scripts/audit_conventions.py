@@ -252,6 +252,8 @@ def check_dependabot_groups(root: Path, out: list[Violation]) -> None:
             else tomllib.loads((root / manifest_rel).read_text(encoding="utf-8"))
         )
         python_deps = [(_requirement_name(s), False) for s in manifest_data.get("project", {}).get("dependencies", [])]
+        for specs in manifest_data.get("project", {}).get("optional-dependencies", {}).values():
+            python_deps += [(_requirement_name(s), False) for s in specs if isinstance(s, str)]
         for specs in manifest_data.get("dependency-groups", {}).values():
             python_deps += [(_requirement_name(s), True) for s in specs if isinstance(s, str)]
         for name, development in python_deps:

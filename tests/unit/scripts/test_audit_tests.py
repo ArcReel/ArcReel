@@ -123,6 +123,11 @@ def test_private_patch_detects_module_and_instance_level_and_allows_dunder(tmp_p
         from unittest.mock import patch
         from unittest.mock import patch as replace
 
+        def test_other_scope():
+            from dataclasses import replace
+
+            return replace
+
         def test_cases(monkeypatch, service):
             monkeypatch.setattr(service, "_internal_save", lambda: None)
             with patch.object(service, "_hidden_helper", return_value=1):
@@ -165,9 +170,12 @@ def test_integration_core_collaborator_mock_rejected(tmp_path: Path) -> None:
             monkeypatch.setattr(typed_pm, "load_project", lambda name: {})
             svc = MagicMock(spec=ConfigService)
             _ = svc
+            replacement = MagicMock()
             with patch("server.routers.projects.projects.get_project_manager", return_value=MagicMock()):
                 pass
             with patch("server.routers.projects.projects.get_project_manager", return_value={}):
+                pass
+            with patch("server.routers.projects.projects.get_project_manager", return_value=replacement):
                 pass
             # 真实 ProjectManager 实例接入允许
             monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
@@ -182,7 +190,11 @@ def test_integration_core_collaborator_mock_rejected(tmp_path: Path) -> None:
         ("INTEG-CORE-MOCK", "MagicMock(ConfigService)"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
     ]
+    # 缩小扫描目录到 tests/integration 仍应执行集成测试红线，且重叠目录去重不重复计数
+    narrow = audit_tests.audit(tmp_path, [tmp_path / "tests" / "integration", tmp_path / "tests"])
+    assert len(narrow) == len(violations)
 
 
 def test_integration_storage_io_fault_injection_exempted_and_bypass_rejected(tmp_path: Path) -> None:
@@ -222,12 +234,25 @@ def test_integration_storage_io_fault_injection_exempted_and_bypass_rejected(tmp
             # 字符串字面量伪造注释标记不放行
             pm = ProjectManager(tmp_path)
             monkeypatch.setattr(pm, "load_project", lambda name: "# audit-tests: io-fault-injection -- fake")
-            # 用真实注释掩盖非故障成功替身也不放行
+            # 用真实注释掩盖非故障成功替身或无异常 side_effect 序列也不放行
             with patch.object(
                 ArtifactManifest,
                 "register_descriptor",
                 return_value={"ok": True},
             ):  # audit-tests: io-fault-injection -- 假装故障
+                pass
+            with patch.object(
+                ArtifactManifest,
+                "register_descriptor",
+                side_effect=[None],
+            ):  # audit-tests: io-fault-injection -- 假装故障序列
+                pass
+            # 纯内存业务逻辑方法不允许以 IO 故障豁免
+            with patch.object(
+                ProjectManager,
+                "normalize_project_name",
+                side_effect=ValueError("bad"),
+            ):  # audit-tests: io-fault-injection -- 非 IO 方法
                 pass
         """,
     )
@@ -236,6 +261,8 @@ def test_integration_storage_io_fault_injection_exempted_and_bypass_rejected(tmp
         ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
         ("INTEG-CORE-MOCK", "ProjectManager.load_project"),
         ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
+        ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
+        ("INTEG-CORE-MOCK", "lib.project.project_manager.ProjectManager.normalize_project_name"),
     ]
 
 
@@ -266,9 +293,13 @@ def test_baseline_ratchet_allows_frozen_blocks_new_and_flags_stale(tmp_path: Pat
     )
     assert _rules(tmp_path, baseline_path=baseline_file) == [("PRIVATE-PATCH", "tests/unit/test_legacy.py")]
 
-    # 修复存量但未更新基线：触发 BASELINE-STALE
+    # 修复存量但未更新基线：触发 BASELINE-STALE，且指向实际读取的基线文件路径
     test_file.write_text("def test_legacy():\n    assert True\n", encoding="utf-8")
-    assert _rules(tmp_path, baseline_path=baseline_file) == [("BASELINE-STALE", audit_tests.DEFAULT_BASELINE_FILE)]
+    assert _rules(tmp_path, baseline_path=baseline_file) == [("BASELINE-STALE", "baseline.json")]
+    default_baseline = tmp_path / audit_tests.DEFAULT_BASELINE_FILE
+    default_baseline.parent.mkdir(parents=True, exist_ok=True)
+    default_baseline.write_text(baseline_file.read_text(encoding="utf-8"), encoding="utf-8")
+    assert _rules(tmp_path, baseline_path=default_baseline) == [("BASELINE-STALE", audit_tests.DEFAULT_BASELINE_FILE)]
 
 
 def test_cli_check_exit_codes(tmp_path: Path) -> None:
