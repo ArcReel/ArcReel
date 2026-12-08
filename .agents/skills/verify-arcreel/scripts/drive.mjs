@@ -376,6 +376,9 @@ function screens(project) {
 }
 
 async function capture(page, cell, screen, viewport, prefix) {
+  if (screen.focusProbe !== false) {
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  }
   await settle(page);
   const file = shot(`${prefix}/${screen.name}.png`);
   const png = await page.screenshot({ path: file });
@@ -402,7 +405,7 @@ async function capture(page, cell, screen, viewport, prefix) {
     }
   }
 
-  const textFails = contrast.text.filter((t) => t.ratio < t.required);
+  const textFails = contrast.text.filter((t) => (t.passes !== undefined ? !t.passes : t.ratio < t.required));
   const restingFails = contrast.controls.filter((c) => !c.resting.ok);
   const focusFails = focus.filter((f) => f.focusable && !f.visible);
   const docOverflowX = layout.documentScrollWidth > layout.viewportWidth;
@@ -430,8 +433,16 @@ async function capture(page, cell, screen, viewport, prefix) {
   };
   if (!metrics.main_above_fold) finding(where, "main_below_fold", main);
   else if (!metrics.main_hittable) finding(where, "main_obscured", main);
-  if (!metrics.cta_above_fold || !metrics.cta_operable) finding(where, "cta_not_operable_above_fold", cta);
+  const ctaOk = cta.disabled ? Boolean(cta.unobscured) : Boolean(cta.operable);
+  if (!metrics.cta_above_fold || !ctaOk) finding(where, "cta_not_operable_above_fold", cta);
   else if (cta.disabled) report.disabled_ctas.push({ where, box: cta.box, unobscured: cta.unobscured });
+  if (screen.name === "create-wizard") {
+    const dialog = page.getByRole("dialog", { name: "新建项目" });
+    const hintVisible = await dialog.getByText(/还需要：/).isVisible();
+    if (!cta.disabled || !hintVisible) {
+      finding(where, "wizard_required_gate", { next_disabled: cta.disabled, hint_visible: hintVisible });
+    }
+  }
   if (docOverflowX) finding(where, "doc_overflow_x", { scrollWidth: layout.documentScrollWidth, viewport: layout.viewportWidth });
   for (const c of layout.clipped) finding(where, "clipped", c);
   for (const s of layout.strayScrollX) finding(where, "stray_scroll_x", s);
@@ -439,7 +450,7 @@ async function capture(page, cell, screen, viewport, prefix) {
   for (const t of textFails) finding(where, "text_contrast", t);
   for (const c of restingFails) finding(where, "control_resting_affordance", { el: c.el, frame: c.frame, ...c.resting });
   for (const f of focusFails) finding(where, f.measured === false ? "focus_unmeasured" : "focus_indicator", f);
-  if (screen.sidebar) {
+  if (screen.sidebar && viewport.width >= 1280) {
     const collapsed = await page.getByRole("button", { name: "展开侧栏" }).isVisible();
     metrics.sidebar = collapsed ? "collapsed" : "expanded";
     if (collapsed) finding(where, "sidebar_collapsed_on_desktop", viewport);

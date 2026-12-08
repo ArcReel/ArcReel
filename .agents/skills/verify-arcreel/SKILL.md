@@ -20,6 +20,7 @@ description: 在真实运行的 ArcReel 实例上核验交互、视觉与跨层�
 ## 1. Launch
 
 ```bash
+S=.agents/skills/verify-arcreel/scripts
 uv run python $S/instance.py launch            # 需要登录态时加 --auth；复用已构建的 frontend/dist 时加 --skip-build
 ```
 

@@ -11,6 +11,7 @@ const { chromium } = createRequire(join(ROOT, "frontend/package.json"))("@playwr
 
 const TEXT = `<body style="margin:0;background:#fff;font:16px sans-serif">
 <p style="color:#777">below-aa</p>
+<p style="color:rgb(114,120,119)">just-below-aa</p>
 <p style="color:#767676">at-aa</p>
 <div style="background:oklch(0.2 0 0);padding:8px"><span style="color:oklch(0.35 0 0)">dark-on-dark</span></div>
 <div style="background:linear-gradient(#000,#000);padding:8px"><span style="color:rgba(255,255,255,0.4)">translucent-on-gradient</span></div>
@@ -42,6 +43,7 @@ const LEAKS = `<body style="margin:0;background:#fff;font:16px sans-serif">
 <p>正常的中文句子，模型 gemini-2.5-flash，9:16，$0.00，支持 .txt 与 .md 文件，request output payload result userinput</p>
 <p id="l7">Dry-Run 完成，返回 ScriptPlanResult</p>
 <textarea>{"a": 1} TaskOutput dry run _remaining.txt .agents/.claude</textarea>
+<input value="已填内容" placeholder="TaskOutput">
 <div data-user-content>TaskOutput dry run _remaining.txt .agents/.claude {"a": 1}</div>
 <pre><span data-user-content>TaskOutput 嵌套在 pre 内的用户正文</span></pre>
 <div contenteditable="true"><pre>{"draft": "用户正文"}</pre></div>
@@ -63,6 +65,9 @@ const CONTROLS = `<body style="margin:0;padding:24px;background:#161618;font:16p
 <textarea class="bare" aria-label="zero-affordance">就地编辑</textarea>
 <input class="light" aria-label="solid-light-field" value="浅色实底">
 <input class="crisp1px" aria-label="crisp-1px-focus" value="1px 焦点边框">
+<button type="button">前按钮</button>
+<input class="glass" tabindex="-1" aria-label="not-tabbable" value="不可 Tab 到达">
+<button type="button">后按钮</button>
 </body>`;
 
 const OPERABILITY = `<body style="margin:0;font:16px sans-serif">
@@ -88,6 +93,7 @@ try {
   const entry = (label) => text.find((t) => t.text === label || t.text.startsWith(label));
   const ratioOf = (label) => entry(label)?.ratio;
   assert.ok(ratioOf("below-aa") < 4.5, `#777 应低于 4.5，得 ${ratioOf("below-aa")}`);
+  assert.ok(entry("just-below-aa")?.passes === false, `4.498 应按未舍入值判不达标，得 ${JSON.stringify(entry("just-below-aa"))}`);
   assert.ok(ratioOf("at-aa") >= 4.5, `#767676 应达到 4.5，得 ${ratioOf("at-aa")}`);
   assert.ok(ratioOf("dark-on-dark") < 2, `oklch 深底暗字应判低，得 ${ratioOf("dark-on-dark")}`);
   assert.ok(Math.abs(ratioOf("translucent-on-gradient") - 3.66) < 0.1, `半透明字应按真实像素合成，得 ${ratioOf("translucent-on-gradient")}`);
@@ -112,6 +118,7 @@ try {
   }
   assert.ok(!leaks.some((l) => l.text.includes("正常的中文句子")), `正常文案被误报：${JSON.stringify(leaks.filter((l) => l.text.includes("正常")))}`);
   assert.ok(!leaks.some((l) => l.text.includes('{"a": 1}') || l.text.includes("用户正文")), "用户撰写内容（textarea、[data-user-content]、contenteditable）不应报泄漏");
+  assert.ok(!leaks.some((l) => l.where === "placeholder" && l.text.includes("TaskOutput")), "已填写输入框的隐藏 placeholder 不应报泄漏");
 
   await page.setContent(CONTROLS);
   const { controls } = await contrastOf();
@@ -131,6 +138,8 @@ try {
   assert.ok(hairline.resting.ok, `浅色实底控件常态应可辨认，得 ${JSON.stringify(hairline.resting)}`);
   const crispFocus = await focusOf("crisp-1px-focus");
   assert.ok(crispFocus.visible && crispFocus.method === "keyboard", `200x36 的完整 1px 高对比焦点边框应通过，得 ${JSON.stringify(crispFocus)}`);
+  const notTabbableFocus = await focusOf("not-tabbable");
+  assert.ok(notTabbableFocus.focusable && !notTabbableFocus.visible && notTabbableFocus.keyboard_reachable === false, `tabindex=-1 不可用脚本聚焦充当键盘可达证据，得 ${JSON.stringify(notTabbableFocus)}`);
 
   await page.setContent(OPERABILITY);
   const viewport = { width: 800, height: 600 };
@@ -139,7 +148,7 @@ try {
   const ok = await operability(page.locator("#ok"), viewport, { role: "cta" });
   assert.ok(ok.operable && ok.hittable && ok.actionable, `正常按钮应可操作，得 ${JSON.stringify(ok)}`);
   const off = await operability(page.locator("#off"), viewport, { role: "cta" });
-  assert.ok(off.disabled && off.unobscured && off.operable && !off.hittable, `禁用按钮应单独报告为可见未遮挡，得 ${JSON.stringify(off)}`);
+  assert.ok(off.disabled && off.unobscured && !off.operable && !off.hittable, `禁用按钮应标记 unobscured=true 且 operable=false，得 ${JSON.stringify(off)}`);
   const free = await operability(page.locator("#free"), viewport, { role: "main" });
   assert.ok(free.hittable, `未遮挡主画面应可命中，得 ${JSON.stringify(free)}`);
   const covered = await operability(page.locator("#covered"), viewport, { role: "main" });
@@ -157,7 +166,9 @@ try {
   const b2 = { where: "light/1440x900/episode", kind: "control_resting_affordance", detail: { el: "textarea[本集原文]", frame: "self", cues: [] } };
   const b2Elsewhere = { ...b2, where: "light/1440x900/overview" };
   const b2Other = { ...b2, detail: { ...b2.detail, el: "textarea[梗概]" } };
-  assert.deepEqual(classify([b2, b2Elsewhere, b2Other]).baseline.map((b) => b.baseline_id), ["B-2"], "B-2 只匹配分集页的本集原文");
+  const b2Result = classify([b2, b2Elsewhere, b2Other]);
+  assert.deepEqual(b2Result.baseline.map((b) => [b.baseline_id, b.where]), [["B-2", b2.where]], "B-2 只匹配分集页的本集原文");
+  assert.deepEqual(b2Result.blocking.map((b) => b.where), [b2Elsewhere.where, b2Other.where], "其他页面的控件应留在 blocking");
   const units = ["seed", "light/1440x900"];
   assert.equal(verdict({ findings: [f422], requested: units, completed: units }).exit_code, EXIT.PASS);
   assert.equal(verdict({ findings: [f500], requested: units, completed: units }).exit_code, EXIT.BLOCKING);

@@ -65,7 +65,7 @@ export function scanTextLeaks() {
     check(node.textContent ?? "", "text");
   }
   for (const el of document.querySelectorAll("input[placeholder], textarea[placeholder]")) {
-    if (el.checkVisibility()) check(el.getAttribute("placeholder") ?? "", "placeholder");
+    if (!el.value && el.checkVisibility()) check(el.getAttribute("placeholder") ?? "", "placeholder");
   }
   return hits;
 }
@@ -204,6 +204,7 @@ export async function measureContrast({ png, maxTargets, restingMin }) {
       el: describe(el),
       text: node.textContent.trim().slice(0, 60),
       ratio: round(grid.ratio),
+      passes: grid.ratio >= required,
       min_ratio: round(grid.min),
       cells: grid.cells,
       failing_cells: grid.all.filter((c) => c.value < required).length,
@@ -251,6 +252,7 @@ export async function measureContrast({ png, maxTargets, restingMin }) {
       el: describe(el),
       text: `placeholder: ${el.placeholder.trim().slice(0, 48)}`,
       ratio: round(grid.ratio),
+      passes: grid.ratio >= required,
       min_ratio: round(grid.min),
       cells: grid.cells,
       failing_cells: grid.all.filter((c) => c.value < required).length,
@@ -414,10 +416,10 @@ export async function operability(locator, viewport, { role }) {
   if (probe.disabled) {
     result.unobscured = Boolean(center && (center.own || center.ancestor));
     result.hittable = false;
-    result.operable = result.unobscured;
+    result.operable = false;
     return result;
   }
-  const actionable = await locator.click({ trial: true, timeout: 2_000 }).then(() => true, () => false);
+  const actionable = inside ? await locator.click({ trial: true, timeout: 2_000 }).then(() => true, () => false) : false;
   result.actionable = actionable;
   result.hittable = probe.pointer_events !== "none" && Boolean(center?.own) && actionable;
   result.operable = result.hittable;
@@ -431,19 +433,38 @@ export async function probeFocus(page, selector, frameSelector) {
     content: "*, *::before, *::after { caret-color: transparent !important; } *::selection { background: transparent !important; color: inherit !important; }",
   });
   try {
+    const tabbable = await target.evaluate((el) => el.tabIndex >= 0);
     await target.evaluate((el) => el.focus());
     const focused = () => target.evaluate((el) => el === document.activeElement || el.contains(document.activeElement));
     if (!(await focused())) return { focusable: false };
+    if (!tabbable) {
+      return {
+        focusable: true,
+        keyboard_reachable: false,
+        measured: false,
+        visible: false,
+        method: "programmatic",
+        reason: "控件不可经键盘 Tab 到达（tabIndex < 0）",
+      };
+    }
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
     await settleFrames(page);
-    let method = "keyboard";
     if (!(await focused())) {
-      method = "script-after-keypress";
-      await page.keyboard.press("Shift");
-      await target.evaluate((el) => el.focus());
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
       await settleFrames(page);
-      if (!(await focused())) return { focusable: true, measured: false, reason: "键盘遍历后焦点未停留在目标上" };
+    }
+    const method = "keyboard";
+    if (!(await focused())) {
+      return {
+        focusable: true,
+        keyboard_reachable: false,
+        measured: false,
+        visible: false,
+        method: "programmatic",
+        reason: "键盘 Tab/Shift+Tab 无法到达目标控件",
+      };
     }
     await target.evaluate((el) => {
       const field = document.activeElement;
