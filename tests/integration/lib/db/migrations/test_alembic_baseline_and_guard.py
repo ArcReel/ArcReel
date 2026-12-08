@@ -14,9 +14,7 @@ from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from alembic.autogenerate import compare_metadata
 from alembic.config import Config
-from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import event, make_url, text
 from sqlalchemy import inspect as sa_inspect
@@ -32,9 +30,9 @@ from lib.db import (
     set_default_database_access_guard,
     upgrade_source,
 )
-from lib.db.base import Base
 from lib.db.models import register_models
 from lib.infra.app_data_dir import reset_for_tests
+from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
 
 pytestmark = pytest.mark.uses_db
 
@@ -125,21 +123,6 @@ def _run_alembic_cli(
         capture_output=True,
         text=True,
     )
-
-
-def _compare_sqlite_datetime_compat(
-    _context: Any,
-    _inspected_column: Any,
-    _metadata_column: Any,
-    inspected_type: Any,
-    metadata_type: Any,
-) -> bool | None:
-    if _context.dialect.name == "sqlite":
-        if isinstance(inspected_type, sa.String) and isinstance(metadata_type, sa.DateTime):
-            return False
-        if isinstance(inspected_type, sa.DateTime) and isinstance(metadata_type, sa.String):
-            return False
-    return None
 
 
 def _snapshot_sqlite_schema(db_path: Path) -> tuple[dict[str, dict[str, Any]], dict[tuple[str, str], str]]:
@@ -276,15 +259,7 @@ async def test_fresh_empty_db_initializes_and_matches_orm_metadata(isolated_db: 
         admin_user = (await conn.execute(text("SELECT id, username, role FROM users WHERE id = 'default'"))).one()
         assert tuple(admin_user) == ("default", "admin", "admin")
 
-        def _diff(sync_conn: sa.Connection) -> list[Any]:
-            mc = MigrationContext.configure(
-                sync_conn,
-                opts={"compare_type": _compare_sqlite_datetime_compat, "compare_server_default": False},
-            )
-            return compare_metadata(mc, Base.metadata)
-
-        diffs = await conn.run_sync(_diff)
-        assert diffs == [], f"Schema drift vs Base.metadata: {diffs}"
+        await conn.run_sync(assert_strict_orm_parity)
 
 
 @pytest.mark.parametrize("entry_point", ["init_db", "alembic_cli"])
@@ -397,14 +372,7 @@ async def test_fresh_empty_db_alembic_cli_roundtrip_matches_orm_metadata(isolate
         versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
         assert versions == [_live_alembic_head()]
 
-        def _diff(sync_conn: sa.Connection) -> list[Any]:
-            mc = MigrationContext.configure(
-                sync_conn,
-                opts={"compare_type": _compare_sqlite_datetime_compat, "compare_server_default": False},
-            )
-            return compare_metadata(mc, Base.metadata)
-
-        assert await conn.run_sync(_diff) == []
+        await conn.run_sync(assert_strict_orm_parity)
 
 
 def _normalize_pg_indexdef(indexdef: str) -> str:

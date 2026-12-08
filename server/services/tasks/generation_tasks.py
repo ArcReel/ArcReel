@@ -1265,7 +1265,7 @@ async def execute_video_task(
                 checkpoint = await asyncio.to_thread(_build_checkpoint)
                 await get_generation_queue().persist_execution_checkpoint(
                     task_id,
-                    checkpoint.to_json(),
+                    checkpoint.to_dict(),
                     checkpoint.provider_id,
                 )
                 return checkpoint_version_metadata(checkpoint)

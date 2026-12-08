@@ -19,8 +19,8 @@ class CatalogUserEntry(TimestampMixin, Base):
     __table_args__ = (UniqueConstraint("maker", "name", "media_type", name="uq_catalog_user_entry"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    maker: Mapped[str] = mapped_column(String(128), nullable=False)
-    name: Mapped[str] = mapped_column(String(255), nullable=False)
-    media_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    maker: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    media_type: Mapped[str] = mapped_column(String, nullable=False)
     entry: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
     user_created: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())

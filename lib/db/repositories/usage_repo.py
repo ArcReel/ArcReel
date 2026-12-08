@@ -140,14 +140,8 @@ class _SettledCall:
     api_equivalent_cost: float | None = None
 
 
-def _parse_billing_snapshot(raw: str | None) -> dict[str, Any] | None:
-    if not raw or not raw.strip():
-        return None
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else None
-    except ValueError:
-        return None
+def _parse_billing_snapshot(raw: object) -> dict[str, Any] | None:
+    return raw if isinstance(raw, dict) else None
 
 
 def _classify_asset_output_path(output_path: str | None) -> str:
@@ -212,7 +206,7 @@ class UsageRepository(BaseRepository):
         model: str,
         call_type: str,
         explicit_billing_mode: str | None = None,
-    ) -> tuple[str, str | None]:
+    ) -> tuple[str, dict[str, Any] | None]:
         """在 ``start_call`` 时刻冻结计费平面（metered / subscription）与倍率/条目绑定快照。"""
         billing_mode = explicit_billing_mode
         provider_id = provider or ""
@@ -249,8 +243,7 @@ class UsageRepository(BaseRepository):
             billing_mode = billing_mode or "metered"
 
         resolved_mode = "subscription" if billing_mode == "subscription" else "metered"
-        snapshot_json = json.dumps(snapshot, ensure_ascii=False) if snapshot else None
-        return resolved_mode, snapshot_json
+        return resolved_mode, snapshot or None
 
     async def start_call(
         self,

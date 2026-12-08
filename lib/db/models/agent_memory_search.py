@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Index, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base
@@ -13,16 +13,16 @@ class AgentMemorySearchDoc(Base):
 
     __tablename__ = "agent_memory_search_docs"
 
-    scope_kind: Mapped[str] = mapped_column(String(16), primary_key=True)
-    scope_key: Mapped[str] = mapped_column(String(255), primary_key=True)
-    filename: Mapped[str] = mapped_column(String(128), primary_key=True)
+    scope_kind: Mapped[str] = mapped_column(String, primary_key=True)
+    scope_key: Mapped[str] = mapped_column(String, primary_key=True)
+    filename: Mapped[str] = mapped_column(String, primary_key=True)
     mtime_ns: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    content_sha256: Mapped[str] = mapped_column(String, nullable=False, default="")
+    title: Mapped[str] = mapped_column(String, nullable=False, default="")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    memory_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    wiki_links_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    memory_type: Mapped[str | None] = mapped_column(String, nullable=True)
+    wiki_links_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     body_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     search_blob: Mapped[str] = mapped_column(Text, nullable=False, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

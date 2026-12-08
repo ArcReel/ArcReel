@@ -28,21 +28,21 @@ class AgentConnection(TimestampMixin, Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    user_id: Mapped[str] = mapped_column(String(64), nullable=False, default=DEFAULT_USER_ID)
+    user_id: Mapped[str] = mapped_column(String, nullable=False, default=DEFAULT_USER_ID)
     engine_kind: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="claude_code", server_default="claude_code"
+        String, nullable=False, default="claude_code", server_default="claude_code"
     )
-    auth_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="oauth", server_default="oauth")
+    auth_mode: Mapped[str] = mapped_column(String, nullable=False, default="oauth", server_default="oauth")
     billing_mode: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="subscription", server_default="subscription"
+        String, nullable=False, default="subscription", server_default="subscription"
     )
-    preset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    display_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    preset_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    display_name: Mapped[str] = mapped_column(String, nullable=False)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cli_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     cli_args: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     state_dir: Mapped[str | None] = mapped_column(Text, nullable=True)
-    account_ref: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    account_label: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    plan_tier: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    account_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    account_label: Mapped[str | None] = mapped_column(String, nullable=True)
+    plan_tier: Mapped[str | None] = mapped_column(String, nullable=True)

@@ -222,10 +222,10 @@ class TestRepoStateMachineGuards:
         )
         await repo.claim_next("video")
 
-        await repo.persist_execution_checkpoint(task["task_id"], '{"schema_version":1}', "actual-provider")
+        await repo.persist_execution_checkpoint(task["task_id"], {"schema_version": 1}, "actual-provider")
 
         refreshed = await repo.get(task["task_id"])
-        assert refreshed["execution_checkpoint_json"] == '{"schema_version":1}'
+        assert refreshed["execution_checkpoint_json"] == {"schema_version": 1}
         assert refreshed["provider_id"] == "actual-provider"
         assert refreshed["provider_job_id"] is None
         assert refreshed["payload"] == {"script_file": "scripts/episode_1.json"}
@@ -243,15 +243,15 @@ class TestRepoStateMachineGuards:
         )
 
         with pytest.raises(ValueError, match="checkpoint persistence guard"):
-            await repo.persist_execution_checkpoint(task["task_id"], "first", "provider-a")
+            await repo.persist_execution_checkpoint(task["task_id"], {"attempt": "first"}, "provider-a")
 
         await repo.claim_next("video")
-        await repo.persist_execution_checkpoint(task["task_id"], "first", "provider-a")
+        await repo.persist_execution_checkpoint(task["task_id"], {"attempt": "first"}, "provider-a")
         with pytest.raises(ValueError, match="checkpoint persistence guard"):
-            await repo.persist_execution_checkpoint(task["task_id"], "second", "provider-b")
+            await repo.persist_execution_checkpoint(task["task_id"], {"attempt": "second"}, "provider-b")
 
         refreshed = await repo.get(task["task_id"])
-        assert refreshed["execution_checkpoint_json"] == "first"
+        assert refreshed["execution_checkpoint_json"] == {"attempt": "first"}
         assert refreshed["provider_id"] == "provider-a"
 
     async def test_list_orphan_returns_running_only(self, db_session):

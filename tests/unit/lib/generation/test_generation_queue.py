@@ -1,7 +1,6 @@
 """Tests for GenerationQueue (async wrapper over TaskRepository)."""
 
 import asyncio
-import json
 
 import pytest
 import time_machine
@@ -221,15 +220,13 @@ class TestGenerationQueue:
         async with db_factory() as session:
             task = await session.get(Task, first["task_id"])
             assert task is not None
-            task.payload_json = json.dumps(
-                {
-                    "script_file": "episode_01.json",
-                    "reference_request_options": {
-                        "narration_delivery": "use_tts",
-                        "confirmed_request_duration_seconds": 8,
-                    },
-                }
-            )
+            task.payload_json = {
+                "script_file": "episode_01.json",
+                "reference_request_options": {
+                    "narration_delivery": "use_tts",
+                    "confirmed_request_duration_seconds": 8,
+                },
+            }
             await session.commit()
 
         duplicate = await queue.enqueue_task(
