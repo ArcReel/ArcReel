@@ -9,6 +9,7 @@ from lib.db.engine import (
     RuntimeDatabaseBinding,
     async_session_factory,
     bind_runtime_database,
+    check_default_database_access,
     close_db,
     dispose_pool,
     get_async_engine,
@@ -17,6 +18,7 @@ from lib.db.engine import (
     get_database_url,
     get_runtime_database_binding,
     is_sqlite_backend,
+    peek_sqlite_file_path_without_adoption,
     runtime_session_identity,
     safe_session_factory,
     set_default_database_access_guard,
@@ -25,6 +27,7 @@ from lib.db.engine import (
 from lib.db.migration_guard import (
     UnsupportedDatabaseUpgradeError,
     ensure_supported_migration_source,
+    ensure_supported_sqlite_file_readonly,
     load_known_revisions,
 )
 
@@ -58,19 +61,40 @@ async def init_db() -> None:
             "pass engine=... to bind_runtime_database()"
         )
 
-    engine = await asyncio.to_thread(get_async_engine)
-    if engine.url.drivername.startswith("sqlite") and engine.url.database in (None, "", ":memory:"):
-        raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
-    migration_url = engine.url.render_as_string(hide_password=False)
+    if binding is None:
+        check_default_database_access("get_async_engine")
 
     project_root = Path(__file__).parent.parent.parent
     cfg = Config()
     cfg.set_main_option("script_location", str(project_root / "alembic"))
-    cfg.attributes["database_url"] = migration_url
     known_revisions = await asyncio.to_thread(load_known_revisions, cfg)
 
-    async with engine.connect() as conn:
-        await conn.run_sync(ensure_supported_migration_source, known_revisions)
+    bound_url = binding.engine.url if binding is not None and binding.engine is not None else None
+    if (
+        bound_url is not None
+        and bound_url.drivername.startswith("sqlite")
+        and bound_url.database in (None, "", ":memory:")
+    ):
+        raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+
+    def _preflight_sqlite() -> bool:
+        sqlite_path = peek_sqlite_file_path_without_adoption(bound_url)
+        if sqlite_path is None:
+            return False
+        ensure_supported_sqlite_file_readonly(sqlite_path, known_revisions)
+        return True
+
+    checked_sqlite = await asyncio.to_thread(_preflight_sqlite)
+
+    engine = await asyncio.to_thread(get_async_engine)
+    if engine.url.drivername.startswith("sqlite") and engine.url.database in (None, "", ":memory:"):
+        raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+    migration_url = engine.url.render_as_string(hide_password=False)
+    cfg.attributes["database_url"] = migration_url
+
+    if not checked_sqlite:
+        async with engine.connect() as conn:
+            await conn.run_sync(ensure_supported_migration_source, known_revisions)
 
     def _run_alembic() -> None:
         command.upgrade(cfg, "head")

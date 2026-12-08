@@ -219,7 +219,7 @@ def test_offline_migrations_are_refused():
 
 
 async def test_a_failed_source_insert_in_the_settings_step_can_be_retried(database):
-    """建表步里的来源写失败后，修复数据库即可重启；SQLite 不会留下表却回滚 revision 导致重试重复建表。"""
+    """建表步里的来源写失败后，PostgreSQL 与 SQLite 均整步回滚，修复后重试完成并保留全新安装来源。"""
 
     def fail_source_insert(connection, cursor, statement, parameters, context, executemany):
         del connection, cursor, context, executemany
@@ -233,7 +233,21 @@ async def test_a_failed_source_insert_in_the_settings_step_can_be_retried(databa
     finally:
         event.remove(Engine, "before_cursor_execute", fail_source_insert)
 
-    stopped = None if database.postgres else V040_BASELINE_REVISION
-    assert await _revision(database) == stopped
+    assert await _revision(database) is None
     await init_db()
-    assert await _source(database) == upgrade_source.Source(known=True, revision=stopped)
+    assert await _source(database) == upgrade_source.Source(known=True, revision=None)
+
+
+async def test_fresh_install_in_shared_db_with_unrelated_table_records_null_source(database):
+    """共享库里仅有无关应用表时，全新安装仍记为 ``revision=None``，而非旧库空串。"""
+    async with database.sessions() as session:
+        await session.execute(text("CREATE TABLE other_app (id INTEGER PRIMARY KEY, label VARCHAR(64))"))
+        await session.execute(text("INSERT INTO other_app (id, label) VALUES (1, 'external')"))
+        await session.commit()
+
+    await init_db()
+
+    assert await _source(database) == upgrade_source.Source(known=True, revision=None)
+    async with database.sessions() as session:
+        rows = (await session.execute(text("SELECT id, label FROM other_app"))).all()
+        assert [tuple(r) for r in rows] == [(1, "external")]

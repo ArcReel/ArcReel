@@ -1,6 +1,7 @@
 """Contract tests for the squashed v0.40.0 Alembic baseline and pre-flight upgrade guard."""
 
 import asyncio
+import hashlib
 import os
 import sqlite3
 import subprocess
@@ -13,17 +14,26 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 from alembic.autogenerate import compare_metadata
+from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from sqlalchemy import event, make_url, text
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from alembic import command
-from lib.db import UnsupportedDatabaseUpgradeError, bind_runtime_database, init_db, upgrade_source
+from lib.db import (
+    UnsupportedDatabaseUpgradeError,
+    bind_runtime_database,
+    close_db,
+    init_db,
+    set_default_database_access_guard,
+    upgrade_source,
+)
 from lib.db.base import Base
 from lib.db.models import register_models
+from lib.infra.app_data_dir import reset_for_tests
 
 pytestmark = pytest.mark.uses_db
 
@@ -31,7 +41,36 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[5]
 _V040_SQLITE_DB = _PROJECT_ROOT / "tests/fixtures/released_archives/v0.40.0/arcreel.db"
 _V040_PG_SQL = _PROJECT_ROOT / "tests/fixtures/released_archives/v0.40.0/arcreel_postgres.sql"
 _V040_BASELINE_REV = "e9a1c3f4d812"
-_EXPECTED_HEAD_REV = "f6a4c2d9e523"
+_POST_V040_HISTORICAL_CHAIN: tuple[str, ...] = (
+    "e9a1c3f4d812",
+    "f9c4e2a1b803",
+    "a8d3f2c9e104",
+    "c3e5f8a2b194",
+    "c3e8f1a4b902",
+    "d4f2a8c7e301",
+    "e5f3b9a8c412",
+    "f6a4c2d9e523",
+)
+
+
+def _live_alembic_head() -> str:
+    cfg = Config()
+    cfg.set_main_option("script_location", str(_PROJECT_ROOT / "alembic"))
+    heads = ScriptDirectory.from_config(cfg).get_heads()
+    assert len(heads) == 1, f"Expected single Alembic head, got {heads}"
+    return heads[0]
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _sqlite_journal_mode_readonly(path: Path) -> str:
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        return str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+    finally:
+        conn.close()
 
 
 @dataclass(frozen=True)
@@ -66,9 +105,18 @@ async def isolated_db(tmp_path: Path):
             await admin.dispose()
 
 
-def _run_alembic_cli(database_url: str, *args: str) -> subprocess.CompletedProcess[str]:
+def _run_alembic_cli(
+    database_url: str | None,
+    *args: str,
+    extra_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env["DATABASE_URL"] = database_url
+    if database_url is None:
+        env.pop("DATABASE_URL", None)
+    else:
+        env["DATABASE_URL"] = database_url
+    if extra_env:
+        env.update(extra_env)
     return subprocess.run(
         [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
         cwd=_PROJECT_ROOT,
@@ -113,6 +161,15 @@ def _snapshot_sqlite_schema(db_path: Path) -> tuple[dict[str, dict[str, Any]], d
                 "SELECT tbl_name, name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
             )
         }
+        table_info = {
+            table: [
+                (col_name, col_type.upper(), int(notnull), dflt_value, int(pk))
+                for _cid, col_name, col_type, notnull, dflt_value, pk in raw_conn.execute(
+                    f'PRAGMA table_info("{table}")'
+                ).fetchall()
+            ]
+            for table in tables
+        }
     finally:
         raw_conn.close()
 
@@ -120,6 +177,7 @@ def _snapshot_sqlite_schema(db_path: Path) -> tuple[dict[str, dict[str, Any]], d
     for table in tables:
         schema[table] = {
             "columns": {c["name"]: (str(c["type"]).upper(), bool(c["nullable"])) for c in inspector.get_columns(table)},
+            "table_info": table_info[table],
             "pk": inspector.get_pk_constraint(table)["constrained_columns"],
             "fks": sorted(
                 (
@@ -153,9 +211,15 @@ def test_squashed_baseline_matches_v040_golden_sqlite_schema(alembic_cfg) -> Non
     cfg, db_path = alembic_cfg
     script = ScriptDirectory.from_config(cfg)
     revisions = list(reversed(list(script.walk_revisions())))
-    assert len(revisions) == 8
     assert script.get_bases() == [_V040_BASELINE_REV]
-    assert script.get_heads() == [_EXPECTED_HEAD_REV]
+    assert len(script.get_heads()) == 1
+    assert [rev.revision for rev in revisions[: len(_POST_V040_HISTORICAL_CHAIN)]] == list(_POST_V040_HISTORICAL_CHAIN)
+    for parent_id, child_rev in zip(
+        _POST_V040_HISTORICAL_CHAIN[:-1],
+        revisions[1 : len(_POST_V040_HISTORICAL_CHAIN)],
+        strict=True,
+    ):
+        assert child_rev.down_revision == parent_id
 
     command.upgrade(cfg, _V040_BASELINE_REV)
 
@@ -170,16 +234,8 @@ def test_squashed_baseline_matches_v040_golden_sqlite_schema(alembic_cfg) -> Non
     )
 
     for table in sorted(fresh_schema):
-        for aspect in ("pk", "fks", "uniques", "checks", "indexes", "autoinc"):
+        for aspect in ("columns", "table_info", "pk", "fks", "uniques", "checks", "indexes", "autoinc"):
             assert fresh_schema[table][aspect] == golden_schema[table][aspect], f"{table}.{aspect} mismatch"
-        fresh_cols = fresh_schema[table]["columns"]
-        golden_cols = golden_schema[table]["columns"]
-        assert set(fresh_cols) == set(golden_cols), f"{table} column names mismatch"
-        for col_name in sorted(fresh_cols):
-            if fresh_cols[col_name] != golden_cols[col_name]:
-                # Fresh baseline creates timestamp columns as DATETIME instead of legacy VARCHAR.
-                assert {fresh_cols[col_name][0], golden_cols[col_name][0]} == {"VARCHAR", "DATETIME"}
-                assert fresh_cols[col_name][1] == golden_cols[col_name][1]
 
     conn = sqlite3.connect(db_path)
     try:
@@ -206,7 +262,7 @@ async def test_fresh_empty_db_initializes_and_matches_orm_metadata(isolated_db: 
 
     async with isolated_db.engine.connect() as conn:
         versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
-        assert versions == [_EXPECTED_HEAD_REV]
+        assert versions == [_live_alembic_head()]
 
         source_raw = (
             await conn.execute(
@@ -338,7 +394,7 @@ async def test_fresh_empty_db_alembic_cli_roundtrip_matches_orm_metadata(isolate
 
     async with isolated_db.engine.connect() as conn:
         versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
-        assert versions == [_EXPECTED_HEAD_REV]
+        assert versions == [_live_alembic_head()]
 
         def _diff(sync_conn: sa.Connection) -> list[Any]:
             mc = MigrationContext.configure(
@@ -456,3 +512,215 @@ async def test_squashed_baseline_matches_v040_golden_postgres_schema() -> None:
             await conn.execute(text(f'DROP DATABASE IF EXISTS "{fresh_name}" WITH (FORCE)'))
             await conn.execute(text(f'DROP DATABASE IF EXISTS "{golden_name}" WITH (FORCE)'))
         await admin.dispose()
+
+
+@pytest.mark.sqlite_only
+async def test_production_init_db_and_cli_refuse_delete_mode_sqlite_with_zero_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Production init_db() (without bound test engine) and alembic CLI keep SHA-256 and journal_mode=delete intact."""
+    db_path = tmp_path / "unversioned_delete.db"
+    raw = sqlite3.connect(db_path)
+    try:
+        raw.execute("PRAGMA journal_mode=DELETE")
+        raw.execute("CREATE TABLE users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL)")
+        raw.execute("INSERT INTO users (id, username) VALUES ('default', 'legacy-admin')")
+        raw.commit()
+    finally:
+        raw.close()
+
+    assert _sqlite_journal_mode_readonly(db_path) == "delete"
+    sha_before = _file_sha256(db_path)
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    previous_guard = set_default_database_access_guard(None)
+    await close_db()
+    try:
+        with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
+            await init_db()
+
+        assert _sqlite_journal_mode_readonly(db_path) == "delete"
+        assert _file_sha256(db_path) == sha_before
+        assert not (tmp_path / "unversioned_delete.db-wal").exists()
+        assert not (tmp_path / "unversioned_delete.db-shm").exists()
+
+        result = await asyncio.to_thread(_run_alembic_cli, db_url, "upgrade", "head")
+        assert result.returncode != 0
+        combined = result.stdout + result.stderr
+        assert "v0.40.0" in combined
+        assert _V040_BASELINE_REV in combined
+        assert _sqlite_journal_mode_readonly(db_path) == "delete"
+        assert _file_sha256(db_path) == sha_before
+        assert not (tmp_path / "unversioned_delete.db-wal").exists()
+        assert not (tmp_path / "unversioned_delete.db-shm").exists()
+    finally:
+        await close_db()
+        set_default_database_access_guard(previous_guard)
+
+
+@pytest.mark.sqlite_only
+async def test_production_init_db_and_cli_refuse_legacy_dotfile_without_renaming(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refused legacy .arcreel.db is never renamed to arcreel.db and its bytes stay unchanged."""
+    data_root = tmp_path / "legacy-root"
+    data_root.mkdir()
+    legacy_path = data_root / ".arcreel.db"
+    adopted_path = data_root / "arcreel.db"
+
+    raw = sqlite3.connect(legacy_path)
+    try:
+        raw.execute("PRAGMA journal_mode=DELETE")
+        raw.execute("CREATE TABLE users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL)")
+        raw.execute("INSERT INTO users (id, username) VALUES ('default', 'legacy-admin')")
+        raw.commit()
+    finally:
+        raw.close()
+
+    sha_before = _file_sha256(legacy_path)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    reset_for_tests()
+
+    previous_guard = set_default_database_access_guard(None)
+    await close_db()
+    try:
+        with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
+            await init_db()
+
+        assert legacy_path.is_file()
+        assert not adopted_path.exists()
+        assert _sqlite_journal_mode_readonly(legacy_path) == "delete"
+        assert _file_sha256(legacy_path) == sha_before
+
+        result = await asyncio.to_thread(
+            _run_alembic_cli,
+            None,
+            "upgrade",
+            "head",
+            extra_env={"ARCREEL_DATA_DIR": str(data_root)},
+        )
+        assert result.returncode != 0
+        combined = result.stdout + result.stderr
+        assert "v0.40.0" in combined
+        assert _V040_BASELINE_REV in combined
+        assert legacy_path.is_file()
+        assert not adopted_path.exists()
+        assert _sqlite_journal_mode_readonly(legacy_path) == "delete"
+        assert _file_sha256(legacy_path) == sha_before
+    finally:
+        await close_db()
+        set_default_database_access_guard(previous_guard)
+
+
+@pytest.mark.sqlite_only
+async def test_fresh_sqlite_baseline_mid_install_failure_rolls_back_atomically_and_retries(
+    tmp_path: Path,
+) -> None:
+    """Injecting a failure on baseline INSERT INTO users leaves zero orphaned tables so retry succeeds."""
+    db_path = tmp_path / "atomic_baseline.db"
+    url = f"sqlite+aiosqlite:///{db_path}"
+    engine = create_async_engine(url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    injected = {"tripped": False}
+
+    def _fail_users_seed_insert(connection, cursor, statement, parameters, context, executemany):
+        del connection, cursor, parameters, context, executemany
+        if not injected["tripped"] and statement.lstrip().upper().startswith("INSERT INTO USERS"):
+            injected["tripped"] = True
+            raise OSError("simulated mid-baseline users seed failure")
+
+    try:
+        event.listen(sa.Engine, "before_cursor_execute", _fail_users_seed_insert)
+        try:
+            with (
+                bind_runtime_database(engine=engine, session_factory=sessions),
+                pytest.raises(OSError, match="simulated mid-baseline users seed failure"),
+            ):
+                await init_db()
+        finally:
+            event.remove(sa.Engine, "before_cursor_execute", _fail_users_seed_insert)
+
+        assert injected["tripped"] is True
+        raw = sqlite3.connect(db_path)
+        try:
+            leftover_tables = [
+                row[0] for row in raw.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+            ]
+        finally:
+            raw.close()
+        assert leftover_tables == []
+
+        with bind_runtime_database(engine=engine, session_factory=sessions):
+            await init_db()
+
+        async with engine.connect() as conn:
+            versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
+            assert versions == [_live_alembic_head()]
+            admin_user = (await conn.execute(text("SELECT id, username, role FROM users WHERE id = 'default'"))).one()
+            assert tuple(admin_user) == ("default", "admin", "admin")
+            source_raw = (
+                await conn.execute(
+                    text("SELECT value FROM system_setting WHERE key = :key"),
+                    {"key": upgrade_source.SOURCE_SETTING_KEY},
+                )
+            ).scalar_one()
+            assert upgrade_source.parse(source_raw) == upgrade_source.Source(known=True, revision=None)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize("entry_point", ["init_db", "alembic_cli"])
+@pytest.mark.parametrize(
+    "version_rows",
+    [
+        [" e9a1c3f4d812 "],
+        ["e9a1c3f4d812", "f9c4e2a1b803"],
+        ["e9a1c3f4d812", ""],
+        [""],
+    ],
+    ids=["whitespace-padded", "two-known-revisions", "known-plus-empty", "single-empty"],
+)
+async def test_refuses_malformed_alembic_version_rows_before_source_recorder_writes(
+    isolated_db: _IsolatedDb,
+    entry_point: str,
+    version_rows: list[str],
+) -> None:
+    """Malformed alembic_version rows (padded, empty, or multiple) fail before SourceRecorder writes anything."""
+    async with isolated_db.engine.begin() as conn:
+        await conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
+        for rev in version_rows:
+            await conn.execute(text("INSERT INTO alembic_version (version_num) VALUES (:rev)"), {"rev": rev})
+        await conn.execute(
+            text(
+                'CREATE TABLE system_setting (id INTEGER PRIMARY KEY, "key" VARCHAR(64) NOT NULL, value TEXT NOT NULL)'
+            )
+        )
+        await conn.execute(text("INSERT INTO system_setting (id, \"key\", value) VALUES (1, 'sentinel', 'keep')"))
+        await conn.execute(text("CREATE TABLE users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL)"))
+        await conn.execute(text("INSERT INTO users (id, username) VALUES ('default', 'admin')"))
+
+    if entry_point == "init_db":
+        sessions = async_sessionmaker(isolated_db.engine, expire_on_commit=False)
+        with (
+            bind_runtime_database(engine=isolated_db.engine, session_factory=sessions),
+            pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"),
+        ):
+            await init_db()
+    else:
+        await isolated_db.engine.dispose()
+        result = await asyncio.to_thread(_run_alembic_cli, isolated_db.url, "upgrade", "head")
+        assert result.returncode != 0
+        combined = result.stdout + result.stderr
+        assert "v0.40.0" in combined
+        assert _V040_BASELINE_REV in combined
+
+    async with isolated_db.engine.connect() as conn:
+        versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
+        assert sorted(versions) == sorted(version_rows)
+        settings = (await conn.execute(text('SELECT "key", value FROM system_setting ORDER BY id'))).all()
+        assert settings == [("sentinel", "keep")]

@@ -10,7 +10,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import event
+from sqlalchemy import URL, event, make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -78,6 +78,38 @@ def _adopt_legacy_sqlite_db(db_path: Path, legacy: Path) -> None:
     with contextlib.suppress(FileNotFoundError):
         legacy.rename(db_path)
     logger.info("默认数据库文件 %s 已改名为 %s", legacy, db_path)
+
+
+def extract_sqlite_file_path(url: str | URL) -> Path | None:
+    """Return the on-disk SQLite file path for *url*, or ``None`` for non-SQLite or in-memory URLs."""
+    parsed = make_url(url) if isinstance(url, str) else url
+    if not parsed.drivername.startswith("sqlite"):
+        return None
+    if parsed.database in (None, "", ":memory:") or parsed.query.get("mode") == "memory":
+        return None
+    raw = parsed.database
+    if raw.startswith("file:"):
+        raw = raw.removeprefix("file:")
+    return Path(raw)
+
+
+def peek_sqlite_file_path_without_adoption(url: str | URL | None = None) -> Path | None:
+    """Return the active SQLite file path without renaming legacy ``.arcreel.db``."""
+    if url is not None:
+        return extract_sqlite_file_path(url)
+    env_url = os.environ.get("DATABASE_URL", "").strip()
+    if env_url:
+        return extract_sqlite_file_path(env_url)
+    from lib.infra.data_root_layout import DataRootLayout
+
+    layout = DataRootLayout.current()
+    db_path = layout.sqlite_db_path
+    if db_path.exists():
+        return db_path
+    legacy = layout.root / _LEGACY_SQLITE_DB_NAME
+    if legacy.exists():
+        return legacy
+    return db_path
 
 
 def get_database_url() -> str:
@@ -180,6 +212,16 @@ def _ensure_owned_database() -> tuple[AsyncEngine, async_sessionmaker[AsyncSessi
             _owned_engine = engine
             _owned_session_factory = async_sessionmaker(engine, expire_on_commit=False)
         return _owned_engine, _owned_session_factory
+
+
+def check_default_database_access(caller: str = "get_async_engine") -> None:
+    """Invoke the installed default database access guard when no runtime binding is active."""
+    with _state_lock:
+        if _binding is not None and _binding.engine is not None:
+            return
+        guard = _default_access_guard
+    if guard is not None:
+        guard(caller)
 
 
 def get_async_engine() -> AsyncEngine:
@@ -369,14 +411,17 @@ __all__ = [
     "RuntimeDatabaseBinding",
     "async_session_factory",
     "bind_runtime_database",
+    "check_default_database_access",
     "close_db",
     "dispose_pool",
+    "extract_sqlite_file_path",
     "get_async_engine",
     "get_async_session",
     "get_async_session_factory",
     "get_database_url",
     "get_runtime_database_binding",
     "is_sqlite_backend",
+    "peek_sqlite_file_path_without_adoption",
     "register_sqlite_functions",
     "runtime_session_identity",
     "safe_session_factory",

@@ -32,6 +32,11 @@ _HIDDEN_AGNES_MODELS: tuple[tuple[str, str], ...] = (
 )
 
 
+def _legacy_sqlite_varchar_timestamp() -> sa.types.TypeEngine:
+    """Match v0.40.0 DDL: TIMESTAMPTZ on PostgreSQL, legacy VARCHAR on SQLite."""
+    return sa.DateTime(timezone=True).with_variant(sa.String(), "sqlite")
+
+
 def upgrade() -> None:
     """Create the frozen v0.40.0 schema and baseline seed rows."""
     now = datetime.now(UTC)
@@ -515,7 +520,7 @@ def upgrade() -> None:
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("owner_id", sa.String(), nullable=False),
         sa.Column("lease_until", sa.Float(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", _legacy_sqlite_varchar_timestamp(), nullable=False),
         sa.PrimaryKeyConstraint("name"),
     )
 
@@ -621,8 +626,8 @@ def upgrade() -> None:
         sa.Column("project_name", sa.String(), nullable=False),
         sa.Column("title", sa.String(), server_default="", nullable=False),
         sa.Column("status", sa.String(), server_default="idle", nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_at", _legacy_sqlite_varchar_timestamp(), nullable=False),
+        sa.Column("updated_at", _legacy_sqlite_varchar_timestamp(), nullable=False),
         sa.Column("user_id", sa.String(), server_default="default", nullable=False),
         sa.Column("superseded_by", sa.String(), nullable=True),
         sa.Column("fork_parent_session_id", sa.String(), nullable=True),
@@ -653,12 +658,12 @@ def upgrade() -> None:
         sa.Column("status", sa.String(), server_default="pending", nullable=False),
         sa.Column("error_message", sa.Text(), nullable=True),
         sa.Column("output_path", sa.Text(), nullable=True),
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("started_at", _legacy_sqlite_varchar_timestamp(), nullable=False),
+        sa.Column("finished_at", _legacy_sqlite_varchar_timestamp(), nullable=True),
         sa.Column("duration_ms", sa.BigInteger(), nullable=True),
         sa.Column("retry_count", sa.Integer(), server_default="0", nullable=False),
         sa.Column("cost_amount", sa.Float(), server_default="0.0", nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("created_at", _legacy_sqlite_varchar_timestamp(), nullable=False),
         sa.Column("currency", sa.String(), server_default="USD", nullable=False),
         sa.Column("provider", sa.String(), server_default="gemini", nullable=False),
         sa.Column("usage_tokens", sa.Integer(), nullable=True),
@@ -830,10 +835,10 @@ def upgrade() -> None:
         sa.Column("dependency_task_id", sa.String(), nullable=True),
         sa.Column("dependency_group", sa.String(), nullable=True),
         sa.Column("dependency_index", sa.Integer(), nullable=True),
-        sa.Column("queued_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("queued_at", _legacy_sqlite_varchar_timestamp(), nullable=False),
+        sa.Column("started_at", _legacy_sqlite_varchar_timestamp(), nullable=True),
+        sa.Column("finished_at", _legacy_sqlite_varchar_timestamp(), nullable=True),
+        sa.Column("updated_at", _legacy_sqlite_varchar_timestamp(), nullable=False),
         sa.Column("user_id", sa.String(), server_default="default", nullable=False),
         sa.Column("cancelled_by", sa.String(), nullable=True),
         sa.Column("provider_id", sa.String(), nullable=True),

@@ -1,6 +1,8 @@
 """Pre-flight guard blocking unsupported pre-v0.40.0 or pre-Alembic database upgrades."""
 
+import sqlite3
 from collections.abc import Collection
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Connection, text
@@ -43,28 +45,40 @@ def load_known_revisions(config: Config) -> frozenset[str]:
     return frozenset(rev.revision for rev in script.walk_revisions())
 
 
-def ensure_supported_migration_source(connection: Connection, known_revisions: Collection[str]) -> None:
-    """Refuse pre-Alembic or pre-v0.40.0 databases before any table write or stamp.
+def validate_migration_source_state(
+    tables: Collection[str],
+    recorded_versions: Collection[str | None],
+    known_revisions: Collection[str],
+) -> None:
+    """Validate observed table names and raw ``alembic_version`` rows against the supported baseline.
 
-    A truly empty database (no known application tables and no recorded Alembic
-    revisions) is allowed to initialize cleanly. A database whose ``alembic_version``
-    rows all exist in ``known_revisions`` is allowed to proceed.
+    A truly empty database (no known ArcReel application tables and no ``alembic_version``
+    rows — even if an empty ``alembic_version`` table or unrelated tables exist) is allowed
+    to initialize cleanly. When ``alembic_version`` has any rows, it must contain **exactly
+    one** row whose exact, unstripped revision string exists in ``known_revisions``.
     """
-    tables = set(sa_inspect(connection).get_table_names())
-    recorded_versions: list[str] = []
-    if "alembic_version" in tables:
-        recorded_versions = [
-            str(version).strip()
-            for version in connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
-            if version is not None and str(version).strip()
-        ]
+    raw_versions = list(recorded_versions)
+    known_set = frozenset(known_revisions)
 
-    if recorded_versions:
-        unknown = sorted(set(recorded_versions) - set(known_revisions))
-        if unknown:
-            unknown_list = ", ".join(unknown)
+    if raw_versions:
+        if len(raw_versions) != 1:
+            formatted = ", ".join(repr(v) for v in raw_versions)
             raise UnsupportedDatabaseUpgradeError(
-                f"Unsupported database Alembic revision(s): {unknown_list}. "
+                f"Malformed alembic_version table with {len(raw_versions)} rows ({formatted}); "
+                f"expected exactly one supported revision. Direct migration to ArcReel 1.0.0 requires "
+                f"a database cleanly at {MIN_SUPPORTED_BASELINE_RELEASE} "
+                f"({MIN_SUPPORTED_BASELINE_REVISION}) or newer."
+            )
+        version = raw_versions[0]
+        if not isinstance(version, str) or not version or version != version.strip():
+            raise UnsupportedDatabaseUpgradeError(
+                f"Malformed database Alembic revision in alembic_version: {version!r}. "
+                f"Direct migration to ArcReel 1.0.0 requires a database cleanly at "
+                f"{MIN_SUPPORTED_BASELINE_RELEASE} ({MIN_SUPPORTED_BASELINE_REVISION}) or newer."
+            )
+        if version not in known_set:
+            raise UnsupportedDatabaseUpgradeError(
+                f"Unsupported database Alembic revision(s): {version}. "
                 f"Direct migration to ArcReel 1.0.0 requires a database already at "
                 f"{MIN_SUPPORTED_BASELINE_RELEASE} ({MIN_SUPPORTED_BASELINE_REVISION}) or newer. "
                 f"Please upgrade your instance to {MIN_SUPPORTED_BASELINE_RELEASE} first, "
@@ -72,7 +86,7 @@ def ensure_supported_migration_source(connection: Connection, known_revisions: C
             )
         return
 
-    existing_app_tables = sorted(tables & known_app_tables())
+    existing_app_tables = sorted(set(tables) & known_app_tables())
     if existing_app_tables:
         preview = ", ".join(existing_app_tables[:5])
         suffix = f" (and {len(existing_app_tables) - 5} more)" if len(existing_app_tables) > 5 else ""
@@ -84,11 +98,38 @@ def ensure_supported_migration_source(connection: Connection, known_revisions: C
         )
 
 
+def ensure_supported_migration_source(connection: Connection, known_revisions: Collection[str]) -> None:
+    """Refuse pre-Alembic, malformed, or pre-v0.40.0 databases before any table write or stamp."""
+    tables = set(sa_inspect(connection).get_table_names())
+    recorded_versions: list[str | None] = []
+    if "alembic_version" in tables:
+        recorded_versions = list(connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all())
+    validate_migration_source_state(tables, recorded_versions, known_revisions)
+
+
+def ensure_supported_sqlite_file_readonly(db_path: Path, known_revisions: Collection[str]) -> None:
+    """Strictly read-only SQLite pre-flight check before any WAL hook or legacy filename adoption."""
+    if not db_path.exists():
+        return
+    uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        recorded_versions: list[str | None] = []
+        if "alembic_version" in tables:
+            recorded_versions = [row[0] for row in conn.execute("SELECT version_num FROM alembic_version")]
+    finally:
+        conn.close()
+    validate_migration_source_state(tables, recorded_versions, known_revisions)
+
+
 __all__ = [
     "MIN_SUPPORTED_BASELINE_RELEASE",
     "MIN_SUPPORTED_BASELINE_REVISION",
     "UnsupportedDatabaseUpgradeError",
     "ensure_supported_migration_source",
+    "ensure_supported_sqlite_file_readonly",
     "known_app_tables",
     "load_known_revisions",
+    "validate_migration_source_state",
 ]
