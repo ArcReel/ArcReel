@@ -519,7 +519,7 @@ def test_archive_path_increments_past_dangling_symlink_collision(tmp_path: Path)
 
 
 def test_discover_episode_files_ignores_padded_aliases(tmp_path: Path) -> None:
-    """正常业务只识别规范文件名 source/episode_N.txt，忽略补零别名（ADR 0131）。"""
+    """正常业务只识别规范文件名 source/episode_N.txt，忽略补零别名（ADR 0138）。"""
     project_dir = _write_project(tmp_path)
     valid = project_dir / "source" / "episode_1.txt"
     valid.write_text(SOURCE[:10], encoding="utf-8")
@@ -604,7 +604,7 @@ def test_orphan_draft_dir_requires_confirmation(tmp_path: Path) -> None:
 
 
 def test_reset_only_processes_canonical_episode_files_and_preserves_unproven_bytes(tmp_path: Path) -> None:
-    """重置只按规范路径 source/episode_N.txt 逐文件核验：字节匹配切片的删除，不匹配的留底（ADR 0125、0131）。"""
+    """重置只按规范路径 source/episode_N.txt 逐文件核验：字节匹配切片的删除，不匹配的留底（ADR 0125、0138）。"""
     project_dir = _write_project(
         tmp_path,
         episodes=[

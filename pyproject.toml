@@ -322,7 +322,7 @@ explicit-preview-rules = true
 "os.O_DIRECTORY".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
 "os.O_NONBLOCK".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
 "asyncio.create_subprocess_shell".msg = "命令经 shell 解析，Windows 上行为不同且有注入风险。改用 asyncio.create_subprocess_exec 并传 list 参数"
-"__future__.annotations".msg = "Python 3.14+ 已由 PEP 649/749 原生支持延迟求值注解，无需导入 from __future__ import annotations；运行期求值注解约定见 docs/standards/backend.md"
+"__future__.annotations".msg = "Python 3.14+ 已由 PEP 649/749 原生支持延迟求值注解，无需导入 from __future__ import annotations"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S108", "S607"]

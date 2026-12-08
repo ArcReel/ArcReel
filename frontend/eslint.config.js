@@ -107,8 +107,8 @@ const RESTRICT_SCROLL_HEIGHT = {
 };
 
 const RESTRICT_VIEWPORT_BREAKPOINT = classGuards(
-  String.raw`/(^|[\s:])(max-|min-)?(sm|md|lg|xl|2xl|\[[^\]]+\]):/`,
-  "业务组件禁用视口断点前缀（sm: / md: / lg: / xl: / 2xl:）：外壳内一律用容器查询（@container 与 @md: 等），确需按视口切换的文件登记进 VIEWPORT_BREAKPOINT_ALLOWLIST。",
+  String.raw`/(^|[\s:])((max-|min-)?(sm|md|lg|xl|2xl)|(max-|min-)\[[^\]]+\]):/`,
+  "业务组件禁用视口断点前缀（sm: / md: / lg: / xl: / 2xl: / min-[...]: / max-[...]:）：外壳内一律用容器查询（@container 与 @md: 等），确需按视口切换的文件登记进 VIEWPORT_BREAKPOINT_ALLOWLIST。",
 );
 
 const RESTRICT_MOTION_VARIANT = classGuards(
@@ -186,12 +186,14 @@ const SHADCN_RULES = {
         "layout",
         "color",
         "typography",
-        "effects",
+        "shadow",
+        "backdrop-blur",
         "glass-*",
         "surface-*",
         "num",
         "display-serif",
       ],
+      deny: ["*-black", "*-white", "*-black/*", "*-white/*"],
       contracts: [{ pattern: `^(${UNSTYLED_PRIMITIVES.join("|")})$`, allow: ["*"] }],
     },
   ],

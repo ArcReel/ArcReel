@@ -172,12 +172,14 @@ chore: 构建/工具变更
 |-------------|---------|-----------|
 | `feat`      | minor   | ✨ 新功能 |
 | `fix`       | patch   | 🐛 Bug 修复 |
-| `feat!` / 任意 type + `!` / footer 含 `BREAKING CHANGE:` | **major**（版本 <1.0.0 时为 minor） | ⚠️ BREAKING CHANGES（changelog 置顶） |
+| `feat!` / 任意 type + `!` / footer 含 `BREAKING CHANGE:` | **major** | ⚠️ BREAKING CHANGES（changelog 置顶） |
 | `chore` / `ci` / `build` / `test` / `style` | 不步进 | 隐藏 |
 
 `perf`、`refactor`、`docs` 和 `revert` 也会列入 changelog。
 
 `pyproject.toml` 和 `frontend/package.json` 中的 `version` 字段由 release-please 自动维护（见 `pyproject.toml` 中的 `# managed by release-please` 注释），**开发者应将其视为只读**。`uv.lock` 同样由 release-please workflow 在 Release PR 分支上自动运行 `uv lock` 同步。出厂模型目录快照（`lib/catalog/snapshot/`）也会在 Release PR 分支上自动更新：workflow 会拉取目录数据仓库的最新数据，通过校验后自动提交；若拉取失败或校验未通过，快照保持不变，同时 workflow 会给出提示。实际版本状态以 git tag 和 `.release-please-manifest.json` 为准。
+
+本仓库已按标准 SemVer（`1.0.0` 发布轨道）配置（`.release-please-config.json` 中 `bump-minor-pre-major` 与 `bump-patch-for-minor-pre-major` 均为 `false`）。切入 `v1.0.0` 正式版时，不在 `.release-please-config.json` 中常驻 `release-as` 字段（否则后续每次发版都会被锁死在 `1.0.0`），而是在实际切版提交的 commit footer 中一次性写入 `Release-As: 1.0.0`。
 
 ### commit 示例
 
@@ -194,7 +196,7 @@ feat(grid): 支持 grid_12 布局
 将多宫格分镜系统扩展到 12 宫格，适用于长篇剧集的批量预览。
 ```
 
-**本仓库不使用破坏性变更标记。** 前后端同仓一体发布，后端 API 不做版本化对外承诺——自带前端随版本同步演进，外部集成通过 `/agent-installation-guide.md` 获取当前安装入口，不依赖版本号。接口删改按 `fix`/`refactor` 正常分类，不加 `!` 后缀、不写 `BREAKING CHANGE:` footer。若误标且已合并，则按 merge 方式分别纠正：普通 squash PR 编辑正文追加 `BEGIN_COMMIT_OVERRIDE`/`END_COMMIT_OVERRIDE` 块，等待下一次 main push 或手动重跑 workflow；AFK rebase stage 则在最后一次 main push 更新 Release PR 后，直接校正其版本与 changelog 产物并通过完整性校验，再合并 Release PR。0.x 阶段的 `bump-minor-pre-major` 仅把误标的版本跃迁限制为 minor，不修正 changelog。
+**本仓库不使用破坏性变更标记。** 前后端同仓一体发布，后端 API 不做版本化对外承诺——自带前端随版本同步演进，外部集成通过 `/agent-installation-guide.md` 获取当前安装入口，不依赖版本号。接口删改按 `fix`/`refactor` 正常分类，不加 `!` 后缀、不写 `BREAKING CHANGE:` footer。若误标且已合并，则按 merge 方式分别纠正：普通 squash PR 编辑正文追加 `BEGIN_COMMIT_OVERRIDE`/`END_COMMIT_OVERRIDE` 块，等待下一次 main push 或手动重跑 workflow；AFK rebase stage 则在最后一次 main push 更新 Release PR 后，直接校正其版本与 changelog 产物并通过完整性校验，再合并 Release PR。本仓库已关闭 `bump-minor-pre-major`，误标破坏性变更会直接触发 major 版本跃迁，且须同步修正 changelog。
 
 以下语法说明仅用于识别误标。**破坏性变更**有两种等价写法：
 
@@ -210,6 +212,6 @@ BREAKING CHANGE: /api/v1/api-keys 的返回结构改为 { items: [...] }，
 ```
 
 对于以上两种写法，release-please 都会：
-- 将版本号 bump 为 major；在当前版本 <1.0.0 时受 `bump-minor-pre-major` 配置约束，仅 bump minor
+- 将版本号 bump 为 major（当前已关闭 `bump-minor-pre-major`，在 0.x 阶段误标也会直接跃迁至 `1.0.0`）
 - 在 changelog 顶部插入独立的 **⚠️ BREAKING CHANGES** 区块，汇总展示每条破坏性变更的说明
 - 在对应 type 分类（如 `✨ 新功能`）下保留该 commit 的常规条目

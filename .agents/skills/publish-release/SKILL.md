@@ -14,6 +14,8 @@ disable-model-invocation: true
 
 Release PR 的分支是 `release-please--branches--main--components--arcreel`。闸门：release-please 针对 `origin/main` 最新提交的运行已完成，且全部检查通过。release-please 只在 Changelog 有变化时重建 Release 分支，所以 head 可以落后于不进 Changelog 的提交。闸门不过时修复提交到 `main`，release-please 会随 `main` 的推送重建 Release 分支。
 
+切入 `v1.0.0` 正式版时，在实际切版提交的 commit footer 中一次性写入 `Release-As: 1.0.0` 触发目标版本，不在 `.release-please-config.json` 中常驻 `release-as` 字段。
+
 完成判据：`gh release view v<版本>` 返回已发布的 Release。tag 触发的 Docker Release 在后台运行即可，无需等待，随即进入「亮点草案」。
 
 ## 亮点草案

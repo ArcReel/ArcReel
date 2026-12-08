@@ -41,6 +41,18 @@ const LAYOUT_GUARDS = {
     message: "禁止读写 scrollHeight",
   },
   breakpoint: { code: literalFixture("flex md:grid"), message: "业务组件禁用视口断点前缀" },
+  arbitraryMinBreakpoint: {
+    code: literalFixture("min-[640px]:grid"),
+    message: "业务组件禁用视口断点前缀",
+  },
+  arbitraryMaxBreakpoint: {
+    code: literalFixture("max-[48rem]:hidden"),
+    message: "业务组件禁用视口断点前缀",
+  },
+  maxNamedBreakpoint: {
+    code: literalFixture("max-md:hidden"),
+    message: "业务组件禁用视口断点前缀",
+  },
   rawZIndex: { code: literalFixture("relative z-10"), message: "调用处不写数值层级" },
   arbitraryZIndex: { code: literalFixture("hover:z-[60]"), message: "调用处不写数值层级" },
   rawDuration: { code: literalFixture("transition-colors duration-150"), message: "时长与缓动只用 token" },
@@ -71,7 +83,12 @@ const LAYOUT_ENFORCED: Record<string, LayoutGuard[]> = {
     "toastPrimitiveRelative",
     "toastPrimitiveReexport",
   ],
-  "src/components/shared/page-shell/PageShell.tsx": except("breakpoint"),
+  "src/components/shared/page-shell/PageShell.tsx": except(
+    "breakpoint",
+    "arbitraryMinBreakpoint",
+    "arbitraryMaxBreakpoint",
+    "maxNamedBreakpoint",
+  ),
   "src/actions/fixture.tsx": ALL_LAYOUT_GUARDS,
   "src/hooks/useModelCapabilities.ts": ALL_LAYOUT_GUARDS,
   "src/components/layout/ToastOverlay.tsx": except("toastPrimitive", "toastPrimitiveRelative", "toastPrimitiveReexport"),
@@ -98,6 +115,10 @@ const ALLOWED = [
   "relative overflow-y-auto scrollbar-gutter-stable",
   "relative overflow-x-auto scrollbar-none",
   "relative overflow-y-auto scrollbar-thin",
+  "relative overflow-y-auto [&::-webkit-scrollbar]:w-1",
+  "relative overflow-y-auto [&::-webkit-scrollbar-thumb]:rounded-full",
+  "[&>svg]:size-4",
+  "@md:grid @min-[480px]/player:py-1",
   "motion-path-fixture",
   "relative z-sticky",
   "transition-colors duration-fast ease-emphasized",
@@ -149,16 +170,82 @@ describe("类名守卫", () => {
     });
   });
 
-  it("shadcn/no-restyle 放行语义 Surface/Shadow/Typography 组合，仍拦截原始色值、内联样式与间距形状改写", async () => {
+  it("局部 WebKit 滚动条选择器在真实 JSX 中放行，而视口断点（md: / min-[...]: / max-[...]:）仍被拦截", async () => {
+    const allowedJsx = [
+      `export const Scroller = () => (`,
+      `  <div className="relative overflow-y-auto [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:rounded-full">ok</div>`,
+      `);`,
+      "",
+    ].join("\n");
+    const [allowedRes] = await eslint.lintText(allowedJsx, { filePath: "src/lint-fixture/Fixture.tsx" });
+    expect(
+      allowedRes.messages.filter((m) => m.ruleId === "no-restricted-syntax" || m.ruleId?.startsWith("shadcn/")),
+    ).toEqual([]);
+
+    const deniedJsx = [
+      `export const Responsive = () => (`,
+      `  <div className="flex md:grid min-[640px]:flex max-[48rem]:hidden">bad</div>`,
+      `);`,
+      "",
+    ].join("\n");
+    expect(await guardReports(deniedJsx, "src/lint-fixture/Fixture.tsx")).toContainEqual(
+      expect.stringContaining("业务组件禁用视口断点前缀"),
+    );
+  });
+
+  it("shadcn/no-restyle 放行语义色/阴影/磨砂/排版与设计系统工具类，拦截 black/white 与任意滤镜透明度及间距形状改写", async () => {
     const allowedCode = [
       `import { Button } from "@/components/ui/button";`,
       `export const Demo = () => (`,
-      `  <Button className="bg-card text-muted-foreground border-border shadow-overlay backdrop-blur-sm text-sm font-medium num">ok</Button>`,
+      `  <Button className="bg-card text-muted-foreground border-border shadow-sm shadow-overlay backdrop-blur-sm text-sm font-medium num display-serif">ok</Button>`,
       `);`,
       "",
     ].join("\n");
     const [allowedRes] = await eslint.lintText(allowedCode, { filePath: "src/lint-fixture/Fixture.tsx" });
     expect(allowedRes.messages.filter((m) => m.ruleId?.startsWith("shadcn/"))).toEqual([]);
+
+    // 预留的语义表面/玻璃工具类在 CSS 定义落地前即应通过 no-restyle 契约（不报 no-restyle）。
+    const futureSurfaceCode = [
+      `import { Button } from "@/components/ui/button";`,
+      `export const GlassDemo = () => (`,
+      `  <Button className="glass-surface surface-raised">ok</Button>`,
+      `);`,
+      "",
+    ].join("\n");
+    const [futureSurfaceRes] = await eslint.lintText(futureSurfaceCode, {
+      filePath: "src/lint-fixture/Fixture.tsx",
+    });
+    expect(futureSurfaceRes.messages.filter((m) => m.ruleId === "shadcn/no-restyle")).toEqual([]);
+
+    const fixedColorCode = [
+      `import { Button } from "@/components/ui/button";`,
+      `export const FixedColorBad = () => (`,
+      `  <Button className="bg-black text-white border-black bg-white hover:bg-black/50 text-white/80">bad</Button>`,
+      `);`,
+      "",
+    ].join("\n");
+    const [fixedColorRes] = await eslint.lintText(fixedColorCode, { filePath: "src/lint-fixture/Fixture.tsx" });
+    const fixedColorRestyle = fixedColorRes.messages.filter((m) => m.ruleId === "shadcn/no-restyle");
+    expect(fixedColorRestyle).toHaveLength(6);
+    for (const cls of ["bg-black", "text-white", "border-black", "bg-white", "hover:bg-black/50", "text-white/80"]) {
+      expect(fixedColorRestyle.map((m) => m.message)).toContainEqual(expect.stringContaining(`"${cls}"`));
+    }
+
+    const arbitraryEffectsCode = [
+      `import { Button } from "@/components/ui/button";`,
+      `export const EffectsBad = () => (`,
+      `  <Button className="opacity-0 blur-3xl invert">bad</Button>`,
+      `);`,
+      "",
+    ].join("\n");
+    const [effectsRes] = await eslint.lintText(arbitraryEffectsCode, {
+      filePath: "src/lint-fixture/Fixture.tsx",
+    });
+    const effectsRestyle = effectsRes.messages.filter((m) => m.ruleId === "shadcn/no-restyle");
+    expect(effectsRestyle).toHaveLength(3);
+    for (const cls of ["opacity-0", "blur-3xl", "invert"]) {
+      expect(effectsRestyle.map((m) => m.message)).toContainEqual(expect.stringContaining(`"${cls}"`));
+    }
 
     const deniedCode = [
       `import { Button } from "@/components/ui/button";`,

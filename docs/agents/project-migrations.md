@@ -10,7 +10,7 @@
 4. 同步维护[迁移与归档不变量](../../tests/integration/server/services/project/test_legacy_media_preservation.py)和[旧发行版导出包](../../tests/fixtures/released_archives/README.md)：
    - 核对既有旧包是否覆盖受影响的已发版输入；补充旧包时记录发行标签、源码提交、原始项目和可读媒体字节。真实导出包单独保存，派生项目目录树与由当前代码按旧 schema 构造的样本需注明构造方式。
    - 属性测试的每个生成样例独立重建项目目录与历史数据库，按字段归属比对迁移前后的媒体字节，并分别验证归档导入补齐缺失引用、原地迁移保留悬空引用，以及二次迁移后业务状态不变。
-   - 旧包升级用例和属性测试均标记 `pytest.mark.invariant`，随[双档测试](../standards/testing.md#高危域的不变量)运行。
+   - 旧包升级用例和属性测试均标记 `pytest.mark.invariant`，随[属性测试与旧包升级套件](testing.md#nightly-不变量与旧包升级)运行（同步维护约定见[测试规范](../standards/testing.md)）。
 5. 用户可见的迁移行为变了，同步更新[部署指南](../../website/docs/ops/deployment.md#project-schema-migrations)及译文。
 
 ## 已知旧形态
