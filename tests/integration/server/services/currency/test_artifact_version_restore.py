@@ -337,7 +337,7 @@ def _seed_tts_raised_video_project(tmp_path: Path, *, raised_duration_seconds: i
     vm.add_version(
         "audio",
         "E1S1",
-        "tts",
+        segment["novel_text"],
         source_file=audio,
         artifact_episode=1,
         execution_script_file="episode_1.json",

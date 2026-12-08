@@ -1,10 +1,15 @@
 """Strict parsing for the persisted project schema discriminator."""
 
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from lib.project.project_path_text import project_path_spellings, relativize_project_paths
+
+logger = logging.getLogger(__name__)
 
 CURRENT_PROJECT_SCHEMA_VERSION = 22
 MIN_SUPPORTED_PROJECT_SCHEMA_VERSION = 22
@@ -87,7 +92,9 @@ def inspect_project_schema(
         except FileNotFoundError:
             return ProjectSchemaStatus("missing")
         except (OSError, UnicodeDecodeError) as exc:
-            return ProjectSchemaStatus("invalid", reason=invalid_project_schema_message(str(exc)))
+            logger.warning("无法读取项目元数据 %s: %s", project_file, exc)
+            sanitized = relativize_project_paths(str(exc), project_path_spellings(project_dir))
+            return ProjectSchemaStatus("invalid", reason=invalid_project_schema_message(sanitized))
         try:
             data = json.loads(raw)
         except ValueError as exc:

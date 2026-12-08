@@ -426,14 +426,18 @@ async def test_restore_deleted_tombstone_missing_project_json_refuses_before_mov
         assert (await tasks.get(old["queued"]) or {})["project_name"] == entry["id"]
 
 
-async def test_incompatible_v21_project_guards_block_cascade_locks_reconcile_and_trash_expiry(tmp_path, db_factory):
-    """不兼容 v21 项目被 rename_asset、reconcile_project_references 与后台过期回收站清理零副作用保护。"""
+async def test_incompatible_v21_project_guards_block_cascade_locks_reconcile_and_trash_expiry(
+    tmp_path, monkeypatch, db_factory
+):
+    """不兼容 v21 项目被 rename_asset、reconcile_project_references、远端对象扫描与后台过期回收站清理零副作用保护。"""
     import pytest
 
     from lib.material.formal_objects import reconcile_project_references, retain_formal_objects
-    from lib.project.project_migration_failure import UnsupportedProjectSchemaError
+    from lib.material.remote_holders import ActiveProjectsHolder
+    from lib.project.project_migration_failure import UnsupportedProjectSchemaError, load_migration_verdict
+    from lib.project.project_schema import inspect_project_schema
     from lib.project.project_trash import trash_dir
-    from server.services.project.trash_expiry import _sweep_loop
+    from server.services.project import trash_expiry
 
     manager = ProjectManager(tmp_path)
     project_dir = manager.layout.projects_dir / "legacy-v21"
@@ -469,15 +473,42 @@ async def test_incompatible_v21_project_guards_block_cascade_locks_reconcile_and
         await reconcile_project_references("legacy-v21", project_dir, session_factory=db_factory)
     assert _snapshot_files(project_dir) == before
 
+    holder = ActiveProjectsHolder(manager.layout)
+    with pytest.raises(UnsupportedProjectSchemaError):
+        await holder.enumerate_remote_items(1, "bucket")
+    assert await holder.permanent_candidates({"deadbeef"}) == []
+    assert _snapshot_files(project_dir) == before
+
     assert await retain_formal_objects(manager.layout.projects_dir, session_factory=db_factory) == 0
     assert _snapshot_files(project_dir) == before
 
-    sweep_task = asyncio.create_task(_sweep_loop(manager.layout))
+    sweep_done = asyncio.Event()
+    release_sleep = asyncio.Event()
+
+    async def fake_sleep(_seconds: float) -> None:
+        sweep_done.set()
+        await release_sleep.wait()
+
+    monkeypatch.setattr(trash_expiry.asyncio, "sleep", fake_sleep)
+    sweep_task = asyncio.create_task(trash_expiry._sweep_loop(manager.layout))
     try:
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(sweep_done.wait(), timeout=5.0)
     finally:
         sweep_task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await sweep_task
     assert expired_record.is_dir()
     assert _snapshot_files(project_dir) == before
+
+    # Unreadable project.json must strip host absolute path from public verdict reason
+    def raise_permission_error(self: Path, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "read_text", raise_permission_error)
+    status = inspect_project_schema(project_dir)
+    assert status.state == "invalid"
+    assert status.reason is not None
+    assert str(tmp_path) not in status.reason
+    verdict = load_migration_verdict(project_dir)
+    assert verdict is not None
+    assert str(tmp_path) not in verdict.reason

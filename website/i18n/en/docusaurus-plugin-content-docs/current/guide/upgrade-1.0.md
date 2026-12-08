@@ -10,35 +10,44 @@ ArcReel 1.0.0 introduces the unified API provider system, site-wide dual-plane b
 
 ## 1. Compatibility Baseline and Preparation {#before-upgrade}
 
-### 1.1 Minimum Compatibility Baseline: `v0.40.0` (Project Schema `v22`) {#compatibility-baseline}
+### 1.1 Minimum Compatibility Baseline: `v0.40.0` (Project Schema `v22` & DB Baseline `e9a1c3f4d812`) {#compatibility-baseline}
 
-ArcReel 1.0.0 directly supports upgrading from **`v0.40.0` (project schema `v22`)**. Project directories and offline project ZIP archives created before `v0.40.0` (`schema_version < 22` or missing `schema_version`) are no longer migrated in place by 1.0.0:
+ArcReel 1.0.0 directly supports upgrading from **`v0.40.0` (project schema `v22` and database Alembic revision `e9a1c3f4d812` or newer known revisions)**. Earlier deployments—project directories or ZIP archives with `schema_version < 22` / missing `schema_version`, or databases predating `v0.40.0` / Alembic—are no longer migrated in place by 1.0.0:
 
-- When startup scanning or ZIP import encounters a `< v22` project, ArcReel rejects it **before mutating any file on disk**, leaving the original directory and ZIP archive untouched, and instructs you to upgrade through `v0.40.0` first.
-- **Live deployments older than `v0.40.0`**: upgrade to and start ArcReel `v0.40.0` first, verify that every project has migrated cleanly to `schema_version = 22` and opens normally, and then upgrade to 1.0.0.
+- When startup scanning, database pre-flight checks, or ZIP import encounters an incompatible project or pre-`v0.40.0` database, ArcReel rejects it **before mutating any file on disk or database state**, leaving the original directory, database, and ZIP archive untouched, and instructs you to upgrade through `v0.40.0` first.
+- **Live deployments older than `v0.40.0`**: upgrade to and start ArcReel `v0.40.0` first, verify that the database reached `v0.40.0` (`e9a1c3f4d812`), every project migrated cleanly to `schema_version = 22`, and the workbench opens normally, then upgrade to 1.0.0.
 
 ### 1.2 Upgrading Offline Legacy Project ZIP Archives (`< v22`) {#offline-zip-upgrade}
 
 If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit `schema_version` inside `project.json`. Instead, run a temporary **isolated `v0.40.0` instance** to convert and re-export them without touching your 1.0.0 data root or database:
 
-1. **Start an isolated `v0.40.0` instance** with a dedicated temporary data directory (or Docker volume) and a free host port (for example `18000`):
+1. **Start an isolated `v0.40.0` instance** with a dedicated temporary data directory, isolated database, free loopback port (for example `18000`), and an explicit temporary login password (default username `admin`):
    - **Docker**:
      ```bash
      mkdir -p /tmp/arcreel-v040-upgrade
      docker run --rm --name arcreel-v040-upgrade \
        -p 127.0.0.1:18000:1241 \
+       -e AUTH_PASSWORD=upgrade-temp-pass \
        -v /tmp/arcreel-v040-upgrade:/app/projects \
        arcreel/arcreel:0.40.0
      ```
-   - **From source**: check out the `v0.40.0` git tag in a separate directory, set `ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade`, and launch it on an unused port.
-2. **Import the legacy ZIP into `v0.40.0`**: open `http://127.0.0.1:18000`, use **Import Project** to upload the legacy `.zip`, wait for `v0.40.0` to migrate it to `schema_version = 22`, and verify that episodes, assets, and version history are intact.
+   - **From source**: check out the `v0.40.0` git tag in a separate directory, isolate both the data root and SQLite database, and disable `.env` loading so an existing `DATABASE_URL` cannot touch your production database:
+     ```bash
+     mkdir -p /tmp/arcreel-v040-upgrade
+     PYTHON_DOTENV_DISABLED=1 \
+     ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade \
+     DATABASE_URL=sqlite+aiosqlite:////tmp/arcreel-v040-upgrade/arcreel.db \
+     AUTH_PASSWORD=upgrade-temp-pass \
+     uv run uvicorn server.app:app --host 127.0.0.1 --port 18000
+     ```
+2. **Import the legacy ZIP into `v0.40.0`**: open `http://127.0.0.1:18000`, sign in with `admin` / `upgrade-temp-pass`, use **Import Project** to upload the legacy `.zip`, wait for `v0.40.0` to migrate it to `schema_version = 22`, and verify that episodes, assets, and version history are intact.
 3. **Re-export a `v22` ZIP archive**: export the upgraded project from `v0.40.0`—use **Full archive** (`full`) to preserve version history, or **Current** (`current`) if you only need active files—and save the new `.zip`.
 4. **Import into 1.0.0 and clean up**: stop the temporary `v0.40.0` container or process, import the newly exported `v22` `.zip` into ArcReel 1.0.0, verify the project opens normally, and then remove `/tmp/arcreel-v040-upgrade`.
 
 ### 1.3 Pre-Upgrade Checklist {#pre-upgrade-checklist}
 
 1. Back up the full data root (`projects/`) and your database (`arcreel.db` for SQLite or a PostgreSQL dump). See [Backup and Restore](../ops/deployment.md#backup-and-restore).
-2. Confirm that your deployment has already run `v0.40.0` and all existing projects are on project schema `v22` with no pending migration failures.
+2. Confirm that your deployment has already run `v0.40.0`, the database is at `v0.40.0` (`e9a1c3f4d812`) or a newer known revision, and all existing projects are on project schema `v22` with no pending migration failures.
 3. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
 4. For Docker deployments, update your Compose file to mount the per-engine state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
 
