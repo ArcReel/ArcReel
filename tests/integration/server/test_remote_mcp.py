@@ -1222,3 +1222,31 @@ async def test_remote_mcp_host_initializes_first_request_and_can_restart() -> No
         async with host.run():
             response = await _post_initialize(app, "arc-valid")
             assert response.status_code == 200
+
+
+async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monkeypatch: pytest.MonkeyPatch) -> None:
+    """远程工具未捕获异常走 MCPServer 的 UnexpectedToolError 边界，不向外部调用方泄露原始堆栈/路径/凭据。"""
+    from server.agent_toolset import remote as remote_toolset
+
+    async def _crash(*_args, **_kwargs):
+        raise RuntimeError("boom token=sk-secret-999 path=/srv/arcreel/private.db")
+
+    monkeypatch.setattr(remote_toolset, "invoke_declaration", _crash)
+    app = _mounted(remote_server)
+    async with (
+        remote_server.session_manager.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url="http://localhost",
+            headers={"Authorization": "Bearer arc-valid"},
+            follow_redirects=True,
+        ) as client,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+    ):
+        result = await session.call_tool("get_project_content", {"project": "demo"})
+
+    assert result.is_error is True
+    rendered = "".join(block.text for block in result.content if isinstance(block, TextContent))
+    assert "Error executing tool get_project_content" in rendered
+    assert "sk-secret-999" not in rendered
+    assert "/srv/arcreel/private.db" not in rendered

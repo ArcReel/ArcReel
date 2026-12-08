@@ -491,7 +491,20 @@ def test_stdio_bridge_url_validation_rejects_non_loopback_and_embedded_secrets()
 
 
 @pytest.mark.local_port
-async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: Path) -> None:
+async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server import session_mcp as session_mcp_module
+
+    captured_tool_call_ids: list[str | None] = []
+    original_invoke = session_mcp_module.invoke_declaration
+
+    async def _recording_invoke(declaration, arguments, scope, caller, services):
+        captured_tool_call_ids.append(getattr(caller, "tool_call_id", None))
+        return await original_invoke(declaration, arguments, scope, caller, services)
+
+    monkeypatch.setattr(session_mcp_module, "invoke_declaration", _recording_invoke)
+
     pm = _seed_project(tmp_path)
     registry = SessionMCPTokenRegistry()
     host = SessionMCPHost(
@@ -523,9 +536,10 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                     await stdio_client.initialize()
                     tools = {t.name for t in (await stdio_client.list_tools()).tools}
                     assert tools == set(REVIEW_ROLE_TOOL_IDS)
-                    ok = await stdio_client.call_tool("get_project_content", {})
+                    ok = await stdio_client.call_tool("get_project_content", {}, meta={"callId": "call_stdio_bridge_1"})
                     assert ok.is_error is False
                     assert ok.structured_content["project_content"]["project"]["title"] == "Demo"
+                    assert captured_tool_call_ids == ["call_stdio_bridge_1"]
                     refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
                     assert refused.is_error is True
                     assert refused.structured_content["problem"]["code"] == "tool_not_allowed_in_review_role"

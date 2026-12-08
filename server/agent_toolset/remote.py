@@ -15,7 +15,9 @@ from dataclasses import replace
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.mcpserver.exceptions import UnexpectedToolError
 from mcp.server.mcpserver.tools import Tool as MCPServerTool
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import Field
 
@@ -125,7 +127,12 @@ class _DeclaredRemoteTool(MCPServerTool):
 
     async def run(self, arguments: dict[str, Any], context: Any = None, convert_result: bool = False) -> Any:
         del context, convert_result
-        return await self.invoke(arguments)
+        try:
+            return await self.invoke(arguments)
+        except MCPError:
+            raise
+        except Exception as exc:
+            raise UnexpectedToolError(f"Error executing tool {self.name}") from exc
 
 
 def _locate_project(project: object, projects: ProjectManager) -> tuple[ProjectScope, tuple[str, ...]]:

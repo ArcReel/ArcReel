@@ -61,7 +61,7 @@ async def run_stdio_bridge(*, url: str, bearer_token: str) -> None:
 
     headers = {"Authorization": f"Bearer {bearer_token.strip()}"}
     async with (
-        httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(60.0, read=None)) as client,
+        httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(60.0, read=None), trust_env=False) as client,
         Client(streamable_http_client(validated_url, http_client=client)) as remote_session,
     ):
         bridge = build_stdio_bridge_server(remote_session)
