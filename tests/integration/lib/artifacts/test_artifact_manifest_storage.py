@@ -482,6 +482,23 @@ def test_project_adapter_path_ownership_recovery_read_never_reaches_strict_reade
     assert adapter.snapshot_entries() == {first_key: first_entry}
 
 
+def test_project_adapter_read_cache_survives_repeated_listing_of_many_projects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reading 64 projects in the same order twice parses each Manifest only once."""
+
+    projects = [_registered_script_project(tmp_path, f"project-{index}")[0] for index in range(64)]
+    key = ArtifactKey.episode_script(1)
+    reset_manifest_read_cache_for_tests()
+    parses = count_manifest_parses(monkeypatch)
+
+    for _ in range(2):
+        for project in projects:
+            assert ProjectArtifactManifestAdapter(project).get_entry(key) is not None
+    assert parses["parses"] == len(projects)
+
+
 def test_project_adapter_read_cache_is_bounded_across_projects(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
