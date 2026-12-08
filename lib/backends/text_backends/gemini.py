@@ -17,6 +17,7 @@ from PIL import Image
 from arcreel_catalog_core import ReasoningEffort
 from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.httpx_shared import default_ssl_context
 
 from ..gemini_shared import create_gemini_client, load_vertex_credentials, resolve_gemini_api_key
 from ..providers import PROVIDER_GEMINI
@@ -200,6 +201,7 @@ class GeminiTextBackend:
                 http = layer_async_client(
                     httpx2.AsyncClient(
                         follow_redirects=True,
+                        verify=default_ssl_context(),
                         event_hooks={"request": [configure_timeout], "response": [track_response]},
                     ),
                     self._transport_layer,

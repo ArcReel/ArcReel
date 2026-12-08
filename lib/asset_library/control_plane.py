@@ -30,6 +30,7 @@ import httpx2
 
 from lib.asset_library.sites import ASSET_API_SERVICE, ASSET_API_VERSION, control_plane_host
 from lib.infra.api_errors import BadGatewayError
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 
 if TYPE_CHECKING:
@@ -244,7 +245,7 @@ async def call_action(
     )
     url = f"https://{host}/"
     owned = client is None
-    http = client or httpx2.AsyncClient(timeout=_TIMEOUT, follow_redirects=False)
+    http = client or httpx2.AsyncClient(timeout=_TIMEOUT, follow_redirects=False, verify=default_ssl_context())
     try:
         response = await http.post(url, params=query, content=body, headers={**content_headers, **auth_headers})
     except httpx2.HTTPError as exc:

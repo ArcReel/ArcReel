@@ -22,6 +22,7 @@ from typing import Literal
 
 import httpx2
 
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.material.external_image_supply import (
     PUBLIC_RELAY_PING_PATH,
@@ -132,7 +133,7 @@ async def _fetch_limited(
     if http_client is not None:
         return await _stream_once(http_client)
     timeout = httpx2.Timeout(PING_TIMEOUT_SECONDS, connect=PING_CONNECT_TIMEOUT_SECONDS)
-    async with httpx2.AsyncClient(timeout=timeout, follow_redirects=False) as ephemeral:
+    async with httpx2.AsyncClient(timeout=timeout, follow_redirects=False, verify=default_ssl_context()) as ephemeral:
         return await _stream_once(ephemeral)
 
 

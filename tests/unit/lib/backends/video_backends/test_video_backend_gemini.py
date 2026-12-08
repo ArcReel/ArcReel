@@ -19,6 +19,7 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, VERTEX_SCOPES
+from lib.infra.httpx_shared import default_ssl_context
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http
@@ -99,6 +100,7 @@ def gemini_backend(mock_rate_limiter):
 class TestGeminiVideoBackendProperties:
     def test_name(self, gemini_backend):
         assert gemini_backend.name == "gemini-aistudio"
+        ssl_args = {"verify": default_ssl_context()}
         gemini_backend._test_genai.Client.assert_called_once_with(
             vertexai=False,
             api_key="test-key",
@@ -106,6 +108,8 @@ class TestGeminiVideoBackendProperties:
                 "retry_options": {"attempts": 1},
                 "base_url": "https://generativelanguage.googleapis.com/",
                 "api_version": "v1beta",
+                "client_args": ssl_args,
+                "async_client_args": ssl_args,
             },
         )
 
@@ -133,6 +137,7 @@ class TestGeminiVideoBackendProperties:
             )
             assert b.name == "gemini-vertex"
             from_service_account_file.assert_called_once_with(str(creds_file), scopes=VERTEX_SCOPES)
+            ssl_args = {"verify": default_ssl_context()}
             genai_mock.Client.assert_called_once_with(
                 vertexai=True,
                 project="test-project",
@@ -142,6 +147,8 @@ class TestGeminiVideoBackendProperties:
                     "retry_options": {"attempts": 1},
                     "base_url": "https://aiplatform.googleapis.com/",
                     "api_version": "v1beta1",
+                    "client_args": ssl_args,
+                    "async_client_args": ssl_args,
                 },
             )
 
@@ -800,6 +807,7 @@ class TestGeminiSubmittedBaseUrlReplay:
             genai_mock.Client.return_value = replay_client
             await gemini_backend.resume_video("op-a", request)
 
+        ssl_args = {"verify": default_ssl_context()}
         genai_mock.Client.assert_called_once_with(
             vertexai=False,
             api_key="test-key",
@@ -807,6 +815,8 @@ class TestGeminiSubmittedBaseUrlReplay:
                 "api_version": "v1beta",
                 "base_url": "https://relay-a.example.com/",
                 "retry_options": {"attempts": 1},
+                "client_args": ssl_args,
+                "async_client_args": ssl_args,
             },
         )
         assert request.output_path.read_bytes() == b"from-relay-a"

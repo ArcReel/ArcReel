@@ -26,6 +26,7 @@ import httpx2
 
 from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.retry import NonRetryableError
 
 Resolver = Callable[[str, int], Awaitable[Iterable[str]]]
@@ -125,7 +126,10 @@ def artifact_http_client(
     async def guard(request: httpx2.Request) -> None:
         await check_destination(request.url, resolver=resolver, resolve_timeout=resolve_timeout)
 
-    return layer_async_client(httpx2.AsyncClient(event_hooks={"request": [guard]}, **kwargs), transport_layer)
+    client_kwargs = dict(kwargs)
+    if "verify" not in client_kwargs and "cert" not in client_kwargs and "transport" not in client_kwargs:
+        client_kwargs["verify"] = default_ssl_context(trust_env=bool(client_kwargs.get("trust_env", True)))
+    return layer_async_client(httpx2.AsyncClient(event_hooks={"request": [guard]}, **client_kwargs), transport_layer)
 
 
 def _declared_length(response: httpx2.Response) -> int | None:
