@@ -132,7 +132,7 @@ async def test_lookup_matches_detail_localization_and_applies_project_scope(task
     async with db_factory() as session:
         task = await session.get_one(Task, "failed-0")
         task.error_message = encode_failure("artifact_download_failed", detail="403")
-        task.execution_checkpoint_json = "{}"
+        task.execution_checkpoint_json = {}
         await session.commit()
 
     headers = {"Accept-Language": "en"}

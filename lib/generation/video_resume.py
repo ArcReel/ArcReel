@@ -48,7 +48,7 @@ def _task_may_hold_remote_freeze_refs(task: dict[str, Any]) -> bool:
     if isinstance(task_id, str) and task_id and has_live_freeze_references(format_freeze_holder_key(task_id)):
         return True
     raw_checkpoint = task.get("execution_checkpoint_json")
-    if not isinstance(raw_checkpoint, str) or not raw_checkpoint:
+    if not isinstance(raw_checkpoint, dict) or not raw_checkpoint:
         return False
     try:
         checkpoint = load_task_video_checkpoint(task)

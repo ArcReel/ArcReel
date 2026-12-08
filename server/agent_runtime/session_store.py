@@ -34,13 +34,19 @@ def _parse_permission_mode(raw: object) -> PermissionMode:
 
 
 def _parse_context_usage(raw: object) -> ContextUsageSnapshot | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        return ContextUsageSnapshot.model_validate_json(raw)
-    except ValidationError, ValueError:
-        logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
-        return None
+    if isinstance(raw, dict):
+        try:
+            return ContextUsageSnapshot.model_validate(raw)
+        except ValidationError, ValueError:
+            logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
+            return None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return ContextUsageSnapshot.model_validate_json(raw)
+        except ValidationError, ValueError:
+            logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
+            return None
+    return None
 
 
 def _dict_to_session(d: dict[str, Any]) -> SessionMeta:
@@ -242,7 +248,7 @@ class SessionMetaStore:
         session_id: str,
         snapshot: ContextUsageSnapshot | None,
     ) -> bool:
-        payload = snapshot.model_dump_json() if snapshot is not None else None
+        payload = snapshot.model_dump(mode="json") if snapshot is not None else None
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.update_context_usage(session_id, payload)

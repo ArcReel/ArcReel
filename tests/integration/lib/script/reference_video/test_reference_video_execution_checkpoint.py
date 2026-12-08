@@ -568,7 +568,7 @@ def test_checkpoint_rejects_noncanonical_staged_locator_and_wrong_identity(tmp_p
                 "project_name": checkpoint.project_name,
                 "resource_id": checkpoint.unit_id,
                 "script_file": "scripts/other.json",
-                "execution_checkpoint_json": checkpoint.to_json(),
+                "execution_checkpoint_json": checkpoint.to_dict(),
             }
         )
 
@@ -660,15 +660,21 @@ def test_storyboard_checkpoint_round_trip_and_four_resume_states(tmp_path: Path)
     assert classify_video_resume_state({**base, "provider_job_id": None})[0] is VideoResumeState.NO_CHECKPOINT_NO_JOB
     assert (
         classify_video_resume_state(
-            {**base, "provider_job_id": None, "execution_checkpoint_json": checkpoint.to_json()}
+            {**base, "provider_job_id": None, "execution_checkpoint_json": checkpoint.to_dict()}
         )[0]
         is VideoResumeState.CHECKPOINT_WITHOUT_JOB
     )
     state, parsed = classify_video_resume_state(
-        {**base, "provider_job_id": "job-7", "execution_checkpoint_json": checkpoint.to_json()}
+        {**base, "provider_job_id": "job-7", "execution_checkpoint_json": checkpoint.to_dict()}
     )
     assert state is VideoResumeState.READY
     assert parsed == checkpoint
+    # A double-encoded JSON string (decoded once by SQLAlchemy sa.JSON() into str) must NEVER become READY.
+    double_encoded_state, double_encoded_parsed = classify_video_resume_state(
+        {**base, "provider_job_id": "job-7", "execution_checkpoint_json": checkpoint.to_json()}
+    )
+    assert double_encoded_state is VideoResumeState.IDENTITY_UNRECOVERABLE
+    assert double_encoded_parsed is None
     assert (
         classify_video_resume_state({**base, "provider_job_id": "job-7"})[0] is VideoResumeState.IDENTITY_UNRECOVERABLE
     )

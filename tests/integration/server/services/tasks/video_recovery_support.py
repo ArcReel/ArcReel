@@ -136,8 +136,8 @@ def storyboard_checkpoint_json(
     endpoint_guard: str | None,
     model_id: str = "video-x",
     audio_track: VideoAudioMode | None = None,
-) -> str:
-    """真实 ``StoryboardSubmissionCheckpoint.create(...).to_json()``：身份指向 ``provider_id`` 的 ``model_id``。"""
+) -> dict[str, Any]:
+    """真实 ``StoryboardSubmissionCheckpoint.create(...).to_dict()``：身份指向 ``provider_id`` 的 ``model_id``。"""
     visual = ArtifactBasis.build(
         "artifact-visual/video-storyboard",
         kind_version=1,
@@ -199,7 +199,7 @@ def storyboard_checkpoint_json(
             ),
         ),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
 async def seed_running_video_task(
@@ -207,7 +207,7 @@ async def seed_running_video_task(
     *,
     task_id: str,
     provider_id: str,
-    checkpoint_json: str,
+    checkpoint_json: dict[str, Any],
     submitted_base_url: str | None = None,
 ) -> None:
     """种一行已提交（有 job_id + checkpoint）的 running 视频任务，供孤儿扫描认领。"""

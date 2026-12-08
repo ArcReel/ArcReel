@@ -7,7 +7,6 @@
 - ResumeExpiredError 沿调用链上抛由 worker mark_failed 时识别。
 """
 
-import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -19,7 +18,7 @@ from arcreel_market_core.video_backend_contract import ResumeExpiredError
 from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
 from lib.artifacts.version_manager import PaidVersionCommit
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
-from lib.infra.content_digest import canonical_json, canonical_json_digest
+from lib.infra.content_digest import canonical_json_digest
 from lib.script.reference_video.execution_checkpoint import (
     StagedProviderMedia,
     StoryboardSubmissionCheckpoint,
@@ -105,7 +104,7 @@ def _storyboard_checkpoint_json(
     provider_model_id: str = "sora-2",
     backend_model_id: str = "sora-2",
     endpoint_guard: str | None = None,
-) -> str:
+) -> dict[str, Any]:
     media = StagedProviderMedia(
         index=0,
         role="start_image",
@@ -165,7 +164,7 @@ def _storyboard_checkpoint_json(
         ),
         media=(media,),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
 def _fake_video_context(
@@ -536,17 +535,17 @@ _V3_POST_PRODUCTION_NARRATION = {
 }
 
 
-def _as_schema_v3(checkpoint_json: str, narration: dict[str, Any]) -> str:
+def _as_schema_v3(checkpoint_dict: dict[str, Any], narration: dict[str, Any]) -> dict[str, Any]:
     """把当前版本的检查点改写成升级前落库的 schema v3 形状：多一份旁白交付事实、没有供应商素材引用，摘要随之重算。"""
 
-    raw = json.loads(checkpoint_json)
+    raw = dict(checkpoint_dict)
     raw.pop("request_digest")
     raw.pop("provider_asset_references")
     raw.pop("audio_track")
     raw["schema_version"] = 3
     raw["narration"] = narration
     raw["request_digest"] = canonical_json_digest(raw)
-    return canonical_json(raw)
+    return raw
 
 
 def _reference_checkpoint(
@@ -554,7 +553,7 @@ def _reference_checkpoint(
     *,
     endpoint_guard: str | None = None,
     legacy_narration: dict[str, Any] | None = None,
-) -> str:
+) -> dict[str, Any]:
     from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
 
     staging = project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media"
@@ -609,7 +608,7 @@ def _reference_checkpoint(
         ),
         media=(),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
     return checkpoint_json if legacy_narration is None else _as_schema_v3(checkpoint_json, legacy_narration)
 
 

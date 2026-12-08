@@ -902,7 +902,7 @@ async def test_audio_capabilities_and_two_step_character_voice_sample(tmp_path: 
         task_row = await session.get(Task, task_id)
         assert task_row is not None
         task_row.status = "succeeded"
-        task_row.result_json = json.dumps({"file_path": sample_rel})
+        task_row.result_json = {"file_path": sample_rel}
         await session.commit()
 
     cross_project = await invoke_declaration(

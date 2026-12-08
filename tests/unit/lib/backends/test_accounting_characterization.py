@@ -131,7 +131,6 @@ def _assert_full_row(actual: dict[str, Any], expected: dict[str, Any]) -> None:
 
 def _expected_row(**overrides: Any) -> dict[str, Any]:
     """ApiCall 整行期望基线：成功、零费用、默认 user，各 token 列为空。"""
-    import json
 
     from lib.billing.catalog_pricing import is_builtin_provider
     from lib.catalog import query as catalog
@@ -139,18 +138,15 @@ def _expected_row(**overrides: Any) -> dict[str, Any]:
     provider_val = str(overrides.get("provider", "gemini"))
     model_val = str(overrides.get("model", ""))
     call_type_val = str(overrides.get("call_type", "image"))
-    default_snapshot: str | None = None
+    default_snapshot: dict[str, Any] | None = None
     if is_builtin_provider(provider_val):
         target = catalog.provider_model_price(provider_val, model_val, call_type_val)
         entry = catalog.provider_model_entry(provider_val, model_val, call_type_val)
-        default_snapshot = json.dumps(
-            {
-                "model_multiplier": target.multiplier if target is not None else 1.0,
-                "entry_binding": entry.key.ref if entry is not None else None,
-                "provider_multiplier": 1.0,
-            },
-            ensure_ascii=False,
-        )
+        default_snapshot = {
+            "model_multiplier": target.multiplier if target is not None else 1.0,
+            "entry_binding": entry.key.ref if entry is not None else None,
+            "provider_multiplier": 1.0,
+        }
     row: dict[str, Any] = {
         "id": 1,
         "user_id": "default",
@@ -1108,7 +1104,7 @@ class TestTextChannel:
                 currency="USD",
                 input_tokens=200_000,
                 output_tokens=100_000,
-                billing_snapshot_json='{"provider_multiplier": 1.0, "model_multiplier": 0.5, "entry_binding": null}',
+                billing_snapshot_json={"provider_multiplier": 1.0, "model_multiplier": 0.5, "entry_binding": None},
             ),
         )
 
@@ -1335,7 +1331,11 @@ class TestCatalogPricedText:
                 cost_amount=pytest.approx(4.0),
                 input_tokens=1_000_000,
                 output_tokens=1_000_000,
-                billing_snapshot_json='{"model_multiplier": 0.8, "entry_binding": "acme/flat", "provider_multiplier": 0.5}',
+                billing_snapshot_json={
+                    "model_multiplier": 0.8,
+                    "entry_binding": "acme/flat",
+                    "provider_multiplier": 0.5,
+                },
             ),
         )
 

@@ -87,10 +87,10 @@ MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 ALLOWED_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
-def _validate_asset_name(name: str, _t: Translator) -> str:
+def _validate_asset_name(name: str, _t: Translator, *, enforce_max_length: bool = True) -> str:
     """HTTP 边界包装：路径不安全的名字（分隔符 / 空字节 / ..）返回 400。"""
     try:
-        return validate_asset_name(name)
+        return validate_asset_name(name, enforce_max_length=enforce_max_length)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=_t("asset_invalid_name", name=name)) from exc
 
@@ -273,7 +273,7 @@ async def list_assets(
 async def find_asset_by_name(type: str, name: str, _t: Translator):
     if type not in GLOBAL_LIBRARY_ASSET_TYPES:
         raise HTTPException(status_code=400, detail=_t("asset_invalid_type"))
-    asset_name = _validate_asset_name(name, _t)
+    asset_name = _validate_asset_name(name, _t, enforce_max_length=False)
     async with async_session_factory() as s:
         asset = await AssetRepository(s).get_by_type_name(type, asset_name)
     return {"asset": {"id": asset.id, "type": asset.type, "name": asset.name} if asset is not None else None}

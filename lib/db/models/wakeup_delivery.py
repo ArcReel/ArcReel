@@ -1,8 +1,9 @@
 """Persistent per-session wakeup delivery ORM model."""
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, TimestampMixin, UserOwnedMixin
@@ -20,13 +21,13 @@ class AgentWakeupDelivery(TimestampMixin, UserOwnedMixin, Base):
     origin_session_id: Mapped[str] = mapped_column(String, nullable=False)
     project_name: Mapped[str] = mapped_column(String, nullable=False)
     tool_call_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    source_kind: Mapped[str] = mapped_column(String(32), nullable=False, server_default="generation_batch")
+    source_kind: Mapped[str] = mapped_column(String, nullable=False, server_default="generation_batch")
     batch_id: Mapped[str | None] = mapped_column(ForeignKey("batches.batch_id", ondelete="CASCADE"), nullable=True)
     delegated_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    operation: Mapped[str] = mapped_column(String(128), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", server_default="pending")
-    suppression_reason: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    terminal_payload_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    operation: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="pending", server_default="pending")
+    suppression_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    terminal_payload_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     dispatch_attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

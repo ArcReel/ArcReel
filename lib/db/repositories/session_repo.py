@@ -225,7 +225,7 @@ class SessionRepository(BaseRepository):
             await self.session.commit()
         return rowcount(result) > 0
 
-    async def update_context_usage(self, session_id: str, context_usage_json: str | None) -> bool:
+    async def update_context_usage(self, session_id: str, context_usage_json: dict[str, Any] | None) -> bool:
         result = await self.session.execute(
             update(AgentSession)
             .where(AgentSession.sdk_session_id == session_id)

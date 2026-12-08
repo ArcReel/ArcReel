@@ -1,7 +1,9 @@
 """模型目录搜索接口：按名称与媒体类型过滤，需登录。"""
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from server.error_handlers import register_error_handlers
 from server.routers import catalog
@@ -41,3 +43,15 @@ def test_requires_login() -> None:
         resp = client.get("/api/v1/catalog/entries")
 
     assert resp.status_code == 401
+
+
+def test_new_entry_enforces_key_max_length_while_entry_key_stays_addressable() -> None:
+    oversized = "m" * 256
+    key = catalog.CatalogEntryKey(maker=oversized, name=oversized, media_type="video")
+    assert key.maker == oversized
+    assert key.name == oversized
+
+    with pytest.raises(ValidationError):
+        catalog.NewEntryBody(maker=oversized, name="ok-model", media_type="video")
+    with pytest.raises(ValidationError):
+        catalog.NewEntryBody(maker="ok-maker", name=oversized, media_type="video")

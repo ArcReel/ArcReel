@@ -24,7 +24,7 @@ class CustomEndpoint(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     definition: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
-    media_type: Mapped[str] = mapped_column(String(16), nullable=False)
-    display_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    schema_version: Mapped[str] = mapped_column(String, nullable=False)
+    media_type: Mapped[str] = mapped_column(String, nullable=False)
+    display_name: Mapped[str] = mapped_column(String, nullable=False)

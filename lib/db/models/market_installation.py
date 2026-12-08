@@ -15,8 +15,8 @@ class MarketInstallation(Base):
     custom_endpoint_id: Mapped[int] = mapped_column(
         ForeignKey("custom_endpoint.id", ondelete="CASCADE"), primary_key=True
     )
-    source_key: Mapped[str] = mapped_column(String(2048), nullable=False)
-    slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_key: Mapped[str] = mapped_column(Text, nullable=False)
+    slug: Mapped[str] = mapped_column(String, nullable=False)
     installed_version: Mapped[str] = mapped_column(Text, nullable=False)
-    installed_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    installed_digest: Mapped[str] = mapped_column(String, nullable=False)
     installed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

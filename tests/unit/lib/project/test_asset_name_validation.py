@@ -11,7 +11,7 @@ import unicodedata
 
 import pytest
 
-from lib.project.asset_types import resolve_asset_key, validate_asset_name
+from lib.project.asset_types import ASSET_NAME_MAX_LENGTH, resolve_asset_key, validate_asset_name
 from lib.project.project_manager import ProjectManager
 
 _NAME_NFC = unicodedata.normalize("NFC", "Hiếu")
@@ -30,6 +30,24 @@ class TestValidateAssetName:
         assert validate_asset_name(_NAME_NFD) == _NAME_NFC
         assert validate_asset_name(_NAME_NFC) == _NAME_NFC
         assert validate_asset_name(f"  {_NAME_NFD}  ") == _NAME_NFC
+
+    def test_max_length_guard_rejects_oversized_indexed_names(self):
+        """域名上限早于 PostgreSQL 2704 字节 B-tree 索引行限拦下超长资产名，双库行为一致。"""
+        at_limit_ascii = "a" * ASSET_NAME_MAX_LENGTH
+        at_limit_unicode = "角" * ASSET_NAME_MAX_LENGTH
+        assert validate_asset_name(at_limit_ascii) == at_limit_ascii
+        assert validate_asset_name(at_limit_unicode) == at_limit_unicode
+        assert validate_asset_name(f"  {at_limit_ascii}  ") == at_limit_ascii
+
+        with pytest.raises(ValueError, match="资产名称过长"):
+            validate_asset_name("a" * (ASSET_NAME_MAX_LENGTH + 1))
+        with pytest.raises(ValueError, match="资产名称过长"):
+            validate_asset_name("角" * (ASSET_NAME_MAX_LENGTH + 1))
+
+        oversized_legacy = "a" * (ASSET_NAME_MAX_LENGTH + 1)
+        assert validate_asset_name(oversized_legacy, enforce_max_length=False) == oversized_legacy
+        with pytest.raises(ValueError, match="含非法字符"):
+            validate_asset_name(f"../{oversized_legacy}", enforce_max_length=False)
 
 
 class TestResolveAssetKey:

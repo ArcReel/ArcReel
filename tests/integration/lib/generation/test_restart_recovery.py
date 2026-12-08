@@ -27,8 +27,8 @@ def _phase_ids(slots: SlotTable, provider: str, media: str) -> tuple[set[str], s
     return inflight, pending
 
 
-def _worker_storyboard_checkpoint(task_id: str, *, provider_id: str = "ark") -> str:
-    return str(storyboard_resume_task(task_id, provider_id=provider_id)["execution_checkpoint_json"])
+def _worker_storyboard_checkpoint(task_id: str, *, provider_id: str = "ark") -> dict[str, Any]:
+    return dict(storyboard_resume_task(task_id, provider_id=provider_id)["execution_checkpoint_json"])
 
 
 def _storyboard_orphan(task_id: str, *, provider_id: str = "ark", job_id: str = "job-1") -> dict[str, Any]:

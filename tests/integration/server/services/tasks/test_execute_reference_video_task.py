@@ -2009,9 +2009,9 @@ async def test_execute_reference_video_task_requests_planned_tier_regardless_of_
 
     assert captured["duration_seconds"] == 8
     raw_checkpoint = fake_queue.persist_execution_checkpoint.await_args.args[1]
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(raw_checkpoint)
+    checkpoint = ReferenceSubmissionCheckpoint.from_dict(raw_checkpoint)
     assert checkpoint.duration_seconds == 8
-    assert "narration" not in json.loads(raw_checkpoint)
+    assert "narration" not in raw_checkpoint
     assert all(media.source_locator != "audio/segment_E1U1.wav" for media in checkpoint.media)
     assert [request["audio"] for request in seen_lane_requests] == [None]
 

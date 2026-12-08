@@ -22,6 +22,7 @@ from sqlalchemy.pool import NullPool
 
 from lib.db import bind_runtime_database, init_db
 from lib.db.repositories.usage_repo import PROJECT_LEVEL_SEGMENT_KEY, UsageRepository
+from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
 from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[5]
@@ -183,30 +184,38 @@ async def _assert_post_upgrade_contracts(
             _index_names, "agent_connections"
         )
 
+        from sqlalchemy import select as sa_select
+
+        from lib.db.models.task import GenerationBatch, Task
+
         batch_rows = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT batch_id, project_name, operation, requested_json, blocked_json, source, user_id, "
-                        "submission_state, origin_session_id, origin_tool_call_id FROM batches ORDER BY batch_id"
-                    )
-                )
+            await conn.execute(
+                sa_select(
+                    GenerationBatch.batch_id,
+                    GenerationBatch.project_name,
+                    GenerationBatch.operation,
+                    GenerationBatch.requested_json,
+                    GenerationBatch.blocked_json,
+                    GenerationBatch.source,
+                    GenerationBatch.user_id,
+                    GenerationBatch.submission_state,
+                    GenerationBatch.origin_session_id,
+                    GenerationBatch.origin_tool_call_id,
+                ).order_by(GenerationBatch.batch_id)
             )
-            .mappings()
-            .all()
-        )
+        ).all()
         assert [
             (
-                r["batch_id"],
-                r["project_name"],
-                r["operation"],
-                r["requested_json"],
-                r["blocked_json"],
-                r["source"],
-                r["user_id"],
-                r["submission_state"],
-                r["origin_session_id"],
-                r["origin_tool_call_id"],
+                r.batch_id,
+                r.project_name,
+                r.operation,
+                r.requested_json,
+                r.blocked_json,
+                r.source,
+                r.user_id,
+                r.submission_state,
+                r.origin_session_id,
+                r.origin_tool_call_id,
             )
             for r in batch_rows
         ] == [
@@ -214,8 +223,8 @@ async def _assert_post_upgrade_contracts(
                 src["batch_id"],
                 src["project_name"],
                 src["operation"],
-                src["requested_json"],
-                src["blocked_json"],
+                _decode_json(src["requested_json"]),
+                _decode_json(src["blocked_json"]),
                 src["source"],
                 src["user_id"],
                 "submitted",
@@ -228,16 +237,25 @@ async def _assert_post_upgrade_contracts(
         task_rows = (
             (
                 await conn.execute(
-                    text(
-                        "SELECT task_id, project_name, task_type, media_type, resource_id, status, provider_id, "
-                        "batch_id, result_json FROM tasks ORDER BY task_id"
-                    )
+                    sa_select(
+                        Task.task_id,
+                        Task.project_name,
+                        Task.task_type,
+                        Task.media_type,
+                        Task.resource_id,
+                        Task.status,
+                        Task.provider_id,
+                        Task.batch_id,
+                        Task.result_json,
+                    ).order_by(Task.task_id)
                 )
             )
             .mappings()
             .all()
         )
-        assert [dict(r) for r in task_rows] == baseline.tasks
+        assert [dict(r) for r in task_rows] == [
+            {**src, "result_json": _decode_json(src["result_json"])} for src in baseline.tasks
+        ]
 
         batch_task_rows = (
             (
@@ -754,6 +772,9 @@ async def _assert_post_upgrade_contracts(
         }
         listed = await usage_repo.list_records(limit=10)
         assert listed["total"] == 4
+
+    async with engine.connect() as conn:
+        await conn.run_sync(assert_strict_orm_parity)
 
 
 @pytest.mark.released_archive

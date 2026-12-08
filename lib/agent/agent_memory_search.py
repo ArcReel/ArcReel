@@ -8,7 +8,6 @@ delete, clear, and project-trash restore.
 
 import asyncio
 import hashlib
-import json
 import logging
 import re
 from collections.abc import Sequence
@@ -262,7 +261,7 @@ async def _reconcile_snapshots(
             row.title = snap.title
             row.description = snap.description
             row.memory_type = snap.memory_type
-            row.wiki_links_json = json.dumps(list(snap.wiki_links), ensure_ascii=False)
+            row.wiki_links_json = list(snap.wiki_links)
             row.body_text = snap.body_text
             row.search_blob = snap.search_blob
             row.updated_at = snap.updated_at
@@ -288,7 +287,7 @@ def _doc_from_snapshot(
         title=snap.title,
         description=snap.description,
         memory_type=snap.memory_type,
-        wiki_links_json=json.dumps(list(snap.wiki_links), ensure_ascii=False),
+        wiki_links_json=list(snap.wiki_links),
         body_text=snap.body_text,
         search_blob=snap.search_blob,
         updated_at=snap.updated_at,
@@ -351,13 +350,9 @@ def _score_and_excerpt(doc: AgentMemorySearchDoc, phrase: str, terms: Sequence[s
     )
 
 
-def _parse_links_json(raw: str) -> tuple[str, ...]:
-    try:
-        loaded = json.loads(raw)
-        if isinstance(loaded, list):
-            return tuple(str(item) for item in loaded if isinstance(item, str) and item)
-    except ValueError:
-        pass
+def _parse_links_json(raw: object) -> tuple[str, ...]:
+    if isinstance(raw, list):
+        return tuple(str(item) for item in raw if isinstance(item, str) and item)
     return ()
 
 

@@ -141,7 +141,7 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
             await session.commit()
         await _run_orphan_recovery(session_factory)
         restored = await _load_task_row(session_factory, "T-ce-resume")
-        assert json.loads(restored.result_json) == json.loads(initial.result_json)
+        assert restored.result_json == initial.result_json
 
     async with session_factory() as session:
         call = await session.get(ApiCall, call_id)
@@ -154,7 +154,7 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
 
     row = await _load_task_row(session_factory, "T-ce-resume")
     assert row.status == "succeeded"
-    result = json.loads(row.result_json or "{}")
+    result = row.result_json or {}
     assert result["resource_id"] == "E1S01"
     from lib.artifacts.version_manager import VersionManager
 
