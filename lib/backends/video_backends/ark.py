@@ -18,7 +18,14 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.ark_shared import ARK_TASKS_PATH, ark_base_url, ark_http_client, resolve_ark_api_key
+from lib.backends.ark_shared import (
+    ARK_JSON_HEADERS,
+    ARK_TASKS_PATH,
+    ark_base_url,
+    ark_http_client,
+    encode_ark_json_body,
+    resolve_ark_api_key,
+)
 from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
     download_video,
@@ -402,10 +409,11 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         logger.info(
             "调用 %s 视频请求参数=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
         )
+        body = await asyncio.to_thread(encode_ark_json_body, create_params)
         async with ark_http_client(self._base_url, self._api_key, self._transport_layer) as client:
             try:
                 response = await submit_post(
-                    lambda: client.post(ARK_TASKS_PATH, json=create_params),
+                    lambda: client.post(ARK_TASKS_PATH, content=body, headers=ARK_JSON_HEADERS),
                     provider=self.name,
                     on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
                     log_response_body=False,

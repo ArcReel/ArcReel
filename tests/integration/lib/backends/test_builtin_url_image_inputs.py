@@ -1231,6 +1231,38 @@ async def test_unreadable_success_keeps_lease_ambiguous(tmp_path, db_factory, ch
 
 
 @pytest.mark.parametrize(
+    ("response", "exc_match"),
+    [
+        (httpx.Response(200, text="<html>not json</html>"), r"Expecting value"),
+        (httpx.Response(200, json=["not", "a", "dict"]), r"不是 JSON 对象"),
+    ],
+)
+async def test_ark_unreadable_or_non_dict_200_keeps_lease_ambiguous(tmp_path, db_factory, response, exc_match):
+    async with db_factory() as session:
+        await set_public_base_url(session, PUBLIC_BASE_URL)
+        await session.commit()
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(PNG_BYTES)
+    backend = ArkImageBackend(api_key="fixture").with_prefer_image_url(True)
+    with (
+        external_image_lease_context(
+            holder_kind="task", holder_id="ark-parse", session_factory=db_factory, data_root=tmp_path
+        ),
+        capture_http() as router,
+    ):
+        post = router.post(_ARK_IMAGES).mock(return_value=response)
+        with pytest.raises(ValueError, match=exc_match):
+            await backend.generate(
+                ImageGenerationRequest(
+                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
+                )
+            )
+    assert post.call_count == 1
+    async with db_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "ambiguous"
+
+
+@pytest.mark.parametrize(
     ("phase", "expected"), [("preparing", "rejected"), ("submitting", "ambiguous"), ("settled", "settled")]
 )
 async def test_cancelled_image_lease_uses_submit_phase(tmp_path, db_factory, phase, expected):

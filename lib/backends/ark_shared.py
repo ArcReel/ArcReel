@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
+from typing import Any
+
 import httpx
 
 from lib.backends.artifact_download_guard import artifact_http_client
@@ -9,6 +13,7 @@ from lib.backends.transport_layer import TransportLayer
 
 ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
 ARK_TASKS_PATH = "/contents/generations/tasks"
+ARK_JSON_HEADERS: dict[str, str] = {"Content-Type": "application/json"}
 
 
 def resolve_ark_api_key(api_key: str | None = None) -> str:
@@ -30,6 +35,11 @@ def ark_base_url(configured: str | None = None) -> str:
 
 def ark_auth_headers(api_key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {api_key}"}
+
+
+def encode_ark_json_body(payload: Mapping[str, Any]) -> bytes:
+    """将含内联 base64 素材的请求体预编码为 UTF-8 JSON 字节，供工作线程调用并在提交重试间复用。"""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def ark_http_client(base_url: str, api_key: str, transport_layer: TransportLayer | None) -> httpx.AsyncClient:
