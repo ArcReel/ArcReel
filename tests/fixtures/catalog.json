@@ -16900,11 +16900,6 @@
           "endpoint": "ark-chat"
         },
         {
-          "api_model_name": "kimi-k3",
-          "entry": "moonshot/kimi-k3",
-          "endpoint": "ark-chat"
-        },
-        {
           "api_model_name": "deepseek-v4.1-flash",
           "entry": "deepseek/deepseek-flash",
           "endpoint": "ark-chat"

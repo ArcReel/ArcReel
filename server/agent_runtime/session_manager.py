@@ -2,9 +2,12 @@
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import json
 import logging
 import os
+import secrets
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -16,12 +19,22 @@ from sqlalchemy import select
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_memory_paths import project_memory_dir
-from lib.agent.credential_tiers import AgentPricing, agent_pricing, build_anthropic_env
 from lib.agent.permissions import (
     DEFAULT_PERMISSION_MODE,
     PermissionMode,
 )
-from lib.agent.session_config import AgentSessionConfig, CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
+from lib.agent.pricing import AgentPricing, UpstreamApiBinding, build_anthropic_env
+from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
+from lib.agent.session_config import (
+    AgentSessionConfig,
+    CrossEngineSwitchUnsupportedError,
+    InvalidAgentConnectionSelectionError,
+    MissingAgentConnectionError,
+    ResolvedRuntimeSource,
+    resolve_agent_session_defaults,
+    resolve_session_runtime_source,
+    resolve_switch_target,
+)
 from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
 from lib.billing.ledger import Ledger
 from lib.billing.metering import Usage, token_usage
@@ -32,7 +45,6 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.config import SystemSetting
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.db.repositories.usage_repo import AgentModelCall
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRecord
@@ -305,8 +317,8 @@ async def _load_session_mcp_servers(
 
 def _build_process_env_overrides(
     *,
-    connection: AgentConnection | None,
-    settings: dict[str, str],
+    api_binding: UpstreamApiBinding | None,
+    model: str | None,
     role: Literal["main", "general", "review"],
 ) -> dict[str, str]:
     """Build strict subprocess env overrides isolating media secrets and scoping ``ARCREEL_API_TOKEN``."""
@@ -317,16 +329,18 @@ def _build_process_env_overrides(
         env[key] = ""
     for key in ANTHROPIC_ENV_KEYS:
         env[key] = ""
+    env["ARCREEL_UPSTREAM_API_KEY"] = ""
+    env["ARCREEL_UPSTREAM_BASE_URL"] = ""
 
-    if connection is not None and connection.auth_mode == "api_key":
-        if connection.protocol == "anthropic":
-            env.update(build_anthropic_env(connection, settings))
+    if api_binding is not None:
+        if api_binding.wire_protocol == "anthropic":
+            env.update(build_anthropic_env(api_binding, model))
         else:
-            api_key = (connection.api_key or "").strip()
+            api_key = api_binding.api_key.strip()
             if api_key:
                 env["ARCREEL_UPSTREAM_API_KEY"] = api_key
-            if connection.base_url:
-                env["ARCREEL_UPSTREAM_BASE_URL"] = connection.base_url.strip()
+            if api_binding.base_url.strip():
+                env["ARCREEL_UPSTREAM_BASE_URL"] = api_binding.base_url.strip()
 
     env["ARCREEL_API_TOKEN"] = ""
     if role == "main":
@@ -355,6 +369,28 @@ class PendingApproval:
     submitting: bool = False
 
 
+_CREDENTIAL_FINGERPRINT_SALT = secrets.token_bytes(16)
+
+
+def _credential_fingerprint(binding: UpstreamApiBinding | None) -> str | None:
+    if binding is None:
+        return None
+    values = json.dumps((binding.api_key, binding.base_url, binding.billing_mode)).encode()
+    return hashlib.scrypt(values, salt=_CREDENTIAL_FINGERPRINT_SALT, n=16384, r=8, p=1).hex()
+
+
+async def _credential_fingerprint_async(binding: UpstreamApiBinding | None) -> str | None:
+    if binding is None:
+        return None
+    return await asyncio.to_thread(_credential_fingerprint, binding)
+
+
+def _same_credential_fingerprint(left: str | None, right: str | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    return hmac.compare_digest(left, right)
+
+
 @dataclass
 class ManagedSession:
     """In-memory state of an active multi-engine session."""
@@ -376,7 +412,14 @@ class ManagedSession:
     last_user_prompt: str = ""
     agent_pricing: AgentPricing = field(default_factory=AgentPricing)
     billing_mode: str = "metered"
+    credential_fingerprint: str | None = None
+    source_kind: AgentSourceKind = "direct"
     connection_id: int | None = None
+    provider_id: str | None = None
+    credential_type: AgentCredentialType | None = None
+    credential_id: int | None = None
+    wire_protocol: WireProtocol | None = None
+    state_namespace: str | None = None
     account_ref: str | None = None
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
     model: str | None = None
@@ -689,19 +732,35 @@ class SessionManager:
         key = wakeup_client_key(delivery.delivery_id)
         return self._unrecorded_inputs.get(delivery.origin_session_id, {}).get(key) is not None
 
-    async def _load_connection_and_settings(
+    async def _load_runtime_source_and_settings(
         self,
-        connection_id: int | None,
-    ) -> tuple[AgentConnection | None, dict[str, str]]:
+        *,
+        source_kind: AgentSourceKind = "direct",
+        connection_id: int | None = None,
+        provider_id: str | None = None,
+        credential_type: AgentCredentialType | None = None,
+        credential_id: int | None = None,
+        wire_protocol: WireProtocol | None = None,
+        engine_kind: str | None = None,
+        state_namespace: str | None = None,
+        model: str | None = None,
+    ) -> tuple[ResolvedRuntimeSource, dict[str, str]]:
         factory = self._db_session_factory()
         async with factory() as db:
             settings = await SystemSettingRepository(db).get_all()
-            conn = None
-            if connection_id is not None:
-                conn = await AgentConnectionRepository(db).get(connection_id)
-                if conn is None:
-                    raise MissingAgentConnectionError(connection_id)
-            return conn, settings
+            source = await resolve_session_runtime_source(
+                db,
+                source_kind=source_kind,
+                connection_id=connection_id,
+                provider_id=provider_id,
+                credential_type=credential_type,
+                credential_id=credential_id,
+                wire_protocol=wire_protocol,
+                engine_kind=engine_kind,
+                state_namespace=state_namespace,
+                model=model,
+            )
+            return source, settings
 
     async def _resolve_live_account_ref(
         self,
@@ -711,7 +770,7 @@ class SessionManager:
     ) -> str | None:
         if connection is None:
             return None
-        if connection.auth_mode != "subscription":
+        if connection.auth_mode != "oauth":
             return connection.account_ref
         try:
             probe = await driver.probe_auth(
@@ -792,7 +851,7 @@ class SessionManager:
         *,
         session_id: str,
         project_name: str,
-        connection: AgentConnection | None,
+        runtime_source: ResolvedRuntimeSource,
         settings: dict[str, str],
         engine_kind: str,
         model: str | None,
@@ -806,20 +865,22 @@ class SessionManager:
         existing_channel: SseChannel | None = None,
         existing_allowed_rules: set[str] | None = None,
     ) -> ManagedSession:
+        connection = runtime_source.connection
+        api_binding = runtime_source.api_binding
         driver = self.drivers.require(engine_kind)
         effective_permission = driver.capabilities.resolve_permission_mode(permission_mode)
-        is_subscription = connection is not None and connection.auth_mode == "subscription"
+        is_oauth = connection is not None and connection.auth_mode == "oauth"
         explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(driver.engine_kind)
         live_account_ref = await self._resolve_live_account_ref(driver, connection, explicit_cli_path)
-        if live_account_ref is not None or not is_subscription:
+        if live_account_ref is not None or not is_oauth:
             self._verify_account_identity(expected_account_ref, live_account_ref)
 
         project_cwd = self._project_cwd(project_name)
-        pricing = agent_pricing(connection, settings) if connection is not None else AgentPricing()
-        billing_mode = connection.billing_mode if connection is not None else "metered"
+        pricing = runtime_source.pricing
+        billing_mode = runtime_source.billing_mode
         env_overrides = _build_process_env_overrides(
-            connection=connection,
-            settings=settings,
+            api_binding=api_binding,
+            model=model,
             role="main",
         )
 
@@ -930,6 +991,7 @@ class SessionManager:
                 user_id=DEFAULT_USER_ID,
                 role="main",
                 connection=connection,
+                api_binding=api_binding,
                 model=model,
                 reasoning_effort=reasoning_effort,
                 permission_mode=effective_permission,
@@ -955,7 +1017,7 @@ class SessionManager:
             )
 
             if (
-                is_subscription
+                is_oauth
                 and expected_account_ref
                 and live_account_ref is None
                 and (resume_thread_id or fork_from_thread_id)
@@ -966,10 +1028,11 @@ class SessionManager:
                     expected_account_ref=expected_account_ref,
                 )
 
-            if is_subscription and live_account_ref is not None:
+            if is_oauth and live_account_ref is not None:
                 spec = replace(spec, verified_account_ref=live_account_ref)
 
             handle = await driver.open_session(spec)
+            fingerprint = await _credential_fingerprint_async(api_binding)
             channel = existing_channel or self._get_or_create_channel(session_id)
             managed = ManagedSession(
                 session_id=session_id,
@@ -980,7 +1043,14 @@ class SessionManager:
                 session_allowed_rules=set(existing_allowed_rules or ()),
                 agent_pricing=pricing,
                 billing_mode=billing_mode,
+                credential_fingerprint=fingerprint,
+                source_kind=runtime_source.source_kind,
                 connection_id=connection.id if connection is not None else None,
+                provider_id=api_binding.provider_id if api_binding is not None else None,
+                credential_type=api_binding.credential_type if api_binding is not None else None,
+                credential_id=api_binding.credential_id if api_binding is not None else None,
+                wire_protocol=api_binding.wire_protocol if api_binding is not None else None,
+                state_namespace=api_binding.state_namespace if api_binding is not None else None,
                 account_ref=live_account_ref,
                 permission_mode=effective_permission,
                 model=model,
@@ -998,8 +1068,8 @@ class SessionManager:
             managed_holder.append(managed)
 
             await handle.start()
-            actual_account_ref = (handle.account_ref or live_account_ref) if is_subscription else live_account_ref
-            if is_subscription and actual_account_ref is None and connection is not None:
+            actual_account_ref = (handle.account_ref or live_account_ref) if is_oauth else live_account_ref
+            if is_oauth and actual_account_ref is None and connection is not None:
                 expected_account_ref = expected_account_ref or connection.account_ref
             self._verify_account_identity(expected_account_ref, actual_account_ref)
             managed.account_ref = actual_account_ref
@@ -1263,9 +1333,12 @@ class SessionManager:
             if status == "interrupted"
             else (CallStatus.FAILED if status == "error" else CallStatus.SUCCESS)
         )
-        provider_tag = (
-            agent_provider_id(managed.connection_id) if managed.connection_id is not None else PROVIDER_ANTHROPIC
-        )
+        if managed.source_kind == "provider" and managed.provider_id:
+            provider_tag = managed.provider_id
+        elif managed.connection_id is not None:
+            provider_tag = agent_provider_id(managed.connection_id)
+        else:
+            provider_tag = PROVIDER_ANTHROPIC
         try:
             await self._ledger.record_agent_turn(
                 project_name=managed.project_name,
@@ -1310,7 +1383,14 @@ class SessionManager:
         locale: str = DEFAULT_LOCALE,
         user_entry: dict[str, Any] | None = None,
         client_key: str | None = None,
+        source_kind: AgentSourceKind = "direct",
         connection_id: int | None = None,
+        provider_id: str | None = None,
+        credential_type: AgentCredentialType | None = None,
+        credential_id: int | None = None,
+        wire_protocol: WireProtocol | None = None,
+        engine_kind: str | None = None,
+        state_namespace: str | None = None,
         model: str | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
@@ -1320,8 +1400,19 @@ class SessionManager:
     ) -> str:
         """Create a brand-new ArcReel-owned session, open its engine handle, and send the first turn."""
         await self._evict_if_at_capacity()
-        connection, settings = await self._load_connection_and_settings(connection_id)
-        engine_kind = connection.engine_kind if connection is not None else "claude_code"
+        runtime_source, settings = await self._load_runtime_source_and_settings(
+            source_kind=source_kind,
+            connection_id=connection_id,
+            provider_id=provider_id,
+            credential_type=credential_type,
+            credential_id=credential_id,
+            wire_protocol=wire_protocol,
+            engine_kind=engine_kind,
+            state_namespace=state_namespace,
+            model=model,
+        )
+        resolved_engine_kind = runtime_source.engine_kind
+        resolved_model = model or runtime_source.model
         session_id = str(uuid4())
         entry = user_entry or build_user_entry(
             [{"type": "text", "text": content}] if isinstance(content, str) else content
@@ -1331,10 +1422,10 @@ class SessionManager:
         managed = await self._open_handle_for_session(
             session_id=session_id,
             project_name=project_name,
-            connection=connection,
+            runtime_source=runtime_source,
             settings=settings,
-            engine_kind=engine_kind,
-            model=model,
+            engine_kind=resolved_engine_kind,
+            model=resolved_model,
             reasoning_effort=reasoning_effort,
             permission_mode=permission_mode,
             locale=locale,
@@ -1346,13 +1437,19 @@ class SessionManager:
                 title=resolved_title,
                 fork_parent_session_id=fork_parent_session_id,
                 fork_anchor_uuid=fork_anchor_uuid,
+                source_kind=managed.source_kind,
                 engine_kind=managed.engine_kind,
                 connection_id=managed.connection_id,
+                provider_id=managed.provider_id,
+                credential_type=managed.credential_type,
+                credential_id=managed.credential_id,
+                wire_protocol=managed.wire_protocol,
+                state_namespace=managed.state_namespace,
                 engine_thread_id=managed.handle.engine_thread_id,
                 account_ref=managed.account_ref,
                 permission_mode=managed.permission_mode,
                 archived_readonly=False,
-                model=model,
+                model=resolved_model,
                 reasoning_effort=reasoning_effort,
             )
             authoritative, _ = await self.event_log_store.append_user_entry(
@@ -1400,16 +1497,88 @@ class SessionManager:
     ) -> ManagedSession:
         if meta.archived_readonly:
             raise SessionArchivedError(session_id)
-        managed = self.sessions.get(session_id)
-        if managed is not None:
-            async with managed.send_lock:
-                resident = self.sessions.get(session_id)
-                if resident is not None:
-                    return resident
+        resident = self.sessions.get(session_id)
+        if resident is None:
+            await self._evict_if_at_capacity(excluding=session_id)
+        elif meta.source_kind != "provider" and meta.connection_id is None:
+            async with resident.send_lock:
+                if (current := self.sessions.get(session_id)) is not None:
+                    return current
 
-        await self._evict_if_at_capacity(excluding=session_id)
-        connection, settings = await self._load_connection_and_settings(meta.connection_id)
-        engine_kind = connection.engine_kind if connection is not None else meta.engine_kind
+        try:
+            runtime_source, settings = await self._load_runtime_source_and_settings(
+                source_kind=meta.source_kind,
+                connection_id=meta.connection_id,
+                provider_id=meta.provider_id,
+                credential_type=meta.credential_type,
+                credential_id=meta.credential_id,
+                wire_protocol=meta.wire_protocol,
+                engine_kind=meta.engine_kind,
+                state_namespace=meta.state_namespace,
+                model=meta.model,
+            )
+        except MissingAgentConnectionError:
+            if resident is not None:
+                async with resident.send_lock:
+                    if self.sessions.get(session_id) is not resident or resident.status == "running":
+                        raise
+                    self._detach_resident(resident)
+                await self._teardown_managed(resident)
+            raise
+
+        expected_fingerprint = (
+            await _credential_fingerprint_async(runtime_source.api_binding)
+            if resident is not None and meta.source_kind == "provider"
+            else None
+        )
+        async with resident.send_lock if resident else contextlib.nullcontext():
+            current = self.sessions.get(session_id)
+            if current is not None:
+                credential_changed = meta.source_kind == "provider" and not _same_credential_fingerprint(
+                    current.credential_fingerprint, expected_fingerprint
+                )
+                if credential_changed and current.status == "running":
+                    raise SessionBusyError(
+                        "Credential was updated while a turn is running; retry once the current turn finishes."
+                    )
+                if current is not resident or current.status == "running" or not credential_changed:
+                    return current
+                if not current.handle.capabilities.supports_cold_resume and await self.event_log_store.has_entries(
+                    session_id
+                ):
+                    return current
+            managed = await self._resume_resident(
+                session_id,
+                meta,
+                runtime_source,
+                settings,
+                locale=locale,
+                resumable=resumable,
+                fork_from_thread_id=fork_from_thread_id,
+                fork_anchor_uuid=fork_anchor_uuid,
+                resident=current,
+            )
+            if current is not None:
+                self._detach_resident(current)
+            self._install_resident(managed)
+        if current is not None:
+            await self._teardown_managed(current, close_channel=False)
+        return managed
+
+    async def _resume_resident(
+        self,
+        session_id: str,
+        meta: SessionMeta,
+        runtime_source: ResolvedRuntimeSource,
+        settings: dict[str, str],
+        *,
+        locale: str,
+        resumable: bool,
+        fork_from_thread_id: str | None,
+        fork_anchor_uuid: str | None,
+        resident: ManagedSession | None,
+    ) -> ManagedSession:
+        engine_kind = runtime_source.engine_kind
         driver = self.drivers.require(engine_kind)
         resume_thread_id = meta.engine_thread_id if resumable and not fork_from_thread_id else None
 
@@ -1427,7 +1596,7 @@ class SessionManager:
         managed = await self._open_handle_for_session(
             session_id=session_id,
             project_name=meta.project_name,
-            connection=connection,
+            runtime_source=runtime_source,
             settings=settings,
             engine_kind=engine_kind,
             model=meta.model,
@@ -1438,6 +1607,8 @@ class SessionManager:
             fork_from_thread_id=fork_from_thread_id,
             fork_anchor_uuid=fork_anchor_uuid,
             expected_account_ref=meta.account_ref,
+            existing_channel=resident.channel if resident else None,
+            existing_allowed_rules=resident.session_allowed_rules if resident else None,
         )
         try:
             if (
@@ -1459,7 +1630,6 @@ class SessionManager:
             if isinstance(exc, Exception):
                 raise _make_agent_startup_error(exc, project_name=meta.project_name, session_id=session_id) from exc
             raise
-        self._install_resident(managed)
         return managed
 
     async def send_message(
@@ -1805,7 +1975,14 @@ class SessionManager:
         session_id: str,
         meta: SessionMeta,
         *,
-        target_connection_id: int | None,
+        target_source_kind: AgentSourceKind = "direct",
+        target_connection_id: int | None = None,
+        target_provider_id: str | None = None,
+        target_credential_type: AgentCredentialType | None = None,
+        target_credential_id: int | None = None,
+        target_wire_protocol: WireProtocol | None = None,
+        target_engine_kind: str | None = None,
+        target_state_namespace: str | None = None,
         target_model: str | None,
         target_reasoning_effort: ReasoningEffort | None,
         target_permission_mode: PermissionMode,
@@ -1821,46 +1998,87 @@ class SessionManager:
         if managed is not None and not managed.can_evict():
             raise SessionBusyError(f"session {session_id} is busy")
 
-        connection, settings = await self._load_connection_and_settings(target_connection_id)
-        target_engine_kind = connection.engine_kind if connection is not None else meta.engine_kind
-        driver = self.drivers.require(target_engine_kind)
+        runtime_source, settings = await self._load_runtime_source_and_settings(
+            source_kind=target_source_kind,
+            connection_id=target_connection_id,
+            provider_id=target_provider_id,
+            credential_type=target_credential_type,
+            credential_id=target_credential_id,
+            wire_protocol=target_wire_protocol,
+            engine_kind=target_engine_kind or meta.engine_kind,
+            state_namespace=target_state_namespace,
+            model=target_model,
+        )
+        connection = runtime_source.connection
+        api_binding = runtime_source.api_binding
+        resolved_engine_kind = runtime_source.engine_kind
+        driver = self.drivers.require(resolved_engine_kind)
         effective_permission = driver.capabilities.resolve_permission_mode(target_permission_mode)
 
-        same_connection = target_connection_id == meta.connection_id
+        same_source = (
+            target_source_kind == meta.source_kind
+            and target_connection_id == meta.connection_id
+            and target_provider_id == meta.provider_id
+            and target_credential_type == meta.credential_type
+            and target_credential_id == meta.credential_id
+            and target_wire_protocol == meta.wire_protocol
+            and (api_binding.state_namespace if api_binding else None) == meta.state_namespace
+        )
         same_model = target_model == meta.model
         same_effort = target_reasoning_effort == meta.reasoning_effort
         same_permission = effective_permission == meta.permission_mode
 
-        if same_connection and same_model and same_effort and same_permission:
+        if same_source and same_model and same_effort and same_permission:
             if defaults is not None:
                 await self.meta_store.update_config(
                     session_id,
+                    source_kind=target_source_kind,
                     connection_id=target_connection_id,
+                    provider_id=target_provider_id,
+                    credential_type=target_credential_type,
+                    credential_id=target_credential_id,
+                    wire_protocol=target_wire_protocol,
+                    state_namespace=api_binding.state_namespace if api_binding else None,
                     model=target_model,
                     reasoning_effort=target_reasoning_effort,
                     permission_mode=effective_permission,
-                    engine_kind=target_engine_kind,
+                    engine_kind=resolved_engine_kind,
                     defaults=defaults,
                 )
             return "noop"
 
         switch_mode: SwitchMode = "reconnect"
         new_managed: ManagedSession | None = None
-        clear_context = not (same_connection and same_model)
+        clear_context = not (same_source and same_model)
 
         resume_thread = meta.engine_thread_id
-        target_account = meta.account_ref if same_connection else (connection.account_ref if connection else None)
-        if not same_connection and target_engine_kind == meta.engine_kind == "claude_code":
-            source: AgentConnection | int | None
-            try:
-                source, _ = await self._load_connection_and_settings(meta.connection_id)
-            except MissingAgentConnectionError:
-                source = meta.connection_id
+        target_account = meta.account_ref if same_source else (connection.account_ref if connection else None)
+        if not same_source and resolved_engine_kind == meta.engine_kind == "claude_code":
+            source_ref: AgentConnection | UpstreamApiBinding | str | None
+            if meta.source_kind == "provider" and meta.state_namespace:
+                source_ref = meta.state_namespace
+            else:
+                try:
+                    prev_source, _ = await self._load_runtime_source_and_settings(
+                        source_kind=meta.source_kind,
+                        connection_id=meta.connection_id,
+                        provider_id=meta.provider_id,
+                        credential_type=meta.credential_type,
+                        credential_id=meta.credential_id,
+                        wire_protocol=meta.wire_protocol,
+                        engine_kind=meta.engine_kind,
+                        state_namespace=meta.state_namespace,
+                        model=meta.model,
+                    )
+                    source_ref = prev_source.api_binding or prev_source.connection
+                except MissingAgentConnectionError:
+                    source_ref = meta.state_namespace
+            target_ref: AgentConnection | UpstreamApiBinding | None = api_binding or connection
             try:
                 await run_sync_transaction(
                     copy_claude_thread_for_switch,
-                    source,
-                    connection,
+                    source_ref,
+                    target_ref,
                     data_root=self.data_root,
                     project_cwd=self._project_cwd(meta.project_name),
                     thread_id=resume_thread,
@@ -1873,10 +2091,16 @@ class SessionManager:
 
         if managed is not None:
             can_hot_switch = (
-                same_connection
-                and same_effort
-                and (same_model or managed.handle.capabilities.supports_hot_model_switch)
+                same_source and same_effort and (same_model or managed.handle.capabilities.supports_hot_model_switch)
             )
+            if (
+                not same_model
+                and resolved_engine_kind == "claude_code"
+                and api_binding is not None
+                and api_binding.wire_protocol == "anthropic"
+                and not api_binding.is_official_anthropic
+            ):
+                can_hot_switch = False
             if can_hot_switch:
                 try:
                     if not same_model:
@@ -1902,9 +2126,9 @@ class SessionManager:
                     new_managed = await self._open_handle_for_session(
                         session_id=session_id,
                         project_name=meta.project_name,
-                        connection=connection,
+                        runtime_source=runtime_source,
                         settings=settings,
-                        engine_kind=target_engine_kind,
+                        engine_kind=resolved_engine_kind,
                         model=target_model,
                         reasoning_effort=target_reasoning_effort,
                         permission_mode=effective_permission,
@@ -1925,17 +2149,17 @@ class SessionManager:
                 except Exception as exc:
                     raise SessionConfigSwitchError(f"reconnect config switch failed: {exc}") from exc
         else:
-            is_subscription = connection is not None and connection.auth_mode == "subscription"
-            explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(target_engine_kind)
+            is_oauth = connection is not None and connection.auth_mode == "oauth"
+            explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(resolved_engine_kind)
             live_account = await self._resolve_live_account_ref(driver, connection, explicit_cli_path)
             expected_account = target_account or (
-                connection.account_ref if is_subscription and connection is not None else None
+                connection.account_ref if is_oauth and connection is not None else None
             )
-            if is_subscription and expected_account and live_account is None:
+            if is_oauth and expected_account and live_account is None:
                 stderr_lines: list[str] = []
 
                 def _on_identity_stderr(line: str) -> None:
-                    logger.warning("agent engine stderr (%s): %s", target_engine_kind, redact_diagnostic_text(line))
+                    logger.warning("agent engine stderr (%s): %s", resolved_engine_kind, redact_diagnostic_text(line))
                     if len(stderr_lines) < 200:
                         stderr_lines.append(line)
 
@@ -1948,16 +2172,17 @@ class SessionManager:
                     user_id=DEFAULT_USER_ID,
                     role="main",
                     connection=connection,
+                    api_binding=api_binding,
                     model=target_model,
                     reasoning_effort=target_reasoning_effort,
                     permission_mode=effective_permission,
                     locale=locale,
                     env_overrides=_build_process_env_overrides(
-                        connection=connection,
-                        settings=settings,
+                        api_binding=api_binding,
+                        model=target_model,
                         role="main",
                     ),
-                    pricing=agent_pricing(connection, settings) if connection is not None else AgentPricing(),
+                    pricing=runtime_source.pricing,
                     on_stderr=_on_identity_stderr,
                 )
                 try:
@@ -1980,17 +2205,24 @@ class SessionManager:
             target_account = live_account
 
         new_account_ref = new_managed.account_ref if new_managed is not None else target_account
+        final_namespace = api_binding.state_namespace if api_binding is not None else None
         try:
             async with managed.send_lock if managed is not None else contextlib.nullcontext():
                 updated = await self.meta_store.update_config(
                     session_id,
+                    source_kind=target_source_kind,
                     connection_id=target_connection_id,
+                    provider_id=target_provider_id,
+                    credential_type=target_credential_type,
+                    credential_id=target_credential_id,
+                    wire_protocol=target_wire_protocol,
+                    state_namespace=final_namespace,
                     model=target_model,
                     reasoning_effort=target_reasoning_effort,
                     permission_mode=effective_permission,
-                    engine_kind=target_engine_kind,
+                    engine_kind=resolved_engine_kind,
                     account_ref=new_account_ref,
-                    account_ref_provided=not same_connection,
+                    account_ref_provided=not same_source,
                     engine_thread_id=new_managed.handle.engine_thread_id if new_managed else None,
                     clear_context_usage=clear_context,
                     defaults=defaults,
@@ -2000,11 +2232,13 @@ class SessionManager:
                 if new_managed is not None and managed is not None:
                     self._install_resident(new_managed)
                 elif managed is not None:
+                    managed.agent_pricing = runtime_source.pricing
+                    managed.billing_mode = runtime_source.billing_mode
                     managed.model = target_model
                     managed.reasoning_effort = target_reasoning_effort
                     managed.permission_mode = effective_permission
                     if clear_context:
-                        managed.context_usage_tracker.reset()
+                        managed.context_usage_tracker = ContextUsageTracker(pricing=runtime_source.pricing)
                         managed.context_usage = None
                         managed.persisted_context_usage = None
 
@@ -2033,8 +2267,13 @@ class SessionManager:
                     "session_id": session_id,
                     "config_epoch": self._config_epoch,
                     "config_revision": rev,
-                    "engine_kind": target_engine_kind,
+                    "source_kind": target_source_kind,
+                    "engine_kind": resolved_engine_kind,
                     "connection_id": target_connection_id,
+                    "provider_id": target_provider_id,
+                    "credential_type": target_credential_type,
+                    "credential_id": target_credential_id,
+                    "wire_protocol": target_wire_protocol,
                     "model": target_model,
                     "reasoning_effort": target_reasoning_effort,
                     "permission_mode": effective_permission,
@@ -2148,14 +2387,14 @@ class DriverDelegatedSessionRunner:
         self._ledger = ledger or Ledger(session_factory=self._session_factory)
 
     async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
-        connection, settings, model = await self._resolve_child_connection(spec)
-        engine_kind = connection.engine_kind if connection is not None else "claude_code"
+        runtime_source, settings, model = await self._resolve_child_source(spec)
+        engine_kind = runtime_source.engine_kind
         driver = self._drivers.require(engine_kind)
 
         project_cwd = DataRootLayout(spec.data_root).projects_dir / spec.project_name
         env_overrides = _build_process_env_overrides(
-            connection=connection,
-            settings=settings,
+            api_binding=runtime_source.api_binding,
+            model=model,
             role=spec.role,
         )
         role_prompt = (
@@ -2183,7 +2422,8 @@ class DriverDelegatedSessionRunner:
             data_root=spec.data_root,
             user_id=spec.user_id,
             role=spec.role,
-            connection=connection,
+            connection=runtime_source.connection,
+            api_binding=runtime_source.api_binding,
             model=model,
             permission_mode="full-access",
             mcp_url=spec.mcp_url,
@@ -2192,7 +2432,7 @@ class DriverDelegatedSessionRunner:
             explicit_cli_path=get_explicit_cli_paths_from_settings(settings).get(engine_kind),
             append_system_prompt=role_prompt,
             env_overrides=env_overrides,
-            pricing=agent_pricing(connection, settings) if connection is not None else AgentPricing(),
+            pricing=runtime_source.pricing,
         )
 
         handle = await driver.open_session(engine_spec)
@@ -2236,7 +2476,7 @@ class DriverDelegatedSessionRunner:
             with contextlib.suppress(Exception):
                 await handle.close()
             status = CallStatus.FAILED if is_error or not result_seen else CallStatus.SUCCESS
-            await self._record_child_usage(spec, connection, settings, usage_meter, result_model_usage, status)
+            await self._record_child_usage(spec, runtime_source, usage_meter, result_model_usage, status)
 
         summary = result_text or (final_texts[-1] if final_texts else "")
         if not result_seen:
@@ -2256,57 +2496,118 @@ class DriverDelegatedSessionRunner:
     async def _record_child_usage(
         self,
         spec: DelegatedSessionSpec,
-        connection: AgentConnection | None,
-        settings: dict[str, str],
+        runtime_source: ResolvedRuntimeSource,
         usage_meter: TurnUsageMeter,
         model_usage: object,
         status: CallStatus,
     ) -> None:
-        """子会话用量计入发起委派的父会话，按子会话所用接入的计价与 billing_mode 入账。"""
+        """子会话用量计入发起委派的父会话，按子会话所用来源的计价与 billing_mode 入账。"""
         turn_usages = usage_meter.close_turn(model_usage)
         if not turn_usages:
             return
+        if runtime_source.api_binding is not None:
+            provider_tag = runtime_source.api_binding.provider_id
+        elif runtime_source.connection is not None:
+            provider_tag = agent_provider_id(runtime_source.connection.id)
+        else:
+            provider_tag = PROVIDER_ANTHROPIC
         try:
             await self._ledger.record_agent_turn(
                 project_name=spec.project_name,
                 session_id=spec.parent_session_id,
                 prompt=spec.task,
                 user_id=spec.user_id or DEFAULT_USER_ID,
-                provider=agent_provider_id(connection.id) if connection is not None else PROVIDER_ANTHROPIC,
-                pricing=agent_pricing(connection, settings) if connection is not None else AgentPricing(),
+                provider=provider_tag,
+                pricing=runtime_source.pricing,
                 status=status,
                 calls=[_agent_model_call(u) for u in turn_usages],
-                billing_mode=connection.billing_mode if connection is not None else "metered",
+                billing_mode=runtime_source.billing_mode,
             )
         except Exception:
             logger.exception("记录委派子会话用量失败 delegated_session_id=%s", spec.delegated_session_id)
 
-    async def _resolve_child_connection(
+    async def _resolve_child_source(
         self,
         spec: DelegatedSessionSpec,
-    ) -> tuple[AgentConnection | None, dict[str, str], str | None]:
+    ) -> tuple[ResolvedRuntimeSource, dict[str, str], str | None]:
+        if spec.role == "general" and (spec.provider_id is not None or spec.connection_id is not None):
+            raise InvalidAgentConnectionSelectionError(
+                "Delegated general child sessions must inherit parent credentials and cannot switch provider_id or connection_id"
+            )
         parent_meta = await self._meta_store.get(spec.parent_session_id)
-        target_conn_id: int | None = None
-        if spec.connection_id is not None:
-            try:
-                target_conn_id = int(spec.connection_id)
-            except ValueError as exc:
-                raise EngineConnectionError(f"invalid delegated connection_id: {spec.connection_id!r}") from exc
-        elif parent_meta is not None:
-            target_conn_id = parent_meta.connection_id
-
         async with self._session_factory() as db:
             settings = await SystemSettingRepository(db).get_all()
-            repo = AgentConnectionRepository(db)
-            conn: AgentConnection | None = None
-            if target_conn_id is not None:
-                conn = await repo.get(target_conn_id)
-                if conn is None:
-                    raise MissingAgentConnectionError(target_conn_id)
+            if spec.provider_id is not None:
+                cfg = AgentSessionConfig(source_kind="provider", provider_id=spec.provider_id)
+            elif spec.connection_id is not None:
+                try:
+                    cfg = AgentSessionConfig(connection_id=int(spec.connection_id))
+                except ValueError as exc:
+                    raise EngineConnectionError(f"invalid delegated connection_id: {spec.connection_id!r}") from exc
+            elif parent_meta is not None:
+                cfg = AgentSessionConfig(
+                    source_kind=parent_meta.source_kind,
+                    connection_id=parent_meta.connection_id,
+                    provider_id=parent_meta.provider_id,
+                    credential_type=parent_meta.credential_type,
+                    credential_id=parent_meta.credential_id,
+                    state_namespace=parent_meta.state_namespace,
+                    engine_kind=parent_meta.engine_kind,
+                    wire_protocol=parent_meta.wire_protocol,
+                    model=parent_meta.model,
+                )
             else:
-                conn = await repo.get_active()
-        model = spec.model or (parent_meta.model if parent_meta is not None and spec.connection_id is None else None)
-        return conn, settings, model
+                cfg, _, _ = await resolve_agent_session_defaults(db, enabled_drivers=self._drivers.engine_kinds)
+
+            if cfg.source_kind == "provider" and any(
+                value is not None for value in (spec.provider_id, spec.model, spec.wire_protocol, spec.engine_kind)
+            ):
+                resolved = await resolve_switch_target(
+                    db,
+                    cfg,
+                    enabled_drivers=self._drivers.engine_kinds,
+                    provider_id_provided=spec.provider_id is not None,
+                    provider_id=spec.provider_id,
+                    model_provided=spec.model is not None,
+                    model=spec.model,
+                    wire_protocol_provided=spec.wire_protocol is not None,
+                    wire_protocol=spec.wire_protocol,
+                    engine_kind_provided=spec.engine_kind is not None,
+                    engine_kind=spec.engine_kind,
+                )
+                assert resolved.api_binding is not None
+                source = ResolvedRuntimeSource(
+                    source_kind="provider",
+                    engine_kind=resolved.config.engine_kind or "claude_code",
+                    model=resolved.config.model,
+                    billing_mode=resolved.api_binding.billing_mode,
+                    pricing=resolved.pricing,
+                    connection=None,
+                    api_binding=resolved.api_binding,
+                )
+                return source, settings, resolved.config.model
+
+            effective_model = spec.model or cfg.model
+            source = await resolve_session_runtime_source(
+                db,
+                source_kind=cfg.source_kind,
+                connection_id=cfg.connection_id,
+                provider_id=cfg.provider_id,
+                credential_type=cfg.credential_type,
+                credential_id=cfg.credential_id,
+                wire_protocol=cfg.wire_protocol,
+                engine_kind=cfg.engine_kind,
+                state_namespace=cfg.state_namespace,
+                model=effective_model,
+            )
+            if source.source_kind == "direct" and (
+                source.engine_kind not in self._drivers.engine_kinds
+                or (spec.engine_kind is not None and spec.engine_kind != source.engine_kind)
+            ):
+                raise InvalidAgentConnectionSelectionError(
+                    f"direct connection requires enabled engine {source.engine_kind!r}"
+                )
+            return source, settings, effective_model or source.model
 
 
 __all__ = [

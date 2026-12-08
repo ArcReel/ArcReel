@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Plus } from "lucide-react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
+import { Link } from "wouter";
 
 import { API } from "@/api";
+import { settingsSectionPath } from "@/app-routes";
 import { AddCredentialModal } from "@/components/agent/AddCredentialModal";
 import { CredentialList } from "@/components/agent/CredentialList";
 import {
@@ -18,27 +20,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import type { CatalogEntryHit } from "@/types";
 import type {
   AgentConnection,
-  AgentConnectionTier,
   CreateAgentConnectionRequest,
-  PresetProvider,
   TestConnectionResponse,
   UpdateAgentConnectionRequest,
 } from "@/types/agent-connection";
 import { errMsg, voidCall } from "@/utils/async";
 
-export function CredentialsSection() {
+export function CredentialsSection({ onChange }: { onChange?: () => void }) {
   const { t } = useTranslation("dashboard");
 
   const [connections, setConnections] = useState<AgentConnection[]>([]);
-  const [presets, setPresets] = useState<PresetProvider[]>([]);
-  const [customSentinelId, setCustomSentinelId] = useState("__custom__");
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [addSession, setAddSession] = useState(0);
   const [busyConnId, setBusyConnId] = useState<number | null>(null);
-  const [tierBusyIds, setTierBusyIds] = useState<ReadonlySet<number>>(() => new Set());
   const [testResult, setTestResult] = useState<TestConnectionResponse | null>(null);
   const [testedConnId, setTestedConnId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AgentConnection | null>(null);
@@ -51,14 +47,9 @@ export function CredentialsSection() {
     const controller = new AbortController();
     loadController.current = controller;
     try {
-      const [c, p] = await Promise.all([
-        API.listAgentConnections({ signal: controller.signal }),
-        API.listAgentPresetProviders({ signal: controller.signal }),
-      ]);
+      const c = await API.listAgentConnections({ signal: controller.signal });
       if (controller.signal.aborted) return;
       setConnections(c.connections ?? []);
-      setPresets(p.providers ?? []);
-      setCustomSentinelId(p.custom_sentinel_id);
     } catch (err) {
       if (controller.signal.aborted) return;
       useAppStore.getState().pushToast(errMsg(err), "error");
@@ -66,15 +57,16 @@ export function CredentialsSection() {
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 时异步拉取智能体接入列表后回写
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 时异步拉取智能体直连接入列表后回写
     void loadConnections();
     return () => loadController.current?.abort();
   }, [loadConnections]);
 
   const afterChange = useCallback(async () => {
     await loadConnections();
+    onChange?.();
     voidCall(useConfigStatusStore.getState().refresh());
-  }, [loadConnections]);
+  }, [loadConnections, onChange]);
 
   const handleCreate = useCallback(
     async (req: CreateAgentConnectionRequest) => {
@@ -89,22 +81,14 @@ export function CredentialsSection() {
       if (editingConn == null) return;
       const patch: UpdateAgentConnectionRequest = {
         display_name: req.display_name,
-        billing_mode: req.billing_mode ?? undefined,
         engine_kind: req.engine_kind ?? undefined,
-        base_url: req.base_url,
         model: req.model,
-        haiku_model: req.haiku_model,
-        sonnet_model: req.sonnet_model,
-        opus_model: req.opus_model,
-        subagent_model: req.subagent_model,
-        multiplier: req.multiplier,
         account_ref: req.account_ref,
         account_label: req.account_label,
         plan_tier: req.plan_tier,
         cli_path: req.cli_path,
         cli_args: req.cli_args,
       };
-      if (req.api_key) patch.api_key = req.api_key;
       await API.updateAgentConnection(editingConn.id, patch);
       await afterChange();
     },
@@ -139,34 +123,6 @@ export function CredentialsSection() {
     }
   }, []);
 
-  const changeTierBinding = useCallback(async (id: number, change: () => Promise<AgentConnection>) => {
-    setTierBusyIds((prev) => new Set(prev).add(id));
-    try {
-      const updated = await change();
-      setConnections((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-    } catch (err) {
-      useAppStore.getState().pushToast(errMsg(err), "error");
-    } finally {
-      setTierBusyIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-    }
-  }, []);
-
-  const handleBindTier = useCallback(
-    (id: number, tier: AgentConnectionTier, entry: CatalogEntryHit) =>
-      changeTierBinding(id, () => API.bindAgentConnectionTier(id, tier, `${entry.maker}/${entry.name}`)),
-    [changeTierBinding],
-  );
-
-  const handleUnbindTier = useCallback(
-    (id: number, tier: AgentConnectionTier) =>
-      changeTierBinding(id, () => API.unbindAgentConnectionTier(id, tier)),
-    [changeTierBinding],
-  );
-
   const confirmDelete = useCallback(async () => {
     if (deleteTarget == null) return;
     setDeletingConn(true);
@@ -189,6 +145,20 @@ export function CredentialsSection() {
             {t("agent_credentials")}
           </h3>
           <p className="text-sm text-muted-foreground">{t("agent_providers_desc")}</p>
+          <p className="text-xs text-muted-foreground">
+            <Trans
+              t={t}
+              i18nKey="agent_api_providers_redirect_hint"
+              components={{
+                providers: (
+                  <Link
+                    href={settingsSectionPath("providers")}
+                    className="text-primary underline-offset-4 hover:underline"
+                  />
+                ),
+              }}
+            />
+          </p>
         </div>
         <Button
           variant="outline"
@@ -212,16 +182,11 @@ export function CredentialsSection() {
         onTest={(id) => void handleTest(id)}
         onEdit={setEditingConn}
         onDelete={setDeleteTarget}
-        tierBusyIds={tierBusyIds}
-        onBindTier={(id, tier, entry) => void handleBindTier(id, tier, entry)}
-        onUnbindTier={(id, tier) => void handleUnbindTier(id, tier)}
       />
 
       <AddCredentialModal
         key={addSession}
         open={addModalOpen}
-        presets={presets}
-        customSentinelId={customSentinelId}
         onSubmit={handleCreate}
         onClose={() => setAddModalOpen(false)}
       />
@@ -230,18 +195,14 @@ export function CredentialsSection() {
         key={editingConn?.id ?? "edit-empty"}
         open={editingConn !== null}
         mode="edit"
-        presets={presets}
-        customSentinelId={customSentinelId}
         initial={
           editingConn
             ? {
                 auth_mode: editingConn.auth_mode,
                 billing_mode: editingConn.billing_mode,
-                protocol: editingConn.protocol ?? "anthropic",
                 engine_kind: editingConn.engine_kind,
-                preset_id: editingConn.preset_id ?? customSentinelId,
+                preset_id: editingConn.preset_id ?? undefined,
                 display_name: editingConn.display_name,
-                base_url: editingConn.base_url ?? undefined,
                 cli_path: editingConn.cli_path,
                 cli_args: editingConn.cli_args,
                 state_dir: editingConn.state_dir,
@@ -249,11 +210,6 @@ export function CredentialsSection() {
                 account_label: editingConn.account_label ?? undefined,
                 plan_tier: editingConn.plan_tier ?? undefined,
                 model: editingConn.model ?? undefined,
-                haiku_model: editingConn.haiku_model ?? undefined,
-                sonnet_model: editingConn.sonnet_model ?? undefined,
-                opus_model: editingConn.opus_model ?? undefined,
-                subagent_model: editingConn.subagent_model ?? undefined,
-                multiplier: editingConn.multiplier,
               }
             : undefined
         }
@@ -263,8 +219,8 @@ export function CredentialsSection() {
 
       <AlertDialog
         open={deleteTarget !== null}
-        onOpenChange={(next) => {
-          if (!next && !deletingConn) setDeleteTarget(null);
+        onOpenChange={(open) => {
+          if (!open && !deletingConn) setDeleteTarget(null);
         }}
       >
         <AlertDialogContent>
@@ -277,7 +233,7 @@ export function CredentialsSection() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deletingConn}>{t("common:cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={deletingConn} onClick={() => void confirmDelete()}>
-              {deletingConn ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
+              {deletingConn && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
               {t("cred_delete_action")}
             </AlertDialogAction>
           </AlertDialogFooter>

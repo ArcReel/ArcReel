@@ -16,7 +16,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from lib.agent.credential_tiers import AgentPricing
+from lib.agent.pricing import AgentPricing
 from lib.catalog import query as catalog
 from lib.db.base import utc_now
 from server.agent_runtime.models import ContextUsageSnapshot

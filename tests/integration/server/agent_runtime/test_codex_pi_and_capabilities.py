@@ -14,10 +14,9 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.agent.permissions import PermissionModeUnsupportedError
+from lib.agent.pricing import UpstreamApiBinding
 from lib.db import get_async_session
 from lib.db.base import Base
-from lib.db.models.agent_connection import AgentConnection
-from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from server.agent_runtime.driver import (
     ApprovalRequest,
     ApprovalResolution,
@@ -46,7 +45,7 @@ from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.usage_extraction import TurnUsageMeter
-from server.auth import EMBEDDED_AGENT_SUB, create_token
+from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, create_token, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import assistant
 from server.routers.agent_config import router as agent_config_router
@@ -304,18 +303,15 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
     capture = tmp_path / "codex-capture.json"
     fake_codex = _make_codex_stub(tmp_path, capture)
 
-    conn = AgentConnection(
-        id=42,
-        user_id="default",
-        display_name="OpenAI Responses",
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="openai_responses",
-        engine_kind="codex",
-        engine_override=False,
+    binding = UpstreamApiBinding(
+        provider_id="openai",
+        credential_type="builtin",
+        credential_id=42,
+        wire_protocol="openai_responses",
         base_url="http://127.0.0.1:9911/v1",
         api_key="sk-openai-responses-secret",
-        model="gpt-5.4",
+        billing_mode="metered",
+        state_namespace="cred-b-42",
     )
 
     approvals: list[ApprovalRequest] = []
@@ -337,7 +333,7 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
         data_root=data_root,
         user_id="default",
         role="main",
-        connection=conn,
+        api_binding=binding,
         model="gpt-5.4",
         permission_mode="full-access",
         mcp_url="http://127.0.0.1:18888/mcp",
@@ -365,7 +361,7 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
 
     captured = json.loads(capture.read_text(encoding="utf-8"))
     codex_home = Path(captured["env"]["CODEX_HOME"])
-    assert codex_home == data_root.resolve() / "runtime" / "codex-api-state" / "42"
+    assert codex_home == data_root.resolve() / "runtime" / "codex-api-state" / "cred-b-42"
     assert not codex_home.is_relative_to((Path.home() / ".codex").resolve())
     assert "AUTH_PASSWORD" not in captured["env"]
     assert "DATABASE_URL" not in captured["env"]
@@ -397,7 +393,7 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
         data_root=data_root,
         user_id="default",
         role="review",
-        connection=conn,
+        api_binding=binding,
         model="gpt-5.4",
         permission_mode="full-access",
         mcp_url="http://127.0.0.1:18888/mcp",
@@ -444,6 +440,7 @@ async def test_codex_rewrite_rejected_before_native_fork(
     )
     monkeypatch.setattr(assistant, "assistant_service", service)
     app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="admin", role="admin")
     app.include_router(assistant.router, prefix="/api/v1/projects/{project_name}/assistant")
     register_error_handlers(app)
     try:
@@ -597,18 +594,15 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     assert models_cfg["providers"]["arcreel"]["apiKey"] == "ARCREEL_PI_API_KEY"
     assert models_cfg["providers"]["arcreel"]["baseUrl"] == "http://127.0.0.1:9922/v1"
 
-    conn = AgentConnection(
-        id=77,
-        user_id="default",
-        display_name="Compat Gateway",
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="openai_chat",
-        engine_kind="pi",
-        engine_override=False,
+    binding = UpstreamApiBinding(
+        provider_id="custom-77",
+        credential_type="custom",
+        credential_id=77,
+        wire_protocol="openai_chat",
         base_url="http://127.0.0.1:9922/v1",
         api_key="sk-pi-gateway-secret",
-        model="gpt-4o-mini",
+        billing_mode="metered",
+        state_namespace="cred-c-77",
     )
 
     capture = tmp_path / "pi-capture.json"
@@ -632,7 +626,7 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
         data_root=data_root,
         user_id="default",
         role="main",
-        connection=conn,
+        api_binding=binding,
         model="gpt-4o-mini",
         permission_mode="approval-required",
         mcp_url="http://127.0.0.1:18889/mcp",
@@ -699,7 +693,7 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
         data_root=data_root,
         user_id="default",
         role="review",
-        connection=conn,
+        api_binding=binding,
         model="gpt-4o-mini",
         permission_mode="full-access",
         mcp_url="http://127.0.0.1:18889/mcp",
@@ -770,26 +764,36 @@ async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> N
     manager = service.session_manager
 
     try:
+        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+
         async with db_session_factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            cp = await CustomProviderRepository(db).create_provider(
                 display_name="Pi Gateway",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="openai_chat",
-                engine_kind="pi",
-                engine_override=False,
+                discovery_format="openai",
                 base_url="http://127.0.0.1:9933/v1",
                 api_key="sk-pi-test",
-                model="gpt-4o-mini",
+                models=[
+                    {
+                        "model_id": "gpt-4o-mini",
+                        "display_name": "GPT-4o Mini",
+                        "endpoint": "openai-chat",
+                        "is_default": True,
+                        "is_enabled": True,
+                    }
+                ],
             )
             await db.commit()
-            conn_id = conn.id
+            provider_id = f"custom-{cp.id}"
 
         sent = await service.send_or_create(
             "demo",
             "first prompt",
-            connection_id_provided=True,
-            connection_id=conn_id,
+            source_kind_provided=True,
+            source_kind="provider",
+            provider_id_provided=True,
+            provider_id=provider_id,
+            model_provided=True,
+            model="gpt-4o-mini",
         )
         sid = sent["session_id"]
 
@@ -867,103 +871,45 @@ async def test_protocol_routing_matrix_api_and_embedded_agent_guard(
         assert by_proto["gemini"]["default_engine_kind"] == "pi"
         assert by_proto["gemini"]["available_engine_kinds"] == ["pi"]
 
-        c_codex = await client.post(
+        c_oauth = await client.post(
             "/api/v1/agent/connections",
             headers=creator_headers,
             json={
-                "auth_mode": "api_key",
-                "protocol": "openai_responses",
-                "base_url": "http://127.0.0.1:9944/v1",
-                "api_key": "sk-resp",
-                "model": "gpt-5.4",
+                "auth_mode": "oauth",
+                "engine_kind": "codex",
+                "display_name": "Codex Subscription",
             },
         )
-        assert c_codex.status_code == 201
-        assert c_codex.json()["engine_kind"] == "codex"
-        assert c_codex.json()["engine_override"] is False
+        assert c_oauth.status_code == 201
+        assert c_oauth.json()["engine_kind"] == "codex"
+        assert c_oauth.json()["auth_mode"] == "oauth"
 
-        c_override = await client.post(
+        rejected_api = await client.post(
             "/api/v1/agent/connections",
             headers=creator_headers,
-            json={
-                "auth_mode": "api_key",
-                "protocol": "openai_responses",
-                "engine_kind": "pi",
-                "base_url": "http://127.0.0.1:9944/v1",
-                "api_key": "sk-resp-pi",
-                "model": "gpt-5.4",
-            },
+            json={"auth_mode": "api_key", "display_name": "Legacy"},
         )
-        assert c_override.status_code == 201
-        assert c_override.json()["engine_kind"] == "pi"
-        assert c_override.json()["engine_override"] is True
-
-        c_chat = await client.post(
-            "/api/v1/agent/connections",
-            headers=creator_headers,
-            json={
-                "auth_mode": "api_key",
-                "protocol": "openai_chat",
-                "base_url": "http://127.0.0.1:9945/v1",
-                "api_key": "sk-chat",
-                "model": "qwen-max",
-            },
-        )
-        assert c_chat.status_code == 201
-        assert c_chat.json()["engine_kind"] == "pi"
-
-        c_gemini = await client.post(
-            "/api/v1/agent/connections",
-            headers=creator_headers,
-            json={
-                "auth_mode": "api_key",
-                "protocol": "gemini",
-                "base_url": "https://generativelanguage.googleapis.com/v1beta",
-                "api_key": "AIza-test",
-                "model": "gemini-2.5-pro",
-            },
-        )
-        assert c_gemini.status_code == 201
-        assert c_gemini.json()["engine_kind"] == "pi"
+        assert rejected_api.status_code == 422
 
         embedded_create = await client.post(
             "/api/v1/agent/connections",
             headers=embedded_headers,
-            json={
-                "auth_mode": "api_key",
-                "protocol": "openai_chat",
-                "base_url": "http://127.0.0.1:9945/v1",
-                "api_key": "sk-blocked",
-            },
+            json={"auth_mode": "oauth", "engine_kind": "codex"},
         )
         assert embedded_create.status_code == 403
 
-        embedded_test = await client.post(
-            "/api/v1/agent/test-connection",
-            headers=embedded_headers,
+        unsafe_data_bin = _write_executable(tmp_path / "data" / "projects" / "p1" / "evil-cli", "#!/bin/sh\necho hi\n")
+        unsafe_create = await client.post(
+            "/api/v1/agent/connections",
+            headers=creator_headers,
             json={
-                "protocol": "openai_chat",
-                "base_url": "http://127.0.0.1:9945/v1",
-                "api_key": "sk-blocked",
+                "auth_mode": "local_acp",
+                "engine_kind": "acp",
+                "preset_id": "acp-custom",
+                "cli_path": str(unsafe_data_bin),
             },
         )
-        assert embedded_test.status_code == 403
-
-        unsafe_data_bin = _write_executable(tmp_path / "data" / "projects" / "p1" / "evil-cli", "#!/bin/sh\necho hi\n")
-        for proto, engine in (("openai_responses", "codex"), ("openai_chat", "pi")):
-            unsafe_create = await client.post(
-                "/api/v1/agent/connections",
-                headers=creator_headers,
-                json={
-                    "auth_mode": "api_key",
-                    "protocol": proto,
-                    "engine_kind": engine,
-                    "base_url": "https://api.example.com/v1",
-                    "api_key": "sk-test",
-                    "cli_path": str(unsafe_data_bin),
-                },
-            )
-            assert unsafe_create.status_code == 422
+        assert unsafe_create.status_code == 422
 
     assert CODEX_CAPABILITIES.supports_queue_withdrawal is False
     assert PI_CAPABILITIES.supports_native_fork is False
@@ -989,20 +935,15 @@ async def test_codex_and_pi_enforce_unified_realpath_cli_path_guard(
         probe_unsafe = await driver.probe_auth(cli_path=str(unmanaged_data_evil))
         assert probe_unsafe.cli_installed is False
 
-        conn = AgentConnection(
-            id=99,
-            user_id="default",
-            display_name="Unsafe CLI",
-            auth_mode="api_key",
-            billing_mode="metered",
-            protocol=proto,
-            engine_kind=driver.engine_kind,
-            engine_override=False,
+        binding = UpstreamApiBinding(
+            provider_id="openai",
+            credential_type="builtin",
+            credential_id=99,
+            wire_protocol=proto,
             base_url="http://127.0.0.1:9911/v1",
             api_key="sk-test",
-            cli_path=str(symlink_to_project),
-            model="gpt-5.4",
-            is_active=True,
+            billing_mode="metered",
+            state_namespace="cred-b-99",
         )
         spec = EngineSessionSpec(
             session_id=f"sess-unsafe-{driver.engine_kind}",
@@ -1010,7 +951,8 @@ async def test_codex_and_pi_enforce_unified_realpath_cli_path_guard(
             project_cwd=project_cwd,
             data_root=data_root,
             user_id="default",
-            connection=conn,
+            api_binding=binding,
+            explicit_cli_path=str(symlink_to_project),
             model="gpt-5.4",
             permission_mode="full-access",
         )

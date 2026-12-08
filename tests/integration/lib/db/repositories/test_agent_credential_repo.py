@@ -1,4 +1,4 @@
-"""AgentConnectionRepository 集成测试。"""
+"""AgentConnectionRepository integration tests for oauth and local_acp direct connections."""
 
 import pytest
 
@@ -6,100 +6,77 @@ from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 
 
 @pytest.mark.asyncio
-async def test_create_and_get(async_session) -> None:
+async def test_create_and_get_oauth_and_local_acp(async_session) -> None:
     repo = AgentConnectionRepository(async_session)
-    conn = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
-        engine_kind="claude_code",
-        preset_id="deepseek",
-        display_name="My DeepSeek",
-        base_url="https://api.deepseek.com/anthropic",
-        api_key="sk-test",
-        model="deepseek-chat",
-    )
-    await async_session.flush()
-    fetched = await repo.get(conn.id)
-    assert fetched is not None
-    assert fetched.preset_id == "deepseek"
-    assert fetched.api_key == "sk-test"
-    assert fetched.auth_mode == "api_key"
-    assert fetched.billing_mode == "metered"
-    assert fetched.is_active is False
-
-
-@pytest.mark.asyncio
-async def test_create_subscription_connection(async_session) -> None:
-    repo = AgentConnectionRepository(async_session)
-    conn = await repo.create(
-        auth_mode="subscription",
+    oauth_conn = await repo.create(
+        auth_mode="oauth",
         billing_mode="subscription",
-        protocol=None,
         engine_kind="claude_code",
         display_name="Claude Subscription",
         account_ref="claude.ai:org-1:acct-1",
+        account_label="user@example.com",
+        plan_tier="max",
+    )
+    acp_conn = await repo.create(
+        auth_mode="local_acp",
+        billing_mode="subscription",
+        engine_kind="acp",
+        preset_id="gemini",
+        display_name="Gemini CLI",
+        cli_path="/usr/local/bin/gemini",
+        cli_args=["--experimental-acp"],
     )
     await async_session.flush()
-    fetched = await repo.get(conn.id)
-    assert fetched is not None
-    assert fetched.auth_mode == "subscription"
-    assert fetched.billing_mode == "subscription"
-    assert fetched.api_key is None
-    assert fetched.account_ref == "claude.ai:org-1:acct-1"
+
+    fetched_oauth = await repo.get(oauth_conn.id)
+    assert fetched_oauth is not None
+    assert fetched_oauth.auth_mode == "oauth"
+    assert fetched_oauth.billing_mode == "subscription"
+    assert fetched_oauth.account_ref == "claude.ai:org-1:acct-1"
+    assert fetched_oauth.is_active is False
+
+    fetched_acp = await repo.get(acp_conn.id)
+    assert fetched_acp is not None
+    assert fetched_acp.auth_mode == "local_acp"
+    assert fetched_acp.preset_id == "gemini"
+    assert fetched_acp.cli_path == "/usr/local/bin/gemini"
+    assert fetched_acp.cli_args == ["--experimental-acp"]
 
 
 @pytest.mark.asyncio
 async def test_list_orders_by_id(async_session) -> None:
     repo = AgentConnectionRepository(async_session)
     a = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
+        auth_mode="oauth",
+        billing_mode="subscription",
         engine_kind="claude_code",
-        preset_id="deepseek",
         display_name="A",
-        base_url="https://a.test",
-        api_key="k1",
     )
     b = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
-        engine_kind="claude_code",
-        preset_id="kimi",
+        auth_mode="oauth",
+        billing_mode="subscription",
+        engine_kind="codex",
         display_name="B",
-        base_url="https://b.test",
-        api_key="k2",
     )
     await async_session.flush()
     items = await repo.list_for_user()
-    ids = [c.id for c in items]
-    assert ids == [a.id, b.id]
+    assert [c.id for c in items] == [a.id, b.id]
 
 
 @pytest.mark.asyncio
 async def test_set_active_makes_others_inactive(async_session) -> None:
     repo = AgentConnectionRepository(async_session)
     a = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
+        auth_mode="oauth",
+        billing_mode="subscription",
         engine_kind="claude_code",
-        preset_id="x",
         display_name="A",
-        base_url="https://a.test",
-        api_key="k1",
     )
     b = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
-        engine_kind="claude_code",
-        preset_id="y",
+        auth_mode="oauth",
+        billing_mode="subscription",
+        engine_kind="codex",
         display_name="B",
-        base_url="https://b.test",
-        api_key="k2",
     )
     await async_session.flush()
     await repo.set_active(a.id)
@@ -120,42 +97,21 @@ async def test_set_active_makes_others_inactive(async_session) -> None:
 
 
 @pytest.mark.asyncio
-async def test_delete_active_raises(async_session) -> None:
+async def test_delete_active_and_inactive_connections(async_session) -> None:
     repo = AgentConnectionRepository(async_session)
     a = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
+        auth_mode="oauth",
+        billing_mode="subscription",
         engine_kind="claude_code",
-        preset_id="x",
         display_name="A",
-        base_url="https://a.test",
-        api_key="k",
     )
     await async_session.flush()
     await repo.set_active(a.id)
     await async_session.flush()
-    with pytest.raises(ValueError, match="active"):
-        await repo.delete(a.id)
-
-
-@pytest.mark.asyncio
-async def test_delete_inactive_works(async_session) -> None:
-    repo = AgentConnectionRepository(async_session)
-    a = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
-        engine_kind="claude_code",
-        preset_id="x",
-        display_name="A",
-        base_url="https://a.test",
-        api_key="k",
-    )
-    await async_session.flush()
     assert await repo.delete(a.id) is True
     await async_session.flush()
     assert await repo.get(a.id) is None
+    assert await repo.get_active() is None
 
 
 @pytest.mark.asyncio
@@ -175,21 +131,18 @@ async def test_set_active_unknown_id_raises(async_session) -> None:
 async def test_update_partial(async_session) -> None:
     repo = AgentConnectionRepository(async_session)
     a = await repo.create(
-        auth_mode="api_key",
-        billing_mode="metered",
-        protocol="anthropic",
+        auth_mode="oauth",
+        billing_mode="subscription",
         engine_kind="claude_code",
-        preset_id="x",
         display_name="A",
-        base_url="https://a.test",
-        api_key="k",
+        plan_tier="pro",
     )
     await async_session.flush()
-    updated = await repo.update(a.id, display_name="A2", model="m1")
+    updated = await repo.update(a.id, display_name="A2", model="claude-sonnet-4-6")
     assert updated is not None
     assert updated.display_name == "A2"
-    assert updated.model == "m1"
-    assert updated.api_key == "k"
+    assert updated.model == "claude-sonnet-4-6"
+    assert updated.plan_tier == "pro"
 
 
 @pytest.mark.asyncio

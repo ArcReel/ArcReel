@@ -230,6 +230,8 @@ export default {
   'tier_units_one': '{{count}} đơn vị',
   'tier_units_other': '{{count}} đơn vị',
   'tier_cost': 'khoảng {{cost}}',
+  tier_subscription: "Đã bao gồm trong gói",
+  tier_subscription_estimate: "Đã bao gồm trong gói (ước tính {{cost}})",
   'tier_cost_unknown': 'chưa có báo giá',
   'tier_unpriced_one': 'Còn {{count}} đơn vị chưa có giá, không tính vào',
   'tier_unpriced_other': 'Còn {{count}} đơn vị chưa có giá, không tính vào',

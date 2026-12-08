@@ -9,6 +9,7 @@ MESSAGES: dict[str, str] = {
     "provider_name_grok": "Grok",
     "provider_name_openai": "OpenAI",
     "provider_name_anthropic": "Anthropic",
+    "provider_name_legacy_anthropic": "Anthropic (Legacy Agent)",
     "provider_name_deepseek": "DeepSeek",
     "provider_name_vidu": "Vidu",
     "provider_name_dashscope": "Alibaba Model Studio",

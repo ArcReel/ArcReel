@@ -50,10 +50,10 @@ from lib.backends.probe_clients import (
     validate_probe_base_url,
 )
 from lib.backends.vidu_shared import probe_vidu_connection
-from lib.config.anthropic_probe import anthropic_auth_headers
 from lib.config.url_utils import (
     OFFICIAL_ANTHROPIC_BASE_URL,
     InvalidAnthropicBaseUrlError,
+    anthropic_auth_headers,
     anthropic_endpoint_url,
     validate_anthropic_base_url,
 )

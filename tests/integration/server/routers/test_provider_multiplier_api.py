@@ -30,8 +30,8 @@ def multiplier_client(db_factory: async_sessionmaker[AsyncSession]) -> Generator
 
 def test_builtin_multiplier_defaults_set_and_reset(multiplier_client: TestClient) -> None:
     assert multiplier_client.get("/api/v1/providers/ark-agent-plan/multiplier").json() == {
-        "multiplier": 0.0,
-        "default": 0.0,
+        "multiplier": 1.0,
+        "default": 1.0,
     }
     assert multiplier_client.get("/api/v1/providers/openai/multiplier").json() == {"multiplier": 1.0, "default": 1.0}
 

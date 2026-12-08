@@ -155,6 +155,11 @@ export interface UsageFilterOptions {
 
 export interface UsageSubscriptionSummary {
   calls: number;
+  text_calls?: number;
+  media_calls?: number;
+  image_calls?: number;
+  video_calls?: number;
+  audio_calls?: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;

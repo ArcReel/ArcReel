@@ -127,10 +127,26 @@ function DurationLabel({ record }: { record: UsageRecordView }) {
   return record.status === "pending" ? <ElapsedCell record={record} /> : <>{formatDurationMs(record.durationMs, t)}</>;
 }
 
-function costText(record: UsageRecordView, unpricedLabel: string): string {
+function CostLabel({ record }: { record: UsageRecordView }) {
+  const { t } = useTranslation("dashboard");
   if (record.status === "pending") return "—";
-  if (record.costAmount === null) return unpricedLabel;
-  return formatCurrencyAmount(record.currency, record.costAmount, { maximumFractionDigits: 4 });
+  if (record.billingMode === "subscription") {
+    return (
+      <>
+        <span className="block">{t("usage_cost_subscription_included")}</span>
+        {record.apiEquivalentCost !== null && (
+          <span className="num block text-muted-foreground">
+            {t("usage_cost_approximate_amount", {
+              amount: formatCurrencyAmount(record.currency, record.apiEquivalentCost, { maximumFractionDigits: 4 }),
+            })}
+          </span>
+        )}
+      </>
+    );
+  }
+  if (record.costAmount === null) return t("usage_cost_unpriced");
+  const amount = formatCurrencyAmount(record.currency, record.costAmount, { maximumFractionDigits: 4 });
+  return <span className="num">{amount}</span>;
 }
 
 function MediaIcon({ record, className }: { record: UsageRecordView; className?: string }) {
@@ -220,7 +236,9 @@ export function RecordRow({
       <td className="num px-2 py-2 text-xs whitespace-nowrap text-muted-foreground">
         {formatShortDateTime(record.startedAt) ?? "—"}
       </td>
-      <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">{costText(record, t("usage_cost_unpriced"))}</td>
+      <td className="px-2 py-2 text-right text-xs wrap-anywhere">
+        <CostLabel record={record} />
+      </td>
       <td className="py-2 pr-3 text-right">
         {trailing ??
           (canOpen && (

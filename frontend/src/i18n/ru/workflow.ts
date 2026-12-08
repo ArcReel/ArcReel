@@ -302,6 +302,8 @@ export default {
   'tier_units_many': '{{count}} видеофрагментов',
   'tier_units_other': '{{count}} видеофрагмента',
   'tier_cost': 'около {{cost}}',
+  tier_subscription: "Включено в тариф",
+  tier_subscription_estimate: "Включено в тариф (оценка ≈ {{cost}})",
   'tier_cost_unknown': 'цена недоступна',
   'tier_unpriced_one': 'ещё {{count}} видеофрагмент без цены не учтён',
   'tier_unpriced_few': 'ещё {{count}} видеофрагмента без цены не учтены',

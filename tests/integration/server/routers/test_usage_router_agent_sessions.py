@@ -62,14 +62,10 @@ async def agent_client(db_factory, usage_app):
     """同一时段内：生成调用、两个 Agent 会话（其中一个含未定价记录）、凭证已删除的会话、历史 anthropic 会话。"""
     async with db_factory() as session:
         connection = AgentConnection(
-            auth_mode="api_key",
-            billing_mode="metered",
-            protocol="anthropic",
+            auth_mode="oauth",
+            billing_mode="subscription",
             engine_kind="claude_code",
-            preset_id="deepseek",
             display_name="我的 DeepSeek",
-            base_url="https://x.test",
-            api_key="sk-x",
         )
         session.add(connection)
         await session.flush()

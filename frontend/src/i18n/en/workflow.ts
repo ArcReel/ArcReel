@@ -228,6 +228,8 @@ export default {
   'tier_units_one': '{{count}} unit',
   'tier_units_other': '{{count}} units',
   'tier_cost': 'about {{cost}}',
+  tier_subscription: "Included in plan",
+  tier_subscription_estimate: "Included in plan (~{{cost}} est.)",
   'tier_cost_unknown': 'price unavailable',
   'tier_unpriced_one': '{{count}} more unit has no price and is not counted',
   'tier_unpriced_other': '{{count}} more units have no price and are not counted',

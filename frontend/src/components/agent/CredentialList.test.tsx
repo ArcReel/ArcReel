@@ -7,28 +7,18 @@ import { CredentialList } from "./CredentialList";
 
 const mockCred = (overrides: Partial<AgentConnection> = {}): AgentConnection => ({
   id: 1,
-  auth_mode: "api_key",
-  billing_mode: "metered",
-  protocol: "anthropic",
+  auth_mode: "oauth",
+  billing_mode: "subscription",
   engine_kind: "claude_code",
-  engine_override: false,
-  preset_id: "deepseek",
-  display_name: "DeepSeek",
-  icon_key: "DeepSeek",
-  base_url: "https://api.deepseek.com/anthropic",
-  api_key_masked: "sk-x…abcd",
-  account_ref: null,
-  account_label: null,
-  plan_tier: null,
+  preset_id: null,
+  display_name: "Claude Pro",
+  account_ref: "claude:acct-1",
+  account_label: "creator@example.com",
+  plan_tier: "pro",
   cli_path: null,
+  cli_args: null,
   state_dir: null,
-  model: "deepseek-chat",
-  haiku_model: null,
-  sonnet_model: null,
-  opus_model: null,
-  subagent_model: null,
-  multiplier: 1,
-  tiers: [],
+  model: null,
   is_active: false,
   created_at: "2026-05-11T00:00:00Z",
   ...overrides,
@@ -44,34 +34,28 @@ describe("CredentialList", () => {
         onTest={vi.fn()}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
-        onBindTier={vi.fn()}
-        onUnbindTier={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "设为生效" }));
     expect(onActivate).toHaveBeenCalledWith(1);
   });
 
-  it("disables delete on active credential but keeps it focusable with the reason", () => {
+  it("allows deleting an active direct connection and passes the connection to onDelete", () => {
     const onDelete = vi.fn();
+    const activeConn = mockCred({ is_active: true });
     render(
       <CredentialList
-        credentials={[mockCred({ is_active: true })]}
+        credentials={[activeConn]}
         onActivate={vi.fn()}
         onTest={vi.fn()}
         onEdit={vi.fn()}
         onDelete={onDelete}
-        onBindTier={vi.fn()}
-        onUnbindTier={vi.fn()}
       />,
     );
     const deleteBtn = screen.getByRole("button", { name: /delete|remove|删除|Xoá/i });
-    expect(deleteBtn).toHaveAttribute("aria-disabled", "true");
-    expect(deleteBtn).toHaveAccessibleDescription(/生效中的智能体接入不能删除/);
-    deleteBtn.focus();
-    expect(deleteBtn).toHaveFocus();
+    expect(deleteBtn).toBeEnabled();
     fireEvent.click(deleteBtn);
-    expect(onDelete).not.toHaveBeenCalled();
+    expect(onDelete).toHaveBeenCalledWith(activeConn);
   });
 
   it("renders empty hint when no credentials", () => {
@@ -82,8 +66,6 @@ describe("CredentialList", () => {
         onTest={vi.fn()}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
-        onBindTier={vi.fn()}
-        onUnbindTier={vi.fn()}
       />,
     );
     expect(screen.getByText(/还没有智能体接入/)).toBeInTheDocument();
@@ -98,14 +80,39 @@ describe("CredentialList", () => {
         onTest={onTest}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
-        onBindTier={vi.fn()}
-        onUnbindTier={vi.fn()}
       />,
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "测试连接" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     expect(onTest).toHaveBeenCalledWith(1);
+  });
+
+  it("displays explicit engine badges for oauth and local_acp connections", () => {
+    render(
+      <CredentialList
+        credentials={[
+          mockCred({ id: 1, display_name: "Codex Sub", auth_mode: "oauth", engine_kind: "codex" }),
+          mockCred({
+            id: 2,
+            display_name: "Custom CLI",
+            auth_mode: "local_acp",
+            engine_kind: "acp",
+            preset_id: "acp-custom",
+            cli_path: "/usr/local/bin/my-acp",
+            cli_args: ["--stdio"],
+            account_label: null,
+            plan_tier: null,
+          }),
+        ]}
+        onActivate={vi.fn()}
+        onTest={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Codex")).toBeInTheDocument();
+    expect(screen.getByText("OAuth 订阅直连")).toBeInTheDocument();
+    expect(screen.getByText("本地 ACP 命令")).toBeInTheDocument();
+    expect(screen.getByText("/usr/local/bin/my-acp --stdio")).toBeInTheDocument();
   });
 
   it("calls onEdit with full credential object when edit clicked", () => {
@@ -118,8 +125,6 @@ describe("CredentialList", () => {
         onTest={vi.fn()}
         onEdit={onEdit}
         onDelete={vi.fn()}
-        onBindTier={vi.fn()}
-        onUnbindTier={vi.fn()}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /edit|编辑|Chỉnh sửa/i }));

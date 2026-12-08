@@ -145,8 +145,6 @@ import type {
   EndpointTestStage,
   TrialRunInfo,
   TrialRunModelRef,
-  AnthropicDiscoverRequest,
-  AnthropicDiscoverResponse,
   CostEstimateResponse,
   ReferenceUnitCapability,
   ReferenceUnitCapabilityMap,
@@ -244,14 +242,14 @@ import type {
   AcpRegistryInstallResponse,
   AcpRegistryResponse,
   AgentConnection,
-  AgentConnectionTier,
+  AgentModelOptionsResponse,
+  AgentSourceKind,
+  AgentWireProtocol,
   ConnectionLimitsEntry,
   CreateAgentConnectionRequest,
   EngineAuthProbe,
   OAuthLoginStart,
-  PresetProvidersResponse,
   ProtocolsResponse,
-  TestConnectionRequest,
   TestConnectionResponse,
   UpdateAgentConnectionRequest,
 } from "@/types/agent-connection";
@@ -2815,7 +2813,11 @@ class API {
       client_key: clientKey || undefined,
     };
     if (!sessionId && sessionConfig) {
+      if (sessionConfig.source_kind !== undefined) body.source_kind = sessionConfig.source_kind;
       if (sessionConfig.connection_id !== undefined) body.connection_id = sessionConfig.connection_id;
+      if (sessionConfig.provider_id !== undefined) body.provider_id = sessionConfig.provider_id;
+      if (sessionConfig.wire_protocol !== undefined) body.wire_protocol = sessionConfig.wire_protocol;
+      if (sessionConfig.engine_kind !== undefined) body.engine_kind = sessionConfig.engine_kind;
       if (sessionConfig.model !== undefined) body.model = sessionConfig.model;
       if (sessionConfig.reasoning_effort !== undefined) body.reasoning_effort = sessionConfig.reasoning_effort;
       if (sessionConfig.permission_mode !== undefined) body.permission_mode = sessionConfig.permission_mode;
@@ -3503,8 +3505,8 @@ class API {
   }
 
 
-  static async listAgentPresetProviders(options: { signal?: AbortSignal } = {}): Promise<PresetProvidersResponse> {
-    return this.request("/agent/preset-providers", { signal: options.signal });
+  static async getAgentModelOptions(options: { signal?: AbortSignal } = {}): Promise<AgentModelOptionsResponse> {
+    return this.request("/agent/model-options", { signal: options.signal });
   }
 
   static async listAgentProtocols(options: { signal?: AbortSignal } = {}): Promise<ProtocolsResponse> {
@@ -3549,16 +3551,27 @@ class API {
   }
 
   static async getAgentModelCapabilities(
-    params: { connection_id?: number | null; model?: string | null },
+    params: {
+      source_kind?: AgentSourceKind | null;
+      provider_id?: string | null;
+      connection_id?: number | null;
+      model?: string | null;
+      wire_protocol?: AgentWireProtocol | null;
+      engine_kind?: string | null;
+    },
     options: { signal?: AbortSignal } = {}
   ): Promise<AgentModelCapabilitiesResponse> {
     const query = new URLSearchParams();
+    if (params.source_kind) query.set("source_kind", params.source_kind);
+    if (params.provider_id) query.set("provider_id", params.provider_id);
     if (params.connection_id !== undefined && params.connection_id !== null) {
       query.set("connection_id", String(params.connection_id));
     }
     if (params.model !== undefined && params.model !== null && params.model.trim()) {
       query.set("model", params.model.trim());
     }
+    if (params.wire_protocol) query.set("wire_protocol", params.wire_protocol);
+    if (params.engine_kind) query.set("engine_kind", params.engine_kind);
     const qs = query.toString();
     return this.request(`/agent/model-capabilities${qs ? `?${qs}` : ""}`, { signal: options.signal });
   }
@@ -3582,21 +3595,6 @@ class API {
     });
   }
 
-  static async bindAgentConnectionTier(
-    id: number,
-    tier: AgentConnectionTier,
-    entryBinding: string,
-  ): Promise<AgentConnection> {
-    return this.request(`/agent/connections/${id}/tiers/${tier}/binding`, {
-      method: "PUT",
-      body: JSON.stringify({ entry_binding: entryBinding }),
-    });
-  }
-
-  static async unbindAgentConnectionTier(id: number, tier: AgentConnectionTier): Promise<AgentConnection> {
-    return this.request(`/agent/connections/${id}/tiers/${tier}/binding`, { method: "DELETE" });
-  }
-
   static async deleteAgentConnection(id: number): Promise<void> {
     return this.request(`/agent/connections/${id}`, { method: "DELETE" });
   }
@@ -3607,15 +3605,6 @@ class API {
 
   static async testAgentConnection(id: number): Promise<TestConnectionResponse> {
     return this.request(`/agent/connections/${id}/test`, { method: "POST" });
-  }
-
-  static async testAgentConnectionDraft(
-    data: TestConnectionRequest,
-  ): Promise<TestConnectionResponse> {
-    return this.request("/agent/test-connection", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
   }
 
   static async probeAgentOAuth(
@@ -3811,17 +3800,6 @@ class API {
   ): Promise<ConnectivityCheckResult> {
     return this.request(`/custom-providers/${id}/test`, {
       method: "POST",
-      signal: options.signal,
-    });
-  }
-
-  static async discoverAnthropicModels(
-    data: AnthropicDiscoverRequest,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<AnthropicDiscoverResponse> {
-    return this.request("/custom-providers/discover-anthropic", {
-      method: "POST",
-      body: JSON.stringify(data),
       signal: options.signal,
     });
   }

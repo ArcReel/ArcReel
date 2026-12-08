@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 import pytest
 
+from lib.agent.pricing import UpstreamApiBinding
 from lib.db.models.agent_connection import AgentConnection
 from lib.db.models.mcp_server import McpServer
 from lib.mcp_registry.models import ResolvedMcpServer, resolve_effective_mcp_servers
@@ -21,9 +22,10 @@ from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_proces
 async def _spawned_call(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    connection: AgentConnection,
+    connection: AgentConnection | None,
     env_overrides: dict[str, str],
     *,
+    api_binding: UpstreamApiBinding | None = None,
     role: Literal["main", "general", "review"] = "main",
     mcp_url: str | None = None,
     mcp_bearer_token: str | None = None,
@@ -51,6 +53,7 @@ async def _spawned_call(
         user_id="default",
         role=role,
         connection=connection,
+        api_binding=api_binding,
         mcp_url=mcp_url,
         mcp_bearer_token=mcp_bearer_token,
         mcp_servers=mcp_servers,
@@ -77,27 +80,30 @@ async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
     monkeypatch.setenv("UNKNOWN_HOST_LEAK", "must-not-inherit")
     monkeypatch.setenv("LANG", "zh_CN.UTF-8")
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
-    connection = AgentConnection(
-        id=7,
-        display_name="Anthropic",
-        auth_mode="api_key",
-        protocol="anthropic",
+    binding = UpstreamApiBinding(
+        provider_id="anthropic",
+        credential_type="builtin",
+        credential_id=7,
+        wire_protocol="anthropic",
+        base_url="",
         api_key="sk-upstream",
-        state_dir=str(host_claude),
+        billing_mode="metered",
+        state_namespace="cred-b-7",
     )
 
     _, env, _ = await _spawned_call(
         monkeypatch,
         tmp_path,
-        connection,
+        None,
         {
             "ANTHROPIC_API_KEY": "sk-upstream",
             "ARCREEL_API_TOKEN": "embedded-jwt",
             "CLAUDE_CONFIG_DIR": str(host_claude),
         },
+        api_binding=binding,
     )
 
-    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "data" / "runtime" / "claude-api-state" / "7")
+    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "data" / "runtime" / "claude-api-state" / "cred-b-7")
     assert "AUTH_PASSWORD" not in env
     assert "DATABASE_URL" not in env
     assert "AUTH_TOKEN_SECRET" not in env

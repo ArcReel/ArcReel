@@ -41,13 +41,7 @@ export interface SystemConfigSettings {
   text_reasoning_effort_complex?: string;
   video_generate_audio: boolean;
   video_poll_timeout_seconds: number;
-  anthropic_api_key: { is_set: boolean; masked: string | null };
-  anthropic_base_url: string;
-  anthropic_model: string;
-  anthropic_default_haiku_model: string;
-  anthropic_default_opus_model: string;
-  anthropic_default_sonnet_model: string;
-  claude_code_subagent_model: string;
+  agent_configured?: boolean;
   agent_session_cleanup_delay_seconds: number;
   agent_max_concurrent_sessions: number;
   market_github_proxy_prefix?: string;
@@ -167,13 +161,6 @@ export interface SystemConfigPatch {
   text_reasoning_effort_complex?: string;
   video_generate_audio?: boolean;
   video_poll_timeout_seconds?: number;
-  anthropic_api_key?: string;
-  anthropic_base_url?: string;
-  anthropic_model?: string;
-  anthropic_default_haiku_model?: string;
-  anthropic_default_opus_model?: string;
-  anthropic_default_sonnet_model?: string;
-  claude_code_subagent_model?: string;
   agent_session_cleanup_delay_seconds?: number;
   agent_max_concurrent_sessions?: number;
   market_github_proxy_prefix?: string;

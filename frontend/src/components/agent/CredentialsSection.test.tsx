@@ -2,56 +2,40 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
-import type { PresetProvider } from "@/types/agent-connection";
 
 import { CredentialsSection } from "./CredentialsSection";
 
-const preset: PresetProvider = {
-  id: "deepseek",
-  display_name: "DeepSeek",
-  icon_key: "DeepSeek",
-  messages_url: "https://api.deepseek.com/anthropic",
-  discovery_url: "https://api.deepseek.com",
-  default_model: "deepseek-chat",
-  suggested_models: ["deepseek-chat"],
-  docs_url: null,
-  api_key_url: null,
-  notes: null,
-  api_key_pattern: null,
-  is_recommended: true,
-};
-
 beforeEach(() => {
   vi.spyOn(API, "listAgentConnections").mockResolvedValue({ connections: [] });
-  vi.spyOn(API, "listAgentPresetProviders").mockResolvedValue({
-    providers: [preset],
-    custom_sentinel_id: "__custom__",
+  vi.spyOn(API, "probeAgentOAuth").mockResolvedValue({
+    engine_kind: "claude_code",
+    cli_installed: true,
+    cli_path: "/usr/local/bin/claude",
+    cli_version: "2.1.0",
+    logged_in: false,
+    auth_method: null,
+    account_ref: null,
+    account_label: null,
+    plan_tier: null,
+    state_dir: null,
+    limits: [],
+    available_models: [],
   });
-  vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+  vi.spyOn(API, "listAcpRegistry").mockResolvedValue({ entries: [] });
 });
 
 describe("CredentialsSection", () => {
-  it("reopens the add dialog without the previous draft or test result", async () => {
-    vi.spyOn(API, "testAgentConnectionDraft").mockResolvedValue({
-      overall: "ok",
-      messages_probe: { success: true, status_code: 200, latency_ms: 123, error: null },
-      diagnosis: null,
-      suggestion: null,
-      messages_url: "https://api.deepseek.com/anthropic/v1/messages",
-    });
+  it("reopens the add dialog without the previous draft input", async () => {
     render(<CredentialsSection />);
     fireEvent.click(await screen.findByRole("button", { name: "添加接入" }));
-    fireEvent.click(await screen.findByRole("button", { name: /DeepSeek/i }));
-    fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "sk-test" } });
-    fireEvent.click(screen.getByTestId("test-connection"));
-    await screen.findByText(/连通正常/);
+    fireEvent.click(await screen.findByTestId("auth-mode-local-acp"));
+    fireEvent.change(screen.getByTestId("acp-command-input"), { target: { value: "/usr/local/bin/my-acp" } });
 
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: "添加接入" }));
     await screen.findByRole("dialog");
-    expect(screen.queryByText(/连通正常/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText(/密钥/)).toHaveValue("");
+    expect(screen.getByTestId("auth-mode-oauth")).toHaveAttribute("aria-pressed", "true");
   });
 });

@@ -25,10 +25,10 @@ from lib.backends.gemini_shared import (
 )
 from lib.backends.minimax_shared import minimax_text_base_url
 from lib.backends.openai_shared import enforce_openai_auth_header
-from lib.config.anthropic_probe import anthropic_auth_headers
 from lib.config.url_utils import (
     OFFICIAL_ANTHROPIC_BASE_URL,
     OFFICIAL_OPENAI_BASE_URL,
+    anthropic_auth_headers,
     anthropic_endpoint_url,
     ensure_google_base_url,
     ensure_openai_base_url,

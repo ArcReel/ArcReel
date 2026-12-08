@@ -144,6 +144,9 @@ export interface BatchAdmissionTier {
   unit_count: number;
   unit_ids: string[];
   cost_amount?: number | null;
+  subscription_count?: number;
+  api_equivalent_amount?: number | null;
+  api_equivalent_currency?: string | null;
   cost_currency?: string | null;
   unpriced_count?: number;
 }

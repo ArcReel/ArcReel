@@ -1,7 +1,7 @@
 """
 System configuration APIs.
 
-Handles non-provider global settings: default backends, audio, anthropic config.
+Handles non-provider global settings: default backends, audio, and agent runtime limits.
 Provider-specific configuration (API keys, rate limits, credentials, connection test)
 is managed by the providers router.
 """
@@ -21,6 +21,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lib.agent.session_config import has_any_agent_source
 from lib.app_version import PYPROJECT_PATH, load_app_version
 from lib.backends.generation_type_buckets import (
     BUCKETS_BY_MEDIA_TYPE,
@@ -38,7 +39,6 @@ from lib.catalog.lifecycle import Lifecycle, entry_lifecycle
 from lib.config import recommended_models
 from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS, MODEL_SETTING_MEDIA_TYPES
 from lib.config.registry import PROVIDER_REGISTRY
-from lib.config.repository import mask_secret
 from lib.config.resolver import (
     ConfigResolver,
     ProviderModel,
@@ -55,6 +55,7 @@ from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
 from lib.video_runtime.audio import default_narration_tts
 from lib.video_runtime.text import inspect_text_model_capabilities, run_text_model_test
+from server.auth import reject_embedded_agent
 from server.dependencies import get_config_service
 from server.i18n import Locale, Translator
 from server.routers._validators import validate_backend_value, validate_text_tier_reasoning_efforts
@@ -473,13 +474,6 @@ class SystemConfigPatchRequest(BaseModel):
     market_github_proxy_prefix: str | None = None
     video_generate_audio: bool | None = None
     video_poll_timeout_seconds: int | None = None
-    anthropic_api_key: str | None = None
-    anthropic_base_url: str | None = None
-    anthropic_model: str | None = None
-    anthropic_default_haiku_model: str | None = None
-    anthropic_default_opus_model: str | None = None
-    anthropic_default_sonnet_model: str | None = None
-    claude_code_subagent_model: str | None = None
     agent_session_cleanup_delay_seconds: int | None = None
     agent_max_concurrent_sessions: int | None = None
     text_backend_simple: str | None = None
@@ -488,14 +482,13 @@ class SystemConfigPatchRequest(BaseModel):
     text_reasoning_effort_complex: str | None = None
 
 
-_STRING_SETTINGS = (
-    "anthropic_base_url",
-    "anthropic_model",
-    "anthropic_default_haiku_model",
-    "anthropic_default_opus_model",
-    "anthropic_default_sonnet_model",
-    "claude_code_subagent_model",
-)
+def _enabled_agent_drivers() -> frozenset[str] | None:
+    try:
+        from server.routers.assistant import get_assistant_service
+
+        return get_assistant_service().session_manager.drivers.engine_kinds
+    except Exception:
+        return None
 
 
 @router.get("/system/config")
@@ -511,15 +504,7 @@ async def get_system_config(
         if video_generate_audio_raw
         else ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
     )
-    anthropic_key = all_s.get("anthropic_api_key", "")
-    active_conn = None
-    if not anthropic_key:
-        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
-
-        active_conn = await AgentConnectionRepository(session).get_active()
-        if active_conn is not None and active_conn.api_key:
-            anthropic_key = active_conn.api_key
-    agent_configured = bool(anthropic_key) or (active_conn is not None and active_conn.auth_mode == "subscription")
+    agent_configured = await has_any_agent_source(session, enabled_drivers=_enabled_agent_drivers())
 
     narration_speed = ConfigService.parse_narration_speed(all_s.get("narration_speed", ""))
 
@@ -538,16 +523,7 @@ async def get_system_config(
         "video_poll_timeout_seconds": ConfigService.parse_video_poll_timeout_seconds(
             all_s.get("video_poll_timeout_seconds") or str(DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS)
         ),
-        "anthropic_api_key": {
-            "is_set": agent_configured,
-            "masked": mask_secret(anthropic_key) if anthropic_key else None,
-        },
-        "anthropic_base_url": all_s.get("anthropic_base_url") or None,
-        "anthropic_model": all_s.get("anthropic_model") or None,
-        "anthropic_default_haiku_model": all_s.get("anthropic_default_haiku_model") or None,
-        "anthropic_default_opus_model": all_s.get("anthropic_default_opus_model") or None,
-        "anthropic_default_sonnet_model": all_s.get("anthropic_default_sonnet_model") or None,
-        "claude_code_subagent_model": all_s.get("claude_code_subagent_model") or None,
+        "agent_configured": agent_configured,
         "agent_session_cleanup_delay_seconds": int(all_s.get("agent_session_cleanup_delay_seconds") or "300"),
         "agent_max_concurrent_sessions": int(all_s.get("agent_max_concurrent_sessions") or "5"),
         "text_backend_simple": all_s.get("text_backend_simple") or "",
@@ -793,7 +769,11 @@ class TextModelTestResponse(BaseModel):
 _TEXT_MODEL_TEST_TIMEOUT_SECONDS = 30.0
 
 
-@router.post("/system/text-model-test", response_model=TextModelTestResponse)
+@router.post(
+    "/system/text-model-test",
+    response_model=TextModelTestResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def run_text_model_connection_test(
     body: TextModelTestRequest,
     _t: Translator,
@@ -970,13 +950,6 @@ async def patch_system_config(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=_t("video_poll_timeout_minimum")) from exc
 
-    if "anthropic_api_key" in patch:
-        value = patch["anthropic_api_key"]
-        if value:
-            await svc.set_setting("anthropic_api_key", str(value).strip())
-        else:
-            await svc.set_setting("anthropic_api_key", "")
-
     _INT_SETTINGS_RANGES = {
         "agent_session_cleanup_delay_seconds": (10, 3600),
         "agent_max_concurrent_sessions": (1, 20),
@@ -990,11 +963,6 @@ async def patch_system_config(
                     detail=f"{key} 应在 {min_val}-{max_val} 之间",
                 )
             await svc.set_setting(key, str(value))
-
-    for key in _STRING_SETTINGS:
-        if key in patch:
-            value = patch[key]
-            await svc.set_setting(key, str(value).strip() if value else "")
 
     await session.commit()
 

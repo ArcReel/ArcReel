@@ -1,17 +1,17 @@
-"""Agent connection ORM model (replaces legacy ``agent_anthropic_credentials``)."""
+"""Agent direct connection ORM model (OAuth subscriptions and local ACP commands)."""
 
-from sqlalchemy import JSON, Boolean, Float, Index, String, Text, text
+from sqlalchemy import JSON, Boolean, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import DEFAULT_USER_ID, Base, TimestampMixin
 
 
 class AgentConnection(TimestampMixin, Base):
-    """Outbound agent connection supporting subscription OAuth and upstream API keys.
+    """Direct agent connection for official OAuth subscriptions (``oauth``) and local ACP CLIs (``local_acp``).
 
-    Explicitly decouples ``auth_mode`` (``subscription`` / ``api_key``) from
-    ``billing_mode`` (``metered`` / ``subscription``), while preserving integer primary keys
-    so historical ``agent-<id>`` usage tags remain intact across the 1.0.0-rc migration.
+    API-key upstream models live exclusively in unified API providers (``provider_credential`` /
+    ``custom_provider``). Integer primary keys use ``sqlite_autoincrement=True`` so deleted
+    connection IDs are never reused across session references or ``agent-<id>`` usage tags.
     """
 
     __tablename__ = "agent_connections"
@@ -32,24 +32,14 @@ class AgentConnection(TimestampMixin, Base):
     engine_kind: Mapped[str] = mapped_column(
         String(64), nullable=False, default="claude_code", server_default="claude_code"
     )
-    auth_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="api_key", server_default="api_key")
-    protocol: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    billing_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="metered", server_default="metered")
-    engine_override: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
-    preset_id: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="__custom__", server_default="__custom__"
+    auth_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="oauth", server_default="oauth")
+    billing_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="subscription", server_default="subscription"
     )
+    preset_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     display_name: Mapped[str] = mapped_column(String(128), nullable=False)
-    base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
-    api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    haiku_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    sonnet_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    opus_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    subagent_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    multiplier: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default=text("1"))
-    tier_bindings: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     cli_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     cli_args: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     state_dir: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -71,7 +71,7 @@ def do_run_migrations(connection) -> None:
 async def run_async_migrations() -> None:
     """Run migrations using an async engine."""
     url = config.attributes.get("database_url") or get_database_url()
-    connectable = create_async_engine(url, poolclass=pool.NullPool)
+    connectable = create_async_engine(url, poolclass=pool.NullPool, hide_parameters=True)
 
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

@@ -25,6 +25,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from lib.agent.protocols import WireProtocol
 from lib.db import safe_session_factory
 from lib.db.base import dt_to_iso, utc_now
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
@@ -49,15 +50,34 @@ class DelegateTaskRequest(BaseModel):
     role: DelegatedRole
     task: str = Field(min_length=1, max_length=20000)
     mode: DelegatedMode = "async"
-    title: str | None = Field(default=None, max_length=200)
-    connection_id: str | None = Field(default=None, min_length=1, max_length=128)
-    model: str | None = Field(default=None, min_length=1, max_length=128)
-    timeout_seconds: float | None = Field(default=None, gt=0, le=MAX_WAIT_TIMEOUT_SECONDS, description="仅用于 wait")
+    title: str | None = None
+    connection_id: str | None = None
+    provider_id: str | None = None
+    wire_protocol: WireProtocol | None = None
+    engine_kind: str | None = None
+    model: str | None = None
+    timeout_seconds: float | None = Field(default=None, gt=0, le=MAX_WAIT_TIMEOUT_SECONDS)
 
     @model_validator(mode="after")
     def _validate_mode_options(self) -> DelegateTaskRequest:
         if self.mode == "async" and self.timeout_seconds is not None:
             raise ValueError("mode='async' 不接受 timeout_seconds 参数")
+        if self.connection_id is not None and self.provider_id is not None:
+            raise ValueError("connection_id 与 provider_id 不能同时指定")
+        if self.role == "general" and (self.connection_id is not None or self.provider_id is not None):
+            raise ValueError(
+                "role='general' 仅允许继承父会话凭据，禁止跨供应商或跨直连切换来源（跨源委派仅限只读 role='review'）"
+            )
+        for field_name, limit in (
+            ("title", 200),
+            ("connection_id", 128),
+            ("provider_id", 128),
+            ("engine_kind", 64),
+            ("model", 128),
+        ):
+            val = getattr(self, field_name)
+            if val is not None and (len(val) == 0 or len(val) > limit):
+                raise ValueError(f"{field_name} 长度必须在 1..{limit} 之间")
         return self
 
 
@@ -71,6 +91,7 @@ class DelegateTaskAccepted(BaseModel):
     delivery_id: str
     title: str | None = None
     connection_id: str | None = None
+    provider_id: str | None = None
     model: str | None = None
 
 
@@ -85,6 +106,7 @@ class DelegateTaskCompleted(BaseModel):
     error: str | None = None
     title: str | None = None
     connection_id: str | None = None
+    provider_id: str | None = None
     model: str | None = None
 
 
@@ -118,6 +140,9 @@ class DelegatedSessionSpec:
     mcp_url: str
     mcp_bearer_token: str
     emit_event: Callable[[dict[str, Any]], Awaitable[None]]
+    provider_id: str | None = None
+    wire_protocol: WireProtocol | None = None
+    engine_kind: str | None = None
 
 
 def _runner_failure_outcome(exc: Exception) -> DelegatedExecutionOutcome:
@@ -258,6 +283,9 @@ class DelegatedTaskOrchestrator:
             task=request.task,
             title=request.title,
             connection_id=request.connection_id,
+            provider_id=request.provider_id,
+            wire_protocol=request.wire_protocol,
+            engine_kind=request.engine_kind,
             model=request.model,
             mcp_url=self._mcp_url_provider(),
             mcp_bearer_token=issued.token,
@@ -311,6 +339,7 @@ class DelegatedTaskOrchestrator:
                     error=outcome.error,
                     title=request.title,
                     connection_id=request.connection_id,
+                    provider_id=request.provider_id,
                     model=request.model,
                 )
             )
@@ -345,6 +374,7 @@ class DelegatedTaskOrchestrator:
                 delivery_id=delivery.delivery_id,
                 title=request.title,
                 connection_id=request.connection_id,
+                provider_id=request.provider_id,
                 model=request.model,
             )
         )
@@ -389,6 +419,7 @@ class DelegatedTaskOrchestrator:
             "error": outcome.error,
             "title": spec.title,
             "connection_id": spec.connection_id,
+            "provider_id": spec.provider_id,
             "model": spec.model,
         }
         persisted = False

@@ -193,18 +193,3 @@ export interface ProviderMultiplierInfo {
   multiplier: number;
   default: number;
 }
-
-export interface AnthropicDiscoverRequest {
-  base_url?: string;
-  api_key?: string;
-}
-
-export interface AnthropicDiscoverResponse {
-  models: Array<{
-    model_id: string;
-    display_name: string;
-    endpoint: string;
-    is_default: boolean;
-    is_enabled: boolean;
-  }>;
-}

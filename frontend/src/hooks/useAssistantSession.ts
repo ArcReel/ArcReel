@@ -94,8 +94,20 @@ function sessionMetaToConfig(meta: Record<string, unknown>): AgentSessionConfig 
     ? parseAllowedEfforts(meta.allowed_reasoning_efforts)
     : [...ALL_REASONING_EFFORTS];
   return {
+    source_kind: meta.source_kind === "provider" || meta.source_kind === "direct" ? meta.source_kind : undefined,
     engine_kind: typeof meta.engine_kind === "string" ? meta.engine_kind : undefined,
     connection_id: typeof meta.connection_id === "number" ? meta.connection_id : null,
+    provider_id: typeof meta.provider_id === "string" && meta.provider_id.trim() ? meta.provider_id : null,
+    credential_type:
+      meta.credential_type === "builtin" || meta.credential_type === "custom" ? meta.credential_type : null,
+    credential_id: typeof meta.credential_id === "number" ? meta.credential_id : null,
+    wire_protocol:
+      meta.wire_protocol === "anthropic" ||
+      meta.wire_protocol === "openai_responses" ||
+      meta.wire_protocol === "openai_chat" ||
+      meta.wire_protocol === "gemini"
+        ? meta.wire_protocol
+        : null,
     model: typeof meta.model === "string" && meta.model.trim() ? meta.model : null,
     reasoning_effort: parseReasoningEffort(meta.reasoning_effort),
     permission_mode: parsePermissionMode(meta.permission_mode),
@@ -388,8 +400,13 @@ export function useAssistantSession(projectName: string | null) {
           if (existing) {
             store.getState().updateSessionMeta({
               ...existing,
+              source_kind: next.source_kind ?? existing.source_kind,
               engine_kind: next.engine_kind ?? existing.engine_kind,
               connection_id: next.connection_id,
+              provider_id: next.provider_id,
+              credential_type: next.credential_type,
+              credential_id: next.credential_id,
+              wire_protocol: next.wire_protocol,
               model: next.model,
               reasoning_effort: next.reasoning_effort,
               permission_mode: next.permission_mode,
@@ -471,8 +488,13 @@ export function useAssistantSession(projectName: string | null) {
           if (projectAbortOwnerRef.current !== projectName) return;
           if (store.getState().currentSessionId !== null) return;
           store.getState().setSessionConfig({
+            source_kind: res.source_kind,
             engine_kind: res.engine_kind ?? undefined,
             connection_id: res.connection_id,
+            provider_id: res.provider_id ?? null,
+            credential_type: res.credential_type ?? null,
+            credential_id: res.credential_id ?? null,
+            wire_protocol: res.wire_protocol ?? null,
             model: res.model,
             reasoning_effort: res.reasoning_effort,
             permission_mode: parsePermissionMode(res.permission_mode),
@@ -636,12 +658,18 @@ export function useAssistantSession(projectName: string | null) {
       const draftConfig = !sessionId ? store.getState().sessionConfig : null;
       const sessionConfigArg =
         draftConfig &&
-        (draftConfig.connection_id !== null ||
+        (draftConfig.source_kind !== undefined ||
+          draftConfig.connection_id !== null ||
+          Boolean(draftConfig.provider_id) ||
           draftConfig.model !== null ||
           draftConfig.reasoning_effort !== null ||
           draftConfig.permission_mode !== "full-access")
           ? {
+              ...(draftConfig.source_kind ? { source_kind: draftConfig.source_kind } : {}),
               ...(draftConfig.connection_id !== null ? { connection_id: draftConfig.connection_id } : {}),
+              ...(draftConfig.provider_id ? { provider_id: draftConfig.provider_id } : {}),
+              ...(draftConfig.wire_protocol ? { wire_protocol: draftConfig.wire_protocol } : {}),
+              ...(draftConfig.engine_kind ? { engine_kind: draftConfig.engine_kind } : {}),
               model: draftConfig.model,
               reasoning_effort: draftConfig.reasoning_effort,
               permission_mode: draftConfig.permission_mode,
@@ -679,7 +707,13 @@ export function useAssistantSession(projectName: string | null) {
             project_name: projectName,
             title: content.trim().slice(0, 30) || "图片消息",
             status: "running",
+            source_kind: draftConfig?.source_kind,
+            engine_kind: draftConfig?.engine_kind,
             connection_id: draftConfig?.connection_id ?? null,
+            provider_id: draftConfig?.provider_id ?? null,
+            credential_type: draftConfig?.credential_type ?? null,
+            credential_id: draftConfig?.credential_id ?? null,
+            wire_protocol: draftConfig?.wire_protocol ?? null,
             model: draftConfig?.model ?? null,
             reasoning_effort: draftConfig?.reasoning_effort ?? null,
             permission_mode: draftConfig?.permission_mode ?? "full-access",
@@ -926,8 +960,13 @@ export function useAssistantSession(projectName: string | null) {
         const res = await API.updateAgentSessionDefaults(patch);
         if (!operation.isCurrent(null)) return false;
         store.getState().setSessionConfig({
+          source_kind: res.source_kind,
           engine_kind: res.engine_kind ?? undefined,
           connection_id: res.connection_id,
+          provider_id: res.provider_id ?? null,
+          credential_type: res.credential_type ?? null,
+          credential_id: res.credential_id ?? null,
+          wire_protocol: res.wire_protocol ?? null,
           model: res.model,
           reasoning_effort: res.reasoning_effort,
           permission_mode: parsePermissionMode(res.permission_mode),
@@ -1046,7 +1085,13 @@ export function useAssistantSession(projectName: string | null) {
           project_name: projectName,
           title: origin?.title ?? "",
           status: "running",
+          source_kind: origin?.source_kind ?? store.getState().sessionConfig?.source_kind,
+          engine_kind: origin?.engine_kind ?? store.getState().sessionConfig?.engine_kind,
           connection_id: origin?.connection_id ?? store.getState().sessionConfig?.connection_id ?? null,
+          provider_id: origin?.provider_id ?? store.getState().sessionConfig?.provider_id ?? null,
+          credential_type: origin?.credential_type ?? store.getState().sessionConfig?.credential_type ?? null,
+          credential_id: origin?.credential_id ?? store.getState().sessionConfig?.credential_id ?? null,
+          wire_protocol: origin?.wire_protocol ?? store.getState().sessionConfig?.wire_protocol ?? null,
           model: origin?.model ?? store.getState().sessionConfig?.model ?? null,
           reasoning_effort: origin?.reasoning_effort ?? store.getState().sessionConfig?.reasoning_effort ?? null,
           permission_mode: origin?.permission_mode ?? store.getState().sessionConfig?.permission_mode ?? "full-access",
@@ -1120,8 +1165,13 @@ export function useAssistantSession(projectName: string | null) {
           project_name: projectName,
           title: origin?.title ?? "",
           status: "running",
+          source_kind: origin?.source_kind ?? store.getState().sessionConfig?.source_kind,
           engine_kind: origin?.engine_kind ?? store.getState().sessionConfig?.engine_kind,
           connection_id: origin?.connection_id ?? store.getState().sessionConfig?.connection_id ?? null,
+          provider_id: origin?.provider_id ?? store.getState().sessionConfig?.provider_id ?? null,
+          credential_type: origin?.credential_type ?? store.getState().sessionConfig?.credential_type ?? null,
+          credential_id: origin?.credential_id ?? store.getState().sessionConfig?.credential_id ?? null,
+          wire_protocol: origin?.wire_protocol ?? store.getState().sessionConfig?.wire_protocol ?? null,
           model: origin?.model ?? store.getState().sessionConfig?.model ?? null,
           reasoning_effort: origin?.reasoning_effort ?? store.getState().sessionConfig?.reasoning_effort ?? null,
           permission_mode: origin?.permission_mode ?? store.getState().sessionConfig?.permission_mode ?? "full-access",

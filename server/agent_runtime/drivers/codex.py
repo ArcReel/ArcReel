@@ -27,6 +27,8 @@ from lib.agent.permissions import (
     PermissionMode,
     resolve_effective_permission_mode,
 )
+from lib.agent.pricing import UpstreamApiBinding
+from lib.agent.protocols import validate_state_namespace
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.httpx_shared import default_ssl_context
@@ -209,16 +211,21 @@ def _oauth_codex_home(state_dir: str | None) -> Path | None:
     return None if path == (Path.home() / ".codex").resolve() else path
 
 
-def _api_codex_home(connection_id: int, data_root: Path) -> Path:
-    expected = data_root.resolve() / "runtime" / "codex-api-state" / str(connection_id)
+def _api_codex_home(state_namespace: str, data_root: Path) -> Path:
+    safe_ns = validate_state_namespace(state_namespace)
+    expected = data_root.resolve() / "runtime" / "codex-api-state" / safe_ns
     if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".codex").resolve()):
         raise ValueError("The Codex API state directory is outside managed storage")
     return expected
 
 
-def _connection_codex_home(connection: AgentConnection | None, data_root: Path) -> Path | None:
-    if connection is not None and connection.auth_mode == "api_key":
-        return _api_codex_home(connection.id, data_root)
+def _session_codex_home(
+    connection: AgentConnection | None,
+    api_binding: UpstreamApiBinding | None,
+    data_root: Path,
+) -> Path | None:
+    if api_binding is not None:
+        return _api_codex_home(api_binding.state_namespace, data_root)
     return _oauth_codex_home(connection.state_dir if connection else None)
 
 
@@ -620,16 +627,17 @@ class CodexSessionHandle:
 
     def _build_config_overrides_and_env(self) -> tuple[list[str], dict[str, str]]:
         conn = self._spec.connection
-        codex_home = _connection_codex_home(conn, self._spec.data_root)
+        api_binding = self._spec.api_binding
+        codex_home = _session_codex_home(conn, api_binding, self._spec.data_root)
         if codex_home is not None:
             codex_home.mkdir(parents=True, exist_ok=True)
 
         overrides: list[str] = []
         extra_env: dict[str, str] = {}
 
-        if conn is not None and conn.auth_mode == "api_key":
-            api_key = (conn.api_key or "").strip()
-            base_url = _normalize_openai_responses_base_url(conn.base_url or "")
+        if api_binding is not None:
+            api_key = api_binding.api_key.strip()
+            base_url = _normalize_openai_responses_base_url(api_binding.base_url)
             if api_key:
                 extra_env["ARCREEL_CODEX_API_KEY"] = api_key
             overrides.extend(
@@ -780,8 +788,8 @@ class CodexSessionHandle:
         )
         await self._write_json_line({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
-        is_subscription = self._spec.connection is not None and self._spec.connection.auth_mode == "subscription"
-        if is_subscription:
+        is_oauth = self._spec.connection is not None and self._spec.connection.auth_mode == "oauth"
+        if is_oauth:
             with contextlib.suppress(Exception):
                 acct_resp = await self._rpc_call("account/read", {"refreshToken": False}, deadline_seconds=10.0)
                 ref, _label, _tier = _account_ref_from_codex_account(acct_resp.get("account"))

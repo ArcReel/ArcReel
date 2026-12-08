@@ -1,22 +1,18 @@
 """供应商倍率：用户为一个供应商设置的价格系数，乘在这个供应商全部调用的参考费用上（docs/adr/0100）。
 
-供应商倍率是用户偏好，所有供应商（内置与自定义）都可以设置，不随官方同步下发。没有设置时默认为 1，按订阅计费的
-``ark-agent-plan`` 与 ComfyUI 协议的自定义供应商默认为 0。值存在 ``provider_config`` 表里这个供应商名下的 :data:`PROVIDER_MULTIPLIER_KEY` 键。
+供应商倍率是用户偏好，所有供应商（内置与自定义）都可以设置，不随官方同步下发。没有设置时默认为 1，自托管
+ComfyUI 协议的自定义供应商默认为 0。订阅制凭证由 ``billing_mode="subscription"`` 隔离，不再靠 0 倍率归零。
+值存在 ``provider_config`` 表里这个供应商名下的 :data:`PROVIDER_MULTIPLIER_KEY` 键。
 """
 
 import math
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lib.backends.providers import PROVIDER_ARK_AGENT_PLAN
 from lib.config.repository import ProviderConfigRepository
 
 PROVIDER_MULTIPLIER_KEY: Final = "price_multiplier"
-
-_DEFAULT_MULTIPLIERS: Final[Mapping[str, float]] = MappingProxyType({PROVIDER_ARK_AGENT_PLAN: 0.0})
 
 
 def default_provider_multiplier(provider_id: str, *, discovery_format: str | None = None) -> float:
@@ -25,12 +21,13 @@ def default_provider_multiplier(provider_id: str, *, discovery_format: str | Non
     ``discovery_format`` 是自定义供应商的模型发现协议：ComfyUI 协议的供应商跑在用户自己的机器上，名称也基本对应
     不上模型条目，默认倍率为 0，调用记 0 而不是未定价；用户按租用算力计价时可以改成非 0。
     """
+    del provider_id
     if discovery_format is not None:
         from lib.custom_provider.discovery_formats import is_comfyui_protocol
 
         if is_comfyui_protocol(discovery_format):
             return 0.0
-    return _DEFAULT_MULTIPLIERS.get(provider_id, 1.0)
+    return 1.0
 
 
 async def get_default_provider_multiplier(session: AsyncSession, provider_id: str) -> float:

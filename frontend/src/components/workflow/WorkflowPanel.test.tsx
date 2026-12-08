@@ -893,6 +893,15 @@ describe("WorkflowPanel 过期产物、任务与准入", () => {
                 cost_currency: "USD",
                 unpriced_count: 1,
               },
+              {
+                request_duration_seconds: 5, unit_count: 1, unit_ids: ["E1U4"],
+                cost_amount: null, cost_currency: null, subscription_count: 1,
+                api_equivalent_amount: 0.5, api_equivalent_currency: "USD",
+              },
+              {
+                request_duration_seconds: 10, unit_count: 1, unit_ids: ["E1U5"],
+                cost_amount: null, cost_currency: null, subscription_count: 1,
+              },
             ],
           },
         },
@@ -902,6 +911,8 @@ describe("WorkflowPanel 过期产物、任务与准入", () => {
     fireEvent.click(await screen.findByRole("button", { name: /制作进度/ }));
 
     expect(await screen.findByText("约 $1.60")).toBeInTheDocument();
+    expect(screen.getByText("套餐包含（等价参考约 $0.50）")).toBeInTheDocument();
+    expect(screen.getByText("套餐包含")).toBeInTheDocument();
     expect(screen.getByText("另有 1 个单元未定价，未计入")).toBeInTheDocument();
   });
 

@@ -22,13 +22,7 @@ function makeConfigResponse(
       text_backend_complex: "",
       video_generate_audio: true,
       video_poll_timeout_seconds: 3600,
-      anthropic_api_key: { is_set: true, masked: "sk-ant-***" },
-      anthropic_base_url: "",
-      anthropic_model: "",
-      anthropic_default_haiku_model: "",
-      anthropic_default_opus_model: "",
-      anthropic_default_sonnet_model: "",
-      claude_code_subagent_model: "",
+      agent_configured: true,
       agent_session_cleanup_delay_seconds: 300,
       agent_max_concurrent_sessions: 5,
       ...overrides,
@@ -199,7 +193,7 @@ describe("SystemConfigPage", () => {
   it("只缺内嵌 Agent 时，提示与侧栏标记只在「ArcReel Agent」分区，大厅的配置完整状态不受影响", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(
-      makeConfigResponse({ anthropic_api_key: { is_set: false, masked: null } }),
+      makeConfigResponse({ agent_configured: false }),
     );
     vi.spyOn(API, "getProviders").mockResolvedValue(makeProviders({ status: "ready" }));
 

@@ -116,13 +116,10 @@ async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -
     try:
         async with factory() as db:
             conn = await AgentConnectionRepository(db).create(
-                display_name="Primary API",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="anthropic",
+                display_name="Primary OAuth",
+                auth_mode="oauth",
+                billing_mode="subscription",
                 engine_kind="claude_code",
-                base_url="https://api.anthropic.com",
-                api_key="sk-ant-test-primary",
                 model="claude-sonnet-4-6",
             )
             await AgentConnectionRepository(db).set_active(conn.id)
@@ -174,13 +171,10 @@ async def test_reconnect_switch_keeps_live_handle_mcp_token_valid(tmp_path: Path
     try:
         async with factory() as db:
             conn = await AgentConnectionRepository(db).create(
-                display_name="Primary API",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="anthropic",
+                display_name="Primary OAuth",
+                auth_mode="oauth",
+                billing_mode="subscription",
                 engine_kind="claude_code",
-                base_url="https://api.anthropic.com",
-                api_key="sk-ant-test-primary",
                 model="claude-sonnet-4-6",
             )
             await AgentConnectionRepository(db).set_active(conn.id)
@@ -267,20 +261,37 @@ async def test_summary_branch_retry_with_same_client_key_replays_accepted_sessio
     engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
     service.session_manager.drivers.register(pi)
     try:
+        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+
         async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            cp = await CustomProviderRepository(db).create_provider(
                 display_name="Chat Gateway",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="openai_chat",
-                engine_kind="pi",
+                discovery_format="openai",
                 base_url="https://gateway.example/v1",
                 api_key="sk-chat",
+                models=[
+                    {
+                        "model_id": "gpt-4o-mini",
+                        "display_name": "GPT-4o Mini",
+                        "endpoint": "openai-chat",
+                        "is_default": True,
+                        "is_enabled": True,
+                    }
+                ],
             )
             await db.commit()
-            conn_id = conn.id
+            provider_id = f"custom-{cp.id}"
 
-        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+        res = await service.send_or_create(
+            "demo",
+            "start",
+            source_kind_provided=True,
+            source_kind="provider",
+            provider_id_provided=True,
+            provider_id=provider_id,
+            model_provided=True,
+            model="gpt-4o-mini",
+        )
         origin_id = res["session_id"]
         await _wait_idle(service, origin_id)
         opened_before = len(pi.opened_specs)
@@ -323,19 +334,36 @@ async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unkn
     engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
     service.session_manager.drivers.register(pi)
     try:
+        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+
         async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
+            cp = await CustomProviderRepository(db).create_provider(
                 display_name="Chat Gateway",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="openai_chat",
-                engine_kind="pi",
+                discovery_format="openai",
                 base_url="https://gateway.example/v1",
                 api_key="sk-chat",
+                models=[
+                    {
+                        "model_id": "gpt-4o-mini",
+                        "display_name": "GPT-4o Mini",
+                        "endpoint": "openai-chat",
+                        "is_default": True,
+                        "is_enabled": True,
+                    }
+                ],
             )
             await db.commit()
-            conn_id = conn.id
-        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
+            provider_id = f"custom-{cp.id}"
+        res = await service.send_or_create(
+            "demo",
+            "start",
+            source_kind_provided=True,
+            source_kind="provider",
+            provider_id_provided=True,
+            provider_id=provider_id,
+            model_provided=True,
+            model="gpt-4o-mini",
+        )
         origin_id = res["session_id"]
         await _wait_idle(service, origin_id)
 
@@ -384,11 +412,9 @@ async def test_negotiated_cold_resume_refusal_reaches_caller_as_capability_error
         async with factory() as db:
             conn = await AgentConnectionRepository(db).create(
                 display_name="Local ACP",
-                auth_mode="local_command",
-                billing_mode="unmetered",
-                protocol=None,
+                auth_mode="local_acp",
+                billing_mode="subscription",
                 engine_kind="acp",
-                engine_override=True,
             )
             await db.commit()
             conn_id = conn.id
@@ -423,13 +449,10 @@ async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_
     try:
         async with factory() as db:
             conn = await AgentConnectionRepository(db).create(
-                display_name="Responses Gateway",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="openai_responses",
+                display_name="Codex OAuth",
+                auth_mode="oauth",
+                billing_mode="subscription",
                 engine_kind="codex",
-                base_url="https://gateway.example/v1",
-                api_key="sk-responses",
             )
             await db.commit()
             conn_id = conn.id
@@ -440,7 +463,7 @@ async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_
         await service.session_manager.close_session(session_id, reason="force cold resume")
 
         async with factory() as db:
-            await AgentConnectionRepository(db).update(conn_id, engine_kind="pi", engine_override=True)
+            await AgentConnectionRepository(db).update(conn_id, engine_kind="pi")
             await db.commit()
 
         with pytest.raises(CrossEngineSwitchUnsupportedError):
@@ -478,20 +501,18 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
             repo = AgentConnectionRepository(db)
             c1 = await repo.create(
                 display_name="Sub 1",
-                auth_mode="subscription",
+                auth_mode="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref="claude.ai:org-1:acct-a",
                 account_label="user-a@example.com",
             )
             c2 = await repo.create(
-                display_name="Backup API",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="anthropic",
+                display_name="Backup Sub",
+                auth_mode="oauth",
+                billing_mode="subscription",
                 engine_kind="claude_code",
-                base_url="https://api.anthropic.com",
-                api_key="sk-ant-backup",
+                account_ref="claude.ai:org-9:acct-z",
             )
             await repo.set_active(c2.id)
             await db.commit()
@@ -568,7 +589,7 @@ async def test_permission_mode_fail_closed_and_env_secret_isolation(tmp_path: Pa
         async with factory() as db:
             conn = await AgentConnectionRepository(db).create(
                 display_name="Sub Conn",
-                auth_mode="subscription",
+                auth_mode="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref="claude.ai:org-test:acct1",
@@ -619,32 +640,38 @@ async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_pat
     )
     engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
     try:
+        from lib.db.repositories.credential_repository import CredentialRepository
+
         async with factory() as db:
             repo = AgentConnectionRepository(db)
             sub_conn = await repo.create(
                 display_name="Claude Sub",
-                auth_mode="subscription",
+                auth_mode="oauth",
                 billing_mode="subscription",
                 engine_kind="claude_code",
                 account_ref="claude.ai:org-test:acct1",
             )
-            metered_conn = await repo.create(
-                display_name="Anthropic Metered",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="anthropic",
-                engine_kind="claude_code",
-                base_url="https://api.anthropic.com",
+            await CredentialRepository(db).create(
+                provider="anthropic",
+                name="Anthropic Metered",
                 api_key="sk-ant-metered",
-                model="claude-sonnet-4-6",
+                billing_mode="metered",
             )
-            await repo.set_active(metered_conn.id)
             await db.commit()
-            sub_id, metered_id = sub_conn.id, metered_conn.id
+            sub_id = sub_conn.id
 
         r1 = await service.send_or_create("demo", "sub turn", connection_id_provided=True, connection_id=sub_id)
         await _wait_idle(service, r1["session_id"])
-        r2 = await service.send_or_create("demo", "metered turn", connection_id_provided=True, connection_id=metered_id)
+        r2 = await service.send_or_create(
+            "demo",
+            "metered turn",
+            source_kind_provided=True,
+            source_kind="provider",
+            provider_id_provided=True,
+            provider_id="anthropic",
+            model_provided=True,
+            model="claude-sonnet-4-6",
+        )
         await _wait_idle(service, r2["session_id"])
 
         async with factory() as db:
@@ -683,13 +710,10 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
     try:
         async with factory() as db:
             conn = await AgentConnectionRepository(db).create(
-                display_name="API",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="anthropic",
+                display_name="OAuth",
+                auth_mode="oauth",
+                billing_mode="subscription",
                 engine_kind="claude_code",
-                base_url="https://api.anthropic.com",
-                api_key="sk-ant-test",
             )
             await AgentConnectionRepository(db).set_active(conn.id)
             await db.commit()
@@ -830,19 +854,16 @@ async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(
     loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
 
     try:
+        from lib.db.repositories.credential_repository import CredentialRepository
+
         async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
-                display_name="API",
-                auth_mode="api_key",
+            await CredentialRepository(db).create(
+                provider="anthropic",
+                name="Anthropic Metered",
+                api_key="sk-ant-delegated-test",
                 billing_mode="metered",
-                protocol="anthropic",
-                engine_kind="claude_code",
-                base_url="https://api.anthropic.com",
-                api_key="sk-ant-test",
             )
-            await AgentConnectionRepository(db).set_active(conn.id)
             await db.commit()
-            conn_id = conn.id
 
         archived = await service.meta_store.create(
             "demo",
@@ -856,7 +877,20 @@ async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(
         with pytest.raises(SessionArchivedError):
             await service.update_session_config("demo", archived.id, model_provided=True, model="claude-opus-4-6")
 
-        r = await service.send_or_create("demo", "need-approval", connection_id_provided=True, connection_id=conn_id)
+        r = await service.send_or_create(
+            "demo",
+            "need-approval",
+            source_kind_provided=True,
+            source_kind="provider",
+            provider_id_provided=True,
+            provider_id="anthropic",
+            model_provided=True,
+            model="claude-sonnet-4-6",
+            wire_protocol_provided=True,
+            wire_protocol="anthropic",
+            engine_kind_provided=True,
+            engine_kind="claude_code",
+        )
         session_id = r["session_id"]
 
         manager = service.session_manager

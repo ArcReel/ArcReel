@@ -1,48 +1,63 @@
-export type AgentAuthMode = "subscription" | "api_key";
+export type AgentAuthMode = "oauth" | "local_acp";
 export type AgentBillingMode = "metered" | "subscription";
+export type AgentSourceKind = "provider" | "direct";
+export type AgentCredentialType = "builtin" | "custom";
 export type AgentWireProtocol = "anthropic" | "openai_responses" | "openai_chat" | "gemini";
-
-export interface PresetProvider {
-  id: string;
-  display_name: string;
-  icon_key: string;
-  messages_url: string;
-  discovery_url: string | null;
-  default_model: string;
-  suggested_models: string[];
-  docs_url: string | null;
-  api_key_url: string | null;
-  notes: string | null;
-  api_key_pattern: string | null;
-  is_recommended: boolean;
-}
-
-export interface PresetProvidersResponse {
-  providers: PresetProvider[];
-  custom_sentinel_id: string;
-}
 
 export interface ProtocolRoute {
   protocol: AgentWireProtocol;
   default_engine_kind: string;
   supported_engine_kinds: string[];
   available_engine_kinds: string[];
-  supports_presets: boolean;
 }
 
 export interface ProtocolsResponse {
   protocols: ProtocolRoute[];
 }
 
-export type AgentConnectionTier = "model" | "haiku" | "sonnet" | "opus" | "subagent";
+export interface AgentEngineRouteOption {
+  engine_kind: string;
+  wire_protocol: AgentWireProtocol;
+}
 
-export interface AgentConnectionTierStatus {
-  tier: AgentConnectionTier;
-  model_name: string | null;
-  entry_display_name: string | null;
-  manually_bound: boolean;
-  binding_stale: boolean;
-  priced: boolean;
+export interface AgentModelOption {
+  model_id: string;
+  display_name: string;
+  default_wire_protocol: AgentWireProtocol;
+  default_engine_kind: string;
+  engine_options: AgentEngineRouteOption[];
+}
+
+export interface AgentProviderGroup {
+  vendor_id: string;
+  vendor_name: string;
+  provider_id: string;
+  provider_name: string;
+  plan_label: string | null;
+  credential_type: AgentCredentialType;
+  credential_id: number;
+  credential_label: string | null;
+  billing_mode: AgentBillingMode;
+  models: AgentModelOption[];
+}
+
+export interface AgentDirectConnectionOption {
+  id: number;
+  display_name: string;
+  auth_mode: AgentAuthMode;
+  engine_kind: string;
+  billing_mode: AgentBillingMode;
+  preset_id: string | null;
+  account_label: string | null;
+  plan_tier: string | null;
+  model: string | null;
+  cli_path: string | null;
+  is_active: boolean;
+}
+
+export interface AgentModelOptionsResponse {
+  direct_connections: AgentDirectConnectionOption[];
+  provider_groups: AgentProviderGroup[];
 }
 
 export interface AgentConnection {
@@ -50,13 +65,8 @@ export interface AgentConnection {
   display_name: string;
   auth_mode: AgentAuthMode;
   billing_mode: AgentBillingMode;
-  protocol: AgentWireProtocol | null;
   engine_kind: string;
-  engine_override: boolean;
   preset_id: string | null;
-  icon_key: string | null;
-  base_url: string | null;
-  api_key_masked: string | null;
   account_ref: string | null;
   account_label: string | null;
   plan_tier: string | null;
@@ -64,12 +74,6 @@ export interface AgentConnection {
   cli_args?: string[] | null;
   state_dir: string | null;
   model: string | null;
-  haiku_model: string | null;
-  sonnet_model: string | null;
-  opus_model: string | null;
-  subagent_model: string | null;
-  multiplier: number;
-  tiers: AgentConnectionTierStatus[];
   is_active: boolean;
   created_at: string | null;
 }
@@ -78,12 +82,8 @@ export interface CreateAgentConnectionRequest {
   display_name?: string | null;
   auth_mode?: AgentAuthMode;
   billing_mode?: AgentBillingMode | null;
-  protocol?: AgentWireProtocol | null;
   engine_kind?: string | null;
   preset_id?: string | null;
-  base_url?: string | null;
-  api_key?: string;
-  from_custom_provider_id?: number;
   account_ref?: string | null;
   account_label?: string | null;
   plan_tier?: string | null;
@@ -91,17 +91,11 @@ export interface CreateAgentConnectionRequest {
   cli_args?: string[] | null;
   state_dir?: string | null;
   model?: string | null;
-  haiku_model?: string | null;
-  sonnet_model?: string | null;
-  opus_model?: string | null;
-  subagent_model?: string | null;
-  multiplier?: number;
-  tier_bindings?: Partial<Record<AgentConnectionTier, string | null>>;
   activate?: boolean | null;
 }
 
 export type UpdateAgentConnectionRequest = Partial<
-  Omit<CreateAgentConnectionRequest, "auth_mode" | "protocol" | "preset_id" | "activate" | "from_custom_provider_id">
+  Omit<CreateAgentConnectionRequest, "auth_mode" | "preset_id" | "activate">
 >;
 
 export interface AccountLimitWindow {
@@ -171,6 +165,7 @@ export type DiagnosisCode =
   | "timeout"
   | "cli_missing"
   | "oauth_not_logged_in"
+  | "acp_handshake_failed"
   | "unknown";
 
 export interface SuggestionAction {
@@ -184,14 +179,6 @@ export interface TestConnectionResponse {
   diagnosis: DiagnosisCode | null;
   suggestion: SuggestionAction | null;
   messages_url: string;
-}
-
-export interface TestConnectionRequest {
-  protocol?: AgentWireProtocol | null;
-  preset_id?: string | null;
-  base_url?: string | null;
-  api_key: string;
-  model?: string | null;
 }
 
 export type AcpDistributionPolicy = "managed_verified" | "manual_confirm";

@@ -26,7 +26,9 @@ export interface UsageRecordView {
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
+  billingMode: "metered" | "subscription";
   costAmount: number | null;
+  apiEquivalentCost: number | null;
   unpricedReason: string | null;
   currency: string;
 }
@@ -50,7 +52,9 @@ export function usageRecordToView(record: UsageRecord): UsageRecordView {
     startedAt: record.started_at,
     finishedAt: record.finished_at,
     durationMs: record.duration_ms,
+    billingMode: record.billing_mode === "subscription" ? "subscription" : "metered",
     costAmount: record.cost_amount,
+    apiEquivalentCost: record.api_equivalent_cost ?? null,
     unpricedReason: record.unpriced_reason,
     currency: record.currency,
   };
@@ -114,7 +118,9 @@ export function taskToUsageRecordView(task: TaskItem): UsageRecordView | null {
     startedAt: task.started_at ?? task.queued_at,
     finishedAt: null,
     durationMs: null,
+    billingMode: "metered",
     costAmount: 0,
+    apiEquivalentCost: null,
     unpricedReason: null,
     currency: "USD",
   };

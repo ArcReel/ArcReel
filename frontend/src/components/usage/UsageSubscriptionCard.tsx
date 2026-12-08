@@ -77,30 +77,49 @@ export function UsageSubscriptionCard({ summary }: UsageSubscriptionCardProps) {
       </div>
 
       {sub && sub.calls > 0 && (
-        <dl className="grid grid-cols-2 gap-3 text-xs @2xl/page:grid-cols-4">
-          <div className="flex flex-col gap-0.5">
-            <dt className="text-muted-foreground">{t("usage_subscription_input_tokens")}</dt>
-            <dd className="num text-base font-medium text-foreground">
-              {formatTokenAmount(sub.input_tokens, i18n.language, t)}
-            </dd>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <dt className="text-muted-foreground">{t("usage_subscription_output_tokens")}</dt>
-            <dd className="num text-base font-medium text-foreground">
-              {formatTokenAmount(sub.output_tokens, i18n.language, t)}
-            </dd>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <dt className="text-muted-foreground">{t("usage_subscription_cache_tokens")}</dt>
-            <dd className="num text-base font-medium text-foreground">
-              {formatTokenAmount(sub.cache_read_tokens + sub.cache_write_tokens, i18n.language, t)}
-            </dd>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <dt className="text-muted-foreground">{t("usage_subscription_api_equivalent")}</dt>
-            <dd className="num text-base font-medium text-muted-foreground">{equivText}</dd>
-          </div>
-        </dl>
+        <div className="flex flex-col gap-2">
+          <dl className="grid grid-cols-2 gap-3 text-xs @2xl/page:grid-cols-4">
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-muted-foreground">{t("usage_subscription_input_tokens")}</dt>
+              <dd className="num text-base font-medium text-foreground">
+                {formatTokenAmount(sub.input_tokens, i18n.language, t)}
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-muted-foreground">{t("usage_subscription_output_tokens")}</dt>
+              <dd className="num text-base font-medium text-foreground">
+                {formatTokenAmount(sub.output_tokens, i18n.language, t)}
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-muted-foreground">{t("usage_subscription_cache_tokens")}</dt>
+              <dd className="num text-base font-medium text-foreground">
+                {formatTokenAmount(sub.cache_read_tokens + sub.cache_write_tokens, i18n.language, t)}
+              </dd>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <dt className="text-muted-foreground">{t("usage_subscription_api_equivalent")}</dt>
+              <dd className="num text-base font-medium text-muted-foreground">{equivText}</dd>
+            </div>
+          </dl>
+          {(sub.media_calls ?? 0) > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>{t("usage_subscription_calls_text", { count: sub.text_calls ?? 0 })}</span>
+              {(sub.image_calls ?? 0) > 0 && (
+                <span>{t("usage_subscription_calls_image", { count: sub.image_calls ?? 0 })}</span>
+              )}
+              {(sub.video_calls ?? 0) > 0 && (
+                <span>{t("usage_subscription_calls_video", { count: sub.video_calls ?? 0 })}</span>
+              )}
+              {(sub.audio_calls ?? 0) > 0 && (
+                <span>{t("usage_subscription_calls_audio", { count: sub.audio_calls ?? 0 })}</span>
+              )}
+            </div>
+          )}
+          {equivEntries.length > 0 && (
+            <p className="text-xs text-muted-foreground">{t("usage_subscription_equivalent_disclaimer")}</p>
+          )}
+        </div>
       )}
 
       {refreshFailed && (

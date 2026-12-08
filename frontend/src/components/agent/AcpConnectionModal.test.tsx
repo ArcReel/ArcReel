@@ -93,8 +93,6 @@ describe("ACP & Antigravity connection modal", () => {
       if (!route) return Response.json({ detail: "Not found" }, { status: 404 });
       return Response.json(await route(request));
     });
-    respondAt("GET", "/custom-providers", () => ({ providers: [] }));
-    respondAt("GET", "/agent/protocols", () => ({ protocols: [] }));
     respondAt("GET", "/agent/acp/registry", () => registryPayload);
     respondAt("GET", "/agent/oauth/probe", (req) => {
       const engine = new URL(req.url).searchParams.get("engine_kind");
@@ -106,15 +104,12 @@ describe("ACP & Antigravity connection modal", () => {
     vi.unstubAllGlobals();
   });
 
-  it("switches to Antigravity (ACP), probes engine_kind=acp, and submits shared ACP connection", async () => {
+  it("switches to Antigravity (ACP), probes engine_kind=acp, and submits OAuth ACP connection", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
-    render(
-      <AddCredentialModal open presets={[]} customSentinelId="__custom__" onSubmit={onSubmit} onClose={onClose} />,
-    );
+    render(<AddCredentialModal open onSubmit={onSubmit} onClose={onClose} />);
 
-    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
-    fireEvent.click(screen.getByTestId("sub-engine-antigravity"));
+    fireEvent.click(screen.getByTestId("oauth-engine-antigravity"));
 
     expect(await screen.findByText(/已检测到登录账号：creator@gmail\.com/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
@@ -122,7 +117,7 @@ describe("ACP & Antigravity connection modal", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        auth_mode: "subscription",
+        auth_mode: "oauth",
         billing_mode: "subscription",
         engine_kind: "acp",
         preset_id: "antigravity",
@@ -134,12 +129,9 @@ describe("ACP & Antigravity connection modal", () => {
 
   it("builds a custom local ACP connection with literal argv array", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
-    render(
-      <AddCredentialModal open presets={[]} customSentinelId="__custom__" onSubmit={onSubmit} onClose={vi.fn()} />,
-    );
+    render(<AddCredentialModal open onSubmit={onSubmit} onClose={vi.fn()} />);
 
-    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
-    fireEvent.click(screen.getByTestId("sub-engine-acp-local"));
+    fireEvent.click(screen.getByTestId("auth-mode-local-acp"));
 
     fireEvent.change(screen.getByTestId("acp-command-input"), { target: { value: "/usr/local/bin/my-acp" } });
     fireEvent.click(screen.getByTestId("acp-add-arg"));
@@ -152,7 +144,7 @@ describe("ACP & Antigravity connection modal", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
-        auth_mode: "subscription",
+        auth_mode: "local_acp",
         engine_kind: "acp",
         preset_id: "acp-custom",
         display_name: "My Local ACP",
@@ -162,44 +154,29 @@ describe("ACP & Antigravity connection modal", () => {
     );
   });
 
-  it.each(["antigravity", "acp-local"])("submits an API key after selecting the %s subscription", async (choice) => {
-    respondAt("GET", "/agent/protocols", () => ({
-      protocols: [{
-        protocol: "anthropic", default_engine_kind: "claude_code", supported_engine_kinds: ["claude_code"],
-        available_engine_kinds: ["claude_code"], supports_presets: true,
-      }],
-    }));
-    const onSubmit = vi.fn();
-    render(<AddCredentialModal open presets={[]} customSentinelId="__custom__" onSubmit={onSubmit} onClose={vi.fn()} />);
-
-    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
-    fireEvent.click(screen.getByTestId(`sub-engine-${choice}`));
-    fireEvent.click(screen.getByTestId("auth-mode-api-key"));
-    await screen.findByTestId("protocol-chip-anthropic");
-    fireEvent.change(screen.getByLabelText(/代理地址/), { target: { value: "https://example.com" } });
-    fireEvent.change(screen.getByLabelText(/密钥/), { target: { value: "example-key" } });
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ auth_mode: "api_key", preset_id: "__custom__" }));
-  });
-
   it("keeps the selected registry entry's pending install when an earlier install completes", async () => {
     const gemini = registryPayload.entries[1];
     const opencode = { ...gemini, entry_id: "opencode", display_name: "OpenCode", command: "opencode" };
     respondAt("GET", "/agent/acp/registry", () => ({ entries: [gemini, opencode] }));
     const first = createDeferred<void>();
     const second = createDeferred<void>();
-    for (const [entry, pending] of [[gemini, first], [opencode, second]] as const) {
+    for (const [entry, pending] of [
+      [gemini, first],
+      [opencode, second],
+    ] as const) {
       respondAt("POST", `/agent/acp/registry/${entry.entry_id}/install`, async () => {
         await pending.promise;
         return {
-          entry_id: entry.entry_id, status: "manual_confirmed", install_hint: `install-${entry.entry_id}`,
-          job_id: null, allow_silent_auto_update: false,
+          entry_id: entry.entry_id,
+          status: "manual_confirmed",
+          install_hint: `install-${entry.entry_id}`,
+          job_id: null,
+          allow_silent_auto_update: false,
         };
       });
     }
-    render(<AddCredentialModal open presets={[]} customSentinelId="__custom__" onSubmit={vi.fn()} onClose={vi.fn()} />);
-    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
-    fireEvent.click(screen.getByTestId("sub-engine-acp-local"));
+    render(<AddCredentialModal open onSubmit={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("auth-mode-local-acp"));
     for (const entry of [gemini, opencode]) {
       fireEvent.click(await screen.findByTestId(`acp-registry-entry-${entry.entry_id}`));
       fireEvent.click(screen.getByTestId("acp-confirm-unverified"));
@@ -222,12 +199,9 @@ describe("ACP & Antigravity connection modal", () => {
       allow_silent_auto_update: false,
     }));
 
-    render(
-      <AddCredentialModal open presets={[]} customSentinelId="__custom__" onSubmit={vi.fn()} onClose={vi.fn()} />,
-    );
+    render(<AddCredentialModal open onSubmit={vi.fn()} onClose={vi.fn()} />);
 
-    fireEvent.click(screen.getByTestId("auth-mode-subscription"));
-    fireEvent.click(screen.getByTestId("sub-engine-acp-local"));
+    fireEvent.click(screen.getByTestId("auth-mode-local-acp"));
 
     fireEvent.click(await screen.findByTestId("acp-registry-entry-gemini-cli-acp"));
     const installBtn = screen.getByTestId("acp-install-registry-entry");

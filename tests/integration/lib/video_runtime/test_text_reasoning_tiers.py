@@ -64,7 +64,10 @@ async def api_client(db_factory, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
         async with db_factory() as session:
             yield session
 
+    from server.auth import CurrentUserInfo, get_current_user
+
     test_app.dependency_overrides[get_async_session] = _override_session
+    test_app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="creator", role="admin")
     transport = httpx2.ASGITransport(app=test_app)
     async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
         yield client

@@ -71,6 +71,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.speech.narration_config import TTS_BACKEND_FIELD, TTS_GROUP_FIELDS
+from server.auth import reject_embedded_agent
 from server.i18n import Translator
 from server.routers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
 
@@ -307,11 +308,6 @@ class DiscoverResponse(BaseModel):
     models: list[dict] = []
     not_applicable: bool = False
     reason: str | None = None
-
-
-class DiscoverAnthropicRequest(BaseModel):
-    base_url: str | None = None
-    api_key: str | None = None
 
 
 class EndpointDescriptor(BaseModel):
@@ -1297,7 +1293,7 @@ async def get_endpoint_definition(endpoint_key: str, _t: Translator) -> dict[str
     return dict(spec.definition)
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(reject_embedded_agent)])
 async def create_provider(
     body: CreateProviderRequest,
     request: Request,
@@ -1357,7 +1353,7 @@ async def get_provider(
     )
 
 
-@router.patch("/{provider_id}")
+@router.patch("/{provider_id}", dependencies=[Depends(reject_embedded_agent)])
 async def update_provider(
     provider_id: int,
     body: UpdateProviderRequest,
@@ -1395,7 +1391,7 @@ async def update_provider(
     )
 
 
-@router.put("/{provider_id}")
+@router.put("/{provider_id}", dependencies=[Depends(reject_embedded_agent)])
 async def full_update_provider(
     provider_id: int,
     body: FullUpdateProviderRequest,
@@ -1461,7 +1457,7 @@ async def full_update_provider(
     )
 
 
-@router.delete("/{provider_id}", status_code=204)
+@router.delete("/{provider_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
 async def delete_provider(
     provider_id: int,
     request: Request,
@@ -1481,49 +1477,13 @@ async def delete_provider(
     await run_sync_transaction(_cleanup_project_refs, prefix, _PROJECT_BACKEND_KEYS)
 
 
-@router.post("/discover")
+@router.post("/discover", dependencies=[Depends(reject_embedded_agent)])
 async def discover_models_endpoint(
     body: ConnectivityCheckRequest,
     _t: Translator,
 ):
     """模型发现：根据 discovery_format + base_url + api_key 查询可用模型。"""
     return await _run_discover(body.discovery_format, body.base_url, body.api_key, _t)
-
-
-@router.post("/discover-anthropic", response_model=DiscoverResponse)
-async def discover_anthropic_models_endpoint(
-    body: DiscoverAnthropicRequest,
-    _t: Translator,
-    session: AsyncSession = Depends(get_async_session),
-):
-    """Anthropic 协议模型发现：Agent 配置专用。
-
-    凭据缺失时 fallback 到 active credential（AgentCredentialRepository）。
-    """
-    body_key = (body.api_key or "").strip()
-    needs_key = not body_key
-    needs_url = body.base_url is None
-
-    cred = None
-    if needs_key or needs_url:
-        from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
-
-        cred = await AgentConnectionRepository(session).get_active()
-
-    api_key = body_key if not needs_key else ((cred.api_key or "") if cred else "").strip()
-    if not api_key:
-        raise HTTPException(status_code=400, detail=_t("anthropic_discovery_no_key"))
-
-    base_url = body.base_url if not needs_url else (_credential_discovery_base(cred) if cred else None)
-    if base_url:
-        from lib.config.url_utils import InvalidAnthropicBaseUrlError, validate_anthropic_base_url
-
-        try:
-            base_url = validate_anthropic_base_url(base_url)
-        except InvalidAnthropicBaseUrlError as exc:
-            raise HTTPException(status_code=422, detail=_t("agent_base_url_invalid")) from exc
-
-    return await _run_discover("anthropic", base_url, api_key, _t)
 
 
 async def discover_custom_provider_models(
@@ -1538,7 +1498,7 @@ async def discover_custom_provider_models(
     return await _run_discover(provider.discovery_format, provider.base_url, provider.api_key, _t)
 
 
-@router.post("/test", response_model=ConnectivityCheckResponse)
+@router.post("/test", response_model=ConnectivityCheckResponse, dependencies=[Depends(reject_embedded_agent)])
 async def check_connectivity(
     body: ConnectivityCheckRequest,
     _t: Translator,
@@ -1549,7 +1509,11 @@ async def check_connectivity(
     )
 
 
-@router.post("/{provider_id}/test", response_model=ConnectivityCheckResponse)
+@router.post(
+    "/{provider_id}/test",
+    response_model=ConnectivityCheckResponse,
+    dependencies=[Depends(reject_embedded_agent)],
+)
 async def check_connectivity_by_id(
     provider_id: int, _t: Translator, session: AsyncSession = Depends(get_async_session)
 ) -> ConnectivityCheckResponse:
@@ -1561,21 +1525,6 @@ async def check_connectivity_by_id(
     return connectivity_response_from_result(
         await run_custom_connectivity_check(provider.discovery_format, provider.base_url, provider.api_key, _t)
     )
-
-
-def _credential_discovery_base(cred: Any) -> str | None:
-    """激活凭证用于模型发现的根地址。
-
-    预设凭证未覆盖 base_url（存储值仍等于预设 ``messages_url``）时，模型列表按预设目录的
-    ``discovery_url`` 取（DeepSeek 的列表不在 messages 根之下）；自定义或已覆盖的凭证按存储值。
-    与前端凭证表单「预填值不算覆盖」同一规则。
-    """
-    from lib.agent.agent_provider_catalog import get_preset
-
-    preset = get_preset(cred.preset_id) if cred.preset_id else None
-    if preset is not None and cred.base_url == preset.messages_url:
-        return preset.discovery_url or preset.messages_url
-    return cred.base_url
 
 
 async def _run_discover(

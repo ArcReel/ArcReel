@@ -1013,6 +1013,7 @@ MESSAGES = {
     "agent_capability_unsupported_queue_withdrawal": "Выбранный движок агента ({engine}) не может отозвать сообщение из очереди.",
     "agent_capability_unsupported_interrupt": "Выбранный движок агента ({engine}) не может прервать текущий ответ.",
     "agent_session_busy_switch_blocked": "Невозможно изменить настройки сессии во время выполнения или при наличии сообщений в очереди. Дождитесь завершения.",
+    "agent_session_busy_credential_rotated": "Учётные данные этой сессии были обновлены во время выполнения хода. Сначала обработайте ожидающие запросы на подтверждение, дождитесь завершения хода и повторите попытку.",
     "agent_reasoning_effort_unsupported_with_allowed": "Модель {model} не поддерживает уровень рассуждения {effort}. Выберите доступный уровень: {allowed}.",
     "agent_reasoning_effort_unsupported_none": "Модель {model} не поддерживает явное задание уровня рассуждения {effort}. Выберите значение по умолчанию.",
     "agent_session_config_switch_failed": "Не удалось применить новые настройки сессии. Прежние настройки сохранены.",
