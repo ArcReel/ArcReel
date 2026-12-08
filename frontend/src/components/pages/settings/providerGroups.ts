@@ -1,119 +1,100 @@
 import type { ProviderInfo } from "@/types";
 
-export interface ProviderVendorChannelSpec {
-  providerId: string;
-  tabLabelKey: string;
-}
-
-export interface ProviderVendorGroupSpec {
-  id: string;
-  labelKey: string;
-  iconProviderId: string;
-  channels: readonly ProviderVendorChannelSpec[];
-}
-
 export interface ProviderChannelOption {
   providerId: string;
-  tabLabelKey: string;
+  tabLabel: string;
   credentialCount: number;
 }
 
-interface PresetRailEntryBase {
+export interface PresetRailEntry {
   railItemId: string;
   iconProviderId: string;
+  displayName: string;
   credentialCount: number;
   targetProviderId: string;
 }
 
-export type PresetRailEntry =
-  | (PresetRailEntryBase & { labelKey: string; displayName?: never })
-  | (PresetRailEntryBase & { displayName: string; labelKey?: never });
-
-export const PROVIDER_VENDOR_GROUPS: readonly ProviderVendorGroupSpec[] = [
-  {
-    id: "gemini",
-    labelKey: "provider_vendor_gemini",
-    iconProviderId: "gemini-aistudio",
-    channels: [
-      { providerId: "gemini-aistudio", tabLabelKey: "provider_channel_gemini_aistudio" },
-      { providerId: "gemini-vertex", tabLabelKey: "provider_channel_gemini_vertex" },
-    ],
-  },
-  {
-    id: "ark",
-    labelKey: "provider_vendor_ark",
-    iconProviderId: "ark",
-    channels: [
-      { providerId: "ark", tabLabelKey: "provider_channel_ark_payg" },
-      { providerId: "ark-agent-plan", tabLabelKey: "provider_channel_ark_agent_plan" },
-    ],
-  },
-];
-
-const GROUP_BY_PROVIDER_ID = new Map<string, ProviderVendorGroupSpec>(
-  PROVIDER_VENDOR_GROUPS.flatMap((group) => group.channels.map((channel) => [channel.providerId, group] as const)),
-);
+interface DynamicVendorGroup {
+  vendorId: string;
+  displayName: string;
+  iconProviderId: string;
+  channels: ProviderChannelOption[];
+}
 
 function presetRailId(providerId: string): string {
   return `preset:${providerId}`;
 }
 
-function vendorRailId(groupId: string): string {
-  return `preset-vendor:${groupId}`;
+function vendorRailId(vendorId: string): string {
+  return `preset-vendor:${vendorId}`;
 }
 
-function toProviderMap(providers: readonly ProviderInfo[]): Map<string, ProviderInfo> {
-  return new Map(providers.map((provider) => [provider.id, provider]));
+function groupByVendor(providers: readonly ProviderInfo[]): Map<string, DynamicVendorGroup> {
+  const grouped = new Map<string, ProviderInfo[]>();
+  for (const provider of providers) {
+    const key = provider.vendor_id || provider.id;
+    const list = grouped.get(key);
+    if (list) list.push(provider);
+    else grouped.set(key, [provider]);
+  }
+  const result = new Map<string, DynamicVendorGroup>();
+  for (const [vendorId, items] of grouped.entries()) {
+    const first = items[0];
+    result.set(vendorId, {
+      vendorId,
+      displayName: first.vendor_name || first.display_name,
+      iconProviderId: first.vendor_icon || first.id,
+      channels: items.map((item) => ({
+        providerId: item.id,
+        tabLabel: item.plan_label || item.display_name,
+        credentialCount: item.credential_count,
+      })),
+    });
+  }
+  return result;
 }
 
-function resolveActiveGroup(
+function resolveMultiChannelGroup(
+  providers: readonly ProviderInfo[],
   providerId: string,
-  providerMap: ReadonlyMap<string, ProviderInfo>,
-): { group: ProviderVendorGroupSpec; channels: ProviderChannelOption[] } | null {
-  const group = GROUP_BY_PROVIDER_ID.get(providerId);
-  if (!group) return null;
-  const channels = group.channels.flatMap((channel) => {
-    const info = providerMap.get(channel.providerId);
-    if (!info) return [];
-    return [
-      {
-        providerId: channel.providerId,
-        tabLabelKey: channel.tabLabelKey,
-        credentialCount: info.credential_count,
-      },
-    ];
-  });
-  return channels.length >= 2 ? { group, channels } : null;
+): DynamicVendorGroup | null {
+  const provider = providers.find((item) => item.id === providerId);
+  if (!provider) return null;
+  const vendorId = provider.vendor_id || provider.id;
+  const group = groupByVendor(providers).get(vendorId);
+  return group && group.channels.length >= 2 ? group : null;
 }
 
 export function buildPresetRailEntries(
   providers: readonly ProviderInfo[],
   activeProviderId: string | null,
 ): PresetRailEntry[] {
-  const providerMap = toProviderMap(providers);
-  const emittedGroups = new Set<string>();
+  const groups = groupByVendor(providers);
+  const emittedVendors = new Set<string>();
   const entries: PresetRailEntry[] = [];
 
   for (const provider of providers) {
-    const activeGroup = resolveActiveGroup(provider.id, providerMap);
-    if (activeGroup) {
-      const { group, channels } = activeGroup;
-      if (emittedGroups.has(group.id)) continue;
-      emittedGroups.add(group.id);
-      const stayOnCurrent = activeProviderId !== null && channels.some((ch) => ch.providerId === activeProviderId);
+    const vendorId = provider.vendor_id || provider.id;
+    if (emittedVendors.has(vendorId)) continue;
+    emittedVendors.add(vendorId);
+
+    const group = groups.get(vendorId);
+    if (group && group.channels.length >= 2) {
+      const stayOnCurrent =
+        activeProviderId !== null && group.channels.some((ch) => ch.providerId === activeProviderId);
       entries.push({
-        railItemId: vendorRailId(group.id),
+        railItemId: vendorRailId(vendorId),
         iconProviderId: group.iconProviderId,
-        labelKey: group.labelKey,
-        credentialCount: channels.reduce((sum, ch) => sum + ch.credentialCount, 0),
-        targetProviderId: stayOnCurrent ? activeProviderId : channels[0].providerId,
+        displayName: group.displayName,
+        credentialCount: group.channels.reduce((sum, ch) => sum + ch.credentialCount, 0),
+        targetProviderId: stayOnCurrent ? activeProviderId : group.channels[0].providerId,
       });
       continue;
     }
 
     entries.push({
       railItemId: presetRailId(provider.id),
-      iconProviderId: provider.id,
+      iconProviderId: provider.vendor_icon || provider.id,
       displayName: provider.display_name,
       credentialCount: provider.credential_count,
       targetProviderId: provider.id,
@@ -124,13 +105,13 @@ export function buildPresetRailEntries(
 }
 
 export function resolvePresetRailActiveId(providers: readonly ProviderInfo[], providerId: string): string {
-  const activeGroup = resolveActiveGroup(providerId, toProviderMap(providers));
-  return activeGroup ? vendorRailId(activeGroup.group.id) : presetRailId(providerId);
+  const group = resolveMultiChannelGroup(providers, providerId);
+  return group ? vendorRailId(group.vendorId) : presetRailId(providerId);
 }
 
 export function resolveVendorChannels(
   providers: readonly ProviderInfo[],
   providerId: string,
 ): ProviderChannelOption[] | undefined {
-  return resolveActiveGroup(providerId, toProviderMap(providers))?.channels;
+  return resolveMultiChannelGroup(providers, providerId)?.channels;
 }

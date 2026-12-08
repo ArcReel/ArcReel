@@ -53,6 +53,13 @@ describe("urlPreviewFor", () => {
       "https://generativelanguage.googleapis.com/v1beta/models",
     );
   });
+  it("anthropic normalizes root, /v1, and /v1/messages to /v1/models", () => {
+    expect(urlPreviewFor("anthropic", "https://api.anthropic.com")).toBe("https://api.anthropic.com/v1/models");
+    expect(urlPreviewFor("anthropic", "https://relay.example.com/v1")).toBe("https://relay.example.com/v1/models");
+    expect(urlPreviewFor("anthropic", "https://relay.example.com/v1/messages")).toBe(
+      "https://relay.example.com/v1/models",
+    );
+  });
   it("empty base_url returns null", () => {
     expect(urlPreviewFor("openai", "")).toBeNull();
     expect(urlPreviewFor("google", "  ")).toBeNull();

@@ -51,6 +51,13 @@ from lib.backends.probe_clients import (
     validate_probe_base_url,
 )
 from lib.backends.vidu_shared import probe_vidu_connection
+from lib.config.anthropic_probe import anthropic_auth_headers
+from lib.config.url_utils import (
+    OFFICIAL_ANTHROPIC_BASE_URL,
+    InvalidAnthropicBaseUrlError,
+    anthropic_endpoint_url,
+    validate_anthropic_base_url,
+)
 from lib.custom_provider.discovery_formats import is_comfyui_protocol
 from lib.infra.logging_utils import redact_diagnostic_text
 
@@ -248,7 +255,7 @@ def classify_probe_exception(
             return "invalid_config", _t("connectivity_error_vertex_file_missing")
         return "invalid_config", _t(exc.code, **exc.params)
 
-    if isinstance(exc, ArtifactDestinationRejectedError):
+    if isinstance(exc, (ArtifactDestinationRejectedError, InvalidAnthropicBaseUrlError)):
         return "invalid_endpoint", _t("connectivity_error_disallowed_endpoint")
 
     if isinstance(exc, (json.JSONDecodeError, ArtifactTooLargeError, UnicodeDecodeError)):
@@ -390,16 +397,56 @@ def _probe_kling(config: Mapping[str, str], timeout: float) -> str | None:
     return None
 
 
+def _probe_anthropic_sync(
+    base_url: str | None, api_key: str | None, timeout: float, *, require_api_key: bool
+) -> str | None:
+    """只读 Anthropic ``GET /v1/models`` 探针（同步，供线程调用），401 时回退 Bearer 头。"""
+    key = (api_key or "").strip()
+    if require_api_key and not key:
+        raise ProbeConfigError("missing_credentials")
+    normalized = validate_anthropic_base_url((base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL)
+    url = anthropic_endpoint_url(normalized, "/v1/models")
+    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+        resp = client.get(url, headers=anthropic_auth_headers(key))
+        if resp.status_code == 401 and key:
+            resp = client.get(url, headers=anthropic_auth_headers(key, bearer=True))
+    raise_for_status_redacted(resp)
+    return None
+
+
+def _make_builtin_anthropic_probe(provider_id: str) -> Callable[[Mapping[str, str], float], str | None]:
+    def _probe(config: Mapping[str, str], timeout: float) -> str | None:
+        from lib.config.registry import PROVIDER_REGISTRY
+
+        meta = PROVIDER_REGISTRY.get(provider_id)
+        default_url = meta.default_base_url if meta and meta.default_base_url else OFFICIAL_ANTHROPIC_BASE_URL
+        return _probe_anthropic_sync(
+            config.get("base_url") or default_url, config.get("api_key"), timeout, require_api_key=True
+        )
+
+    return _probe
+
+
 BUILTIN_CONNECTIVITY_PROBES: dict[str, BuiltinProbeSpec] = {
     "gemini-aistudio": BuiltinProbeSpec("list_models", _probe_gemini_aistudio),
     "gemini-vertex": BuiltinProbeSpec("list_models", _probe_gemini_vertex),
     "ark": BuiltinProbeSpec("list_tasks", _probe_ark),
     "ark-agent-plan": BuiltinProbeSpec("list_tasks", _probe_ark),
+    "ark-coding-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("ark-coding-plan")),
     "grok": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("grok")),
     "openai": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("openai")),
+    "anthropic": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("anthropic")),
+    "deepseek": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("deepseek")),
     "vidu": BuiltinProbeSpec("query_task", _probe_vidu),
     "dashscope": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("dashscope")),
     "minimax": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("minimax")),
+    "minimax-coding-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("minimax-coding-plan")),
+    "zhipu": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("zhipu")),
+    "zhipu-coding-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("zhipu-coding-plan")),
+    "moonshot": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("moonshot")),
+    "kimi-code": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("kimi-code")),
+    "xiaomi": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("xiaomi")),
+    "xiaomi-token-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("xiaomi-token-plan")),
     "kling": BuiltinProbeSpec("account_costs", _probe_kling),
     "agnes": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("agnes")),
 }
@@ -511,6 +558,19 @@ async def _probe_custom_comfyui(
     return _t("connectivity_check_comfyui_ok_unknown_version")
 
 
+async def _probe_custom_anthropic(base_url: str, api_key: str, timeout_seconds: float) -> str | None:
+    """自定义 Anthropic 协议只读 ``GET /v1/models`` 探针，出站地址经 ``artifact_http_client`` 校验。"""
+    normalized = validate_anthropic_base_url(base_url or OFFICIAL_ANTHROPIC_BASE_URL)
+    url = anthropic_endpoint_url(normalized, "/v1/models")
+    key = (api_key or "").strip()
+    async with artifact_http_client(timeout=timeout_seconds) as client:
+        resp = await client.get(url, headers=anthropic_auth_headers(key))
+        if resp.status_code == 401 and key:
+            resp = await client.get(url, headers=anthropic_auth_headers(key, bearer=True))
+    raise_for_status_redacted(resp)
+    return None
+
+
 async def run_custom_connectivity_check(
     discovery_format: str,
     base_url: str,
@@ -521,7 +581,7 @@ async def run_custom_connectivity_check(
 ) -> ConnectivityResult:
     """执行自定义供应商连通性探针并返回统一结构化诊断结果。"""
     operation: ConnectivityOperation | None
-    if discovery_format in ("openai", "google"):
+    if discovery_format in ("openai", "google", "anthropic"):
         operation = "list_models"
     elif is_comfyui_protocol(discovery_format):
         operation = "system_stats"
@@ -544,6 +604,11 @@ async def run_custom_connectivity_check(
         elif discovery_format == "google":
             custom_message = await asyncio.wait_for(
                 asyncio.to_thread(_probe_custom_google, base_url, api_key, timeout_seconds),
+                timeout=timeout_seconds,
+            )
+        elif discovery_format == "anthropic":
+            custom_message = await asyncio.wait_for(
+                _probe_custom_anthropic(base_url, api_key, timeout_seconds),
                 timeout=timeout_seconds,
             )
         else:

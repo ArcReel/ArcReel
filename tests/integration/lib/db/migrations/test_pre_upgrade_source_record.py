@@ -95,7 +95,14 @@ async def _old_instance(db: _Database, revision: str) -> None:
             await session.execute(
                 text("DELETE FROM system_setting WHERE key = :key"), {"key": upgrade_source.SOURCE_SETTING_KEY}
             )
-            await CredentialRepository(session).create(provider="ark", name="主 Key", api_key="TEST-ark")
+            await session.execute(
+                text(
+                    "INSERT INTO provider_credential "
+                    "(provider, name, api_key, is_active, created_at, updated_at) "
+                    "VALUES (:provider, :name, :api_key, :is_active, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                ),
+                {"provider": "ark", "name": "主 Key", "api_key": "TEST-ark", "is_active": True},
+            )
         await session.commit()
 
 

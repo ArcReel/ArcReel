@@ -123,6 +123,7 @@ export default {
   text_tier_simple_caption: "覆盖项目概述、风格图分析；此档模型需支持图像输入。",
   text_tier_complex_label: "复杂任务",
   text_tier_complex_caption: "覆盖脚本生成、分集规划、内容抽取与拆分。",
+  text_tier_plan_risk_hint: "当前文本模型来自套餐通道，将用于非智能体流水线调用；部分厂商套餐条款可能限制非官方/非指定工具场景，请自行评估并承担相应合规风险。",
   text_tier_agent_boundary: "对话与子智能体推理使用的模型由智能体接入配置决定。",
   reasoning_effort_label: "推理强度",
   reasoning_effort_aria_label: "{{tier}}推理强度",

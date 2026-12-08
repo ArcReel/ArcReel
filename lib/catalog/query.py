@@ -94,6 +94,8 @@ class CatalogModel:
     max_output_tokens: int | None = None
     max_reference_images: int | None = None
     reasoning_efforts: list[str] | None = None
+    agent_protocols: list[str] = field(default_factory=list)
+    default_agent_protocol: str | None = None
 
 
 @functools.cache
@@ -184,6 +186,8 @@ def _to_catalog_model(
     default: bool,
     *,
     provider_resolutions: tuple[str, ...] | None = None,
+    agent_protocols: tuple[str, ...] | None = None,
+    default_agent_protocol: str | None = None,
 ) -> CatalogModel:
     capabilities: list[ModelCapability] = []
     durations: list[int] = []
@@ -242,6 +246,8 @@ def _to_catalog_model(
         max_output_tokens=max_output_tokens,
         max_reference_images=max_reference_images,
         reasoning_efforts=reasoning_efforts,
+        agent_protocols=list(agent_protocols) if entry.media_type == "text" and agent_protocols else [],
+        default_agent_protocol=default_agent_protocol if entry.media_type == "text" else None,
     )
 
 
@@ -351,7 +357,15 @@ def _official_models(data: CatalogData, provider_id: str, current_version: str) 
         callable_here = meets_min_app_version(model.min_app_version, current_version)
         default = callable_here and listing.defaults.get(entry.media_type) == model.api_model_name
         (models if callable_here else version_gated)[key] = _IndexedModel(
-            _to_catalog_model(entry, model.api_model_name, key, default, provider_resolutions=model.resolutions),
+            _to_catalog_model(
+                entry,
+                model.api_model_name,
+                key,
+                default,
+                provider_resolutions=model.resolutions,
+                agent_protocols=model.agent_protocols,
+                default_agent_protocol=model.default_agent_protocol,
+            ),
             entry,
             model.multiplier,
             model.api_model_name,

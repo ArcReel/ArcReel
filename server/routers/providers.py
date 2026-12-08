@@ -34,7 +34,12 @@ from lib.billing.multipliers import (
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.recommended_models import seed_provider_recommendations
-from lib.config.registry import PROVIDER_REGISTRY
+from lib.config.registry import (
+    PROVIDER_REGISTRY,
+    VENDOR_REGISTRY,
+    BillingMode,
+    effective_builtin_agent_protocols,
+)
 from lib.config.repository import mask_secret
 from lib.config.resolver import (
     ConfigResolver,
@@ -92,6 +97,12 @@ _FIELD_META: dict[str, dict[str, str]] = {
 }
 
 
+class SitePresetResponse(BaseModel):
+    id: str
+    label: str
+    base_url: str
+
+
 class ModelInfoResponse(BaseModel):
     display_name: str
     media_type: str
@@ -103,6 +114,8 @@ class ModelInfoResponse(BaseModel):
     audio_track: str = VideoAudioMode.ALWAYS_OFF.value
     reference_route_audio_track: str = VideoAudioMode.ALWAYS_OFF.value
     voice_consistency: VoiceConsistency = "none"
+    agent_protocols: list[str] = []
+    default_agent_protocol: str | None = None
 
 
 class ProviderSummary(BaseModel):
@@ -114,6 +127,15 @@ class ProviderSummary(BaseModel):
     capabilities: list[str]
     credential_count: int
     models: dict[str, ModelInfoResponse]
+    vendor_id: str
+    vendor_name: str
+    vendor_icon: str
+    plan_label: str | None = None
+    default_billing_mode: BillingMode = "metered"
+    site_presets: list[SitePresetResponse] = []
+    plan_risk_hint: bool = False
+    agent_protocols: list[str] = []
+    default_agent_protocol: str | None = None
 
 
 class ProvidersListResponse(BaseModel):
@@ -153,6 +175,16 @@ class ProviderConfigResponse(BaseModel):
     supports_base_url: bool
     secret_fields: list[CredentialSecretField]
     secret_field_groups: list[list[str]]
+    vendor_id: str
+    vendor_name: str
+    vendor_icon: str
+    plan_label: str | None = None
+    default_billing_mode: BillingMode = "metered"
+    default_base_url: str | None = None
+    site_presets: list[SitePresetResponse] = []
+    plan_risk_hint: bool = False
+    agent_protocols: list[str] = []
+    default_agent_protocol: str | None = None
 
 
 class CredentialResponse(BaseModel):
@@ -164,6 +196,7 @@ class CredentialResponse(BaseModel):
     base_url: str | None = None
     access_key_masked: str | None = None
     secret_key_masked: str | None = None
+    billing_mode: BillingMode = "metered"
     is_active: bool
     created_at: str
 
@@ -207,6 +240,7 @@ class CreateCredentialRequest(BaseModel):
     base_url: _StrippedOptStr = None
     access_key: _StrippedOptStr = None
     secret_key: _StrippedOptStr = None
+    billing_mode: BillingMode | None = None
 
 
 class UpdateCredentialRequest(BaseModel):
@@ -215,6 +249,7 @@ class UpdateCredentialRequest(BaseModel):
     base_url: _StrippedOptStr = None
     access_key: _StrippedOptStr = None
     secret_key: _StrippedOptStr = None
+    billing_mode: BillingMode | None = None
 
 
 def _validate_provider(provider_id: str, _t: Callable[..., str]) -> None:
@@ -290,6 +325,7 @@ async def _get_credential_or_404(
 
 
 def _cred_to_response(cred: ProviderCredential) -> CredentialResponse:
+    billing_mode: BillingMode = "subscription" if cred.billing_mode == "subscription" else "metered"
     return CredentialResponse(
         id=cred.id,
         provider=cred.provider,
@@ -299,9 +335,41 @@ def _cred_to_response(cred: ProviderCredential) -> CredentialResponse:
         base_url=cred.base_url,
         access_key_masked=mask_secret(cred.access_key) if cred.access_key else None,
         secret_key_masked=mask_secret(cred.secret_key) if cred.secret_key else None,
+        billing_mode=billing_mode,
         is_active=cred.is_active,
         created_at=dt_to_iso(cred.created_at) or "",
     )
+
+
+def _vendor_metadata(provider_id: str, locale: Locale, *, fallback_name: str | None = None) -> dict[str, Any]:
+    meta = PROVIDER_REGISTRY.get(provider_id)
+    if meta is None or not meta.vendor_id:
+        return {
+            "vendor_id": provider_id,
+            "vendor_name": fallback_name or provider_id,
+            "vendor_icon": provider_id,
+            "plan_label": None,
+            "default_billing_mode": "metered",
+            "site_presets": [],
+            "plan_risk_hint": False,
+        }
+    vendor = VENDOR_REGISTRY[meta.vendor_id]
+    return {
+        "vendor_id": vendor.id,
+        "vendor_name": translate_or(f"provider_vendor_{vendor.id}", vendor.display_name, locale),
+        "vendor_icon": vendor.icon_key,
+        "plan_label": translate_or(meta.plan_label_key, meta.display_name, locale) if meta.plan_label_key else None,
+        "default_billing_mode": meta.default_billing_mode,
+        "site_presets": [
+            SitePresetResponse(
+                id=preset.id,
+                label=translate_or(preset.label_key, preset.id, locale),
+                base_url=preset.base_url,
+            )
+            for preset in meta.site_presets
+        ],
+        "plan_risk_hint": meta.plan_risk_hint,
+    }
 
 
 async def _invalidate_caches(request: Request) -> None:
@@ -374,16 +442,24 @@ async def list_providers(
     statuses = await svc.get_all_providers_status()
     providers = []
     for s in statuses:
+        meta = PROVIDER_REGISTRY.get(s.name)
         models: dict[str, ModelInfoResponse] = {}
         for mid, minfo in (s.models or {}).items():
             silent = VideoAudioMode.ALWAYS_OFF.value
-            vcaps = _video_model_caps(s.name, mid) if minfo.get("media_type") == "video" else None
+            media_type = minfo.get("media_type", "")
+            vcaps = _video_model_caps(s.name, mid) if media_type == "video" else None
             audio_track = vcaps.audio_track_for_route("i2v").value if vcaps is not None else silent
             reference_route_audio_track = vcaps.audio_track_for_route("r2v").value if vcaps is not None else silent
             reference_audio_mode = vcaps.reference_audio_mode.value if vcaps is not None else "none"
+            routes, default_route = effective_builtin_agent_protocols(
+                s.name,
+                media_type=media_type,
+                model_protocols=minfo.get("agent_protocols"),
+                model_default=minfo.get("default_agent_protocol"),
+            )
             models[mid] = ModelInfoResponse(
-                **minfo,
-                qualities=_image_quality_options(s.name, mid) if minfo.get("media_type") == "image" else [],
+                **{k: v for k, v in minfo.items() if k not in ("agent_protocols", "default_agent_protocol")},
+                qualities=_image_quality_options(s.name, mid) if media_type == "image" else [],
                 audio_track=audio_track,
                 reference_route_audio_track=reference_route_audio_track,
                 voice_consistency=derive_voice_consistency(
@@ -392,6 +468,8 @@ async def list_providers(
                     has_audio=audio_track != silent,
                     character_voice_binding=None,
                 ),
+                agent_protocols=list(routes),
+                default_agent_protocol=default_route,
             )
         providers.append(
             ProviderSummary(
@@ -403,6 +481,9 @@ async def list_providers(
                 capabilities=s.capabilities,
                 credential_count=s.credential_count,
                 models=models,
+                agent_protocols=list(meta.agent_protocols) if meta is not None else [],
+                default_agent_protocol=meta.default_agent_protocol if meta is not None else None,
+                **_vendor_metadata(s.name, locale, fallback_name=s.display_name),
             )
         )
     return ProvidersListResponse(providers=providers)
@@ -496,6 +577,10 @@ async def get_provider_config(
         supports_base_url="base_url" in meta.optional_keys,
         secret_fields=secret_fields,
         secret_field_groups=secret_field_groups,
+        default_base_url=meta.default_base_url,
+        agent_protocols=list(meta.agent_protocols),
+        default_agent_protocol=meta.default_agent_protocol,
+        **_vendor_metadata(provider_id, locale),
     )
 
 
@@ -607,6 +692,7 @@ async def create_credential(
         base_url=body.base_url,
         access_key=body.access_key,
         secret_key=body.secret_key,
+        billing_mode=body.billing_mode,
     )
     if cred.is_active:
         await seed_provider_recommendations(session, provider_id)
@@ -645,6 +731,8 @@ async def update_credential(
         kwargs["access_key"] = body.access_key
     if "secret_key" in body.model_fields_set:
         kwargs["secret_key"] = body.secret_key
+    if body.billing_mode is not None:
+        kwargs["billing_mode"] = body.billing_mode
     for key in clear_keys:
         kwargs[key] = None
     if kwargs:

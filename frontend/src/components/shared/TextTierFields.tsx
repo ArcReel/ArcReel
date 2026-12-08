@@ -43,6 +43,13 @@ export interface TextTierFieldsProps {
     simple?: string;
     complex?: string;
   };
+  planRiskProviders?: ReadonlySet<string>;
+}
+
+function providerIdFromBackend(backend: string | null | undefined): string | null {
+  if (!backend) return null;
+  const slash = backend.indexOf("/");
+  return slash === -1 ? backend : backend.slice(0, slash);
 }
 
 export function TextTierFields({
@@ -59,8 +66,27 @@ export function TextTierFields({
   lifecycle,
   reasoningMode,
   inheritedReasoning,
+  planRiskProviders,
 }: TextTierFieldsProps) {
   const { t } = useTranslation("templates");
+
+  const activeTextBackends = [
+    value.default || fallbacks?.default || auto || "",
+    ...(showTiers
+      ? [
+          value.simple || fallbacks?.simple || auto || "",
+          value.complex || fallbacks?.complex || auto || "",
+        ]
+      : []),
+  ];
+  const hasPlanRisk = Boolean(
+    planRiskProviders &&
+      planRiskProviders.size > 0 &&
+      activeTextBackends.some((backend) => {
+        const providerId = providerIdFromBackend(backend);
+        return providerId !== null && planRiskProviders.has(providerId);
+      }),
+  );
 
   const subFields: LayeredSubField[] = SUB_TIERS.map(({ key, reasoningKey, labelKey, captionKey }) => {
     const effortValue = value[reasoningKey] ?? "";
@@ -105,9 +131,14 @@ export function TextTierFields({
       subFields={showTiers ? subFields : undefined}
       lifecycle={lifecycle}
       footnote={
-        <p className="border-t border-border pt-3 text-xs text-muted-foreground">
-          {t("text_tier_agent_boundary")}
-        </p>
+        <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-xs">
+          {hasPlanRisk && (
+            <p role="note" className="text-warn">
+              {t("text_tier_plan_risk_hint")}
+            </p>
+          )}
+          <p className="text-muted-foreground">{t("text_tier_agent_boundary")}</p>
+        </div>
       }
     />
   );

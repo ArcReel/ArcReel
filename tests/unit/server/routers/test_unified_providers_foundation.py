@@ -1,0 +1,171 @@
+"""统一供应商底座 API 测试（#4376）。
+
+验证：
+1. `/api/v1/providers` 与 `/api/v1/providers/{id}/config` 返回后端同源的厂商分组、方案标签、区域站点预设、计费模式与计划风险提示；
+2. 同厂商多方案通道（如 ark / ark-agent-plan / ark-coding-plan）凭证完全独立并存，互不覆盖、各自持久化 billing_mode；
+3. 自定义供应商支持 billing_mode 与 discovery_format="anthropic" 的创建、更新、发现与连通性检查。
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from lib.db import get_async_session
+from server.routers import custom_providers, providers
+from tests.http_capture import capture_http
+
+
+def _make_app(session_factory) -> FastAPI:
+    app = FastAPI()
+    app.include_router(providers.router, prefix="/api/v1")
+    app.include_router(custom_providers.router, prefix="/api/v1")
+
+    async def _override_session():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_async_session] = _override_session
+    return app
+
+
+def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custom_providers_app_session_factory):
+    app = _make_app(custom_providers_app_session_factory)
+    with TestClient(app) as client:
+        resp = client.get("/api/v1/providers", headers={"accept-language": "zh"})
+        assert resp.status_code == 200
+        by_id = {p["id"]: p for p in resp.json()["providers"]}
+
+        assert len({p["vendor_id"] for p in by_id.values()}) == 14
+        assert len(by_id) == 21
+
+        assert by_id["ark"]["vendor_id"] == "ark"
+        assert by_id["ark"]["default_billing_mode"] == "metered"
+        assert by_id["ark"]["plan_risk_hint"] is False
+        assert by_id["ark-coding-plan"]["vendor_id"] == "ark"
+        assert by_id["ark-coding-plan"]["default_billing_mode"] == "subscription"
+        assert by_id["ark-coding-plan"]["plan_risk_hint"] is True
+        assert by_id["ark-coding-plan"]["plan_label"]
+
+        assert [s["id"] for s in by_id["xiaomi-token-plan"]["site_presets"]] == ["cn", "sgp", "ams"]
+
+        cfg = client.get("/api/v1/providers/kimi-code/config", headers={"accept-language": "en"})
+        assert cfg.status_code == 200
+        body = cfg.json()
+        assert body["vendor_id"] == "moonshot"
+        assert body["default_billing_mode"] == "subscription"
+        assert body["plan_risk_hint"] is True
+        assert [s["id"] for s in body["site_presets"]] == ["cn", "global"]
+        assert body["agent_protocols"] == ["anthropic", "openai_chat"]
+        assert body["default_agent_protocol"] == "anthropic"
+
+
+def test_multi_plan_channels_coexist_independently_with_billing_mode(custom_providers_app_session_factory):
+    app = _make_app(custom_providers_app_session_factory)
+    with TestClient(app) as client:
+        c_payg = client.post(
+            "/api/v1/providers/ark/credentials",
+            json={"name": "Ark PAYG", "api_key": "sk-ark-payg"},
+        )
+        assert c_payg.status_code == 201
+        assert c_payg.json()["billing_mode"] == "metered"
+
+        c_agent = client.post(
+            "/api/v1/providers/ark-agent-plan/credentials",
+            json={"name": "Ark Agent", "api_key": "sk-ark-agent"},
+        )
+        assert c_agent.status_code == 201
+        assert c_agent.json()["billing_mode"] == "subscription"
+
+        c_coding = client.post(
+            "/api/v1/providers/ark-coding-plan/credentials",
+            json={"name": "Ark Coding", "api_key": "sk-ark-coding", "billing_mode": "subscription"},
+        )
+        assert c_coding.status_code == 201
+        coding_id = c_coding.json()["id"]
+        assert c_coding.json()["billing_mode"] == "subscription"
+
+        patch_resp = client.patch(
+            f"/api/v1/providers/ark-coding-plan/credentials/{coding_id}",
+            json={"billing_mode": "metered"},
+        )
+        assert patch_resp.status_code == 204
+        listed = client.get("/api/v1/providers/ark-coding-plan/credentials").json()["credentials"]
+        assert listed[0]["billing_mode"] == "metered"
+
+        by_id = {p["id"]: p for p in client.get("/api/v1/providers").json()["providers"]}
+        assert by_id["ark"]["status"] == "ready"
+        assert by_id["ark-agent-plan"]["status"] == "ready"
+        assert by_id["ark-coding-plan"]["status"] == "ready"
+
+
+def test_custom_provider_anthropic_discovery_connectivity_and_billing_mode(custom_providers_app_session_factory):
+    app = _make_app(custom_providers_app_session_factory)
+    with TestClient(app) as client:
+        with capture_http(assert_all_called=True) as http:
+            http.get("https://relay.example.com/v1/models").respond(
+                json={"data": [{"id": "claude-sonnet-4-6", "display_name": "Claude Sonnet 4.6"}]}
+            )
+            disc = client.post(
+                "/api/v1/custom-providers/discover",
+                json={
+                    "discovery_format": "anthropic",
+                    "base_url": "https://relay.example.com",
+                    "api_key": "sk-ant-relay",
+                },
+            )
+            assert disc.status_code == 200
+            models = disc.json()["models"]
+            assert len(models) == 1
+            assert models[0]["model_id"] == "claude-sonnet-4-6"
+            assert models[0]["endpoint"] == "anthropic-messages"
+
+            http.get("https://relay.example.com/v1/models").respond(json={"data": []})
+            conn = client.post(
+                "/api/v1/custom-providers/test",
+                json={
+                    "discovery_format": "anthropic",
+                    "base_url": "https://relay.example.com",
+                    "api_key": "sk-ant-relay",
+                },
+            )
+            assert conn.status_code == 200
+            assert conn.json()["success"] is True
+
+        created = client.post(
+            "/api/v1/custom-providers",
+            json={
+                "display_name": "Anthropic Relay",
+                "discovery_format": "anthropic",
+                "base_url": "https://relay.example.com",
+                "api_key": "sk-ant-relay",
+                "billing_mode": "subscription",
+                "models": [
+                    {
+                        "model_id": "claude-sonnet-4-6",
+                        "display_name": "Claude Sonnet 4.6",
+                        "endpoint": "anthropic-messages",
+                        "is_default": True,
+                        "is_enabled": True,
+                    }
+                ],
+            },
+        )
+        assert created.status_code == 201
+        body = created.json()
+        assert body["discovery_format"] == "anthropic"
+        assert body["billing_mode"] == "subscription"
+        assert body["models"][0]["agent_protocols"] == ["anthropic"]
+        assert body["models"][0]["default_agent_protocol"] == "anthropic"
+
+        pid = body["id"]
+        updated = client.put(
+            f"/api/v1/custom-providers/{pid}",
+            json={
+                "display_name": "Anthropic Relay",
+                "base_url": "https://relay.example.com",
+                "billing_mode": "metered",
+            },
+        )
+        assert updated.status_code == 200
+        assert updated.json()["billing_mode"] == "metered"

@@ -28,6 +28,7 @@ class TestCustomProviderTable:
             "discovery_format",
             "base_url",
             "api_key",
+            "billing_mode",
             "image_max_workers",
             "video_max_workers",
             "audio_max_workers",

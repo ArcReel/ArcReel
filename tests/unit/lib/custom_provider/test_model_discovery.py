@@ -333,7 +333,7 @@ class TestUnknownFormat:
 
 class TestDiscoverModelsAnthropic:
     async def test_basic_discovery(self):
-        """Anthropic 协议返回的模型按 id 排序，返回项与 OpenAI/Google 路径同形态且 endpoint 为空。"""
+        """Anthropic 协议返回的模型按 id 排序，附带 anthropic-messages 端点与首条默认标记并保留上游 display_name。"""
         from lib.custom_provider.discovery import discover_models
 
         with capture_http() as http:
@@ -351,22 +351,13 @@ class TestDiscoverModelsAnthropic:
                 api_key="sk-ant-test",
             )
 
-        assert result == [
-            {
-                "model_id": "claude-haiku-4-5",
-                "display_name": "Haiku 4.5",
-                "endpoint": "",
-                "is_default": False,
-                "is_enabled": True,
-            },
-            {
-                "model_id": "claude-opus-4-7",
-                "display_name": "Opus 4.7",
-                "endpoint": "",
-                "is_default": False,
-                "is_enabled": True,
-            },
-        ]
+        assert [m["model_id"] for m in result] == ["claude-haiku-4-5", "claude-opus-4-7"]
+        assert [m["display_name"] for m in result] == ["Haiku 4.5", "Opus 4.7"]
+        assert [m["endpoint"] for m in result] == ["anthropic-messages", "anthropic-messages"]
+        assert [m["media_type"] for m in result] == ["text", "text"]
+        assert [m["is_default"] for m in result] == [True, False]
+        assert all(m["is_enabled"] is True for m in result)
+        assert result[0]["endpoint_by_media_type"]["text"] == "anthropic-messages"
         request = only_request(route)
         assert request.headers["x-api-key"] == "sk-ant-test"
         assert request.headers["anthropic-version"] == "2023-06-01"

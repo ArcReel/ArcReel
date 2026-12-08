@@ -1,5 +1,5 @@
 import type { ReasoningEffort } from "./system";
-import type { ImageInputMode, VoiceConsistencyTier } from "./provider";
+import type { BillingMode, ImageInputMode, VoiceConsistencyTier } from "./provider";
 
 export type EndpointKey = string;
 
@@ -7,7 +7,7 @@ export type MediaType = "text" | "image" | "video" | "audio";
 
 export type ImageCap = "text_to_image" | "image_to_image";
 
-export type DiscoveryFormat = "openai" | "google" | "comfyui";
+export type DiscoveryFormat = "openai" | "google" | "anthropic" | "comfyui";
 
 export interface EndpointDescriptor {
   key: string;
@@ -54,6 +54,7 @@ export interface CustomProviderInfo {
   discovery_format: DiscoveryFormat;
   base_url: string;
   api_key_masked: string;
+  billing_mode?: BillingMode;
   models: CustomProviderModelInfo[];
   created_at: string;
   image_max_workers: number | null;
@@ -82,6 +83,8 @@ export interface CustomProviderModelInfo {
   requests: EndpointRequest[];
   image_input_mode?: ImageInputMode;
   image_url_input_supported?: boolean;
+  agent_protocols?: string[];
+  default_agent_protocol?: string | null;
 }
 
 export interface MatchedCatalogEntry {
@@ -154,6 +157,7 @@ export interface CustomProviderCreateRequest {
   discovery_format: DiscoveryFormat;
   base_url: string;
   api_key: string;
+  billing_mode?: BillingMode;
   models: CustomProviderModelInput[];
   image_max_workers?: number | null;
   video_max_workers?: number | null;
@@ -164,6 +168,7 @@ export interface CustomProviderFullUpdateRequest {
   display_name: string;
   base_url: string;
   api_key?: string;
+  billing_mode?: BillingMode;
   models?: CustomProviderModelInput[];
   image_max_workers: number | null;
   video_max_workers: number | null;

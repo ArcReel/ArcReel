@@ -47,15 +47,23 @@ from lib.infra.httpx_shared import default_ssl_context
 
 
 class AnthropicTextBackend:
-    """Anthropic Messages 文本生成后端，只服务自定义供应商的 ``anthropic-messages`` 端点。
+    """Anthropic Messages 文本生成后端，服务内置与自定义供应商的 ``anthropic-messages`` 端点。
 
-    凭证只取自定义供应商自己的 api_key 与 base_url，与 Agent 的 Anthropic 凭证隔离（ADR 0027）。
+    凭证只取对应供应商自己的 api_key 与 base_url，不回落宿主进程环境变量（ADR 0027）。
     """
 
     def __init__(
-        self, *, api_key: str, model: str, base_url: str | None = None, transport_layer: TransportLayer | None = None
+        self,
+        *,
+        api_key: str,
+        model: str,
+        base_url: str | None = None,
+        provider_name: str = PROVIDER_ANTHROPIC,
+        transport_layer: TransportLayer | None = None,
     ):
         cleaned_key = (api_key or "").strip()
+        if not cleaned_key:
+            raise ValueError("Anthropic API Key is required")
         effective_base = (base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL
         origin = httpx2.URL(effective_base).origin
 
@@ -78,10 +86,11 @@ class AnthropicTextBackend:
             http_client=layer_async_client(http_client, transport_layer),
         )
         self._model = model
+        self._provider_name = provider_name
 
     @property
     def name(self) -> str:
-        return PROVIDER_ANTHROPIC
+        return self._provider_name
 
     @property
     def model(self) -> str:

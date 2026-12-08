@@ -397,3 +397,15 @@ def test_text_reasoning_efforts_rejects_invalid_shape(bad_value: object):
 
     with pytest.raises(CatalogFormatError):
         parse_catalog(data)
+
+
+def test_agent_protocols_are_read_and_preserve_future_values():
+    data = catalog()
+    data["builtin_providers"]["gemini-aistudio"]["models"][0].update(
+        agent_protocols=["gemini", "future_proto"],
+        default_agent_protocol="gemini",
+    )
+    parsed = parse_catalog(data)
+    model = parsed.builtin_providers["gemini-aistudio"].models[0]
+    assert model.agent_protocols == ("gemini", "future_proto")
+    assert model.default_agent_protocol == "gemini"

@@ -47,7 +47,14 @@ def _single(endpoint: str) -> ProviderEndpointOptions:
 BUILTIN_ENDPOINTS: Final[Mapping[str, BuiltinEndpoint]] = MappingProxyType(
     {
         **_baseline(
-            "text", "agnes-chat", "ark-chat", "gemini-generate", "grok-chat", "openai-chat", "openai-responses"
+            "text",
+            "agnes-chat",
+            "anthropic-messages",
+            "ark-chat",
+            "gemini-generate",
+            "grok-chat",
+            "openai-chat",
+            "openai-responses",
         ),
         **_baseline(
             "image",
@@ -132,6 +139,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             "image": ProviderEndpointOptions(("agnes-image-pixels", "agnes-image-tier"), "agnes-image-tier"),
             "video": ProviderEndpointOptions(("agnes-video-2", "agnes-video-2-5"), "agnes-video-2-5"),
         },
+        "anthropic": {"text": _single("anthropic-messages")},
         "ark": {"text": _single("ark-chat"), "image": _SEEDREAM, "video": _SEEDANCE},
         "ark-agent-plan": {
             "text": _single("ark-chat"),
@@ -139,6 +147,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             "video": _SEEDANCE,
             "audio": _single("ark-agent-plan-tts"),
         },
+        "ark-coding-plan": {"text": _single("ark-chat")},
         "dashscope": {
             "text": ProviderEndpointOptions(("dashscope-chat", "openai-chat"), "dashscope-chat"),
             "image": ProviderEndpointOptions(
@@ -163,6 +172,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             ),
             "audio": ProviderEndpointOptions(("dashscope-tts", "dashscope-speech-synthesizer"), "dashscope-tts"),
         },
+        "deepseek": {"text": _single("openai-chat")},
         "gemini-aistudio": {
             "text": _single("gemini-generate"),
             "image": _single("gemini-image"),
@@ -183,6 +193,7 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             "video": ProviderEndpointOptions(("grok-video-classic", "grok-video-mixed"), "grok-video-classic"),
             "audio": _single("grok-tts"),
         },
+        "kimi-code": {"text": _single("anthropic-messages")},
         "kling": {
             "image": ProviderEndpointOptions(
                 ("kling-image", "kling-image-single", "kling-image-model-path"), "kling-image"
@@ -206,6 +217,8 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
             ),
             "audio": _single("minimax-tts"),
         },
+        "minimax-coding-plan": {"text": _single("openai-chat")},
+        "moonshot": {"text": _single("openai-chat")},
         "openai": {
             "text": _single("openai-responses"),
             "image": _single("openai-images"),
@@ -234,6 +247,10 @@ BUILTIN_PROVIDER_ENDPOINTS: Final[Mapping[str, Mapping[str, ProviderEndpointOpti
                 "vidu-video-q3-turbo",
             ),
         },
+        "xiaomi": {"text": _single("openai-chat")},
+        "xiaomi-token-plan": {"text": _single("openai-chat")},
+        "zhipu": {"text": _single("openai-chat")},
+        "zhipu-coding-plan": {"text": _single("openai-chat")},
     }
 )
 

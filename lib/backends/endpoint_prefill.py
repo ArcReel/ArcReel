@@ -174,7 +174,12 @@ def infer_builtin_endpoint(provider_id: str, media_type: str, model_id: str) -> 
         return declared.default
     if media_type == "video" and provider_id in _GEMINI_INTERACTIONS_ENDPOINTS:
         return gemini_video_endpoint_for_name(provider_id, model_id) or declared.default
-    discovery_format = "google" if provider_id in _GEMINI_INTERACTIONS_ENDPOINTS else "openai"
+    if provider_id in _GEMINI_INTERACTIONS_ENDPOINTS:
+        discovery_format = "google"
+    elif provider_id in {"anthropic", "kimi-code"}:
+        discovery_format = "anthropic"
+    else:
+        discovery_format = "openai"
     inferred = (
         agnes_video_endpoint_for_name(model_id) if provider_id == "agnes" and media_type == "video" else None
     ) or infer_endpoint(model_id, discovery_format, media_type)
@@ -256,6 +261,8 @@ def infer_endpoint(model_id: str, discovery_format: str, media_type: str | None 
                 return _request_profile_endpoint("kling" if "kling" in token else "vidu", model_id)
             return endpoints[media_type]
     google_default, other_default = _DEFAULT_ENDPOINTS[media_type]
+    if media_type == "text" and discovery_format == "anthropic":
+        return "anthropic-messages"
     return google_default if discovery_format == "google" else other_default
 
 
@@ -367,4 +374,6 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         if _QWEN_TTS_PATTERN.search(model_id):
             return "dashscope-tts"
         return "minimax-tts" if _MINIMAX_TTS_PATTERN.fullmatch(canonical) else "openai-tts"
+    if discovery_format == "anthropic":
+        return "anthropic-messages"
     return "gemini-generate" if discovery_format == "google" else "openai-chat"

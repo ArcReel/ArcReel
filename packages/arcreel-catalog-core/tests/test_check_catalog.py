@@ -482,3 +482,32 @@ def test_text_reasoning_efforts_rejects_unknown_and_duplicate_values():
     dup = catalog()
     dup["entries"][0]["facts"]["reasoning_efforts"] = ["low", "low"]
     assert ("entries[0].facts.reasoning_efforts[1]", "duplicate_value") in _codes(dup)
+
+
+def test_agent_protocols_validation():
+    valid = catalog()
+    valid["builtin_providers"]["gemini-aistudio"]["models"][0].update(
+        agent_protocols=["gemini", "openai_chat"],
+        default_agent_protocol="gemini",
+    )
+    assert check_catalog(valid) == []
+
+    unknown = catalog()
+    unknown["builtin_providers"]["gemini-aistudio"]["models"][0]["agent_protocols"] = ["grpc"]
+    assert ("builtin_providers.gemini-aistudio.models[0].agent_protocols[0]", "unknown_agent_protocol") in _codes(
+        unknown
+    )
+
+    not_in_list = catalog()
+    not_in_list["builtin_providers"]["gemini-aistudio"]["models"][0].update(
+        agent_protocols=["gemini"],
+        default_agent_protocol="anthropic",
+    )
+    assert (
+        "builtin_providers.gemini-aistudio.models[0].default_agent_protocol",
+        "default_agent_protocol_not_in_routes",
+    ) in _codes(not_in_list)
+
+    non_text = catalog()
+    non_text["builtin_providers"]["kling"]["models"][0]["agent_protocols"] = ["openai_chat"]
+    assert ("builtin_providers.kling.models[0].agent_protocols", "agent_protocols_not_applicable") in _codes(non_text)

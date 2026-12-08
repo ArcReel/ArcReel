@@ -127,16 +127,9 @@ async def _discover_anthropic(base_url: str | None, api_key: str) -> list[dict]:
         (m for m in data.get("data", []) if m.get("id")),
         key=lambda m: m["id"],
     )
-    return [
-        {
-            "model_id": m["id"],
-            "display_name": m.get("display_name") or m["id"],
-            "endpoint": "",
-            "is_default": False,
-            "is_enabled": True,
-        }
-        for m in entries
-    ]
+    model_ids = [m["id"] for m in entries]
+    display_names = {m["id"]: m["display_name"] for m in entries if m.get("display_name")}
+    return _build_result_list(model_ids, "anthropic", display_names=display_names)
 
 
 def match_discovered_model(
@@ -156,7 +149,11 @@ def match_discovered_model(
 
 
 def _build_result_list(
-    model_ids: list[str], discovery_format: str, *, output_limits: Mapping[str, int] | None = None
+    model_ids: list[str],
+    discovery_format: str,
+    *,
+    output_limits: Mapping[str, int] | None = None,
+    display_names: Mapping[str, str] | None = None,
 ) -> list[dict]:
     """每个模型带上对应的条目摘要与默认调用端点；每个媒体类型的首项为 default。
 
@@ -174,7 +171,7 @@ def _build_result_list(
         result.append(
             {
                 "model_id": model_id,
-                "display_name": model_id,
+                "display_name": (display_names or {}).get(model_id) or model_id,
                 "endpoint": endpoint,
                 "media_type": media,
                 "is_default": is_default,

@@ -30,6 +30,10 @@ export function urlPreviewFor(format: DiscoveryFormat, rawBaseUrl: string): stri
     const base = trimmed.match(/\/v\d+$/) ? trimmed : `${trimmed}/v1`;
     return `${base}/models`;
   }
+  if (format === "anthropic") {
+    const base = trimmed.replace(/\/v1\/messages$/, "").replace(/\/v1$/, "");
+    return `${base}/v1/models`;
+  }
   const base = trimmed.replace(/\/v\d+\w*$/, "");
   return `${base}/v1beta/models`;
 }

@@ -28,6 +28,7 @@ from lib.capabilities.override_schema import LEGACY_AUDIO_KEYS, OVERRIDE_KEYS, s
 from lib.catalog.model_id import has_dot_segment
 from lib.catalog.query import binding_key, find_bound_entry
 from lib.config.model_setting_keys import PROJECT_MODEL_SETTING_KEYS
+from lib.config.registry import BillingMode, endpoint_to_wire_protocol
 from lib.config.repository import mask_secret
 from lib.config.resolver import VoiceConsistency, derive_voice_consistency
 from lib.config.tts import TTS_KEYS
@@ -84,7 +85,7 @@ def _validate_endpoint(value: str) -> str:
 
 
 EndpointType = Annotated[str, AfterValidator(_validate_endpoint)]
-DiscoveryFormatLiteral = Literal["openai", "google", "comfyui"]
+DiscoveryFormatLiteral = Literal["openai", "google", "anthropic", "comfyui"]
 ImageInputMode = Literal["default", "url"]
 
 MaxWorkers = Annotated[int | None, Field(default=None, ge=1)]
@@ -218,6 +219,7 @@ class CreateProviderRequest(BaseModel):
     discovery_format: DiscoveryFormatLiteral
     base_url: str
     api_key: str
+    billing_mode: BillingMode = "metered"
     models: list[ModelInput] = []
     image_max_workers: MaxWorkers
     video_max_workers: MaxWorkers
@@ -228,6 +230,7 @@ class UpdateProviderRequest(BaseModel):
     display_name: str | None = None
     base_url: str | None = None
     api_key: str | None = None
+    billing_mode: BillingMode | None = None
 
 
 class FullUpdateProviderRequest(BaseModel):
@@ -240,6 +243,7 @@ class FullUpdateProviderRequest(BaseModel):
     display_name: str
     base_url: str
     api_key: str | None = None
+    billing_mode: BillingMode | None = None
     models: list[ModelInput] | None = None
     image_max_workers: MaxWorkers
     video_max_workers: MaxWorkers
@@ -283,6 +287,8 @@ class ModelResponse(BaseModel):
     qualities: list[str] = []
     image_input_mode: ImageInputMode = "default"
     image_url_input_supported: bool = False
+    agent_protocols: list[str] = []
+    default_agent_protocol: str | None = None
 
 
 class ProviderResponse(BaseModel):
@@ -291,6 +297,7 @@ class ProviderResponse(BaseModel):
     discovery_format: str
     base_url: str
     api_key_masked: str
+    billing_mode: BillingMode = "metered"
     models: list[ModelResponse]
     created_at: str | None = None
     image_max_workers: int | None = None
@@ -441,6 +448,7 @@ def _model_to_response(
         applied = _effective_overrides_for_response(
             m.endpoint, m.model_id, m.capability_overrides, endpoint_spec, m.entry_binding
         )
+    wire_protocol = endpoint_to_wire_protocol(m.endpoint)
     return ModelResponse(
         audio_track=audio_caps.audio_track_for_route("i2v") if audio_caps else None,
         reference_route_audio_track=audio_caps.audio_track_for_route("r2v") if audio_caps else None,
@@ -479,6 +487,8 @@ def _model_to_response(
             else "default"
         ),
         image_url_input_supported=bool(endpoint_spec is not None and endpoint_spec.image_url_input_supported),
+        agent_protocols=[wire_protocol] if wire_protocol is not None else [],
+        default_agent_protocol=wire_protocol,
     )
 
 
@@ -493,6 +503,7 @@ def _provider_to_response(
         discovery_format=provider.discovery_format,
         base_url=provider.base_url,
         api_key_masked=mask_secret(provider.api_key),
+        billing_mode=getattr(provider, "billing_mode", "metered"),
         models=[
             _model_to_response(
                 m,
@@ -1312,6 +1323,7 @@ async def create_provider(
         discovery_format=body.discovery_format,
         base_url=body.base_url,
         api_key=body.api_key,
+        billing_mode=body.billing_mode,
         models=model_dicts,
         image_max_workers=body.image_max_workers,
         video_max_workers=body.video_max_workers,
@@ -1364,6 +1376,8 @@ async def update_provider(
         kwargs["base_url"] = body.base_url
     if body.api_key is not None:
         kwargs["api_key"] = body.api_key
+    if body.billing_mode is not None:
+        kwargs["billing_mode"] = body.billing_mode
 
     if not kwargs:
         raise HTTPException(status_code=400, detail=_t("at_least_one_field_required"))
@@ -1428,6 +1442,8 @@ async def full_update_provider(
     }
     if body.api_key is not None:
         kwargs["api_key"] = body.api_key
+    if body.billing_mode is not None:
+        kwargs["billing_mode"] = body.billing_mode
     provider = await repo.update_provider(provider_id, **kwargs)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))

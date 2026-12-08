@@ -45,7 +45,7 @@ def build_builtin_text(
             gcs_bucket=credentials.get("gcs_bucket"),
             credentials_path=credentials.get("credentials_path"),
         )
-    if provider_id in {"ark", "ark-agent-plan"}:
+    if provider_id in {"ark", "ark-agent-plan", "ark-coding-plan"}:
         from lib.backends.ark_shared import ark_base_url, resolve_ark_api_key
 
         return text_backends.create_backend(
@@ -71,17 +71,39 @@ def build_builtin_text(
             vision=False,
             token_param="max_tokens",
         )
-    if provider_id in {"openai", "dashscope", "minimax"}:
+    if registry == "anthropic":
+        return text_backends.create_backend(
+            registry,
+            model=model,
+            api_key=credentials.get("api_key") or "",
+            base_url=credentials.get("base_url") or default_base_url,
+            provider_name=provider_id,
+        )
+    if provider_id in {
+        "openai",
+        "dashscope",
+        "minimax",
+        "minimax-coding-plan",
+        "deepseek",
+        "zhipu",
+        "zhipu-coding-plan",
+        "moonshot",
+        "xiaomi",
+        "xiaomi-token-plan",
+    }:
         user_base_url = credentials.get("base_url")
         if provider_id == "dashscope":
             base_url: str | None = dashscope_text_base_url(user_base_url)
             provider_name: str | None = "dashscope"
-        elif provider_id == "minimax":
+        elif provider_id in {"minimax", "minimax-coding-plan"}:
             base_url = minimax_text_base_url(user_base_url)
-            provider_name = "minimax"
-        else:
+            provider_name = provider_id
+        elif provider_id == "openai":
             base_url = user_base_url
             provider_name = None
+        else:
+            base_url = (user_base_url or "").strip() or default_base_url
+            provider_name = provider_id
         kwargs: dict[str, Any] = {
             "model": model,
             "api_key": credentials.get("api_key"),

@@ -7,7 +7,10 @@ from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS
 from lib.catalog import query as catalog
 from lib.config.registry import (
     PROVIDER_REGISTRY,
+    VENDOR_REGISTRY,
     ProviderMeta,
+    effective_builtin_agent_protocols,
+    resolve_builtin_protocol_base_url,
 )
 from tests.catalog_support import catalog_of, install_catalog
 
@@ -18,14 +21,62 @@ def test_all_providers_registered():
         "gemini-vertex",
         "ark",
         "ark-agent-plan",
+        "ark-coding-plan",
         "grok",
         "openai",
+        "anthropic",
+        "deepseek",
         "vidu",
         "dashscope",
         "minimax",
+        "minimax-coding-plan",
+        "zhipu",
+        "zhipu-coding-plan",
+        "moonshot",
+        "kimi-code",
+        "xiaomi",
+        "xiaomi-token-plan",
         "kling",
         "agnes",
     }
+
+
+def test_every_registered_provider_declares_valid_vendor():
+    for pid, meta in PROVIDER_REGISTRY.items():
+        assert meta.vendor_id in VENDOR_REGISTRY, f"{pid} missing valid vendor_id"
+    assert len(VENDOR_REGISTRY) == 14
+
+
+def test_multi_protocol_base_url_resolution_by_site_preset():
+    assert resolve_builtin_protocol_base_url("minimax", "anthropic") == "https://api.minimaxi.com/anthropic"
+    assert (
+        resolve_builtin_protocol_base_url("minimax", "anthropic", configured_base_url="https://api.minimax.io/v1")
+        == "https://api.minimax.io/anthropic"
+    )
+    assert (
+        resolve_builtin_protocol_base_url(
+            "xiaomi-token-plan", "anthropic", configured_base_url="https://token-plan-sgp.xiaomimimo.com/v1"
+        )
+        == "https://token-plan-sgp.xiaomimimo.com/anthropic"
+    )
+    assert (
+        resolve_builtin_protocol_base_url(
+            "deepseek", "anthropic", configured_base_url="https://relay.example.com/custom"
+        )
+        == "https://relay.example.com/custom"
+    )
+
+
+def test_effective_builtin_agent_protocols_respects_overrides_and_vertex_exclusion():
+    assert effective_builtin_agent_protocols("gemini-vertex", media_type="text") == ((), None)
+    assert effective_builtin_agent_protocols("anthropic", media_type="text") == (("anthropic",), "anthropic")
+    assert effective_builtin_agent_protocols("anthropic", media_type="image") == ((), None)
+    assert effective_builtin_agent_protocols(
+        "ark-coding-plan",
+        media_type="text",
+        model_protocols=("anthropic", "openai_chat"),
+        model_default="openai_chat",
+    ) == (("anthropic", "openai_chat"), "openai_chat")
 
 
 def test_provider_meta_fields():

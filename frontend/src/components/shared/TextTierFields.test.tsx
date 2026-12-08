@@ -102,4 +102,31 @@ describe("TextTierFields", () => {
     await user.click(screen.getByRole("option", { name: /g25/ }));
     expect(onChange).toHaveBeenCalledWith({ default: "", simple: "gemini/g25", complex: "" });
   });
+
+  it("shows a restrained non-blocking risk hint when an effective text model belongs to a plan channel", () => {
+    const planRiskProviders = new Set(["ark-coding-plan"]);
+    const { rerender } = render(
+      <TextTierFields
+        value={{ ...EMPTY, default: "ark/qwen" }}
+        onChange={() => {}}
+        options={[...OPTIONS, "ark-coding-plan/deepseek-v3.2"]}
+        providerNames={{ ...PROVIDER_NAMES, "ark-coding-plan": "火山方舟 Coding Plan" }}
+        defaultLabel="自动选择"
+        planRiskProviders={planRiskProviders}
+      />,
+    );
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+
+    rerender(
+      <TextTierFields
+        value={{ ...EMPTY, default: "ark-coding-plan/deepseek-v3.2" }}
+        onChange={() => {}}
+        options={[...OPTIONS, "ark-coding-plan/deepseek-v3.2"]}
+        providerNames={{ ...PROVIDER_NAMES, "ark-coding-plan": "火山方舟 Coding Plan" }}
+        defaultLabel="自动选择"
+        planRiskProviders={planRiskProviders}
+      />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent(/套餐通道/);
+  });
 });

@@ -79,17 +79,21 @@ def validate_probe_base_url(raw: str | None) -> str:
 
 def resolve_builtin_openai_base_url(provider_id: str, configured: str | None) -> str:
     """解析预置 OpenAI 兼容供应商的基础地址；始终返回显式地址以隔离 ``OPENAI_BASE_URL``。"""
+    from lib.config.registry import PROVIDER_REGISTRY
+
     match provider_id:
         case "grok":
             candidate = XAI_OPENAI_BASE_URL
         case "dashscope":
             candidate = dashscope_text_base_url(configured)
-        case "minimax":
+        case "minimax" | "minimax-coding-plan":
             candidate = minimax_text_base_url(configured)
         case "agnes":
             candidate = agnes_base_url(configured)
         case _:
-            candidate = (configured or "").strip().rstrip("/") or OFFICIAL_OPENAI_BASE_URL
+            meta = PROVIDER_REGISTRY.get(provider_id)
+            default_url = meta.default_base_url if meta and meta.default_base_url else OFFICIAL_OPENAI_BASE_URL
+            candidate = (configured or "").strip().rstrip("/") or default_url
     return validate_probe_base_url(candidate)
 
 

@@ -110,7 +110,7 @@ export function ProviderSection() {
         label: t("provider_rail_preset"),
         items: buildPresetRailEntries(providers, activePresetId).map((entry) => ({
           id: entry.railItemId,
-          label: entry.labelKey !== undefined ? t(entry.labelKey) : entry.displayName,
+          label: entry.displayName,
           description:
             entry.credentialCount > 0
               ? t("provider_credential_count", { count: entry.credentialCount })

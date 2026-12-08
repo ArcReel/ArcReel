@@ -37,6 +37,7 @@ from .model import (
 )
 from .names import normalize_model_name
 from .vocabulary import (
+    AGENT_WIRE_PROTOCOLS,
     CJK_DOUBLE_METER,
     CURRENCIES,
     DIMENSIONS,
@@ -130,7 +131,17 @@ _METER_FIELDS = frozenset({"meter", "dims", "rows", "defaults", "free_allowance"
 _ROW_FIELDS = frozenset({"when", "price"})
 _LISTING_FIELDS = frozenset({"models", "defaults"})
 _PROVIDER_MODEL_FIELDS = frozenset(
-    {"api_model_name", "entry", "media_type", "multiplier", "min_app_version", "endpoint", "resolutions"}
+    {
+        "api_model_name",
+        "entry",
+        "media_type",
+        "multiplier",
+        "min_app_version",
+        "endpoint",
+        "resolutions",
+        "agent_protocols",
+        "default_agent_protocol",
+    }
 )
 
 
@@ -642,6 +653,12 @@ class CatalogReader:
         resolutions = (
             self.texts(data["resolutions"], _at(path, "resolutions")) if data.get("resolutions") is not None else None
         )
+        agent_protocols = (
+            self.texts(data["agent_protocols"], _at(path, "agent_protocols"))
+            if data.get("agent_protocols") is not None
+            else None
+        )
+        default_agent_protocol = self.optional_text(data, "default_agent_protocol", path)
         return BuiltinProviderModel(
             api_model_name=api_model_name,
             entry=entry,
@@ -650,6 +667,8 @@ class CatalogReader:
             min_app_version=min_app_version,
             endpoint=self.optional_text(data, "endpoint", path),
             resolutions=resolutions,
+            agent_protocols=agent_protocols,
+            default_agent_protocol=default_agent_protocol,
         )
 
     def check_entry_identities(self, entries: tuple[CatalogEntry, ...]) -> None:
@@ -696,6 +715,7 @@ class CatalogReader:
                     continue
                 self.check_endpoint(provider_id, model, entry, model_path)
                 self.check_provider_resolutions(model, entry, model_path)
+                self.check_agent_protocols(model, entry, model_path)
                 declared = BUILTIN_ENDPOINTS.get(model.endpoint) if model.endpoint is not None else None
                 if (
                     declared is not None
@@ -759,6 +779,42 @@ class CatalogReader:
         for index, resolution in enumerate(model.resolutions):
             if resolution not in allowed:
                 self.flag(f"{res_path}[{index}]", "unknown_provider_resolution", "分辨率不在所引用条目的可选分辨率中")
+
+    def check_agent_protocols(self, model: BuiltinProviderModel, entry: CatalogEntry, path: str) -> None:
+        """文本供应商模型声明可用的 Agent 线协议路由与默认优先路由时的合法性校验。"""
+        if model.agent_protocols is None and model.default_agent_protocol is None:
+            return
+        if entry.media_type != "text":
+            if model.agent_protocols is not None:
+                self.flag(
+                    _at(path, "agent_protocols"),
+                    "agent_protocols_not_applicable",
+                    "只有文本模型才能声明 Agent 线协议路由",
+                )
+            if model.default_agent_protocol is not None:
+                self.flag(
+                    _at(path, "default_agent_protocol"),
+                    "agent_protocols_not_applicable",
+                    "只有文本模型才能声明默认 Agent 线协议",
+                )
+            return
+        if model.agent_protocols is not None:
+            proto_path = _at(path, "agent_protocols")
+            if not model.agent_protocols:
+                self.flag(proto_path, "empty_agent_protocols", "Agent 线协议路由集合不能为空")
+            for index, proto in enumerate(model.agent_protocols):
+                if proto not in AGENT_WIRE_PROTOCOLS:
+                    self.flag(f"{proto_path}[{index}]", "unknown_agent_protocol", "不认识的 Agent 线协议")
+        if model.default_agent_protocol is not None:
+            default_path = _at(path, "default_agent_protocol")
+            if model.default_agent_protocol not in AGENT_WIRE_PROTOCOLS:
+                self.flag(default_path, "unknown_agent_protocol", "不认识的 Agent 线协议")
+            elif model.agent_protocols is not None and model.default_agent_protocol not in model.agent_protocols:
+                self.flag(
+                    default_path,
+                    "default_agent_protocol_not_in_routes",
+                    "默认优先 Agent 线协议必须位于该模型声明的可用线协议路由集合中",
+                )
 
     def listed_entry(self, data: CatalogData, model: BuiltinProviderModel, path: str) -> CatalogEntry | None:
         if model.media_type is not None and model.media_type not in MEDIA_TYPES:

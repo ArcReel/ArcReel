@@ -13,7 +13,10 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Literal
 
+import httpx
+
 from arcreel_catalog_core import CatalogEntry
+from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.probe_clients import (
     DEFAULT_DISCOVERY_TIMEOUT_SECONDS,
     XAI_OPENAI_BASE_URL,
@@ -26,6 +29,9 @@ from lib.backends.probe_clients import (
 )
 from lib.catalog import query as catalog
 from lib.catalog.model_id import has_dot_segment
+from lib.config.anthropic_probe import anthropic_auth_headers
+from lib.config.registry import PROVIDER_REGISTRY
+from lib.config.url_utils import OFFICIAL_ANTHROPIC_BASE_URL, anthropic_endpoint_url, validate_anthropic_base_url
 from lib.custom_provider.endpoints import infer_media_type
 
 __all__ = [
@@ -45,7 +51,7 @@ __all__ = [
     "name_media_type",
 ]
 
-DiscoveryForm = Literal["google", "openai"]
+DiscoveryForm = Literal["google", "openai", "anthropic"]
 
 VERTEX_DISCOVERY_LOCATIONS: tuple[str, ...] = ("global", "us-central1")
 
@@ -53,9 +59,16 @@ BUILTIN_DISCOVERY_FORMS: Mapping[str, DiscoveryForm] = {
     "gemini-aistudio": "google",
     "gemini-vertex": "google",
     "openai": "openai",
+    "anthropic": "anthropic",
+    "deepseek": "openai",
     "grok": "openai",
     "dashscope": "openai",
     "minimax": "openai",
+    "minimax-coding-plan": "openai",
+    "zhipu": "openai",
+    "zhipu-coding-plan": "openai",
+    "moonshot": "openai",
+    "kimi-code": "anthropic",
     "agnes": "openai",
 }
 
@@ -162,16 +175,26 @@ def discover_model_ids(
         ValueError: ``provider_id`` 没有模型列表接口。
     """
     try:
-        match provider_id:
-            case "gemini-aistudio":
+        match BUILTIN_DISCOVERY_FORMS.get(provider_id):
+            case "google":
+                if provider_id == "gemini-vertex":
+                    return _list_google_vertex(config, timeout=timeout, wait_fn=wait_fn)
                 return DiscoveryListResult(model_ids=_list_google_aistudio(config, timeout=timeout))
-            case "gemini-vertex":
-                return _list_google_vertex(config, timeout=timeout, wait_fn=wait_fn)
-            case "openai" | "grok" | "dashscope" | "minimax" | "agnes":
+            case "openai":
                 return DiscoveryListResult(
                     model_ids=_list_openai(
                         config.get("api_key"),
                         resolve_builtin_openai_base_url(provider_id, config.get("base_url")),
+                        timeout=timeout,
+                    )
+                )
+            case "anthropic":
+                meta = PROVIDER_REGISTRY.get(provider_id)
+                default_url = meta.default_base_url if meta and meta.default_base_url else OFFICIAL_ANTHROPIC_BASE_URL
+                return DiscoveryListResult(
+                    model_ids=_list_anthropic(
+                        config.get("api_key"),
+                        config.get("base_url") or default_url,
                         timeout=timeout,
                     )
                 )
@@ -202,6 +225,21 @@ def _list_openai(api_key: str | None, base_url: str, *, timeout: float = _LIST_T
         require_api_key=True,
     ) as client:
         return [m.id for m in client.models.list() if m.id]
+
+
+def _list_anthropic(api_key: str | None, base_url: str, *, timeout: float = _LIST_TIMEOUT_SECONDS) -> list[str]:
+    key = (api_key or "").strip()
+    if not key:
+        raise ProbeConfigError("missing_credentials")
+    normalized = validate_anthropic_base_url(base_url)
+    url = anthropic_endpoint_url(normalized, "/v1/models")
+    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+        resp = client.get(url, headers=anthropic_auth_headers(key))
+        if resp.status_code == 401:
+            resp = client.get(url, headers=anthropic_auth_headers(key, bearer=True))
+    raise_for_status_redacted(resp)
+    payload = resp.json()
+    return [m["id"] for m in payload.get("data", []) if isinstance(m, Mapping) and m.get("id")]
 
 
 def _short_name(name: str | None) -> str:
