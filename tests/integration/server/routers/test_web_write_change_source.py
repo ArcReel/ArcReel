@@ -47,7 +47,6 @@ from server.services.project.project_events import ProjectEventService, read_pro
 from tests.auth_deps import override_auth
 from tests.factories import install_current_video, make_test_clip
 from tests.fakes import fake_reference_request_projector, use_project_manager, use_reference_projection
-from tests.integration.lib.project.project_migrations.test_project_migration_v7_v8 import _project as _old_project
 
 pytestmark = pytest.mark.usefixtures("video_request_facts")
 
@@ -390,11 +389,29 @@ async def test_managing_an_edit_timeline_broadcasts_as_webui(
 
 
 @pytest.mark.usefixtures("bound_db_factory")
-async def test_retrying_a_migration_broadcasts_its_changes_as_webui(tmp_path: Path, open_env) -> None:
-    """升级链改写 project.json 与剧本时不发 hint；重试入口补发，这些变更按 webui 广播。"""
-    _old_project(tmp_path)
+async def test_retrying_a_migration_broadcasts_its_changes_as_webui(
+    tmp_path: Path, open_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """升级链改写 project.json 时不发 hint；重试入口补发，这些变更按 webui 广播。"""
+    import lib.project.project_migrations.runner as migration_runner
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
-    async with open_env(ProjectManager(tmp_path)) as env:
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+
+    next_version = CURRENT_PROJECT_SCHEMA_VERSION + 1
+
+    def _bump(project_dir: Path) -> None:
+        pj = project_dir / "project.json"
+        data = json.loads(pj.read_text(encoding="utf-8"))
+        data["schema_version"] = next_version
+        pj.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    monkeypatch.setattr(migration_runner, "CURRENT_SCHEMA_VERSION", next_version)
+    monkeypatch.setattr(migration_runner, "MIGRATORS", {CURRENT_PROJECT_SCHEMA_VERSION: _bump})
+
+    async with open_env(pm) as env:
         with env.reads_held():
             response = await env.client.post("/projects/demo/migration/retry")
         assert response.status_code == 200, response.text

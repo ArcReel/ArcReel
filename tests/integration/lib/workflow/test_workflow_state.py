@@ -2486,8 +2486,10 @@ def test_workflow_status_does_not_persist_read_time_script_migrations(tmp_path: 
 
 
 def test_unmigrated_project_reports_only_the_migration_blocker(tmp_path: Path) -> None:
-    """产物清单是读取已生成产物的唯一口径：schema 未到 8 的项目没有可读的登记，
+    """产物清单是读取已生成产物的唯一口径：schema 低于支持基线的项目没有可读的登记，
     get_status 只报「未迁移」这一条阻断，不按文件是否在磁盘上倒推任何产物状态。"""
+    from lib.project.project_schema import unsupported_project_schema_message
+
     pm, project_path = _make_project(tmp_path, "narration")
     _write_source(pm, project_path)
     _write_artifact(project_path, resource_relative_path("storyboards", "E1S01"))
@@ -2496,10 +2498,7 @@ def test_unmigrated_project_reports_only_the_migration_blocker(tmp_path: Path) -
     status = WorkflowStateService(pm).get_status("demo")
     assert [blocker.code for blocker in status.blockers] == [MIGRATION_FAILURE_CODE]
     assert status.blockers[0].path == MIGRATION_FAILURE_FILENAME
-    assert status.blockers[0].reason == (
-        f"project schema v7 has not been upgraded to v{CURRENT_PROJECT_SCHEMA_VERSION}; "
-        "produced artifacts cannot be read until it is"
-    )
+    assert status.blockers[0].reason == unsupported_project_schema_message(7)
     assert status.next_action.type == RETRY_MIGRATION_ACTION
     assert status.artifacts["script"] == {"state": "missing"}
     assert status.artifacts["storyboards"] == {"current_ids": [], "missing_ids": [], "stale_ids": []}

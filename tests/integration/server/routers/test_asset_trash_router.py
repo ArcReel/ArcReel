@@ -14,12 +14,11 @@ from lib.artifacts.version_manager import VersionManager
 from lib.generation.deleted_target import GenerationTargetDeletedError, trash_result_if_target_deleted
 from lib.project import asset_trash, project_trash, trash_restore
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migrations.legacy_shapes import normalize_legacy_shapes
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.error_handlers import register_error_handlers
 from server.routers import asset_sheets, characters, files, scenes
 from server.routers import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+from tests.factories import export_exchange_history
 from tests.fakes import use_project_manager
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
@@ -33,8 +32,9 @@ TRASH = "/api/v1/projects/demo/trash"
 def asset_pm(tmp_path: Path, request) -> ProjectManager:
     manager = ProjectManager(tmp_path / "data")
     manager.create_project("demo")
-    if request.param == "sqlite":
-        VersionManager(manager.get_project_path("demo")).enable_sqlite_history()
+    manager.create_project_metadata("demo", "Demo", "Anime", "narration")
+    if request.param == "json":
+        export_exchange_history(manager.get_project_path("demo"))
     return manager
 
 
@@ -115,7 +115,6 @@ def test_deleting_an_asset_moves_its_sheet_and_history_into_one_record(asset_cli
 def test_a_source_file_with_a_backslash_in_its_name_does_not_block_deletion_or_restore(
     asset_client, asset_pm, asset_dir
 ):
-    asset_pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     created = asset_client.put("/api/v1/projects/demo/source/第一卷%5C序章.txt", content="原文".encode())
     assert created.status_code == 200, created.text
     _create(asset_client, "阿岚")
@@ -187,37 +186,6 @@ def test_an_asset_sheet_cannot_point_at_files_of_another_asset(asset_client, ass
     assert unchanged.status_code == 200, unchanged.text
 
 
-def test_deleting_an_asset_whose_sheet_another_shared_leaves_the_other_sheet_in_place(
-    asset_client, asset_pm, asset_dir
-):
-    """升级前「阿青」的资产图指着「阿岚」的图（旧版 PATCH 接受任意路径）；升级时它得到自己的一份。
-
-    之后删除「阿岚」只带走它名下的图，「阿青」的资产图不悬空；恢复「阿岚」后两边各指自己的图。
-    """
-    _create(asset_client, "阿岚")
-    _with_sheet(asset_pm, asset_dir, "阿岚", b"sheet")
-    _create(asset_client, "阿青")
-    asset_pm.update_asset_entry(
-        "character", "demo", "阿青", lambda entry: entry.update(character_sheet="characters/阿岚.png")
-    )
-    normalize_legacy_shapes(asset_dir, schema_version=CURRENT_PROJECT_SCHEMA_VERSION - 1, record=[])
-
-    assert asset_client.delete(f"{CHARACTERS}/阿岚").status_code == 200
-
-    sheet = _project(asset_dir)["characters"]["阿青"]["character_sheet"]
-    assert sheet == "characters/阿青.png"
-    assert (asset_dir / sheet).read_bytes() == b"sheet"
-    assert not (asset_dir / "characters/阿岚.png").exists()
-
-    restored = asset_client.post(f"{TRASH}/{_only_record(asset_client)['id']}/restore")
-
-    assert restored.status_code == 200, restored.text
-    characters = _project(asset_dir)["characters"]
-    for name in ("阿岚", "阿青"):
-        assert characters[name]["character_sheet"] == f"characters/{name}.png"
-        assert (asset_dir / f"characters/{name}.png").read_bytes() == b"sheet"
-
-
 def test_deleting_a_character_takes_its_own_reference_files(asset_client, asset_pm, asset_dir):
     _create(asset_client, "阿岚")
     files = _with_reference_files(asset_pm, asset_dir, "阿岚")
@@ -229,17 +197,10 @@ def test_deleting_a_character_takes_its_own_reference_files(asset_client, asset_
 
 
 def test_a_character_restored_under_a_new_name_points_at_files_that_exist(asset_client, asset_pm, asset_dir):
-    """删除、新建同名、再恢复：换名恢复的资产，每个文件字段都指向随它改名加回的文件。
-
-    升级前「阿青」共用「阿岚」的参考图与参考音频（旧版 PATCH 接受任意路径）；升级时它得到自己的一份，
-    删除「阿岚」于是带走它名下的全部文件，换名恢复时随改名级联一起改名加回。
-    """
+    """删除、新建同名、再恢复：换名恢复的资产，每个文件字段都指向随它改名加回的文件。"""
     _create(asset_client, "阿岚", "旧的")
     _with_sheet(asset_pm, asset_dir, "阿岚", b"sheet")
     shared = _with_reference_files(asset_pm, asset_dir, "阿岚")
-    _create(asset_client, "阿青")
-    asset_pm.update_asset_entry("character", "demo", "阿青", lambda entry: entry.update(shared))
-    normalize_legacy_shapes(asset_dir, schema_version=CURRENT_PROJECT_SCHEMA_VERSION - 1, record=[])
     asset_client.delete(f"{CHARACTERS}/阿岚")
     record = _only_record(asset_client)["id"]
     _create(asset_client, "阿岚", "新的")
@@ -258,7 +219,6 @@ def test_a_character_restored_under_a_new_name_points_at_files_that_exist(asset_
     assert (asset_dir / entry["character_sheet"]).read_bytes() == b"sheet"
     for field in shared:
         assert (asset_dir / entry[field]).read_bytes() == f"阿岚:{field}".encode()
-        assert (asset_dir / characters["阿青"][field]).read_bytes() == f"阿岚:{field}".encode()
 
 
 @pytest.mark.parametrize("sheet_state", ["current", "stale", "uploaded"])
@@ -266,7 +226,6 @@ def test_a_character_restored_under_a_new_name_points_at_files_that_exist(asset_
 def test_restore_with_free_name_brings_back_sheet_history_and_name(
     asset_client, asset_pm, asset_dir, sheet_state, other_sheet
 ):
-    asset_pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     _create(asset_client, "阿岚")
     sheet = solid_png_bytes((200, 10, 10))
     _with_sheet(asset_pm, asset_dir, "阿岚", sheet)

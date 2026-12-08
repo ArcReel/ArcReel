@@ -46,6 +46,7 @@ from server.auth import CurrentUserInfo, get_current_user
 from server.error_handlers import register_error_handlers
 from server.routers import end_frames, files, object_storage, products, project_trash, projects, versions
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import read_version_history
 from tests.fakes import (
     bind_session_factory,
     use_object_storage_sdk,
@@ -54,7 +55,6 @@ from tests.fakes import (
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.test_remote_material_storage import MemoryBucket
-from tests.legacy_project_shapes import read_version_history
 
 SOURCE_BUCKET = "source-bucket"
 TARGET_BUCKET = "target-bucket"

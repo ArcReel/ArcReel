@@ -225,7 +225,6 @@ from server.services.admission.prompt_preview import (
 )
 from server.services.admission.video_batch_admission import generation_action_for
 from server.services.project.asset_identity import merge_project_asset, rename_project_asset
-from server.services.project.episode_id_records import recorded_episode_ids_on
 from server.services.project.narration_settings import (
     NarrationSettingsInput,
     new_project_narration_fields,
@@ -4778,7 +4777,6 @@ async def retry_project_migration(
         failure = await _run_sync_transaction(
             migrate_project_with_verdict,
             project_dir,
-            recorded_episode_ids=recorded_episode_ids_on(asyncio.get_running_loop()),
         )
         if failure is not None:
             return ToolOutcome(problem=_migration_tool_problem(failure))

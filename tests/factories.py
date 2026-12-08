@@ -439,19 +439,63 @@ def make_video_request_facts(**overrides: Any):
     return VideoRequestFacts(**fields)
 
 
-def activate_reference_project(project_dir: Path, project: dict[str, Any]) -> dict[str, Any]:
-    """把 v7 形态的参考生视频项目写盘并迁到当前 schema，返回迁移后的项目字典。
+def read_version_history(project_dir: Path) -> dict[str, Any]:
+    """Read a project's version history snapshot via VersionManager."""
+    from lib.artifacts.version_manager import VersionManager
 
-    迁移时已登记路径、带 ``description`` 且文件在盘上的资产图由补录认领进产物清单；此后再登记的
+    with VersionManager(project_dir).locked_history() as history:
+        return history
+
+
+def export_exchange_history(project_dir: Path) -> None:
+    """Export project SQLite history to logical ``versions/versions.json`` and drop the SQLite file."""
+    from lib.artifacts.version_manager import VersionManager
+
+    manager = VersionManager(project_dir)
+    if manager.sqlite.is_enabled():
+        if not manager.versions_file.exists():
+            manager.sqlite.export_json(manager.versions_file)
+        manager.sqlite.path.unlink()
+
+
+def activate_project_manifest(project_dir: Path) -> None:
+    """Ensure a current-schema test project has SQLite history and an activated artifact manifest."""
+    import json
+
+    from lib.artifacts.artifact_activation import activate_artifact_target_state
+    from lib.artifacts.sqlite_history import SQLiteHistory
+    from lib.artifacts.version_manager import VersionManager
+    from lib.project.history_activation import activate_current_history
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+
+    project_file = project_dir / "project.json"
+    if project_file.is_file():
+        project = json.loads(project_file.read_text(encoding="utf-8"))
+        if project.get("schema_version") != CURRENT_PROJECT_SCHEMA_VERSION:
+            project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
+            project_file.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
+
+    history = SQLiteHistory(project_dir)
+    if not history.is_enabled():
+        if VersionManager(project_dir).versions_file.exists():
+            activate_current_history(project_dir)
+        else:
+            history.create({})
+    activate_artifact_target_state(project_dir, bump_schema=False)
+
+
+def activate_reference_project(project_dir: Path, project: dict[str, Any]) -> dict[str, Any]:
+    """把当前 schema（v22）的参考生视频项目写盘并激活产物清单，返回项目字典。
+
+    已登记路径、带 ``description`` 且文件在盘上的资产图由补录认领进产物清单；此后再登记的
     资产图即使文件在盘上，清单也不认领它。``project`` 的键覆盖缺省骨架；``scripts/episode_1.json`` 不存在时写一份空单元剧本。
     """
     import json
 
-    from lib.project.project_migrations.runner import migrate_project_dir
-    from lib.project.project_migrations.v7_to_v8_artifact_manifest import migrate_v7_to_v8
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
     payload: dict[str, Any] = {
-        "schema_version": 7,
+        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
         "title": "T",
         "content_mode": "narration",
         "generation_mode": "reference_video",
@@ -469,8 +513,7 @@ def activate_reference_project(project_dir: Path, project: dict[str, Any]) -> di
             json.dumps({"episode": 1, "generation_mode": "reference_video", "video_units": []}, ensure_ascii=False),
             encoding="utf-8",
         )
-    migrate_v7_to_v8(project_dir)
-    migrate_project_dir(project_dir)
+    activate_project_manifest(project_dir)
     return json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
 
 

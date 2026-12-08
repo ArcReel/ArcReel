@@ -306,34 +306,17 @@ def build(
 CONTENT_FACT_FIELDS = ("content_digest", "content_size", "content_mtime_ns")
 
 
-def downgrade_to_v17() -> None:
-    """把构建好的项目退回 schema 17 的形态：抹掉清单条目与版本记录上的内容指纹。
+def prepare_exchange_history() -> None:
+    """将当前 v22 项目的 SQLite 版本历史导出为逻辑 ``versions/versions.json`` 并移除数据库文件，供启动迁移激活基准测量。"""
 
-    启动迁移会为存量视频补录内容指纹。基准测量整条迁移链的耗时，并校验补录数量。
-    """
-
-    from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
-    from lib.artifacts.version_manager import VERSION_CONTENT_DIGEST, VersionManager
+    from lib.artifacts.version_manager import VersionManager
     from lib.infra.json_io import atomic_write_json
 
     path = project_path()
-    manifest = json.loads((path / MANIFEST_FILENAME).read_text(encoding="utf-8"))
-    for entry in manifest["entries"].values():
-        for field in CONTENT_FACT_FIELDS:
-            entry.pop(field, None)
-    atomic_write_json(path / MANIFEST_FILENAME, manifest)
     manager = VersionManager(path)
     versions = manager.sqlite.snapshot()
-    for bucket in versions.values():
-        for resource in bucket.values():
-            for record in resource["versions"]:
-                record.pop(VERSION_CONTENT_DIGEST, None)
     atomic_write_json(manager.versions_file, versions)
     manager.sqlite.path.unlink()
-    project = json.loads((path / "project.json").read_text(encoding="utf-8"))
-    project["schema_version"] = 17
-    project["default_text_backend"] = "ark"
-    atomic_write_json(path / "project.json", project)
 
 
 def video_fact_coverage() -> dict[str, int]:
@@ -350,43 +333,18 @@ def video_fact_coverage() -> dict[str, int]:
 def run_startup_migration() -> dict[str, Any]:
     """按服务启动的方式跑一遍项目迁移并计时。先清进程内缓存，模拟新进程；操作系统页缓存仍是热的。"""
 
-    from lib.config import pre_upgrade_recommendations
-    from lib.config.repository import SystemSettingRepository
-    from lib.db import async_session_factory, upgrade_source
     from lib.project.project_migrations import run_project_migrations
-    from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
-        install_bare_provider_models,
-        installed_bare_provider_models,
-    )
     from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
-    async def capture():
-        await ensure_db()
-        async with async_session_factory() as session:
-            await SystemSettingRepository(session).insert_if_absent(
-                upgrade_source.SOURCE_SETTING_KEY, json.dumps({"revision": "f6d2a8c4b931"})
-            )
-            await session.commit()
-            return await pre_upgrade_recommendations.capture(session)
-
-    previous = installed_bare_provider_models()
-    recommendations = asyncio.run(capture())
     clear_caches()
     t = time.perf_counter()
-    install_bare_provider_models(recommendations.model)
-    try:
-        summary = run_project_migrations(data_root() / "projects")
-    finally:
-        install_bare_provider_models(previous)
+    summary = run_project_migrations(data_root() / "projects")
     elapsed = time.perf_counter() - t
     if summary.migrated != [PROJECT]:
         raise SystemExit(f"startup migration did not migrate {PROJECT}: {summary}")
     migrated = json.loads((project_path() / "project.json").read_bytes())
-    if (
-        migrated["schema_version"] != CURRENT_PROJECT_SCHEMA_VERSION
-        or migrated["default_text_backend"] != "ark/doubao-seed-2-1-lite-260915"
-    ):
-        raise ValueError("unexpected migration result for synthetic v17 project")
+    if migrated["schema_version"] != CURRENT_PROJECT_SCHEMA_VERSION:
+        raise ValueError("unexpected migration result for synthetic v22 project")
     return {"target_schema": CURRENT_PROJECT_SCHEMA_VERSION, "startup_migration_s": elapsed, **video_fact_coverage()}
 
 
@@ -423,10 +381,10 @@ def ensure_project(
             video_ratio=video_ratio,
             distribution=distribution,
         )
-        downgrade_to_v17()
+        prepare_exchange_history()
         migration = run_startup_migration()
         print(
-            f"startup migration v17->v{migration['target_schema']}: {migration['startup_migration_s']:.1f}s, "
+            f"startup migration v{migration['target_schema']}: {migration['startup_migration_s']:.1f}s, "
             f"video entries with content facts {migration['with_facts']}/{migration['videos']}",
             flush=True,
         )

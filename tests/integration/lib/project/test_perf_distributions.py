@@ -38,7 +38,6 @@ def test_perf_project_distribution(tmp_path: Path, distribution: str):
     )
     pm = ProjectManager(tmp_path)
     project = json.loads((pm.get_project_path("demo") / "project.json").read_bytes())
-    assert project["default_text_backend"] == "ark/doubao-seed-2-1-lite-260915"
     assert project["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
     service = WorkflowStateService(pm)
     first = service.get_status("demo", episode=1)

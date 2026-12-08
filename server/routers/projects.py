@@ -113,7 +113,6 @@ from server.routers._validators import split_video_backend_query, validate_backe
 from server.services.admission.prompt_preview import ScriptItemNotFound, preview_item_prompts
 from server.services.project import workflow_planner as workflow_plan_service
 from server.services.project.episode_display import present_episode_diagnostics, with_problem_locations
-from server.services.project.episode_id_records import recorded_episode_ids_on
 from server.services.project.narration_settings import (
     NarrationSettingsInput,
     new_project_narration_fields,
@@ -122,7 +121,6 @@ from server.services.project.project_activity import project_last_activity_at
 from server.services.project.project_archive import (
     ProjectArchiveService,
     ProjectArchiveValidationError,
-    import_recommendations_on,
     provider_asset_link_archive_on,
 )
 from server.services.project.project_cover import resolve_project_cover
@@ -185,7 +183,6 @@ async def get_archive_service() -> ProjectArchiveService:
         retire_project=retire_project_on(bridge, async_session_factory),
         formal_commit=formal_commit_on(bridge, async_session_factory),
         provider_asset_links=provider_asset_link_archive_on(bridge, async_session_factory),
-        import_recommendations=import_recommendations_on(bridge, async_session_factory),
     )
 
 
@@ -1211,7 +1208,6 @@ async def _restore_deleted_project(layout: DataRootLayout, deleted_id: str) -> P
     await run_sync_transaction(
         deleted_projects.migrate_restored,
         project_dir,
-        recorded_episode_ids=recorded_episode_ids_on(asyncio.get_running_loop()),
     )
     return project_dir
 

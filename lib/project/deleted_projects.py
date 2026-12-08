@@ -26,7 +26,7 @@ from lib.db.repositories.project_records import parse_deleted_project_name
 from lib.infra.api_errors import NotFoundError
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout
 from lib.project.project_manager import project_names_lock
-from lib.project.project_migrations.runner import RecordedEpisodeIds, migrate_project_with_verdict
+from lib.project.project_migrations.runner import migrate_project_with_verdict
 from lib.project.project_migrations.staged_swap import tree_size
 from lib.project.project_trash import RETENTION
 from lib.script.source_loader.migration import migrate_project_source_encoding_once
@@ -141,7 +141,7 @@ def move_out(layout: DataRootLayout, entry_id: str) -> Path:
                 raise NotFoundError("deleted_project_not_found", id=entry_id) from exc
 
 
-def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisodeIds | None = None) -> None:
+def migrate_restored(project_dir: Path) -> None:
     """对恢复回来的项目走一遍启动时的迁移链：源文编码迁移，再升级到当前 schema。
 
     与启动时一样，迁移失败不抛出：裁决落在项目旁，生成入口据此拒绝工作，界面提示迁移失败。
@@ -153,7 +153,7 @@ def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisode
     except OSError, portalocker.LockException:
         logger.warning("恢复项目后重建技能投影失败 project=%s", project_dir.name, exc_info=True)
     migrate_project_source_encoding_once(project_dir)
-    migrate_project_with_verdict(project_dir, recorded_episode_ids=recorded_episode_ids)
+    migrate_project_with_verdict(project_dir)
 
 
 def purge(layout: DataRootLayout, entry_id: str) -> None:

@@ -6,13 +6,41 @@ sidebar_position: 10
 
 # 1.0.0 Upgrade and Migration Guide {#upgrade-1-0}
 
-ArcReel 1.0.0 introduces the unified API provider system, site-wide dual-plane billing, multi-agent engine decoupling, the unified MCP server registry, the `.agents/skills/` skill projection baseline, dual-scope LLM Wiki memory, and the sunset of the legacy `ArcReel API` preset. This page explains automatic upgrade behavior, `legacy_sdk` read-only session archiving, and how to migrate custom skills.
+ArcReel 1.0.0 introduces the unified API provider system, site-wide dual-plane billing, multi-agent engine decoupling, the unified MCP server registry, the `.agents/skills/` skill projection baseline, dual-scope LLM Wiki memory, and the sunset of the legacy `ArcReel API` preset, while setting **`v0.40.0` (project schema `v22`)** as the direct upgrade baseline. This page covers the compatibility baseline, upgrading older deployments and offline ZIP archives, automatic upgrade behavior, `legacy_sdk` read-only session archiving, and migrating custom skills.
 
-## 1. Before You Upgrade {#before-upgrade}
+## 1. Compatibility Baseline and Preparation {#before-upgrade}
+
+### 1.1 Minimum Compatibility Baseline: `v0.40.0` (Project Schema `v22`) {#compatibility-baseline}
+
+ArcReel 1.0.0 directly supports upgrading from **`v0.40.0` (project schema `v22`)**. Project directories and offline project ZIP archives created before `v0.40.0` (`schema_version < 22` or missing `schema_version`) are no longer migrated in place by 1.0.0:
+
+- When startup scanning or ZIP import encounters a `< v22` project, ArcReel rejects it **before mutating any file on disk**, leaving the original directory and ZIP archive untouched, and instructs you to upgrade through `v0.40.0` first.
+- **Live deployments older than `v0.40.0`**: upgrade to and start ArcReel `v0.40.0` first, verify that every project has migrated cleanly to `schema_version = 22` and opens normally, and then upgrade to 1.0.0.
+
+### 1.2 Upgrading Offline Legacy Project ZIP Archives (`< v22`) {#offline-zip-upgrade}
+
+If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit `schema_version` inside `project.json`. Instead, run a temporary **isolated `v0.40.0` instance** to convert and re-export them without touching your 1.0.0 data root or database:
+
+1. **Start an isolated `v0.40.0` instance** with a dedicated temporary data directory (or Docker volume) and a free host port (for example `18000`):
+   - **Docker**:
+     ```bash
+     mkdir -p /tmp/arcreel-v040-upgrade
+     docker run --rm --name arcreel-v040-upgrade \
+       -p 127.0.0.1:18000:1241 \
+       -v /tmp/arcreel-v040-upgrade:/app/projects \
+       arcreel/arcreel:0.40.0
+     ```
+   - **From source**: check out the `v0.40.0` git tag in a separate directory, set `ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade`, and launch it on an unused port.
+2. **Import the legacy ZIP into `v0.40.0`**: open `http://127.0.0.1:18000`, use **Import Project** to upload the legacy `.zip`, wait for `v0.40.0` to migrate it to `schema_version = 22`, and verify that episodes, assets, and version history are intact.
+3. **Re-export a `v22` ZIP archive**: export the upgraded project from `v0.40.0`—use **Full archive** (`full`) to preserve version history, or **Current** (`current`) if you only need active files—and save the new `.zip`.
+4. **Import into 1.0.0 and clean up**: stop the temporary `v0.40.0` container or process, import the newly exported `v22` `.zip` into ArcReel 1.0.0, verify the project opens normally, and then remove `/tmp/arcreel-v040-upgrade`.
+
+### 1.3 Pre-Upgrade Checklist {#pre-upgrade-checklist}
 
 1. Back up the full data root (`projects/`) and your database (`arcreel.db` for SQLite or a PostgreSQL dump). See [Backup and Restore](../ops/deployment.md#backup-and-restore).
-2. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
-3. For Docker deployments, update your Compose file to mount the per-engine state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
+2. Confirm that your deployment has already run `v0.40.0` and all existing projects are on project schema `v22` with no pending migration failures.
+3. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
+4. For Docker deployments, update your Compose file to mount the per-engine state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
 
 ## 2. Automatic Database and Config Migration {#database-migration}
 

@@ -121,7 +121,6 @@ from server.routers import (
 )
 from server.routers import auth as auth_router
 from server.services.project.coalesce import RequestCoalescer, application_reads
-from server.services.project.episode_id_records import recorded_episode_ids_on
 from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
@@ -257,16 +256,13 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         logger.exception("loading user-added built-in provider models failed (non-fatal)")
 
     from lib.config import pre_upgrade_recommendations
-    from lib.project.project_migrations.v19_to_v20_bare_provider_models import install_bare_provider_models
 
     async with async_session_factory() as session:
-        pre_upgrade = await pre_upgrade_recommendations.capture(session)
-    install_bare_provider_models(pre_upgrade.model)
+        await pre_upgrade_recommendations.capture(session)
 
     migration_summary = await asyncio.to_thread(
         run_project_migrations,
         layout.projects_dir,
-        recorded_episode_ids=recorded_episode_ids_on(asyncio.get_running_loop()),
     )
     if migration_summary.migrated or migration_summary.failed:
         logger.info(

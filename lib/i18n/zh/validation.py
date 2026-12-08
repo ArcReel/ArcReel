@@ -153,6 +153,10 @@ MESSAGES = {
     "arch_import_validation_failed": "导入包校验失败",
     "arch_artifact_activation_failed": "导入项目的产物状态不一致：{reason}",
     "arch_project_migration_failed": "导入包里的项目数据无法升级到当前版本：{reason}",
+    "arch_project_schema_too_old": (
+        "导入包的项目结构版本为 v{version}，低于当前最低支持版本 v{min_version}（{min_app_version}）。"
+        "请先在 ArcReel {min_app_version} 中导入并升级该项目、重新导出后，再导入 1.0.0"
+    ),
     "arch_import_confirmation_required": "导入包升级时调整了部分内容，请确认后再导入",
     "arch_not_a_zip": "上传文件不是有效的 ZIP 归档",
     "arch_zip_encrypted_entry": "ZIP 包含加密条目，无法导入：{name}",

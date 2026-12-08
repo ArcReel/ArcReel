@@ -45,7 +45,6 @@ from lib.asset_library.links import (
     archivable_links,
 )
 from lib.catalog import query as catalog
-from lib.config import pre_upgrade_recommendations
 from lib.config.resolver import VideoGenerationType, project_video_backend_ids
 from lib.db.engine import AsyncSessionFactory
 from lib.episode.episode_ledger import parse_positive_episode_num
@@ -93,17 +92,10 @@ from lib.project.project_migration_report import (
 )
 from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_migrations.runner import migrate_project_dir
-from lib.project.project_migrations.v1_to_v2_normalize_providers import (
-    migrate_project_dict as normalize_legacy_providers,
-)
-from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
-    BareProviderModels,
-    installed_bare_provider_models,
-)
-from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
-    migrate_project_dict as freeze_bare_provider_models,
-)
 from lib.project.project_schema import (
+    CURRENT_PROJECT_SCHEMA_VERSION,
+    MIN_SUPPORTED_APP_VERSION,
+    MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
     SQLITE_HISTORY_SCHEMA_VERSION,
     parse_project_schema_version,
     parse_supported_project_schema_version,
@@ -167,29 +159,6 @@ def provider_asset_link_archive_on(
 ) -> ProviderAssetLinkArchive:
     """给工作线程里的导出与导入用的关联读写：投回 ``bridge`` 的事件循环执行，只能在工作线程里使用。"""
     return _LinkArchiveOnLoop(bridge, session_factory)
-
-
-ImportRecommendations = Callable[[], BareProviderModels]
-
-
-def _no_bare_provider_models(provider_id: str, media_type: str) -> str | None:
-    return None
-
-
-def import_recommendations_on(bridge: EventLoopBridge, session_factory: AsyncSessionFactory) -> ImportRecommendations:
-    """导入这一刻的推荐模型（当前目录、当前版本、去掉停用的），补全归档里只写了内置供应商的模型字段。
-
-    投回 ``bridge`` 的事件循环查停用状态，只能在工作线程里使用。
-    """
-
-    def _load() -> BareProviderModels:
-        async def _query() -> pre_upgrade_recommendations.RecommendationTable:
-            async with session_factory() as session:
-                return await pre_upgrade_recommendations.current_recommendations(session)
-
-        return bridge.run(_query()).model
-
-    return _load
 
 
 logger = logging.getLogger(__name__)
@@ -447,7 +416,6 @@ class ProjectArchiveService:
         retire_project: RetireProject | None = None,
         formal_commit: FormalCommit | None = None,
         provider_asset_links: ProviderAssetLinkArchive | None = None,
-        import_recommendations: ImportRecommendations | None = None,
     ):
         """``retire_project`` 收尾覆盖导入替换掉的现有项目，覆盖现有项目时必需。
 
@@ -456,16 +424,11 @@ class ProjectArchiveService:
 
         ``provider_asset_links`` 读写归档携带的供应商素材关联（:func:`provider_asset_link_archive_on`）；缺省时导出
         不带关联，导入也不写入。
-
-        ``import_recommendations`` 给出导入这一刻的推荐模型（:func:`import_recommendations_on`），补全旧归档里只写了
-        内置供应商的模型字段；缺省时按启动时装入的升级前推荐补全。
         """
         self.project_manager = project_manager
         self._retire_project = retire_project
         self._formal_commit = formal_commit
         self._provider_asset_links = provider_asset_links
-        self._import_recommendations = import_recommendations
-        self._bare_provider_models: BareProviderModels | None = None
         self.validator = DataValidator(projects_dir=str(project_manager.projects_dir))
 
     @asynccontextmanager
@@ -746,11 +709,11 @@ class ProjectArchiveService:
                 errors=[ValidationMessage("arch_conflict_policy_unsupported", {"value": conflict_policy})],
             )
 
-        self._bare_provider_models = self._import_recommendations() if self._import_recommendations else None
         try:
             with zipfile.ZipFile(archive_path) as archive:
                 members = self._scan_archive_members(archive)
                 root_parts, manifest = self._locate_project_root(archive, members)
+                self._validate_archive_schema_version(archive, members, root_parts)
 
                 with tempfile.TemporaryDirectory(prefix="arcreel-import-") as temp_dir:
                     staging_dir = Path(temp_dir) / "project"
@@ -799,7 +762,7 @@ class ProjectArchiveService:
                             source = staging_dir / "versions/versions.json"
                             SQLiteHistory(staging_dir).create(SQLiteHistory.read_exchange(source))
                             source.unlink()  # hard-delete: temp -- exchange payload in import staging
-                        migrate_project_dir(staging_dir, bare_provider_models=self._bare_provider_models)
+                        migrate_project_dir(staging_dir)
                     except Exception as exc:
                         self._raise_migration_validation_error(diagnostics, exc)
                     self._repair_unit_mentions_tree(staging_dir, diagnostics)
@@ -1810,12 +1773,8 @@ class ProjectArchiveService:
         if not isinstance(raw_units, list):
             return False
 
-        normalized_project = freeze_bare_provider_models(
-            normalize_legacy_providers(project_payload),
-            self._bare_provider_models or installed_bare_provider_models() or _no_bare_provider_models,
-        )
         migrated, migration_warnings = migrate_unit_durations(
-            raw_units, supported_durations=_registry_supported_durations(normalized_project)
+            raw_units, supported_durations=_registry_supported_durations(project_payload)
         )
         changed = migrated
         for message in migration_warnings:
@@ -2668,6 +2627,53 @@ class ProjectArchiveService:
             )
 
         return next(iter(root_candidates)), None
+
+    def _validate_archive_schema_version(
+        self,
+        archive: zipfile.ZipFile,
+        members: list[ArchiveMember],
+        root_parts: tuple[str, ...],
+    ) -> None:
+        """在解压任何文件前检查归档内 project.json 的 schema_version 是否受支持。"""
+        target_parts = (*root_parts, self.project_manager.PROJECT_FILE)
+        project_member = next(
+            (member for member in members if member.parts == target_parts and not member.is_dir), None
+        )
+        if project_member is None:
+            return
+        project_data = self._load_member_json(archive, project_member, self.project_manager.PROJECT_FILE)
+        try:
+            version = parse_project_schema_version(project_data)
+        except ValueError as exc:
+            self._raise_migration_validation_error(ArchiveDiagnostics(), exc)
+        if version < MIN_SUPPORTED_PROJECT_SCHEMA_VERSION:
+            diagnostics = ArchiveDiagnostics()
+            diagnostics.add(
+                "blocking",
+                "project_schema_too_old",
+                ValidationMessage(
+                    "arch_project_schema_too_old",
+                    {
+                        "version": version,
+                        "min_version": MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
+                        "min_app_version": MIN_SUPPORTED_APP_VERSION,
+                    },
+                ),
+                location=self.project_manager.PROJECT_FILE,
+            )
+            raise ProjectArchiveValidationError(
+                ValidationMessage("arch_import_validation_failed"),
+                status_code=400,
+                errors=diagnostics.blocking_messages(),
+                diagnostics=diagnostics,
+            )
+        if version > CURRENT_PROJECT_SCHEMA_VERSION:
+            self._raise_migration_validation_error(
+                ArchiveDiagnostics(),
+                ValueError(
+                    f"schema_version {version} is newer than supported version {CURRENT_PROJECT_SCHEMA_VERSION}"
+                ),
+            )
 
     def _extract_archive_root(
         self,

@@ -1,8 +1,7 @@
-"""参考生视频单元正文的贯穿验收：v8 项目 → v9 迁移 → 两条写路径 → 真实生成请求投影。
+"""参考生视频单元正文的贯穿验收：正文形态 → 两条写路径 → 真实生成请求投影。
 
-覆盖一条完整的缝：磁盘上的旧形状（``shots[]`` + ``references[]``）迁到正文形态后，REST 与
-Agent 剧本工具读写的是同一份正文，而参考图集合按正文里 ``@[名称]`` 的首次提及顺序在投影时
-派生——落盘里没有任何一份可以与正文分叉的引用列表。
+覆盖一条完整的缝：磁盘上的规范正文形态下，REST 与 Agent 剧本工具读写的是同一份正文，
+而参考图集合按正文里 ``@[名称]`` 的首次提及顺序在投影时派生——落盘里没有任何一份可以与正文分叉的引用列表。
 """
 
 import json
@@ -15,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from lib.episode.episode_paths import REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME, episode_drafts_dir
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.reference_video.script_preview import WARN_UNREGISTERED_MENTION
 from lib.script.script_batch_edit import script_revision
@@ -23,6 +21,7 @@ from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.auth import CurrentUserInfo, get_current_user
 from server.tool_runtime import ScriptPatchResult
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import activate_project_manifest
 from tests.fakes import fake_reference_request_projector, use_project_manager, use_reference_projection
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
@@ -118,12 +117,11 @@ class _Acceptance:
         return resp.json()["warnings"]
 
 
-def _v8_unit(unit_id: str, *, texts: list[str], references: list[dict[str, str]]) -> dict[str, Any]:
+def _canonical_unit(unit_id: str, *, text: str) -> dict[str, Any]:
     return {
         "unit_id": unit_id,
         "duration_seconds": _UNIT_DURATION,
-        "shots": [{"shot_id": f"{unit_id}S{i + 1}", "text": text} for i, text in enumerate(texts)],
-        "references": references,
+        "text": text,
         "generated_assets": {"status": "pending", "video_clip": None},
     }
 
@@ -159,7 +157,7 @@ def acceptance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Acceptance:
             },
         }
         project["episodes"] = [{"episode": 1, "title": "雨夜", "script_file": f"scripts/{_SCRIPT_FILE}"}]
-        project["schema_version"] = 8
+        project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
 
     pm.update_project("demo", _seed)
 
@@ -173,30 +171,28 @@ def acceptance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Acceptance:
             "summary": "雨夜相遇",
             "novel": {"title": "N", "chapter": "1"},
             "video_units": [
-                _v8_unit(
+                _canonical_unit(
                     _UNIT_ID,
-                    texts=["镜头1：@[阿离] 推开门", "镜头2：雨落在石板上"],
-                    references=[{"type": "character", "name": "阿离"}],
+                    text="镜头1：@[阿离] 推开门\n镜头2：雨落在石板上",
                 ),
             ],
         },
     )
     _write_json(
-        episode_drafts_dir(project_dir, 1) / "step1_reference_units.json",
+        episode_drafts_dir(project_dir, 1) / REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
         {
             "episode": 1,
             "units": [
                 {
                     "unit_id": _UNIT_ID,
                     "duration_seconds": _UNIT_DURATION,
-                    "shots": [{"text": "草稿上半"}, {"text": "草稿下半"}],
-                    "references": [{"type": "character", "name": "阿离"}],
+                    "text": "草稿上半\n草稿下半",
                 }
             ],
         },
     )
 
-    assert migrate_project_dir(project_dir) is True
+    activate_project_manifest(project_dir)
 
     from server.routers import reference_videos as router_mod
 

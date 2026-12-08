@@ -19,7 +19,118 @@ from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from server.services.presentation.timeline_units import TimelineUnitMaterials
 from tests.integration.server.services.presentation.timeline_render_support import edited_timeline, setup_project
-from tests.legacy_project_shapes import write_legacy_style_project
+
+
+def _make_v22_style_project(root: Path) -> Path:
+    project_dir = root / "style-demo"
+    for subdir in ("characters", "scripts", "source", "drafts/episode_1", "storyboards", "grids/episode_1", "versions"):
+        (project_dir / subdir).mkdir(parents=True, exist_ok=True)
+    (project_dir / "source/episode_1.txt").write_text("雨夜街角，阿离收伞。", encoding="utf-8")
+    (project_dir / "characters/阿离.png").write_bytes(b"ali-sheet")
+    (project_dir / "storyboards/scene_E1S01.png").write_bytes(b"e1s01-board")
+    grid_id = "grid_123456789abc"
+    grid_rel = f"grids/{grid_id}.png"
+    (project_dir / grid_rel).write_bytes(b"grid-image")
+    (project_dir / f"grids/{grid_id}.json").write_text(
+        json.dumps(
+            {
+                "id": grid_id,
+                "episode": 1,
+                "script_file": "scripts/episode_1.json",
+                "scene_ids": ["E1S01"],
+                "grid_image_path": grid_rel,
+                "rows": 1,
+                "cols": 1,
+                "cell_count": 1,
+                "frame_chain": [
+                    {
+                        "index": 0,
+                        "row": 0,
+                        "col": 0,
+                        "frame_type": "first",
+                        "next_scene_id": "E1S01",
+                        "image_path": "storyboards/scene_E1S01.png",
+                    }
+                ],
+                "status": "completed",
+                "prompt": "grid prompt",
+                "provider": "ark",
+                "model": "seedream",
+                "grid_size": "1x1",
+                "created_at": "2026-01-01T00:00:00Z",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (project_dir / "drafts/episode_1/script_plan_segments.json").write_text(
+        json.dumps(
+            {
+                "episode": 1,
+                "segments": [
+                    {
+                        "segment_id": "E1S01",
+                        "novel_text": "雨夜街角，阿离收伞。",
+                        "duration_seconds": 4,
+                        "characters_in_segment": ["阿离"],
+                        "scenes": [],
+                        "props": [],
+                    }
+                ],
+                "new_assets": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (project_dir / "scripts/episode_1.json").write_text(
+        json.dumps(
+            {
+                "episode": 1,
+                "title": "第 1 集",
+                "content_mode": "narration",
+                "segments": [
+                    {
+                        "segment_id": "E1S01",
+                        "novel_text": "雨夜街角，阿离收伞。",
+                        "duration_seconds": 4,
+                        "characters_in_segment": ["阿离"],
+                        "scenes": [],
+                        "props": [],
+                        "image_prompt": "雨夜街角，阿离收伞",
+                        "video_prompt": {"action": "收伞"},
+                        "generated_assets": {
+                            "storyboard_image": "storyboards/scene_E1S01.png",
+                            "status": "completed",
+                        },
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (project_dir / "project.json").write_text(
+        json.dumps(
+            {
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                "title": "Style Demo",
+                "content_mode": "narration",
+                "generation_mode": "storyboard",
+                "grid_storyboard": True,
+                "style": "cinematic",
+                "style_description": "雨夜霓虹",
+                "characters": {"阿离": {"description": "少女", "character_sheet": "characters/阿离.png"}},
+                "scenes": {},
+                "props": {},
+                "episodes": [{"episode": 1, "title": "第 1 集", "script_file": "scripts/episode_1.json"}],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (project_dir / "versions/versions.json").write_text("{}", encoding="utf-8")
+    return project_dir
 
 
 def _comparisons(project: Path):
@@ -41,7 +152,7 @@ def _compare_formats(project: Path) -> set[ArtifactKey]:
 
 
 def test_visual_and_script_history_formats_agree(tmp_path: Path) -> None:
-    project = write_legacy_style_project(tmp_path, schema_version=CURRENT_PROJECT_SCHEMA_VERSION)
+    project = _make_v22_style_project(tmp_path)
     metadata = project / "project.json"
     data = json.loads(metadata.read_bytes())
     sheet = derivative_sheet_relative_path("阿离", "冬装")
@@ -83,7 +194,7 @@ async def test_rendered_media_history_formats_agree(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("use_alias", [False, True])
 def test_preflight_detects_history_revision(tmp_path: Path, monkeypatch, use_alias: bool) -> None:
-    project = write_legacy_style_project(tmp_path, schema_version=CURRENT_PROJECT_SCHEMA_VERSION)
+    project = _make_v22_style_project(tmp_path)
     manager = VersionManager(project)
     manager.versions_file.rename(manager.versions_file.with_suffix(".original"))
     manager.enable_sqlite_history()

@@ -12,10 +12,11 @@ import hashlib
 import io
 import threading
 from collections.abc import Generator
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from urllib.parse import quote
 
 import httpx2
@@ -25,7 +26,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
+from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library import links
 from lib.asset_library.bindings import account_scope
@@ -53,13 +54,19 @@ from server.routers import asset_sheets, assets, files, object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
-    failing_manifest_replace,
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.projects_router_support import build_projects_client
+
+
+@contextmanager
+def _failing_manifest_replace(error: BaseException) -> Generator[None]:
+    with patch.object(ProjectArtifactManifestAdapter, "replace_entries_if_matches_atomically", side_effect=error):
+        yield
+
 
 BUCKET = "library-bucket"
 CONNECTION = {
@@ -547,7 +554,7 @@ async def test_batch_overwrite_rolls_back_when_committing_sidecars_fails(
         failure = nullcontext()
         expected_error = "provider asset link copy failed"
     else:
-        failure = failing_manifest_replace(OSError("artifact manifest registration failed"))
+        failure = _failing_manifest_replace(OSError("artifact manifest registration failed"))
         expected_error = "artifact claim rekey failed"
     with failure, pytest.raises(RuntimeError, match=expected_error):
         library_api.post(

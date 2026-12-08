@@ -805,16 +805,11 @@ class TestExecuteTtsTask:
 
         bind_session_factory(monkeypatch, db_factory)
         pm, gen = tts_env
-        from lib.project.project_migrations.runner import migrate_project_dir
-
-        project_file = pm.project_path / "project.json"
-        half_group = {**pm.project, "schema_version": 20, "narration_speed": 1.2}
-        del half_group["narration_voice"]
-        project_file.write_text(json.dumps(half_group))
-        migrate_project_dir(pm.project_path)
-        pm.project = json.loads(project_file.read_bytes())
-        assert pm.project["narration_delivery"] == "use_tts"
-        assert {"audio_backend", "narration_voice", "narration_speed"}.isdisjoint(pm.project)
+        pm.project = {
+            k: v for k, v in pm.project.items() if k not in {"audio_backend", "narration_voice", "narration_speed"}
+        }
+        pm.project["narration_delivery"] = "use_tts"
+        (pm.project_path / "project.json").write_text(json.dumps(pm.project))
         async with db_factory() as session:
             service = ConfigService(session)
             await service.set_setting("default_audio_backend", "dashscope/qwen3-tts-flash")

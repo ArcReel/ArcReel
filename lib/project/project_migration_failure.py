@@ -25,7 +25,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_manifest import ArtifactManifestError
 from lib.project.project_path_text import project_path_spellings, relativize_project_paths
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, parse_project_schema_version
+from lib.project.project_schema import (
+    CURRENT_PROJECT_SCHEMA_VERSION,
+    MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
+    parse_project_schema_version,
+    unsupported_project_schema_message,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +57,18 @@ class ProjectMigrationError(ArtifactManifestError, ValueError):
         self.violation = violation
         self.episode = episode
         self.file = file
+
+
+class UnsupportedProjectSchemaError(ProjectMigrationError):
+    """Project schema is older than the minimum supported baseline (v0.40.0 / v22)."""
+
+    def __init__(self, schema_version: int) -> None:
+        self.schema_version = schema_version
+        self.min_supported_version = MIN_SUPPORTED_PROJECT_SCHEMA_VERSION
+        super().__init__(
+            unsupported_project_schema_message(schema_version),
+            file="project.json",
+        )
 
 
 class MigrationFailureDetail(BaseModel):
@@ -133,12 +150,15 @@ def _readable_schema_version(project_dir: Path, data: dict | None) -> int | None
 
 
 def pending_migration_record(schema_version: int) -> MigrationFailureRecord:
-    """The verdict for a project the migration chain has not yet carried to v8."""
+    """The verdict for a project whose schema has not reached the current version."""
 
-    reason = (
-        f"project schema v{schema_version} has not been upgraded to "
-        f"v{CURRENT_PROJECT_SCHEMA_VERSION}; produced artifacts cannot be read until it is"
-    )
+    if schema_version < MIN_SUPPORTED_PROJECT_SCHEMA_VERSION:
+        reason = unsupported_project_schema_message(schema_version)
+    else:
+        reason = (
+            f"project schema v{schema_version} has not been upgraded to "
+            f"v{CURRENT_PROJECT_SCHEMA_VERSION}; produced artifacts cannot be read until it is"
+        )
     return MigrationFailureRecord(
         schema_version=schema_version,
         failed_at="",
@@ -272,6 +292,7 @@ __all__ = [
     "MigrationFailureDetail",
     "MigrationFailureRecord",
     "ProjectMigrationError",
+    "UnsupportedProjectSchemaError",
     "clear_migration_failure",
     "load_migration_failure",
     "load_migration_verdict",

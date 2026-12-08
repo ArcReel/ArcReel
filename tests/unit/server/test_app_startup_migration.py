@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import server.app as app_module
+from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import CURRENT_SCHEMA_VERSION
@@ -16,14 +17,15 @@ from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
 
 def _seed_stale_project(projects_root: Path) -> tuple[Path, Path]:
-    """种一个落后版本的项目，外加一份 8 天前的旧版备份。"""
+    """种一个待激活版本历史的 v22 项目，外加一份 8 天前的旧版备份。"""
     project_dir = projects_root / "p1"
-    project_dir.mkdir(parents=True)
+    (project_dir / "versions").mkdir(parents=True)
     (project_dir / "project.json").write_text(
-        json.dumps({"schema_version": 1, "name": "p1", "video_backend": "seedance/x", "image_backend": "vertex/y"}),
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1"}),
         encoding="utf-8",
     )
-    stale_backup = project_dir / "project.json.bak.v1-100000000"
+    (project_dir / "versions" / "versions.json").write_text("{}", encoding="utf-8")
+    stale_backup = project_dir / "project.json.bak.v21-100000000"
     stale_backup.write_text("recovery", encoding="utf-8")
     expired = time.time() - 8 * 86400
     os.utime(stale_backup, (expired, expired))
@@ -50,6 +52,7 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
 
     migrated = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert SQLiteHistory(project_dir).is_enabled()
     assert not stale_backup.exists()
 
 

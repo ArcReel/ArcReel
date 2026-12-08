@@ -1,16 +1,36 @@
-"""迁移 runner：版本检测、幂等、错误隔离、备份清理。"""
+"""迁移 runner：v0.40.0 (v22) 底线拒绝、幂等、错误隔离与过期备份清理。"""
 
 import json
+import os
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
 
+from lib.artifacts.sqlite_history import SQLiteHistory
+from lib.i18n import _ as translate_key
+from lib.infra.api_errors import ConflictError
+from lib.project.project_manager import ProjectManager
+from lib.project.project_migration_failure import (
+    MIGRATION_FAILURE_CODE,
+    MIGRATION_FAILURE_FILENAME,
+    UnsupportedProjectSchemaError,
+    load_migration_verdict,
+)
+from lib.project.project_migration_guard import assert_project_migration_ok
 from lib.project.project_migrations.runner import (
     CURRENT_SCHEMA_VERSION,
     cleanup_stale_backups,
     migrate_project_dir,
+    migrate_project_with_verdict,
     run_project_migrations,
+)
+from lib.project.project_schema import MIN_SUPPORTED_APP_VERSION, MIN_SUPPORTED_PROJECT_SCHEMA_VERSION
+from server.services.project.project_archive import (
+    ARCHIVE_MANIFEST_NAME,
+    ProjectArchiveService,
+    ProjectArchiveValidationError,
 )
 
 
@@ -26,10 +46,12 @@ def _write_project(root: Path, name: str, data: dict) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     (d / "project.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     if data.get("schema_version") == CURRENT_SCHEMA_VERSION:
-        from lib.artifacts.sqlite_history import SQLiteHistory
-
         SQLiteHistory(d).create({})
     return d
+
+
+def _snapshot_tree(root: Path) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
 
 
 def test_skip_already_current(tmp_projects: Path):
@@ -37,90 +59,96 @@ def test_skip_already_current(tmp_projects: Path):
     summary = run_project_migrations(tmp_projects)
     assert summary.migrated == []
     assert summary.skipped == ["p1"]
+    assert summary.failed == []
 
 
-def test_migrate_bumps_through_all_versions(tmp_projects: Path, monkeypatch):
-    """runner 逐级跑到 CURRENT_SCHEMA_VERSION（此处 v0→v1→v2→v3）。"""
-    _write_project(tmp_projects, "p1", {"name": "p1"})
+@pytest.mark.parametrize("raw_schema", [None, 0, 1, 20, 21])
+def test_pre_v22_project_dir_rejected_before_writing_any_file(tmp_projects: Path, raw_schema: int | None):
+    """低于 v22（含缺失 schema_version）的项目目录在写入任何文件前直接拒绝，指引先升 v0.40.0。"""
+    payload: dict[str, object] = {"name": "legacy", "title": "Legacy Show", "episodes": []}
+    if raw_schema is not None:
+        payload["schema_version"] = raw_schema
+    project_dir = _write_project(tmp_projects, "legacy", payload)
+    (project_dir / "versions").mkdir()
+    (project_dir / "versions" / "versions.json").write_text('{"videos": {}}', encoding="utf-8")
+    before = _snapshot_tree(project_dir)
+    expected_version = 0 if raw_schema is None else raw_schema
 
-    called: list[int] = []
+    with pytest.raises(UnsupportedProjectSchemaError) as excinfo:
+        migrate_project_dir(project_dir)
+    assert excinfo.value.schema_version == expected_version
+    assert excinfo.value.min_supported_version == MIN_SUPPORTED_PROJECT_SCHEMA_VERSION
+    assert excinfo.value.file == "project.json"
+    assert MIN_SUPPORTED_APP_VERSION in str(excinfo.value)
+    assert f"v{MIN_SUPPORTED_PROJECT_SCHEMA_VERSION}" in str(excinfo.value)
+    assert _snapshot_tree(project_dir) == before
 
-    def _fake(from_version: int):
-        def migrator(project_dir: Path) -> None:
-            called.append(from_version)
-            data = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
-            data["schema_version"] = from_version + 1
-            (project_dir / "project.json").write_text(json.dumps(data), encoding="utf-8")
+    verdict = migrate_project_with_verdict(project_dir)
+    assert verdict is not None
+    assert verdict.schema_version == expected_version
+    assert MIN_SUPPORTED_APP_VERSION in verdict.reason
+    assert not (project_dir / MIGRATION_FAILURE_FILENAME).exists()
+    assert _snapshot_tree(project_dir) == before
 
-        return migrator
-
-    monkeypatch.setattr(
-        "lib.project.project_migrations.runner.MIGRATORS",
-        {v: _fake(v) for v in range(CURRENT_SCHEMA_VERSION)},
-    )
-
+    _write_project(tmp_projects, "current", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "current"})
     summary = run_project_migrations(tmp_projects)
-    assert "p1" in summary.migrated
-    assert called == list(range(CURRENT_SCHEMA_VERSION))
-    data = json.loads((tmp_projects / "p1" / "project.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert summary.failed == ["legacy"]
+    assert summary.skipped == ["current"]
+    assert summary.migrated == []
+    assert _snapshot_tree(project_dir) == before
+
+    loaded_verdict = load_migration_verdict(project_dir)
+    assert loaded_verdict is not None
+    assert MIN_SUPPORTED_APP_VERSION in loaded_verdict.reason
+    pm = ProjectManager(tmp_projects.parent)
+    with pytest.raises(ConflictError) as conflict:
+        assert_project_migration_ok("legacy", pm=pm)
+    assert conflict.value.key == MIGRATION_FAILURE_CODE
+    assert MIN_SUPPORTED_APP_VERSION in str(conflict.value.params["reason"])
 
 
-def test_real_v1_to_v2_normalizes_via_runner(tmp_projects: Path):
-    """用真实 MIGRATORS：v1 项目经 runner 归一化 legacy provider 名并升到最新版本。"""
-    _write_project(
-        tmp_projects,
-        "p1",
-        {"schema_version": 1, "video_backend": "seedance/x", "image_backend": "vertex/y"},
-    )
-    summary = run_project_migrations(tmp_projects)
-    assert "p1" in summary.migrated
-    data = json.loads((tmp_projects / "p1" / "project.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == CURRENT_SCHEMA_VERSION
-    assert data["video_backend"] == "ark/x"
-    assert data["image_provider_t2i"] == "gemini-vertex/y"
-    assert "image_backend" not in data
+@pytest.mark.parametrize("raw_schema", [None, 0, 20, 21])
+@pytest.mark.parametrize("with_manifest", [False, True], ids=["bare-zip", "export-envelope"])
+def test_pre_v22_zip_archive_rejected_before_writing_any_file(
+    tmp_path: Path, raw_schema: int | None, with_manifest: bool
+):
+    """离线保存的 < v22 ZIP 归档在解压/写入任何项目文件前被拒绝，并返回全语种 v0.40.0 升级指引。"""
+    project_payload: dict[str, object] = {
+        "title": "Offline Legacy",
+        "content_mode": "narration",
+        "episodes": [],
+    }
+    if raw_schema is not None:
+        project_payload["schema_version"] = raw_schema
+    archive_path = tmp_path / "offline-legacy.zip"
+    with zipfile.ZipFile(archive_path, "w") as zf:
+        if with_manifest:
+            zf.writestr(f"legacy/{ARCHIVE_MANIFEST_NAME}", json.dumps({"format_version": 2, "project_name": "legacy"}))
+        zf.writestr("legacy/project.json", json.dumps(project_payload))
+        zf.writestr("legacy/versions/versions.json", "{}")
 
+    data_root = tmp_path / "data"
+    pm = ProjectManager(data_root)
+    with pytest.raises(ProjectArchiveValidationError) as excinfo:
+        ProjectArchiveService(pm).import_project_archive(archive_path)
 
-def test_real_v2_to_v3_stamps_version_via_runner(tmp_projects: Path):
-    """用真实 MIGRATORS：v2 项目经 runner 盖章升级并产生版本化备份，episodes 内容不变。"""
-    novel = "第一集的正文内容。第二集还没拆出来的余文。"
-    p = _write_project(
-        tmp_projects,
-        "p1",
-        {
-            "schema_version": 2,
-            "episodes": [{"episode": 1, "title": "开端", "script_file": "scripts/episode_1.json"}],
-        },
-    )
-    source = p / "source"
-    source.mkdir()
-    (source / "novel.txt").write_text(novel, encoding="utf-8")
-    (source / "episode_1.txt").write_text("第一集的正文内容。", encoding="utf-8")
-    (source / "_remaining.txt").write_text("第二集还没拆出来的余文。", encoding="utf-8")
-
-    summary = run_project_migrations(tmp_projects)
-    assert "p1" in summary.migrated
-    data = json.loads((p / "project.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == CURRENT_SCHEMA_VERSION
-    assert data["episodes"] == [
-        {"episode": 1, "title": "开端", "script_file": "scripts/episode_1.json", "source_origin": "whole_source"}
-    ]
-    assert data["whole_source_files"] == [{"source_file": "source/novel.txt"}]
-    assert "planning_cursor" not in data
-    assert (source / "_remaining.txt").exists()
-    assert list(p.glob("project.json.bak.v2-*"))
-
-
-def test_migrate_project_dir_single_project(tmp_projects: Path):
-    """单项目入口（供导入路径复用）：v1 项目走完整链升到 v2 并归一化 legacy 名。"""
-    d = _write_project(tmp_projects, "imported", {"schema_version": 1, "image_backend": "vertex/y"})
-    assert migrate_project_dir(d) is True
-    data = json.loads((d / "project.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == CURRENT_SCHEMA_VERSION
-    assert data["image_provider_t2i"] == "gemini-vertex/y"
-    assert "image_backend" not in data
-    assert migrate_project_dir(d) is False
+    assert excinfo.value.status_code == 400
+    assert [err.key for err in excinfo.value.errors] == ["arch_project_schema_too_old"]
+    expected_version = 0 if raw_schema is None else raw_schema
+    assert excinfo.value.errors[0].params == {
+        "version": expected_version,
+        "min_version": MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
+        "min_app_version": MIN_SUPPORTED_APP_VERSION,
+    }
+    for locale in ("zh", "en", "ru", "vi"):
+        rendered = excinfo.value.errors[0].render(
+            lambda key, *, _locale=locale, **kw: translate_key(key, locale=_locale, **kw)
+        )
+        assert MIN_SUPPORTED_APP_VERSION in rendered
+        assert f"v{expected_version}" in rendered
+        assert f"v{MIN_SUPPORTED_PROJECT_SCHEMA_VERSION}" in rendered
+    assert pm.list_projects() == []
+    assert not pm.projects_dir.exists() or list(pm.projects_dir.iterdir()) == []
 
 
 def test_skip_non_project_dirs(tmp_projects: Path):
@@ -135,14 +163,21 @@ def test_skip_non_project_dirs(tmp_projects: Path):
 def test_corrupted_schema_version_skipped_not_abort(tmp_projects: Path):
     """schema_version 不可解析的项目按损坏跳过：不盖戳、不中断其他项目迁移。"""
     _write_project(tmp_projects, "broken", {"schema_version": "corrupted"})
-    _write_project(tmp_projects, "ok", {"schema_version": 1, "video_backend": "seedance/x"})
+    ok_dir = tmp_projects / "ok"
+    (ok_dir / "versions").mkdir(parents=True)
+    (ok_dir / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "ok"}),
+        encoding="utf-8",
+    )
+    (ok_dir / "versions" / "versions.json").write_text("{}", encoding="utf-8")
 
     summary = run_project_migrations(tmp_projects)
 
     assert "broken" not in summary.migrated + summary.failed + summary.skipped
-    assert "ok" in summary.migrated
+    assert summary.migrated == ["ok"]
     data = json.loads((tmp_projects / "broken" / "project.json").read_text(encoding="utf-8"))
     assert data["schema_version"] == "corrupted"
+    assert SQLiteHistory(ok_dir).is_enabled()
 
 
 def test_numeric_string_schema_version_is_not_classified_as_current(tmp_projects: Path):
@@ -155,7 +190,7 @@ def test_numeric_string_schema_version_is_not_classified_as_current(tmp_projects
 
 
 def test_falsy_or_bool_schema_version_skipped_not_v0(tmp_projects: Path):
-    """空串 / bool 等不可解析版本号按损坏跳过，不误当 v0 重跑迁移。"""
+    """空串 / bool 等不可解析版本号按损坏跳过，不误当 v0。"""
     for name, bad in [("empty", ""), ("bool-true", True), ("bool-false", False)]:
         _write_project(tmp_projects, name, {"schema_version": bad})
 
@@ -165,26 +200,16 @@ def test_falsy_or_bool_schema_version_skipped_not_v0(tmp_projects: Path):
         assert name not in summary.migrated + summary.failed + summary.skipped
 
 
-def test_explicit_null_schema_version_treated_as_v0(tmp_projects: Path):
-    """显式 null 与字段缺失同义（v0），正常走完整迁移链。"""
-    _write_project(tmp_projects, "p1", {"schema_version": None, "episodes": []})
-    summary = run_project_migrations(tmp_projects)
-    assert "p1" in summary.migrated
-    data = json.loads((tmp_projects / "p1" / "project.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == CURRENT_SCHEMA_VERSION
-
-
-def test_error_isolated_not_abort(tmp_projects: Path, monkeypatch):
-    _write_project(tmp_projects, "broken", {"name": "broken"})
+def test_error_isolated_not_abort(tmp_projects: Path):
+    """单个 v22 项目历史激活失败（缺数据库与交换文件）只阻断自己，不中断同批其他项目。"""
+    broken = tmp_projects / "broken"
+    broken.mkdir()
+    (broken / "project.json").write_text(json.dumps({"schema_version": CURRENT_SCHEMA_VERSION}), encoding="utf-8")
     _write_project(tmp_projects, "ok", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "ok"})
 
-    def bad(_d):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr("lib.project.project_migrations.runner.MIGRATORS", {0: bad})
     summary = run_project_migrations(tmp_projects)
-    assert "broken" in summary.failed
-    assert "ok" in summary.skipped
+    assert summary.failed == ["broken"]
+    assert summary.skipped == ["ok"]
 
 
 def test_cleanup_old_backups(tmp_projects: Path):
@@ -216,8 +241,6 @@ def test_cleanup_old_backups(tmp_projects: Path):
     new_clues_dir.mkdir()
 
     eight_days_ago = time.time() - 8 * 86400
-    import os
-
     os.utime(old, (eight_days_ago, eight_days_ago))
     os.utime(old_script, (eight_days_ago, eight_days_ago))
     os.utime(user_source, (eight_days_ago, eight_days_ago))
@@ -233,21 +256,19 @@ def test_cleanup_old_backups(tmp_projects: Path):
     assert new_clues_dir.exists()
 
 
-def test_cleanup_retains_v7_recovery_backups_until_schema_promotion_succeeds(tmp_projects: Path) -> None:
-    import os
-
+def test_cleanup_retains_recovery_backups_until_schema_promotion_succeeds(tmp_projects: Path) -> None:
     project_dir = _write_project(
         tmp_projects,
         "p1",
         {
-            "schema_version": 7,
+            "schema_version": 21,
             "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
         },
     )
     backups = [
-        project_dir / "project.json.bak.v7-100000000",
-        project_dir / "scripts" / "episode_1.json.bak.v7-100000000",
-        project_dir / ".arcreel_artifacts.json.bak.v7-100000000",
+        project_dir / "project.json.bak.v21-100000000",
+        project_dir / "scripts" / "episode_1.json.bak.v21-100000000",
+        project_dir / ".arcreel_artifacts.json.bak.v21-100000000",
     ]
     expired = time.time() - 8 * 86400
     for backup in backups:
@@ -260,33 +281,7 @@ def test_cleanup_retains_v7_recovery_backups_until_schema_promotion_succeeds(tmp
     assert all(backup.exists() for backup in backups)
 
 
-def test_hardlink_backup_clues_creates_mirror(tmp_projects: Path, monkeypatch):
-    """v0→v1 迁移前应硬链接备份 clues/ 到 clues.bak.v0-<ts>/。"""
-    p = _write_project(tmp_projects, "p1", {"name": "p1"})
-    (p / "clues").mkdir()
-    (p / "clues" / "玉佩.png").write_bytes(b"prop-image")
-    (p / "clues" / "nested").mkdir()
-    (p / "clues" / "nested" / "deep.png").write_bytes(b"deep")
-
-    def noop_migrator(project_dir: Path) -> None:
-        data = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
-        data["schema_version"] = 1
-        (project_dir / "project.json").write_text(json.dumps(data), encoding="utf-8")
-
-    monkeypatch.setattr("lib.project.project_migrations.runner.MIGRATORS", {0: noop_migrator})
-    run_project_migrations(tmp_projects)
-
-    backups = list(p.glob("clues.bak.v0-*"))
-    assert len(backups) == 1
-    bak = backups[0]
-    assert (bak / "玉佩.png").read_bytes() == b"prop-image"
-    assert (bak / "nested" / "deep.png").read_bytes() == b"deep"
-
-
 def test_cleanup_reclaims_every_backup_the_draft_rename_leaves_behind(tmp_projects: Path) -> None:
-    """v9→v10 会为每个被改名的草稿与产物清单落备份，回收侧必须逐个覆盖，否则它们永久残留。"""
-    import os
-
     project_dir = _write_project(
         tmp_projects,
         "p1",
@@ -316,23 +311,27 @@ def test_cleanup_reclaims_every_backup_the_draft_rename_leaves_behind(tmp_projec
 
 def test_failed_retry_does_not_duplicate_an_identical_project_backup(tmp_projects: Path, monkeypatch):
     """同一起点版本、内容相同的 project.json 只留一份备份；内容变了才新增。"""
-    p = _write_project(tmp_projects, "p1", {"schema_version": 2, "name": "p1"})
+    p = _write_project(tmp_projects, "p1", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1"})
+    monkeypatch.setattr("lib.project.project_migrations.runner.CURRENT_SCHEMA_VERSION", CURRENT_SCHEMA_VERSION + 1)
 
     def bad(_d):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("lib.project.project_migrations.runner.MIGRATORS", {2: bad})
+    monkeypatch.setattr("lib.project.project_migrations.runner.MIGRATORS", {CURRENT_SCHEMA_VERSION: bad})
     for _ in range(3):
         with pytest.raises(RuntimeError):
             migrate_project_dir(p)
-    assert len(list(p.glob("project.json.bak.v2-*"))) == 1
+    assert len(list(p.glob(f"project.json.bak.v{CURRENT_SCHEMA_VERSION}-*"))) == 1
 
-    (p / "project.json").write_text(json.dumps({"schema_version": 2, "name": "p1", "title": "改过"}), encoding="utf-8")
+    (p / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1", "title": "改过"}),
+        encoding="utf-8",
+    )
     with pytest.raises(RuntimeError):
         migrate_project_dir(p)
-    backups = sorted(p.glob("project.json.bak.v2-*"))
+    backups = sorted(p.glob(f"project.json.bak.v{CURRENT_SCHEMA_VERSION}-*"))
     assert len(backups) == 2
     assert {b.read_bytes() for b in backups} == {
-        json.dumps({"schema_version": 2, "name": "p1"}, ensure_ascii=False).encode(),
-        json.dumps({"schema_version": 2, "name": "p1", "title": "改过"}).encode(),
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1"}, ensure_ascii=False).encode(),
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1", "title": "改过"}).encode(),
     }

@@ -6,13 +6,41 @@ sidebar_position: 10
 
 # 1.0.0 升级迁移指南 {#upgrade-1-0}
 
-ArcReel 1.0.0 完成了统一 API 供应商体系、全站双平面计费、多智能体引擎运行时解耦、统一 MCP 服务注册表、`.agents/skills/` 技能基线与双作用域 LLM Wiki 记忆升级，并同步退场旧版 `ArcReel API` 预设。本页说明从旧版本升级到 1.0.0 时的自动迁移行为、历史会话只读归档语义，以及自定义技能的手动迁移步骤。
+ArcReel 1.0.0 完成了统一 API 供应商体系、全站双平面计费、多智能体引擎运行时解耦、统一 MCP 服务注册表、`.agents/skills/` 技能基线与双作用域 LLM Wiki 记忆升级，同步退场旧版 `ArcReel API` 预设，并将直接兼容基线收敛至 **`v0.40.0`（项目结构 `v22`）**。本页说明兼容基线、旧版部署与离线 ZIP 归档的升级步骤、自动迁移行为、历史会话只读归档语义，以及自定义技能的手动迁移步骤。
 
-## 1. 升级前准备 {#before-upgrade}
+## 1. 兼容基线与升级前准备 {#before-upgrade}
+
+### 1.1 最低兼容基线：`v0.40.0`（项目结构 `v22`） {#compatibility-baseline}
+
+ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`）** 升级。更早版本（`schema_version < 22` 或缺少 `schema_version`）的项目目录与离线项目 ZIP 归档不再在 1.0.0 中原地自动迁移：
+
+- 启动扫描或导入 `< v22` 项目时，ArcReel 会在**修改磁盘上的任何文件之前**直接拒绝，保持原项目目录与 ZIP 文件完全不被改动，并提示先经 `v0.40.0` 升级。
+- **当前运行版本低于 `v0.40.0` 的在线实例**：请先升级并启动一次 ArcReel `v0.40.0`，确认所有项目均已自动迁移至 `schema_version = 22` 且工作台可正常打开后，再升级到 1.0.0。
+
+### 1.2 离线旧项目 ZIP 归档（`< v22`）升级步骤 {#offline-zip-upgrade}
+
+如果你手头有在 `v0.40.0` 之前导出的离线项目 `.zip` 归档，不要直接修改包内 `project.json` 的版本号；请使用**隔离的临时 `v0.40.0` 实例**完成一次中转导出，避免污染现有 1.0.0 数据目录与数据库：
+
+1. **准备独立临时目录与端口**：为临时 `v0.40.0` 实例创建空数据目录（或独立 Docker 数据卷），并绑定与当前 1.0.0 不同的宿主机端口（例如 `18000`）：
+   - **Docker 方式**：
+     ```bash
+     mkdir -p /tmp/arcreel-v040-upgrade
+     docker run --rm --name arcreel-v040-upgrade \
+       -p 127.0.0.1:18000:1241 \
+       -v /tmp/arcreel-v040-upgrade:/app/projects \
+       arcreel/arcreel:0.40.0
+     ```
+   - **源码方式**：将仓库 `v0.40.0` 标签检出至独立临时目录，设置 `ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade` 后以空闲端口启动。
+2. **在临时 `v0.40.0` 实例中导入旧 ZIP**：打开 `http://127.0.0.1:18000`，通过「导入项目」上传旧版 `.zip` 归档，等待 `v0.40.0` 自动完成向 `schema_version = 22` 的迁移，并核对分集、素材与历史版本完整无误。
+3. **重新导出 `v22` ZIP 归档**：在临时 `v0.40.0` 实例中点击项目导出，建议选择「完整归档」（`full`，保留历史版本；若只需当前生效文件可选 `current`），将新生成的 `.zip` 保存到本地。
+4. **导入 1.0.0 并清理临时实例**：停止临时 `v0.40.0` 容器或进程，将新导出的 `v22` `.zip` 归档导入 ArcReel 1.0.0；确认项目在 1.0.0 中正常打开后，再删除 `/tmp/arcreel-v040-upgrade`。
+
+### 1.3 升级前检查清单 {#pre-upgrade-checklist}
 
 1. 完整备份数据根（`projects/`）与数据库（SQLite 的 `arcreel.db` 或 PostgreSQL 转储），详见[备份与恢复](../ops/deployment.md#backup-and-restore)。
-2. 若旧部署曾通过 `CLAUDE_CONFIG_DIR` 将 Claude 会话配置指向自定义目录，升级迁移前请继续保留该环境变量并挂载对应宿主机目录，确保迁移回填程序能定位本地 JSONL 会话文件。
-3. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
+2. 确认当前实例已运行过 `v0.40.0` 且所有存量项目处于项目结构 `v22`（无待迁移失败记录）。
+3. 若旧部署曾通过 `CLAUDE_CONFIG_DIR` 将 Claude 会话配置指向自定义目录，升级迁移前请继续保留该环境变量并挂载对应宿主机目录，确保迁移回填程序能定位本地 JSONL 会话文件。
+4. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
 
 ## 2. 数据库与配置自动迁移 {#database-migration}
 

@@ -1212,7 +1212,7 @@ class ProjectManager:
         """这份剧本归属哪一集：文件名正是规范名 `episode_N.json` 时为第 N 集，其余一律认不出。
 
         归属只看文件名，与账本绑定无关：`script_file` 自 v15 起只能是该集的规范路径
-        （见 `lib.project.project_migrations.v14_to_v15_formal_script_truth`），`episode_1_old.json`、
+        （已从项目结构中规范化），`episode_1_old.json`、
         `custom.json` 这类文件不属于任何一集。
         """
         base_name = ProjectManager.normalize_script_filename(script_filename)
@@ -1401,8 +1401,7 @@ class ProjectManager:
         return issued
 
     def load_script(self, project_name: str, filename: str, *, snapshot: bytes | None = None) -> dict:
-        """
-        加载分镜剧本（含存量迁移，迁移结果在剧本锁内回写落盘）
+        """加载分镜剧本（只读，不取写锁、不改写磁盘文件）。
 
         Args:
             project_name: 项目名称
@@ -1411,19 +1410,7 @@ class ProjectManager:
         Returns:
             剧本字典
         """
-        norm = self.normalize_script_filename(filename)
-        if snapshot is None or self._script_reader is not None:
-            script, migrated = self._read_script_unlocked(project_name, norm)
-        else:
-            script, migrated = self._migrate_read_script(json.loads(snapshot.decode("utf-8")), norm)
-        if not migrated:
-            return script
-        with self._script_lock(project_name, norm):
-            script, migrated = self._read_script_unlocked(project_name, norm)
-            if migrated:
-                real = Path(self._safe_subpath(self.get_project_path(project_name) / "scripts", norm))
-                self._persist_script_json(real, script)
-        return script
+        return self.load_script_readonly(project_name, filename, snapshot=snapshot)
 
     def load_script_readonly(self, project_name: str, filename: str, *, snapshot: bytes | None = None) -> dict:
         """Load a script with in-memory compatibility migrations but never persist them."""

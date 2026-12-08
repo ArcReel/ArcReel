@@ -18,8 +18,8 @@ from lib.project.project_manager import ProjectManager
 from server.auth import CurrentUserInfo, create_download_token, create_token, get_current_user
 from server.routers import projects
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import export_exchange_history as use_legacy_history
 from tests.fakes import use_project_manager
-from tests.legacy_project_shapes import use_legacy_history
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
