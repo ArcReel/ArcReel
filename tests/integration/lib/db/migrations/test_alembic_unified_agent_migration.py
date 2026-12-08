@@ -6,6 +6,7 @@ import os
 import uuid
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -190,6 +191,7 @@ async def test_upgrade_from_v040_f9c4e2a1b803_to_head(
             await ac.run_sync(verify)
 
 
+@pytest.mark.uses_db
 async def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
     alembic_at: Callable[[str], tuple[Config, Path]], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -376,6 +378,68 @@ async def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
                 await ac.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_connection_id'"))
                 == "11"
             )
+
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+
+@pytest.mark.uses_db
+@pytest.mark.skipif(not os.environ.get("DATABASE_URL", "").startswith("postgresql"), reason="PostgreSQL timestamp DDL")
+async def test_upgrade_repairs_legacy_postgres_utc_timestamps(alembic_at):
+    historical = datetime(2020, 11, 1, 1, 30, 0, 123456, tzinfo=UTC)
+    async with _database_at("e5f3b9a8c412", alembic_at) as (cfg, engine):
+        async with engine.begin() as conn:
+            # Alembic opens its own connection. A non-UTC database default exposes implicit casts.
+            await conn.exec_driver_sql(f"ALTER DATABASE {engine.url.database} SET timezone TO 'America/New_York'")
+            for table in ("system_setting", "provider_config", "agent_sessions"):
+                await conn.exec_driver_sql(
+                    f"ALTER TABLE {table} ALTER COLUMN updated_at TYPE timestamp USING updated_at AT TIME ZONE 'UTC'"
+                )
+            await conn.exec_driver_sql(
+                "ALTER TABLE system_setting ALTER COLUMN updated_at SET DEFAULT CURRENT_TIMESTAMP"
+            )
+            await conn.exec_driver_sql("CREATE TABLE unrelated (updated_at timestamp)")
+            await conn.exec_driver_sql(
+                "INSERT INTO system_setting (key, value, updated_at) "
+                "VALUES ('retained', 'setting', TIMESTAMP '2020-11-01 01:30:00.123456')"
+            )
+            await conn.exec_driver_sql(
+                "INSERT INTO provider_config (provider, key, value, is_secret, updated_at) "
+                "VALUES ('legacy', 'retained', 'config', false, TIMESTAMP '2020-11-01 01:30:00.123456')"
+            )
+            await conn.exec_driver_sql(
+                "INSERT INTO agent_connections (user_id, display_name, api_key, is_active, multiplier, created_at, updated_at) "
+                "VALUES ('default', 'Legacy', 'fixture-token', true, 1.5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+        async with engine.connect() as conn:
+            columns = (
+                await conn.exec_driver_sql(
+                    "SELECT table_name, data_type, is_nullable, column_default IS NOT NULL FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name IN ('system_setting', 'provider_config', 'agent_sessions', 'unrelated') "
+                    "AND column_name = 'updated_at' ORDER BY table_name"
+                )
+            ).all()
+            assert columns == [
+                ("agent_sessions", "timestamp with time zone", "NO", False),
+                ("provider_config", "timestamp with time zone", "NO", False),
+                ("system_setting", "timestamp with time zone", "NO", True),
+                ("unrelated", "timestamp without time zone", "YES", False),
+            ]
+            for table in ("system_setting", "provider_config"):
+                assert (
+                    await conn.exec_driver_sql(f"SELECT updated_at FROM {table} WHERE key = 'retained'")
+                ).scalar_one() == historical
+            assert (
+                await conn.exec_driver_sql(
+                    "SELECT p.value FROM provider_config p JOIN system_setting s ON p.provider = s.value "
+                    "WHERE s.key = 'agent_default_provider_id' AND p.key = 'price_multiplier'"
+                )
+            ).scalar_one() == "1.5"
+
+        await asyncio.to_thread(command.downgrade, cfg, "e5f3b9a8c412")
+        await asyncio.to_thread(command.upgrade, cfg, "head")
 
 
 def test_credential_migration_failure_hides_bound_parameters(alembic_at):
