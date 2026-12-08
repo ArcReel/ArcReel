@@ -109,7 +109,7 @@ A compromised Python package, Node package, container image, SDK, ffmpeg build, 
 | ArcReel → object storage → provider | Object-storage credentials, image bytes, scoped signed object URLs | Connection-bound object references, content digest checks on retrieval, provider access scoped to the signed object URL | Private image disclosure, lost or corrupted image data, misuse of storage credentials |
 | Application → embedded agent engine subprocesses | LLM prompts, project working directory, per-session connection env, loopback MCP bearer token | 4-level permission mode (`approval-required` fail-closed), explicit CLI path `realpath` guard forbidding project and non-`managed-cli` data dirs, isolated subprocess env (`process_env.py`), short-lived creator-route-restricted `ARCREEL_API_TOKEN` | Sensitive-file access, cross-project access, command execution, prompt-injection abuse |
 | Application → loopback session MCP (`127.0.0.1:<port>/mcp`) & `delegate_task` | LLM-selected structured arguments, revocable Bearer header | Token-bound session/project context, server-side read-only tool subset for `delegate_task(role="review")`, strict validation, project locks and revision checks | Unauthorized project mutation, paid generation during review |
-| Application → third-party MCP subprocesses | Third-party MCP credentials (`SecretStore` / `${ENV_VAR}`), stdio/HTTP traffic | `mcp_stdio_launcher.py` strips `ARCREEL_API_TOKEN` and media provider secrets; not mounted in `role="review"` sub-sessions | Third-party credential visibility to session CLI process (Phase 1); same-OS-user filesystem access |
+| Application → third-party MCP subprocesses | Third-party MCP credentials (`SecretStore` / `${ENV_VAR}`), stdio/HTTP traffic | `server/mcp/mcp_stdio_launcher.py` strips `ARCREEL_API_TOKEN` and media provider secrets; not mounted in `role="review"` sub-sessions | Third-party credential visibility to session CLI process (Phase 1); same-OS-user filesystem access |
 | Application → bundled ffmpeg | Uploaded or provider-supplied media | Extension checks, argument-list subprocess invocation, `file`-only protocol whitelist on media probes, subprocess deadlines, selected lifecycle cleanup | Native-parser exploitation, CPU/I/O starvation, stuck workers |
 | Container → host/private network | Bind mounts, capabilities, network identity | Default container security profile, mount scope, host permissions, application access controls | Expanded blast radius after process or container compromise |
 | Reverse proxy/logging layer | Tokens, paths, query strings, forwarded headers | TLS, header policy, redaction, access-log configuration | Credential leakage, scheme confusion, unexpected exposure |
@@ -118,7 +118,7 @@ A compromised Python package, Node package, container image, SDK, ffmpeg build, 
 
 ### Authentication and authorization
 
-`server/auth.py` currently provides:
+`server/http/auth.py` currently provides:
 
 - Default-on authentication.
 - Fail-closed handling for a blank `AUTH_ENABLED` value.
@@ -211,7 +211,7 @@ Credential-bearing redirects use the scoped request helper where configured. Cro
 - The bearer token is stored in `localStorage`.
 - Model-controlled Markdown passes through `streamdown`. Validate raw HTML, dangerous URLs, and same-origin responses at each rendering entry point. Browser security headers provide a secondary defense. JavaScript executing in the ArcReel origin can access the bearer token in `localStorage`.
 
-When `CORS_ORIGINS` is absent, empty, or contains `*`, ArcReel uses wildcard origins with credentials disabled. This does not independently bypass bearer authentication because an attacker-controlled origin does not know the token. The allowlist is parsed once in `server/cors_config.py` and applied by a single application-level `CORSMiddleware` that also wraps the `/mcp` mount; there is no MCP-specific origin list.
+When `CORS_ORIGINS` is absent, empty, or contains `*`, ArcReel uses wildcard origins with credentials disabled. This does not independently bypass bearer authentication because an attacker-controlled origin does not know the token. The allowlist is parsed once in `server/http/cors_config.py` and applied by a single application-level `CORSMiddleware` that also wraps the `/mcp` mount; there is no MCP-specific origin list.
 
 Application request logging records URL paths rather than complete query strings. Reverse proxies, ingress controllers, monitoring systems, and diagnostic middleware may still record query parameters.
 

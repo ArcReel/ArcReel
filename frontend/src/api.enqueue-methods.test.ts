@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ESLint } from "eslint";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { ENQUEUE_METHODS } from "../eslint.config.js";
@@ -28,5 +29,28 @@ describe("入队类 API 方法标记", () => {
     const tagged = taggedEnqueueMethods();
     expect(tagged.length).toBeGreaterThan(0);
     expect(tagged).toEqual([...ENQUEUE_METHODS].sort());
+  });
+
+  it("ESLint 拦截对 API 域对象的别名导入和命名空间导入绕过", async () => {
+    const eslint = new ESLint({ cwd: process.cwd() });
+    const filePath = resolve(process.cwd(), "src/router.tsx");
+    const [aliasedResult] = await eslint.lintText(
+      'import { generationApi as generation } from "@/api/generation";\nexport const run = () => generation.generateVideo("p", 1, {});\n',
+      { filePath },
+    );
+    const [namespaceResult] = await eslint.lintText(
+      'import * as gen from "@/api/generation";\nexport const run = () => gen.generationApi.generateVideo("p", 1, {});\n',
+      { filePath },
+    );
+    expect(
+      aliasedResult.messages.some(
+        (m) => m.ruleId === "no-restricted-syntax" && m.message.includes("重命名导入"),
+      ),
+    ).toBe(true);
+    expect(
+      namespaceResult.messages.some(
+        (m) => m.ruleId === "no-restricted-syntax" && m.message.includes("命名空间导入"),
+      ),
+    ).toBe(true);
   });
 });

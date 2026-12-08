@@ -1,7 +1,7 @@
 ---
 paths:
   - "frontend/src/components/copilot/**"
-  - "frontend/src/utils/entry-projection.ts"
+  - "frontend/src/utils/agent/entry-projection.ts"
 ---
 
 # Agent 面板

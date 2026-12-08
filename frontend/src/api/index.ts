@@ -40,8 +40,7 @@ export type {
 export { setApiReadOnly } from "./transport";
 export { CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "./assets";
 
-export const API = {
-  request: apiTransport.request,
+const mergedDomainApi = {
   ...projectsApi,
   ...episodesApi,
   ...assetsApi,
@@ -50,3 +49,10 @@ export const API = {
   ...agentApi,
   ...systemApi,
 };
+
+// Bind domain methods onto `apiTransport` so spying on or replacing `API.request`
+// intercepts every legacy `API.*` wrapper call transparently.
+export const API: typeof apiTransport & typeof mergedDomainApi = Object.assign(
+  apiTransport,
+  mergedDomainApi,
+);

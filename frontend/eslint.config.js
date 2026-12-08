@@ -56,6 +56,17 @@ const RESTRICT_CAPABILITIES = {
   message: "模型能力只能经 useModelCapabilities 消费（单一真相源 + 统一失效时机）。",
 };
 
+const RESTRICT_API_ALIAS = {
+  selector: `ImportSpecifier[imported.name=/^${API_OBJECTS}$/]:not([local.name=/^${API_OBJECTS}$/])`,
+  message: "禁止对 API 对象重命名导入（如 `as xxx`），以免绕过入队与模型能力边界检查。",
+};
+
+const RESTRICT_API_NAMESPACE = {
+  selector:
+    "ImportDeclaration[source.value=/^(@\\/api|\\.\\.?(?:\\/\\.\\.)*\\/api)(\\/.+)?$/] > ImportNamespaceSpecifier",
+  message: "禁止命名空间导入 API 模块（如 `import * as ...`），以免绕过入队与模型能力边界检查。",
+};
+
 const RESTRICT_MODULE_MOCK = {
   selector:
     "CallExpression[callee.object.name='vi'][callee.property.name='mock'][arguments.0.value=/^(@\\/api(\\/.+)?|react-i18next)$/]",
@@ -245,6 +256,8 @@ const SHADCN_RULES = {
 const SOURCE_RESTRICTIONS = [
   RESTRICT_ENQUEUE,
   RESTRICT_CAPABILITIES,
+  RESTRICT_API_ALIAS,
+  RESTRICT_API_NAMESPACE,
   RESTRICT_MODULE_MOCK,
   RESTRICT_DISCARDED_REFRESH,
   ...RESTRICT_VIEWPORT_HEIGHT,
@@ -379,6 +392,8 @@ export default tseslint.config(
         "error",
         RESTRICT_ENQUEUE,
         RESTRICT_CAPABILITIES,
+        RESTRICT_API_ALIAS,
+        RESTRICT_API_NAMESPACE,
         RESTRICT_MODULE_MOCK,
         RESTRICT_DISCARDED_REFRESH,
       ],

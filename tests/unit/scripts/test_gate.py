@@ -34,6 +34,7 @@ def test_triggers_only_name_known_domains() -> None:
     ("path", "expected"),
     [
         ("lib/foo.py", ["backend", "tests", "conventions", "e2e-freshness"]),
+        ("evals/agent_runtime_profile/evals/evals.json", ["backend", "tests", "conventions"]),
         ("docs/agents/testing.md", ["tests", "conventions"]),
         ("packages/arcreel-market-core/src/x.py", ["backend", "market-core", "tests", "conventions", "e2e-freshness"]),
         (

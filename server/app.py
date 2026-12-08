@@ -16,14 +16,34 @@ SelectorEventLoop，它不支持子进程，内置 Agent 无法拉起 Claude Cod
 Windows 上自动不开 reload，其他平台开启 reload 并只监视 server 与 lib。
 """
 
+import sys
+from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    import runpy
+
+    _server_dir = Path(__file__).resolve().parent
+    _repo_root = str(_server_dir.parent)
+    _cleaned_path: list[str] = []
+    for _entry in sys.path:
+        try:
+            if Path(_entry or ".").resolve() == _server_dir:
+                continue
+        except OSError:
+            pass
+        _cleaned_path.append(_entry)
+    sys.path[:] = _cleaned_path
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    runpy.run_module("server.app", run_name="__main__")
+    raise SystemExit(0)
+
 import asyncio
 import logging
 import os
-import sys
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 
 import httpx2

@@ -121,7 +121,7 @@ BACKEND_TRIGGERS = (
     "frontend/src/test/contracts/*",
 )
 TRIGGERS: dict[str, tuple[str, ...]] = {
-    "backend": BACKEND_TRIGGERS,
+    "backend": (*BACKEND_TRIGGERS, "evals/*"),
     "market-core": ("packages/arcreel-market-core/*", ".python-version"),
     "catalog-core": ("packages/arcreel-catalog-core/*", ".python-version"),
     "workflows": (".github/*", ".pre-commit-config.yaml"),

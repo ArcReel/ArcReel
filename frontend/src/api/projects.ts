@@ -80,9 +80,9 @@ import {
   CHARACTER_DERIVATIVE_RESOURCE_TYPE,
 } from "./assets";
 
-type FileUrlWidth = 160 | 320 | 640 | 1280;
+export type FileUrlWidth = 160 | 320 | 640 | 1280;
 
-interface FileUrlOptions {
+export interface FileUrlOptions {
   width?: FileUrlWidth;
 }
 

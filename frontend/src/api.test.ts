@@ -379,7 +379,7 @@ describe("API", () => {
 
   describe("video capabilities wrappers", () => {
     it("encodes the constraint context and never sends an episode", async () => {
-      const requestSpy = vi.spyOn(apiTransport, "request").mockResolvedValue({} as never);
+      const requestSpy = vi.spyOn(API, "request").mockResolvedValue({} as never);
 
       await API.getVideoCapabilities("a b");
       await API.getVideoCapabilities("demo", {
