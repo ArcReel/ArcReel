@@ -6,33 +6,35 @@ sidebar_position: 9
 
 # Agent Engines, MCP, and Memory {#agent-engines}
 
-ArcReel 1.0.0-rc decouples the embedded ArcReel Agent runtime from the creative capability layer, allowing you to choose across multiple agent engines while sharing one loopback MCP toolset, a unified third-party MCP server registry, cross-engine skills, and dual-scope LLM Wiki memory.
+ArcReel 1.0.0 decouples the embedded ArcReel Agent runtime from the creative capability layer, allowing you to choose across multiple agent engines while sharing one loopback MCP toolset, a unified third-party MCP server registry, cross-engine skills, and dual-scope LLM Wiki memory.
 
 ## 1. Multi-Agent Engines and Four-Protocol Routing {#engines-and-routing}
 
 ArcReel ships four engine drivers covering five agent ecosystems:
 
-| Agent Engine | Driver | Supported Connection Modes | Native Fork |
+| Agent Engine | Driver | Supported Sources | Native Fork |
 | --- | --- | --- | --- |
-| Claude Code | `claude_code` | Official subscription OAuth, Anthropic Messages upstream API key | Supported |
-| Codex | `codex` | Official subscription OAuth, OpenAI Responses upstream API key | Summary branch |
-| Pi | `pi` | OpenAI Chat Completions / Gemini / multi-protocol gateway upstream API key | Summary branch |
-| Antigravity | Shared `acp` | Official subscription OAuth (via shared ACP driver) | Summary branch |
+| Claude Code | `claude_code` | Official subscription OAuth direct connection, unified provider (Anthropic Messages text models) | Supported |
+| Codex | `codex` | Official subscription OAuth direct connection, unified provider (OpenAI Responses text models) | Summary branch |
+| Pi | `pi` | Unified provider (default for OpenAI Chat Completions / Gemini; also supports Anthropic Messages / OpenAI Responses via engine override) | Summary branch |
+| Antigravity | Shared `acp` | Official subscription OAuth direct connection (via shared ACP driver) | Summary branch |
 | Custom Local ACP | Shared `acp` | Local literal command or supported ACP registry entry | Summary branch |
 
-When adding an **Upstream API Key** connection, the UI organizes connections by wire protocol and automatically routes them to the matching engine (with an optional override in the Advanced section):
+ArcReel Agent supports two source categories:
 
-- **Anthropic Messages** → Claude Code
-- **OpenAI Responses** → Codex
-- **OpenAI Chat Completions gateways / Gemini / multi-protocol aggregators** → Pi
+- **Unified provider API models**: configure any built-in or custom provider under Settings → Providers and enable supported text models to select them directly from the chat composer. ArcReel automatically routes to the matching engine by wire protocol and hides the underlying engine by default, offering a secondary engine override only for multi-engine models:
+  - **Anthropic Messages** → Claude Code by default (overrideable to Pi)
+  - **OpenAI Responses** → Codex by default (overrideable to Pi)
+  - **OpenAI Chat Completions / Gemini** → Pi
+- **Direct Agent connections**: configure official subscription OAuth sign-in or custom local ACP commands under Settings → ArcReel Agent; the composer displays the engine type explicitly for direct connections.
 
-> Upstream API keys are injected only into the isolated session subprocess environment or session-scoped temporary config. ArcReel never writes them into the global process environment and never modifies your host CLI configuration files.
+> Unified provider API keys are injected only into the isolated session subprocess environment or session-scoped temporary config. ArcReel never writes them into the global process environment and never modifies your host CLI configuration files.
 
-You can run multiple sessions bound to different connections concurrently within the same project. While a session is idle, you can switch connections of the same engine, the main model, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `full-access`) from the chat composer; to switch to a different underlying engine, start a new session.
+You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same engine, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `full-access`) from the chat composer; to switch to a different underlying engine, start a new session.
 
 ### CLI Detection and Managed Installation {#cli-lifecycle}
 
-ArcReel resolves agent CLIs in the order: **explicit configured path > ArcReel managed directory (`runtime/managed-cli`) > login shell PATH**. Under Settings → ArcReel Agent → Agent Connections you can inspect installation status: Claude Code, Codex, and Antigravity support one-click install or update of checksum-verified managed releases (upgrades use active-session leases so in-flight conversations are never interrupted); **Pi does not ship a managed distribution** and must be installed manually (for example `npm install -g @mariozechner/pi-coding-agent`) or configured via an explicit executable path. Explicit CLI paths are validated with `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`.
+ArcReel resolves agent CLIs in the order: **explicit configured path > ArcReel managed directory (`runtime/managed-cli`) > login shell PATH**. Under Settings → ArcReel Agent you can inspect installation status, manage OAuth subscription / local ACP direct connections, and configure new-session defaults: Claude Code, Codex, and Antigravity support one-click install or update of checksum-verified managed releases (upgrades use active-session leases so in-flight conversations are never interrupted); **Pi does not ship a managed distribution** and must be installed manually (for example `npm install -g @mariozechner/pi-coding-agent`) or configured via an explicit executable path. Explicit CLI paths are validated with `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`.
 
 ## 2. OAuth Sign-In and Team Compliance Guidance {#oauth-and-compliance}
 
@@ -40,7 +42,7 @@ Subscription sign-in strictly delegates to each engine's official unmodified CLI
 
 ### 2.1 Local Browser Sign-In {#oauth-local}
 
-On a workstation with a desktop browser, open Settings → ArcReel Agent → Agent Connections, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
+On a workstation with a desktop browser, open Settings → ArcReel Agent, add a subscription connection, and start sign-in to launch the official browser authorization flow. If you have already signed in via the host terminal, ArcReel detects and reuses the existing login state.
 
 ### 2.2 Headless Remote and Docker Sign-In {#oauth-remote}
 
@@ -50,7 +52,7 @@ To preserve sign-in state across container rebuilds, mount the per-engine state 
 
 ### 2.3 Team-Shared Instance Compliance Guidance {#team-compliance}
 
-> **For team-shared self-hosted instances, use commercial / pay-as-you-go (metered) Upstream API Key connections** permitted for team use instead of sharing a single personal subscription OAuth account or a single-seat personal API subscription plan (for example, Volcengine Ark Agent Plan terms also restrict API keys to single-seat personal use). Always follow the provider's terms of service; metered upstream API key connections also keep cash reference spend clearly tracked in Usage Records.
+> **For team-shared self-hosted instances, use commercial / pay-as-you-go (metered) unified provider API keys** permitted for team use instead of sharing a single personal subscription OAuth account or a single-seat personal API subscription plan (for example, Volcengine Ark Agent Plan terms also restrict API keys to single-seat personal use). Always follow the provider's terms of service; metered unified provider keys also keep cash reference spend clearly tracked in Usage Records.
 
 ## 3. Unified MCP Server Registry {#mcp-registry}
 

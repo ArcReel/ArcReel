@@ -265,7 +265,7 @@ docker compose logs -f postgres
 
 ### 5.1 升级前 {#before-upgrade}
 
-1. 阅读 [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) 和目标 Release 说明（从旧版升级到 1.0.0-rc 时一并查看 [1.0.0-rc 升级迁移指南](../guide/upgrade-1.0.md)）；
+1. 阅读 [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) 和目标 Release 说明（从旧版升级到 1.0.0 时一并查看 [1.0.0 升级迁移指南](../guide/upgrade-1.0.md)）；
 2. 确认是否存在破坏性变更；
 3. 备份数据根和数据库，见[备份与恢复](#backup-and-restore)；
 4. 记录当前镜像版本；
@@ -653,7 +653,7 @@ server {
 
 ## 8. 容器权限与运行边界 {#container-permissions-and-sandbox}
 
-ArcReel 1.0.0-rc 面向单用户与小团队自托管定位，已移除旧版对 `bwrap` / `socat` / `sandbox-exec` 内核文件沙箱与放宽容器权限（`seccomp:unconfined`、`apparmor:unconfined`、`NET_ADMIN`）的依赖。官方 Docker Compose 直接使用容器默认安全配置运行，支持 Linux、macOS 与 Windows。
+ArcReel 1.0.0 面向单用户与小团队自托管定位，已移除旧版对 `bwrap` / `socat` / `sandbox-exec` 内核文件沙箱与放宽容器权限（`seccomp:unconfined`、`apparmor:unconfined`、`NET_ADMIN`）的依赖。官方 Docker Compose 直接使用容器默认安全配置运行，支持 Linux、macOS 与 Windows。
 
 安全防护与运行边界由以下机制承担：
 
@@ -668,7 +668,7 @@ ArcReel 1.0.0-rc 面向单用户与小团队自托管定位，已移除旧版对
 - 不把 Docker Socket 挂载到容器；
 - 不额外挂载不必要的宿主机目录；
 - 限制管理页面访问范围，远程暴露时务必启用认证与 HTTPS；
-- 团队共享实例建议配置上游 API 密钥接入，避免多人共用单一个人订阅 OAuth；
+- 团队共享实例建议配置按量统一供应商 API 密钥，避免多人共用单一个人订阅 OAuth；
 - 及时更新 ArcReel、托管智能体 CLI 与基础镜像；
 - 对未知来源的项目输入保持谨慎。
 
@@ -723,7 +723,7 @@ docker compose logs --tail=300 arcreel
 
 ### Agent 请求失败 {#agent-request-fails}
 
-- 验证智能体接入配置（OAuth 登录态或上游 API 密钥）；
+- 验证统一供应商凭证与智能体直连配置（OAuth 登录态或本地 ACP）；
 - 检查 Base URL 和模型名称；
 - 检查网络和代理；
 - 查看供应商是否限流；

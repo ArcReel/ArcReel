@@ -54,19 +54,25 @@ The default Docker data root is `projects/` under the Compose directory. The sam
 
 ### Which credentials do I need to configure before starting production? {#required-credentials}
 
-Project chat uses an [Agent connection](./providers.md#assistant-providers). Text, image, video, and narration generation use their own [generation model settings](./providers.md#media-and-text-providers). If generation fails, first check which model Project Settings actually selects.
+Configure API keys under Settings → Providers ([Unified Providers](./providers.md#media-and-text-providers)) to cover text, image, video, narration, and ArcReel Agent from one place. If you prefer to drive the Agent with an official OAuth subscription or a local ACP command, configure a [direct Agent connection](./providers.md#assistant-providers) under Settings → ArcReel Agent. If generation fails, first check which model Project Settings actually selects.
 
 ### How do I make the Agent start or resume production? {#start-or-resume-assistant}
 
 Open the Agent on the right side of the project and simply ask it to “start production” or “continue production.” The Agent checks the project's current state, resumes from the first incomplete stage, and waits for confirmation when the screenplay, assets, or storyboards need review.
 
-If the Agent reports that you are not logged in, cannot start, or have no available model, open Settings → ArcReel Agent → Agent Connections and confirm that the connection is saved and active, its CLI is installed (OAuth signed in, or upstream API key message probe succeeding). A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID.
+If the Agent reports that you are not logged in, cannot start, or have no available model, check:
+
+- For unified provider models: confirm that a valid credential and at least one supported text model are enabled under Settings → Providers, and that the corresponding engine CLI is installed under Settings → ArcReel Agent.
+- For OAuth subscription direct connections: confirm under Settings → ArcReel Agent that the connection is saved, OAuth is signed in, and the corresponding CLI is installed.
+- For local ACP direct connections: confirm under Settings → ArcReel Agent that the connection is saved and the local ACP command is configured and executable.
+
+A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID.
 
 ### What should I do about an agent startup failure, startup timeout, or `Control request timeout`? {#assistant-startup-failure}
 
 These messages mean that the underlying agent CLI process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
 
-1. Confirm that the Agent connection is active, its CLI is installed (Claude Code, Codex, and Antigravity can install managed releases from Settings; Pi must be installed manually or configured via an explicit path), and the model ID matches an ID actually exposed by the service.
+1. Confirm that the selected unified provider credential and text model are enabled (or that the OAuth / local ACP direct connection is ready), its CLI is installed (Claude Code, Codex, and Antigravity can install managed releases from Settings; Pi must be installed manually or configured via an explicit path), and the model ID matches an ID actually exposed by the service.
 2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
 3. For OAuth connections in Docker, confirm that the engine state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
 4. Download diagnostic logs from the About section of Settings and inspect the specific upstream status code near the time of the error.
@@ -232,9 +238,9 @@ Built-in speech from the video model, character reference audio, and voice-over 
 
 ### Where can I view costs and Tokens? How can I control spending? {#view-and-control-cost}
 
-The project overview estimates image, video, and audio costs. Spent also includes reference costs for text calls. If text generation fails, any usage already metered and priced still counts. In Settings, filter usage records by time range and provider to see individual calls.
+The project overview estimates image, video, and audio costs. Spent also includes reference costs for metered text and Agent calls. If text generation fails, any usage already metered and priced still counts. In Settings → Usage Records, filter by time range and provider to inspect individual calls: **Pay-as-you-go** (`metered`) calls roll into cash reference spend totals, while **Plan / Subscription** (`subscription`, including OAuth subscriptions and plan API keys) calls display as "Included in plan" and are summarized separately by currency as API-equivalent reference estimates without counting toward cash spend. If you enable over-quota postpaid billing in a provider console (such as Ark Agent Plan), calls beyond the plan quota are still billed separately by the provider; see [Provider and Model Configuration · Subscription Plan Billing](./providers.md#capability-matrix).
 
-Estimates are based on the current model's declared prices and the project structure; they are not the provider's final bill. When a model maps to no known model in the model catalog, a provider returns no usage, or the model catalog has no applicable unit price, the call is recorded as "Unpriced" and left out of the totals. Review different currencies separately instead of adding them together. The provider bill is the source of truth for the final amount.
+Estimates are based on the current model's declared prices and the project structure; they are not the provider's final bill. When a metered call maps to no known model in the model catalog, returns no usage, or has no applicable unit price, it is recorded as "Unpriced" and left out of the totals; subscription calls are never marked "Unpriced". Review different currencies separately instead of adding them together. The provider bill is the source of truth for the final amount.
 
 Validate the model, prompts, and reference-image results with a few shots before batch generation. Review each stage before proceeding to prevent an asset error from causing widespread rework. After a generation timeout, check the provider console for an existing task and avoid repeated retries.
 

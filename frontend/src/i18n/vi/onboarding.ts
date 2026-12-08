@@ -10,7 +10,7 @@ export default {
   'settings_providers_title': 'Cấu hình nhà cung cấp',
   'settings_providers_body': 'Các mô hình văn bản, hình ảnh, video và âm thanh đều do các nhà cung cấp tại đây cung cấp. Cấu hình ít nhất một nhà cung cấp: nhập khóa, rồi bấm "Kiểm tra" để xác nhận khả dụng.',
   'settings_agent_title': 'Cấu hình [[brand]] Agent',
-  'settings_agent_body': '[[brand]] Agent có thể đảm nhận mọi tác vụ sản xuất trong [[brand]]. Thêm kết nối Agent bằng tài khoản gói thuê bao hoặc khóa API nguồn.',
+  'settings_agent_body': '[[brand]] Agent có thể đảm nhận mọi tác vụ sản xuất trong [[brand]]. Các mô hình văn bản được hỗ trợ đã bật ở mục Nhà cung cấp có thể dùng trực tiếp cho Agent; tại đây bạn quản lý CLI của Agent, kết nối trực tiếp OAuth hoặc ACP cục bộ và mặc định cho phiên mới.',
   'lobby_demo_title': 'Dự án minh hoạ',
   'lobby_demo_body': 'Nhấp vào thẻ để mở dự án minh hoạ và xem giao diện sản xuất.',
   'workbench_overview_title': 'Tổng quan dự án',

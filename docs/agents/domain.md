@@ -14,7 +14,7 @@
 
 ## 从任务定位关键决策
 
-- 解析供应商模型、判断输入可用性、解释费用 → [模型目录](../adr/0099-model-catalog-shared-entries-per-model.md)、[能力来源](../adr/0104-capability-sources-split-by-dimension.md)、[价目表](../adr/0100-price-table-meters-and-dimensions.md)。
+- 解析供应商模型、判断输入可用性、解释费用 → [统一 API 供应商与双平面计费](../adr/0138-unified-api-provider-system-and-dual-plane-billing.md)、[模型目录](../adr/0099-model-catalog-shared-entries-per-model.md)、[能力来源](../adr/0104-capability-sources-split-by-dimension.md)、[价目表](../adr/0100-price-table-meters-and-dimensions.md)。
 - 处理剧本、内容确认或提示词编写 → [正式脚本与视觉提示词](../adr/0080-review-confirm-materializes-script-prompt-authoring-fills-pending.md)、[视频单元](../adr/0064-video-unit-body-is-the-only-truth.md)、[发声归属](../adr/0089-single-speech-owner-per-video-unit-narration-delivery-per-project.md)。
 - 判断产物时效、迁移或恢复项目 → [产物生命周期](../adr/0062-artifact-lifecycle-and-currency.md)、[存量补录](../adr/0098-backfill-keeps-existing-content-gaps-only-gate-generation.md)、[项目归档](../adr/0119-archives-carry-content-not-storage-locators.md)。
 - 更换素材存储、外部图片 URL 供给或供应商素材关联 → [素材存储与供应商素材关联](../adr/0108-material-storage-independent-of-provider-registration.md)、[素材关联与入库](../adr/0111-asset-upload-job-and-link-share-one-record.md)、[远端内容版本](../adr/0116-remote-content-versions-saved-by-formal-commit-with-object-references.md)、[外部图片 URL 供给](../adr/0131-external-image-url-supply-and-generation-url-inputs.md)、[项目媒体定位解耦](../adr/0132-project-media-storage-locators-decoupled-from-version-history.md)。
