@@ -247,12 +247,18 @@ def test_integration_storage_io_fault_injection_exempted_and_bypass_rejected(tmp
                 side_effect=[None],
             ):  # audit-tests: io-fault-injection -- 假装故障序列
                 pass
-            # 纯内存业务逻辑方法不允许以 IO 故障豁免
+            # 纯内存业务逻辑方法不允许以 IO 故障豁免（含带 create 等词缀的方法）
             with patch.object(
                 ProjectManager,
                 "normalize_project_name",
                 side_effect=ValueError("bad"),
             ):  # audit-tests: io-fault-injection -- 非 IO 方法
+                pass
+            with patch.object(
+                ProjectManager,
+                "create_generated_assets",
+                side_effect=ValueError("bad"),
+            ):  # audit-tests: io-fault-injection -- 非 IO 业务方法
                 pass
         """,
     )
@@ -263,6 +269,7 @@ def test_integration_storage_io_fault_injection_exempted_and_bypass_rejected(tmp
         ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
         ("INTEG-CORE-MOCK", "lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor"),
         ("INTEG-CORE-MOCK", "lib.project.project_manager.ProjectManager.normalize_project_name"),
+        ("INTEG-CORE-MOCK", "lib.project.project_manager.ProjectManager.create_generated_assets"),
     ]
 
 

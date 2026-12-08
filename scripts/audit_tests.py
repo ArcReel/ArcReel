@@ -49,39 +49,8 @@ CORE_BUSINESS_COLLABORATORS = frozenset(
     }
 )
 CORE_SINGLETON_GETTERS = frozenset({"get_project_manager", "get_generation_queue"})
-IO_BOUNDARY_METHOD_TOKENS = frozenset(
-    {
-        "acquire",
-        "close",
-        "commit",
-        "copy",
-        "create",
-        "delete",
-        "detach",
-        "download",
-        "export",
-        "extract",
-        "fetch",
-        "flush",
-        "import",
-        "inspect",
-        "load",
-        "mkdir",
-        "open",
-        "put",
-        "read",
-        "register",
-        "release",
-        "remove",
-        "rename",
-        "replace",
-        "restore",
-        "save",
-        "sync",
-        "unlink",
-        "upload",
-        "write",
-    }
+IO_ADAPTER_COLLABORATORS = frozenset(
+    {"ArtifactManifest", "ProjectArtifactManifestAdapter", "VersionManager", "GridManager"}
 )
 BASELINE_ELIGIBLE_RULES = frozenset({"PRIVATE-PATCH", "INTEG-CORE-MOCK"})
 SPLIT_SUFFIX_RE = re.compile(r"_(more|full|coverage|extra|additional)$")
@@ -471,10 +440,11 @@ def _is_error_expr(expr: ast.expr, raising_funcs: frozenset[str]) -> bool:
     return False
 
 
-def _is_io_boundary_target(resolved: str, explicit_attr: str | None) -> bool:
-    leaf = explicit_attr or resolved.rsplit(".", 1)[-1]
-    tokens = {part.lower() for part in leaf.split("_") if part}
-    return bool(tokens & IO_BOUNDARY_METHOD_TOKENS)
+def _is_io_boundary_target(resolved: str, receiver_core_cls: str | None) -> bool:
+    """仅持久化/存储适配器协作者允许标注 IO 故障注入豁免；纯业务协作者（如 ProjectManager）应直接注入底层 OS/存储 IO 边界。"""
+    if receiver_core_cls is not None:
+        return receiver_core_cls in IO_ADAPTER_COLLABORATORS
+    return any(seg in IO_ADAPTER_COLLABORATORS for seg in resolved.split("."))
 
 
 def _is_fault_injecting_patch(
@@ -526,7 +496,7 @@ def _has_valid_io_fault_exemption(
     node: ast.Call,
     *,
     resolved: str,
-    explicit_attr: str | None,
+    receiver_core_cls: str | None,
     is_unittest_patch: bool,
     is_patch_object: bool,
     raising_funcs: frozenset[str],
@@ -534,7 +504,7 @@ def _has_valid_io_fault_exemption(
     end = node.end_lineno or node.lineno
     if not any(ln in comment_lines for ln in range(node.lineno, end + 1)):
         return False
-    if not _is_io_boundary_target(resolved, explicit_attr):
+    if not _is_io_boundary_target(resolved, receiver_core_cls):
         return False
     return _is_fault_injecting_patch(
         node,
@@ -626,21 +596,24 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
             )
             continue
 
-        if not is_integration or _has_valid_io_fault_exemption(
-            comment_lines,
-            node,
-            resolved=resolved,
-            explicit_attr=explicit_attr,
-            is_unittest_patch=is_unittest_patch,
-            is_patch_object=is_patch_object,
-            raising_funcs=raising_funcs,
-        ):
+        if not is_integration:
             continue
 
         segments = resolved.split(".")
         core_vars = enclosing_core_vars.get(node.lineno, {})
         mock_vars = enclosing_mock_vars.get(node.lineno, frozenset())
         receiver_root = (dotted(receiver_expr) or "").split(".")[0] if receiver_expr is not None else ""
+        receiver_core_cls = core_vars.get(receiver_root) if receiver_root else None
+        if _has_valid_io_fault_exemption(
+            comment_lines,
+            node,
+            resolved=resolved,
+            receiver_core_cls=receiver_core_cls,
+            is_unittest_patch=is_unittest_patch,
+            is_patch_object=is_patch_object,
+            raising_funcs=raising_funcs,
+        ):
+            continue
         hits_core_class = any(seg in CORE_BUSINESS_COLLABORATORS for seg in segments)
         hits_core_instance = bool(receiver_root and receiver_root in core_vars)
         hits_core_getter_mock = bool(segments and segments[-1] in CORE_SINGLETON_GETTERS) and (
