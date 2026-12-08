@@ -19,6 +19,7 @@ from xml.etree import ElementTree
 
 import httpx2
 
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.object_storage.client import (
     ObjectStorageClient,
@@ -136,7 +137,7 @@ async def _fetch_presigned(url: str, http_client: httpx2.AsyncClient | None) -> 
     if http_client is not None:
         return await http_client.get(url)
     timeout = httpx2.Timeout(PROBE_HTTP_TIMEOUT_SECONDS, connect=10.0)
-    async with httpx2.AsyncClient(timeout=timeout, follow_redirects=False) as ephemeral:
+    async with httpx2.AsyncClient(timeout=timeout, follow_redirects=False, verify=default_ssl_context()) as ephemeral:
         return await ephemeral.get(url)
 
 

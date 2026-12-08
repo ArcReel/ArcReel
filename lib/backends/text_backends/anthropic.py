@@ -43,6 +43,7 @@ from lib.backends.text_backends.streaming import (
 )
 from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.config.url_utils import OFFICIAL_ANTHROPIC_BASE_URL
+from lib.infra.httpx_shared import default_ssl_context
 
 
 class AnthropicTextBackend:
@@ -65,7 +66,10 @@ class AnthropicTextBackend:
             else:
                 request.headers.pop("x-api-key", None)
 
-        http_client = DefaultAsyncHttpxClient(event_hooks={"request": [use_endpoint_api_key]})
+        http_client = DefaultAsyncHttpxClient(
+            verify=default_ssl_context(),
+            event_hooks={"request": [use_endpoint_api_key]},
+        )
         self._client = AsyncAnthropic(
             api_key=cleaned_key,
             base_url=effective_base,

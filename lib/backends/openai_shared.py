@@ -20,6 +20,7 @@ from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
 from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
+from lib.infra.httpx_shared import default_ssl_context
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,10 @@ def create_openai_client(
     """
     cleaned_key = (api_key or "").strip()
     effective_base = (base_url or "").strip() or OFFICIAL_OPENAI_BASE_URL
-    base_client = DefaultAsyncHttpxClient(event_hooks={"request": [_make_auth_header_hook(cleaned_key)]})
+    base_client = DefaultAsyncHttpxClient(
+        verify=default_ssl_context(),
+        event_hooks={"request": [_make_auth_header_hook(cleaned_key)]},
+    )
     kwargs: dict = {
         "base_url": effective_base,
         "max_retries": 0,

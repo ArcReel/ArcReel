@@ -34,6 +34,7 @@ from lib.backends.artifact_download_guard import (
 )
 from lib.db.models.asset_library import AssetLibraryAccount
 from lib.infra.api_errors import BadGatewayError, UnprocessableError
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.image_utils import IMAGE_FORMAT_SUFFIXES, MAX_UPLOAD_PIXELS, ImagePixelLimitError
 
 IMPORT_IMAGE_MAX_BYTES = 30 * 1024 * 1024
@@ -120,6 +121,7 @@ async def download_provider_image_bytes(url: str, *, resolver: Resolver | None =
         timeout=_DOWNLOAD_TIMEOUT,
         follow_redirects=True,
         max_redirects=_MAX_REDIRECTS,
+        verify=default_ssl_context(),
         event_hooks={"request": [guard]},
     )
     try:

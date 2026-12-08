@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json as json_module
 import logging
+import os
 import threading
 import time
 from collections import deque
@@ -30,6 +31,7 @@ import httpx2
 from lib.backends.transport_layer import TransportLayer, layer_async_client, layer_sync_client
 from lib.config.system_config import resolve_vertex_credentials_path
 from lib.config.url_utils import normalize_base_url
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.retry import BASE_RETRYABLE_ERRORS
 
 if TYPE_CHECKING:
@@ -275,8 +277,12 @@ def gemini_http_options(
     ``httpx_async_client`` 时，装有 aiohttp 的环境里异步请求走 aiohttp，注入层看不到。SDK 不关闭外部传入的客户端。
     """
     timeout_ms = _genai_timeout_ms(timeout)
+    ssl_client_args = None if os.environ.get("GOOGLE_API_USE_CLIENT_CERTIFICATE") else {"verify": default_ssl_context()}
     if transport_layer is None and httpx_async_client is None:
         options: HttpOptionsDict = {"api_version": api_version, "retry_options": {"attempts": 1}}
+        if ssl_client_args is not None:
+            options["client_args"] = ssl_client_args
+            options["async_client_args"] = ssl_client_args
         if base_url:
             options["base_url"] = base_url
         if timeout_ms is not None:
@@ -290,15 +296,21 @@ def gemini_http_options(
             base_url=base_url or None,
             timeout=timeout_ms,
             retry_options=HttpRetryOptions(attempts=1),
+            client_args=ssl_client_args,
             httpx_async_client=httpx_async_client,
         )
+    ssl_context = default_ssl_context()
     return HttpOptions(
         api_version=api_version,
         base_url=base_url or None,
         timeout=timeout_ms,
         retry_options=HttpRetryOptions(attempts=1),
-        httpx_client=layer_sync_client(httpx2.Client(follow_redirects=True, timeout=None), transport_layer),
-        httpx_async_client=layer_async_client(httpx2.AsyncClient(follow_redirects=True, timeout=None), transport_layer),
+        httpx_client=layer_sync_client(
+            httpx2.Client(follow_redirects=True, timeout=None, verify=ssl_context), transport_layer
+        ),
+        httpx_async_client=layer_async_client(
+            httpx2.AsyncClient(follow_redirects=True, timeout=None, verify=ssl_context), transport_layer
+        ),
     )
 
 

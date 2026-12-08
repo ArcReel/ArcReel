@@ -49,6 +49,7 @@ from lib.db import async_session_factory
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.process_env import build_allowlisted_base_env, build_claude_cli_env
 
@@ -154,7 +155,7 @@ def _current_antigravity_platform_key() -> str:
 
 async def fetch_official_managed_artifact(engine_kind: str, *, version: str | None = None) -> ManagedReleaseArtifact:
     """Resolve official managed CLI artifact URL + verified SHA-256 checksum from vendor release manifest."""
-    async with httpx2.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+    async with httpx2.AsyncClient(timeout=20.0, follow_redirects=True, verify=default_ssl_context()) as client:
         if engine_kind == "claude_code":
             target_version = (version or "").strip()
             if not target_version:
