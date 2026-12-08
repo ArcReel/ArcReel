@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from lib.backends.artifact_download_guard import (
     ArtifactTooLargeError,
     artifact_http_client,
     buffered_error_response,
+    check_destination_sync,
     read_body_capped,
     stream_body_to_file,
 )
@@ -128,6 +130,36 @@ class TestDestinationGuard:
             async with artifact_http_client(resolver=hanging, resolve_timeout=0) as client:
                 await client.get("https://cdn.example/a.mp4")
         assert route.call_count == 1
+
+
+class TestSyncDestinationGuard:
+    def test_checks_every_resolved_address_including_mapped_ipv4(self):
+        with pytest.raises(ArtifactDestinationRejectedError):
+            check_destination_sync(
+                httpx2.URL("https://relay.example"), resolver=lambda *_: ["10.0.0.2", "::ffff:169.254.1.1"]
+            )
+
+    def test_rejects_non_http_scheme(self):
+        with pytest.raises(ArtifactDestinationRejectedError):
+            check_destination_sync(httpx2.URL("ftp://127.0.0.1"))
+
+    def test_leaves_dns_errors_to_the_transport(self):
+        def unavailable(host, port):
+            raise OSError("DNS unavailable")
+
+        check_destination_sync(httpx2.URL("https://relay.example"), resolver=unavailable)
+
+    def test_leaves_dns_timeouts_to_the_transport(self):
+        release = threading.Event()
+
+        def stalled(host, port):
+            assert release.wait(timeout=2)
+            return ["169.254.1.1"]
+
+        try:
+            check_destination_sync(httpx2.URL("https://relay.example"), resolver=stalled, resolve_timeout=0)
+        finally:
+            release.set()
 
 
 class TestCappedBody:

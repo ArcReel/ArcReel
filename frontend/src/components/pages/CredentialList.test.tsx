@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { LeaveGuardProvider, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { API } from "@/api";
 import { createDeferred } from "@/test/deferred";
 import type { CredentialSecretField, ProviderCredential } from "@/types";
@@ -102,6 +103,46 @@ describe("pages/CredentialList", () => {
 
     fireEvent.click(within(await openEditDialog("默认账号")).getByRole("button", { name: "取消" }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("preserves the parent edit on cancel (dialog dirty: %s)", async (editDialog) => {
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+    const discard = vi.fn();
+    function ParentForm() {
+      const [dirty, setDirty] = useState(true);
+      useLeaveGuard({
+        dirty,
+        save: async () => true,
+        discard: () => {
+          discard();
+          setDirty(false);
+        },
+      });
+      return <output>{dirty ? "倍率已修改" : "倍率已重置"}</output>;
+    }
+    render(
+      <LeaveGuardProvider>
+        <ParentForm />
+        <CredentialList
+          providerId="dashscope"
+          supportsBaseUrl={false}
+          secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]}
+        />
+      </LeaveGuardProvider>,
+    );
+
+    const dialog = within(await openAddDialog());
+    if (editDialog) fireEvent.change(dialog.getByLabelText("名称"), { target: { value: "新凭证" } });
+    fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+    if (editDialog) {
+      const leave = within(await screen.findByRole("alertdialog"));
+      fireEvent.click(leave.getByRole("button", { name: "放弃修改" }));
+    }
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(discard).not.toHaveBeenCalled();
+    expect(screen.getByText("倍率已修改")).toBeInTheDocument();
   });
 
   it("switches the active key immediately and reports the change", async () => {

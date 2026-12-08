@@ -589,9 +589,9 @@ function CredentialDialog({
     }
   };
 
-  useLeaveGuard({ dirty, saving: submitting, save: handleSubmit, discard: onCancel });
+  useLeaveGuard({ scope: idPrefix, dirty, saving: submitting, save: handleSubmit, discard: onCancel });
   const confirmLeave = useConfirmLeave();
-  const requestClose = () => confirmLeave(onCancel);
+  const requestClose = () => confirmLeave(onCancel, { scope: idPrefix });
 
   return (
     <Dialog

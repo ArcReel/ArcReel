@@ -231,8 +231,12 @@ def _list_anthropic(api_key: str | None, base_url: str, *, timeout: float = _LIS
     ids: dict[str, None] = {}
     seen_cursors: set[str] = set()
     after_id = None
+    deadline = time.monotonic() + timeout
     for _ in range(MAX_ANTHROPIC_MODEL_PAGES):
-        resp = fetch_anthropic_models_sync(base_url, api_key, timeout=timeout, after_id=after_id)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Anthropic model discovery timed out")
+        resp = fetch_anthropic_models_sync(base_url, api_key, timeout=remaining, after_id=after_id)
         raise_for_status_redacted(resp)
         payload = resp.json()
         for model in payload.get("data", []):

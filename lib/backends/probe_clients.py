@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 import httpx2
 
 from lib.backends.agnes_shared import agnes_base_url
-from lib.backends.backend_runtime import url_origin
+from lib.backends.artifact_download_guard import DNS_RESOLVE_TIMEOUT_SECONDS, check_destination_sync
 from lib.backends.dashscope_shared import dashscope_text_base_url
 from lib.backends.gemini_shared import (
     OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
@@ -36,6 +36,7 @@ from lib.config.url_utils import (
     ensure_openai_base_url,
     validate_anthropic_base_url,
 )
+from lib.infra.httpx_shared import default_ssl_context
 
 if TYPE_CHECKING:
     from google import genai
@@ -135,18 +136,19 @@ def fetch_anthropic_models_sync(
     timeout: float,
     require_api_key: bool = True,
     after_id: str | None = None,
-) -> httpx.Response:
+) -> httpx2.Response:
     key = (api_key or "").strip()
     if require_api_key and not key:
         raise ProbeConfigError("missing_credentials")
     normalized = validate_anthropic_base_url((base_url or "").strip() or OFFICIAL_ANTHROPIC_BASE_URL)
     url = anthropic_endpoint_url(normalized, "/v1/models")
-    origin = url_origin(url)
+    origin = httpx2.URL(url).origin
     redirects = 0
-    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+    with httpx2.Client(timeout=timeout, follow_redirects=False, verify=default_ssl_context()) as client:
         params = {"after_id": after_id} if after_id is not None else None
         request = client.build_request("GET", url, headers=anthropic_auth_headers(key), params=params)
         while True:
+            check_destination_sync(request.url, resolve_timeout=min(DNS_RESOLVE_TIMEOUT_SECONDS, timeout))
             response = client.send(request)
             if response.status_code == 401 and key and "x-api-key" in request.headers:
                 request = client.build_request("GET", request.url, headers=anthropic_auth_headers(key, bearer=True))
@@ -155,8 +157,8 @@ def fetch_anthropic_models_sync(
             if redirect is None:
                 return response
             if redirects == 5:
-                raise httpx.TooManyRedirects("Too many model-list redirects", request=request)
-            if url_origin(str(redirect.url)) != origin:
+                raise httpx2.TooManyRedirects("Too many model-list redirects", request=request)
+            if redirect.url.origin != origin:
                 redirect.headers.pop("x-api-key", None)
                 redirect.headers.pop("Authorization", None)
             request = redirect

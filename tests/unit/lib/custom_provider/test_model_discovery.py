@@ -338,10 +338,10 @@ class TestDiscoverModelsAnthropic:
         with capture_http() as http:
             route = http.get("https://relay.example.com/v1/models").mock(
                 side_effect=[
-                    httpx.Response(
+                    httpx2.Response(
                         200, json={"data": [{"id": "z", "display_name": "First"}], "has_more": True, "last_id": "z"}
                     ),
-                    httpx.Response(
+                    httpx2.Response(
                         200, json={"data": [{"id": "z", "display_name": "Duplicate"}, {"id": "a"}], "has_more": False}
                     ),
                 ]
@@ -353,6 +353,27 @@ class TestDiscoverModelsAnthropic:
         assert [dict(call.request.url.params) for call in route.calls] == [{}, {"after_id": "z"}]
         assert [model["model_id"] for model in models] == ["a", "z"]
         assert models[1]["display_name"] == "First"
+
+    async def test_exhausted_budget_stops_before_the_next_request(self, monkeypatch):
+        import asyncio
+
+        from lib.custom_provider.discovery import _DISCOVERY_TIMEOUT_SECONDS, discover_models
+
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        offset = 0.0
+        monkeypatch.setattr(loop, "time", lambda: clock() + offset)
+
+        def page(request):
+            nonlocal offset
+            offset += _DISCOVERY_TIMEOUT_SECONDS
+            return httpx2.Response(200, json={"data": [{"id": "a"}], "has_more": True, "last_id": "a"})
+
+        with capture_http() as http:
+            route = http.get("http://127.0.0.1/v1/models").mock(side_effect=page)
+            with pytest.raises(TimeoutError):
+                await discover_models(discovery_format="anthropic", base_url="http://127.0.0.1", api_key="test")
+        only_request(route)
 
     async def test_basic_discovery(self):
         """Anthropic 协议返回的模型按 id 排序，附带 anthropic-messages 端点与首条默认标记并保留上游 display_name。"""

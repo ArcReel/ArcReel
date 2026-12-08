@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+import socket
+
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -67,7 +70,12 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         assert body["default_agent_protocol"] == "anthropic"
 
 
-def test_builtin_anthropic_connectivity_stops_after_first_page(custom_providers_app_session_factory):
+def test_builtin_anthropic_connectivity_stops_after_first_page(custom_providers_app_session_factory, monkeypatch):
+    def resolve(host, port, *, type):
+        assert (host, port, type) == ("api.anthropic.com", 443, socket.SOCK_STREAM)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("203.0.113.10", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
     with TestClient(_make_app(custom_providers_app_session_factory)) as client, capture_http() as http:
         created = client.post("/api/v1/providers/anthropic/credentials", json={"name": "key", "api_key": "test"})
         assert created.status_code == 201
@@ -79,6 +87,26 @@ def test_builtin_anthropic_connectivity_stops_after_first_page(custom_providers_
     assert response.status_code == 200
     assert response.json()["success"] is True
     assert route.call_count == 1
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_builtin_anthropic_connectivity_reports_rejected_endpoint(custom_providers_app_session_factory, redirect):
+    gateway = "http://127.0.0.1:8080"
+    metadata = "http://169.254.169.254"
+    with TestClient(_make_app(custom_providers_app_session_factory)) as client, capture_http() as http:
+        created = client.post(
+            "/api/v1/providers/anthropic/credentials",
+            json={"name": "key", "api_key": "test", "base_url": gateway if redirect else metadata},
+        )
+        assert created.status_code == 201
+        source = http.get(f"{gateway}/v1/models").respond(307, headers={"location": f"{metadata}/v1/models"})
+        target = http.get(f"{metadata}/v1/models")
+        response = client.post("/api/v1/providers/anthropic/test")
+
+    assert response.status_code == 200
+    assert response.json()["error_code"] == "invalid_endpoint"
+    assert source.call_count == int(redirect)
+    assert not target.called
 
 
 def test_multi_plan_channels_coexist_independently_with_billing_mode(custom_providers_app_session_factory):

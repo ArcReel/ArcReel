@@ -19,6 +19,7 @@ import ipaddress
 import os
 import socket
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ ARTIFACT_MAX_BYTES_BY_MEDIA_TYPE: dict[str, int] = {
 }
 
 DNS_RESOLVE_TIMEOUT_SECONDS = 10.0
+_DNS_POOL = ThreadPoolExecutor(thread_name_prefix="destination-dns")
 
 ERROR_BODY_MAX_BYTES = 64 * 1024
 
@@ -83,31 +85,61 @@ def _is_rejected_address(address: str) -> bool:
     return any(ip in network for network in _REJECTED_NETWORKS)
 
 
+def _check_addresses(host: str, addresses: Iterable[str]) -> None:
+    if any(_is_rejected_address(address) for address in addresses):
+        raise ArtifactDestinationRejectedError(f"artifact host resolves to a disallowed address: {host}")
+
+
+def _destination_to_resolve(url: httpx2.URL) -> tuple[str, int] | None:
+    if url.scheme not in _ALLOWED_SCHEMES:
+        raise ArtifactDestinationRejectedError(f"artifact URL scheme is not allowed: {url.scheme or '(none)'}")
+    host = url.host
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host, url.port or (443 if url.scheme == "https" else 80)
+    _check_addresses(host, [str(address)])
+    return None
+
+
 async def check_destination(
     url: httpx2.URL,
     *,
     resolver: Resolver = resolve_host,
     resolve_timeout: float = DNS_RESOLVE_TIMEOUT_SECONDS,
 ) -> None:
-    """校验一次请求的目标；不在允许范围内抛 :class:`ArtifactDestinationRejectedError`。
-
-    主机名解析失败或超过 ``resolve_timeout`` 秒时不作判定，交给传输层照常连接
-    （连不上即按网络错误失败）：经代理出网的部署里本机可能解析不了目标主机。
-    """
-    if url.scheme not in _ALLOWED_SCHEMES:
-        raise ArtifactDestinationRejectedError(f"artifact URL scheme is not allowed: {url.scheme or '(none)'}")
-    host = url.host
-    try:
-        addresses: Iterable[str] = [str(ipaddress.ip_address(host))]
-    except ValueError:
-        port = url.port or (443 if url.scheme == "https" else 80)
+    """校验目标协议与地址。DNS 失败或超时交给传输层处理，以支持由代理解析主机名的部署。"""
+    if destination := _destination_to_resolve(url):
+        host, port = destination
         try:
             async with asyncio.timeout(resolve_timeout):
                 addresses = await resolver(host, port)
         except OSError:
             return
-    if any(_is_rejected_address(address) for address in addresses):
-        raise ArtifactDestinationRejectedError(f"artifact host resolves to a disallowed address: {host}")
+        _check_addresses(host, addresses)
+
+
+def _resolve_host_sync(host: str, port: int) -> list[str]:
+    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return [str(info[4][0]) for info in infos]
+
+
+def check_destination_sync(
+    url: httpx2.URL,
+    *,
+    resolver: Callable[[str, int], Iterable[str]] = _resolve_host_sync,
+    resolve_timeout: float = DNS_RESOLVE_TIMEOUT_SECONDS,
+) -> None:
+    """工作线程使用的同步目的地校验，与异步入口共用地址规则和 DNS 超时策略。"""
+    if destination := _destination_to_resolve(url):
+        host, port = destination
+        lookup = _DNS_POOL.submit(resolver, host, port)
+        try:
+            addresses = lookup.result(timeout=resolve_timeout)
+        except OSError:
+            lookup.cancel()
+            return
+        _check_addresses(host, addresses)
 
 
 def artifact_http_client(

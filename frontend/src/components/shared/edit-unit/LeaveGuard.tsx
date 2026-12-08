@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/alert-dialog";
 
 export interface LeaveGuardOptions {
+  scope?: string;
   dirty: boolean;
   saving?: boolean;
   save: () => Promise<boolean>;
@@ -38,6 +39,7 @@ export interface LeaveGuardOptions {
 export type LeaveAction = () => void | Promise<boolean>;
 
 export interface ConfirmLeaveOptions {
+  scope?: string;
   saveLabel?: string;
 }
 
@@ -73,14 +75,14 @@ function isPromise(value: unknown): value is Promise<boolean> {
 
 const LeaveGuardContext = createContext<LeaveGuardRegistry | null>(null);
 
-export function useLeaveGuard({ dirty, saving, save, discard, title, allowNavigation }: LeaveGuardOptions): boolean {
+export function useLeaveGuard({ scope, dirty, saving, save, discard, title, allowNavigation }: LeaveGuardOptions): boolean {
   const registry = useContext(LeaveGuardContext);
   const id = useId();
   const [discarding, setDiscarding] = useState(false);
   useEffect(() => {
     if (!registry) return;
-    return registry.register(id, { dirty, saving, save, discard, title, allowNavigation, setDiscarding });
-  }, [registry, id, dirty, saving, save, discard, title, allowNavigation]);
+    return registry.register(id, { scope, dirty, saving, save, discard, title, allowNavigation, setDiscarding });
+  }, [registry, id, scope, dirty, saving, save, discard, title, allowNavigation]);
   return discarding;
 }
 
@@ -186,7 +188,11 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
         void proceed();
         return;
       }
-      const units = leavingUnits(options.to).filter(([id]) => options.fromHistory || !settlingRef.current.has(id));
+      const units = leavingUnits(options.to).filter(
+        ([id, unit]) =>
+          (options.scope === undefined || unit.scope === options.scope) &&
+          (options.fromHistory || !settlingRef.current.has(id)),
+      );
       if (units.some(([, unit]) => unit.saving)) {
         pendingLeaveRef.current = { proceed, options };
         return;

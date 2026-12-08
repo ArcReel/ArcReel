@@ -576,7 +576,7 @@ class TestConnectionTest:
     ):
         from lib.backends.artifact_download_guard import ERROR_BODY_MAX_BYTES
 
-        class ProbeBody(httpx.AsyncByteStream):
+        class ProbeBody(httpx2.AsyncByteStream):
             def __init__(self, *, allow_error_prefix=False):
                 self.allow_error_prefix = allow_error_prefix
                 self.closed = False
@@ -594,11 +594,11 @@ class TestConnectionTest:
 
         def respond(request):
             if "x-api-key" in request.headers:
-                return httpx.Response(401, stream=unauthorized)
+                return httpx2.Response(401, stream=unauthorized)
             assert unauthorized.closed
             assert request.headers["authorization"] == "Bearer test"
             assert "x-api-key" not in request.headers
-            return httpx.Response(status, stream=final)
+            return httpx2.Response(status, stream=final)
 
         with capture_http() as http:
             route = http.get("https://relay.example.com/v1/models").mock(side_effect=respond)

@@ -71,21 +71,6 @@ def _sse(text: str, *, usage: dict, output_tokens: int, stop_reason: str = "end_
     return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode())
 
 
-@pytest.mark.parametrize(("host", "expected_key"), [("relay.example.com", "sk-relay"), ("other.example.com", None)])
-async def test_redirect_only_sends_auth_to_original_origin(host, expected_key):
-    backend = create_custom_backend(provider=_provider(), model_id="claude-x", endpoint="anthropic-messages")
-    target_url = f"https://{host}/redirected/messages"
-    with capture_http() as router:
-        source = router.post(_MESSAGES_URL).respond(307, headers={"location": target_url})
-        target = router.post(target_url).mock(return_value=_sse("ok", usage={}, output_tokens=1))
-        result = await backend.generate(TextGenerationRequest(prompt="hello"))
-
-    assert result.text == "ok"
-    assert only_request(source).headers["x-api-key"] == "sk-relay"
-    assert only_request(target).headers.get("x-api-key") == expected_key
-    assert "authorization" not in only_request(target).headers
-
-
 @pytest.mark.parametrize(("requested", "sent"), [(None, 16384), (4000, 4000)])
 async def test_structured_output_with_image_is_encoded_natively(tmp_path: Path, requested, sent):
     image = tmp_path / "ref.png"
@@ -159,18 +144,22 @@ async def test_structured_output_with_image_is_encoded_natively(tmp_path: Path, 
     assert (result.cache_read_tokens, result.cache_write_5m_tokens, result.cache_write_1h_tokens) == (30, 5, 15)
 
 
-async def test_cross_origin_redirect_strips_endpoint_api_key():
-    backend = create_custom_backend(provider=_provider(), model_id="claude-x", endpoint="anthropic-messages")
-    target = "https://redirect.example.net/v1/messages"
+@pytest.mark.parametrize(
+    ("target_host", "expected_key"), [("xn--mller-kva.de", "sk-relay"), ("redirect.example.net", None)]
+)
+async def test_idna_origin_scopes_endpoint_key_on_redirect(target_host, expected_key):
+    base_url = "https://müller.de/anthropic"
+    backend = create_custom_backend(provider=_provider(base_url), model_id="claude-x", endpoint="anthropic-messages")
+    target = f"https://{target_host}/redirected/messages"
     with capture_http(assert_all_called=True) as router:
-        original = router.post(_MESSAGES_URL).respond(307, headers={"location": target})
+        original = router.post(f"{base_url}/v1/messages").respond(307, headers={"location": target})
         redirected = router.post(target).mock(return_value=_sse("ok", usage={"input_tokens": 3}, output_tokens=1))
         result = await backend.generate(TextGenerationRequest(prompt="hi"))
 
     assert result.text == "ok"
     assert only_request(original).headers["x-api-key"] == "sk-relay"
     assert "authorization" not in only_request(original).headers
-    assert "x-api-key" not in only_request(redirected).headers
+    assert only_request(redirected).headers.get("x-api-key") == expected_key
     assert "authorization" not in only_request(redirected).headers
 
 
