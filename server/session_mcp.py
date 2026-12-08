@@ -15,7 +15,6 @@ import asyncio
 import contextlib
 import contextvars
 import hashlib
-import ipaddress
 import json
 import logging
 import secrets
@@ -71,6 +70,7 @@ from server.agent_toolset.toolset import (
 )
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, WorkflowPlanner
+from server.session_mcp_stdio_bridge import is_loopback_client_host
 from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
@@ -212,20 +212,6 @@ class SessionMCPTokenRegistry:
 _CURRENT_SESSION_GRANT: contextvars.ContextVar[SessionMCPTokenGrant | None] = contextvars.ContextVar(
     "arcreel_session_mcp_grant", default=None
 )
-
-
-def is_loopback_client_host(host: str | None) -> bool:
-    if not host:
-        return False
-    cleaned = host.strip().lower()
-    if cleaned in {"localhost"}:
-        return True
-    if cleaned.startswith("[") and cleaned.endswith("]"):
-        cleaned = cleaned[1:-1]
-    try:
-        return ipaddress.ip_address(cleaned).is_loopback
-    except ValueError:
-        return False
 
 
 def is_loopback_host_header(host_header: str | None) -> bool:

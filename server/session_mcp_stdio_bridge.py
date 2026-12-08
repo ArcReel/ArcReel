@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import os
 import sys
 from collections.abc import Sequence
@@ -21,10 +22,22 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server, ServerRequestContext
 from mcp.server.stdio import stdio_server
 
-from server.session_mcp import is_loopback_client_host
-
 ENV_SESSION_MCP_URL = "ARCREEL_SESSION_MCP_URL"
 ENV_SESSION_MCP_TOKEN = "ARCREEL_SESSION_MCP_TOKEN"
+
+
+def is_loopback_client_host(host: str | None) -> bool:
+    if not host:
+        return False
+    cleaned = host.strip().lower()
+    if cleaned in {"localhost"}:
+        return True
+    if cleaned.startswith("[") and cleaned.endswith("]"):
+        cleaned = cleaned[1:-1]
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
 
 
 def validate_loopback_mcp_url(url: str) -> str:
@@ -60,8 +73,14 @@ async def run_stdio_bridge(*, url: str, bearer_token: str) -> None:
         raise ValueError("session MCP bearer token must be non-empty")
 
     headers = {"Authorization": f"Bearer {bearer_token.strip()}"}
+    ssl_context = await asyncio.to_thread(httpx2.create_ssl_context, trust_env=False)
     async with (
-        httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(60.0, read=None), trust_env=False) as client,
+        httpx2.AsyncClient(
+            headers=headers,
+            timeout=httpx2.Timeout(60.0, read=None),
+            trust_env=False,
+            verify=ssl_context,
+        ) as client,
         Client(streamable_http_client(validated_url, http_client=client)) as remote_session,
     ):
         bridge = build_stdio_bridge_server(remote_session)
