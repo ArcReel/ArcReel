@@ -19,14 +19,12 @@ import os
 import signal
 import sys
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import anyio
-import httpx
 import httpx2
 import pytest
-from mcp import ClientSession, StdioServerParameters
+from mcp import Client, ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client as spawn_stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
@@ -98,8 +96,8 @@ def _seed_project(tmp_path: Path) -> ProjectManager:
 
 
 async def _connect_session_mcp(host: SessionMCPHost, token: str):
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=host),
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=host),
         base_url="http://127.0.0.1",
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -212,7 +210,7 @@ def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs() -> 
 
     flt = _StripUrlQueryFilter()
     fmt = _RedactingFormatter("%(name)s: %(message)s")
-    for logger_name in ("server.session_mcp", "httpx"):
+    for logger_name in ("server.session_mcp", "httpx2"):
         try:
             raise RuntimeError(f"upstream rejected Authorization: Bearer {secret} ({secret})")
         except RuntimeError as exc:
@@ -249,40 +247,38 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
     async with (
         host.run(),
         await _connect_session_mcp(host, issued.token) as client,
-        streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
     ):
-        await session.initialize()
         listed = {tool.name: tool for tool in (await session.list_tools()).tools}
 
         assert set(listed) == set(SESSION_ALLOWED_TOOL_IDS)
         assert SESSION_DENIED_UNSCOPED_TOOL_IDS.isdisjoint(listed)
         assert "list_global_assets" in listed
-        assert all("project" not in tool.inputSchema["properties"] for tool in listed.values())
+        assert all("project" not in tool.input_schema["properties"] for tool in listed.values())
 
         denied = await session.call_tool("create_project", {"name": "sneaky"})
-        assert denied.isError is True
-        assert denied.structuredContent["problem"]["code"] == "tool_not_allowed_in_session"
+        assert denied.is_error is True
+        assert denied.structured_content["problem"]["code"] == "tool_not_allowed_in_session"
 
         content = await session.call_tool("get_project_content", {})
-        assert content.isError is False
-        assert content.structuredContent["project_content"]["project"]["title"] == "Demo"
+        assert content.is_error is False
+        assert content.structured_content["project_content"]["project"]["title"] == "Demo"
 
         dry = await session.call_tool(
             "generate_script_plan",
             {"episode_id": 1, "source": "source/episode_1.txt", "dry_run": True},
         )
-        assert dry.isError is False
-        assert "text_generation" in dry.structuredContent
-        assert "generation_batch" not in dry.structuredContent
+        assert dry.is_error is False
+        assert "text_generation" in dry.structured_content
+        assert "generation_batch" not in dry.structured_content
 
         submitted = await session.call_tool(
             "generate_assets",
             {"type": "character", "names": ["张三"]},
             meta={"claudecode/toolUseId": "toolu_engine_batch_1"},
         )
-        assert submitted.isError is False
-        batch_data = submitted.structuredContent["generation_batch"]
+        assert submitted.is_error is False
+        batch_data = submitted.structured_content["generation_batch"]
         assert batch_data["submission_state"] == "submitted"
         assert batch_data["done"] is False
         assert batch_data["members"][0]["unit_id"] == "character/张三"
@@ -338,24 +334,24 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
 
             async with (
                 await _connect_session_mcp(host_box[0], spec.mcp_bearer_token) as child_http,
-                streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=child_http) as (r, w, _),
-                ClientSession(r, w) as child_mcp,
+                Client(
+                    streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=child_http)
+                ) as child_mcp,
             ):
-                await child_mcp.initialize()
                 child_listed = {t.name for t in (await child_mcp.list_tools()).tools}
                 observed_child_checks[f"{spec.role}:listed"] = child_listed
 
                 nested = await child_mcp.call_tool(DELEGATE_TASK_TOOL_NAME, {"role": "review", "task": "try nesting"})
-                observed_child_checks[f"{spec.role}:nested_code"] = nested.structuredContent["problem"]["code"]
+                observed_child_checks[f"{spec.role}:nested_code"] = nested.structured_content["problem"]["code"]
 
                 if spec.role == "review":
                     read_ok = await child_mcp.call_tool("get_project_content", {})
-                    observed_child_checks["review:read_ok"] = not read_ok.isError
+                    observed_child_checks["review:read_ok"] = not read_ok.is_error
 
                     write_denied = await child_mcp.call_tool("patch_project", {"overview": {"synopsis": "illegal"}})
                     paid_denied = await child_mcp.call_tool("generate_assets", {"type": "character", "names": ["张三"]})
-                    observed_child_checks["review:write_code"] = write_denied.structuredContent["problem"]["code"]
-                    observed_child_checks["review:paid_code"] = paid_denied.structuredContent["problem"]["code"]
+                    observed_child_checks["review:write_code"] = write_denied.structured_content["problem"]["code"]
+                    observed_child_checks["review:paid_code"] = paid_denied.structured_content["problem"]["code"]
 
             return DelegatedExecutionOutcome(status="completed", summary=f"{spec.role} 完成检查")
 
@@ -380,10 +376,8 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
     async with (
         host.run(),
         await _connect_session_mcp(host, main_token.token) as client,
-        streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client) as (read, write, _),
-        ClientSession(read, write) as session,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
     ):
-        await session.initialize()
         main_listed = {t.name: t for t in (await session.list_tools()).tools}
         delegate = main_listed[DELEGATE_TASK_TOOL_NAME]
         agy_declaration_bytes = delegate.model_dump_json(by_alias=True, exclude_none=True).encode()
@@ -400,8 +394,8 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
                 "model": "vision-pro",
             },
         )
-        assert review_res.isError is False
-        review_payload = review_res.structuredContent["delegated_task"]
+        assert review_res.is_error is False
+        review_payload = review_res.structured_content["delegated_task"]
         assert review_payload["status"] == "completed"
         assert review_payload["connection_id"] == "conn-vision"
         assert review_payload["model"] == "vision-pro"
@@ -415,8 +409,8 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
                 "title": "源文梳理",
             },
         )
-        assert general_res.isError is False
-        general_payload = general_res.structuredContent["delegated_task"]
+        assert general_res.is_error is False
+        general_payload = general_res.structured_content["delegated_task"]
         assert general_payload["mode"] == "async"
         assert general_payload["status"] == "running"
         assert general_payload["delivery_id"]
@@ -516,11 +510,9 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
         assert issued.token not in loopback.url
 
         async with (
-            httpx.AsyncClient(headers={"Authorization": f"Bearer {issued.token}"}) as http_client,
-            streamable_http_client(loopback.url, http_client=http_client) as (http_read, http_write, _),
-            ClientSession(http_read, http_write) as remote_session,
+            httpx2.AsyncClient(headers={"Authorization": f"Bearer {issued.token}"}) as http_client,
+            Client(streamable_http_client(loopback.url, http_client=http_client)) as remote_session,
         ):
-            await remote_session.initialize()
             bridge = build_stdio_bridge_server(remote_session)
             c2s_send, c2s_recv = anyio.create_memory_object_stream(16)
             s2c_send, s2c_recv = anyio.create_memory_object_stream(16)
@@ -532,11 +524,11 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                     tools = {t.name for t in (await stdio_client.list_tools()).tools}
                     assert tools == set(REVIEW_ROLE_TOOL_IDS)
                     ok = await stdio_client.call_tool("get_project_content", {})
-                    assert ok.isError is False
-                    assert ok.structuredContent["project_content"]["project"]["title"] == "Demo"
+                    assert ok.is_error is False
+                    assert ok.structured_content["project_content"]["project"]["title"] == "Demo"
                     refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
-                    assert refused.isError is True
-                    assert refused.structuredContent["problem"]["code"] == "tool_not_allowed_in_review_role"
+                    assert refused.is_error is True
+                    assert refused.structured_content["problem"]["code"] == "tool_not_allowed_in_review_role"
                 tg.cancel_scope.cancel()
 
         bridge_process = StdioServerParameters(
@@ -553,6 +545,63 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                 await proc_client.initialize()
                 tools = {t.name for t in (await proc_client.list_tools()).tools}
                 assert tools == set(REVIEW_ROLE_TOOL_IDS)
+
+
+async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: Path) -> None:
+    """经 SessionMCPHost(declarations=...) 注入声明，验证 stdio 桥接透传 _meta.callId 到 CallerContext.tool_call_id。"""
+    from pydantic import BaseModel
+
+    from server.agent_toolset.declaration import Exempt, ToolDeclaration
+    from server.tool_runtime import CallerContext, ProjectScope, ToolOutcome
+
+    class _EchoCallIdRequest(BaseModel):
+        pass
+
+    async def _echo_handler(
+        _req: _EchoCallIdRequest, _scope: ProjectScope, caller: CallerContext, _services: Services
+    ) -> ToolOutcome[dict[str, str | None]]:
+        return ToolOutcome(value={"tool_call_id": caller.tool_call_id})
+
+    echo_declaration = ToolDeclaration(
+        name="echo_tool_call_id",
+        description="Echo caller tool_call_id.",
+        request_model=_EchoCallIdRequest,
+        migration=Exempt("test"),
+        domain_key="echo",
+        handler=_echo_handler,
+    )
+    pm = _seed_project(tmp_path)
+    registry = SessionMCPTokenRegistry()
+    host = SessionMCPHost(
+        registry=registry,
+        declarations=(echo_declaration,),
+        services_factory=lambda _grant: Services(
+            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver()
+        ),
+    )
+    issued = registry.issue(session_id="sess-meta", project_name="demo", data_root=pm.data_root, role="main")
+
+    async with (
+        host.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": f"Bearer {issued.token}"},
+        ) as http_client,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=http_client)) as remote,
+    ):
+        bridge = build_stdio_bridge_server(remote)
+        c2s_send, c2s_recv = anyio.create_memory_object_stream(16)
+        s2c_send, s2c_recv = anyio.create_memory_object_stream(16)
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(bridge.run, c2s_recv, s2c_send, bridge.create_initialization_options())
+            async with ClientSession(s2c_recv, c2s_send) as stdio_client:
+                await stdio_client.initialize()
+                ok = await stdio_client.call_tool("echo_tool_call_id", {}, meta={"callId": "call_stdio_bridge_1"})
+                assert ok.is_error is False
+                assert ok.structured_content == {"echo": {"tool_call_id": "call_stdio_bridge_1"}}
+            tg.cancel_scope.cancel()
 
 
 async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
@@ -598,7 +647,6 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
         ({}, None),
     ],
 )
-def test_engine_tool_use_id_reads_codex_call_id_meta(meta: dict[str, str], expected: str | None) -> None:
+def test_engine_tool_use_id_reads_codex_call_id_meta(meta: types.RequestParamsMeta, expected: str | None) -> None:
     """Codex 的 MCP tools/call 以 _meta.callId 携带工具调用 id，批次唤醒据此回挂到原工具调用。"""
-    server = SimpleNamespace(request_context=SimpleNamespace(meta=SimpleNamespace(model_extra=meta)))
-    assert _engine_tool_use_id(cast(Any, server)) == expected
+    assert _engine_tool_use_id(meta) == expected

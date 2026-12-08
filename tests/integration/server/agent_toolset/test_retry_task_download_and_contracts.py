@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp import types
+from mcp import Client, types
 from sqlalchemy import func, select
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
@@ -451,26 +451,20 @@ async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hos
             user_id=DEFAULT_USER_ID,
             role="main",
         )
-        call_handler = emb_server.request_handlers[types.CallToolRequest]
 
         async def call_embedded(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
             token = _CURRENT_SESSION_GRANT.set(grant)
             try:
-                result = await call_handler(
-                    types.CallToolRequest(
-                        method="tools/call",
-                        params=types.CallToolRequestParams(name=name, arguments=args),
-                    )
-                )
+                async with Client(emb_server) as client:
+                    root = await client.call_tool(name, args)
             finally:
                 _CURRENT_SESSION_GRANT.reset(token)
-            root = result.root
             assert isinstance(root, types.CallToolResult)
-            if root.structuredContent is not None:
-                return bool(root.isError), dict(root.structuredContent)
+            if root.structured_content is not None:
+                return bool(root.is_error), dict(root.structured_content)
             payload_block = root.content[-1]
             assert isinstance(payload_block, types.TextContent)
-            return bool(root.isError), json.loads(payload_block.text)
+            return bool(root.is_error), json.loads(payload_block.text)
 
         remote_retry = remote_tool(
             RETRY_TASK_DOWNLOAD,
@@ -488,16 +482,16 @@ async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hos
         emb_retry_err, emb_retry_payload = await call_embedded("retry_task_download", {"task_id": "task-dual-cross"})
         rem_retry_res = await remote_retry.run({"project": "proj-a", "task_id": "task-dual-cross"})
         assert emb_retry_err is True
-        assert bool(rem_retry_res.isError) is True
+        assert bool(rem_retry_res.is_error) is True
         assert emb_retry_payload["problem"]["code"] == "task_not_found"
-        assert rem_retry_res.structuredContent is not None
-        assert rem_retry_res.structuredContent["problem"] == emb_retry_payload["problem"]
+        assert rem_retry_res.structured_content is not None
+        assert rem_retry_res.structured_content["problem"] == emb_retry_payload["problem"]
 
         emb_asset_err, emb_asset_payload = await call_embedded("get_asset_sheet_status", {})
         rem_asset_res = await remote_assets.run({"project": "proj-a"})
         assert emb_asset_err is False
-        assert bool(rem_asset_res.isError) is False
-        assert rem_asset_res.structuredContent == emb_asset_payload
+        assert bool(rem_asset_res.is_error) is False
+        assert rem_asset_res.structured_content == emb_asset_payload
         assert emb_asset_payload["asset_sheet_status"]["scope"] == "project"
     finally:
         await asyncio.wait_for(worker.stop(), timeout=5)

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp import types
+from mcp import Client, types
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.project.data_validator import DataValidator
@@ -242,30 +242,26 @@ class TestPatchEpisodeScript:
             user_id="default",
             role="main",
         )
-        request = types.CallToolRequest(
-            params=types.CallToolRequestParams(
-                name="patch_episode_script",
-                arguments={
-                    "script": "episode_1.json",
-                    "base_revision": revision.removeprefix("sha256-v1:") if spelling == "bare" else revision,
-                    "operations": [
-                        {"op": "update", "id": "E1S01", "fields": {"image_prompt.scene": "@[无名路人]回头"}},
-                        {"op": "insert", "after_id": "E1S01", "item": _segment("ignored")},
-                        {"op": "split", "id": "E1S02", "parts": [_segment("a"), _segment("b")]},
-                        {"op": "remove", "id": "E1S03"},
-                    ],
-                },
-            )
-        )
+        arguments = {
+            "script": "episode_1.json",
+            "base_revision": revision.removeprefix("sha256-v1:") if spelling == "bare" else revision,
+            "operations": [
+                {"op": "update", "id": "E1S01", "fields": {"image_prompt.scene": "@[无名路人]回头"}},
+                {"op": "insert", "after_id": "E1S01", "item": _segment("ignored")},
+                {"op": "split", "id": "E1S02", "parts": [_segment("a"), _segment("b")]},
+                {"op": "remove", "id": "E1S03"},
+            ],
+        }
 
         token = _CURRENT_SESSION_GRANT.set(grant)
         try:
-            result = (await session_server.request_handlers[types.CallToolRequest](request)).root
+            async with Client(session_server) as client:
+                result = await client.call_tool("patch_episode_script", arguments)
         finally:
             _CURRENT_SESSION_GRANT.reset(token)
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is False
+        assert result.is_error is False
         summary, encoded = (block.text for block in result.content if isinstance(block, types.TextContent))
         patched = json.loads(encoded)["script_patch"]
         assert patched["before_revision"] == revision

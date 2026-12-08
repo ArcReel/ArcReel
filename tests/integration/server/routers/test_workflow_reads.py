@@ -6,12 +6,11 @@ import tracemalloc
 from collections import Counter
 from pathlib import Path
 
-import httpx
 import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from mcp import ClientSession, types
+from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from lib.config.resolver import ConfigResolver
@@ -21,7 +20,7 @@ from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowBlocker, WorkflowStatus
 from server import session_mcp, tool_runtime
 from server.auth import CurrentUserInfo, get_current_user
-from server.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp
+from server.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp, remote_mcp_app
 from server.routers import projects
 from server.services.project import workflow_planner
 from server.services.project.coalesce import RequestCoalescer, application_reads
@@ -33,10 +32,8 @@ from tests.integration.lib.workflow.test_workflow_state import _narration_projec
 async def _call_session_mcp(server, grant: SessionMCPTokenGrant, name: str, arguments: dict):
     token = _CURRENT_SESSION_GRANT.set(grant)
     try:
-        request = types.CallToolRequest(params=types.CallToolRequestParams(name=name, arguments=arguments))
-        result = (await server.request_handlers[types.CallToolRequest](request)).root
-        assert isinstance(result, types.CallToolResult)
-        return result
+        async with Client(server) as client:
+            return await client.call_tool(name, arguments)
     finally:
         _CURRENT_SESSION_GRANT.reset(token)
 
@@ -118,7 +115,7 @@ async def test_mixed_hosts_share_two_rounds_and_independent_keys_progress(tmp_pa
             return {"sub": "test"} if token == "arc-test" else None
 
         remote = build_remote_mcp_server(projects=pm, token_verifier=ArcApiKeyVerifier(verify))
-        mount_remote_mcp(app, remote.streamable_http_app())
+        mount_remote_mcp(app, remote_mcp_app(remote))
     finally:
         application_reads.reset(token)
 
@@ -156,15 +153,13 @@ async def test_mixed_hosts_share_two_rounds_and_independent_keys_progress(tmp_pa
     args = {"episode_id": 1}
     async with (
         remote.session_manager.run(),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
             base_url="http://localhost",
             headers={"Authorization": "Bearer arc-test"},
         ) as client,
-        streamable_http_client("http://localhost/mcp", http_client=client) as (reader, writer, _),
-        ClientSession(reader, writer) as session,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
     ):
-        await session.initialize()
         async with asyncio.timeout(20):
             first = asyncio.create_task(client.post(url, json=args))
             await started.wait()
@@ -207,20 +202,20 @@ async def test_mixed_hosts_share_two_rounds_and_independent_keys_progress(tmp_pa
                     many.append(session.call_tool("get_workflow_plan", {"project": "demo", **options}))
             many.append(client.get("/projects/demo/workflow-status", params={"episode": 1}))
             responses = await asyncio.gather(*many)
-            assert all(r.status_code == 200 if isinstance(r, httpx.Response) else not r.isError for r in responses)
+            assert all(r.status_code == 200 if isinstance(r, httpx2.Response) else not r.is_error for r in responses)
             assert tracemalloc.get_traced_memory()[1] < 192 * 1024 * 1024
         finally:
             tracemalloc.stop()
     assert peak == 1
     assert calls == 2
     zh_reason = first_result.json()["blockers"][-1]["reason"]
-    assert isinstance(results[0], httpx.Response)
+    assert isinstance(results[0], httpx2.Response)
     assert first_result.json()["status"]["project_revision"] != results[0].json()["status"]["project_revision"]
     en_reason = results[0].json()["blockers"][-1]["reason"]
     assert zh_reason != en_reason
     for result in results[1::3] + results[2::3]:
-        assert not result.isError
-        assert result.structuredContent["workflow_plan"]["blockers"][-1]["reason"] == "scripts/episode_1.json"
+        assert not result.is_error
+        assert result.structured_content["workflow_plan"]["blockers"][-1]["reason"] == "scripts/episode_1.json"
 
 
 async def test_read_keys_isolate_users_windows_and_injected_sources(tmp_path, monkeypatch, db_factory):

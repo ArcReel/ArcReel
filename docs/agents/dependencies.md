@@ -4,7 +4,7 @@
 2. 在 [Dependabot 配置](../../.github/dependabot.yml)中，将新增的直接依赖归入对应生态的主题分组。运行 `uv run python scripts/audit_conventions.py --check` 会检出仅落入 `all-other` 的直接依赖。
 3. 主仓运行 `uv run deptry lib server alembic scripts tests`，涉及市场或目录子包时在子包目录另跑 `uv run deptry src tests`。直接 import 的第三方包需要声明，间接加载的运行时插件按 deptry 约定登记。
 
-MCP 1.x 的流式 HTTP 客户端仍使用 `httpx`，原先直接使用 `httpx` 的其他调用端点已迁至 `httpx2`。deptry 为 `socksio` 保留 DEP002 豁免，供 `httpx2` 按需加载 SOCKS 代理传输。取消回归测试直接使用 `anyio` 构造传输层取消域，因此为它保留 DEP004 豁免。
+MCP 2.x 的流式 HTTP 客户端使用 `httpx2`。deptry 为 `socksio` 保留 DEP002 豁免，供 `httpx2` 按需加载 SOCKS 代理传输。取消回归测试直接使用 `anyio` 构造传输层取消域，因此为它保留 DEP004 豁免。
 
 ## 已知版本约束
 
@@ -14,4 +14,3 @@ MCP 1.x 的流式 HTTP 客户端仍使用 `httpx`，原先直接使用 `httpx` �
 - **shadcn 原语需随依赖同步升级。** 单纯升级依赖包不会重新生成 `frontend/src/components/ui/*.tsx`。大版本（major）升级应单独开 PR，并在同一 PR 中对已安装组件运行 `pnpm exec shadcn add <组件> --diff`，手动合并上游改动，同时保留有意的本地修改。遇到原语缺陷时，也先用 `add --diff` 排查上游是否已修复。
 - **`playwright-core` 由 override 跟随 `@playwright/test` 的版本。** `frontend/pnpm-workspace.yaml` 的 `"playwright-core": "$@playwright/test"` 让 `@axe-core/playwright` 的 peer 与 `react-doctor` 等间接依赖都解析到同一份 `playwright-core`。去掉它后，间接依赖可能拉入更新的 `playwright-core`，e2e 中会出现两套 `Page` 类型，`pnpm typecheck` 报 `TS2739`。升级 `@playwright/test` 时 override 自动跟随，无需改动。
 - **供应商图标只使用 `@lobehub/icons/es/*/components/{Color,Mono}` 的独立 SVG 入口。** `frontend/pnpm-workspace.yaml` 的定向 override 排除该包的 `@lobehub/ui` peer；这些入口只依赖 React，不使用其 UI 组件，避免自动引入另一套 UI 与动效依赖。若改用 Avatar、组合入口或其他依赖 `@lobehub/ui` 的组件，先复核此约束。
-- **`recharts` 的 `react-is` peer 由 override 跟随 `react` 版本。** `frontend/pnpm-workspace.yaml` 的 `"recharts>react-is": "$react"` 防止 pnpm 将其回落到其他间接依赖带入的 `react-is@16.x`（16.x 无法识别 React 19 的 Fragment 元素）。升级 `react` 时 override 自动跟随，无需改动。
