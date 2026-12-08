@@ -265,7 +265,7 @@ Do not paste complete logs directly into a public issue. Remove the following be
 
 ### 5.1 Before Upgrading {#before-upgrade}
 
-1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes (when upgrading from a pre-1.0 release to 1.0.0-rc, also read the [1.0.0-rc Upgrade and Migration Guide](../guide/upgrade-1.0.md));
+1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes (when upgrading from a pre-1.0 release to 1.0.0, also read the [1.0.0 Upgrade and Migration Guide](../guide/upgrade-1.0.md));
 2. Check for breaking changes;
 3. Back up the data root and the database; see [Backup and Restore](#backup-and-restore);
 4. Record the current image version;
@@ -653,7 +653,7 @@ Certificate configuration depends on your infrastructure. You can use ACME/Let's
 
 ## 8. Container Permissions and Runtime Boundaries {#container-permissions-and-sandbox}
 
-ArcReel 1.0.0-rc targets single-operator and small-team self-hosted deployments and has retired the legacy `bwrap` / `socat` / `sandbox-exec` kernel file sandbox and relaxed container privileges (`seccomp:unconfined`, `apparmor:unconfined`, `NET_ADMIN`). The official Docker Compose setup runs under Docker's default security profiles across Linux, macOS, and Windows.
+ArcReel 1.0.0 targets single-operator and small-team self-hosted deployments and has retired the legacy `bwrap` / `socat` / `sandbox-exec` kernel file sandbox and relaxed container privileges (`seccomp:unconfined`, `apparmor:unconfined`, `NET_ADMIN`). The official Docker Compose setup runs under Docker's default security profiles across Linux, macOS, and Windows.
 
 Runtime safety relies on the following explicit controls:
 
@@ -668,7 +668,7 @@ Production recommendations:
 - Do not mount the Docker socket into the container;
 - Do not mount unnecessary host directories;
 - Restrict access to administrative pages and enable authentication plus HTTPS on remote hosts;
-- For team-shared instances, prefer Upstream API Key connections rather than sharing a single personal OAuth subscription;
+- For team-shared instances, prefer metered unified provider API keys rather than sharing a single personal OAuth subscription;
 - Keep ArcReel, managed agent CLIs, and base images up to date;
 - Treat project input from unknown sources with caution.
 
@@ -723,7 +723,7 @@ If the container has just started, check whether database migrations are still r
 
 ### Agent Requests Fail {#agent-request-fails}
 
-- Verify the Agent connection (OAuth sign-in state or upstream API key);
+- Verify unified provider credentials and direct Agent connections (OAuth sign-in state or local ACP);
 - Check the Base URL and model name;
 - Check the network and proxy;
 - Check whether the provider is rate-limiting requests;

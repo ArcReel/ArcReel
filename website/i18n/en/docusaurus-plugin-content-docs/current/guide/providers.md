@@ -8,48 +8,59 @@ sidebar_position: 3
 
 ArcReel treats the Agent, text generation, image generation, video generation, and TTS as separate capabilities. You can choose different providers for different projects and media types instead of tying the entire production pipeline to one platform.
 
-## 1. Start by Distinguishing Two Configuration Categories {#two-provider-categories}
+## 1. Unified Providers and Direct Agent Connections {#two-provider-categories}
 
-### 1.1 Agent Connections {#assistant-providers}
+ArcReel 1.0.0 unifies all HTTP API channels under a single **Provider** system (built-in providers + custom providers): configure an API key once and use it across text, image, video, text-to-speech (TTS), and ArcReel Agent. Official subscription OAuth sign-in and custom local ACP commands remain in the separate **Agent Connections** section.
 
-Under Settings → ArcReel Agent → Agent Connections, add and activate at least one Agent connection for project chat, content analysis, script planning, and task orchestration. ArcReel 1.0.0-rc supports multiple agent engines (Claude Code, Codex, Pi, Antigravity, and custom local ACP) with both **Subscription Sign-In (OAuth)** and **Upstream API Key** modes. See [Agent Engines, MCP, and Memory](./agent-engines.md) for engine selection, OAuth sign-in, MCP registry, and memory setup.
+### 1.1 Unified Providers (Media, Text, and Agent API Models) {#media-and-text-providers}
 
-Only one default connection is active at a time in Settings and serves as the default for new sessions. Connection, main chat model, reasoning effort, and permission mode are persisted per session: you can switch among saved connections of the same engine, main models, reasoning effort, or permission mode from the chat composer; to use a different underlying engine, start a new session. Historical sessions resumed after process exit or service restart continue using their bound connection, and if that connection has been deleted, sending is blocked until you select another connection.
+Under Settings → Providers, configure credentials and enabled models for built-in providers (14 vendor groups / 21 flat connection profiles) or custom providers, then choose global defaults under Settings → Default Models. Enabled text models on any configured provider automatically appear in the ArcReel Agent composer without duplicating API keys in Agent settings.
+
+Every built-in credential and custom provider declares an explicit **billing mode (`billing_mode`)**: **Metered** (`metered`) calls roll into cash reference spend totals, while **Subscription** (`subscription`, such as Agent Plan, Coding Plan, or Token Plan) calls are summarized separately on the subscription plane as API-equivalent reference estimates. Using a subscription plan's text model in non-Agent pipelines is not hard-blocked; Settings displays a subtle notice to review provider terms.
+
+### 1.2 Direct Agent Connections and Four-Protocol Auto-Routing {#assistant-providers}
+
+Settings → ArcReel Agent manages only non-API-provider direct connections, CLI lifecycle, and new-session defaults:
+
+- **Official subscription OAuth sign-in**: reuse your Claude Code, Codex, or Antigravity subscription account with isolated state directories and account quota windows.
+- **Custom local ACP**: connect a local command-line ACP agent.
+
+See [Agent Engines, MCP, and Memory](./agent-engines.md) for engine selection, OAuth sign-in, MCP registry, and memory setup. In the chat composer, OAuth subscriptions and local ACP connections display their engine explicitly, whereas unified provider text models auto-route by wire protocol and hide the underlying engine by default (multi-engine models offer a secondary engine override when needed).
+
+Session source, main chat model, reasoning effort, and permission mode are persisted per session: while idle, you can switch among provider models or direct connections on the same engine, main models, reasoning effort, or permission mode; to use a different underlying engine, start a new session. Switching a provider's active credential affects only new sessions without altering existing sessions bound to the previous credential. Rotating a credential's key in place seamlessly reconnects idle sessions using the new key, while an in-flight turn or pending approval asks you to finish the active turn first. If a session's bound credential or direct connection is deleted, sending, non-source edits, and auto-wakeup are blocked until you select another source.
 
 #### Wire Protocols and Automatic Engine Routing {#agent-protocol}
 
 A model, a provider, and an API protocol are three different things: a model is a generation capability released by a model maker, a provider serves calls to that model, and an API protocol is the request-and-response convention between the two sides.
 
-When adding an **Upstream API Key** connection, choose the wire protocol exposed by your upstream service and ArcReel automatically routes it to the matching engine (with an optional override in the Advanced section):
+When selecting an enabled text model from a unified provider for ArcReel Agent, ArcReel automatically routes it to the matching engine based on its declared wire protocols (multi-protocol models allow an optional secondary engine override in the composer):
 
 | Upstream Wire Protocol | Default Engine | Typical Services |
 | --- | --- | --- |
-| Anthropic Messages | Claude Code | Anthropic official, GLM, DeepSeek, Kimi, MiniMax, Xiaomi MiMo, Volcengine Ark Coding Plan / Agent Plan, etc. |
-| OpenAI Responses | Codex | OpenAI official and Responses-compatible gateways |
-| OpenAI Chat Completions / Gemini / Multi-protocol gateways | Pi | OpenAI Chat Completions gateways, Gemini, and multi-protocol aggregators |
+| Anthropic Messages | Claude Code | Anthropic official, Zhipu GLM, DeepSeek, Kimi Code, MiniMax, Xiaomi MiMo, Volcengine Ark Coding Plan / Agent Plan, Anthropic-compatible custom providers, etc. |
+| OpenAI Responses | Codex | OpenAI official and Responses-compatible channels or gateways |
+| OpenAI Chat Completions / Gemini | Pi | OpenAI Chat Completions channels, Google AI Studio (Gemini), and multi-protocol aggregators |
 
-#### Connecting Upstream API Keys and Compatible Gateways {#agent-gateway}
+> `gemini-vertex` (Vertex AI service account) does not currently include a service-account Agent driver and is excluded from the Agent picker; it continues to serve media and text pipelines.
 
-When adding an Upstream API Key connection, the preset list already covers Anthropic and common compatible endpoints. For other endpoints, choose the matching wire protocol and fill in:
+#### Connecting Custom API Gateways {#agent-gateway}
 
-- **API Base URL**: an absolute `http(s)` address without query parameters, fragments, or user info.
-- **Upstream API Key**: the secret required by the upstream service (kept separate from ArcReel's own Access Tokens / API Keys issued for external agents).
-- **Billing method**: explicitly choose **Metered** (`metered`) or **Subscription** (`subscription`) so subscription and coding-plan keys are not mixed into cash reference spend totals.
-- **Default Model**: a model ID actually served by the endpoint. "Discover Models" is currently shown for Anthropic upstream API key connections for reference candidates (enter the model ID manually for other wire protocols). Before saving, use "Send Test Message" to verify connectivity and protocol alignment: Anthropic, OpenAI Responses, and OpenAI Chat send a minimal, potentially billable message probe (cancelling only stops local tracking and the remote request may still finish), whereas Gemini currently probes `GET /models` to verify model-list reachability without validating the configured model ID (confirm the chosen model in an actual conversation).
+For third-party gateways or aggregators outside the built-in catalog, add a [Custom Provider](#custom-providers) under Settings → Providers to serve both media pipelines and ArcReel Agent:
+
+- **API Base URL**: an absolute `http(s)` protocol root URL without query parameters, fragments, or user info.
+- **API Key**: the secret required by the upstream service (kept separate from ArcReel's own Access Tokens / API Keys issued for external agents).
+- **Billing mode**: explicitly choose **Metered** (`metered`) or **Subscription** (`subscription`) so subscription keys are excluded from cash reference spend totals across text, media, and Agent calls.
+- **Model discovery protocol**: supports OpenAI-compatible, Anthropic-compatible, and Gemini-compatible discovery. After fetching or adding text models, verify the primary call endpoint (such as `anthropic-messages`, OpenAI Chat / Responses, or Gemini) and supported Agent protocols in Model Settings, and use "Send Test Message" to verify connectivity and protocol alignment (this sends a minimal, potentially billable request; cancelling only stops local tracking and the remote request may still finish).
 
 #### Connecting an External Protocol Gateway {#agent-external-gateway}
 
-Because ArcReel now natively supports Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and Gemini wire protocols through its multi-engine drivers, an external protocol-conversion gateway is usually unnecessary. If you still route a custom protocol through a proxy such as LiteLLM, add an Upstream API Key connection matching the protocol exposed by the proxy, use an address reachable from the ArcReel container or host, and verify it with "Send Test Message" and a real conversation before production use.
-
-### 1.2 Media and Text Providers {#media-and-text-providers}
-
-Under Settings → Providers, configure credentials for text, images, video, and text-to-speech (TTS). Then choose the model for each use under Default Models. Generation models use their own provider settings, independently of Agent connections.
+Because ArcReel now natively supports Anthropic Messages, OpenAI Responses, OpenAI Chat Completions, and Gemini wire protocols through its multi-engine drivers, an external protocol-conversion gateway is usually unnecessary. If you still route a custom protocol through a proxy such as LiteLLM, add it as a Custom Provider using an address reachable from the ArcReel container or host, and verify it with "Send Test Message" and a real conversation before production use.
 
 ## 2. Find Available Providers and Models {#capability-matrix}
 
-Open a built-in provider under Settings → Providers to find its text, image, video, or audio models. The list shows the models available to this ArcReel version, with price summaries and availability badges. When a provider offers multiple access channels, the sidebar groups them under one entry with channel tabs at the top of the detail header: switch between AI Studio and Vertex AI under Google Gemini, or between Pay-as-you-go and Agent Plan under Volcengine Ark. Keys, multipliers, and model lists are still managed separately for each channel. To connect a private gateway, local model server, or a protocol absent from the built-in provider, see [Custom Providers](#custom-providers).
+Open a built-in provider under Settings → Providers to find its text, image, video, or audio models. The list shows the models available to this ArcReel version, with price summaries and availability badges. Built-in providers are organized into 14 vendor groups covering 21 flat channels (Google Gemini, Volcengine Ark, OpenAI, Anthropic, DeepSeek, Zhipu GLM, Moonshot / Kimi, MiniMax, Xiaomi MiMo, Grok, DashScope, Vidu, Kling, and Agnes): when a vendor offers multiple connection profiles, the sidebar groups them under one entry with profile tabs at the top of the detail header—such as AI Studio / Vertex AI under Google Gemini, Pay-as-you-go / Agent Plan / Coding Plan under Volcengine Ark, pay-as-you-go and Kimi Code (with regional site presets) under Moonshot / Kimi, and pay-as-you-go / plan channels under Zhipu, MiniMax, and Xiaomi. Credentials, billing mode, multipliers, and model lists are managed independently for each profile without overwriting one another. To connect a private gateway, local model server, or a protocol absent from the built-in provider, see [Custom Providers](#custom-providers).
 
-Ark Agent Plan uses the subscription allowance first. ArcReel does not estimate call costs by default. If you enable over-quota postpaid billing for a supported model in the Ark console, Ark bills calls beyond that allowance separately. Check your Ark bill and the [over-quota postpaid billing documentation](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh). Usage restrictions follow the Volcengine Ark [service terms](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh): the plan is limited to interactive end-user calls (not non-interactive uses such as application backends, batch processing, automation, or scheduled jobs unless explicitly supported or authorized), text models are limited to approved AI tools, API keys are restricted to single-seat personal use, personal plans include data authorization, and video generation requires a Large or higher plan.
+Subscription plans such as Ark Agent Plan default to **Subscription** (`subscription`) billing mode: their calls are excluded from cash reference spend totals and shown separately on the subscription plane as API-equivalent reference estimates calculated from the Model Catalog. If you enable over-quota postpaid billing for a supported model in the Ark console, Ark bills calls beyond that allowance separately. Check your Ark bill and the [over-quota postpaid billing documentation](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh). Usage restrictions follow the Volcengine Ark [service terms](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh): the plan is limited to interactive end-user calls (not non-interactive uses such as application backends, batch processing, automation, or scheduled jobs unless explicitly supported or authorized), text models are limited to approved AI tools, API keys are restricted to single-seat personal use, personal plans include data authorization, and video generation requires a Large or higher plan.
 
 ## 3. Configuration Layers {#configuration-layers}
 
@@ -359,9 +370,9 @@ The details of a reference-to-video call list reference audio in submission orde
 
 ArcReel obtains unit prices from the Model Catalog and applies available usage and request details, such as tokens, cache usage, character or image counts, attached reference images, resolution, quality, audio, and video duration. A call shows Unpriced if usage or a matching unit price is missing. For images generated through declarative or ComfyUI endpoints, the catalog's default tier can differ from the output resolution.
 
-- **Generation costs** apply the provider multiplier to the catalog price. A model on a custom provider or one you added to a built-in provider can also have a model multiplier. The two multipliers are multiplied together. If the model has no catalog match, [bind a model or enter model information](#model-settings).
-- **Multiplier changes** apply at settlement for generation calls. Costs already recorded are kept. The usual default is 1. Ark Agent Plan and ComfyUI default to 0, so ArcReel does not estimate their costs by default. Ark may separately bill over-quota calls. See [Ark Agent Plan](#capability-matrix).
-- **Agent usage and costs** record normalized token usage per model per turn, including delegated child sessions. When connecting, a session reads `billing_mode`, multiplier, and model bindings from its bound connection: metered (`metered`) connections roll into cash reference spend totals, while subscription (`subscription`, including OAuth subscriptions and monthly API plans) connections display token usage, clearly labeled API-equivalent reference figures, and account-level quota windows separately. For an unpriced tier, select an entry from the Model Catalog in the Agent connection details.
+- **Generation costs and dual-plane billing** apply the provider multiplier to the catalog price. A model on a custom provider or one you added to a built-in provider can also have a model multiplier; the two multipliers are multiplied together. If the model has no catalog match, [bind a model or enter model information](#model-settings). Across media generation, text pipelines, and Agent calls through unified providers, the credential or custom provider's `billing_mode` is frozen when the call starts: **Metered** (`metered`) calls roll into cash reference spend totals, whereas **Subscription** (`subscription`) calls store a `NULL` cash cost, are never marked "Unpriced", display two lines in the records table ("Included in plan" plus the approximate local-currency equivalent), and are totaled by currency in the subscription summary card as clearly labeled estimates (always check the provider bill for actual charges).
+- **Multiplier changes** are frozen when a call starts, so historical costs are never recalculated. The default multiplier is `1` (self-hosted ComfyUI keeps default `0` so costs are not estimated by default; subscription plans such as Ark Agent Plan rely on `billing_mode = subscription` and keep default multiplier `1` to estimate API-equivalent reference value). Ark may separately bill over-quota calls; see [Ark Agent Plan](#capability-matrix).
+- **Agent usage and costs** record normalized token usage per model per turn, including delegated child sessions. When starting or switching configuration, a session freezes `billing_mode`, multipliers, and model entry bindings from its bound provider credential or direct connection; official OAuth subscriptions and local ACP connections also display account-level quota windows where supported. For an unpriced model, select a catalog entry in that provider's Model Settings.
 
 ## 13. Troubleshooting {#troubleshooting}
 

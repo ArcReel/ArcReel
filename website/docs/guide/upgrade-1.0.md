@@ -1,12 +1,12 @@
 ---
 id: upgrade-1.0
-title: 1.0.0-rc 升级迁移指南
+title: 1.0.0 升级迁移指南
 sidebar_position: 10
 ---
 
-# 1.0.0-rc 升级迁移指南 {#upgrade-1-0}
+# 1.0.0 升级迁移指南 {#upgrade-1-0}
 
-ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务注册表、`.agents/skills/` 技能基线与双作用域 LLM Wiki 记忆升级。本页说明从旧版本升级到 1.0.0-rc 时的自动迁移行为、历史会话只读归档语义，以及自定义技能的手动迁移步骤。
+ArcReel 1.0.0 完成了统一 API 供应商体系、全站双平面计费、多智能体引擎运行时解耦、统一 MCP 服务注册表、`.agents/skills/` 技能基线与双作用域 LLM Wiki 记忆升级，并同步退场旧版 `ArcReel API` 预设。本页说明从旧版本升级到 1.0.0 时的自动迁移行为、历史会话只读归档语义，以及自定义技能的手动迁移步骤。
 
 ## 1. 升级前准备 {#before-upgrade}
 
@@ -16,15 +16,17 @@ ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务�
 
 ## 2. 数据库与配置自动迁移 {#database-migration}
 
-启动 1.0.0-rc 后，Alembic 会自动执行一次性升级迁移，不保留旧版 Claude Agent SDK 运行时双栈：
+启动 1.0.0 后，Alembic 会自动执行一次性升级迁移，不保留旧版 Claude Agent SDK 与独立 Agent API 密钥表双栈：
 
-- **100% 保留的数据**：全部项目创作数据、媒体供应商与密钥、对象存储与素材库配置、模型目录、既有项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）。
-- **旧 Agent 凭证自动升级为智能体接入**：原 `agent_anthropic_credentials` 中的配置一次性迁移为新版 Anthropic 协议 `agent_connection`，完整保留主/子/路由模型、系统设置回退值、条目绑定、计价倍率、新会话默认与历史 `agent-<id>` 账单标签；旧表与旧代码路径随即移除。
+- **100% 保留的数据**：全部项目创作数据、内置与自定义供应商凭证、对象存储与素材库配置、模型目录、既有项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）。
+- **统一供应商收敛与 `ArcReel API` 退场**：原 Agent 侧的 API 密钥配置（含旧版 `agent_anthropic_credentials` 与 `1.0.0-rc` 阶段的 `api_key` 智能体接入）会自动迁入对应的内置供应商通道或自定义供应商（与已有生效凭证存在密钥、地址或计费模式冲突时，自动物化为独立自定义供应商，不覆盖既有生效凭证）；已退场的 `ArcReel API` 预设会干净退化为普通自定义供应商，完整保留原显示名、地址、密钥、模型、倍率与计费模式。
+- **全站双平面计费与历史账单可读**：方舟 Agent Plan 等套餐通道自动归入 `subscription` 计费平面并恢复默认倍率 `1.0`（现金花费汇总不再计入套餐调用，改为在套餐平面展示 API 等价参考估算）；迁移在移除旧 API 密钥连接行前会为历史 `agent-<id>` 账单回填非敏感显示名，并将历史裸 `anthropic` 会话调用重标为 `legacy-anthropic` 以区分新内置 `anthropic` 供应商。
+- **直连保留与非默认用户隔离**：既有官方订阅 OAuth 登录与自定义本地 ACP 连接及其 `billing_mode` 均保留在「设置 → ArcReel Agent」；若多用户历史库中存在非默认用户的旧 `api_key` 连接，迁移会显式跳过并在日志记录告警、绝不跨用户合并密钥（同时保留历史账单显示名并阻断原会话静默串用）。
 - **LLM Wiki 记忆检索索引自动建立**：已有项目记忆与用户记忆文件保持原位置不变，首次访问或同步时自动刷新 `agent_memory_search_docs` 检索索引（兼容 SQLite 与 PostgreSQL）。
 
 ## 3. 旧版会话的 `legacy_sdk` 只读归档 {#legacy-sdk-archive}
 
-1.0.0-rc 移除了原 Claude SDK JSONL transcript 数据库镜像，不再支持在旧版 SDK 会话上继续发送新消息：
+1.0.0 移除了原 Claude SDK JSONL transcript 数据库镜像，不再支持在旧版 SDK 会话上继续发送新消息：
 
 - 在清理旧 transcript 镜像表前，迁移程序会逐会话完成并校验 `agent_session_event_log` 回填（涵盖数据库模式与本地文件模式历史、子时间线、标题与分支指针）。回填仅扫描当前 `CLAUDE_CONFIG_DIR` 与默认配置路径；若旧部署使用过自定义 `CLAUDE_CONFIG_DIR` 而未继续提供，找不到仅存于旧目录的 JSONL 时可能将会话标为空，导致工作台无法显示其历史。
 - 若某个会话回填校验失败，迁移程序会保留其源记录并标记待检查，绝不静默清空历史对话。
@@ -32,7 +34,7 @@ ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务�
 
 ## 4. 项目技能与自定义 `.claude/skills/` 迁移 {#custom-skills-migration}
 
-1.0.0-rc 将项目内置技能与创作指令的单一真相源迁至引擎无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
+1.0.0 将项目内置技能与创作指令的单一真相源迁至引擎无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
 
 升级打开存量老项目时：
 

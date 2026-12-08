@@ -122,7 +122,7 @@ flowchart TB
 | `lib/backends/` 与 `lib/custom_provider/` | 定义文本、图像、视频和音频的调用通道协议、内置与自定义调用端点描述、端点定义独立解码及设置视图。 |
 | `lib/video_runtime/` | 统一运行时层，跨内置与自定义供应商执行目标选型与单次配置读取：为文本、图像和视频产出同源的能力快照与私有装配规格，为音频产出私有装配规格，供四类媒体的预检、预估、执行以及视频任务的在途续跑共用。 |
 
-供应商模型将 API 模型名与调用端点组合起来。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频规划、预检、参考费用预估与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0049](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0049-generation-context-single-resolution.md)、[ADR 0086](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0086-video-request-facts-evaluated-once.md)、[ADR 0099](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0099-model-catalog-shared-entries-per-model.md) 与 [ADR 0104](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0104-capability-sources-split-by-dimension.md)。
+供应商模型将 API 模型名与调用端点组合起来，并由后端供应商注册表统一维护厂商分组（14 家厂商组 / 21 条扁平通道）、接入方案标签、默认 `billing_mode` 与可用 Agent 线协议路由，同时服务媒体/文本流水线与 ArcReel Agent。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频规划、预检、参考费用预估与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0049](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0049-generation-context-single-resolution.md)、[ADR 0086](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0086-video-request-facts-evaluated-once.md)、[ADR 0099](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0099-model-catalog-shared-entries-per-model.md)、[ADR 0104](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0104-capability-sources-split-by-dimension.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
 
 调用链路入口与上游文档来源见[供应商 API 索引](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs)，用户侧配置方式见[供应商与模型配置](../guide/providers.md)。
 
@@ -134,7 +134,7 @@ flowchart TB
 
 ### 用量和费用 {#usage-and-cost}
 
-调用通道按供应商的实际请求报告用量。`lib/billing/` 根据模型目录的价目表计算费用，完成调用时将费用与用量记入账本，历史费用以当时的记录为准。无法确定价格的用量会标记为未定价，不同币种分别统计。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md) 与 [ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)。
+调用通道与多引擎 Agent 驱动按实际请求报告用量。`lib/billing/` 根据模型目录的价目表与调用发起时冻结的 `billing_mode`（`metered` / `subscription`）、倍率与条目绑定计算费用：按量调用计入现金参考花费汇总，无法确定价格时标记为「未定价」；订阅调用现金列记为空并按价目表写入 `api_equivalent_cost` 在套餐平面单独汇总，永不标记「未定价」。不同币种分别统计，历史费用以当时的记录为准。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md)、[ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)、[ADR 0102](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0102-agent-cost-computed-per-request-from-tokens.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
 
 ## 剪辑、成片与导出 {#video-composition-and-export}
 

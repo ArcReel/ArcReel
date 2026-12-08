@@ -39,17 +39,15 @@ sidebar_position: 1
 
 ### 1.2 准备模型凭据 {#prepare-credentials}
 
-ArcReel 中有两类凭据，职责不同。
+ArcReel 1.0.0 使用**统一供应商**管理全部 HTTP API 密钥，同时为个人订阅与本地工具提供独立的**智能体直连**。
 
-#### 智能体接入 {#assistant-credentials}
+#### 统一供应商凭据 {#media-and-text-credentials}
 
-ArcReel Agent（智能体）用于驱动项目对话、内容理解、分集规划、脚本规划（含资产识别）和工作流编排。
+在「设置 → 供应商」配置内置或自定义供应商的 API 密钥即可同时驱动文本、图片、视频、旁白配音（TTS）与 ArcReel Agent。打开[供应商与模型配置](./providers.md#capability-matrix)查看内置 14 家厂商的接入方案与模型清单。
 
-支持通过 Claude Code、Codex、Pi、Antigravity 或自定义本地 ACP 接入，既可使用官方订阅 OAuth 登录，也可按上游线协议（Anthropic Messages、OpenAI Responses、OpenAI Chat Completions / Gemini）填写上游 API 密钥。详细配置见[智能体引擎、MCP 与记忆](./agent-engines.md)与[供应商与模型配置 · 智能体接入](./providers.md#agent-protocol)。
+#### 智能体直连（可选） {#assistant-credentials}
 
-#### 媒体与文本生成凭据 {#media-and-text-credentials}
-
-为项目准备文本、图片、视频以及可选的旁白配音能力，你可以按需从不同供应商选择模型。打开[供应商与模型配置](./providers.md#capability-matrix)即可查看如何在设置页确认可用模型。
+若希望直接使用 Claude Code、Codex、Antigravity 的官方订阅 OAuth 账号，或接入自定义本地 ACP 命令驱动 ArcReel Agent，可在「设置 → ArcReel Agent」单独配置直连，无需填写 API 密钥。详细说明见[智能体引擎、MCP 与记忆](./agent-engines.md)。
 
 ## 2. 部署 ArcReel {#deploy-arcreel}
 
@@ -115,13 +113,13 @@ http://localhost:1241
 
 随后进入 **设置** 页面。
 
-### 3.1 配置智能体接入 {#configure-assistant}
+### 3.1 配置统一供应商与默认模型 {#configure-media-providers}
 
-在「设置 → ArcReel Agent → 智能体接入」中添加一条接入并将其设为默认生效：可使用本机或远端 OAuth 订阅登录，也可选择上游线协议填写上游 API 密钥、API 代理地址与模型名称。
+在「设置 → 供应商」添加所需厂商的 API 密钥（同一厂商的不同方案如按量与套餐可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。已启用的文本模型会自动可供 ArcReel Agent 选用；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。
 
-### 3.2 配置媒体供应商 {#configure-media-providers}
+### 3.2 配置智能体直连与默认会话（可选） {#configure-assistant}
 
-在「设置 → 供应商」添加需要的生成凭证，再在「默认模型」选择文本、图片和视频模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。生成配置与智能体接入分别保存。全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。
+在「设置 → ArcReel Agent」确认目标智能体 CLI 已就绪（Claude Code、Codex、Antigravity 支持一键安装托管版本），可按需添加官方订阅 OAuth 登录或自定义本地 ACP 命令，并在「新会话默认设置」中选定新会话默认使用的供应商文本模型或直连。
 
 ### 3.3 配置并发和费用 {#configure-concurrency-and-cost}
 
