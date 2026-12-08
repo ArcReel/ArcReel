@@ -235,7 +235,7 @@ const DELETED_PROJECT = /^(.+)#deleted-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2
 
 export function usageProjectLabel(
   name: string,
-  t: (key: string, params?: Record<string, string>) => string,
+  t: TFunction,
   language: string,
   title?: string | null,
 ): string {
