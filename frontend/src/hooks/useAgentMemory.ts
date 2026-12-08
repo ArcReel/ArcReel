@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { API } from "@/api";
-import type { AgentMemoryOverview, AgentMemoryScope } from "@/types/agent-memory";
+import type { AgentMemoryOverview, AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
 export interface AgentMemoryState {

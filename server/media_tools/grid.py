@@ -59,7 +59,7 @@ from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.grid_resolution import resolve_image_resolution
 from lib.script.grid.layout import GridLayout, large_grid_allowed
 from lib.script.grid.models import GridGeneration
-from server.episode_params import PositiveEpisode
+from server.http.episode_params import PositiveEpisode
 from server.media_tools.context import (
     GenerationToolValue,
     RequestedIds,

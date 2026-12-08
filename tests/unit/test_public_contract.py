@@ -74,17 +74,17 @@ class TestUpdateProjectWritableFields:
     """验证 UpdateProjectRequest 不暴露服务端必然拒绝的字段。"""
 
     def test_content_mode_not_in_update_model(self):
-        from server.routers.projects import UpdateProjectRequest
+        from server.routers.projects.projects import UpdateProjectRequest
 
         assert "content_mode" not in UpdateProjectRequest.model_fields
 
     def test_source_kind_not_in_update_model(self):
-        from server.routers.projects import UpdateProjectRequest
+        from server.routers.projects.projects import UpdateProjectRequest
 
         assert "source_kind" not in UpdateProjectRequest.model_fields
 
     def test_image_backend_not_in_update_model(self):
-        from server.routers.projects import UpdateProjectRequest
+        from server.routers.projects.projects import UpdateProjectRequest
 
         assert "image_backend" not in UpdateProjectRequest.model_fields
 
@@ -107,13 +107,13 @@ class TestEnumSemantics:
     def test_generation_mode_create_rejects_invalid(self):
         from pydantic import ValidationError
 
-        from server.routers.projects import CreateProjectRequest
+        from server.routers.projects.projects import CreateProjectRequest
 
         with pytest.raises(ValidationError):
             CreateProjectRequest(name="x", title="X", generation_mode="grid")
 
     def test_generation_mode_create_accepts_valid(self):
-        from server.routers.projects import CreateProjectRequest
+        from server.routers.projects.projects import CreateProjectRequest
 
         req = CreateProjectRequest(name="x", title="X", generation_mode="storyboard")
         assert req.generation_mode == "storyboard"

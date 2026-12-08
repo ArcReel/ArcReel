@@ -2741,9 +2741,9 @@ def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
     from fastapi.testclient import TestClient
 
     from lib.artifacts.artifact_planner import TargetStatePlanner
-    from server.auth import CurrentUserInfo, get_current_user
-    from server.error_handlers import register_error_handlers
-    from server.routers import projects
+    from server.http.auth import CurrentUserInfo, get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.projects import projects
     from tests.fakes import use_project_manager
 
     pm, path = _make_project(tmp_path, "narration")

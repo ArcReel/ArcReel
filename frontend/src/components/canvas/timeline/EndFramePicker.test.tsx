@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { EpisodeScript, ProjectData } from "@/types";
-import type { GridGeneration } from "@/types/grid";
+import type { GridGeneration } from "@/types/generation/grid";
 import { EndFramePicker } from "./EndFramePicker";
 
 const PROJECT = "demo";

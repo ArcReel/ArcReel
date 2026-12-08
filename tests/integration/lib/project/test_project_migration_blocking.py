@@ -37,8 +37,8 @@ from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.script_batch_edit import script_revision
 from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService
-from server.dependencies import require_project_migration_ok
-from server.error_handlers import register_error_handlers
+from server.http.dependencies import require_project_migration_ok
+from server.http.error_handlers import register_error_handlers
 from server.media_tools.assets import AssetSheetStatusRequest, AssetSheetStatusResult, get_asset_sheet_status
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.tool_runtime import (
@@ -248,8 +248,8 @@ async def test_retry_tool_returns_details_then_unblocks_once_repaired(tmp_path: 
 
 def test_web_retry_reports_the_reason_then_unblocks_once_repaired(tmp_path: Path, monkeypatch) -> None:
     """Web 的「重试」与 Agent 的重试工具走同一服务：失败带回原因与明细，修好后解除阻断。"""
-    from server.auth import CurrentUserInfo, get_current_user
-    from server.routers import project_migration
+    from server.http.auth import CurrentUserInfo, get_current_user
+    from server.routers.projects import project_migration
 
     projects_root = tmp_path / "projects"
     projects_root.mkdir()

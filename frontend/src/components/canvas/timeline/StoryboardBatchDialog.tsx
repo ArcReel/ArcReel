@@ -18,7 +18,7 @@ import { BatchAdmissionSummary } from "@/components/workflow/BatchAdmissionSumma
 import { EpisodeItemRef } from "@/components/shared/episode-item/EpisodeItemRef";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
-import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
+import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
 import type { StoryboardBatchKind, StoryboardBatchPreview, WorkflowAdmission } from "@/types";
 
 export function StoryboardBatchDialog({

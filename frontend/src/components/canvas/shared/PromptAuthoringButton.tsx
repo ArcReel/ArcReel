@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { usePromptAuthoringStore, type PromptAuthoringScope } from "@/stores/prompt-authoring-store";
-import { TextTaskProgress } from "@/components/shared/TextTaskProgress";
+import { TextTaskProgress } from "@/components/shared/task-status/TextTaskProgress";
 import { selectActiveTasks, useTasksStore, useActiveResourceIds } from "@/stores/tasks-store";
 
 interface Props {

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { useAgentMemory } from "@/hooks/useAgentMemory";
-import type { AgentMemoryOverview } from "@/types/agent-memory";
+import type { AgentMemoryOverview } from "@/types/agent/agent-memory";
 
 const OVERVIEW: AgentMemoryOverview = {
   path: "/data/users/default/memory",

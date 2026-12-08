@@ -22,14 +22,14 @@ import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
   ThumbnailPreviewGroup,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { VersionTimeMachine } from "@/components/canvas/timeline/VersionTimeMachine";
 import { errMsg } from "@/utils/async";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds, useTasksStore } from "@/stores/tasks-store";
-import type { GridGeneration, ReferenceImage } from "@/types/grid";
+import type { GridGeneration, ReferenceImage } from "@/types/generation/grid";
 import { gridImageAspect, type GridImageAspect } from "./grid-preview-model";
 
 export interface GridPreviewPanelProps {

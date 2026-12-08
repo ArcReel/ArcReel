@@ -6,7 +6,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { errMsg } from "@/utils/async";
-import { episodeMoveCheck } from "@/utils/episode-order";
+import { episodeMoveCheck } from "@/utils/projects/episode-order";
 
 export function useMoveEpisode(projectName: string | null) {
   const { t } = useTranslation("dashboard");

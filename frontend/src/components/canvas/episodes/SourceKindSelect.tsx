@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { SourceKind } from "@/types/episodes-view";
+import type { SourceKind } from "@/types/projects/episodes-view";
 
 const SOURCE_KINDS: readonly SourceKind[] = ["novel", "screenplay"];
 

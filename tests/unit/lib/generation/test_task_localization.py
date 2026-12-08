@@ -1,11 +1,11 @@
-"""`server.routers.tasks.localize_task` 的渲染行为：失败原因 + 生成警示。"""
+"""`server.routers.generation.tasks.localize_task` 的渲染行为：失败原因 + 生成警示。"""
 
 from typing import Any
 
 from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
 from lib.generation.task_failure import encode_failure
 from lib.i18n import _ as translate_message
-from server.routers.tasks import localize_task
+from server.routers.generation.tasks import localize_task
 from tests.factories import make_display_names
 
 

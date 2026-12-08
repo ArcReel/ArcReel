@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import i18n from "@/i18n";
 import { API } from "@/api";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
-import type { ModelCandidatesResponse } from "@/types/system";
+import type { ModelCandidatesResponse } from "@/types/system/system";
 
 const CANDIDATES = {
   video: { default: ["gemini/veo-3"], buckets: { i2v: ["gemini/veo-3"], r2v: [] }, filtered: {} },

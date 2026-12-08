@@ -2,7 +2,7 @@ import { useCallback, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
-import { DurationTierPicker } from "@/components/shared/DurationTierPicker";
+import { DurationTierPicker } from "@/components/shared/model-config/DurationTierPicker";
 import { UnsavedChangesBar } from "@/components/shared/edit-unit/UnsavedChangesBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { Textarea } from "@/components/ui/textarea";

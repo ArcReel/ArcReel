@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { Button } from "@/components/ui/button";
 import type { UsageSummary } from "@/types";
-import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
+import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { lazyNamed } from "@/utils/lazy-component";
 import { SeriesSwatch } from "./SeriesSwatch";
 import { formatCount } from "./usage-record-format";

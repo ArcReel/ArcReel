@@ -4,7 +4,7 @@ import { Bot, LoaderCircle, Sparkles } from "lucide-react";
 
 import { EpisodeSourceLengthHint, SavedEpisodeSourceLengthHint } from "./EpisodeSourceLengthHint";
 import { StartBlankScriptButton } from "@/components/canvas/shared/StartBlankScriptButton";
-import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/TextTaskProgress";
+import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/task-status/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";

@@ -4,7 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "@/stores/app-store";
 import { useAssetSheetBatchStore, type TrackedAssetSheetBatch } from "@/stores/asset-sheet-batch-store";
 import { useTasksStore, type TasksRefreshScope } from "@/stores/tasks-store";
-import { assetNotificationTarget } from "@/utils/task-target";
+import { assetNotificationTarget } from "@/utils/tasks/task-target";
 import type { TaskItem } from "@/types";
 
 const TERMINAL_RESULTS = new Set(["succeeded", "failed", "cancelled", "missing"]);

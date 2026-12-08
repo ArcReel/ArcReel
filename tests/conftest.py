@@ -191,7 +191,7 @@ def video_request_facts(set_video_request_facts) -> None:
 def set_error_handler_sessions(monkeypatch: pytest.MonkeyPatch) -> Callable[[async_sessionmaker[AsyncSession]], None]:
     """让 app 级错误处理器加载显示名目录时用测试给定的会话工厂。
 
-    错误处理器拿不到依赖注入，自开会话（见 ``server.i18n.request_display_names``），
+    错误处理器拿不到依赖注入，自开会话（见 ``server.http.i18n.request_display_names``），
     ``dependency_overrides[get_async_session]`` 管不到它；经运行期单点绑定接缝统一切换。
     """
     from tests.fakes import bind_session_factory
@@ -711,9 +711,9 @@ def custom_providers_app(custom_providers_app_session_factory, monkeypatch: pyte
     from fastapi import FastAPI
 
     from lib.db import get_async_session
-    from server.auth import CurrentUserInfo, get_current_user
-    from server.error_handlers import register_error_handlers
-    from server.routers import custom_providers
+    from server.http.auth import CurrentUserInfo, get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.providers import custom_providers
     from tests.auth_deps import AUTH_DEPENDENCIES
     from tests.fakes import bind_session_factory
 

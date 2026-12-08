@@ -19,7 +19,7 @@ from lib.project.resource_paths import (
     RESOURCE_TYPES,
     resource_relative_path,
 )
-from server.routers import versions as versions_router
+from server.routers.projects import versions as versions_router
 from server.services.project.project_archive import CURRENT_EXPORT_VERSION_RETENTION, ProjectArchiveService
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 

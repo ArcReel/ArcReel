@@ -1,7 +1,7 @@
 import { EPISODE_VIEW_PARAM, episodeEditViewPath, projectSettingsPath, projectWorkspacePath } from "@/app-routes";
 import { episodesViewPath } from "@/components/canvas/episodes/episodes-view-model";
 import type { FileViewEntry, FileViewOwner, WorkspaceFocusTargetInput } from "@/types";
-import { assetNotificationTarget } from "@/utils/task-target";
+import { assetNotificationTarget } from "@/utils/tasks/task-target";
 
 export type FilePreviewKind = "image" | "video" | "audio" | "text";
 

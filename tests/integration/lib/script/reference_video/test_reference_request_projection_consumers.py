@@ -11,8 +11,8 @@ from lib.generation.generation_queue import reference_projection_for_queued_task
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
 from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.media_generation import GENERATE_VIDEOS
-from server.auth import CurrentUserInfo
-from server.routers import reference_videos
+from server.http.auth import CurrentUserInfo
+from server.routers.generation import reference_videos
 from server.services.admission.cost_estimation import CostEstimationService, VideoRequestQuote
 from tests.factories import activate_reference_project, make_display_names
 from tests.fakes import (

@@ -23,7 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
 import { formatDate } from "@/utils/date-format";
-import type { Asset } from "@/types/asset";
+import type { Asset } from "@/types/assets/asset";
 import { ASSET_TYPE_ICON } from "./asset-type-icons";
 import { AssetThumb } from "./AssetThumb";
 

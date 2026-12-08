@@ -163,7 +163,7 @@ def main() -> None:
 
         from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
         from server.app import app
-        from server.routers.agent_config import get_driver_registry
+        from server.routers.agent.agent_config import get_driver_registry
 
         get_driver_registry().register(ClaudeCodeDriver(default_cli_path=str(Path(workdir) / "missing-claude")))
         pin_agent_clis()

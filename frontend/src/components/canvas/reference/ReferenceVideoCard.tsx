@@ -21,13 +21,13 @@ import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
   ThumbnailPreviewGroup,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   SHEET_FIELD,
   type AssetKind,
   type ReferenceVideoUnit,
-} from "@/types/reference-video";
+} from "@/types/generation/reference-video";
 
 const MENTION_SPAN_CLASS = "rounded-sm";
 

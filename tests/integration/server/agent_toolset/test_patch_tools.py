@@ -18,7 +18,7 @@ from lib.script.reference_video.request_projection import unit_reference_declara
 from lib.script.script_batch_edit import script_revision
 from server.agent_toolset.repair_channel import MERGE_ASSET, PATCH_EPISODE_META, PATCH_PROJECT, RENAME_ASSET
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
-from server.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
+from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from server.tool_runtime import ScriptPatchResult, ToolMessage, ToolOutcome
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 

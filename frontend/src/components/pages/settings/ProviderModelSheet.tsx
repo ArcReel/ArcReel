@@ -7,7 +7,7 @@ import { endpointSettingsPath } from "@/app-routes";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { ResolutionPicker } from "@/components/shared/ResolutionPicker";
+import { ResolutionPicker } from "@/components/shared/model-config/ResolutionPicker";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -38,8 +38,8 @@ import type {
   ProviderModelSettingsUpdate,
 } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
-import { parseMultiplier } from "@/utils/multiplier";
-import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlaceholder } from "@/utils/provider-models";
+import { parseMultiplier } from "@/utils/providers/multiplier";
+import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlaceholder } from "@/utils/providers/provider-models";
 import { BuiltinEndpointSelect } from "./BuiltinEndpointSelect";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { EndpointSelect } from "./EndpointSelect";

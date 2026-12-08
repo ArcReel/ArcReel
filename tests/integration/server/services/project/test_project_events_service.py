@@ -22,8 +22,8 @@ from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService, workflow_finished
 from server.agent_toolset.edit_timelines import MANAGE_TIMELINE
-from server.dependencies import require_project_migration_ok
-from server.routers import edit_timelines
+from server.http.dependencies import require_project_migration_ok
+from server.routers.projects import edit_timelines
 from server.services.project.project_events import (
     ASSISTANT_SESSION_RESUMED_EVENT,
     PROJECT_DELETED_EVENT,
@@ -1196,7 +1196,7 @@ async def test_shutdown_ends_first_snapshot_wait_and_late_project_stream(tmp_pat
 
 
 async def test_batch_item_locations_read_only_the_existing_snapshot(tmp_path, monkeypatch):
-    from server.routers import project_events
+    from server.routers.projects import project_events
     from tests.integration.lib.workflow.test_workflow_state import _valid_narration_segment
 
     service = ProjectEventService(tmp_path, poll_interval=60)

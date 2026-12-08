@@ -114,8 +114,8 @@ from server.agent_runtime.wakeup_delivery import (
     wakeup_client_key,
     wakeup_presentation_client_key,
 )
-from server.auth import EMBEDDED_AGENT_SUB, create_token, is_auth_enabled
-from server.sse_channel import IDLE, EvictNonCriticalAndSignal, SseChannel, empty_stream
+from server.http.auth import EMBEDDED_AGENT_SUB, create_token, is_auth_enabled
+from server.http.sse_channel import IDLE, EvictNonCriticalAndSignal, SseChannel, empty_stream
 
 logger = logging.getLogger(__name__)
 

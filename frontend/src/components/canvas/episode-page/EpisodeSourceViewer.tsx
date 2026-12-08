@@ -15,7 +15,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import type { ProjectData } from "@/types";
-import type { EpisodeScript } from "@/types/script";
+import type { EpisodeScript } from "@/types/projects/script";
 import { episodeDisplayName } from "@/utils/episode-display";
 
 import { canViewEpisodeSource } from "./episode-view";

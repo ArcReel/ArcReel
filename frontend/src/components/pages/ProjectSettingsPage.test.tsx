@@ -5,7 +5,7 @@ import { Router, Route } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import "@/i18n";
 import { API, ApiRequestError } from "@/api";
-import * as providerModels from "@/utils/provider-models";
+import * as providerModels from "@/utils/providers/provider-models";
 import { useAppStore } from "@/stores/app-store";
 import { ProjectSettingsPage } from "@/components/pages/ProjectSettingsPage";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";

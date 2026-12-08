@@ -10,8 +10,8 @@ from lib.i18n import _
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
-from server.error_handlers import register_error_handlers
-from server.routers import grids
+from server.http.error_handlers import register_error_handlers
+from server.routers.generation import grids
 from server.services.project import episode_display
 from server.services.project.episode_display import present_episode_diagnostics
 from server.services.project.episode_item_refs import with_episode_item_refs

@@ -10,7 +10,7 @@ import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
   ThumbnailPreviewGroup,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { cn } from "cn";
 
 import { providerSettingsPath } from "@/app-routes";
@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { UsageRecordDetail } from "@/types";
-import { formatCurrencyAmount } from "@/utils/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
 import { isPositionedItemId } from "@/utils/episode-item";
 import { itemIdWithinEpisode, itemIdsInEpisodeText } from "@/utils/episode-display";

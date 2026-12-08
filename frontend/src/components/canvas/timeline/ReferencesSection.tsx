@@ -4,7 +4,7 @@ import { AlertTriangle, Edit3, MapPin, Plus, Puzzle, User } from "lucide-react";
 import { cn } from "cn";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
 import { TooltipIconButton } from "./TooltipIconButton";
-import { ThumbnailPreviewGroup } from "@/components/shared/ThumbnailPreview";
+import { ThumbnailPreviewGroup } from "@/components/shared/media/ThumbnailPreview";
 import { AvatarStack } from "@/components/canvas/timeline/AvatarStack";
 import { ClueStack } from "@/components/canvas/timeline/ClueStack";
 import {

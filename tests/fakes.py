@@ -950,7 +950,7 @@ def use_upload_claim_registration(monkeypatch, register: Callable[..., Any]) -> 
 
 def use_reference_projection(monkeypatch, project: Callable[..., Any]) -> None:
     """参考视频路由与视频批量准入的单元请求投影都换成 *project*（与 ``project_reference_unit_request`` 同签名）。"""
-    monkeypatch.setattr("server.routers.reference_videos.project_reference_unit_request", project)
+    monkeypatch.setattr("server.routers.generation.reference_videos.project_reference_unit_request", project)
     monkeypatch.setattr("server.services.admission.video_batch_admission.project_reference_unit_request", project)
 
 
@@ -980,9 +980,9 @@ def fail_project_json_write(monkeypatch, project_file: Path, *, after_write: boo
 
 def use_generation_queue(monkeypatch, queue: Any) -> None:
     """生成、资产图批量与参考视频路由的 ``get_generation_queue()`` 都返回 *queue*（入队替身）。"""
-    monkeypatch.setattr("server.routers.asset_sheets.get_generation_queue", lambda: queue)
-    monkeypatch.setattr("server.routers.generate.get_generation_queue", lambda: queue)
-    monkeypatch.setattr("server.routers.reference_videos.get_generation_queue", lambda: queue)
+    monkeypatch.setattr("server.routers.assets.asset_sheets.get_generation_queue", lambda: queue)
+    monkeypatch.setattr("server.routers.generation.generate.get_generation_queue", lambda: queue)
+    monkeypatch.setattr("server.routers.generation.reference_videos.get_generation_queue", lambda: queue)
 
 
 def use_video_read_bucket(monkeypatch, handler: Callable[..., Any]) -> None:

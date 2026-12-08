@@ -4,10 +4,10 @@ import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
-import * as providerModels from "@/utils/provider-models";
+import * as providerModels from "@/utils/providers/provider-models";
 import { useAppStore } from "@/stores/app-store";
 import { MediaModelSection } from "./MediaModelSection";
-import type { ProviderInfo, VideoAudioControl } from "@/types/provider";
+import type { ProviderInfo, VideoAudioControl } from "@/types/providers/provider";
 
 const CONFIG = {
   options: {

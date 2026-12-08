@@ -21,9 +21,9 @@ import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import type { EpisodeMeta } from "@/types";
-import type { SourceKind } from "@/types/episodes-view";
+import type { SourceKind } from "@/types/projects/episodes-view";
 import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
-import { episodeSourceCharCount } from "@/utils/text-task-progress";
+import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
 
 
 

@@ -24,18 +24,11 @@ from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.wakeup_delivery import ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT
-from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, create_token, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import (
-    agent_config,
-    assistant,
-    custom_endpoints,
-    custom_providers,
-    endpoint_tests,
-    provider_models,
-    providers,
-    system_config,
-)
+from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, create_token, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.agent import agent_config, assistant
+from server.routers.providers import custom_endpoints, custom_providers, endpoint_tests, provider_models, providers
+from server.routers.system import system_config
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import custom_endpoint_definition
 from tests.fakes import bind_session_factory
@@ -298,7 +291,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
         from lib.db.base import DEFAULT_USER_ID
         from server.agent_runtime.delegation import DelegatedTaskOrchestrator
         from server.agent_runtime.session_manager import DriverDelegatedSessionRunner
-        from server.session_mcp import (
+        from server.mcp.session_mcp import (
             SessionMCPHost,
             SessionMCPLoopbackServer,
             SessionMCPTokenRegistry,

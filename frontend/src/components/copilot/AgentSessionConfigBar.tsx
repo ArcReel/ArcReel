@@ -16,7 +16,7 @@ import type {
   AgentModelOptionsResponse,
   AgentProviderGroup,
   AgentWireProtocol,
-} from "@/types/agent-connection";
+} from "@/types/agent/agent-connection";
 import {
   ALL_PERMISSION_MODES,
   type AgentModelCapabilitiesResponse,
@@ -24,7 +24,7 @@ import {
   type AgentSessionConfigPatch,
   type PermissionMode,
 } from "@/types";
-import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
 import { voidCall } from "@/utils/async";
 
 const DEFAULT_EFFORT_SENTINEL = "__default__";

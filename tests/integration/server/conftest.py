@@ -27,9 +27,10 @@ from lib.script.item_ids import (
     raise_item_id_high_water,
 )
 from lib.script.script_skeleton import SKELETONS
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import assets, usage
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.assets import assets
+from server.routers.system import usage
 from server.services.tasks.generation_context import reset_backend_cache_for_tests
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
@@ -357,7 +358,7 @@ async def fake_ctx(
 @pytest.fixture
 def active_episode_tasks(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
     """在途任务检查读到的生成队列：按状态（``queued`` / ``running``）回放写进返回字典的任务。"""
-    from server.routers import episode_management
+    from server.routers.episodes import episode_management
 
     tasks: dict[str, list[dict[str, Any]]] = {}
 

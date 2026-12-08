@@ -87,7 +87,7 @@ from lib.material.work_files import (
 from lib.project import deleted_projects
 from lib.project.file_view import list_file_view
 from lib.project.project_manager import ProjectManager
-from server.routers.projects import purge_deleted_project
+from server.routers.projects.projects import purge_deleted_project
 from server.services.project.project_retirement import restore_retired_project, retiring_project
 from tests.fakes import (
     bind_session_factory,

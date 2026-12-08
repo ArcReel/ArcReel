@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.auth import CurrentUserInfo, get_current_user
+from server.http.auth import CurrentUserInfo, get_current_user
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_video_request_facts
 from tests.fakes import (
@@ -106,7 +106,7 @@ def three_bucket_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (proj_dir / "project.json").write_text(json.dumps(activated, ensure_ascii=False), encoding="utf-8")
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     custom_pm = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, custom_pm)

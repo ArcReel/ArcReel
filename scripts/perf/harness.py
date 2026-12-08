@@ -441,9 +441,11 @@ def build_app():
 
     from fastapi import Depends, FastAPI
 
-    from server.auth import get_current_user
-    from server.error_handlers import register_error_handlers
-    from server.routers import auth, cost_estimation, files, projects, reference_videos
+    from server.http.auth import get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.generation import cost_estimation, reference_videos
+    from server.routers.projects import files, projects
+    from server.routers.system import auth
 
     app = FastAPI()
     register_error_handlers(app)
@@ -455,7 +457,7 @@ def build_app():
 
 
 def auth_headers() -> dict[str, str]:
-    from server.auth import create_token
+    from server.http.auth import create_token
 
     return {"Authorization": f"Bearer {create_token('perf')}"}
 

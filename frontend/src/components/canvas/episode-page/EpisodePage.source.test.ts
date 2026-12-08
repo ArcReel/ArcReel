@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EpisodeMeta, ProjectData } from "@/types";
-import type { EpisodeScript } from "@/types/script";
+import type { EpisodeScript } from "@/types/projects/script";
 
 import { canViewEpisodeSource, showsEpisodeSource } from "./episode-view";
 

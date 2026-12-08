@@ -23,9 +23,9 @@ from lib.script.script_models import (
     NarrationSegment,
     VideoPrompt,
 )
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import projects as projects_router
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import projects as projects_router
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
 

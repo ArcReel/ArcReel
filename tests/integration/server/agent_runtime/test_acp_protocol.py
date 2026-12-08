@@ -744,7 +744,7 @@ async def test_acp_launch_strips_reserved_arguments(
 async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_third_party_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from server.session_mcp import SessionMCPHost, SessionMCPLoopbackServer
+    from server.mcp.session_mcp import SessionMCPHost, SessionMCPLoopbackServer
 
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state_stdio.json"

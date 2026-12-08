@@ -24,7 +24,7 @@ from server.agent_runtime.session_manager import (
     SessionTranscriptTransferError,
 )
 from server.agent_runtime.session_store import SessionMetaStore
-from server.session_mcp import SessionMCPTokenRegistry
+from server.mcp.session_mcp import SessionMCPTokenRegistry
 from tests.unit.server.agent_runtime.cli_process_support import database_event
 
 

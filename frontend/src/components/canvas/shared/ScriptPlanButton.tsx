@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useScriptPlanEntry } from "@/hooks/useScriptPlanEntry";
 import { useScriptPlanStore, type ScriptPlanReplacement } from "@/stores/script-plan-store";
 
-import { TextTaskProgress } from "@/components/shared/TextTaskProgress";
+import { TextTaskProgress } from "@/components/shared/task-status/TextTaskProgress";
 
 interface Props {
   projectName: string;

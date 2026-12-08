@@ -8,6 +8,7 @@ import {
   ScriptEditCommandError,
   SpeechAdmissionError,
 } from "@/api";
+import { apiTransport } from "@/api/transport";
 import i18n from "@/i18n";
 import { useProjectsStore } from "@/stores/projects-store";
 import { clearToken, setToken } from "@/utils/auth";
@@ -405,7 +406,7 @@ describe("API", () => {
   describe("request-based wrappers", () => {
     it("covers project, character, scene, prop, product, script and generation endpoints", async () => {
       const requestSpy = vi
-        .spyOn(API, "request")
+        .spyOn(apiTransport, "request")
         .mockResolvedValue({ success: true } as never);
 
       await API.listProjects();
@@ -622,7 +623,7 @@ describe("API", () => {
 
     it("editImage posts instruction with singular resource_type; script_file null for non-storyboard", async () => {
       const requestSpy = vi
-        .spyOn(API, "request")
+        .spyOn(apiTransport, "request")
         .mockResolvedValue({ success: true, task_id: "t1", message: "ok" } as never);
 
       await API.editImage("demo", {
@@ -644,7 +645,7 @@ describe("API", () => {
 
     it("editImage forwards script_file for storyboard edits and encodes the project name", async () => {
       const requestSpy = vi
-        .spyOn(API, "request")
+        .spyOn(apiTransport, "request")
         .mockResolvedValue({ success: true, task_id: "t2", message: "ok" } as never);
 
       await API.editImage("a b", {
@@ -667,7 +668,7 @@ describe("API", () => {
 
     it("rejects unsupported project mode updates before sending the request", async () => {
       const requestSpy = vi
-        .spyOn(API, "request")
+        .spyOn(apiTransport, "request")
         .mockResolvedValue({ success: true } as never);
 
       await expect(
@@ -678,7 +679,7 @@ describe("API", () => {
 
     it("allows aspect_ratio updates via updateProject", async () => {
       const requestSpy = vi
-        .spyOn(API, "request")
+        .spyOn(apiTransport, "request")
         .mockResolvedValue({ success: true } as never);
 
       await expect(
@@ -688,14 +689,14 @@ describe("API", () => {
     });
 
     it("unwraps the task row from the single-task response", async () => {
-      vi.spyOn(API, "request").mockResolvedValue({ task: { task_id: "t1", status: "failed" } } as never);
+      vi.spyOn(apiTransport, "request").mockResolvedValue({ task: { task_id: "t1", status: "failed" } } as never);
 
       await expect(API.getTask("t1")).resolves.toMatchObject({ task_id: "t1", status: "failed" });
     });
 
     it("covers task, assistant, version and usage query builders", async () => {
       const requestSpy = vi
-        .spyOn(API, "request")
+        .spyOn(apiTransport, "request")
         .mockResolvedValue({ success: true } as never);
 
       const { signal } = new AbortController();
@@ -781,7 +782,7 @@ describe("API", () => {
     });
 
     it("createProject sends object body with style_template_id and model fields", async () => {
-      const requestSpy = vi.spyOn(API, "request").mockResolvedValue({ success: true } as never);
+      const requestSpy = vi.spyOn(apiTransport, "request").mockResolvedValue({ success: true } as never);
       await API.createProject({
         title: "P1",
         generation_mode: "storyboard",
@@ -806,7 +807,7 @@ describe("API", () => {
     });
 
     it("covers script_plan→prompt_authoring script-review gate endpoints", async () => {
-      const requestSpy = vi.spyOn(API, "request").mockResolvedValue({ status: "pending_review" } as never);
+      const requestSpy = vi.spyOn(apiTransport, "request").mockResolvedValue({ status: "pending_review" } as never);
 
       const content = {
         segments: [
@@ -854,7 +855,7 @@ describe("API", () => {
 
   describe("fetch-based wrappers", () => {
     it("passes cancellation through the stale market refresh wrapper", async () => {
-      const request = vi.spyOn(API, "request").mockResolvedValue({ sources: [] } as never);
+      const request = vi.spyOn(apiTransport, "request").mockResolvedValue({ sources: [] } as never);
       const controller = new AbortController();
 
       await API.refreshMarketSources({ staleOnly: true, signal: controller.signal });

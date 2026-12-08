@@ -22,7 +22,7 @@ from lib.generation.generation_result import (
     record_batch_outcomes,
 )
 from lib.project.asset_types import ASSET_SPECS
-from server.episode_params import PositiveEpisode
+from server.http.episode_params import PositiveEpisode
 from server.media_tools.context import (
     GenerationToolValue,
     RequestedIds,

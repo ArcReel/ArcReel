@@ -20,7 +20,7 @@ from tests.factories import comfyui_endpoint_definition
 class TestOverrideFieldSchema:
     def test_open_dimensions_cover_both_kinds(self):
         """能力覆盖开放模型事实与通道事实两类维度，通道事实含音轨形态（``docs/adr/0104``）。"""
-        from server.routers.custom_providers import CAPABILITY_OVERRIDE_ALLOWLIST
+        from server.routers.providers.custom_providers import CAPABILITY_OVERRIDE_ALLOWLIST
 
         assert {
             "image_input",

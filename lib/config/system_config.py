@@ -15,7 +15,7 @@ def resolve_vertex_credentials_path(data_root: Path | None = None) -> Path | Non
 
     ``credentials_dir`` is the Vertex credentials directory given by the data
     root layout (the configured data root unless ``data_root`` is passed),
-    matching where :func:`server.routers.providers.upload_vertex_credential`
+    matching where :func:`server.routers.providers.providers.upload_vertex_credential`
     writes uploads.
     """
     from lib.infra.data_root_layout import DataRootLayout

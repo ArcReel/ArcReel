@@ -9,7 +9,7 @@ import { AgentMemorySection } from "@/components/agent-memory/AgentMemorySection
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
-import type { AgentMemoryOverview } from "@/types/agent-memory";
+import type { AgentMemoryOverview } from "@/types/agent/agent-memory";
 import { memoryEntries, resolveWikiLinkTarget } from "./memory-files";
 
 const USER = { level: "user" } as const;

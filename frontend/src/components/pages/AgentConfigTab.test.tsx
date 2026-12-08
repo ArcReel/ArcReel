@@ -10,7 +10,7 @@ import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { AgentConfigTab } from "@/components/pages/AgentConfigTab";
 import type { GetSystemConfigResponse } from "@/types";
-import type { AgentConnection } from "@/types/agent-connection";
+import type { AgentConnection } from "@/types/agent/agent-connection";
 
 function makeConfigResponse(): GetSystemConfigResponse {
   return {

@@ -39,7 +39,7 @@ import {
   formatGroupedNotificationText,
   groupChangesByType,
   type GroupedProjectChange,
-} from "@/utils/project-changes";
+} from "@/utils/projects/project-changes";
 
 const REFERENCE_ASSET_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = new Set([
   "character",

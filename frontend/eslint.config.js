@@ -42,16 +42,29 @@ export const ENQUEUE_METHODS = [
 // flat config 对同一文件匹配到的同名规则是「后者整体替换前者的选项」而非合并：若拆成多个
 // 配置块各写一条 selector，文件范围重叠时先声明的那条会被静默摘除。故每个配置块都必须把
 // 该文件应受的全部约束一次性列全，豁免用「少列一条」表达，而不是另起一块。
+const API_OBJECTS = "(API|projectsApi|episodesApi|assetsApi|generationApi|providersApi|agentApi|systemApi)";
+
 const RESTRICT_ENQUEUE = {
-  selector: `CallExpression[callee.object.name='API'][callee.property.name=/^(${ENQUEUE_METHODS.join("|")})$/]`,
+  selector: `CallExpression[callee.object.name=/^${API_OBJECTS}$/][callee.property.name=/^(${ENQUEUE_METHODS.join("|")})$/]`,
   message:
     "入队类 API 方法只能经 src/actions/ 的入队动作层调用（统一封装乐观占用打标与去重提示）。",
 };
 
 const RESTRICT_CAPABILITIES = {
   selector:
-    "CallExpression[callee.object.name='API'][callee.property.name='getVideoCapabilities']",
+    `CallExpression[callee.object.name=/^${API_OBJECTS}$/][callee.property.name='getVideoCapabilities']`,
   message: "模型能力只能经 useModelCapabilities 消费（单一真相源 + 统一失效时机）。",
+};
+
+const RESTRICT_API_ALIAS = {
+  selector: `ImportSpecifier[imported.name=/^${API_OBJECTS}$/]:not([local.name=/^${API_OBJECTS}$/])`,
+  message: "禁止对 API 对象重命名导入（如 `as xxx`），以免绕过入队与模型能力边界检查。",
+};
+
+const RESTRICT_API_NAMESPACE = {
+  selector:
+    "ImportDeclaration[source.value=/^(@\\/api|\\.\\.?(?:\\/\\.\\.)*\\/api)(\\/.+)?$/] > ImportNamespaceSpecifier",
+  message: "禁止命名空间导入 API 模块（如 `import * as ...`），以免绕过入队与模型能力边界检查。",
 };
 
 const RESTRICT_MODULE_MOCK = {
@@ -243,6 +256,8 @@ const SHADCN_RULES = {
 const SOURCE_RESTRICTIONS = [
   RESTRICT_ENQUEUE,
   RESTRICT_CAPABILITIES,
+  RESTRICT_API_ALIAS,
+  RESTRICT_API_NAMESPACE,
   RESTRICT_MODULE_MOCK,
   RESTRICT_DISCARDED_REFRESH,
   ...RESTRICT_VIEWPORT_HEIGHT,
@@ -377,6 +392,8 @@ export default tseslint.config(
         "error",
         RESTRICT_ENQUEUE,
         RESTRICT_CAPABILITIES,
+        RESTRICT_API_ALIAS,
+        RESTRICT_API_NAMESPACE,
         RESTRICT_MODULE_MOCK,
         RESTRICT_DISCARDED_REFRESH,
       ],

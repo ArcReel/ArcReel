@@ -147,7 +147,7 @@ async def test_patch_project_shared_validation_and_creative_settings(tmp_path: P
     from pydantic import ValidationError
 
     from lib.infra.api_errors import UnprocessableError
-    from server.routers.projects import UpdateProjectRequest
+    from server.routers.projects.projects import UpdateProjectRequest
     from server.services.project.project_settings_patch import patch_project_settings
 
     with pytest.raises(ValidationError):

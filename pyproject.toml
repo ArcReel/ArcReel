@@ -273,6 +273,7 @@ source_modules = [
     "server.media_tools.video_review",
     "server.media_tools.videos",
     "server.media_tools.voice_samples",
+    "server.http.episode_params",
     "server.tool_runtime",
 ]
 forbidden_modules = ["mcp"]

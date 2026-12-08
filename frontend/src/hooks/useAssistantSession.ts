@@ -7,7 +7,7 @@ import type { AttachedImage } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { SseStreamHandle } from "@/utils/sse-stream";
-import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
 import type {
   AgentSessionConfig,
   AgentSessionConfigPatch,

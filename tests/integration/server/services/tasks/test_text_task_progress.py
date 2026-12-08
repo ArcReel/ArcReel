@@ -17,8 +17,8 @@ from lib.db.models.api_call import ApiCall
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_worker import GenerationWorker
 from lib.infra.data_root_layout import DataRootLayout
-from server.routers import tasks
-from server.routers.project_events import stream_project_events
+from server.routers.generation import tasks
+from server.routers.projects.project_events import stream_project_events
 from server.services.project.project_events import ProjectEventService
 from tests.fakes import bind_session_factory, bounded_poll_clock, refuse_resume_execution
 from tests.http_capture import capture_http, request_json

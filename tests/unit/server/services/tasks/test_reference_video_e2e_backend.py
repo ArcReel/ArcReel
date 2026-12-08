@@ -17,7 +17,7 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.auth import CurrentUserInfo, get_current_user
+from server.http.auth import CurrentUserInfo, get_current_user
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest, make_video_request_facts
 from tests.fakes import (
@@ -96,7 +96,7 @@ def seeded_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Test
     assert ProjectArtifactManifestAdapter(proj_dir).get_entry(ArtifactKey.episode_script(1)) is not None
 
     from lib.project.project_manager import ProjectManager
-    from server.routers import reference_videos as router_mod
+    from server.routers.generation import reference_videos as router_mod
 
     custom_pm = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, custom_pm)

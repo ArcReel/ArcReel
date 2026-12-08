@@ -2,8 +2,8 @@
 
 ``task_type`` has no centralized backend enum: it's a plain ``String`` column
 (``lib/db/models/task.py``) populated either by fixed literal call sites
-(``server/routers/generate.py``, ``server/routers/grids.py``,
-``server/routers/reference_videos.py``, ``server/tool_runtime.py``,
+(``server/routers/generation/generate.py``, ``server/routers/generation/grids.py``,
+``server/routers/generation/reference_videos.py``, ``server/tool_runtime.py``,
 ``server/media_tools/*.py``) or dynamically from
 :data:`ASSET_SPECS` keys (``lib/project/asset_types.py``) and
 :data:`DERIVATIVE_TASK_TYPE` (``lib/project/asset_derivatives.py``).

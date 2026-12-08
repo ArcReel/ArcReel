@@ -3829,7 +3829,7 @@ class ProjectManager:
         无需额外「已关闭」布尔位，关闭态用 ``voice_notice_dismissed_at`` 时间戳与本字段
         比较即可自然表达「新版本」。
 
-        另一处戳点在 ``server/routers/assets.py::apply_to_project``：全局资产库批量导入
+        另一处戳点在 ``server/routers/assets/assets.py::apply_to_project``：全局资产库批量导入
         在单次 update_project 内一并写 characters，走不通本方法，故就地戳同一字段。
 
         Args:

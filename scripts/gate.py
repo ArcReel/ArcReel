@@ -121,7 +121,7 @@ BACKEND_TRIGGERS = (
     "frontend/src/test/contracts/*",
 )
 TRIGGERS: dict[str, tuple[str, ...]] = {
-    "backend": BACKEND_TRIGGERS,
+    "backend": (*BACKEND_TRIGGERS, "evals/*"),
     "market-core": ("packages/arcreel-market-core/*", ".python-version"),
     "catalog-core": ("packages/arcreel-catalog-core/*", ".python-version"),
     "workflows": (".github/*", ".pre-commit-config.yaml"),
@@ -285,9 +285,9 @@ BACKEND_SHARED = (
     "lib/project/data_validator.py",
     "lib/artifacts/artifact_manifest.py",
     "server/app.py",
-    "server/shutdown.py",
-    "server/i18n.py",
-    "server/remote_mcp.py",
+    "server/http/shutdown.py",
+    "server/http/i18n.py",
+    "server/mcp/remote_mcp.py",
 )
 FRONTEND_SHARED = (
     "frontend/src/i18n/*",

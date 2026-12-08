@@ -6,8 +6,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { useCostStore } from "@/stores/cost-store";
 import type { CostByType, UnpricedModel } from "@/types";
-import { costEntries, formatCostTotal, totalBreakdown } from "@/utils/cost-format";
-import { customModelSettingsPath } from "@/utils/output-truncation";
+import { costEntries, formatCostTotal, totalBreakdown } from "@/utils/providers/cost-format";
+import { customModelSettingsPath } from "@/utils/tasks/output-truncation";
 
 type MediaCallType = UnpricedModel["call_type"];
 

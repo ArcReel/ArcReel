@@ -438,7 +438,7 @@ class TestExecuteImageEditTask:
             build_storyboard_image_visual_basis,
         )
         from lib.generation.media_generator import task_image_staging_path
-        from server.routers import versions as versions_router
+        from server.routers.projects import versions as versions_router
 
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")

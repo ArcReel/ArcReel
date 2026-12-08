@@ -1,4 +1,4 @@
-"""server.routers.projects 测试共享的替身与 helper。"""
+"""server.routers.projects.projects 测试共享的替身与 helper。"""
 
 import json
 import re
@@ -43,9 +43,9 @@ class _OverviewProbe(BaseModel):
     synopsis: str
 
 
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import projects
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import projects
 from tests.auth_deps import AUTH_DEPENDENCIES
 
 

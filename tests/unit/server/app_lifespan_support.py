@@ -2,7 +2,7 @@
 
 import lib.db
 import server.app as app_module
-from server.routers import assistant as assistant_router
+from server.routers.agent import assistant as assistant_router
 
 
 async def _noop_async(*args, **kwargs):

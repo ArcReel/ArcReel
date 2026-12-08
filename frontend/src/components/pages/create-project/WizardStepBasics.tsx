@@ -2,8 +2,8 @@ import { useId, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Input } from "@/components/ui/input";
-import { GenerationRouteCards } from "@/components/shared/GenerationRouteCards";
-import { GridStoryboardBar } from "@/components/shared/GridStoryboardBar";
+import { GenerationRouteCards } from "@/components/shared/model-config/GenerationRouteCards";
+import { GridStoryboardBar } from "@/components/shared/model-config/GridStoryboardBar";
 import type { GenerationRoute } from "@/utils/generation-mode";
 import { WizardSection } from "./WizardSection";
 
