@@ -19,13 +19,17 @@ from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.episode.episode_paths import episode_drafts_dir
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 from lib.infra.path_safety import try_safe_join
-from lib.project.history_activation import activate_current_history, current_history_needs_activation
+from lib.project.history_activation import (
+    activate_current_history,
+    current_history_needs_activation,
+    finish_history_upgrade,
+)
 from lib.project.project_migration_failure import (
     MigrationFailureRecord,
     ProjectMigrationError,
     UnsupportedProjectSchemaError,
     clear_migration_failure,
-    pending_migration_record,
+    incompatible_schema_record,
     record_migration_failure,
 )
 from lib.project.project_migration_report import (
@@ -45,9 +49,8 @@ from lib.project.project_migrations.backups import (
 from lib.project.project_migrations.staged_swap import cleanup_completed_swap_dirs
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
-    MIN_SUPPORTED_APP_VERSION,
-    MIN_SUPPORTED_PROJECT_SCHEMA_VERSION,
     SQLITE_HISTORY_SCHEMA_VERSION,
+    inspect_project_schema,
     parse_project_schema_version,
     project_schema_uses_sqlite_history,
 )
@@ -159,18 +162,22 @@ def migrate_project_dir(
 ) -> bool:
     """将单个项目目录升级到 CURRENT_SCHEMA_VERSION，返回是否实际改动磁盘。
 
-    - 非项目目录 / 高于当前版本的项目返回 ``False``；
-    - 低于 ``MIN_SUPPORTED_PROJECT_SCHEMA_VERSION``（``v22`` / ``v0.40.0``）的项目在写入任何文件前
-      直接抛 :class:`UnsupportedProjectSchemaError`；
+    - 非项目目录（缺少 ``project.json``）返回 ``False``；
+    - 低于 ``MIN_SUPPORTED_PROJECT_SCHEMA_VERSION``（``v22`` / ``v0.40.0``）、高于当前版本或
+      ``schema_version`` 损坏的项目在写入任何文件前直接抛 :class:`UnsupportedProjectSchemaError`；
     - 已是当前版本时，按需将逻辑 ``versions/versions.json`` 激活进 SQLite 历史并收尾未完成的迁移报告。
     """
-    version = _load_schema_version(project_dir)
-    if version < 0:
+    status = inspect_project_schema(project_dir, current_version=CURRENT_SCHEMA_VERSION)
+    if status.state == "missing":
         return False
-    if version > CURRENT_SCHEMA_VERSION:
-        return False
-    if version < MIN_SUPPORTED_PROJECT_SCHEMA_VERSION:
-        raise UnsupportedProjectSchemaError(version)
+    if status.state in {"too_old", "too_new", "invalid"}:
+        raise UnsupportedProjectSchemaError(
+            status.version if status.version is not None else -1,
+            reason=status.reason,
+            project_name=project_dir.name,
+        )
+    assert status.version is not None
+    version = status.version
     if version == CURRENT_SCHEMA_VERSION:
         changed = False
         if (
@@ -236,6 +243,7 @@ def migrate_project_dir(
                     adjusted=adjusted,
                 ),
             )
+        finish_history_upgrade(project_dir)
     except BaseException:
         finished = outcome if version >= CURRENT_SCHEMA_VERSION else None
         if adjusted or finished is not None:
@@ -249,6 +257,7 @@ def migrate_project_dir(
 def _finish_unfinished_report(project_dir: Path) -> None:
     """项目已在当前版本、报告却仍未完成时补写成完成的报告；写不下只记日志，下次启动再补。"""
     try:
+        finish_history_upgrade(project_dir)
         complete_migration_report(project_dir, to_schema_version=CURRENT_SCHEMA_VERSION)
     except OSError as exc:
         logger.warning("无法补写未完成的迁移报告：%s（%s）", project_dir, exc)
@@ -304,14 +313,12 @@ def migrate_project_with_verdict(project_dir: Path) -> MigrationFailureRecord | 
         migrate_project_dir(project_dir)
     except UnsupportedProjectSchemaError as exc:
         logger.error(
-            "项目 %s 的结构版本为 v%d（低于最低支持版本 v%d / %s），已拒绝自动迁移且未修改任何文件：%s",
+            "项目 %s 的结构版本不兼容（schema_version=%d），已拒绝自动迁移且未修改任何文件：%s",
             project_dir.name,
             exc.schema_version,
-            exc.min_supported_version,
-            MIN_SUPPORTED_APP_VERSION,
-            exc,
+            exc.violation,
         )
-        return pending_migration_record(exc.schema_version)
+        return incompatible_schema_record(exc.schema_version, exc.violation)
     except Exception as exc:
         logger.error("迁移失败 %s: %s", project_dir.name, exc)
         _append_error_log(project_dir, traceback.format_exc())
@@ -337,13 +344,16 @@ def run_project_migrations(projects_dir: Path) -> MigrationSummary:
         return summary
 
     for child in list_project_dirs(projects_dir):
-        version = _load_schema_version(child)
-        if version < 0:
+        status = inspect_project_schema(child, current_version=CURRENT_SCHEMA_VERSION)
+        if status.state == "missing":
             continue
         try:
-            if version > CURRENT_SCHEMA_VERSION:
-                summary.skipped.append(child.name)
+            if status.state in {"too_old", "too_new", "invalid"}:
+                migrate_project_with_verdict(child)
+                summary.failed.append(child.name)
                 continue
+            assert status.version is not None
+            version = status.version
             if version == CURRENT_SCHEMA_VERSION and not (
                 project_schema_uses_sqlite_history(version) and current_history_needs_activation(child)
             ):
@@ -370,7 +380,10 @@ def cleanup_stale_backups(projects_dir: Path, max_age_days: int = 7) -> None:
     cutoff = time.time() - max_age_days * 86400
     cleanup_completed_swap_dirs(projects_dir, cutoff)
     for project_dir in list_project_dirs(projects_dir):
-        schema_version = _load_schema_version(project_dir)
+        status = inspect_project_schema(project_dir, current_version=CURRENT_SCHEMA_VERSION)
+        if status.state != "supported" or status.version != CURRENT_SCHEMA_VERSION:
+            continue
+        schema_version = status.version
         project_backup_versions = tuple(
             version for version in range(CURRENT_SCHEMA_VERSION) if version < schema_version
         )

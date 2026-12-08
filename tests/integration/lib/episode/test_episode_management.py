@@ -57,7 +57,7 @@ def _project_dir(tmp_path: Path, episodes: list[dict], *, high_water: int | None
     (project_dir / "source").mkdir(parents=True)
     (project_dir / "source" / "a.txt").write_text(A, encoding="utf-8")
     project = {
-        "schema_version": 3,
+        "schema_version": 22,
         "title": "测试项目",
         "content_mode": "narration",
         "generation_mode": "storyboard",

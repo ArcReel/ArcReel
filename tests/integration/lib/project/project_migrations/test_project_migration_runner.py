@@ -11,12 +11,14 @@ import pytest
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.i18n import _ as translate_key
 from lib.infra.api_errors import ConflictError
+from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
     MIGRATION_FAILURE_FILENAME,
     UnsupportedProjectSchemaError,
     load_migration_verdict,
+    record_migration_failure,
 )
 from lib.project.project_migration_guard import assert_project_migration_ok
 from lib.project.project_migrations.runner import (
@@ -27,6 +29,7 @@ from lib.project.project_migrations.runner import (
     run_project_migrations,
 )
 from lib.project.project_schema import MIN_SUPPORTED_APP_VERSION, MIN_SUPPORTED_PROJECT_SCHEMA_VERSION
+from lib.workflow.workflow_state import WorkflowStateService
 from server.services.project.project_archive import (
     ARCHIVE_MANIFEST_NAME,
     ProjectArchiveService,
@@ -160,9 +163,10 @@ def test_skip_non_project_dirs(tmp_projects: Path):
     assert "global_assets" not in summary.migrated
 
 
-def test_corrupted_schema_version_skipped_not_abort(tmp_projects: Path):
-    """schema_version 不可解析的项目按损坏跳过：不盖戳、不中断其他项目迁移。"""
-    _write_project(tmp_projects, "broken", {"schema_version": "corrupted"})
+def test_corrupted_schema_version_rejected_readonly_not_abort(tmp_projects: Path):
+    """schema_version 不可解析的项目只读拒绝：不改盘、不写失败记录、不中断其他项目迁移。"""
+    broken_dir = _write_project(tmp_projects, "broken", {"schema_version": "corrupted"})
+    before = _snapshot_tree(broken_dir)
     ok_dir = tmp_projects / "ok"
     (ok_dir / "versions").mkdir(parents=True)
     (ok_dir / "project.json").write_text(
@@ -173,31 +177,196 @@ def test_corrupted_schema_version_skipped_not_abort(tmp_projects: Path):
 
     summary = run_project_migrations(tmp_projects)
 
-    assert "broken" not in summary.migrated + summary.failed + summary.skipped
+    assert summary.failed == ["broken"]
     assert summary.migrated == ["ok"]
-    data = json.loads((tmp_projects / "broken" / "project.json").read_text(encoding="utf-8"))
-    assert data["schema_version"] == "corrupted"
+    assert _snapshot_tree(broken_dir) == before
+    assert not (broken_dir / MIGRATION_FAILURE_FILENAME).exists()
     assert SQLiteHistory(ok_dir).is_enabled()
 
 
-def test_numeric_string_schema_version_is_not_classified_as_current(tmp_projects: Path):
-    """数字字符串也是损坏的持久化版本，不能被误判为已完成迁移。"""
-    _write_project(tmp_projects, "numeric-string", {"schema_version": str(CURRENT_SCHEMA_VERSION)})
+@pytest.mark.parametrize(
+    ("name", "bad_schema"),
+    [
+        ("future-v23", CURRENT_SCHEMA_VERSION + 1),
+        ("numeric-string", str(CURRENT_SCHEMA_VERSION)),
+        ("empty", ""),
+        ("bool-true", True),
+        ("bool-false", False),
+    ],
+)
+def test_future_and_corrupt_schema_version_rejected_across_scanner_guard_summary_and_retry(
+    tmp_projects: Path, name: str, bad_schema: object
+):
+    """未来版本（v23）与非整数/损坏 schema_version 在扫描、只读摘要、写守卫与重试中均只读拒绝且不写 .migration_failure.json。"""
+    project_dir = _write_project(
+        tmp_projects,
+        name,
+        {"schema_version": bad_schema, "name": name, "title": "Bad Schema", "episodes": []},
+    )
+    before = _snapshot_tree(project_dir)
 
     summary = run_project_migrations(tmp_projects)
+    assert summary.failed == [name]
+    assert summary.skipped == []
+    assert summary.migrated == []
+    assert not (project_dir / MIGRATION_FAILURE_FILENAME).exists()
+    assert _snapshot_tree(project_dir) == before
 
-    assert "numeric-string" not in summary.migrated + summary.failed + summary.skipped
+    verdict = load_migration_verdict(project_dir)
+    assert verdict is not None
+    assert verdict.reason
+    pm = ProjectManager(tmp_projects.parent)
+    project_summary = WorkflowStateService(pm).get_project_summary(name, currency="registered")
+    assert project_summary.needs_repair is True
+    assert project_summary.repair_reason == verdict.reason
+
+    with pytest.raises(ConflictError) as conflict:
+        assert_project_migration_ok(name, pm=pm)
+    assert conflict.value.key == MIGRATION_FAILURE_CODE
+
+    retry_verdict = migrate_project_with_verdict(project_dir)
+    assert retry_verdict is not None
+    assert retry_verdict.reason == verdict.reason
+    assert not (project_dir / MIGRATION_FAILURE_FILENAME).exists()
+    assert _snapshot_tree(project_dir) == before
 
 
-def test_falsy_or_bool_schema_version_skipped_not_v0(tmp_projects: Path):
-    """空串 / bool 等不可解析版本号按损坏跳过，不误当 v0。"""
-    for name, bad in [("empty", ""), ("bool-true", True), ("bool-false", False)]:
-        _write_project(tmp_projects, name, {"schema_version": bad})
+def test_schema_incompatibility_takes_precedence_over_stale_migration_failure(tmp_projects: Path):
+    """陈旧的 .migration_failure.json 不得掩盖 < v22 项目的 v0.40.0 升级指引。"""
+    project_dir = _write_project(tmp_projects, "legacy", {"schema_version": 21, "name": "legacy", "episodes": []})
+    record_migration_failure(project_dir, RuntimeError("old v21 transient failure"), schema_version=21)
 
-    summary = run_project_migrations(tmp_projects)
+    verdict = load_migration_verdict(project_dir)
+    assert verdict is not None
+    assert verdict.schema_version == 21
+    assert MIN_SUPPORTED_APP_VERSION in verdict.reason
+    assert "old v21 transient failure" not in verdict.reason
 
-    for name in ("empty", "bool-true", "bool-false"):
-        assert name not in summary.migrated + summary.failed + summary.skipped
+
+@pytest.mark.parametrize("bad_schema", [21, CURRENT_SCHEMA_VERSION + 1, str(CURRENT_SCHEMA_VERSION)])
+def test_project_manager_writes_refuse_incompatible_schema_without_touching_disk(
+    tmp_projects: Path, bad_schema: object
+):
+    """ProjectManager 写入口在取锁和写盘前拒绝 < v22 / > v22 / 损坏 schema_version，不留任何锁文件或目录改动。"""
+    project_dir = _write_project(
+        tmp_projects,
+        "blocked",
+        {"schema_version": bad_schema, "name": "blocked", "title": "Blocked", "episodes": []},
+    )
+    before = _snapshot_tree(project_dir)
+    pm = ProjectManager(tmp_projects.parent)
+
+    with pytest.raises(UnsupportedProjectSchemaError):
+        pm.save_project("blocked", {"schema_version": CURRENT_SCHEMA_VERSION, "title": "Mutated"})
+    with pytest.raises(UnsupportedProjectSchemaError):
+        pm.update_project("blocked", lambda project: project.update(title="Mutated"))
+    with pytest.raises(UnsupportedProjectSchemaError):
+        pm.save_script("blocked", {"episode": 1, "scenes": []}, "episode_1.json")
+    with pytest.raises(UnsupportedProjectSchemaError), pm.locked_script("blocked", "episode_1.json"):
+        pass
+
+    assert _snapshot_tree(project_dir) == before
+    assert not (project_dir / ".project.json.lock").exists()
+    assert not (project_dir / "scripts").exists()
+
+
+def test_structural_trash_restore_preserves_v21_snapshot_and_raises(tmp_projects: Path):
+    """回收站记录内嵌 v21 结构快照时直接抛出 UnsupportedProjectSchemaError，不降级、不消费记录。"""
+    project_dir = _write_project(
+        tmp_projects,
+        "demo",
+        {"schema_version": CURRENT_SCHEMA_VERSION, "name": "demo", "characters": {}, "episodes": []},
+    )
+    asset_file = project_dir / "assets" / "characters" / "hero.png"
+    asset_file.parent.mkdir(parents=True)
+    asset_file.write_bytes(b"png-bytes")
+    record = project_trash.record_deletion(
+        project_dir,
+        {"kind": "asset", "asset_type": "character", "name": "Hero"},
+        ["assets/characters/hero.png"],
+        snapshot=True,
+        before={
+            "project.json": json.dumps(
+                {
+                    "schema_version": 21,
+                    "name": "demo",
+                    "characters": {"Hero": {"name": "Hero", "character_sheet": "assets/characters/hero.png"}},
+                    "episodes": [],
+                }
+            ).encode("utf-8"),
+        },
+        histories={},
+    )
+    trash_before = _snapshot_tree(project_trash.trash_dir(project_dir))
+    project_json_before = (project_dir / "project.json").read_bytes()
+
+    with pytest.raises(UnsupportedProjectSchemaError) as excinfo:
+        project_trash.restore(project_dir, record.id)
+
+    assert excinfo.value.schema_version == 21
+    assert MIN_SUPPORTED_APP_VERSION in str(excinfo.value)
+    assert [r.id for r in project_trash.list_records(project_dir)] == [record.id]
+    assert not asset_file.exists()
+    assert _snapshot_tree(project_trash.trash_dir(project_dir)) == trash_before
+    assert (project_dir / "project.json").read_bytes() == project_json_before
+
+
+@pytest.mark.parametrize(
+    ("case_name", "entries", "expected_error_key"),
+    [
+        (
+            "non-object-json",
+            [("demo/project.json", "[]"), ("demo/versions/versions.json", "{}")],
+            "arch_zip_unparsable_member",
+        ),
+        (
+            "directory-entry",
+            [("demo/project.json/", b""), ("demo/versions/versions.json", "{}")],
+            "arch_zip_unparsable_member",
+        ),
+        (
+            "nested-under-project-json-dir",
+            [("demo/project.json/nested.txt", "x"), ("demo/versions/versions.json", "{}")],
+            "arch_zip_unparsable_member",
+        ),
+        (
+            "duplicate-project-json",
+            [
+                ("demo/project.json", json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "title": "First"})),
+                ("demo/project.json", json.dumps({"schema_version": 21, "title": "Second"})),
+                ("demo/versions/versions.json", "{}"),
+            ],
+            "arch_multiple_project_json",
+        ),
+    ],
+)
+def test_zip_preflight_rejects_malformed_or_duplicate_project_json_before_extraction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case_name: str,
+    entries: list[tuple[str, str | bytes]],
+    expected_error_key: str,
+):
+    """ZIP 预检拒绝非对象 project.json、目录型 project.json/ 与重复 project.json，返回 400 且绝不解包。"""
+    archive_path = tmp_path / f"{case_name}.zip"
+    with zipfile.ZipFile(archive_path, "w") as zf:
+        for arcname, payload in entries:
+            zf.writestr(arcname, payload)
+
+    pm = ProjectManager(tmp_path / "data")
+    service = ProjectArchiveService(pm)
+
+    def _forbid_extract(*_args, **_kwargs):
+        raise AssertionError("extraction must not run when preflight fails")
+
+    monkeypatch.setattr(service, "_extract_archive_root", _forbid_extract)
+
+    with pytest.raises(ProjectArchiveValidationError) as excinfo:
+        service.import_project_archive(archive_path)
+
+    assert excinfo.value.status_code == 400
+    assert [err.key for err in excinfo.value.errors] == [expected_error_key]
+    assert pm.list_projects() == []
 
 
 def test_error_isolated_not_abort(tmp_projects: Path):
@@ -307,31 +476,3 @@ def test_cleanup_reclaims_every_backup_the_draft_rename_leaves_behind(tmp_projec
     cleanup_stale_backups(tmp_projects, max_age_days=7)
 
     assert [backup for backup in backups if backup.exists()] == []
-
-
-def test_failed_retry_does_not_duplicate_an_identical_project_backup(tmp_projects: Path, monkeypatch):
-    """同一起点版本、内容相同的 project.json 只留一份备份；内容变了才新增。"""
-    p = _write_project(tmp_projects, "p1", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1"})
-    monkeypatch.setattr("lib.project.project_migrations.runner.CURRENT_SCHEMA_VERSION", CURRENT_SCHEMA_VERSION + 1)
-
-    def bad(_d):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr("lib.project.project_migrations.runner.MIGRATORS", {CURRENT_SCHEMA_VERSION: bad})
-    for _ in range(3):
-        with pytest.raises(RuntimeError):
-            migrate_project_dir(p)
-    assert len(list(p.glob(f"project.json.bak.v{CURRENT_SCHEMA_VERSION}-*"))) == 1
-
-    (p / "project.json").write_text(
-        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1", "title": "改过"}),
-        encoding="utf-8",
-    )
-    with pytest.raises(RuntimeError):
-        migrate_project_dir(p)
-    backups = sorted(p.glob(f"project.json.bak.v{CURRENT_SCHEMA_VERSION}-*"))
-    assert len(backups) == 2
-    assert {b.read_bytes() for b in backups} == {
-        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1"}, ensure_ascii=False).encode(),
-        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "p1", "title": "改过"}).encode(),
-    }

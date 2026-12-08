@@ -108,7 +108,13 @@ from lib.project.asset_types import (
     validate_asset_name,
 )
 from lib.project.project_change_hints import emit_project_change_hint
-from lib.project.project_schema import parse_project_schema_version
+from lib.project.project_migration_failure import assert_project_dir_schema_compatible
+from lib.project.project_schema import (
+    CURRENT_PROJECT_SCHEMA_VERSION,
+    inspect_project_schema,
+    parse_project_schema_version,
+    project_dir_has_supported_schema,
+)
 from lib.project.script_entry_cleanup import archive_script_overwrite, trash_entries
 from lib.project.task_project_claim import ensure_task_project_claim
 from lib.references.reference_catalog import derivative_reference
@@ -488,7 +494,13 @@ class ProjectManager:
                 for subdir in self.SUBDIRS:
                     (project_dir / subdir).mkdir(exist_ok=True)
                 if publish:
-                    atomic_write_json(project_dir / self.PROJECT_FILE, {"content_mode": content_mode})
+                    atomic_write_json(
+                        project_dir / self.PROJECT_FILE,
+                        {
+                            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                            "content_mode": content_mode,
+                        },
+                    )
                 self.sync_agent_profile(project_dir, content_mode=content_mode)
                 yield project_dir
             except Exception:
@@ -644,6 +656,23 @@ class ProjectManager:
         )
         for project_dir in list_project_dirs(self.projects_dir):
             try:
+                schema_status = inspect_project_schema(project_dir)
+                if schema_status.state != "supported":
+                    if schema_status.state == "invalid":
+                        logger.warning(
+                            "Skip profile sync for corrupt project %s: %s",
+                            project_dir.name,
+                            schema_status.reason,
+                        )
+                        totals["failed_projects"] += 1
+                    else:
+                        logger.info(
+                            "Skip profile sync for incompatible schema project %s: %s",
+                            project_dir.name,
+                            schema_status.reason,
+                        )
+                        totals["skipped"] += 1
+                    continue
                 result = self.sync_agent_profile(project_dir)
                 for key in _STAT_KEYS_TO_AGGREGATE:
                     if key in result:
@@ -674,7 +703,7 @@ class ProjectManager:
             raise ValueError(f"非法项目名称: '{name}'") from exc
         if not project_dir.exists():
             raise FileNotFoundError(f"项目 '{name}' 不存在")
-        if history_recovery_required(project_dir):
+        if history_recovery_required(project_dir) and project_dir_has_supported_schema(project_dir):
             with project_metadata_lock(project_dir):
                 pass
         return project_dir
@@ -1079,6 +1108,9 @@ class ProjectManager:
 
         写回经「不更坏」结构校验；与 :meth:`update_project_locked` 一样不做失败回滚，也不发变更提示。
         """
+        assert_project_dir_schema_compatible(
+            self.get_project_path(project_name), allow_missing=True, project_name=project_name
+        )
         norm = self.normalize_script_filename(script_filename)
         script, _migrated = self._read_script_unlocked(project_name, norm)
         before = copy.deepcopy(script)
@@ -1422,13 +1454,12 @@ class ProjectManager:
         return script
 
     def _read_script_unlocked(self, project_name: str, filename: str) -> tuple[dict, bool]:
-        """裸读剧本并就地跑存量迁移，返回 ``(剧本, 是否发生迁移)``；**不取剧本锁**。
+        """裸读剧本并就地跑内存兼容性归一化，返回 ``(剧本, 是否发生归一化)``；**不取剧本锁、不写盘**。
 
-        取锁与回写的责任在调用方，三类调用方共用：
+        取锁与回写的责任在调用方，两类调用方共用：
         - 已持有 `_script_lock` 的读-改-写（`locked_script` 一族、写盘统一入口的集元数据同步）
-          ——它们退出时照常写回，迁移结果随之落盘；此处二次取同一把 flock 会同进程自死锁。
-        - `load_script` 的无锁探测——未发生迁移就直接返回，不为读剧本引入锁竞争。
-        - `load_script` 取锁后的重读——回写前在锁内重新取一次最新内容。
+          ——它们退出时照常写回，归一化结果随之落盘；此处二次取同一把 flock 会同进程自死锁。
+        - `load_script` / `load_script_readonly` 的只读读取——无锁读取并仅在内存返回归一化结果，不改写磁盘。
         """
         project_dir = self.get_project_path(project_name)
         filename = self.normalize_script_filename(filename)
@@ -1922,6 +1953,7 @@ class ProjectManager:
         更换 inode 后锁失效的问题。
         """
         project_file = self._get_project_file_path(project_name)
+        assert_project_dir_schema_compatible(project_file.parent, allow_missing=True, project_name=project_name)
         with project_metadata_lock(project_file.parent):
             yield
 
@@ -2034,7 +2066,9 @@ class ProjectManager:
         `./episode_1.json` 与 `episode_1.json` 解析到同一个 real path 却拿到
         不同锁、从而绕过互斥的别名问题。
         """
-        scripts_dir = self.get_project_path(project_name) / "scripts"
+        project_dir = self.get_project_path(project_name)
+        assert_project_dir_schema_compatible(project_dir, allow_missing=True, project_name=project_name)
+        scripts_dir = project_dir / "scripts"
         scripts_dir.mkdir(parents=True, exist_ok=True)
         script_filename = self.normalize_script_filename(script_filename)
         real = Path(self._safe_subpath(scripts_dir, script_filename))
@@ -2053,6 +2087,7 @@ class ProjectManager:
             保存的文件路径
         """
         project_file = self._get_project_file_path(project_name)
+        assert_project_dir_schema_compatible(project_file.parent, allow_missing=True, project_name=project_name)
 
         self._migrate_legacy_resolution_on_save(project)
         self._touch_metadata(project)
@@ -2111,6 +2146,9 @@ class ProjectManager:
 
         读、改、规整后原子写回并返回写回的项目元数据；不做失败回滚，也不发变更提示。
         """
+        assert_project_dir_schema_compatible(
+            self.get_project_path(project_name), allow_missing=True, project_name=project_name
+        )
         project = self._read_project_raw_unlocked(project_name)
         self._apply_project_mutation_unlocked(project_name, project, mutate_fn)
         atomic_write_json(self._get_project_file_path(project_name), project)

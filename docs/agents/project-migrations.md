@@ -5,10 +5,10 @@
 ## 兼容基线（`v0.40.0` / schema `v22`）
 
 - 最低支持的项目结构版本固定为 `MIN_SUPPORTED_PROJECT_SCHEMA_VERSION = 22`（对应 ArcReel `v0.40.0`，定义于 [project_schema.py](../../lib/project/project_schema.py)）。
-- 历史 `v0 → v21` 项目迁移步已随 1.0.0 兼容基线裁剪移除。遇到 `schema_version < 22`（或缺少 `schema_version`）的项目目录与离线 ZIP 归档时，必须在**修改磁盘上任何文件之前**拒绝：
-  - 启动扫描 / `migrate_project_dir` 抛出 `UnsupportedProjectSchemaError`；`migrate_project_with_verdict` 记录日志并返回待迁移判定，不向项目目录写入 `.migration_failure.json` 或任何备份文件。
-  - ZIP 归档导入（[project_archive.py](../../server/services/project/project_archive.py)）在解包到临时目录前即读取包内 `project.json` 校验 `schema_version`，低于 22 时返回本地化 400 错误（`arch_project_schema_too_old`），引导用户先通过 `v0.40.0` 升级后再导入 `1.0.0`。
-- 逻辑 `versions/versions.json` → `versions/history.sqlite3` 的运行期激活不属于历史迁移，独立位于 [history_activation.py](../../lib/project/history_activation.py)（`activate_current_history`、`current_history_needs_activation`），供 `v22+` 启动扫描、ZIP 归档导入与回收站恢复共用。
+- 历史 `v0 → v21` 项目迁移步已随 1.0.0 兼容基线裁剪移除。遇到 `schema_version < 22`（含缺少 `schema_version`）、高于当前版本（`> CURRENT_PROJECT_SCHEMA_VERSION`）或 `schema_version` 损坏的项目目录与离线 ZIP 归档时，必须在**修改磁盘上任何文件之前**拒绝：
+  - 启动扫描（含编码检测、Agent 配置同步与过期备份清理）与 `migrate_project_dir` 均不改写磁盘；`migrate_project_dir` 抛出 `UnsupportedProjectSchemaError`；`migrate_project_with_verdict` 记录日志并返回只读阻断裁决，不向项目目录写入 `.migration_failure.json` 或任何备份文件。
+  - ZIP 归档导入（[project_archive.py](../../server/services/project/project_archive.py)）在解包到临时目录前即校验归档内存在唯一常规 `project.json` 对象及其 `schema_version`，低于 22 时返回本地化 400 错误（`arch_project_schema_too_old`），引导用户先通过 `v0.40.0` 升级后再导入 `1.0.0`。
+- 逻辑 `versions/versions.json` → `versions/history.sqlite3` 的运行期激活不属于历史迁移：启动扫描与回收站恢复通过 [history_activation.py](../../lib/project/history_activation.py)（`activate_current_history`、`current_history_needs_activation`，以及承接 `v0.40.0` 遗留 `.history-v20.pending.json` 收尾的 `finish_history_upgrade`）完成激活；ZIP 归档导入则在暂存区内通过 `SQLiteHistory.create(SQLiteHistory.read_exchange(...))` 直接重建 `versions/history.sqlite3`。
 
 ## 新增迁移步（`v22 → v23` 及以后）
 

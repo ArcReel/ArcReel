@@ -26,7 +26,8 @@ from lib.generation.generation_queue import ActiveTaskRequestConflict
 from lib.generation.generation_queue_client import TaskSpecValidationError
 from lib.generation.task_failure import failure_message_key
 from lib.i18n import render_generation_input_error, render_message
-from lib.infra.api_errors import ApiError, UnprocessableError
+from lib.infra.api_errors import ApiError, ConflictError, UnprocessableError
+from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE, UnsupportedProjectSchemaError
 from lib.script.script_editor import ScriptEditError
 from server.i18n import get_translator, request_display_names
 from server.services.project.episode_display import item_location, present_request_diagnostics, with_problem_locations
@@ -152,6 +153,16 @@ def register_error_handlers(
         return JSONResponse(
             status_code=409,
             content={"detail": detail},
+        )
+
+    @app.exception_handler(UnsupportedProjectSchemaError)
+    async def _handle_unsupported_project_schema(request: Request, exc: UnsupportedProjectSchemaError) -> JSONResponse:
+        project_name = (
+            exc.project_name or request.path_params.get("project_name") or request.path_params.get("name") or ""
+        )
+        return await _handle_api_error(
+            request,
+            ConflictError(MIGRATION_FAILURE_CODE, name=project_name, reason=exc.violation),
         )
 
     @app.exception_handler(ScriptEditError)

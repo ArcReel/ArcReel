@@ -61,7 +61,7 @@ def _project_dir(tmp_path: Path, episodes: list[dict], *, files=("a.txt", "b.txt
     for name in files:
         (project_dir / "source" / name).write_text(TEXTS[name], encoding="utf-8")
     project = {
-        "schema_version": 3,
+        "schema_version": 22,
         "title": "测试项目",
         "content_mode": "narration",
         "generation_mode": "storyboard",

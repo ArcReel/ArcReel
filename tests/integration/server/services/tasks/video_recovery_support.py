@@ -12,6 +12,7 @@ from lib.db.models.task import Task
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.reference_video.execution_checkpoint import (
     StagedProviderMedia,
     StoryboardSubmissionCheckpoint,
@@ -52,6 +53,7 @@ def configure_chain_project(session_factory, tmp_path: Path, monkeypatch) -> Pat
     (project_dir / "project.json").write_text(
         json.dumps(
             {
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "content_mode": "narration",
                 "default_duration": 8,
                 "aspect_ratio": "9:16",

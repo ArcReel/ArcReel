@@ -57,6 +57,7 @@ from lib.infra.loop_stall_probe import start_loop_stall_probe, stop_loop_stall_p
 from lib.infra.path_safety import try_safe_join
 from lib.material.maintenance import start_material_maintenance
 from lib.project.project_migrations import cleanup_stale_backups, run_project_migrations
+from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.source_loader.migration import migrate_project_source_encoding, migrate_project_source_encoding_once
 from server.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
 from server.cors_config import resolve_cors_policy
@@ -170,6 +171,8 @@ async def _migrate_source_encoding_on_startup(
         return summary
 
     for project_dir in list_project_dirs(projects_dir):
+        if not project_dir_has_supported_schema(project_dir):
+            continue
         summary[project_dir.name] = await asyncio.to_thread(
             migrate_project_source_encoding_once, project_dir, migrate=migrate
         )

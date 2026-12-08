@@ -106,6 +106,7 @@ def _write_legacy_project(tmp_path: Path) -> tuple[ProjectManager, dict]:
     (projects_root / "demo" / "project.json").write_text(
         json.dumps(
             {
+                "schema_version": 22,
                 "title": "T",
                 "content_mode": "narration",
                 "generation_mode": "reference_video",

@@ -75,6 +75,7 @@ from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.asset_types import asset_name_comparison_key
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import EmptySourceError, EpisodeScriptReboundError, get_project_manager
+from lib.project.project_migration_failure import UnsupportedProjectSchemaError
 from lib.prompts.style_templates import is_known_template, resolve_template_prompt
 from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item_after, script_revision
@@ -1101,7 +1102,7 @@ async def get_agent_profile_status(name: str, _t: Translator):
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
-@router.post("/projects/{name}/agent-profile/reset")
+@router.post("/projects/{name}/agent-profile/reset", dependencies=[Depends(require_project_migration_ok)])
 async def reset_agent_profile(name: str, _t: Translator):
     """Destructively restore the project Agent Profile to current built-ins."""
 
@@ -1120,14 +1121,14 @@ async def reset_agent_profile(name: str, _t: Translator):
         return await run_sync_transaction(_sync)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except ApiError:
+    except ApiError, UnsupportedProjectSchemaError:
         raise
     except Exception as exc:
         logger.exception("重置项目 Agent profile 失败: project=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
-@router.patch("/projects/{name}")
+@router.patch("/projects/{name}", dependencies=[Depends(require_project_migration_ok)])
 async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     """更新项目元数据"""
     from server.services.project.project_settings_patch import patch_project_settings
@@ -1150,7 +1151,7 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
         if exc.diagnostic is not None:
             raise
         raise HTTPException(status_code=exc.status_code, detail=_t(exc.key, **exc.params)) from exc
-    except HTTPException, ApiError, ModelNotInCatalogError:
+    except HTTPException, ApiError, ModelNotInCatalogError, UnsupportedProjectSchemaError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")
@@ -2111,7 +2112,7 @@ async def generate_overview(name: str, _t: Translator):
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
-@router.patch("/projects/{name}/overview")
+@router.patch("/projects/{name}/overview", dependencies=[Depends(require_project_migration_ok)])
 async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator):
     """更新项目概述（手动编辑）"""
     try:
@@ -2140,7 +2141,7 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
         return await run_sync_transaction(_sync)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except HTTPException, ApiError:
+    except HTTPException, ApiError, UnsupportedProjectSchemaError:
         raise
     except Exception as exc:
         logger.exception("请求处理失败")

@@ -5,6 +5,7 @@ consume this module to ensure current-schema projects (v22+) have an active
 ``versions/history.sqlite3`` database and no conflicting leftover exchange file.
 """
 
+import json
 from pathlib import Path
 
 from lib.artifacts.formal_write import project_metadata_lock
@@ -13,6 +14,9 @@ from lib.infra.project_write_journal import has_sqlite_history
 from lib.project.project_migration_report import MigrationAdjustment, extend_migration_report
 from lib.project.project_migrations.backups import ensure_versioned_backup, set_aside_as_kept_copy
 from lib.project.project_schema import SQLITE_HISTORY_SCHEMA_VERSION
+
+_CONFLICT_MARKER = ".history-conflict-v20.pending.json"
+_HISTORY_MARKER = ".history-v20.pending.json"
 
 
 def _assert_no_history_symlinks(*paths: Path) -> None:
@@ -69,7 +73,27 @@ def activate_current_history(project_dir: Path, *, record: list[MigrationAdjustm
         return True
 
 
+def finish_history_upgrade(project_dir: Path) -> None:
+    """Finalize any ``.history-v20.pending.json`` checkpoint carried over from ``v0.40.0``."""
+    pending = project_dir / _HISTORY_MARKER
+    if not pending.exists():
+        return
+    with project_metadata_lock(project_dir, journal=False):
+        if not pending.exists():
+            return
+        if pending.is_symlink():
+            raise ValueError("unexpected history marker symlink")
+        checkpoint = json.loads(pending.read_bytes())
+        extend_migration_report(
+            project_dir, adjusted=[MigrationAdjustment.model_validate(raw) for raw in checkpoint["adjusted"]]
+        )
+        conflict = project_dir / _CONFLICT_MARKER
+        conflict.unlink(missing_ok=True)  # hard-delete: infra -- completed conflict recovery marker
+        pending.unlink()  # hard-delete: infra -- completed migration marker
+
+
 __all__ = [
     "activate_current_history",
     "current_history_needs_activation",
+    "finish_history_upgrade",
 ]

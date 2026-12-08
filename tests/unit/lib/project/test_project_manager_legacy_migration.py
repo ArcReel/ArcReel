@@ -5,6 +5,7 @@ import json
 import pytest
 
 from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
 
 @pytest.fixture
@@ -14,6 +15,7 @@ def pm_tmp(tmp_path):
     (pm.projects_dir / "demo" / "project.json").write_text(
         json.dumps(
             {
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "video_model_settings": {"veo-3.1": {"resolution": "1080p"}},
             }
         )
