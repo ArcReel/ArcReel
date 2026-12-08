@@ -136,7 +136,7 @@ def _run_alembic_cli(database_url: str, *args: str) -> None:
 def _postgres_url_from_env() -> str | None:
     for var in ("DATABASE_URL", "TEST_DATABASE_URL"):
         raw = os.environ.get(var, "").strip()
-        if raw.startswith("postgresql"):
+        if raw.startswith("postgresql+asyncpg://"):
             return raw
     return None
 
@@ -542,7 +542,19 @@ async def _assert_post_upgrade_contracts(
         )
         assert [int(r["seq"]) for r in backfilled_events] == list(range(len(backfilled_events)))
         parsed_backfilled = [_decode_json(r["payload"]) for r in backfilled_events]
-        assert any(event.get("parent_tool_use_id") == "toolu_sub_01" for event in parsed_backfilled)
+        subagent_events = [e for e in parsed_backfilled if e.get("parent_tool_use_id") == "toolu_sub_01"]
+        assert any(
+            e.get("uuid") == "msg-sub-u1"
+            and e.get("type") == "user"
+            and any("Draft opening harbor shot details." in str(b.get("text", "")) for b in e.get("content", []))
+            for e in subagent_events
+        )
+        assert any(
+            e.get("uuid") == "msg-sub-a1"
+            and e.get("type") == "assistant"
+            and any("Lin stands by the dawn harbor pier." in str(b.get("text", "")) for b in e.get("content", []))
+            for e in subagent_events
+        )
         assert any(
             event.get("type") == "assistant"
             and any("harbor opening plan is complete" in str(b.get("text", "")) for b in event.get("content", []))

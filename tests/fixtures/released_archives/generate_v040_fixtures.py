@@ -11,6 +11,8 @@ Run inside a clean v0.40.0 checkout exported from commit 199a2831a976dd4f3d98f0e
 
 Pass ``--postgres-url`` to seed an empty PostgreSQL database with identical v0.40.0 rows
 and export ``arcreel_postgres.sql`` (via local ``pg_dump`` or ``--pg-dump-docker-container``).
+
+Prerequisites on ``PATH``: ``ffprobe`` and ``ffmpeg`` with ``libx264`` encoder support.
 """
 
 import argparse
@@ -696,6 +698,7 @@ def _pack_project_dir(project_dir: Path, zip_path: Path) -> None:
 def _generate_project_archives(output_dir: Path, work_dir: Path) -> dict[str, Any]:
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     os.environ["ARCREEL_DATA_DIR"] = str(work_dir)
+    os.environ["ARCREEL_PROFILE_DIR"] = str(Path.cwd() / "agent_runtime_profile")
 
     pm_mod = importlib.import_module("lib.project.project_manager")
     vm_mod = importlib.import_module("lib.artifacts.version_manager")
@@ -968,7 +971,10 @@ def _generate_project_archives(output_dir: Path, work_dir: Path) -> dict[str, An
 
     export_service = archive_mod.ProjectArchiveService(pm)
     exported_path, _download_name = export_service.export_project(_PROJECT_NAME, scope="full")
-    shutil.copy2(exported_path, output_dir / "export-full-v22.zip")
+    try:
+        shutil.copy2(exported_path, output_dir / "export-full-v22.zip")
+    finally:
+        Path(exported_path).unlink(missing_ok=True)
 
     pm.delete_asset(_PROJECT_NAME, "characters", "Chen")
     del_res = ep_del_mod.delete_episode(pm, _PROJECT_NAME, 2)
@@ -1035,6 +1041,7 @@ def main() -> None:
 
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["ARCREEL_PROFILE_DIR"] = str(Path.cwd() / "agent_runtime_profile")
 
     with tempfile.TemporaryDirectory(prefix="arcreel-v040-gen-") as td:
         work_dir = Path(td)

@@ -33,7 +33,8 @@
    - 在 `v0.40.0` 源码下以 `ProjectManager` 创建旁白项目 `golden-v040`（2 位角色 `Lin`/`Chen`、1 个场景 `Harbor`、2 集脚本及源文），经 `VersionManager` 写入历史版本（含 `audio/E1S1` 的 v1/v2 双版本和 `videos/E1S1` 上传版本），经 `register_current_artifact` 注册 8 条正式产物清单，压实 `versions/history.sqlite3` 后打包完整目录快照（保留 `.claude/` 等全部 profile 文件，仅排除 `*.lock` 与 SQLite sidecar）；随后调用 `ProjectArchiveService.export_project("golden-v040", scope="full")` 生成 `export-full-v22.zip`；最后调用 `ProjectManager.delete_asset` 删除角色 `Chen`、`delete_episode` 删除第 2 集并打包含 `.arcreel/trash/` 的 `project-trash-v22.zip`。
    - 核验用例：[test_v040_golden_project_fixtures.py](../../integration/server/services/project/test_v040_golden_project_fixtures.py)。单独运行：`uv run python -m pytest -v tests/integration/server/services/project/test_v040_golden_project_fixtures.py`。
 3. **可执行复现步骤**：
-   - 仓库提供独立生成脚本 [generate_v040_fixtures.py](generate_v040_fixtures.py)（导出干净 `v0.40.0` 源码树并连同可选本地 PostgreSQL 16 容器一次生成全部 5 个样本，内置 `UsageRepository`、`ffprobe` 与 `.arcreel_profile_manifest.json` 完整性校验）：
+   - 仓库提供独立生成脚本 [generate_v040_fixtures.py](generate_v040_fixtures.py)（导出干净 `v0.40.0` 源码树并连同可选本地 PostgreSQL 16 容器一次生成全部 5 个样本，内置 `UsageRepository`、`ffprobe` 与 `.arcreel_profile_manifest.json` 完整性校验）。
+   - 前置工具：`PATH` 中需提供 `ffprobe` 及支持 `libx264` 编码器的 `ffmpeg`（随包 FFmpeg 不提供 `ffprobe`）。
 
    ```bash
    REPO_ROOT="$(pwd)"
@@ -53,6 +54,11 @@
        --postgres-url "postgresql+asyncpg://arcreel:arcreel@127.0.0.1:55432/arcreel_v040" \
        --pg-dump-docker-container arcreel-v040-pg16 \
        --pg-user arcreel --pg-db arcreel_v040)
+
+   # 停止容器前先复用同一 PostgreSQL 16 实例验证新生成的 SQL 样本
+   DATABASE_URL="postgresql+asyncpg://arcreel:arcreel@127.0.0.1:55432/arcreel_v040" \
+     uv run python -m pytest -v -m "uses_db and not sqlite_only" \
+     tests/integration/lib/db/migrations/test_v040_golden_db_upgrade.py
 
    docker stop arcreel-v040-pg16
    rm -rf /tmp/arcreel-v0.40.0

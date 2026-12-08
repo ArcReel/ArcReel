@@ -269,6 +269,12 @@ def test_v040_trash_snapshot_restores_deleted_asset_and_episode(tmp_path: Path) 
 
     assert project_trash.list_records(project_dir) == []
     _assert_complete_project_state(project_dir, expected_media, expected_versions)
+    with zipfile.ZipFile(_PROJECT_DIR_SNAPSHOT) as zf:
+        expected_ep2_title = next(
+            ep["title"] for ep in json.loads(zf.read("project.json"))["episodes"] if ep["episode"] == 2
+        )
+    restored_ep2 = next(ep for ep in _read_json(project_dir / "project.json")["episodes"] if ep["episode"] == 2)
+    assert restored_ep2["title"] == expected_ep2_title == "Lantern by the Ferry"
     assert (project_dir / "source/episode_2.txt").read_text(encoding="utf-8") == (
         "Chen lights the dockside lantern and points toward the departing ferry.\n"
     )
