@@ -6,6 +6,7 @@ import pytest
 
 from lib.db.models.api_call import ApiCall
 from lib.generation.generation_worker import GenerationWorker, SlotTable
+from tests.fakes import use_project_manager
 from tests.integration.lib.generation.worker_support import (
     FakeWorkerQueue,
     capacity_table,
@@ -261,7 +262,7 @@ class TestRestartRecovery:
 
         projects = ProjectManager(tmp_path)
         projects.create_project("demo")
-        monkeypatch.setattr("lib.generation.restart_recovery.get_project_manager", lambda: projects)
+        use_project_manager(monkeypatch, projects)
         render_dir = projects.get_project_path("demo") / "renders" / "episode_1" / "tl-0000abcd"
         render_dir.mkdir(parents=True)
         formal = render_dir / "final_cut.mp4"

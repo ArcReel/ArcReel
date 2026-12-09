@@ -35,7 +35,7 @@ from server.services.tasks.generation_context import bind_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_session_factory
+from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 from tests.integration.server.agent_tool_support import CLAIMED_BASIS_DIGEST, ToolHarness, fake_caps_resolver
 
 
@@ -261,7 +261,7 @@ def assets_env(db_factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> d
 
     pm = ProjectManager(tmp_path / "projects")
     bind_session_factory(monkeypatch, db_factory)
-    monkeypatch.setattr(assets, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
@@ -365,14 +365,13 @@ def active_episode_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
 
     from lib.db.base import Base, utc_now
     from lib.db.models.task import Task
-    from server.routers.episodes import episode_management
 
     db_path = tmp_path / "active_episode_tasks.sqlite3"
     sync_engine = create_engine(f"sqlite:///{db_path}")
     Base.metadata.create_all(sync_engine)
     async_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     queue = GenerationQueue(session_factory=async_sessionmaker(async_engine, expire_on_commit=False))
-    monkeypatch.setattr(episode_management, "get_generation_queue", lambda: queue)
+    use_generation_queue(monkeypatch, queue)
 
     class _ActiveTaskTable(dict[str, list[dict[str, Any]]]):
         def __setitem__(self, status: str, items: list[dict[str, Any]]) -> None:

@@ -12,7 +12,7 @@ from lib.db.models.api_call import ApiCall
 from lib.db.models.task import Task
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.project.project_manager import ProjectManager
-from server.routers.system import usage
+from tests.fakes import use_project_manager
 
 _NO_SCRIPT = {"item_position": None, "item_excerpt": "", "item_thumbnail": None}
 
@@ -282,7 +282,7 @@ class TestUsageRecordEpisodeItemRefs:
                 ]
             ),
         )
-        monkeypatch.setattr(usage, "get_project_manager", lambda: projects)
+        use_project_manager(monkeypatch, projects)
         async with db_factory() as session:
             session.add_all(
                 [
@@ -323,7 +323,7 @@ class TestUsageRecordProjectTitles:
         projects.create_project_metadata("demo", "雨夜行舟")
         projects.create_project("untitled")
         projects.create_project_metadata("untitled", "")
-        monkeypatch.setattr(usage, "get_project_manager", lambda: projects)
+        use_project_manager(monkeypatch, projects)
         async with db_factory() as session:
             session.add_all(
                 [

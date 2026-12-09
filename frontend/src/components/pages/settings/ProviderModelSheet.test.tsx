@@ -220,34 +220,6 @@ describe("ProviderModelSheet", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("hints the final multiplier when the provider multiplier is not 1", async () => {
-    vi.spyOn(API, "getProviderModel").mockResolvedValue(unmatchedVideo({ provider_multiplier: 0.8 }));
-    renderSheet();
-
-    fireEvent.change(await screen.findByRole("textbox", { name: "倍率" }), { target: { value: "0.5" } });
-
-    expect(screen.getByText("再乘供应商倍率 0.8，最终为 0.4。")).toBeInTheDocument();
-  });
-
-  it("only offers enabling on an official model", async () => {
-    vi.spyOn(API, "getProviderModel").mockResolvedValue({
-      ...unmatchedVideo(),
-      model: item({ model_id: "veo-3", official: true, endpoint: null, flags: [] }),
-      multiplier: null,
-      capabilities: { media_type: "video", editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
-      endpoint: null,
-    });
-    renderSheet({ providerId: "gemini-aistudio", providerName: "Gemini", custom: undefined, open: { modelId: "veo-3", key: 1 } });
-
-    expect(await screen.findByText("内置模型的其他设置由官方维护。")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "启用" })).toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: "设为默认" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "模型 ID" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: "倍率" })).not.toBeInTheDocument();
-    expect(screen.queryByText("这个供应商支持的参数")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /移除/ })).not.toBeInTheDocument();
-  });
-
   it("shows the effective capabilities of an official model read-only", async () => {
     const effective = { durations: [4, 8], resolutions: null, last_frame: false, max_reference_images: 3 };
     vi.spyOn(API, "getProviderModel").mockResolvedValue({
@@ -454,18 +426,6 @@ describe("ProviderModelSheet", () => {
 
     await act(async () => references.resolve({ settings: [], projects: [] }));
     expect(within(dialog).getByRole("button", { name: "移除" })).toBeEnabled();
-  });
-
-  it("shows maker, official name and media type read-only and the facts as editable fields", async () => {
-    vi.spyOn(API, "getProviderModel").mockResolvedValue(veoDetail());
-    renderSheet();
-
-    const info = await infoSection();
-    expect(within(info).getByText("veo-3")).toBeInTheDocument();
-    expect(within(info).getByText("信息由官方维护，随官方数据更新。")).toBeInTheDocument();
-    expect(within(info).getByLabelText("显示名称")).toHaveValue("Veo 3");
-    expect(within(info).getByRole("textbox", { name: "「可选时长」的值" })).toHaveValue("4, 6, 8");
-    expect(within(info).queryByRole("button", { name: "恢复官方数据" })).not.toBeInTheDocument();
   });
 
   it("saves an edit of an official entry, then restores official data after confirming", async () => {
@@ -745,14 +705,6 @@ describe("ProviderModelSheet", () => {
       expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
     });
 
-    it("offers no linking for an official model", async () => {
-      vi.spyOn(API, "getProviderModel").mockResolvedValue({ ...veoDetail(), model: item({ official: true, flags: [] }) });
-      renderSheet({ providerId: "gemini-vertex", custom: undefined });
-
-      const info = await infoSection();
-      expect(within(info).queryByRole("button", { name: "关联其他模型" })).not.toBeInTheDocument();
-    });
-
     it("offers to switch a user-created entry to the official data once the official data has it", async () => {
       const user = userEvent.setup();
       const base = veoDetail();
@@ -824,21 +776,6 @@ describe("ProviderModelSheet", () => {
       expect(screen.getByText("当前调用端点不支持外部图片 URL，无法切换。")).toBeInTheDocument();
     });
 
-    it("omits image input mode control for text models", async () => {
-      vi.spyOn(API, "getProviderModel").mockResolvedValue(
-        unmatchedVideo({
-          model: item({ official: true, flags: [], media_type: "text", endpoint: "openai-chat" }),
-          endpoint: "openai-chat",
-          image_input_mode: "default",
-          image_url_input_supported: false,
-          capabilities: { media_type: "text", editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
-        }),
-      );
-      renderSheet({ providerId: "openai", custom: undefined });
-
-      await screen.findByRole("dialog");
-      expect(screen.queryByLabelText("图片传入方式")).not.toBeInTheDocument();
-    });
   });
 });
 

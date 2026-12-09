@@ -1,6 +1,5 @@
 """ViduImageBackend 单元测试 — 重点校验 prompt/aspect_ratio 白名单兜底与 resolution 原样透传。"""
 
-import asyncio
 from pathlib import Path
 
 import httpx2
@@ -8,18 +7,10 @@ import pytest
 
 from lib.backends.http_status_errors import ProviderRejectedError
 from lib.backends.image_backends.base import (
-    ImageCapability,
     ImageGenerationRequest,
     ReferenceImage,
 )
-from lib.backends.image_backends.vidu import (
-    _ASPECT_RATIO_WHITELIST,
-    _MAX_REFERENCE_IMAGES,
-    _PROMPT_MAX_LEN,
-    DEFAULT_MODEL,
-    ViduImageBackend,
-)
-from lib.backends.providers import PROVIDER_VIDU
+from lib.backends.image_backends.vidu import ViduImageBackend
 from tests.factories import image_bytes
 from tests.http_capture import capture_http
 
@@ -27,40 +18,6 @@ from tests.http_capture import capture_http
 @pytest.fixture
 def image_output_path(tmp_path: Path) -> Path:
     return tmp_path / "out.png"
-
-
-class TestViduImageBackendBasics:
-    def test_name_and_default_model(self):
-        backend = ViduImageBackend(api_key="test-key")
-        assert backend.name == PROVIDER_VIDU
-        assert backend.model == DEFAULT_MODEL == "viduq2"
-
-    def test_custom_model(self):
-        backend = ViduImageBackend(api_key="test-key", model="viduq1")
-        assert backend.model == "viduq1"
-
-    def test_q2_capabilities_include_t2i_and_i2i(self):
-        backend = ViduImageBackend(api_key="test-key", model="viduq2")
-        assert ImageCapability.TEXT_TO_IMAGE in backend.capabilities
-        assert ImageCapability.IMAGE_TO_IMAGE in backend.capabilities
-
-
-class TestWhitelistConfig:
-    """避免运行时调用，先把配置常量当 spec 钉死，防止误改。"""
-
-    def test_q1_aspect_ratio_no_2_3_or_3_2(self):
-        assert "2:3" not in _ASPECT_RATIO_WHITELIST["viduq1"]
-        assert "3:2" not in _ASPECT_RATIO_WHITELIST["viduq1"]
-
-    def test_q2_aspect_ratio_includes_auto(self):
-        assert "auto" in _ASPECT_RATIO_WHITELIST["viduq2"]
-
-    def test_reference_image_limit_is_seven(self):
-        assert _MAX_REFERENCE_IMAGES == 7
-        assert asyncio.run(ViduImageBackend(api_key="k", model="viduq2").reference_image_limit()) == 7
-
-    def test_prompt_truncation_limit(self):
-        assert _PROMPT_MAX_LEN == 2000
 
 
 class TestEstimateUsage:

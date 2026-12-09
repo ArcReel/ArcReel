@@ -11,6 +11,7 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.episodes import ad_script
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import use_project_manager
 
 pytestmark = pytest.mark.usefixtures("video_request_facts", "bound_db_factory")
 
@@ -21,7 +22,7 @@ def ad_projects(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ProjectManag
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(pm.data_root))
     pm.create_project("demo", content_mode="ad")
     pm.create_project_metadata("demo", "Demo", "", "ad")
-    monkeypatch.setattr(ad_script, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     return pm
 
 

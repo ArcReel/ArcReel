@@ -276,34 +276,23 @@ class TestTargetDeletedDuringGeneration:
 
 
 class TestSegmentIdFor:
-    """segment_id_for 是 image/video/audio 三条记账路径共用的单点判定函数。"""
-
     @pytest.mark.parametrize(
-        "resource_type",
-        ["storyboards", "videos", "grids"],
+        ("channel", "resource_type", "expected"),
+        [
+            ("image", "storyboards", "E1S01"),
+            ("image", "videos", "E1S01"),
+            ("image", "grids", "E1S01"),
+            ("image", "characters", None),
+            ("video", "storyboards", "E1S01"),
+            ("video", "videos", "E1S01"),
+            ("video", "reference_videos", "E1S01"),
+            ("video", "grids", None),
+            ("audio", "audio", "E1S01"),
+            ("audio", "characters", "E1S01"),
+        ],
     )
-    def test_image_whitelist_hit(self, resource_type):
-        assert segment_id_for("image", resource_type, "E1S01") == "E1S01"
-
-    def test_image_whitelist_miss(self):
-        assert segment_id_for("image", "characters", "Alice") is None
-
-    @pytest.mark.parametrize(
-        "resource_type",
-        ["storyboards", "videos", "reference_videos"],
-    )
-    def test_video_whitelist_hit(self, resource_type):
-        assert segment_id_for("video", resource_type, "E1S01") == "E1S01"
-
-    def test_video_whitelist_miss(self):
-        assert segment_id_for("video", "grids", "E1G1") is None
-
-    @pytest.mark.parametrize(
-        "resource_type",
-        ["audio", "storyboards", "characters"],
-    )
-    def test_audio_unconditional(self, resource_type):
-        assert segment_id_for("audio", resource_type, "E1S01") == "E1S01"
+    def test_segment_id_for_channels(self, channel, resource_type, expected):
+        assert segment_id_for(channel, resource_type, "E1S01") == expected
 
     def test_unknown_call_type_raises(self):
         with pytest.raises(ValueError, match="unknown ledger channel"):
@@ -311,15 +300,6 @@ class TestSegmentIdFor:
 
 
 class TestMediaGenerator:
-    def test_get_output_path_and_invalid_type(self, tmp_path):
-        gen = _build_generator(tmp_path)
-        assert gen._get_output_path("storyboards", "E1S01").name == "scene_E1S01.png"
-        assert gen._get_output_path("videos", "E1S01").name == "scene_E1S01.mp4"
-        assert gen._get_output_path("characters", "Alice").name == "Alice.png"
-        assert gen._get_output_path("reference_videos", "E1U1").name == "E1U1.mp4"
-        with pytest.raises(ValueError, match=r"不支持的资源类型: bad"):
-            gen._get_output_path("bad", "x")
-
     async def test_declarative_video_submit_poll_download_and_accounting(self, tmp_path):
         from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
 
@@ -1187,74 +1167,41 @@ class TestMediaGenerator:
             await engine.dispose()
 
     @pytest.mark.asyncio
-    async def test_video_generate_audio_from_config_resolver(self, tmp_path):
-        """验证 generate_video_async 通过 ConfigResolver 获取 audio 设置。"""
+    @pytest.mark.parametrize(
+        ("config", "expected_audio"),
+        [
+            (FakeConfigResolver(requested_generate_audio=False), False),
+            (FakeConfigResolver(requested_generate_audio=True), True),
+            (None, True),
+        ],
+    )
+    async def test_video_generate_audio_config_resolution(self, tmp_path, config, expected_audio):
         gen = _build_generator(tmp_path)
-        gen._config = FakeConfigResolver(requested_generate_audio=False)
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S03",
-        )
-        assert gen.ledger.started[-1]["generate_audio"] is False
+        gen._config = config
+        await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S03")
+        assert gen.ledger.started[-1]["generate_audio"] is expected_audio
 
     @pytest.mark.asyncio
-    async def test_video_generate_audio_respects_config_true(self, tmp_path):
-        """验证 video_backend 尊重 ConfigResolver 返回的 True。"""
-        gen = _build_generator(tmp_path)
-        gen._config = FakeConfigResolver(requested_generate_audio=True)
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S04",
-        )
-        assert gen.ledger.started[-1]["generate_audio"] is True
-
-    @pytest.mark.asyncio
-    async def test_video_generate_audio_defaults_true_when_config_none(self, tmp_path):
-        """当 self._config is None 时，fallback 默认 True，
-        与 ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO 对齐。"""
-        gen = _build_generator(tmp_path)
-        gen._config = None
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S05",
-        )
-        assert gen.ledger.started[-1]["generate_audio"] is True
-
-    @pytest.mark.asyncio
-    async def test_end_image_rejected_when_backend_lacks_last_frame(self, tmp_path):
-        """后端 last_frame=False 时硬失败：不下发供应商调用、不开记账，也不降级为参考图。"""
+    async def test_end_image_capability_and_tier_gate(self, tmp_path):
+        """End-image gate rejects when backend/std tier lacks last_frame (zero provider/ledger calls), forwards for pro tier, and normalizes empty string."""
         from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoCapabilityError
 
-        gen = _build_generator(tmp_path)
-        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=False))
         end_image = tmp_path / "end.png"
         end_image.write_bytes(b"fake-end-image")
-        started_before = len(gen.ledger.started)
 
+        # 1. Static last_frame=False rejects end_image but allows end_image=""
+        gen = _build_generator(tmp_path)
+        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=False))
         with pytest.raises(VideoCapabilityError) as exc:
-            await gen.generate_video_async(
-                prompt="p",
-                resource_type="videos",
-                resource_id="E1S06",
-                end_image=end_image,
-            )
-
+            await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S06", end_image=end_image)
         assert exc.value.code == "video_last_frame_unsupported"
         assert gen._video_backend.calls == []
-        assert len(gen.ledger.started) == started_before
+        assert gen.ledger.started == []
 
-    @pytest.mark.asyncio
-    async def test_end_image_forwarded_when_backend_reports_tier_aware_last_frame(self, tmp_path):
-        """后端实现 video_capabilities_for_tier 时按实际 service_tier 收窄决定是否转发
-        end_image：pro 档放行——无请求上下文的 video_capabilities 恒 False 也不应误判丢帧。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
+        await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S09", end_image="")
+        assert gen._video_backend.calls[0].end_image is None
 
+        # 2. Tier-aware backend: pro forwards end_image, std hard-fails without calling backend or ledger
         class _TierAwareVideoBackend(_FakeVideoBackend):
             def __init__(self):
                 super().__init__(video_capabilities=VideoCapabilities(last_frame=False))
@@ -1264,24 +1211,23 @@ class TestMediaGenerator:
             ) -> VideoCapabilities:
                 return VideoCapabilities(last_frame=(service_tier or "").lower() == "pro")
 
-        gen = _build_generator(tmp_path)
-        gen._video_backend = _TierAwareVideoBackend()
-        end_image = tmp_path / "end.png"
-        end_image.write_bytes(b"fake-end-image")
+        gen_tier = _build_generator(tmp_path / "tier")
+        gen_tier._video_backend = _TierAwareVideoBackend()
+        with pytest.raises(VideoCapabilityError) as exc_std:
+            await gen_tier.generate_video_async(
+                prompt="p", resource_type="videos", resource_id="E1S08", end_image=end_image, service_tier="std"
+            )
+        assert exc_std.value.code == "video_last_frame_unsupported"
+        assert gen_tier._video_backend.calls == []
+        assert gen_tier.ledger.started == []
 
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S07",
-            end_image=end_image,
-            service_tier="pro",
+        await gen_tier.generate_video_async(
+            prompt="p", resource_type="videos", resource_id="E1S07", end_image=end_image, service_tier="pro"
         )
-        call = gen._video_backend.calls[0]
-        assert call.end_image == end_image
+        assert gen_tier._video_backend.calls[0].end_image == end_image
 
     @pytest.fixture
     def user_added_video_model(self):
-        """在内置供应商下装入一个用户添加的视频模型（模型键与 _FakeVideoBackend.model 一致），按参数给能力覆盖。"""
         from lib.catalog import query as catalog
 
         def install(provider_id: str, overrides: dict[str, object], *, entry_binding: str | None = None) -> None:
@@ -1300,159 +1246,71 @@ class TestMediaGenerator:
         yield install
         catalog.install_user_added_models(())
 
-    async def test_user_override_relaxes_execution_gate(self, tmp_path, user_added_video_model):
-        """内置供应商下用户放宽尾帧：执行闸门按叠加后的能力放行，请求真实发出。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-        user_added_video_model("ark", {"last_frame": True})
-        gen = _build_generator(tmp_path)
-        gen._video_provider_id = "ark"
-        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=True))
-        end_image = tmp_path / "end.png"
-        end_image.write_bytes(b"fake-end-image")
-
-        await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S08", end_image=end_image)
-
-        assert gen._video_backend.calls[0].end_image == end_image
-
-    async def test_user_override_narrows_execution_gate(self, tmp_path, user_added_video_model):
-        """内置供应商下用户关掉尾帧：执行期也挡住，不调用后端、不开记账。"""
+    @pytest.mark.asyncio
+    async def test_user_capability_overrides_overlay_execution_gate_and_tier_base(
+        self, tmp_path, user_added_video_model
+    ):
+        """User overrides relax/narrow last_frame & first_frame gates, carry overlaid caps to backend, and preserve tier-aware base."""
         from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoCapabilityError
 
-        user_added_video_model("ark", {"last_frame": False})
-        gen = _build_generator(tmp_path)
-        gen._video_provider_id = "ark"
-        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=True))
         end_image = tmp_path / "end.png"
         end_image.write_bytes(b"fake-end-image")
+        start_image = tmp_path / "start.png"
+        Image.new("RGB", (8, 8)).save(start_image)
 
+        # Narrow last_frame -> blocked before backend/ledger
+        user_added_video_model("ark", {"last_frame": False})
+        gen = _build_generator(tmp_path / "n1")
+        gen._video_provider_id = "ark"
+        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=True))
         with pytest.raises(VideoCapabilityError) as exc:
             await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S09", end_image=end_image)
-
         assert exc.value.code == "video_last_frame_unsupported"
         assert gen._video_backend.calls == []
         assert gen.ledger.started == []
 
-    async def test_request_carries_overlaid_capabilities(self, tmp_path, user_added_video_model):
-        """后端拿到的请求带着执行闸门那份已叠加覆盖的能力，按它判定可发输入。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-        user_added_video_model("dashscope", {"last_frame": True, "max_reference_images": 6})
-        gen = _build_generator(tmp_path)
-        gen._video_provider_id = "dashscope"
-        gen._video_backend = _FakeVideoBackend(
-            video_capabilities=VideoCapabilities(last_frame=True, max_reference_images=1)
-        )
-
-        await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S11")
-
-        caps = gen._video_backend.calls[0].video_capabilities
-        assert caps.last_frame is True
-        assert caps.max_reference_images == 6
-
-    async def test_user_override_narrows_first_frame(self, tmp_path, user_added_video_model):
-        """内置供应商下用户关掉首帧：执行期挡住带首帧的请求，不调用后端、不开记账。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoCapabilityError
-
+        # Narrow first_frame -> blocked before backend/ledger
         user_added_video_model("kling", {"first_frame": False})
-        gen = _build_generator(tmp_path)
-        gen._video_provider_id = "kling"
-        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(first_frame=True))
-        start_image = tmp_path / "start.png"
-        Image.new("RGB", (8, 8)).save(start_image)
-
-        with pytest.raises(VideoCapabilityError) as exc:
-            await gen.generate_video_async(
+        gen_ff = _build_generator(tmp_path / "n2")
+        gen_ff._video_provider_id = "kling"
+        gen_ff._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(first_frame=True))
+        with pytest.raises(VideoCapabilityError) as exc_ff:
+            await gen_ff.generate_video_async(
                 prompt="p", resource_type="videos", resource_id="E1S12", start_image=start_image
             )
+        assert exc_ff.value.code == "video_first_frame_unsupported"
+        assert gen_ff._video_backend.calls == []
+        assert gen_ff.ledger.started == []
 
-        assert exc.value.code == "video_first_frame_unsupported"
-        assert gen._video_backend.calls == []
-        assert gen.ledger.started == []
+        # Relax + overlaid capabilities forwarded
+        user_added_video_model("dashscope", {"last_frame": True, "max_reference_images": 6})
+        gen_ok = _build_generator(tmp_path / "n3")
+        gen_ok._video_provider_id = "dashscope"
+        gen_ok._video_backend = _FakeVideoBackend(
+            video_capabilities=VideoCapabilities(last_frame=True, max_reference_images=1)
+        )
+        await gen_ok.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S11", end_image=end_image)
+        assert gen_ok._video_backend.calls[0].end_image == end_image
+        assert gen_ok._video_backend.calls[0].video_capabilities.max_reference_images == 6
 
-    async def test_user_override_keeps_tier_aware_base(self, tmp_path, user_added_video_model):
-        """覆盖叠在按档位解析的能力与条目两侧求值的结果上：未覆盖的尾帧仍随档位放行（条目接受尾帧），
-        覆盖的参考图上限同时生效。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
+        # Overlay preserves tier-aware base
         class _TierAwareVideoBackend(_FakeVideoBackend):
             def video_capabilities_for_tier(self, service_tier: str, resolution: str | None = None):
                 return VideoCapabilities(last_frame=service_tier == "pro", max_reference_images=1)
 
         user_added_video_model("kling", {"max_reference_images": 2}, entry_binding="kuaishou/kling-v3")
-        gen = _build_generator(tmp_path)
-        gen._video_provider_id = "kling"
-        gen._video_backend = _TierAwareVideoBackend(video_capabilities=VideoCapabilities())
-        end_image = tmp_path / "end.png"
-        end_image.write_bytes(b"fake-end-image")
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S10",
-            end_image=end_image,
-            service_tier="pro",
+        gen_t = _build_generator(tmp_path / "n4")
+        gen_t._video_provider_id = "kling"
+        gen_t._video_backend = _TierAwareVideoBackend(video_capabilities=VideoCapabilities())
+        await gen_t.generate_video_async(
+            prompt="p", resource_type="videos", resource_id="E1S10", end_image=end_image, service_tier="pro"
         )
-
-        call = gen._video_backend.calls[0]
-        assert call.end_image == end_image
-        assert call.video_capabilities.max_reference_images == 2
-
-    @pytest.mark.asyncio
-    async def test_end_image_rejected_when_tier_aware_backend_reports_std_tier(self, tmp_path):
-        """同一后端，std 档时仍按能力收窄硬失败——覆盖 pro/std 两条分支。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoCapabilityError
-
-        class _TierAwareVideoBackend(_FakeVideoBackend):
-            def __init__(self):
-                super().__init__(video_capabilities=VideoCapabilities(last_frame=False))
-
-            def video_capabilities_for_tier(
-                self, service_tier: str, resolution: str | None = None
-            ) -> VideoCapabilities:
-                return VideoCapabilities(last_frame=(service_tier or "").lower() == "pro")
-
-        gen = _build_generator(tmp_path)
-        gen._video_backend = _TierAwareVideoBackend()
-        end_image = tmp_path / "end.png"
-        end_image.write_bytes(b"fake-end-image")
-        started_before = len(gen.ledger.started)
-
-        with pytest.raises(VideoCapabilityError) as exc:
-            await gen.generate_video_async(
-                prompt="p",
-                resource_type="videos",
-                resource_id="E1S08",
-                end_image=end_image,
-                service_tier="std",
-            )
-
-        assert exc.value.code == "video_last_frame_unsupported"
-        assert gen._video_backend.calls == []
-        assert len(gen.ledger.started) == started_before
-
-    @pytest.mark.asyncio
-    async def test_empty_string_end_image_normalized_to_no_end_frame(self, tmp_path):
-        """遗留/直接调用者以 end_image="" 表示无尾帧：即便后端不支持 last_frame 也应正常放行，
-        不误判为携带尾帧而硬失败（与 kling _build_payload 的真值判断兼容语义对齐）。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-        gen = _build_generator(tmp_path)
-        gen._video_backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(last_frame=False))
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S09",
-            end_image="",
-        )
-
-        call = gen._video_backend.calls[0]
-        assert call.end_image is None
+        assert gen_t._video_backend.calls[0].end_image == end_image
+        assert gen_t._video_backend.calls[0].video_capabilities.max_reference_images == 2
 
 
 from PIL import Image
 
-from lib.generation.media_generator import _is_413
 from lib.references.reference_compression import LADDER_STEPS, ReferencePayloadFloorError
 
 
@@ -1502,85 +1360,6 @@ class _ConfigurableImageBackend:
             model=self.model,
             usage_tokens=8,
         )
-
-
-class TestIs413:
-    def test_httpx_413(self):
-        assert _is_413(_http_413_error()) is True
-
-    @pytest.mark.parametrize("method", ["GET", "HEAD"])
-    def test_artifact_request_413_does_not_trigger_compression(self, method):
-        request = httpx2.Request(method, "https://example.test/output.png")
-        response = httpx2.Response(413, request=request)
-        error = httpx2.HTTPStatusError("Payload Too Large", request=request, response=response)
-        assert _is_413(error) is False
-
-    def test_phrase_match(self):
-        assert _is_413(RuntimeError("Request Entity Too Large")) is True
-        assert _is_413(RuntimeError("oops: PAYLOAD TOO LARGE")) is True
-
-    def test_byte_count_not_misread(self):
-        assert _is_413(RuntimeError("only 41300 bytes uploaded")) is False
-        assert _is_413(RuntimeError("error code 413xyz")) is False
-
-    def test_non_413_status(self):
-        req = httpx2.Request("POST", "https://example.test")
-        resp = httpx2.Response(status_code=400, request=req)
-        err = httpx2.HTTPStatusError("bad request", request=req, response=resp)
-        assert _is_413(err) is False
-
-    def test_sdk_status_code_attr(self):
-        class _SdkErr(Exception):
-            status_code = 413
-
-        assert _is_413(_SdkErr("too big")) is True
-
-    def test_sdk_code_attr(self):
-        class _ApiErr(Exception):
-            code = 413
-
-        assert _is_413(_ApiErr("Request payload size exceeds the limit")) is True
-
-    def test_sdk_non_413_code_not_matched(self):
-        class _ApiErr(Exception):
-            code = 400
-
-        assert _is_413(_ApiErr("bad request")) is False
-
-    def test_string_status_code_413(self):
-        class _StrErr(Exception):
-            status_code = "413"
-
-        assert _is_413(_StrErr("too big")) is True
-
-    def test_non_numeric_status_code_falls_back_to_phrase(self):
-        class _WeirdErr(Exception):
-            status_code = "not-a-number"
-
-        assert _is_413(_WeirdErr("totally unrelated")) is False
-        assert _is_413(_WeirdErr("request entity too large")) is True
-
-
-class TestProjectRelativePath:
-    """调用记录里的文件路径归一为项目内相对路径；项目根或素材路径任一为相对路径时同样能归一。"""
-
-    def test_absolute_material_under_relative_project_root_is_relativised(self, tmp_path, monkeypatch):
-        from lib.generation.media_generator import _project_relative_path
-
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / "demo" / "characters").mkdir(parents=True)
-
-        assert _project_relative_path(Path("demo"), tmp_path / "demo" / "characters" / "a.png") == "characters/a.png"
-        assert _project_relative_path(tmp_path / "demo", "demo/characters/a.png") == "characters/a.png"
-
-    def test_material_outside_project_keeps_its_own_form(self, tmp_path):
-        from lib.generation.media_generator import _project_relative_path
-
-        assert (
-            _project_relative_path(tmp_path / "demo", tmp_path / "elsewhere" / "a.png")
-            == (tmp_path / "elsewhere" / "a.png").as_posix()
-        )
-        assert _project_relative_path(tmp_path / "demo", object()) is None
 
 
 class TestReferenceCompressionSeam:

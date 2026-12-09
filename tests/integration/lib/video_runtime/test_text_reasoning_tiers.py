@@ -80,7 +80,6 @@ class TestTextReasoningTierResolution:
         bind_session_factory(monkeypatch, db_factory)
         pm = ProjectManager(tmp_path)
         use_project_manager(monkeypatch, pm)
-        monkeypatch.setattr("lib.video_runtime.text.get_project_manager", lambda: pm)
 
         pid = await _seed_custom_text_provider(
             db_factory,

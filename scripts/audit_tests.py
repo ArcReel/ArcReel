@@ -49,6 +49,7 @@ CORE_BUSINESS_COLLABORATORS = frozenset(
     }
 )
 CORE_SINGLETON_GETTERS = frozenset({"get_project_manager", "get_generation_queue"})
+CORE_SCOPE_BINDERS = frozenset({"use_project_manager", "use_generation_queue", "bind_project_manager"})
 IO_ADAPTER_COLLABORATORS = frozenset(
     {"ArtifactManifest", "ProjectArtifactManifestAdapter", "VersionManager", "GridManager"}
 )
@@ -348,28 +349,22 @@ def _patch_replacement_expr(node: ast.Call, *, is_unittest_patch: bool, is_patch
     return node.args[2] if len(node.args) >= 3 else None
 
 
-def _is_mock_expr(expr: ast.expr, module_aliases: dict[str, str], local_aliases: dict[str, str]) -> bool:
-    if isinstance(expr, (ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set)):
-        return True
+def _is_mock_factory_expr(expr: ast.expr, module_aliases: dict[str, str], local_aliases: dict[str, str]) -> bool:
     if isinstance(expr, ast.Call):
         callee = dotted(expr.func) or ""
         leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
-        return (
-            leaf in MOCK_FACTORIES
-            or leaf == "SimpleNamespace"
-            or any(marker in leaf.lower() for marker in FAKE_NAME_MARKERS)
-        )
+        return leaf in MOCK_FACTORIES or leaf == "SimpleNamespace"
     return False
 
 
-def _local_mock_vars(
+def _local_mock_factory_vars(
     fn: ast.FunctionDef | ast.AsyncFunctionDef,
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
 ) -> frozenset[str]:
     names: set[str] = set()
     for sub in ast.walk(fn):
-        if isinstance(sub, ast.Assign) and _is_mock_expr(sub.value, module_aliases, local_aliases):
+        if isinstance(sub, ast.Assign) and _is_mock_factory_expr(sub.value, module_aliases, local_aliases):
             for target in sub.targets:
                 if isinstance(target, ast.Name):
                     names.add(target.id)
@@ -377,48 +372,45 @@ def _local_mock_vars(
             isinstance(sub, ast.AnnAssign)
             and isinstance(sub.target, ast.Name)
             and sub.value is not None
-            and _is_mock_expr(sub.value, module_aliases, local_aliases)
+            and _is_mock_factory_expr(sub.value, module_aliases, local_aliases)
         ):
             names.add(sub.target.id)
     return frozenset(names)
 
 
-def _is_mocked_getter_replacement(
+def _mock_scope_binder_target(
     node: ast.Call,
-    *,
-    is_unittest_patch: bool,
-    is_patch_object: bool,
-    core_vars: dict[str, str],
-    mock_vars: frozenset[str],
+    mock_factory_vars: frozenset[str],
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
-) -> bool:
-    """区分真实核心实例注入（如 `lambda: pm`）与 mock/fake/字面量替身（如 `return_value={}` 或先赋值的 mock）。"""
-    for sub in ast.walk(node):
-        if isinstance(sub, (ast.Name, ast.Attribute)):
-            raw = dotted(sub)
-            if raw:
-                leaf = _resolve_target(raw, module_aliases, local_aliases).split(".")[-1]
-                if leaf in MOCK_FACTORIES or leaf == "SimpleNamespace":
-                    return True
-    repl = _patch_replacement_expr(node, is_unittest_patch=is_unittest_patch, is_patch_object=is_patch_object)
-    if repl is None:
-        return is_unittest_patch
-    expr = repl.body if isinstance(repl, ast.Lambda) else repl
-    if isinstance(expr, (ast.Constant, ast.Dict, ast.List, ast.Tuple, ast.Set)):
-        return True
-    if isinstance(expr, ast.Call):
-        callee = dotted(expr.func) or ""
-        leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
-        return leaf not in CORE_BUSINESS_COLLABORATORS
-    if isinstance(expr, ast.Name):
-        if expr.id in core_vars:
-            return False
-        if expr.id in mock_vars:
-            return True
-        lowered = expr.id.lower()
-        return expr.id.startswith("_") or any(marker in lowered for marker in FAKE_NAME_MARKERS)
-    return False
+) -> str | None:
+    """拦截 `use_project_manager(monkeypatch, MagicMock())` / `use_generation_queue(monkeypatch, AsyncMock())` 等假核心注入。"""
+    raw_name = call_name(node)
+    if raw_name is None:
+        return None
+    resolved = _resolve_target(raw_name, module_aliases, local_aliases)
+    leaf = resolved.split(".")[-1]
+    if leaf not in CORE_SCOPE_BINDERS:
+        return None
+    target_expr: ast.expr | None = None
+    for kw_name in ("project_manager", "queue", "pm", "manager", "instance"):
+        if (kw := _kw_arg(node, kw_name)) is not None:
+            target_expr = kw
+            break
+    if target_expr is None:
+        if len(node.args) >= 2:
+            target_expr = node.args[1]
+        elif node.args:
+            target_expr = node.args[0]
+    if target_expr is None:
+        return None
+    if _is_mock_factory_expr(target_expr, module_aliases, local_aliases):
+        callee = dotted(target_expr.func) if isinstance(target_expr, ast.Call) else ""
+        mock_leaf = _resolve_target(callee or "", module_aliases, local_aliases).split(".")[-1]
+        return f"{leaf}({mock_leaf})"
+    if isinstance(target_expr, ast.Name) and target_expr.id in mock_factory_vars:
+        return f"{leaf}({target_expr.id})"
+    return None
 
 
 def _raising_func_names(tree: ast.AST) -> frozenset[str]:
@@ -547,24 +539,25 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
     raising_funcs = _raising_func_names(tree) if is_integration else frozenset()
     enclosing_aliases: dict[int, dict[str, str]] = {}
     enclosing_core_vars: dict[int, dict[str, str]] = {}
-    enclosing_mock_vars: dict[int, frozenset[str]] = {}
+    enclosing_mock_factory_vars: dict[int, frozenset[str]] = {}
 
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             local_aliases = alias_map_from(node)
             core_vars = _local_core_instances(node, module_aliases, local_aliases)
-            mock_vars = _local_mock_vars(node, module_aliases, local_aliases)
+            mock_factory_vars = _local_mock_factory_vars(node, module_aliases, local_aliases)
             start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
             for ln in range(start, (node.end_lineno or node.lineno) + 1):
                 enclosing_aliases.setdefault(ln, local_aliases)
                 enclosing_core_vars.setdefault(ln, core_vars)
-                enclosing_mock_vars.setdefault(ln, mock_vars)
+                enclosing_mock_factory_vars.setdefault(ln, mock_factory_vars)
 
     findings: list[Violation] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         local_aliases = enclosing_aliases.get(node.lineno, {})
+        mock_factory_vars = enclosing_mock_factory_vars.get(node.lineno, frozenset())
         extracted = _extract_patch_call(node, mp_aliases, module_aliases, local_aliases)
         if extracted is None:
             if is_integration and (factory_target := _mock_factory_core_target(node, module_aliases, local_aliases)):
@@ -575,6 +568,18 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
                         node.lineno,
                         f"tests/integration/ 禁止构造核心业务协作者 mock `{factory_target}`；改走真实协作",
                         factory_target,
+                    )
+                )
+            elif is_integration and (
+                binder_target := _mock_scope_binder_target(node, mock_factory_vars, module_aliases, local_aliases)
+            ):
+                findings.append(
+                    Violation(
+                        "INTEG-CORE-MOCK",
+                        rel,
+                        node.lineno,
+                        f"tests/integration/ 禁止向范围绑定器传入 mock 替身 `{binder_target}`；改传真实 ProjectManager / GenerationQueue 实例",
+                        binder_target,
                     )
                 )
             continue
@@ -601,7 +606,6 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
 
         segments = resolved.split(".")
         core_vars = enclosing_core_vars.get(node.lineno, {})
-        mock_vars = enclosing_mock_vars.get(node.lineno, frozenset())
         receiver_root = (dotted(receiver_expr) or "").split(".")[0] if receiver_expr is not None else ""
         receiver_core_cls = core_vars.get(receiver_root) if receiver_root else None
         if _has_valid_io_fault_exemption(
@@ -616,31 +620,18 @@ def _scan_patches(rel: str, tree: ast.Module, text: str, *, is_integration: bool
             continue
         hits_core_class = any(seg in CORE_BUSINESS_COLLABORATORS for seg in segments)
         hits_core_instance = bool(receiver_root and receiver_root in core_vars)
-        hits_core_getter_mock = bool(segments and segments[-1] in CORE_SINGLETON_GETTERS) and (
-            _is_mocked_getter_replacement(
-                node,
-                is_unittest_patch=is_unittest_patch,
-                is_patch_object=is_patch_object,
-                core_vars=core_vars,
-                mock_vars=mock_vars,
-                module_aliases=module_aliases,
-                local_aliases=local_aliases,
-            )
-        )
-        if hits_core_class or hits_core_instance or hits_core_getter_mock:
+        hits_core_getter_patch = bool(segments and segments[-1] in CORE_SINGLETON_GETTERS)
+        if hits_core_class or hits_core_instance or hits_core_getter_patch:
             target_label = (
                 f"{core_vars[receiver_root]}.{explicit_attr}" if hits_core_instance and explicit_attr else resolved
             )
-            findings.append(
-                Violation(
-                    "INTEG-CORE-MOCK",
-                    rel,
-                    node.lineno,
-                    f"tests/integration/ 禁止 mock 核心业务协作者 `{target_label}`；"
-                    "改走真实协作，确属存储/外部 IO 边界故障注入时注明 `# audit-tests: io-fault-injection -- <理由>`",
-                    target_label,
-                )
+            guidance = (
+                f"tests/integration/ 禁止打桩核心单例入口 `{target_label}`；改用 `use_project_manager` / `use_generation_queue` 注入真实实例"
+                if hits_core_getter_patch and not hits_core_class and not hits_core_instance
+                else f"tests/integration/ 禁止 mock 核心业务协作者 `{target_label}`；"
+                "改走真实协作，确属存储/外部 IO 边界故障注入时注明 `# audit-tests: io-fault-injection -- <理由>`"
             )
+            findings.append(Violation("INTEG-CORE-MOCK", rel, node.lineno, guidance, target_label))
     return findings
 
 

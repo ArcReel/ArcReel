@@ -13,7 +13,7 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.episodes import episodes_view
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import fail_project_json_write
+from tests.fakes import fail_project_json_write, use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -24,7 +24,7 @@ def _client(monkeypatch, tmp_path: Path, **fields) -> tuple[TestClient, ProjectM
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     if fields:
         pm.update_project("demo", lambda project: project.update(**fields))
-    monkeypatch.setattr(episodes_view, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")

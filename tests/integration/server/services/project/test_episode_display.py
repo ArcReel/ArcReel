@@ -12,7 +12,6 @@ from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import grids
-from server.services.project import episode_display
 from server.services.project.episode_display import present_episode_diagnostics
 from server.services.project.episode_item_refs import with_episode_item_refs
 from tests.fakes import use_project_manager
@@ -25,7 +24,6 @@ def test_missing_draft_and_task_failure_use_ledger_title_without_changing_ids(tm
     projects.create_project_metadata("demo", "Demo", "Anime", "narration")
     projects.add_episode("demo", 9, "雨夜", "scripts/episode_9.json")
     projects.add_episode("demo", 3, "", "scripts/episode_3.json")
-    monkeypatch.setattr(episode_display, "get_project_manager", lambda: projects)
     use_project_manager(monkeypatch, projects)
     grid = GridGeneration.create(9, "episode_9.json", ["E9S01"], 2, 2, "grid_4", "p", "m", "16:9")
     grid.status = "failed"

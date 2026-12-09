@@ -164,7 +164,7 @@ async def test_asset_admission_contention(asset_project, file_db_factory, monkey
     factory = async_sessionmaker(file_db_factory.kw["bind"], class_=PausedCommitSession, expire_on_commit=False)
     bind_session_factory(monkeypatch, factory)
     queue = GenerationQueue(session_factory=factory, project_manager=asset_project)
-    monkeypatch.setattr(generate, "get_generation_queue", lambda: queue)
+    use_generation_queue(monkeypatch, queue)
     app = FastAPI()
     register_error_handlers(app)
     override_auth(app)
@@ -299,7 +299,7 @@ async def test_apply_rechecks_new_overwrite_after_concurrent_creation_and_admiss
 
     factory = async_sessionmaker(file_db_factory.kw["bind"], class_=PausedCommitSession, expire_on_commit=False)
     queue = GenerationQueue(session_factory=factory, project_manager=asset_project)
-    monkeypatch.setattr(generate, "get_generation_queue", lambda: queue)
+    use_generation_queue(monkeypatch, queue)
     project_dir = asset_project.get_project_path("demo")
     sheet = project_dir / "characters" / "Archer.png"
     versions = VersionManager(project_dir)

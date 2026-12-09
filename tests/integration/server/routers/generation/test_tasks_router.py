@@ -10,6 +10,7 @@ from server.http.i18n import get_display_names, get_locale
 from server.routers.generation import tasks as tasks_router
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_display_names
+from tests.fakes import use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -427,7 +428,7 @@ class TestTaskResourceRefs:
             async def get_cancel_preview(self, task_id):
                 return {"task": dict(items[0]), "cascaded": [{**items[0], "task_id": "d", "resource_id": "E7U01"}]}
 
-        monkeypatch.setattr(tasks_router, "get_project_manager", lambda: projects)
+        use_project_manager(monkeypatch, projects)
         client = TestTaskErrorLocalization()._client(monkeypatch, _Queue(items=items))
 
         listed = client.get("/api/v1/tasks").json()["items"]

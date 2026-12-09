@@ -158,28 +158,42 @@ def test_integration_core_collaborator_mock_rejected(tmp_path: Path) -> None:
         tmp_path,
         "tests/integration/test_core_mock.py",
         """
-        from unittest.mock import MagicMock, patch
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock, patch
         from lib.artifacts.artifact_manifest import ArtifactManifest
         from lib.config.service import ConfigService
+        from lib.generation.generation_queue import GenerationQueue
         from lib.project.project_manager import ProjectManager
+        from tests.fakes import use_generation_queue, use_project_manager
 
         def test_bad_mocks(monkeypatch, tmp_path, typed_pm: ProjectManager):
             monkeypatch.setattr(ArtifactManifest, "register_descriptor", lambda *a, **kw: None)
             pm = ProjectManager(tmp_path)
+            queue = GenerationQueue(session_factory=None)
             monkeypatch.setattr(pm, "load_project", lambda name: {})
             monkeypatch.setattr(typed_pm, "load_project", lambda name: {})
             svc = MagicMock(spec=ConfigService)
             _ = svc
             replacement = MagicMock()
+            fake_queue = AsyncMock()
             with patch("server.routers.projects.projects.get_project_manager", return_value=MagicMock()):
                 pass
             with patch("server.routers.projects.projects.get_project_manager", return_value={}):
                 pass
             with patch("server.routers.projects.projects.get_project_manager", return_value=replacement):
                 pass
-            # 真实 ProjectManager 实例接入允许
+            # 直接打桩核心单例入口（哪怕传真实实例）亦禁止：必须走 scope 绑定器
             monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
-            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: typed_pm)
+            monkeypatch.setattr("server.routers.generation.generate.get_generation_queue", lambda: queue)
+            # 向 scope 绑定器传入 Mock / SimpleNamespace 禁止
+            use_project_manager(monkeypatch, MagicMock())
+            use_project_manager(monkeypatch, replacement)
+            use_project_manager(monkeypatch, SimpleNamespace())
+            use_generation_queue(monkeypatch, fake_queue)
+            # 真实实例走 scope 绑定器允许
+            use_project_manager(monkeypatch, pm)
+            use_project_manager(monkeypatch, typed_pm)
+            use_generation_queue(monkeypatch, queue)
         """,
     )
     violations = audit_tests.audit(tmp_path, [tmp_path / "tests"])
@@ -191,6 +205,12 @@ def test_integration_core_collaborator_mock_rejected(tmp_path: Path) -> None:
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.generation.generate.get_generation_queue"),
+        ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(replacement)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(SimpleNamespace)"),
+        ("INTEG-CORE-MOCK", "use_generation_queue(fake_queue)"),
     ]
     # 缩小扫描目录到 tests/integration 仍应执行集成测试红线，且重叠目录去重不重复计数
     narrow = audit_tests.audit(tmp_path, [tmp_path / "tests" / "integration", tmp_path / "tests"])

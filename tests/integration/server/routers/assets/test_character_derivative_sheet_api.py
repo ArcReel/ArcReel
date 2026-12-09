@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 
 from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
 from lib.backends.image_capabilities import builtin_image_snapshot
+from lib.db import get_async_session_factory
+from lib.generation.generation_queue import GenerationQueue
 from lib.project.asset_derivatives import (
     derivative_artifact_key,
     derivative_sheet_dir,
@@ -25,7 +27,7 @@ from server.routers.assets import characters
 from server.routers.generation import generate
 from server.routers.projects import versions
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_generation_queue
+from tests.fakes import use_generation_queue, use_project_manager
 from tests.integration.server.derivative_sheet_support import (
     RESULT_IMAGE_RGB,
     read_project_json,
@@ -42,26 +44,16 @@ _ARTIFACT_KEY = derivative_artifact_key("阿岚", "战斗装")
 _VERSION_DIR = derivative_version_dir("阿岚")
 
 
-class _FakeQueue:
-    def __init__(self) -> None:
-        self.calls: list[dict[str, Any]] = []
-
-    async def enqueue_task(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls.append(kwargs)
-        return {"task_id": f"task-{len(self.calls)}", "deduped": False}
-
-
-def _client(monkeypatch, pm, *, queue: _FakeQueue | None = None) -> TestClient:
+def _client(monkeypatch, pm) -> TestClient:
     from tests.fakes import use_image_read_bucket
 
     async def _read_bucket(self, project, bucket, *, payload=None):
         del self, project, bucket, payload
         return builtin_image_snapshot("dashscope", "qwen-image-2.0")
 
-    for module in (characters, generate, versions):
-        monkeypatch.setattr(module, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     use_image_read_bucket(monkeypatch, _read_bucket)
-    use_generation_queue(monkeypatch, queue or _FakeQueue())
+    use_generation_queue(monkeypatch, GenerationQueue(session_factory=get_async_session_factory()))
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
@@ -70,18 +62,27 @@ def _client(monkeypatch, pm, *, queue: _FakeQueue | None = None) -> TestClient:
     return TestClient(app)
 
 
+def _queued_tasks() -> list[dict[str, Any]]:
+    import asyncio
+
+    return asyncio.run(GenerationQueue(session_factory=get_async_session_factory()).list_tasks(project_name="demo"))[
+        "items"
+    ]
+
+
 class TestDerivativeGenerationEnqueue:
     def test_enqueues_a_derivative_task_addressed_by_the_compound_id(self, tmp_path, monkeypatch):
         pm, _project_path = seed_derivative_project(tmp_path)
-        queue = _FakeQueue()
-        with _client(monkeypatch, pm, queue=queue) as client:
+        with _client(monkeypatch, pm) as client:
             response = client.post("/api/v1/projects/demo/generate/character/阿岚/derivatives/战斗装")
 
         assert response.status_code == 200, response.text
-        assert response.json()["task_id"] == "task-1"
-        assert queue.calls[0]["task_type"] == "character_derivative"
-        assert queue.calls[0]["resource_id"] == "阿岚/战斗装"
-        assert queue.calls[0]["media_type"] == "image"
+        tasks = _queued_tasks()
+        assert len(tasks) == 1
+        assert response.json()["task_id"] == tasks[0]["task_id"]
+        assert tasks[0]["task_type"] == "character_derivative"
+        assert tasks[0]["resource_id"] == "阿岚/战斗装"
+        assert tasks[0]["media_type"] == "image"
 
     @pytest.mark.parametrize(
         ("locale", "fragment"),
@@ -89,8 +90,7 @@ class TestDerivativeGenerationEnqueue:
     )
     def test_ontology_without_a_sheet_is_refused_in_every_locale(self, tmp_path, monkeypatch, locale, fragment):
         pm, _project_path = seed_derivative_project(tmp_path, with_owner_sheet=False)
-        queue = _FakeQueue()
-        with _client(monkeypatch, pm, queue=queue) as client:
+        with _client(monkeypatch, pm) as client:
             response = client.post(
                 "/api/v1/projects/demo/generate/character/阿岚/derivatives/战斗装",
                 headers={"Accept-Language": locale},
@@ -98,7 +98,7 @@ class TestDerivativeGenerationEnqueue:
 
         assert response.status_code == 400, response.text
         assert fragment in response.json()["detail"]
-        assert queue.calls == []
+        assert _queued_tasks() == []
 
     def test_unknown_derivative_is_404(self, tmp_path, monkeypatch):
         pm, _project_path = seed_derivative_project(tmp_path)

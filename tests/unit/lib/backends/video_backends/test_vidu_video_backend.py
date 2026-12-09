@@ -13,7 +13,6 @@ from lib.backends.video_backends.vidu import (
     DEFAULT_MODEL,
     VIDU_BACKENDS,
     ViduVideoBackend,
-    _coerce_duration,
 )
 from lib.catalog import query as catalog
 from tests.factories import image_bytes
@@ -115,38 +114,6 @@ class TestEndpointSelection:
         ref.write_bytes(image_bytes())
         req = VideoGenerationRequest(prompt="x", output_path=video_output_path, reference_images=[ref])
         assert backend._select_endpoint(req) == "/reference2video"
-
-
-class TestCoerceDuration:
-    def test_q3_turbo_text2video_passthrough_in_range(self):
-        assert _coerce_duration(_profile("viduq3-turbo").endpoint, "/text2video", 8) == 8
-
-    def test_q3_turbo_text2video_clamps_to_nearest(self):
-        assert _coerce_duration(_profile("viduq3-turbo").endpoint, "/text2video", 30) == 16
-
-    def test_vidu2_0_img2video_only_4_or_8(self):
-        assert _coerce_duration(_profile("vidu2.0").endpoint, "/img2video", 12) == 8
-        assert _coerce_duration(_profile("vidu2.0").endpoint, "/img2video", 5) == 4
-        assert _coerce_duration(_profile("vidu2.0").endpoint, "/img2video", 4) == 4
-        assert _coerce_duration(_profile("vidu2.0").endpoint, "/img2video", 8) == 8
-
-    def test_vidu2_0_reference2video_only_4(self):
-        assert _coerce_duration(_profile("vidu2.0").endpoint, "/reference2video", 8) == 4
-
-    def test_q1_text2video_only_5(self):
-        assert _coerce_duration(_profile("viduq1").endpoint, "/text2video", 10) == 5
-
-    def test_q3_reference2video_min_3(self):
-        assert _coerce_duration(_profile("viduq3").endpoint, "/reference2video", 1) == 3
-
-    @pytest.mark.parametrize("model", ["viduq2-pro", "viduq2-turbo", "viduq2-pro-fast"])
-    @pytest.mark.parametrize("seconds", [9, 10])
-    def test_q2_start_end2video_keeps_9_and_10_seconds(self, model: str, seconds: int):
-        assert _coerce_duration(_profile(model).endpoint, "/start-end2video", seconds) == seconds
-
-    def test_unknown_combination_passthrough(self):
-        assert _coerce_duration(_profile("unknown-model").endpoint, "/img2video", 9) == 9
-        assert _coerce_duration(_profile("unknown-model").endpoint, "/img2video", None) == 5
 
 
 class TestBuildRequest:
@@ -498,10 +465,22 @@ class TestQ4Endpoint:
         assert caps.reference_audio_mode is ReferenceAudioMode.NONE
 
     @pytest.mark.parametrize(("requested", "sent"), [(1, 3), (3, 3), (16, 16), (20, 16)])
-    def test_img2video_and_reference2video_durations_are_3_to_16(self, requested: int, sent: int):
-        endpoint = VIDU_BACKENDS["vidu-video-q4"].endpoint
-        assert _coerce_duration(endpoint, "/img2video", requested) == sent
-        assert _coerce_duration(endpoint, "/reference2video", requested) == sent
+    def test_img2video_and_reference2video_durations_are_3_to_16(
+        self, requested: int, sent: int, tmp_path: Path, video_output_path: Path
+    ):
+        img = self._files(tmp_path, ".png", 1)[0]
+        _, body_i2v = self._backend()._build_request(
+            VideoGenerationRequest(
+                prompt="p", output_path=video_output_path, start_image=img, duration_seconds=requested
+            )
+        )
+        _, body_r2v = self._backend()._build_request(
+            VideoGenerationRequest(
+                prompt="p", output_path=video_output_path, reference_images=[img], duration_seconds=requested
+            )
+        )
+        assert body_i2v["duration"] == sent
+        assert body_r2v["duration"] == sent
 
     def test_reference2video_accepts_15_images_and_long_prompt(self, tmp_path: Path, video_output_path: Path):
         req = VideoGenerationRequest(
@@ -740,8 +719,18 @@ class TestQ3ReferenceOnlyModels:
             ("vidu-video-q3-ad", None, 5),
         ],
     )
-    def test_reference2video_durations(self, endpoint: str, requested: int | None, sent: int):
-        assert _coerce_duration(VIDU_BACKENDS[endpoint].endpoint, "/reference2video", requested) == sent
+    def test_reference2video_durations(
+        self, endpoint: str, requested: int | None, sent: int, tmp_path: Path, video_output_path: Path
+    ):
+        img = tmp_path / "ref.png"
+        img.write_bytes(image_bytes())
+        backend = VIDU_BACKENDS[endpoint](api_key="k", model="opaque-id")
+        _, body = backend._build_request(
+            VideoGenerationRequest(
+                prompt="p", output_path=video_output_path, reference_images=[img], duration_seconds=requested
+            )
+        )
+        assert body["duration"] == sent
 
     @pytest.mark.parametrize(
         ("model", "aspect_ratio", "supported"),

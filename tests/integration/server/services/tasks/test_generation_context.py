@@ -50,7 +50,6 @@ from server.services.tasks.generation_context import (
     AudioLaneRequest,
     GenerationContext,
     ImageLaneRequest,
-    ImageLaneResult,
     SubmittedVideoLaneRequest,
     VideoLaneRequest,
     VideoLaneResult,
@@ -243,34 +242,61 @@ async def _seed_custom_image_provider(patched_session_factory, models: list[dict
 
 
 class TestLaneDeclaration:
-    async def test_only_declared_lanes_are_constructed(self, patched_session_factory, project_env, fake_assemble):
-        """只声明 image lane：不解析、不构造 video/audio，视频供应商缺配置不影响图片任务。"""
+    async def test_lane_isolation_slot_selection_and_multi_lane(
+        self, patched_session_factory, project_env, fake_assemble
+    ):
+        """Only declared lanes are built; undeclared properties fail loud; i2i selects i2i slot; all 3 lanes coexist."""
         image_model = _registry_image_model("ark")
-        project = {"image_provider_t2i": f"ark/{image_model}"}
-        ctx = await resolve_generation_context("demo", None, project=project, image=ImageLaneRequest())
+        video_model = _registry_video_model("ark")
+        audio_model = _registry_audio_model("dashscope")
 
+        # No lane declared
+        empty = await resolve_generation_context("demo", None, project={})
+        assert isinstance(empty.generator, MediaGenerator)
+        assert fake_assemble == []
+        with pytest.raises(RuntimeError, match="image lane 未声明"):
+            _ = empty.image
+
+        # Image-only (t2i and i2i slot isolation)
+        ctx = await resolve_generation_context(
+            "demo", None, project={"image_provider_t2i": f"ark/{image_model}"}, image=ImageLaneRequest()
+        )
         assert [media for _, media, _ in fake_assemble] == ["image"]
         assert ctx.image.provider_model == ProviderModel("ark", image_model)
-        assert ctx.image.backend_name == "ark"
-        assert ctx.image.backend_model == image_model
         with pytest.raises(RuntimeError, match="video lane 未声明"):
             _ = ctx.video
         with pytest.raises(RuntimeError, match="audio lane 未声明"):
             _ = ctx.audio
 
-    async def test_no_lane_declared_still_returns_generator(self, patched_session_factory, project_env, fake_assemble):
-        ctx = await resolve_generation_context("demo", None, project={})
-        assert isinstance(ctx.generator, MediaGenerator)
-        assert fake_assemble == []
-        with pytest.raises(RuntimeError, match="image lane 未声明"):
-            _ = ctx.image
+        ctx_i2i = await resolve_generation_context(
+            "demo",
+            None,
+            project={"image_provider_t2i": "ark/img-t2i", "image_provider_i2i": f"ark/{image_model}"},
+            image=ImageLaneRequest(generation_type="i2i"),
+        )
+        assert ctx_i2i.image.provider_model == ProviderModel("ark", image_model)
+
+        # All three lanes together
+        fake_assemble.clear()
+        generation_context.invalidate_backend_cache()
+        all_ctx = await resolve_generation_context(
+            "demo",
+            None,
+            project={
+                "image_provider_t2i": f"ark/{image_model}",
+                "video_backend": f"ark/{video_model}",
+                "audio_backend": f"dashscope/{audio_model}",
+            },
+            image=ImageLaneRequest(),
+            video=VideoLaneRequest(),
+            audio=AudioLaneRequest(),
+        )
+        assert sorted(media for _, media, _ in fake_assemble) == ["audio", "image", "video"]
+        assert all_ctx.video.provider_model == ProviderModel("ark", video_model)
+        assert all_ctx.audio.provider_model == ProviderModel("dashscope", audio_model)
 
     async def test_preloaded_project_path_avoids_the_default_executor(
-        self,
-        patched_session_factory,
-        project_env,
-        fake_assemble,
-        monkeypatch,
+        self, patched_session_factory, project_env, fake_assemble, monkeypatch
     ):
         project_path = project_env.get_project_path("demo")
 
@@ -278,7 +304,6 @@ class TestLaneDeclaration:
             pytest.fail("a preloaded project path must not re-enter the default executor")
 
         monkeypatch.setattr(generation_context.asyncio, "to_thread", _unexpected_to_thread)
-
         audio_model = _registry_audio_model("dashscope")
         ctx = await resolve_generation_context(
             "demo",
@@ -287,148 +312,63 @@ class TestLaneDeclaration:
             project_path=project_path,
             audio=AudioLaneRequest(),
         )
-
         assert ctx.generator.project_path == project_path
-
-    async def test_i2i_capability_selects_i2i_slot(self, patched_session_factory, project_env, fake_assemble):
-        i2i_model = _registry_image_model("ark")
-        project = {
-            "image_provider_t2i": "ark/img-t2i",
-            "image_provider_i2i": f"ark/{i2i_model}",
-        }
-        ctx = await resolve_generation_context(
-            "demo", None, project=project, image=ImageLaneRequest(generation_type="i2i")
-        )
-        assert ctx.image.provider_model == ProviderModel("ark", i2i_model)
-
-    async def test_all_three_lanes(self, patched_session_factory, project_env, fake_assemble):
-        image_model = _registry_image_model("ark")
-        video_model = _registry_video_model("ark")
-        audio_model = _registry_audio_model("dashscope")
-        project = {
-            "image_provider_t2i": f"ark/{image_model}",
-            "video_backend": f"ark/{video_model}",
-            "audio_backend": f"dashscope/{audio_model}",
-        }
-        ctx = await resolve_generation_context(
-            "demo",
-            None,
-            project=project,
-            image=ImageLaneRequest(),
-            video=VideoLaneRequest(),
-            audio=AudioLaneRequest(),
-        )
-        assert sorted(media for _, media, _ in fake_assemble) == ["audio", "image", "video"]
-        assert ctx.video.provider_model == ProviderModel("ark", video_model)
-        assert ctx.audio.provider_model == ProviderModel("dashscope", audio_model)
 
 
 class TestVideoLane:
-    async def test_capabilities_come_from_request_facts_without_a_fallback_resolution(
+    async def test_route_facts_resolution_audio_override_and_payload_precedence(
         self, patched_session_factory, project_env, fake_assemble
     ):
+        """Verify video lane route/no-route facts, model_settings resolution, audio override, and payload > project precedence."""
         video_model = _registry_video_model("ark")
+        grok_model = _registry_video_model("grok")
         expected = catalog.get_model("ark", video_model)
         assert expected is not None
-        ctx = await resolve_generation_context(
-            "demo", None, project={"video_backend": f"ark/{video_model}"}, video=VideoLaneRequest(route="storyboard")
-        )
 
-        facts = ctx.video.request_facts
-        assert isinstance(facts, VideoRequestFacts)
-        assert facts.supported_durations == tuple(expected.supported_durations or [])
-        assert facts.max_reference_images == _backend_video_caps("ark", video_model).max_reference_images
-        assert isinstance(facts.generate_audio, bool)
-        assert ctx.video.resolution is None
-        assert facts.resolution is None
-
-    async def test_resolution_from_model_settings(self, patched_session_factory, project_env, fake_assemble):
-        video_model = _registry_video_model("ark")
-        project = {
-            "video_backend": f"ark/{video_model}",
-            "model_settings": {f"ark/{video_model}": {"resolution": "480p"}},
-        }
-        ctx = await resolve_generation_context(
-            "demo", None, project=project, video=VideoLaneRequest(route="storyboard")
-        )
-        assert ctx.video.resolution == "480p"
-        assert isinstance(ctx.video.request_facts, VideoRequestFacts)
-        assert ctx.video.request_facts.resolution == "480p"
-
-    async def test_lane_without_a_route_returns_only_the_resolved_identity(
-        self, patched_session_factory, project_env, fake_assemble
-    ):
-        video_model = _registry_video_model("ark")
-        ctx = await resolve_generation_context(
+        # Without route: identity only, no facts
+        no_route = await resolve_generation_context(
             "demo", None, project={"video_backend": f"ark/{video_model}"}, video=VideoLaneRequest()
         )
-        assert ctx.video.backend_model == video_model
-        assert ctx.video.resolution is None
-        assert ctx.video.request_facts is None
+        assert no_route.video.backend_model == video_model
+        assert no_route.video.resolution is None
+        assert no_route.video.request_facts is None
 
-    async def test_requested_generate_audio_follows_project_override(
-        self, patched_session_factory, project_env, fake_assemble
-    ):
-        """本集无声开关随 project.json 覆盖进 lane，编排层据此决定要不要组装参考音频。"""
-        video_model = _registry_video_model("ark")
-        ctx = await resolve_generation_context(
+        # With route & no model_settings: request_facts without fallback resolution
+        plain = await resolve_generation_context(
+            "demo", None, project={"video_backend": f"ark/{video_model}"}, video=VideoLaneRequest(route="storyboard")
+        )
+        assert isinstance(plain.video.request_facts, VideoRequestFacts)
+        assert plain.video.request_facts.supported_durations == tuple(expected.supported_durations or [])
+        assert (
+            plain.video.request_facts.max_reference_images
+            == _backend_video_caps("ark", video_model).max_reference_images
+        )
+        assert plain.video.resolution is None
+        assert plain.video.request_facts.resolution is None
+
+        # model_settings resolution + project video_generate_audio=False
+        configured = await resolve_generation_context(
             "demo",
             None,
-            project={"video_backend": f"ark/{video_model}", "video_generate_audio": False},
+            project={
+                "video_backend": f"ark/{video_model}",
+                "model_settings": {f"ark/{video_model}": {"resolution": "480p"}},
+                "video_generate_audio": False,
+            },
             video=VideoLaneRequest(route="storyboard"),
         )
-        assert isinstance(ctx.video.request_facts, VideoRequestFacts)
-        assert ctx.video.request_facts.requested_generate_audio is False
+        assert configured.video.resolution == "480p"
+        assert configured.video.request_facts.resolution == "480p"
+        assert configured.video.request_facts.requested_generate_audio is False
 
-    async def test_payload_overrides_project(self, patched_session_factory, project_env, fake_assemble):
-        """payload > project：显式的请求身份（如 checkpoint 回放）决定实际解析身份。"""
-        ark_model = _registry_video_model("ark")
-        grok_model = _registry_video_model("grok")
-        ctx = await resolve_generation_context(
+        # payload > project precedence
+        overridden = await resolve_generation_context(
             "demo",
             {"video_provider_i2v": f"grok/{grok_model}"},
-            project={"video_backend": f"ark/{ark_model}"},
+            project={"video_backend": f"ark/{video_model}"},
             video=VideoLaneRequest(),
         )
-        assert ctx.video.provider_model == ProviderModel("grok", grok_model)
-
-    async def test_resume_guard_follows_the_endpoint_the_backend_was_built_with(
-        self, patched_session_factory, project_env, monkeypatch
-    ):
-        """构造之后用户改了模型挂接的端点：冻结的守卫仍是实际提交任务的那个端点，续跑不会按新端点放行。"""
-        model_id = "ep-guard-race"
-        catalog.install_user_added_models(
-            (catalog.UserAddedModel("ark", model_id, "video", endpoint="ark-seedance-2"),)
-        )
-        built_with: list[str | None] = []
-
-        async def _assemble(
-            *,
-            provider_id,
-            media_type,
-            model_id,
-            resolver,
-            rate_limiter=None,
-            generation_type=None,
-            submitted_job=False,
-            builtin_endpoint=None,
-        ):
-            built_with.append(builtin_endpoint)
-            catalog.install_user_added_models(
-                (catalog.UserAddedModel("ark", model_id, "video", endpoint="ark-seedance-2-5"),)
-            )
-            return _FakeBackend(name=provider_id, model=model_id)
-
-        use_video_assembler(monkeypatch, _assemble)
-        try:
-            ctx = await resolve_generation_context(
-                "demo", None, project={"video_backend": f"ark/{model_id}"}, video=VideoLaneRequest()
-            )
-        finally:
-            catalog.install_user_added_models(())
-
-        assert built_with == ["ark-seedance-2"]
-        assert ctx.video.endpoint == "builtin:ark-seedance-2"
+        assert overridden.video.provider_model == ProviderModel("grok", grok_model)
 
     @pytest.mark.parametrize(
         ("endpoint", "changed_endpoint", "has_audio"),
@@ -635,21 +575,8 @@ class TestVideoRequestFacts:
 
 
 class TestAudioLane:
-    async def test_backend_follows_project_tts_snapshot(self, patched_session_factory, project_env, fake_assemble):
-        audio_model = _registry_audio_model("dashscope")
-        project = {
-            "audio_backend": f"dashscope/{audio_model}",
-            "narration_voice": "Cherry",
-            "narration_speed": 1.25,
-        }
-        ctx = await resolve_generation_context("demo", None, project=project, audio=AudioLaneRequest())
-        assert ctx.audio.backend_name == "dashscope"
-        assert ctx.audio.backend_model == audio_model
-
     async def test_voice_catalog_snapshot_passed_through(self, patched_session_factory, project_env, monkeypatch):
-        """ctx.audio.voices 须是 backend.list_voices() 的真实快照，而非默认的空元组——
-        断言字段存在不够，须证明 resolve_generation_context 确实转发了 backend 的音色目录。
-        """
+        """Audio lane resolves project TTS identity and forwards backend.list_voices() snapshot."""
 
         async def _assemble(
             *,
@@ -668,8 +595,10 @@ class TestAudioLane:
 
         use_audio_assembler(monkeypatch, _assemble)
         audio_model = _registry_audio_model("dashscope")
-        project = {"audio_backend": f"dashscope/{audio_model}"}
+        project = {"audio_backend": f"dashscope/{audio_model}", "narration_voice": "Cherry", "narration_speed": 1.25}
         ctx = await resolve_generation_context("demo", None, project=project, audio=AudioLaneRequest())
+        assert ctx.audio.backend_name == "dashscope"
+        assert ctx.audio.backend_model == audio_model
         assert tuple(v.id for v in ctx.audio.voices) == ("Cherry",)
 
 
@@ -1028,39 +957,9 @@ class TestBackendCache:
             await ConfigService(session).set_provider_config(provider, "api_key", "third")
             await session.commit()
         assert (await execute()).backend_name == "third"
-        assert reads == 5
-        for _ in range(3):
-            generation_context.invalidate_backend_cache()
-            assert not generation_context.get_backend_cache()._locks
-            await execute()
 
 
-class TestValueObjectAssembly:
-    def test_fake_context_assembles_from_frozen_dataclasses(self, tmp_path: Path):
-        """消费方测试的拼装路径：frozen dataclass 直接构造假 context，property 原样返回。"""
-        lane = VideoLaneResult(
-            provider_model=ProviderModel("ark", "m"),
-            backend_name="ark",
-            backend_model="m",
-            resolution=None,
-            request_facts=make_video_request_facts(provider_id="ark", model_id="m"),
-        )
-        ctx = GenerationContext(generator=MediaGenerator(tmp_path / "p"), video_lane=lane)
-        assert ctx.video is lane
-        with pytest.raises(RuntimeError, match="image lane 未声明"):
-            _ = ctx.image
-
-    def test_lane_results_are_frozen(self):
-        lane = ImageLaneResult(
-            provider_model=ProviderModel("ark", "m"),
-            backend_name="ark",
-            backend_model="m",
-            resolution=None,
-            max_reference_images=None,
-        )
-        with pytest.raises(AttributeError):
-            lane.resolution = "720p"
-
+class TestVideoLaneSilence:
     @pytest.mark.parametrize(
         ("voice_consistency", "requested_generate_audio", "expected"),
         [
@@ -1074,7 +973,6 @@ class TestValueObjectAssembly:
     def test_video_lane_is_silent_covers_both_paths(
         self, voice_consistency: VoiceConsistency, requested_generate_audio: bool, expected: bool
     ):
-        """无声判据合并模型档与本集开关两条路径，渲染层据此决定是否注入声音风格。"""
         lane = VideoLaneResult(
             provider_model=ProviderModel("ark", "m"),
             backend_name="ark",

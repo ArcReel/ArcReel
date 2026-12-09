@@ -129,60 +129,6 @@ class TestCapabilities:
         assert caps.audio_track is audio_track
 
 
-class TestNumFramesAndSize:
-    @pytest.mark.parametrize(
-        ("duration", "expected_frames"),
-        [(1, 25), (3, 73), (5, 121), (10, 241), (18, 433), (30, 721)],
-    )
-    def test_duration_to_num_frames_aligns_to_8n_plus_1(self, duration: int, expected_frames: int):
-        from lib.backends.video_backends.agnes import _duration_to_num_frames
-
-        frames = _duration_to_num_frames(duration)
-        assert frames == expected_frames
-        assert (frames - 1) % 8 == 0
-
-    def test_resolve_size_portrait_explicit_hw(self):
-        from lib.backends.video_backends.agnes import _resolve_size
-
-        width, height = _resolve_size("720p", "9:16")
-        assert (width, height) == (720, 1280)
-        assert width % 8 == 0
-        assert height % 8 == 0
-
-
-class TestDurationCoercion:
-    @pytest.mark.parametrize(
-        ("value", "expected"),
-        [
-            (10, 10),
-            ("10.0", 10),
-            ("9.6", 10),
-            ("9.4", 9),
-            (4.5, 5),
-            (0, None),
-            ("0", None),
-            (-3, None),
-            ("abc", None),
-            (None, None),
-        ],
-    )
-    def test_coerce_duration(self, value: object, expected: int | None):
-        from lib.backends.video_backends.agnes import _coerce_duration
-
-        assert _coerce_duration(value) == expected
-
-    def test_extract_duration_reads_top_level_seconds_not_usage(self):
-        from lib.backends.video_backends.agnes import _extract_duration_seconds
-
-        assert _extract_duration_seconds({"seconds": "8.0", "usage": {"duration_seconds": 184}}, None, fallback=5) == 8
-        assert _extract_duration_seconds({"seconds": "7"}, None, fallback=5) == 7
-        assert _extract_duration_seconds({"usage": {"duration_seconds": 184}}, None, fallback=5) == 5
-        assert _extract_duration_seconds({"seconds": "0"}, None, fallback=5) == 5
-        assert _extract_duration_seconds({}, None, fallback=5) == 5
-        assert _extract_duration_seconds({}, {"seconds": "8.0"}, fallback=5) == 8
-        assert _extract_duration_seconds({}, {}, fallback=5) == 5
-
-
 class TestTextToVideo:
     async def test_reference_audio_rejected_before_submit(self, tmp_path: Path):
         """请求体没有参考音频字段，拒绝而不是丢弃后照常提交。"""

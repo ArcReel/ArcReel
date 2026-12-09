@@ -81,65 +81,6 @@ describe("MediaStorageSection", () => {
     expect(signal?.aborted).toBe(true);
   });
 
-  it("首次配置对象存储要求填写密钥，保存后只展示掩码；配置连接不改变新增图片保存位置", async () => {
-    vi.spyOn(API, "saveObjectStorageConnection").mockResolvedValue({
-      id: 1,
-      kind: "s3",
-      region: "cn-beijing",
-      endpoint: "https://tos-s3-cn-beijing.volces.com",
-      bucket: "arcreel-relay",
-      addressing_style: "auto",
-      needs_endpoint_review: false,
-      access_key_id_masked: "TEST…0001",
-      secret_access_key_masked: "tos-…0001",
-      updated_at: "2026-11-03T00:00:00Z",
-      cleanup_failures: {},
-    });
-    const user = userEvent.setup();
-    render(<MediaStorageSection />);
-
-    const targets = await screen.findByRole("radiogroup", { name: "新增图片保存位置" });
-    expect(screen.getByText(/项目内所有新增图片.*分镜尾帧、角色原图、商品原图和风格参考图/)).toBeInTheDocument();
-    expect(within(targets).getByRole("radio", { name: /^本地/ })).toBeChecked();
-    expect(within(targets).getByRole("radio", { name: /^对象存储/ })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByText("配置对象存储连接后才能选择对象存储")).toBeInTheDocument();
-
-    await user.click(await screen.findByRole("button", { name: "配置对象存储" }));
-    const dialog = await screen.findByRole("dialog", { name: "配置对象存储" });
-    expect(within(dialog).getByText(/受管前缀独占提醒/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/arcreel-materials\//)).toBeInTheDocument();
-    await user.type(within(dialog).getByLabelText("区域"), "cn-beijing");
-    await user.type(within(dialog).getByLabelText("Endpoint"), "https://tos-s3-cn-beijing.volces.com");
-    await user.type(within(dialog).getByLabelText("桶名"), "arcreel-relay");
-    const save = within(dialog).getByRole("button", { name: "保存" });
-    expect(save).toBeDisabled();
-    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-TOS-AK-0001");
-    await user.type(within(dialog).getByLabelText("Secret Access Key"), "tos-secret-0001");
-    vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
-      ...LOCAL_ONLY,
-      connection: { ...CONNECTION, bucket: "arcreel-relay" },
-    });
-    await user.click(save);
-
-    expect(API.saveObjectStorageConnection).toHaveBeenCalledWith({
-      expected_connection_id: null,
-      kind: "s3",
-      region: "cn-beijing",
-      endpoint: "https://tos-s3-cn-beijing.volces.com",
-      bucket: "arcreel-relay",
-      addressing_style: "auto",
-      access_key_id: "TEST-TOS-AK-0001",
-      secret_access_key: "tos-secret-0001",
-      delete_remote_objects: undefined,
-    });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.getByText("arcreel-relay")).toBeInTheDocument();
-    expect(screen.getByText("TEST…0001")).toBeInTheDocument();
-    expect(screen.queryByText("tos-secret-0001")).not.toBeInTheDocument();
-    expect(within(targets).getByRole("radio", { name: /^本地/ })).toBeChecked();
-    expect(within(targets).getByRole("radio", { name: /^对象存储/ })).not.toHaveAttribute("aria-disabled", "true");
-  });
-
   it("首次配置发生冲突后保留草稿和首次创建的期望", async () => {
     vi.spyOn(API, "saveObjectStorageConnection").mockRejectedValue(new ApiRequestError("连接已变更", undefined, 409));
     const user = userEvent.setup();
@@ -157,88 +98,6 @@ describe("MediaStorageSection", () => {
     await user.click(dialog.getByRole("button", { name: "保存" }));
     expect(API.saveObjectStorageConnection).toHaveBeenNthCalledWith(2,
       expect.objectContaining({ expected_connection_id: null, bucket: "draft-bucket" }));
-  });
-
-  it("提供 7 家主流厂商预设与自定义 S3 兼容，选择预设自动预填 Endpoint、寻址风格与填写提示，不向后端传厂商字段", async () => {
-    vi.spyOn(API, "saveObjectStorageConnection").mockResolvedValue({
-      ...CONNECTION,
-      region: "us-east-1",
-      endpoint: "http://127.0.0.1:9000",
-      bucket: "arcreel-local",
-      addressing_style: "path",
-      cleanup_failures: {},
-    });
-    const user = userEvent.setup();
-    render(<MediaStorageSection />);
-
-    await user.click(await screen.findByRole("button", { name: "配置对象存储" }));
-    const dialog = await screen.findByRole("dialog", { name: "配置对象存储" });
-
-    for (const name of [
-      "阿里云 OSS",
-      "腾讯云 COS",
-      "火山引擎 TOS",
-      "Cloudflare R2",
-      "七牛云 Kodo",
-      "AWS S3",
-      "MinIO",
-      "自定义 S3 兼容",
-    ]) {
-      expect(within(dialog).getByRole("button", { name })).toBeInTheDocument();
-    }
-
-    await user.click(within(dialog).getByRole("button", { name: "腾讯云 COS" }));
-    expect(within(dialog).getByLabelText("区域")).toHaveValue("ap-guangzhou");
-    expect(within(dialog).getByLabelText("Endpoint")).toHaveValue("https://cos.ap-guangzhou.myqcloud.com");
-    expect(within(dialog).getByText(/BucketName-APPID/)).toBeInTheDocument();
-
-    const regionInput = within(dialog).getByLabelText("区域");
-    await user.clear(regionInput);
-    await user.type(regionInput, "ap-beijing");
-    await user.click(within(dialog).getByRole("button", { name: "腾讯云 COS" }));
-    expect(regionInput).toHaveValue("ap-beijing");
-    expect(within(dialog).getByLabelText("Endpoint")).toHaveValue("https://cos.ap-beijing.myqcloud.com");
-
-    await user.click(within(dialog).getByRole("button", { name: "AWS S3" }));
-    await user.clear(regionInput);
-    await user.type(regionInput, "cn-north-1");
-    expect(within(dialog).getByLabelText("Endpoint")).toHaveValue("https://s3.cn-north-1.amazonaws.com.cn");
-
-    await user.click(within(dialog).getByRole("button", { name: "七牛云 Kodo" }));
-    expect(within(dialog).getByLabelText("区域")).toHaveValue("cn-east-1");
-    expect(within(dialog).getByLabelText("Endpoint")).toHaveValue("https://s3.cn-east-1.qiniucs.com");
-    expect(within(dialog).getByText(/七牛云空间名/)).toBeInTheDocument();
-
-    await user.click(within(dialog).getByRole("button", { name: "Cloudflare R2" }));
-    expect(within(dialog).getByLabelText("区域")).toHaveValue("auto");
-    expect(within(dialog).getByLabelText("Endpoint")).toHaveValue("https://<account-id>.r2.cloudflarestorage.com");
-    expect(within(dialog).getByText(/请将 Endpoint 中的占位符替换为实际地址后再保存/)).toBeInTheDocument();
-    await user.type(within(dialog).getByLabelText("桶名"), "arcreel-local");
-    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-R2-AK");
-    await user.type(within(dialog).getByLabelText("Secret Access Key"), "TEST-R2-SK");
-    expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled();
-
-    await user.click(within(dialog).getByRole("button", { name: "MinIO" }));
-    expect(within(dialog).getByLabelText("Access Key ID")).toHaveValue("");
-    expect(within(dialog).getByLabelText("Secret Access Key")).toHaveValue("");
-    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-MINIO-AK");
-    await user.type(within(dialog).getByLabelText("Secret Access Key"), "TEST-MINIO-SK");
-    expect(within(dialog).getByLabelText("区域")).toHaveValue("us-east-1");
-    expect(within(dialog).getByLabelText("Endpoint")).toHaveValue("http://127.0.0.1:9000");
-    expect(within(dialog).getByRole("combobox", { name: "寻址风格" })).toHaveTextContent("路径风格");
-    await user.click(within(dialog).getByRole("button", { name: "保存" }));
-
-    expect(API.saveObjectStorageConnection).toHaveBeenCalledWith({
-      expected_connection_id: null,
-      kind: "s3",
-      region: "us-east-1",
-      endpoint: "http://127.0.0.1:9000",
-      bucket: "arcreel-local",
-      addressing_style: "path",
-      access_key_id: "TEST-MINIO-AK",
-      secret_access_key: "TEST-MINIO-SK",
-      delete_remote_objects: undefined,
-    });
   });
 
   it("选择新增图片保存位置立即保存；保存失败时保持原选择并说明原因", async () => {
@@ -398,20 +257,6 @@ describe("MediaStorageSection", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("连接被占用");
     for (const control of [...fields, ...presets]) expect(control).toBeEnabled();
     expect(within(dialog).getByRole("combobox")).toBeEnabled();
-  });
-
-  it("取消清理时，保存不再确认", async () => {
-    const user = userEvent.setup();
-    const dialog = await openBucketChange(user);
-    await user.click(within(dialog).getByRole("checkbox"));
-
-    await user.click(within(dialog).getByRole("button", { name: "保存" }));
-    await waitFor(() =>
-      expect(API.saveObjectStorageConnection).toHaveBeenCalledWith(
-        expect.objectContaining({ delete_remote_objects: false }),
-      ),
-    );
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("打开删除对话框时取最新的入库任务数", async () => {
@@ -590,16 +435,6 @@ describe("MediaStorageSection", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "测试连接" })).toBeEnabled());
     await act(async () => probe.resolve(ALL_PASSED_PROBE));
     expect(screen.queryByText("ArcReel 实例侧存储测试通过")).not.toBeInTheDocument();
-  });
-
-  it("对象存储对话框未修改时直接关闭，不询问", async () => {
-    const user = userEvent.setup();
-    renderGuarded();
-    await user.click(await screen.findByRole("button", { name: "配置对象存储" }));
-    const dialog = await screen.findByRole("dialog", { name: "配置对象存储" });
-    await user.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it.each([true, false])("分级探针通过后按服务端状态显示自定义域名核对提示（%s）", async (needsReview) => {

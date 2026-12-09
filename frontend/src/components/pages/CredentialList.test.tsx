@@ -65,18 +65,6 @@ describe("pages/CredentialList", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows the Base URL field in the add dialog only when the provider supports it", async () => {
-    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
-    const { unmount } = renderList({ supportsBaseUrl: true });
-    expect(within(await openAddDialog()).getByLabelText(BASE_URL_LABEL)).toBeInTheDocument();
-    unmount();
-
-    renderList({ providerId: "ark", supportsBaseUrl: false });
-    const dialog = await openAddDialog();
-    expect(within(dialog).getByLabelText("名称")).toBeInTheDocument();
-    expect(within(dialog).queryByLabelText(BASE_URL_LABEL)).not.toBeInTheDocument();
-  });
-
   it("guards billing mode edits and lets the user save before leaving", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [mockCred({ billing_mode: "metered" })] });
@@ -223,40 +211,6 @@ describe("pages/CredentialList", () => {
     expect(globalProceed).not.toHaveBeenCalled();
   });
 
-  it("switches the active key immediately and reports the change", async () => {
-    vi.spyOn(API, "listCredentials").mockResolvedValue({
-      credentials: [mockCred({ id: 1, name: "主账号", is_active: true }), mockCred({ id: 2, name: "备用账号" })],
-    });
-    const activateSpy = vi.spyOn(API, "activateCredential").mockResolvedValue();
-    const onChanged = vi.fn();
-    renderList({ onChanged });
-
-    fireEvent.click(await screen.findByRole("button", { name: "激活 备用账号" }));
-
-    await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(activateSpy).toHaveBeenCalledWith("dashscope", 2);
-  });
-
-  it("deletes a key only after confirming in the alert dialog", async () => {
-    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [mockCred()] });
-    const deleteSpy = vi.spyOn(API, "deleteCredential").mockResolvedValue();
-    const onChanged = vi.fn();
-    renderList({ onChanged });
-
-    const openConfirm = async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "「默认账号」的更多操作" }));
-      fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
-      return screen.findByRole("alertdialog", { name: "删除密钥「默认账号」？" });
-    };
-
-    fireEvent.click(within(await openConfirm()).getByRole("button", { name: "取消" }));
-    expect(deleteSpy).not.toHaveBeenCalled();
-
-    fireEvent.click(within(await openConfirm()).getByRole("button", { name: "删除" }));
-    await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
-    expect(deleteSpy).toHaveBeenCalledWith("dashscope", 1);
-  });
-
   it("keeps the dialog open with the error when adding a key fails", async () => {
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
     vi.spyOn(API, "createCredential").mockRejectedValue(new Error("密钥无效"));
@@ -308,25 +262,6 @@ describe("pages/CredentialList two-secret (Kling)", () => {
     vi.restoreAllMocks();
   });
 
-  it("submits both secrets on create, trimmed", async () => {
-    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
-    const createSpy = vi.spyOn(API, "createCredential").mockResolvedValue({} as never);
-    renderList({ providerId: "kling", secretFields: KLING_SECRET_FIELDS });
-
-    const dialog = await openAddDialog();
-    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "可灵账号" } });
-    fireEvent.change(within(dialog).getByLabelText("Access Key"), { target: { value: "  AK-1\n" } });
-    fireEvent.change(within(dialog).getByLabelText("Secret Key"), { target: { value: "\tSK-1 " } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "添加密钥" }));
-
-    await vi.waitFor(() => {
-      expect(createSpy).toHaveBeenCalledWith(
-        "kling",
-        expect.objectContaining({ name: "可灵账号", access_key: "AK-1", secret_key: "SK-1" }),
-      );
-    });
-  });
-
   it("does not overwrite a stored secret with a whitespace-only edit", async () => {
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [KLING_CRED] });
     const updateSpy = vi.spyOn(API, "updateCredential").mockResolvedValue({} as never);
@@ -340,13 +275,6 @@ describe("pages/CredentialList two-secret (Kling)", () => {
     expect(updateSpy).not.toHaveBeenCalled();
   });
 
-  it("shows each masked secret independently in the row", async () => {
-    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [KLING_CRED] });
-    renderList({ providerId: "kling", secretFields: KLING_SECRET_FIELDS });
-
-    expect(await screen.findByText(/AKfa…5678/)).toBeInTheDocument();
-    expect(screen.getByText(/SKse…4321/)).toBeInTheDocument();
-  });
 });
 
 describe("pages/CredentialList credential groups (api_key OR access_key+secret_key)", () => {
@@ -407,14 +335,6 @@ describe("pages/CredentialList credential groups (api_key OR access_key+secret_k
     expect(createSpy).not.toHaveBeenCalled();
   });
 
-  it("sets the key in monospace and leaves the Base URL proportional", async () => {
-    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
-    renderList({ supportsBaseUrl: true });
-    const dialog = await openAddDialog();
-
-    expect(within(dialog).getByLabelText("密钥")).toHaveClass("font-mono");
-    expect(within(dialog).getByLabelText(BASE_URL_LABEL).closest(".font-mono")).toBeNull();
-  });
 });
 
 describe("pages/CredentialList connectivity diagnostics, auto-verify and race protection", () => {

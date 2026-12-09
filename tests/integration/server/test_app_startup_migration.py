@@ -13,6 +13,7 @@ from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import CURRENT_SCHEMA_VERSION
+from tests.fakes import use_project_manager
 from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
 
@@ -73,7 +74,7 @@ async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_pat
 
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     monkeypatch.setattr(app_module, "migrate_data_root_layout", migrate_layout)
-    monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: ProjectManager(data_root))
+    use_project_manager(monkeypatch, ProjectManager(data_root))
     stub_lifespan_dependencies(monkeypatch)
 
     app = app_module.app

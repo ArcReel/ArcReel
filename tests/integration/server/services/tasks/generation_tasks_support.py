@@ -509,3 +509,141 @@ def skip_artifact_registration(monkeypatch) -> None:
     monkeypatch.setattr(
         "server.services.tasks.formal_image_commit.register_current_resource_artifact", lambda *_a, **_kw: True
     )
+
+
+def seed_real_task_project(
+    tmp_path: Path,
+    *,
+    register_script: bool = True,
+    register_storyboard: str | None = None,
+    register_sheets: bool = False,
+    project_overrides: dict | None = None,
+    script_override: dict | None = None,
+    script_writer=None,
+):
+    """Create a real ProjectManager + schema-current project on disk under *tmp_path*."""
+    from lib.project.asset_types import ASSET_SPECS
+    from lib.project.project_manager import ProjectManager
+
+    project_path = prepare_files(tmp_path)
+    project: dict = {
+        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+        "generation_mode": "storyboard",
+        "aspect_ratio": "9:16",
+        "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
+        "content_mode": "narration",
+        "style": "Anime",
+        "style_description": "cinematic",
+        "narration_delivery": "use_tts",
+        "audio_backend": "dashscope/actual-tts",
+        "narration_voice": "Cherry",
+        "narration_speed": 1.1,
+        "characters": {
+            "Alice": {
+                "description": "hero",
+                "character_sheet": "characters/Alice.png",
+                "reference_image": "characters/refs/Alice-ref.png",
+            }
+        },
+        "scenes": {"祠堂": {"description": "temple", "scene_sheet": "scenes/祠堂.png"}},
+        "props": {"玉佩": {"description": "jade", "prop_sheet": "props/玉佩.png"}},
+        "products": {
+            "保温杯": {
+                "description": "不锈钢保温杯",
+                "product_sheet": "",
+                "brand": "",
+                "reference_images": ["products/refs/保温杯_1.jpg"],
+                "selling_points": [],
+            }
+        },
+    }
+    if project_overrides:
+        project.update(project_overrides)
+
+    script: dict = (
+        script_override
+        if script_override is not None
+        else {
+            "episode": 1,
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": "E1S01",
+                    "duration_seconds": 4,
+                    "segment_break": False,
+                    "characters_in_segment": [],
+                    "scenes": [],
+                    "props": [],
+                    "image_prompt": "首镜头",
+                },
+                {
+                    "segment_id": "E1S02",
+                    "duration_seconds": 4,
+                    "segment_break": False,
+                    "characters_in_segment": ["Alice"],
+                    "scenes": ["祠堂"],
+                    "props": ["玉佩"],
+                    "image_prompt": {
+                        "scene": "在雨夜街道",
+                        "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
+                    },
+                },
+                {
+                    "segment_id": "E1S03",
+                    "duration_seconds": 4,
+                    "segment_break": True,
+                    "characters_in_segment": ["Alice"],
+                    "scenes": ["祠堂"],
+                    "props": ["玉佩"],
+                    "image_prompt": "切场后的镜头",
+                },
+            ],
+        }
+    )
+
+    (project_path / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
+    scripts_dir = project_path / "scripts"
+    scripts_dir.mkdir(exist_ok=True)
+    (scripts_dir / "episode_1.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+    if register_script:
+        _register_episode_script_artifact(project_path)
+    if register_sheets:
+        for asset_type, spec in ASSET_SPECS.items():
+            bucket = project.get(spec.bucket_key) or {}
+            for name, entry in bucket.items():
+                sheet = (entry or {}).get(spec.sheet_field)
+                if isinstance(sheet, str) and sheet and (project_path / sheet).is_file():
+                    register_stale_visual_claim(project_path, ArtifactKey.asset_sheet(asset_type, name), sheet)
+    if register_storyboard is not None:
+        seed_real_storyboard(project_path, register_storyboard)
+
+    pm = ProjectManager(tmp_path, script_writer=script_writer)
+    return pm, project_path
+
+
+def mutate_project_json(project_path: Path, fn) -> dict:
+    path = project_path / "project.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    fn(data)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
+def mutate_script_json(project_path: Path, fn, script_filename: str = "episode_1.json") -> dict:
+    path = project_path / "scripts" / script_filename
+    data = json.loads(path.read_text(encoding="utf-8"))
+    fn(data)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
+def seed_real_storyboard(project_path: Path, resource_id: str = "E1S01") -> None:
+    artifact_path = f"storyboards/scene_{resource_id}.png"
+
+    def _set(script: dict) -> None:
+        items, id_field, _kind = generation_tasks.resolve_items(script)
+        item = next(candidate for candidate in items if str(candidate.get(id_field)) == resource_id)
+        item.setdefault("generated_assets", {})["storyboard_image"] = artifact_path
+
+    mutate_script_json(project_path, _set)
+    register_stale_visual_claim(project_path, ArtifactKey.episode_storyboard(1, resource_id), artifact_path)

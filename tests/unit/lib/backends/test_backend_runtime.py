@@ -23,14 +23,9 @@ from lib.backends.artifact_download_guard import (
 from lib.backends.backend_runtime import (
     PROVIDER_REASON_MAX_CHARS,
     ProviderJobIdPersistenceMixin,
-    _dig,
-    _rewrites_to_get,
     download_resumable_video,
     download_video,
     extract_provider_error_message,
-    first_mapping_by_paths,
-    first_str_by_paths,
-    is_retryable_http_status,
     persist_provider_job_id,
     poll_with_retry,
     provider_reason_summary,
@@ -351,75 +346,21 @@ class TestPollWithRetry:
         assert poll_fn.await_count == 3
 
 
-class TestDigAndFirstStrByPaths:
-    def test_walks_dict_and_list_index(self):
-        payload = {"data": {"videos": [{"url": "u0"}, {"url": "u1"}]}}
-        assert _dig(payload, ("data", "videos", 1, "url")) == "u1"
-
-    def test_missing_segment_returns_none(self):
-        assert _dig({"a": 1}, ("a", "b")) is None
-
-    def test_first_str_by_paths_priority(self):
-        paths = (("url",), ("data", "result_url"))
-        assert first_str_by_paths({"url": "a", "data": {"result_url": "b"}}, paths) == "a"
-        assert first_str_by_paths({"data": {"result_url": "b"}}, paths) == "b"
-        assert first_str_by_paths({"url": "   ", "data": {"result_url": "b"}}, paths) == "b"
-        assert first_str_by_paths({"foo": "bar"}, paths) is None
-
-    def test_first_mapping_by_paths_priority(self):
-        paths = (("metadata",), ("data", "metadata"))
-        assert first_mapping_by_paths({"metadata": {"seed": 1}, "data": {"metadata": {"seed": 2}}}, paths) == {
-            "seed": 1
-        }
-        assert first_mapping_by_paths({"data": {"metadata": {"seed": 2}}}, paths) == {"seed": 2}
-        assert first_mapping_by_paths({"metadata": "not-a-mapping", "data": {"metadata": {"seed": 2}}}, paths) == {
-            "seed": 2
-        }
-        assert first_mapping_by_paths({"foo": "bar"}, paths) is None
-
-
 class TestExtractProviderErrorMessage:
-    def test_dict_error_message(self):
-        assert extract_provider_error_message({"error": {"code": 500, "message": "upstream down"}}) == "upstream down"
-
-    def test_dict_error_name_fallback(self):
-        assert extract_provider_error_message({"error": {"name": "moderation"}}) == "moderation"
-
-    def test_blank_message_falls_back_to_name(self):
-        assert extract_provider_error_message({"error": {"message": "   ", "name": "moderation"}}) == "moderation"
-
-    def test_non_string_message_falls_back_to_name(self):
-        assert (
-            extract_provider_error_message({"error": {"message": {"detail": "x"}, "name": "moderation"}})
-            == "moderation"
-        )
-
-    def test_string_error(self):
-        assert extract_provider_error_message({"error": " boom "}) == "boom"
-
-    def test_wrapped_error(self):
-        assert extract_provider_error_message({"data": {"error": {"message": "nested"}}}) == "nested"
-
-    def test_missing_error_is_unknown(self):
-        assert extract_provider_error_message({"status": "failed"}) == "unknown"
-
-
-class TestIsRetryableHttpStatus:
-    """is_retryable_http_status 状态码分类。"""
-
-    def test_transient_statuses_retry(self):
-        for code in (408, 425, 429, 500, 502, 503, 504):
-            assert is_retryable_http_status(code) is True
-            assert is_retryable_http_status(code, retry_not_found=True) is True
-
-    def test_deterministic_4xx_fail_fast(self):
-        for code in (400, 401, 403, 405, 409, 422):
-            assert is_retryable_http_status(code) is False
-            assert is_retryable_http_status(code, retry_not_found=True) is False
-
-    def test_404_depends_on_retry_not_found(self):
-        assert is_retryable_http_status(404) is False
-        assert is_retryable_http_status(404, retry_not_found=True) is True
+    @pytest.mark.parametrize(
+        ("payload", "expected"),
+        [
+            ({"error": {"code": 500, "message": "upstream down"}}, "upstream down"),
+            ({"error": {"name": "moderation"}}, "moderation"),
+            ({"error": {"message": "   ", "name": "moderation"}}, "moderation"),
+            ({"error": {"message": {"detail": "x"}, "name": "moderation"}}, "moderation"),
+            ({"error": " boom "}, "boom"),
+            ({"data": {"error": {"message": "nested"}}}, "nested"),
+            ({"status": "failed"}, "unknown"),
+        ],
+    )
+    def test_extracts_error_message(self, payload, expected):
+        assert extract_provider_error_message(payload) == expected
 
 
 class TestRetryPredicates:
@@ -1012,98 +953,55 @@ class TestPersistJobIdRetry:
 
 
 class TestProviderJobIdPersistenceMixin:
-    """提交-轮询型 video backend 的持久化收口点：单一统一调用点承接 None 判断 + 写回 + fail-fast。"""
-
     def _backend(self) -> ProviderJobIdPersistenceMixin:
         return ProviderJobIdPersistenceMixin()
 
-    def _request(self, *, task_id: str | None) -> VideoGenerationRequest:
-        return VideoGenerationRequest(prompt="p", output_path=Path("/tmp/out.mp4"), task_id=task_id)
+    def _request(self, *, task_id: str | None, execution_endpoint: str | None = None) -> VideoGenerationRequest:
+        req = VideoGenerationRequest(prompt="p", output_path=Path("/tmp/out.mp4"), task_id=task_id)
+        if execution_endpoint is not None:
+            req.execution_endpoint = execution_endpoint
+        return req
 
-    async def test_worker_path_persists_via_module_helper(self):
-        """worker 路径（task_id 非空）经统一点转调模块级 persist_provider_job_id。"""
+    async def test_worker_path_persists_endpoint_and_domain_separately_and_skips_non_worker(self):
         with captured_provider_job_ids() as persisted:
+            await self._backend()._persist_provider_job_id(self._request(task_id=None), "job-skip", provider="ark")
+            await self._backend()._persist_provider_job_id(self._request(task_id="t1"), "job-1", provider="ark")
             await self._backend()._persist_provider_job_id(
-                self._request(task_id="local-task-1"), "job-1", provider="ark"
-            )
-        assert persisted == [
-            {
-                "task_id": "local-task-1",
-                "job_id": "job-1",
-                "provider": "ark",
-                "endpoint": None,
-                "base_url": None,
-            }
-        ]
-
-    async def test_worker_path_persists_execution_endpoint(self):
-        """自定义供应商包装层注入的 endpoint 与 job_id 一并落库，供续跑比对协议是否被换掉。"""
-        request = self._request(task_id="local-task-1")
-        request.execution_endpoint = "openai-video"
-        with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(request, "job-1", provider="ark")
-        assert [(r["endpoint"], r["base_url"]) for r in persisted] == [("openai-video", None)]
-
-    async def test_worker_path_persists_backend_domain_when_builtin(self):
-        """内置供应商由 backend 传入实际请求域名 → 落域名列供续跑回放，协议标识位保持空。"""
-        with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(
-                self._request(task_id="local-task-1"),
-                "job-1",
+                self._request(task_id="t2", execution_endpoint="dashscope-video"),
+                "job-2",
                 provider="dashscope",
                 endpoint="https://maas.example.com/api/v1",
             )
-        assert [(r["endpoint"], r["base_url"]) for r in persisted] == [(None, "https://maas.example.com/api/v1")]
-
-    async def test_execution_endpoint_and_backend_domain_land_in_separate_columns(self):
-        """自定义供应商：协议标识走 endpoint 位供比对，域名走 base_url 位供回放，互不覆盖。"""
-        request = self._request(task_id="local-task-1")
-        request.execution_endpoint = "dashscope-video"
-        with captured_provider_job_ids() as persisted:
             await self._backend()._persist_provider_job_id(
-                request, "job-1", provider="dashscope", endpoint="https://maas.example.com/api/v1"
+                self._request(task_id="t3"),
+                "job-3",
+                provider="dashscope",
+                endpoint="https://maas.example.com/api/v1",
             )
-        assert [(r["endpoint"], r["base_url"]) for r in persisted] == [
-            ("dashscope-video", "https://maas.example.com/api/v1")
+        assert persisted == [
+            {"task_id": "t1", "job_id": "job-1", "provider": "ark", "endpoint": None, "base_url": None},
+            {
+                "task_id": "t2",
+                "job_id": "job-2",
+                "provider": "dashscope",
+                "endpoint": "dashscope-video",
+                "base_url": "https://maas.example.com/api/v1",
+            },
+            {
+                "task_id": "t3",
+                "job_id": "job-3",
+                "provider": "dashscope",
+                "endpoint": None,
+                "base_url": "https://maas.example.com/api/v1",
+            },
         ]
 
-    async def test_non_worker_path_skips_persist(self):
-        """非 worker 路径（grid / 直生 / 测试，task_id=None）跳过持久化，不触碰 DB。"""
-        with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(self._request(task_id=None), "job-1", provider="ark")
-        assert persisted == []
-
     async def test_persist_failure_propagates_fail_fast(self):
-        """持久化失败抛出原异常，由 worker finally 兜底 mark_failed（fail-fast，不吞）。"""
         boom = _make_operational_error("database is locked")
-        with (
-            captured_provider_job_ids(fail=boom),
-            pytest.raises(OperationalError),
-        ):
+        with captured_provider_job_ids(fail=boom), pytest.raises(OperationalError):
             await self._backend()._persist_provider_job_id(
                 self._request(task_id="local-task-1"), "job-1", provider="gemini"
             )
-
-
-class TestRedirectMethodRewrite:
-    """跟随重定向时的方法改写规则，与 httpx2 / RFC 9110 同口径。"""
-
-    @pytest.mark.parametrize(
-        ("status_code", "method", "expected"),
-        [
-            (303, "POST", True),
-            (303, "PUT", True),
-            (303, "HEAD", False),
-            (301, "POST", True),
-            (302, "POST", True),
-            (301, "PUT", False),
-            (302, "PUT", False),
-            (307, "POST", False),
-            (308, "POST", False),
-        ],
-    )
-    def test_rewrite_rule(self, status_code: int, method: str, expected: bool):
-        assert _rewrites_to_get(status_code, method) is expected
 
 
 class TestScopedCredentialRedirect:

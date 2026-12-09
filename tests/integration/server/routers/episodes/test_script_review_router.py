@@ -20,7 +20,7 @@ from server.routers.episodes import script_review as router_mod
 from server.services.project.script_review import ScriptReviewService
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_video_request_facts
-from tests.fakes import FakeConfigResolver
+from tests.fakes import FakeConfigResolver, use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -74,7 +74,7 @@ def _client(
     if generation_mode is not None:
         pm.update_project("demo", lambda p: p.__setitem__("generation_mode", generation_mode))
 
-    monkeypatch.setattr(router_mod, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     resolver = cast(ConfigResolver, FakeConfigResolver())
     monkeypatch.setattr(
         router_mod,

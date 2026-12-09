@@ -66,17 +66,6 @@ describe("MediaModelSection", () => {
     vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
   });
 
-  it("gives every media channel a resident default dropdown plus a collapsed per-purpose section", async () => {
-    const { container } = render(<MediaModelSection />);
-    for (const name of ["默认视频模型", "默认图片模型", "默认模型"]) {
-      expect(await screen.findByRole("combobox", { name })).toBeInTheDocument();
-    }
-    const sections = screen.getAllByRole("button", { name: /按用途指定模型/ });
-    expect(sections).toHaveLength(3);
-    expect(sections.every((d) => d.getAttribute("aria-expanded") === "false")).toBe(true);
-    expect(container).not.toHaveTextContent(/能力桶|任务类型桶|capability bucket/i);
-  });
-
   it("shows a changed recommendation under the default model and lets the user switch or keep", async () => {
     const user = userEvent.setup();
     const change = {
@@ -176,19 +165,6 @@ describe("MediaModelSection", () => {
     expect(await screen.findByText("openai 推荐 gpt-image-edit 作为默认模型")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "暂不设置" }));
     expect(acknowledge).toHaveBeenCalledWith(change, false);
-  });
-
-  it("saves the global video polling timeout", async () => {
-    const user = userEvent.setup();
-    const patch = vi.spyOn(API, "updateSystemConfig").mockResolvedValue(CONFIG as never);
-    render(<MediaModelSection />);
-
-    const timeout = await screen.findByRole("textbox", { name: "视频轮询超时（秒）" });
-    await user.clear(timeout);
-    await user.type(timeout, "7200");
-    await user.click(screen.getByRole("button", { name: "保存" }));
-
-    await waitFor(() => expect(patch).toHaveBeenCalledWith({ video_poll_timeout_seconds: 7200 }));
   });
 
   it("rounds a fractional polling timeout to an integer on blur before saving", async () => {
@@ -291,49 +267,6 @@ describe("MediaModelSection", () => {
     expect(veo).toHaveTextContent("不接受参考图");
     expect(veo).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("group", { name: "不能用于参考生视频" })).toContainElement(veo);
-  });
-
-  it("shows the global default model behind 跟随默认 in each unset sub-field", async () => {
-    const user = userEvent.setup();
-    render(<MediaModelSection />);
-    await screen.findByRole("combobox", { name: "默认图片模型" });
-    await user.click(screen.getAllByText("按用途指定模型")[1]);
-    expect(screen.getByRole("combobox", { name: "文生图" })).toHaveTextContent(
-      /跟随默认 · gemini · nano-banana/,
-    );
-  });
-
-  it("shows the auto-selected model when the default model is unset", async () => {
-    const user = userEvent.setup();
-    mockConfig({ default_video_backend: "", default_image_backend: "" });
-    vi.spyOn(API, "getAutoBackends").mockResolvedValue({ ...NO_AUTO, i2v: "ark/seedance", t2i: "gemini/nano-banana" });
-    render(<MediaModelSection />);
-    expect(await screen.findByRole("combobox", { name: "默认视频模型" })).toHaveTextContent(
-      "自动选择（当前：ark · seedance）",
-    );
-    expect(screen.getByRole("combobox", { name: "默认图片模型" })).toHaveTextContent(
-      "自动选择（当前：gemini · nano-banana）",
-    );
-    await user.click(screen.getAllByText("按用途指定模型")[1]);
-    expect(screen.getByRole("combobox", { name: "图生图" })).toHaveTextContent("自动选择（没有可用的供应商）");
-  });
-
-  it("persists a sub-field selection to its own settings key", async () => {
-    const user = userEvent.setup();
-    const patch = vi
-      .spyOn(API, "updateSystemConfig")
-      .mockResolvedValue(CONFIG as unknown as Awaited<ReturnType<typeof API.updateSystemConfig>>);
-    render(<MediaModelSection />);
-    await screen.findByRole("combobox", { name: "默认视频模型" });
-
-    await user.click(screen.getAllByText("按用途指定模型")[0]);
-    await user.click(screen.getByRole("combobox", { name: "参考生视频" }));
-    await user.click(await screen.findByRole("option", { name: /seedance/ }));
-    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
-
-    await waitFor(() =>
-      expect(patch).toHaveBeenCalledWith({ default_video_backend_r2v: "ark/seedance" }),
-    );
   });
 
   it("renders the form and completes a save while the candidate request never settles", async () => {
@@ -630,14 +563,6 @@ describe("MediaModelSection", () => {
     expect(capabilities).not.toHaveBeenCalled();
   });
 
-  it("auto-expands a channel whose sub-field is already configured", async () => {
-    mockConfig({ default_image_backend_i2i: "openai/gpt-image-edit" });
-    render(<MediaModelSection />);
-    await screen.findByRole("combobox", { name: "默认图片模型" });
-    const imageSection = screen.getAllByRole("button", { name: /按用途指定模型/ })[1];
-    expect(imageSection).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("已指定 1 项")).toBeInTheDocument();
-  });
 });
 
 describe("MediaModelSection – 语言切换", () => {

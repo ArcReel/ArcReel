@@ -27,7 +27,6 @@ from server.services.currency import upload_finalize
 from server.services.media.storyboards import GenerateStoryboardsRequest, generate_storyboards
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
-from server.services.tasks import generation_tasks, reference_video_tasks
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 
@@ -93,8 +92,7 @@ def _client(
         "episode_1.json",
         validate=False,
     )
-    for module in (shot_uploads, upload_finalize, generation_tasks, versions_router):
-        monkeypatch.setattr(module, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
 
     app = FastAPI()
@@ -306,8 +304,7 @@ def _reference_client(monkeypatch, tmp_path: Path) -> tuple[TestClient, ProjectM
         "episode_1.json",
         validate=False,
     )
-    for module in (reference_videos, reference_video_tasks, generation_tasks):
-        monkeypatch.setattr(module, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
 
     app = FastAPI()

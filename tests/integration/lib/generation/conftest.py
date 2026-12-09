@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.fakes import bind_session_factory
+from tests.fakes import bind_session_factory, use_project_manager
 
 
 @pytest.fixture
@@ -26,5 +26,5 @@ def staged_project(tmp_path, monkeypatch) -> Path:
 
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
-    monkeypatch.setattr("lib.generation.video_resume.get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     return pm.get_project_path("demo")

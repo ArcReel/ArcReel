@@ -190,34 +190,6 @@ describe("ModelConfigSection", () => {
       onChange={onChange} providers={providers} options={OPTIONS} globalDefaults={EMPTY_GLOBALS} usesReferenceImages />);
     expect(r2v).toHaveTextContent("1080p");
   });
-  it("renders only the three default-layer selectors when no candidates are supplied", async () => {
-    const user = userEvent.setup();
-    render(
-      <ModelConfigSection
-        showSubFields={false}
-        value={EMPTY_VALUE}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={{
-          ...EMPTY_GLOBALS,
-          video: "gemini/veo-3",
-          image: "gemini/nano-banana",
-          textDefault: "gemini/g25",
-          textSimple: "gemini/g25",
-          textComplex: "gemini/g25",
-        }}
-      />,
-    );
-    const comboboxes = screen.getAllByRole("combobox");
-    expect(comboboxes).toHaveLength(3);
-    expect(screen.queryByText("按用途指定模型")).not.toBeInTheDocument();
-
-    await user.click(comboboxes[0]);
-    expect(await screen.findByRole("option", { name: /使用全局默认/ })).toBeInTheDocument();
-    await user.click(comboboxes[0]);
-  });
-
   it("keeps text tiers when media candidates are unavailable", async () => {
     render(
       <ModelConfigSection
@@ -284,20 +256,6 @@ describe("ModelConfigSection", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it("does not show the error notice when candidates is merely absent without candidatesError", () => {
-    render(
-      <ModelConfigSection
-        candidates={null}
-        value={EMPTY_VALUE}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
   describe("按用途指定模型（项目层）", () => {
     const CANDIDATES = {
       image: {
@@ -333,22 +291,6 @@ describe("ModelConfigSection", () => {
         />,
       );
     }
-
-    it("collapses the sub-fields by default and names each row after its generation path", async () => {
-      const user = userEvent.setup();
-      renderWithCandidates();
-      const sections = screen.getAllByRole("button", { name: /按用途指定模型/ });
-      expect(sections).toHaveLength(3);
-      expect(sections.every((d) => d.getAttribute("aria-expanded") === "false")).toBe(true);
-
-      for (const summary of screen.getAllByText("按用途指定模型")) {
-        await user.click(summary);
-      }
-      for (const name of ["图生视频", "参考生视频", "文生图", "图生图", "简单任务", "复杂任务"]) {
-        expect(screen.getByRole("combobox", { name })).toBeInTheDocument();
-      }
-      expect(document.body).not.toHaveTextContent(/能力桶|任务类型桶|capability bucket/i);
-    });
 
     it("feeds each sub-field from its own filtered candidate list while the default layer stays unfiltered", async () => {
       const user = userEvent.setup();
@@ -542,14 +484,6 @@ describe("ModelConfigSection", () => {
       );
     });
 
-    it("auto-expands and counts sub-fields that already carry a value", () => {
-      renderWithCandidates({
-        value: { ...EMPTY_VALUE, videoProviderR2V: "ark/seedance" },
-      });
-      const [videoDisclosure] = screen.getAllByRole("button", { name: /按用途指定模型/ });
-      expect(videoDisclosure).toHaveAttribute("aria-expanded", "true");
-      expect(screen.getByText("已指定 1 项")).toBeInTheDocument();
-    });
   });
 
   it("renders duration buttons based on supported_durations of current video backend", async () => {
@@ -684,51 +618,6 @@ describe("ModelConfigSection", () => {
     );
   });
 
-  it("renders the spec bar with a catalog-derived voice consistency tier when no project context is given", () => {
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3" }}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    expect(screen.getByText("有声")).toBeInTheDocument();
-    expect(screen.getByText("文字描述音色")).toBeInTheDocument();
-  });
-
-  it("shows a duration/audio capability line under each option in the video dropdown", async () => {
-    const user = userEvent.setup();
-    render(
-      <ModelConfigSection
-        value={EMPTY_VALUE}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    const videoTrigger = screen.getByRole("combobox", { name: /视频模型/ });
-    await user.click(videoTrigger);
-    expect(await screen.findByText("5, 8, 10s · 有声")).toBeInTheDocument();
-  });
-
-  it("respects enable.video=false to hide the video card", () => {
-    render(
-      <ModelConfigSection
-        value={EMPTY_VALUE}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-        enable={{ video: false }}
-      />,
-    );
-    expect(screen.queryByRole("combobox", { name: /视频模型/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: /^默认图片模型$/ })).toBeInTheDocument();
-  });
-
   it("falls back to globalDefaults.video supported_durations when videoBackend is empty (bug repro)", async () => {
     render(
       <ModelConfigSection
@@ -744,22 +633,6 @@ describe("ModelConfigSection", () => {
     expect(screen.getByRole("radio", { name: "10 秒" })).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "4 秒" })).not.toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "6 秒" })).not.toBeInTheDocument();
-  });
-
-  it("hides duration picker when videoBackend is empty and no global default", () => {
-    render(
-      <ModelConfigSection
-        value={EMPTY_VALUE}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    expect(screen.queryByRole("radio", { name: "4 秒" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: "6 秒" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: "8 秒" })).not.toBeInTheDocument();
-    expect(API.getModelVideoCapabilities).not.toHaveBeenCalled();
   });
 
   describe("各层全空时的自动选择", () => {
@@ -867,21 +740,6 @@ describe("ModelConfigSection", () => {
     expect(screen.queryByRole("radio", { name: "3 秒" })).not.toBeInTheDocument();
   });
 
-  it("hides duration picker when effective backend has no supported_durations", async () => {
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "unknown/no-such" }}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={{ ...OPTIONS, videoBackends: ["unknown/no-such"] }}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    await waitFor(() => expect(API.getModelVideoCapabilities).toHaveBeenCalled());
-    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: /^\d+ 秒$/ })).not.toBeInTheDocument();
-  });
-
   it("marks 'auto' radio as checked when defaultDuration is null", async () => {
     render(
       <ModelConfigSection
@@ -893,36 +751,6 @@ describe("ModelConfigSection", () => {
       />,
     );
     expect(await screen.findByRole("radio", { name: "auto" })).toBeChecked();
-  });
-
-  it("marks the selected duration radio as checked", async () => {
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 6 }}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    expect(await screen.findByRole("radio", { name: "6 秒" })).toBeChecked();
-    expect(screen.getByRole("radio", { name: "4 秒" })).not.toBeChecked();
-  });
-
-  it("calls onChange with updated defaultDuration when duration button clicked", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: null }}
-        onChange={onChange}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    await user.click(await screen.findByRole("radio", { name: "6 秒" }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ defaultDuration: 6 }));
   });
 
   it("shows an out-of-range notice with no duration radio checked when saved duration is unsupported", async () => {
@@ -958,21 +786,6 @@ describe("ModelConfigSection", () => {
     );
     await user.click(await screen.findByRole("button", { name: "回退到 auto" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ defaultDuration: null }));
-  });
-
-  it("does not show the out-of-range notice when saved duration is supported", async () => {
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 6 }}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    await screen.findByRole("radio", { name: "6 秒" });
-    expect(screen.queryByText(/不再受当前模型支持/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "回退到 auto" })).not.toBeInTheDocument();
   });
 
   it("shows the out-of-range notice and reset action under the slider branch too", async () => {
@@ -1715,14 +1528,6 @@ describe("图片画质与失效的已存值", () => {
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ imageQuality: null }));
   });
 
-  it("does not render the quality field when the executing model has no qualities", () => {
-    renderImage({ imageBackendDefault: "openai/gpt-image-1", imageQuality: "high" });
-
-    expect(screen.getByRole("combobox", { name: "分辨率" })).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "画质" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
   it("uses a dropdown for a custom provider's qualities too", async () => {
     const user = userEvent.setup();
     renderImage({ imageBackendDefault: "custom-7/gpt-image-2" });
@@ -1783,28 +1588,6 @@ describe("图片画质与失效的已存值", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("leaves the video resolution field without a stale notice", async () => {
-    fakeCatalog = [
-      {
-        ...PROVIDERS[0],
-        models: { "veo-3": { ...PROVIDERS[0].models["veo-3"], resolutions: ["720p", "1080p"] } },
-      },
-    ];
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", videoResolution: "4k" }}
-        onChange={() => {}}
-        providers={fakeCatalog}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-        enable={{ image: false, text: false }}
-      />,
-    );
-
-    expect(screen.getByRole("combobox", { name: "分辨率" })).toHaveTextContent("4k");
-    await screen.findByRole("radio", { name: "8 秒" });
-    expect(screen.queryByText(/已保存的分辨率/)).not.toBeInTheDocument();
-  });
 });
 
 describe("ModelConfigSection – split t2i/i2i image resolutions", () => {

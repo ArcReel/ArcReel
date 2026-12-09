@@ -160,7 +160,7 @@ def wire_derivative_generation(monkeypatch: Any, pm: ProjectManager, generator: 
     from server.services.tasks import derivative_sheet_tasks
     from tests.integration.server.services.tasks.generation_tasks_support import fake_resolve_ctx
 
-    monkeypatch.setattr(derivative_sheet_tasks, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     monkeypatch.setattr(derivative_sheet_tasks, "resolve_generation_context", fake_resolve_ctx(generator))
     use_generation_context(monkeypatch, fake_resolve_ctx(generator))
 

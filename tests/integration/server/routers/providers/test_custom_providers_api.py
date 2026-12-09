@@ -9,7 +9,7 @@ from collections.abc import Generator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -783,39 +783,36 @@ class TestDeleteProviderCleansGlobalSettings:
 class TestDeleteProviderCleansProjectRefs:
     """删除 provider 时应清理项目级 project.json 中的悬空引用。"""
 
-    def test_project_refs_cleaned_on_delete(self, custom_providers_client: TestClient, monkeypatch):
+    def test_project_refs_cleaned_on_delete(self, custom_providers_client: TestClient, tmp_path, monkeypatch):
+        from lib.project.project_manager import ProjectManager
+
         resp = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD)
         pid = resp.json()["id"]
         prefix = f"custom-{pid}/"
 
-        mock_pm = MagicMock()
-        mock_pm.list_projects.return_value = ["project-a"]
-        project_data = {"text_backend_complex": f"{prefix}gpt-4o", "title": "Test"}
-        mock_pm.load_project.return_value = project_data
+        pm = ProjectManager(tmp_path)
+        pm.create_project("project-a")
+        pm.update_project(
+            "project-a",
+            lambda p: p.update(
+                text_backend_complex=f"{prefix}gpt-4o",
+                default_text_backend=f"{prefix}gpt-4o-mini",
+                video_backend=f"{prefix}sora-2",
+                audio_backend=f"{prefix}tts-1",
+                image_provider_t2i="gemini-aistudio/gemini-3.1-flash-image-preview",
+                title="Test",
+            ),
+        )
 
-        use_project_manager(monkeypatch, mock_pm)
+        use_project_manager(monkeypatch, pm)
         del_resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert del_resp.status_code == 204
 
-        mock_pm.update_project.assert_called_once()
-        call_args = mock_pm.update_project.call_args
-        assert call_args[0][0] == "project-a"
-        mutate_fn = call_args[0][1]
-        test_proj = {
-            "text_backend_complex": f"{prefix}gpt-4o",
-            "default_text_backend": f"{prefix}gpt-4o-mini",
-            "video_backend": f"{prefix}sora-2",
-            "audio_backend": f"{prefix}tts-1",
-            "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image-preview",
-            "title": "Test",
-        }
-        mutate_fn(test_proj)
-        assert "text_backend_complex" not in test_proj
-        assert "default_text_backend" not in test_proj
-        assert "video_backend" not in test_proj
-        assert "audio_backend" not in test_proj
-        assert test_proj["image_provider_t2i"].startswith("gemini-aistudio/")
-        assert test_proj["title"] == "Test"
+        saved = pm.load_project("project-a")
+        for key in ("text_backend_complex", "default_text_backend", "video_backend", "audio_backend"):
+            assert key not in saved
+        assert saved["image_provider_t2i"].startswith("gemini-aistudio/")
+        assert saved["title"] == "Test"
 
 
 class TestFullUpdateCleansStaleModelRefs:

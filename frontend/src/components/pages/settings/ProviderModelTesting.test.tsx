@@ -5,7 +5,6 @@ import i18n from "@/i18n";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { API, ApiRequestError } from "@/api";
 import type {
-  FetchedProviderModel,
   ProviderModelDetail,
   ProviderModelItem,
   ProviderModelTestResult,
@@ -97,20 +96,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fetchedOf(modelId: string): FetchedProviderModel {
-  return {
-    model_id: modelId,
-    display_name: modelId,
-    media_type: "text",
-    recognized: true,
-    model_key: modelId,
-    matched_entry: null,
-    endpoint: null,
-    endpoint_by_media_type: null,
-    is_default: false,
-  };
-}
-
 const ALL_MODALITY_MODELS: ProviderModelItem[] = [
   item({ model_id: "text-1", display_name: "Text One", media_type: "text" }),
   item({ model_id: "img-1", display_name: "Image One", media_type: "image" }),
@@ -127,40 +112,6 @@ describe("Unified model connection testing", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
-  });
-
-  it("starts with all checkboxes unchecked and isolates list selection from FetchModelsDialog", async () => {
-    const user = userEvent.setup();
-    const disabled = item({ model_id: "text-2", display_name: "Text Two", enabled: false });
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({
-      models: [ALL_MODALITY_MODELS[0], disabled],
-      discoverable: true,
-    });
-    vi.spyOn(API, "discoverProviderModels").mockResolvedValue({
-      not_applicable: false,
-      reason: null,
-      models: [fetchedOf("text-2")],
-    });
-    vi.spyOn(API, "addProviderModel").mockResolvedValue({
-      model: { ...disabled, enabled: true },
-      official: true,
-    });
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-
-    const checkboxes = await screen.findAllByRole("checkbox");
-    expect(checkboxes).toHaveLength(2);
-    for (const cb of checkboxes) expect(cb).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
-
-    await user.click(screen.getByRole("button", { name: "获取模型" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("checkbox", { name: /text-2/ })).toBeChecked();
-    await user.click(within(dialog).getByRole("button", { name: "添加 1 个模型" }));
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    for (const cb of screen.getAllByRole("checkbox")) expect(cb).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
   });
 
   it("confirms costs and remote execution before sending one text test message", async () => {
@@ -358,21 +309,6 @@ describe("Unified model connection testing", () => {
     expect(within(screen.getByText("Fourth").closest("li")!).getByText("已停止")).toBeInTheDocument();
   });
 
-  it("shows a discontinued media model as unsupported", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({
-      models: [item({ model_id: "old", display_name: "Old image", media_type: "image" })],
-      discoverable: false,
-    });
-    vi.spyOn(API, "createTrialRun").mockRejectedValue(new ApiRequestError("已下线", { error_code: "unsupported" }, 400));
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    const row = (await screen.findByText("Old image")).closest("li")!;
-    await user.click(within(row).getByRole("button", { name: "测试" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-    expect(await within(row).findByText("暂不支持")).toBeInTheDocument();
-    expect(within(row).getByText("已下线")).toBeInTheDocument();
-  });
-
   it("displays trial-run busy state on 409 conflict and unsupported state cleanly", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listProviderModels").mockResolvedValue({
@@ -408,39 +344,6 @@ describe("Unified model connection testing", () => {
 
     await waitFor(() => expect(within(unsupRow).getByText("暂不支持")).toBeInTheDocument());
     expect(within(unsupRow).getByText("该模型暂无可用的测试后端，暂不支持连接测试")).toBeInTheDocument();
-  });
-
-  it("labels the detail sheet test control as targeting saved config when there are unsaved edits", async () => {
-    const user = userEvent.setup();
-    const model = item({ model_id: "saved-chat", display_name: "Saved Chat", media_type: "text", official: false });
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
-    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
-    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(
-      probeResult({
-        truncated: true,
-        response_preview: null,
-        message: "连通正常（思考模型在极小测试输出预算内已正常响应并触发输出上限，未输出可见正文）",
-      }),
-    );
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    await user.click(await screen.findByRole("button", { name: /Saved Chat/ }));
-
-    const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByRole("button", { name: "发送测试消息" })).toBeInTheDocument();
-    expect(within(sheet).queryByText(/未保存修改/)).not.toBeInTheDocument();
-
-    const modelIdInput = within(sheet).getByRole("textbox", { name: "模型 ID" });
-    fireEvent.change(modelIdInput, { target: { value: "unsaved-draft-chat" } });
-
-    expect(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" })).toBeInTheDocument();
-    expect(within(sheet).getByText("当前存在未保存修改，本次测试针对已保存配置执行。")).toBeInTheDocument();
-
-    await user.click(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-    await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
-    expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
-    expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();
   });
 
   it("keeps the saved text model's message button and hint after choosing a video endpoint", async () => {

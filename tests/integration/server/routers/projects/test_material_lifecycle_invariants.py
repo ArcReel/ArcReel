@@ -31,7 +31,7 @@ from lib.material.global_library import library_holder
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from server.routers.assets import assets
-from tests.fakes import bind_session_factory, use_object_storage_sdk
+from tests.fakes import bind_session_factory, use_object_storage_sdk, use_project_manager
 from tests.integration.server.routers.projects.test_remote_material_storage import BUCKET, MemoryBucket, _remote
 from tests.invariant_profiles import is_nightly_profile, state_machine_settings
 
@@ -78,7 +78,7 @@ class MaterialLifecycle(RuleBasedStateMachine):
                 async_sessionmaker(self.sessions.kw["bind"], class_=FailAssetRefresh, expire_on_commit=False),
             )
             pm = ProjectManager(directory / "projects")
-            patch.setattr(assets, "get_project_manager", lambda: pm)
+            use_project_manager(patch, pm)
             pm.create_project("demo")
             self.root = pm.get_project_path("demo")
             self.data_root = pm.data_root

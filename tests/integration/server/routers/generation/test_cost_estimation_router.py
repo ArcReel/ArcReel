@@ -16,6 +16,7 @@ from server.http.error_handlers import register_error_handlers
 from server.routers.generation import cost_estimation
 from server.services.project.coalesce import RequestCoalescer
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -31,7 +32,7 @@ def _make_app():
 class TestCostEstimationRouter:
     def test_project_not_found_returns_404(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
-        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
+        use_project_manager(monkeypatch, pm)
         with TestClient(_make_app()) as client:
             resp = client.get("/api/v1/projects/nonexistent/cost-estimate")
         assert resp.status_code == 404
@@ -40,7 +41,7 @@ class TestCostEstimationRouter:
     def test_success_returns_correct_structure(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
-        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
+        use_project_manager(monkeypatch, pm)
 
         with TestClient(_make_app()) as client:
             resp = client.get("/api/v1/projects/demo/cost-estimate")
@@ -67,7 +68,7 @@ class TestCostEstimationRouter:
         """旁白交付方式与单元参数都不参与估价：旧客户端仍带着它们查询时拒收，不计算估价。"""
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
-        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
+        use_project_manager(monkeypatch, pm)
 
         with patch.object(cost_estimation, "CostEstimationService") as mock_service:
             mock_service.return_value.compute = AsyncMock(return_value={})
@@ -145,7 +146,7 @@ class TestCostEstimationCoalescing:
 
         estimates = _GatedEstimates()
         spy = _ArrivalSpy()
-        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
+        use_project_manager(monkeypatch, pm)
         with patch.object(cost_estimation, "CostEstimationService") as service:
             service.return_value.compute = estimates.compute
             app = _make_app()

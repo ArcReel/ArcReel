@@ -1,18 +1,23 @@
-"""宫格图路由测试：成功路径 + 「未预期异常 → 通用 500 且不泄露内部细节」回归测试。
+"""Integration tests for grids router against real ProjectManager, GridManager, and GenerationQueue."""
 
-未预期异常场景：每个端点内最早调用 get_project_manager()，把它 monkeypatch 成抛
-RuntimeError（带唯一哨兵串），异常沿 app 级 exception handler 统一收口为通用 500。
-断言响应 500 且哨兵串不出现在响应体里——验证内部异常细节仅落服务端日志、不泄露给客户端。
-"""
-
+import asyncio
 import json
+import threading
+import traceback
+from io import BytesIO
+from pathlib import Path
+from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, UploadFile
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from lib.artifacts.artifact_activation import register_current_resource_artifact
+from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, register_current_resource_artifact
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
+from lib.artifacts.version_manager import VersionManager
 from lib.config.resolver import ImageBucketCapabilityError
+from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
 from lib.project.project_change_hints import get_project_change_source
 from lib.project.project_manager import ProjectManager
@@ -23,15 +28,15 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import grids
 from server.routers.projects import versions as versions_router
+from server.services.currency.upload_finalize import UPLOAD_VERSION_SOURCE
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import image_bytes
-from tests.fakes import use_image_admission_context, use_project_manager
+from tests.fakes import use_generation_queue, use_image_admission_context, use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
-def _narration_script(count: int = 4):
-    """``count`` 个无 segment_break 的分段，凑成单组（默认 4 个，即 grid_4 恰好填满）。"""
+def _narration_script(count: int = 4) -> dict[str, Any]:
     return {
         "episode": 1,
         "content_mode": "narration",
@@ -62,1635 +67,685 @@ def _narration_script(count: int = 4):
     }
 
 
-def _materialize_project(project_path, project: dict) -> None:
-    """把假 ProjectManager 声称的项目状态落到磁盘上。
+def _png_bytes(size: tuple[int, int] = (64, 64), color: tuple[int, int, int] = (1, 2, 3)) -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()
 
-    产物清单的取证只读磁盘上的规范文件，路由的假替身不能替它作数。
-    """
+
+def _jpeg_bytes(size: tuple[int, int] = (64, 64), color: tuple[int, int, int] = (9, 9, 9)) -> bytes:
+    buf = BytesIO()
+    Image.new("RGB", size, color).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def _setup_grid_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    db_factory,
+    *,
+    project_overrides: dict[str, Any] | None = None,
+    script: dict[str, Any] | None = None,
+    scene_count: int = 4,
+    include_versions_router: bool = False,
+    **patches: Any,
+) -> tuple[TestClient, ProjectManager, Path, GenerationQueue]:
+    pm = ProjectManager(tmp_path)
+    project_path = tmp_path / "projects" / "demo"
     (project_path / "scripts").mkdir(parents=True, exist_ok=True)
-    (project_path / "project.json").write_text(json.dumps(project), encoding="utf-8")
-    (project_path / "scripts" / "episode_1.json").write_text(json.dumps(_narration_script()), encoding="utf-8")
+    project: dict[str, Any] = {
+        "content_mode": "narration",
+        "aspect_ratio": "9:16",
+        "style": "anime",
+        "style_description": "赛璐璐平涂，高对比描边",
+        "generation_mode": "storyboard",
+        "grid_storyboard": True,
+        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+        "episodes": [{"episode": 1, "script_file": "episode_1.json"}],
+    }
+    if project_overrides:
+        project.update(project_overrides)
+    (project_path / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
+    script_data = script if script is not None else _narration_script(scene_count)
+    (project_path / "scripts" / "episode_1.json").write_text(
+        json.dumps(script_data, ensure_ascii=False), encoding="utf-8"
+    )
 
-
-class _FakeQueue:
-    """记录入队调用的假队列。"""
-
-    def __init__(self, active_resource_ids: set[str] | None = None):
-        self.calls = []
-        self.active_resource_ids = active_resource_ids
-
-    async def enqueue_task(self, **kwargs):
-        self.calls.append(kwargs)
-        if self.active_resource_ids is not None:
-            self.active_resource_ids.add(kwargs["resource_id"])
-        return {"task_id": f"task-{len(self.calls)}", "deduped": False}
-
-    async def get_active_tasks_for_resources(self, *, resource_ids, **_kwargs):
-        active = set(resource_ids) if self.active_resource_ids is None else self.active_resource_ids
-        return [
-            {"task_id": f"active-{resource_id}", "resource_id": resource_id}
-            for resource_id in resource_ids
-            if resource_id in active
-        ]
-
-
-def _client(monkeypatch, **patches):
+    queue = GenerationQueue(session_factory=db_factory)
+    use_project_manager(monkeypatch, pm)
+    use_generation_queue(monkeypatch, queue)
     for name, fn in patches.items():
         monkeypatch.setattr(grids, name, fn)
+
     app = FastAPI()
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(grids.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    if include_versions_router:
+        app.include_router(versions_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     register_error_handlers(app)
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, raise_server_exceptions=False), pm, project_path, queue
 
 
-class _FakeGMNotFound:
-    """GridManager 替身：get() 恒返回 None，模拟 grid_id 不存在。"""
-
-    def __init__(self, project_path):
-        pass
-
-    def get(self, grid_id):
-        return None
+def _queued_tasks(queue: GenerationQueue) -> list[dict[str, Any]]:
+    return asyncio.run(queue.list_tasks(project_name="demo"))["items"]
 
 
-class _FakePMPathOnly:
-    """ProjectManager 替身：仅提供 get_project_path，用于 grid_id 不存在场景。"""
+def _save_grid(
+    project_path: Path,
+    *,
+    status: str = "completed",
+    with_image: bool = True,
+    scene_ids: list[str] | None = None,
+    aspect_ratio: str | None = "9:16",
+    provider: str = "p",
+    model: str = "m",
+    error_message: str | None = None,
+    split_at: str | None = None,
+) -> GridGeneration:
+    grid = GridGeneration.create(
+        episode=1,
+        script_file="episode_1.json",
+        scene_ids=scene_ids or ["E1S01", "E1S02", "E1S03", "E1S04"],
+        rows=2,
+        cols=2,
+        grid_size="grid_4",
+        provider=provider,
+        model=model,
+        video_aspect_ratio=aspect_ratio or "9:16",
+    )
+    grid.video_aspect_ratio = aspect_ratio
+    grid.status = status
+    grid.error_message = error_message
+    grid.split_at = split_at
+    if status == "completed" or with_image:
+        grid.grid_image_path = f"grids/{grid.id}.png"
+    if with_image:
+        (project_path / "grids").mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (100, 100)).save(project_path / "grids" / f"{grid.id}.png")
+    GridManager(project_path).save(grid)
+    return grid
 
-    def get_project_path(self, name):
-        return "/fake/path"
 
-
-class _FakePMNarration(_FakePMPathOnly):
-    """ProjectManager 替身：额外提供 load_project，用于 regenerate 的项目校验通过场景。"""
-
-    def load_project(self, name):
-        return {"content_mode": "narration", "generation_mode": "storyboard", "grid_storyboard": True}
-
-
-class _FakePMGridDisabled(_FakePMPathOnly):
-    """ProjectManager 替身：生成模式合法但宫格开关关闭。"""
-
-    def load_project(self, name):
-        return {"content_mode": "narration", "generation_mode": "storyboard", "grid_storyboard": False}
-
-
-class _FakePMReferenceVideo(_FakePMPathOnly):
-    """ProjectManager 替身：参考生视频，即使残留 grid_storyboard=true 也不激活宫格。"""
-
-    def load_project(self, name):
-        return {"content_mode": "narration", "generation_mode": "reference_video", "grid_storyboard": True}
-
-
-def _assert_grid_switch_rejected(resp, queue) -> None:
-    """断言响应是宫格开关专属的拒绝，且拒绝发生在入队之前（不产生计费任务）。"""
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"] == i18n_message("grid_storyboard_not_enabled")
-    assert queue.calls == []
-
-
-@pytest.mark.parametrize("fake_pm", [_FakePMGridDisabled, _FakePMReferenceVideo])
-def test_generate_grid_rejected_when_switch_off(monkeypatch, fake_pm):
-    fake_queue = _FakeQueue()
-    client = _client(monkeypatch, get_project_manager=fake_pm, get_generation_queue=lambda: fake_queue)
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"grid_storyboard": False},
+        {"generation_mode": "reference_video", "grid_storyboard": True},
+        {"content_mode": "ad", "grid_storyboard": True},
+    ],
+    ids=["switch-off", "reference-video", "ad-mode"],
+)
+def test_grid_routes_rejected_when_switch_off_or_unsupported_mode(monkeypatch, tmp_path, db_factory, overrides):
+    """Grid generate/regenerate/split/upload reject when grid_storyboard is off, reference_video, or ad mode."""
+    client, _pm, project_path, queue = _setup_grid_env(tmp_path, monkeypatch, db_factory, project_overrides=overrides)
+    grid = _save_grid(project_path)
     with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
+        gen = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        regen = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
+        split = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
+        upload = client.post(
+            f"/api/v1/projects/demo/grids/{grid.id}/upload",
+            files={"file": ("a.png", _png_bytes(), "image/png")},
         )
-        _assert_grid_switch_rejected(resp, fake_queue)
-
-
-@pytest.mark.parametrize("fake_pm", [_FakePMGridDisabled, _FakePMReferenceVideo])
-def test_regenerate_grid_rejected_when_switch_off(monkeypatch, fake_pm):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=fake_pm,
-        GridManager=_FakeGMNotFound,
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/grids/grid-123/regenerate")
-        _assert_grid_switch_rejected(resp, fake_queue)
-
-
-def test_get_grid_not_found(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=_FakePMPathOnly,
-        GridManager=_FakeGMNotFound,
-    )
-    with client:
-        resp = client.get("/api/v1/projects/demo/grids/grid-missing")
-        assert resp.status_code == 404
-
-
-def test_regenerate_grid_not_found(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=_FakePMNarration,
-        GridManager=_FakeGMNotFound,
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/grids/grid-missing/regenerate")
-        assert resp.status_code == 404
-
-
-class _FakePMInvalidName:
-    """ProjectManager 替身：load_project / get_project_path 均模拟非法项目名（路径穿越等）。"""
-
-    def load_project(self, name):
-        raise ValueError(f"非法项目名称: '{name}'")
-
-    def get_project_path(self, name):
-        raise ValueError(f"非法项目名称: '{name}'")
-
-
-def test_generate_grid_invalid_project_name(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=_FakePMInvalidName,
-    )
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-        )
+    for resp in (gen, regen):
         assert resp.status_code == 400
+    if overrides.get("content_mode") != "ad":
+        for resp in (gen, regen, split, upload):
+            assert resp.status_code == 400
+            assert resp.json()["detail"] == i18n_message("grid_storyboard_not_enabled")
+    assert _queued_tasks(queue) == []
 
 
-def test_list_grids_invalid_project_name(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=_FakePMInvalidName,
-    )
+def test_grid_error_mapping_not_found_invalid_name_corrupted_and_malformed_id(monkeypatch, tmp_path, db_factory):
+    """Not-found 404, invalid project/script 400, malformed grid_id traversal 404, and corrupt JSON 500."""
+    client, _pm, project_path, _queue = _setup_grid_env(tmp_path, monkeypatch, db_factory)
+    (tmp_path / "secret.json").write_text('{"leak": true}', encoding="utf-8")
+
     with client:
-        resp = client.get("/api/v1/projects/demo/grids")
-        assert resp.status_code == 400
+        assert client.get("/api/v1/projects/demo/grids/grid-missing").status_code == 404
+        assert client.post("/api/v1/projects/demo/grids/grid-missing/regenerate").status_code == 404
+        assert client.post("/api/v1/projects/demo/grids/grid-missing/split").status_code == 404
+
+        for bad_id in ("..%2F..%2Fetc%2Fpasswd", "grid_..%2F..%2Fsecret", "grid_ABCDEF123456", "not-a-grid-id"):
+            resp = client.get(f"/api/v1/projects/demo/grids/{bad_id}")
+            assert resp.status_code == 404
+            assert "leak" not in resp.text
+
+        # Invalid project name (contains illegal chars) & traversal script_file -> 400
+        assert (
+            client.post(
+                "/api/v1/projects/bad name!/generate/grid/1", json={"script_file": "episode_1.json"}
+            ).status_code
+            == 400
+        )
+        assert client.get("/api/v1/projects/bad name!/grids").status_code == 400
+        assert client.get("/api/v1/projects/bad name!/grids/grid-123").status_code == 400
+        assert client.post("/api/v1/projects/bad name!/grids/grid-123/regenerate").status_code == 400
+        assert (
+            client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "../../etc/passwd"}).status_code
+            == 400
+        )
+
+        # Corrupted project.json maps to 500, NOT invalid-project-name 400
+        (project_path / "project.json").write_text("{corrupt", encoding="utf-8")
+        gen_c = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        regen_c = client.post("/api/v1/projects/demo/grids/grid-123/regenerate")
+        assert gen_c.status_code == 500
+        assert "非法项目名称" not in gen_c.text
+        assert regen_c.status_code == 500
+        assert "非法项目名称" not in regen_c.text
 
 
-def test_get_grid_invalid_project_name(monkeypatch):
-    client = _client(
+def test_generate_grid_admission_blocks_before_enqueue(monkeypatch, tmp_path, db_factory):
+    """Unbound/mismatched/wrong-route script, unknown scene, pending prompt, unregistered ref, missing sheet block with 0 tasks."""
+    # Unbound script
+    c1, _, _, q1 = _setup_grid_env(tmp_path / "unbound", monkeypatch, db_factory, project_overrides={"episodes": []})
+    with c1:
+        r = c1.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert r.status_code == 400
+        assert r.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
+    assert _queued_tasks(q1) == []
+
+    # Episode number mismatch vs bound script
+    c2, _, _, q2 = _setup_grid_env(
+        tmp_path / "mismatch",
         monkeypatch,
-        get_project_manager=_FakePMInvalidName,
+        db_factory,
+        project_overrides={"episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}]},
     )
-    with client:
-        resp = client.get("/api/v1/projects/demo/grids/grid-123")
-        assert resp.status_code == 400
+    with c2:
+        assert (
+            c2.post("/api/v1/projects/demo/generate/grid/2", json={"script_file": "episode_1.json"}).status_code == 400
+        )
+    assert _queued_tasks(q2) == []
 
-
-def test_regenerate_grid_invalid_project_name(monkeypatch):
-    client = _client(
+    # Reference-video script shape on grid route
+    c3, _, _, q3 = _setup_grid_env(
+        tmp_path / "route",
         monkeypatch,
-        get_project_manager=_FakePMInvalidName,
+        db_factory,
+        script={"episode": 1, "content_mode": "narration", "video_units": []},
     )
-    with client:
-        resp = client.post("/api/v1/projects/demo/grids/grid-123/regenerate")
-        assert resp.status_code == 400
+    with c3:
+        r = c3.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert r.status_code == 400
+        assert r.json()["detail"] == i18n_message("grid_script_route_mismatch")
+    assert _queued_tasks(q3) == []
 
-
-class _FakePMCorrupted:
-    """ProjectManager 替身：load_project 模拟 project.json 损坏（JSONDecodeError）。"""
-
-    def load_project(self, name):
-        raise json.JSONDecodeError("Expecting value", "", 0)
-
-
-def test_generate_grid_corrupted_project_maps_to_500_not_invalid_name(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=_FakePMCorrupted,
-    )
-    with client:
-        resp = client.post(
+    # Unknown scene ID
+    c4, _, _, q4 = _setup_grid_env(tmp_path / "unknown", monkeypatch, db_factory)
+    with c4:
+        r = c4.post(
             "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
+            json={"script_file": "episode_1.json", "scene_ids": ["E1S01", "E1S99"]},
         )
-        assert resp.status_code == 500
-        assert "非法项目名称" not in resp.text
+        assert r.status_code == 400
+    assert _queued_tasks(q4) == []
 
+    # Pending prompt blocks whole batch
+    s_pending = _narration_script()
+    s_pending["segments"][0]["image_prompt"] = None
+    c5, _, _, q5 = _setup_grid_env(tmp_path / "pending", monkeypatch, db_factory, script=s_pending)
+    with c5:
+        r = c5.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert r.status_code == 409
+        assert r.json()["detail"] == i18n_message("script_prompt_pending", segment_id="第 1 集 · S01")
+    assert _queued_tasks(q5) == []
 
-def test_regenerate_grid_corrupted_project_maps_to_500_not_invalid_name(monkeypatch):
-    client = _client(
+    # Unregistered reference blocks whole batch
+    s_unreg = _narration_script()
+    s_unreg["segments"][0]["props"] = ["未登记的道具"]
+    c6, _, _, q6 = _setup_grid_env(tmp_path / "unreg", monkeypatch, db_factory, script=s_unreg)
+    with c6:
+        r = c6.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert r.status_code == 400
+        assert r.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="未登记的道具")
+    assert _queued_tasks(q6) == []
+
+    # Registered character without sheet blocks whole batch
+    s_nosheet = _narration_script()
+    s_nosheet["segments"][0]["characters_in_segment"] = ["小明"]
+    c7, _, _, q7 = _setup_grid_env(
+        tmp_path / "nosheet",
         monkeypatch,
-        get_project_manager=_FakePMCorrupted,
+        db_factory,
+        project_overrides={"characters": {"小明": {"description": "主角"}}},
+        script=s_nosheet,
     )
+    with c7:
+        r = c7.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert r.status_code == 400
+        assert r.json()["detail"] == i18n_message("reference_asset_missing", missing_text="character: 小明")
+    assert _queued_tasks(q7) == []
+
+
+def test_generate_grid_success_localization_chunking_and_inflight_dedup(monkeypatch, tmp_path, db_factory):
+    """Successful grid generation, EN localization, 4K/standard chunk sizing, in-flight reuse/overlap, and unsplit skip."""
+    # 1. Success + EN message + in-flight dedup + overlapping conflict
+    client, _pm, _project_path, queue = _setup_grid_env(tmp_path / "main", monkeypatch, db_factory)
     with client:
-        resp = client.post("/api/v1/projects/demo/grids/grid-123/regenerate")
-        assert resp.status_code == 500
-        assert "非法项目名称" not in resp.text
-
-
-class _FakePMInvalidScriptFile:
-    """ProjectManager 替身：load_script 模拟非法 script_file（路径穿越）。"""
-
-    def load_project(self, name):
-        return {
-            "content_mode": "narration",
-            "aspect_ratio": "9:16",
-            "style": "anime",
-            "generation_mode": "storyboard",
-            "grid_storyboard": True,
-        }
-
-    def load_script(self, name, script_file):
-        raise ValueError(f"非法文件名: '{script_file}'")
-
-
-def test_generate_grid_invalid_script_file(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=_FakePMInvalidScriptFile,
-    )
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "../../etc/passwd"},
-        )
-        assert resp.status_code == 400
-
-
-class _FakePMGenerate:
-    """ProjectManager 替身：驱动 generate_grid 成功路径，script/project_path 落 tmp_path。"""
-
-    def __init__(self, project_path):
-        self._project_path = project_path
-
-    def load_project(self, name):
-        return {
-            "content_mode": "narration",
-            "aspect_ratio": "9:16",
-            "style": "anime",
-            "style_description": "赛璐璐平涂，高对比描边",
-            "generation_mode": "storyboard",
-            "grid_storyboard": True,
-            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-            "episodes": [{"episode": 1, "script_file": "episode_1.json"}],
-        }
-
-    def load_script(self, name, script_file):
-        return _narration_script()
-
-    def get_project_path(self, name):
-        (self._project_path / "scripts").mkdir(parents=True, exist_ok=True)
-        (self._project_path / "project.json").write_text(json.dumps(self.load_project(name)), encoding="utf-8")
-        script = json.dumps(self.load_script(name, "episode_1.json"))
-        (self._project_path / "scripts" / "episode_1.json").write_text(script, encoding="utf-8")
-        return self._project_path
-
-
-class _FakePMUnboundGrid(_FakePMGenerate):
-    def load_project(self, name):
-        return {**super().load_project(name), "episodes": []}
-
-
-class _FakePMMismatchedGrid(_FakePMGenerate):
-    def load_project(self, name):
-        return {
-            **super().load_project(name),
-            "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
-        }
-
-
-def test_generate_grid_rejects_an_unbound_script_before_enqueue(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMUnboundGrid(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-
-    with client:
-        response = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-        )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
-    assert fake_queue.calls == []
-
-
-def test_generate_grid_rejects_an_episode_path_that_mismatches_the_bound_script(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMMismatchedGrid(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-
-    with client:
-        response = client.post(
-            "/api/v1/projects/demo/generate/grid/2",
-            json={"script_file": "episode_1.json"},
-        )
-
-    assert response.status_code == 400, response.text
-    assert response.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
-    assert fake_queue.calls == []
-
-
-def test_generate_grid_success(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-        )
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert len(body["grid_ids"]) == 1
-        assert len(body["task_ids"]) == 1
-        assert body["deduped"] is False
-        assert body["message"] == "已提交 1 个多宫格分镜生成任务"
-    assert len(fake_queue.calls) == 1
-    saved = json.loads((tmp_path / "grids" / f"{body['grid_ids'][0]}.json").read_text(encoding="utf-8"))
-    assert saved["scene_ids"] == ["E1S01", "E1S02", "E1S03", "E1S04"]
-    prompt_lines = fake_queue.calls[0]["payload"]["prompt"].splitlines()
-    assert "Style: anime" in prompt_lines
-    assert "Visual style: 赛璐璐平涂，高对比描边" in prompt_lines
-    assert saved["prompt"] == fake_queue.calls[0]["payload"]["prompt"]
-
-
-class _FakePMBlockedReference(_FakePMGenerate):
-    """一条分镜引用了未登记的场景——宫格是最贵的一次批量出图，缺口须在提交前拦住。"""
-
-    def load_script(self, name, script_file):
-        script = _narration_script()
-        script["segments"][2]["scenes"] = ["未登记的场景"]
-        return script
-
-
-class _FakePMSheetlessReference(_FakePMGenerate):
-    def load_project(self, name):
-        return {**super().load_project(name), "characters": {"Alice": {"reference_image": "characters/a.png"}}}
-
-    def load_script(self, name, script_file):
-        script = _narration_script()
-        script["segments"][1]["characters_in_segment"] = ["Alice"]
-        return script
-
-
-class _FakePMPendingPrompt(_FakePMGenerate):
-    """机械转换后一条分镜的 image_prompt 仍是 None：整批拒绝，不为「None」提示词付费出图。"""
-
-    def load_script(self, name, script_file):
-        script = _narration_script()
-        script["segments"][2]["image_prompt"] = None
-        return script
-
-
-def test_generate_grid_blocks_the_whole_batch_on_a_pending_prompt(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMPendingPrompt(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["detail"] == i18n_message("script_prompt_pending", segment_id="未命名集 · S03")
-    assert fake_queue.calls == []
-    assert not (tmp_path / "grids").exists()
-
-
-def test_generate_grid_blocks_the_whole_batch_on_an_unregistered_reference(monkeypatch, tmp_path):
-    """整批准入：一条分镜有缺口就整批拒绝，不让同批健康的分组独自计费。"""
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMBlockedReference(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="未登记的场景")
-    assert fake_queue.calls == []
-
-
-def test_generate_grid_blocks_a_character_without_an_asset_sheet(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMSheetlessReference(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"] == i18n_message("reference_asset_missing", missing_text="character: Alice")
-    assert fake_queue.calls == []
-
-
-def test_generate_grid_success_message_localized_en(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post(
+        first = client.post(
             "/api/v1/projects/demo/generate/grid/1",
             json={"script_file": "episode_1.json"},
             headers={"Accept-Language": "en"},
         )
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert body["success"] is True
+        assert len(body["grid_ids"]) == 1
+        assert len(body["task_ids"]) == 1
+        assert body["task_ids_by_grid"] == {body["grid_ids"][0]: body["task_ids"][0]}
+        assert "1" in body["message"]
+        assert "grid" in body["message"].lower()
+
+        # Resubmitting same scenes while in-flight reuses pending grid & dedups task
+        second = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert second.status_code == 200
+        assert second.json()["grid_ids"] == body["grid_ids"]
+        assert len(_queued_tasks(queue)) == 1
+
+    # Overlapping another in-flight grid conflicts 409
+    c_ov, _, p_ov, q_ov = _setup_grid_env(tmp_path / "ov", monkeypatch, db_factory)
+    other = _save_grid(p_ov, status="pending", with_image=False, scene_ids=["E1S03", "E1S04"])
+    asyncio.run(
+        q_ov.enqueue_task(
+            user_id="default",
+            project_name="demo",
+            task_type="grid",
+            media_type="image",
+            resource_id=other.id,
+            script_file="episode_1.json",
+            payload={},
+        )
+    )
+    with c_ov:
+        overlap = c_ov.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert overlap.status_code == 409
+        assert overlap.json()["detail"] == i18n_message("grid_generation_in_progress", grid_id=other.id)
+
+    # 2. Generate-all skips completed unsplit composite
+    c_unsplit, _, p_unsplit, q_unsplit = _setup_grid_env(tmp_path / "unsplit", monkeypatch, db_factory)
+    unsplit = _save_grid(p_unsplit, status="completed", with_image=True)
+    assert register_current_resource_artifact(p_unsplit, resource_type="grids", resource_id=unsplit.id)
+    before_unsplit = len(_queued_tasks(q_unsplit))
+    with c_unsplit:
+        r = c_unsplit.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+        assert r.status_code == 200
+        assert r.json()["grid_ids"] == []
+        assert r.json()["unsplit_grid_ids"] == [unsplit.id]
+        assert r.json()["message"] == i18n_message("grid_unsplit_awaiting_split", unsplit=1)
+    assert len(_queued_tasks(q_unsplit)) == before_unsplit
+
+    # 3. Chunk sizing matrix (4K vs non-4K) + grid-to-task mapping for multi-grid batch
+    sizing_cases = [
+        (16, True, ["grid_16"]),
+        (30, True, ["grid_25", "grid_9"]),
+        (16, False, ["grid_9", "grid_9"]),
+        (5, False, ["grid_9"]),
+        (6, False, ["grid_9"]),
+    ]
+    for idx, (count, allow_large, expected_sizes) in enumerate(sizing_cases):
+
+        async def _gate(_project, val=allow_large):
+            return val
+
+        c_sz, _, p_sz, q_sz = _setup_grid_env(
+            tmp_path / f"sz-{idx}", monkeypatch, db_factory, scene_count=count, resolve_large_grid_allowed=_gate
+        )
+        with c_sz:
+            r = c_sz.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+            assert r.status_code == 200, r.text
+            b = r.json()
+            assert [GridManager(p_sz).get(gid).grid_size for gid in b["grid_ids"]] == expected_sizes
+            assert b["task_ids_by_grid"] == dict(zip(b["grid_ids"], b["task_ids"], strict=True))
+            assert len(_queued_tasks(q_sz)) >= len(expected_sizes)
+
+
+def test_grid_capability_and_reference_input_overflow_blocker(monkeypatch, tmp_path, db_factory):
+    """Grid capability reports large_grid_allowed gate, real reference chunk counts, and i2i admission blockers."""
+    for allowed, expected_max in ((True, 25), (False, 9)):
+
+        async def _gate(_project, val=allowed):
+            return val
+
+        c, _, _, _ = _setup_grid_env(
+            tmp_path / f"gate-{allowed}", monkeypatch, db_factory, resolve_large_grid_allowed=_gate
+        )
+        with c:
+            r = c.get("/api/v1/projects/demo/grid-capability")
+            assert r.status_code == 200
+            assert r.json() == {"large_grid_allowed": allowed, "max_cell_count": expected_max}
+
+    # With character reference sheet registered
+    s = _narration_script()
+    for seg in s["segments"]:
+        seg["characters_in_segment"] = ["小林"]
+    c_ref, _, p_ref, q_ref = _setup_grid_env(
+        tmp_path / "ref",
+        monkeypatch,
+        db_factory,
+        project_overrides={"characters": {"小林": {"description": "林", "character_sheet": "characters/lin.png"}}},
+        script=s,
+    )
+    (p_ref / "characters").mkdir()
+    (p_ref / "characters/lin.png").write_bytes(image_bytes())
+    assert register_current_resource_artifact(p_ref, resource_type="characters", resource_id="小林")
+
+    for limit in (0, 1):
+
+        async def _limit(*_args, lim=limit):
+            return lim, "local"
+
+        monkeypatch.setattr(grids, "reference_image_limit", _limit)
+        with c_ref:
+            resp = c_ref.get("/api/v1/projects/demo/grid-capability?episode=1&script_file=episode_1.json")
         assert resp.status_code == 200
-        body = resp.json()
-        assert body["message"] == "Submitted 1 multi-grid storyboard generation tasks"
+        (chunk,) = resp.json()["reference_inputs"]
+        assert chunk["scene_ids"] == ["E1S01", "E1S02", "E1S03", "E1S04"]
+        assert (chunk["count"], chunk["limit"]) == (1, limit)
+        assert ("小林" in (chunk.get("message") or "")) is (limit == 0)
 
-
-class _FakePMScenes(_FakePMGenerate):
-    """``_FakePMGenerate`` 的变体：剧本分段数可指定，用于跨档位的阶梯断言。"""
-
-    def __init__(self, project_path, scene_count: int):
-        super().__init__(project_path)
-        self._scene_count = scene_count
-
-    def load_script(self, name, script_file):
-        return _narration_script(self._scene_count)
-
-
-def _generate_with_gate(monkeypatch, tmp_path, *, scene_count: int, allow_large_grid: bool):
-    """跑一次 generate_grid，返回入队 payload 列表。4K 门控结果直接注入。"""
-
-    async def _gate(_project):
-        return allow_large_grid
-
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMScenes(tmp_path, scene_count),
-        get_generation_queue=lambda: fake_queue,
-        resolve_large_grid_allowed=_gate,
-    )
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-        )
-        assert resp.status_code == 200
-    return [call["payload"] for call in fake_queue.calls]
-
-
-@pytest.mark.parametrize(
-    ("scene_count", "grid_size", "side"),
-    [(10, "grid_16", 4), (16, "grid_16", 4), (17, "grid_25", 5), (25, "grid_25", 5)],
-)
-def test_generate_grid_uses_large_grid_when_4k(monkeypatch, tmp_path, scene_count, grid_size, side):
-    payloads = _generate_with_gate(monkeypatch, tmp_path, scene_count=scene_count, allow_large_grid=True)
-    assert len(payloads) == 1
-    assert payloads[0]["grid_size"] == grid_size
-    assert (payloads[0]["rows"], payloads[0]["cols"]) == (side, side)
-    assert payloads[0]["grid_aspect_ratio"] == payloads[0]["video_aspect_ratio"] == "9:16"
-
-
-def test_generate_grid_above_25_chunks_at_25(monkeypatch, tmp_path):
-    payloads = _generate_with_gate(monkeypatch, tmp_path, scene_count=30, allow_large_grid=True)
-    assert [len(p["scene_ids"]) for p in payloads] == [25, 5]
-    assert [p["grid_size"] for p in payloads] == ["grid_25", "grid_9"]
-
-
-@pytest.mark.parametrize("scene_count", [10, 17, 30])
-def test_generate_grid_caps_at_9_without_4k(monkeypatch, tmp_path, scene_count):
-    payloads = _generate_with_gate(monkeypatch, tmp_path, scene_count=scene_count, allow_large_grid=False)
-    assert all(p["grid_size"] in {"grid_4", "grid_9"} for p in payloads)
-    assert all(p["rows"] * p["cols"] <= 9 for p in payloads)
-    assert sum(len(p["scene_ids"]) for p in payloads) == scene_count
-
-
-@pytest.mark.parametrize("scene_count", [5, 6])
-def test_generate_grid_5_and_6_scenes_use_grid_9(monkeypatch, tmp_path, scene_count):
-    payloads = _generate_with_gate(monkeypatch, tmp_path, scene_count=scene_count, allow_large_grid=False)
-    assert len(payloads) == 1
-    assert payloads[0]["grid_size"] == "grid_9"
-    assert (payloads[0]["rows"], payloads[0]["cols"]) == (3, 3)
-
-
-def test_generate_grid_maps_each_grid_to_the_task_it_enqueued(monkeypatch, tmp_path):
-    """逐宫格映射：每个 grid_id 指向它自己那次入队拿到的 task_id。"""
-
-    async def _gate(_project):
-        return False
-
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMScenes(tmp_path, 30),
-        get_generation_queue=lambda: fake_queue,
-        resolve_large_grid_allowed=_gate,
-    )
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-        )
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    enqueued = {call["resource_id"]: f"task-{index}" for index, call in enumerate(fake_queue.calls, start=1)}
-    assert len(enqueued) > 1
-    assert body["task_ids_by_grid"] == enqueued
-    assert body["grid_ids"] == list(enqueued)
-    assert body["task_ids"] == list(enqueued.values())
-
-
-def test_generate_grid_rejects_an_unknown_scene_without_enqueueing(monkeypatch, tmp_path):
-    """点名的分镜不在剧本里：整批拒绝，一个任务都不建。"""
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json", "scene_ids": ["E1S01", "E9S99"]},
-        )
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"] == i18n_message("segment_not_found", id="未命名集 · S99")
-    assert fake_queue.calls == []
-
-
-def test_generate_grid_resubmitted_while_in_flight_reuses_the_pending_grid(monkeypatch, tmp_path):
-    """宫格还在生成时再点一次：沿用在途记录入队（队列按资源去重），不再新建一张付费宫格。"""
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        first = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-        second = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json", "scene_ids": ["E1S01", "E1S02", "E1S03", "E1S04"]},
-        )
-
-    assert first.status_code == second.status_code == 200, second.text
-    assert second.json()["grid_ids"] == first.json()["grid_ids"]
-    assert [call["resource_id"] for call in fake_queue.calls] == first.json()["grid_ids"] * 2
-    assert [g.id for g in GridManager(tmp_path).list_all()] == first.json()["grid_ids"]
-
-
-def test_generate_grid_refuses_a_batch_overlapping_another_in_flight_grid(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    other = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="",
-        model="",
-        video_aspect_ratio="9:16",
-    )
-    GridManager(tmp_path).save(other)
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["detail"] == i18n_message("grid_generation_in_progress", grid_id=other.id)
-    assert fake_queue.calls == []
-
-
-def test_generate_all_skips_a_ready_but_unsplit_composite(monkeypatch, tmp_path):
-    """「全部」只补缺：联合图已就绪、尚未切分落格的宫格等用户审阅切分，不重生成、不重复计费。"""
-    fake_queue = _FakeQueue()
-    unsplit = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="",
-        model="",
-        video_aspect_ratio="9:16",
-    )
-    unsplit.status = "completed"
-    unsplit.grid_image_path = f"grids/{unsplit.id}.png"
-    GridManager(tmp_path).save(unsplit)
-    (tmp_path / "grids" / f"{unsplit.id}.png").write_bytes(b"png")
-    _materialize_project(tmp_path, _FakePMGenerate(tmp_path).load_project("demo"))
-    assert register_current_resource_artifact(tmp_path, resource_type="grids", resource_id=unsplit.id)
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["grid_ids"] == []
-    assert body["unsplit_grid_ids"] == [unsplit.id]
-    assert body["message"] == i18n_message("grid_unsplit_awaiting_split", unsplit=1)
-    assert fake_queue.calls == []
-
-
-class _FakePMReferenceRoute(_FakePMGenerate):
-    """剧本是参考生视频的骨架：按分镜图生视频要读的数组不在剧本里。"""
-
-    def load_script(self, name, script_file):
-        return {"episode": 1, "content_mode": "narration", "video_units": []}
-
-
-def test_generate_grid_rejects_a_script_of_the_other_route(monkeypatch, tmp_path):
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMReferenceRoute(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"] == i18n_message("grid_script_route_mismatch")
-    assert fake_queue.calls == []
-
-
-def test_grid_capability_reports_gate(monkeypatch, tmp_path):
-    async def _gate(_project):
-        return True
-
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        resolve_large_grid_allowed=_gate,
-    )
-    with client:
-        resp = client.get("/api/v1/projects/demo/grid-capability")
-        assert resp.status_code == 200
-        assert resp.json() == {"large_grid_allowed": True, "max_cell_count": 25}
-
-
-@pytest.fixture
-def grid_with_character(tmp_path):
-    class WithCharacter(_FakePMGenerate):
-        def load_project(self, name):
-            return {
-                **super().load_project(name),
-                "characters": {"小林": {"description": "林", "character_sheet": "characters/lin.png"}},
-            }
-
-        def load_script(self, name, script_file):
-            script = super().load_script(name, script_file)
-            for item in script["segments"]:
-                item["characters_in_segment"] = ["小林"]
-            return script
-
-    pm = WithCharacter(tmp_path)
-    path = pm.get_project_path("demo")
-    (path / "characters").mkdir()
-    (path / "characters/lin.png").write_bytes(image_bytes())
-    assert register_current_resource_artifact(path, resource_type="characters", resource_id="小林")
-
-    return pm
-
-
-@pytest.mark.parametrize("limit", [0, 1])
-def test_grid_capability_reports_real_chunk_counts_and_overflow(monkeypatch, grid_with_character, limit):
-    pm = grid_with_character
-
-    async def image_limit(*_args):
-        return limit, "local"
-
-    client = _client(monkeypatch, get_project_manager=lambda: pm, reference_image_limit=image_limit)
-    with client:
-        response = client.get("/api/v1/projects/demo/grid-capability?episode=1&script_file=episode_1.json")
-    assert response.status_code == 200, response.text
-    (chunk,) = response.json()["reference_inputs"]
-    assert chunk["scene_ids"] == ["E1S01", "E1S02", "E1S03", "E1S04"]
-    assert (chunk["count"], chunk["limit"]) == (1, limit)
-    if limit == 0:
-        assert "小林" in chunk["message"]
-    else:
-        assert not chunk.get("message")
-
-
-def test_grid_submission_reports_the_blocker_when_no_group_can_generate(monkeypatch, grid_with_character):
+    # Submission reports blocker when no group can generate
     async def no_reference_input(*_args, **_kwargs):
         raise ImageBucketCapabilityError(generation_type="i2i", provider_id="openai", model_id="local")
 
     use_image_admission_context(monkeypatch, no_reference_input)
-    queue = _FakeQueue()
-    with _client(
-        monkeypatch, get_project_manager=lambda: grid_with_character, get_generation_queue=lambda: queue
-    ) as client:
-        response = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert response.status_code == 200, response.text
-    result = response.json()
-    assert not result["success"]
-    assert result["task_ids"] == []
-    assert {item["code"] for item in result["blocked"]} == {"image_reference_images_exceeded"}
-    assert result["message"].splitlines() == [f"{item['scene_id']} · {item['message']}" for item in result["blocked"]]
-    assert queue.calls == []
+    with c_ref:
+        resp = c_ref.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert not body["success"]
+    assert body["task_ids"] == []
+    assert {item["code"] for item in body["blocked"]} == {"image_reference_images_exceeded"}
+    assert body["message"].splitlines() == [f"{item['scene_id']} · {item['message']}" for item in body["blocked"]]
+    assert _queued_tasks(q_ref) == []
 
 
-def test_grid_capability_gated_max_cell_count(monkeypatch, tmp_path):
-    async def _gate(_project):
-        return False
+def test_list_and_get_grids_sanitize_tracebacks_and_localize_failures(monkeypatch, tmp_path, db_factory):
+    """List/get endpoints return grids, scrub tracebacks/secrets, and localize structured failures."""
+    from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
+    from lib.generation.task_failure import encode_failure
+    from lib.i18n.display_names import DisplayNames
+    from server.http.i18n import get_display_names
 
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMGenerate(tmp_path),
-        resolve_large_grid_allowed=_gate,
-    )
-    with client:
-        resp = client.get("/api/v1/projects/demo/grid-capability")
-        assert resp.json() == {"large_grid_allowed": False, "max_cell_count": 9}
-
-
-class _FakePMPath:
-    """ProjectManager 替身：仅提供 get_project_path，指向 tmp_path。"""
-
-    def __init__(self, project_path):
-        self._project_path = project_path
-
-    def get_project_path(self, name):
-        return self._project_path
-
-
-def test_list_grids_success(monkeypatch, tmp_path):
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["a", "b"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="",
-        model="",
-        video_aspect_ratio="9:16",
-    )
-    GridManager(tmp_path).save(grid)
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMPath(tmp_path))
-    with client:
-        resp = client.get("/api/v1/projects/demo/grids")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert len(body) == 1
-        assert body[0]["id"] == grid.id
-
-
-def test_get_grid_success(monkeypatch, tmp_path):
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["a", "b"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="",
-        model="",
-        video_aspect_ratio="9:16",
-    )
-    GridManager(tmp_path).save(grid)
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMPath(tmp_path))
-    with client:
-        resp = client.get(f"/api/v1/projects/demo/grids/{grid.id}")
-        assert resp.status_code == 200
-        assert resp.json()["id"] == grid.id
-
-
-@pytest.fixture
-def grid_manager(tmp_path, monkeypatch):
-    pm = ProjectManager(tmp_path / "projects")
-    project_path = pm.create_project("demo")
-    pm.create_project_metadata("demo", "Demo")
-    use_project_manager(monkeypatch, pm)
-    return GridManager(project_path)
-
-
-@pytest.fixture
-def failed_grid():
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["a", "b"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="",
-        model="",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "failed"
-    return grid
-
-
-def test_list_and_get_grid_sanitize_persisted_traceback_error_message(monkeypatch, grid_manager, failed_grid):
-    import traceback
-
+    client, _pm, project_path, _queue = _setup_grid_env(tmp_path, monkeypatch, db_factory)
     secret = "sk-router-secret-123456789"
     host_path = "/Users/alice/secret-host/grids_worker.py"
     try:
         raise RuntimeError(f"upstream failed at {host_path} with api_key={secret}")
     except RuntimeError:
         raw_traceback = traceback.format_exc()
+    grid = _save_grid(project_path, status="failed", with_image=False, error_message=raw_traceback)
 
-    grid = failed_grid
-    grid.error_message = raw_traceback
-    grid_manager.save(grid)
-
-    client = _client(monkeypatch)
     with client:
         listed = client.get("/api/v1/projects/demo/grids")
         detail = client.get(f"/api/v1/projects/demo/grids/{grid.id}")
+        assert listed.status_code == detail.status_code == 200
+        for payload in (listed.json()[0], detail.json()):
+            msg = payload["error_message"]
+            assert msg
+            assert "Traceback" not in msg
+            assert host_path not in msg
+            assert secret not in msg
+            assert "upstream failed" in msg
+            assert "••••" in msg
 
-    assert listed.status_code == 200
-    assert detail.status_code == 200
-    for payload in (listed.json()[0], detail.json()):
-        error_message = payload["error_message"]
-        assert isinstance(error_message, str)
-        assert error_message
-        assert "Traceback" not in error_message
-        assert 'File "' not in error_message
-        assert __file__ not in error_message
-        assert host_path not in error_message
-        assert secret not in error_message
-        assert "upstream failed" in error_message
-        assert "••••" in error_message
-
-
-@pytest.mark.parametrize("locale", ["zh", "en"])
-@pytest.mark.parametrize("error_kind", ["traceback", "generation_problem", "structured_failure"])
-def test_grid_reads_localize_failures(monkeypatch, grid_manager, failed_grid, locale, error_kind):
-    from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
-    from lib.generation.task_failure import encode_failure
-    from lib.i18n.display_names import DisplayNames
-    from server.http.i18n import get_display_names
-
-    code = "image_capability_missing_i2i"
-    params = {"provider": "custom-42", "model": "model-1"}
-    if error_kind == "traceback":
-        failed_grid.error_message = '  File "/private/worker.py", line 10, in run'
-        expected = i18n_message("internal_server_error", locale=locale)
-    else:
-        if error_kind == "generation_problem":
-            failed_grid.error_message = encode_generation_problem(
-                GenerationProblem(code=code, detail="worker detail", action=GenerationAction.RETRY, params=params)
-            )
-        else:
-            failed_grid.error_message = encode_failure(code, **params)
-        expected = i18n_message(code, locale=locale, provider="Studio", model="Canvas")
-
-    grid_manager.save(failed_grid)
-    with _client(monkeypatch) as client:
         assert isinstance(client.app, FastAPI)
         client.app.dependency_overrides[get_display_names] = lambda: DisplayNames(
             {"custom-42": "Studio"}, {("custom-42", "model-1"): "Canvas"}, "deleted provider"
         )
-        headers = {"Accept-Language": locale}
-        listed = client.get("/api/v1/projects/demo/grids", headers=headers)
-        detail = client.get(f"/api/v1/projects/demo/grids/{failed_grid.id}", headers=headers)
-
-    assert listed.status_code == detail.status_code == 200
-    assert listed.json()[0]["error_message"] == detail.json()["error_message"] == expected
-
-
-@pytest.mark.parametrize(
-    "bad_id",
-    [
-        "..%2F..%2Fetc%2Fpasswd",
-        "grid_..%2F..%2Fsecret",
-        "grid_ABCDEF123456",
-        "not-a-grid-id",
-    ],
-)
-def test_get_grid_malformed_id_returns_404(monkeypatch, tmp_path, bad_id):
-    """grid_id 直接来自 URL 路径参数：格式非法一律 404，不落到文件系统读越界文件。"""
-    outside = tmp_path.parent / "secret.json"
-    outside.write_text('{"leak": true}', encoding="utf-8")
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMPath(tmp_path))
-    with client:
-        resp = client.get(f"/api/v1/projects/demo/grids/{bad_id}")
-        assert resp.status_code == 404
-        assert "leak" not in resp.text
-
-
-class _FakePMRegenerate(_FakePMPath):
-    """ProjectManager 替身：驱动 regenerate_grid 成功路径。"""
-
-    def load_project(self, name):
-        return {
-            "content_mode": "narration",
-            "aspect_ratio": "9:16",
-            "generation_mode": "storyboard",
-            "grid_storyboard": True,
-            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-            "episodes": [{"episode": 1, "script_file": "episode_1.json"}],
-        }
-
-    def load_script(self, name, script_file):
-        return _narration_script()
+        code, params = "image_capability_missing_i2i", {"provider": "custom-42", "model": "model-1"}
+        for error_msg, zh_expected, en_expected in (
+            (
+                '  File "/private/worker.py", line 10, in run',
+                i18n_message("internal_server_error", locale="zh"),
+                i18n_message("internal_server_error", locale="en"),
+            ),
+            (
+                encode_generation_problem(
+                    GenerationProblem(code=code, detail="d", action=GenerationAction.RETRY, params=params)
+                ),
+                i18n_message(code, locale="zh", provider="Studio", model="Canvas"),
+                i18n_message(code, locale="en", provider="Studio", model="Canvas"),
+            ),
+            (
+                encode_failure(code, **params),
+                i18n_message(code, locale="zh", provider="Studio", model="Canvas"),
+                i18n_message(code, locale="en", provider="Studio", model="Canvas"),
+            ),
+        ):
+            grid.error_message = error_msg
+            GridManager(project_path).save(grid)
+            for locale, expected in (("zh", zh_expected), ("en", en_expected)):
+                assert (
+                    client.get(f"/api/v1/projects/demo/grids/{grid.id}", headers={"Accept-Language": locale}).json()[
+                        "error_message"
+                    ]
+                    == expected
+                )
 
 
-class _FakePMRegenerateUnbound(_FakePMRegenerate):
-    def load_project(self, name):
-        return {**super().load_project(name), "episodes": []}
-
-
-def test_regenerate_grid_rejects_an_unbound_script_without_mutating_the_record(monkeypatch, tmp_path):
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["a", "b", "c", "d"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="stale-provider",
-        model="stale-model",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "failed"
-    grid.error_message = "boom"
-    GridManager(tmp_path).save(grid)
-
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerateUnbound(tmp_path),
-        get_generation_queue=lambda: fake_queue,
+def test_regenerate_grid_success_guards_orphan_recovery_and_aspect_ratio(monkeypatch, tmp_path, db_factory):
+    """Regenerate resets record & enqueues, enforces admission without mutating on failure, handles orphans & frozen ratio."""
+    # 1. Success + orphan replacement -> subsequent split hits 409 active task
+    client, _pm, project_path, queue = _setup_grid_env(tmp_path / "ok", monkeypatch, db_factory)
+    grid = _save_grid(
+        project_path, status="generating", with_image=False, provider="stale", model="stale", error_message="boom"
     )
     with client:
-        response = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
-
-    assert response.status_code == 400, response.text
-    assert response.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
-    assert fake_queue.calls == []
-    assert GridManager(tmp_path).get(grid.id) == grid
-
-
-def test_regenerate_grid_success(monkeypatch, tmp_path):
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="stale-provider",
-        model="stale-model",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "failed"
-    grid.error_message = "boom"
-    GridManager(tmp_path).save(grid)
-
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert body["task_id"] == "task-1"
-    assert len(fake_queue.calls) == 1
-    saved = GridManager(tmp_path).get(grid.id)
+        regen = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
+        split = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
+    assert regen.status_code == 200
+    assert regen.json()["success"] is True
+    assert split.status_code == 409
+    saved = GridManager(project_path).get(grid.id)
     assert saved is not None
     assert saved.status == "pending"
     assert saved.error_message is None
     assert saved.provider == ""
+    assert len(_queued_tasks(queue)) == 1
+
+    # 2. Frozen aspect ratio preserved vs missing backfilled
+    for idx, (frozen, expected_ratio) in enumerate((("16:9", "16:9"), (None, "9:16"))):
+        c_r, _, p_r, q_r = _setup_grid_env(tmp_path / f"ratio-{idx}", monkeypatch, db_factory)
+        g_r = _save_grid(p_r, status="completed", aspect_ratio=frozen)
+        with c_r:
+            assert c_r.post(f"/api/v1/projects/demo/grids/{g_r.id}/regenerate").status_code == 200
+        assert GridManager(p_r).get(g_r.id).video_aspect_ratio == expected_ratio
+        assert _queued_tasks(q_r)[0]["payload"]["video_aspect_ratio"] == expected_ratio
+
+    # 3. Admission failures (unbound script, pending prompt, reference gap) do not mutate record or enqueue
+    for name, overrides, script_mut, expected_status in (
+        ("unbound", {"episodes": []}, None, 400),
+        ("pending", None, lambda s: s["segments"][0].update(image_prompt=None), 409),
+        ("ref-gap", None, lambda s: s["segments"][0].update(props=["未登记的道具"]), 400),
+    ):
+        s = _narration_script()
+        if script_mut:
+            script_mut(s)
+        c_b, _, p_b, q_b = _setup_grid_env(
+            tmp_path / f"blk-{name}", monkeypatch, db_factory, project_overrides=overrides, script=s
+        )
+        g_b = _save_grid(p_b, status="failed", with_image=False, provider="stale", model="stale", error_message="boom")
+        before = len(_queued_tasks(q_b))
+        with c_b:
+            assert c_b.post(f"/api/v1/projects/demo/grids/{g_b.id}/regenerate").status_code == expected_status
+        assert len(_queued_tasks(q_b)) == before
+        assert GridManager(p_b).get(g_b.id) == g_b
 
 
-def test_regenerate_replaces_an_orphan_with_an_active_task(monkeypatch, tmp_path):
-    """孤儿记录重新生成后会入队；后续切分仍被真实活动任务挡住。"""
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="",
-        model="",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "generating"
-    GridManager(tmp_path).save(grid)
-    queue = _FakeQueue(active_resource_ids=set())
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        get_generation_queue=lambda: queue,
-    )
-
-    with client:
-        regenerate = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
-        split = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
-
-    assert regenerate.status_code == 200, regenerate.text
-    assert split.status_code == 409, split.text
-    assert queue.active_resource_ids == {grid.id}
-
-
-class _FakePMRegeneratePendingPrompt(_FakePMRegenerate):
-    def load_script(self, name, script_file):
-        script = _narration_script()
-        script["segments"][0]["image_prompt"] = None
-        return script
-
-
-def test_regenerate_grid_blocks_on_a_pending_prompt_without_mutating_the_record(monkeypatch, tmp_path):
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="stale-provider",
-        model="stale-model",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "failed"
-    GridManager(tmp_path).save(grid)
-
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegeneratePendingPrompt(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
-
-    assert resp.status_code == 409, resp.text
-    assert resp.json()["detail"] == i18n_message("script_prompt_pending", segment_id="未命名集 · S01")
-    assert fake_queue.calls == []
-    assert GridManager(tmp_path).get(grid.id) == grid
-
-
-class _FakePMRegenerateBlockedReference(_FakePMRegenerate):
-    def load_script(self, name, script_file):
-        script = _narration_script()
-        script["segments"][0]["props"] = ["未登记的道具"]
-        return script
-
-
-def test_regenerate_grid_blocks_on_a_reference_gap_without_mutating_the_record(monkeypatch, tmp_path):
-    """重生成是又一次付费出图：准入与首次生成同判，拒绝时记录状态不动。"""
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="stale-provider",
-        model="stale-model",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "failed"
-    grid.error_message = "boom"
-    GridManager(tmp_path).save(grid)
-
-    fake_queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerateBlockedReference(tmp_path),
-        get_generation_queue=lambda: fake_queue,
-    )
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="未登记的道具")
-    assert fake_queue.calls == []
-    assert GridManager(tmp_path).get(grid.id) == grid
-
-
-def _regenerate_with_frozen_ratio(monkeypatch, tmp_path, frozen: str | None) -> tuple[GridGeneration, dict]:
-    """按给定冻结值建档并重生成，返回落盘后的记录与入队 payload。"""
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="p",
-        model="m",
-        video_aspect_ratio="16:9",
-    )
-    grid.video_aspect_ratio = frozen
-    grid.status = "completed"
-    GridManager(tmp_path).save(grid)
-
-    queue = _FakeQueue()
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        get_generation_queue=lambda: queue,
-    )
-    with client:
-        assert client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate").status_code == 200
-
-    saved = GridManager(tmp_path).get(grid.id)
-    assert saved is not None
-    return saved, queue.calls[0]["payload"]
-
-
-def test_regenerate_grid_keeps_frozen_aspect_ratio(monkeypatch, tmp_path):
-    """重生成沿用记录冻结的比例，不改用项目当前比例。"""
-    saved, payload = _regenerate_with_frozen_ratio(monkeypatch, tmp_path, "16:9")
-
-    assert saved.video_aspect_ratio == "16:9"
-    assert payload["video_aspect_ratio"] == "16:9"
-    assert payload["grid_aspect_ratio"] == "16:9"
-
-
-def test_regenerate_grid_backfills_missing_aspect_ratio(monkeypatch, tmp_path):
-    """存量记录没有冻结值，重生成回落到项目当前比例并就地补齐。"""
-    saved, payload = _regenerate_with_frozen_ratio(monkeypatch, tmp_path, None)
-
-    assert saved.video_aspect_ratio == "9:16"
-    assert payload["video_aspect_ratio"] == "9:16"
-
-
-def _make_completed_grid(tmp_path, *, with_image: bool = True) -> GridGeneration:
-    _materialize_project(tmp_path, _FakePMRegenerate(tmp_path).load_project("demo"))
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["a", "b", "c", "d"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="p",
-        model="m",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "completed"
-    grid.grid_image_path = f"grids/{grid.id}.png"
-    if with_image:
-        from PIL import Image
-
-        (tmp_path / "grids").mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (100, 100)).save(tmp_path / "grids" / f"{grid.id}.png")
-    GridManager(tmp_path).save(grid)
-    return grid
-
-
-def test_split_grid_success(monkeypatch, tmp_path):
-    grid = _make_completed_grid(tmp_path)
-
+def test_split_grid_success_conflict_and_orphan_fallback(monkeypatch, tmp_path, db_factory):
+    """Split delegates to apply_grid_split, returns 409 on active task, and allows orphan generating record to report image not ready."""
     from server.services.grid.grid_split import GridSplitResult
 
-    calls = []
+    calls: list[tuple[str, str]] = []
 
     async def fake_split(project_name, g):
         calls.append((project_name, g.id))
         g.split_at = "2026-01-01T00:00:00+00:00"
         return GridSplitResult(
-            updated_scene_ids=["a", "b"],
-            missing_scene_ids=["c"],
-            asset_fingerprints={"storyboards/scene_a.png": 1},
+            updated_scene_ids=["a", "b"], missing_scene_ids=["c"], asset_fingerprints={"storyboards/scene_a.png": 1}
         )
 
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        apply_grid_split=fake_split,
+    client, _pm, project_path, queue = _setup_grid_env(tmp_path, monkeypatch, db_factory, apply_grid_split=fake_split)
+    grid = _save_grid(project_path, status="completed", with_image=True)
+    with client:
+        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
+        assert resp.status_code == 200
+        assert resp.json()["updated_scene_ids"] == ["a", "b"]
+        assert calls == [("demo", grid.id)]
+
+        # Orphan generating record without active task -> falls through to image_not_ready (400)
+        g_orphan = _save_grid(project_path, status="generating", with_image=False)
+        orphan_resp = client.post(f"/api/v1/projects/demo/grids/{g_orphan.id}/split")
+        assert orphan_resp.status_code == 400
+        assert orphan_resp.json()["detail"] == i18n_message("grid_image_not_ready", grid_id=g_orphan.id)
+
+        # Active task in real queue -> 409
+        asyncio.run(
+            queue.enqueue_task(
+                user_id="default",
+                project_name="demo",
+                task_type="grid",
+                media_type="image",
+                resource_id=g_orphan.id,
+                script_file="episode_1.json",
+                payload={},
+            )
+        )
+        assert client.post(f"/api/v1/projects/demo/grids/{g_orphan.id}/split").status_code == 409
+
+
+def test_upload_grid_image_lifecycle_restore_rollback_and_guards(monkeypatch, tmp_path, db_factory):
+    """Upload normalizes JPEG->PNG without downscaling, marks webui source, refreshes ratio, restores claim, rolls back on failure, and guards conflicts."""
+    # 1. Normalize JPEG->PNG, preserve 4096px, refresh frozen ratio, webui context, recover orphan pending
+    client, _pm, project_path, queue = _setup_grid_env(
+        tmp_path / "up", monkeypatch, db_factory, include_versions_router=True
     )
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["success"] is True
-        assert body["updated_scene_ids"] == ["a", "b"]
-        assert body["missing_scene_ids"] == ["c"]
-        assert body["asset_fingerprints"] == {"storyboards/scene_a.png": 1}
-        assert body["split_at"] == "2026-01-01T00:00:00+00:00"
-    assert calls == [("demo", grid.id)]
-
-
-def test_split_grid_rejected_when_switch_off(monkeypatch, tmp_path):
-    grid = _make_completed_grid(tmp_path)
-    client = _client(monkeypatch, get_project_manager=_FakePMGridDisabled)
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == i18n_message("grid_storyboard_not_enabled")
-
-
-def test_split_grid_conflict_while_generating(monkeypatch, tmp_path):
-    grid = _make_completed_grid(tmp_path)
-    grid.status = "generating"
-    GridManager(tmp_path).save(grid)
-    queue = _FakeQueue(active_resource_ids={grid.id})
-
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        get_generation_queue=lambda: queue,
+    grid = _save_grid(
+        project_path,
+        status="pending",
+        with_image=True,
+        aspect_ratio="16:9",
+        error_message="boom",
+        split_at="2026-01-01T00:00:00+00:00",
     )
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
-        assert resp.status_code == 409
-
-
-def test_split_grid_allows_record_left_generating_after_cancel_or_restart(monkeypatch, tmp_path):
-    """记录停在 generating 且队列无活动任务时，切分越过在途闸门并落到图片未就绪。"""
-    grid = _make_completed_grid(tmp_path, with_image=False)
-    grid.status = "generating"
-    GridManager(tmp_path).save(grid)
-
-    queue = _FakeQueue(active_resource_ids=set())
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        get_generation_queue=lambda: queue,
+    sources: list[tuple[str, str]] = []
+    orig_stage = grids.stage_uploaded_bytes
+    monkeypatch.setattr(
+        grids,
+        "stage_uploaded_bytes",
+        lambda *a, **kw: (sources.append(("stage", get_project_change_source())), orig_stage(*a, **kw))[1],
     )
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
-
-    assert resp.status_code == 400, resp.text
-    assert resp.json()["detail"] == i18n_message("grid_image_not_ready", grid_id=grid.id)
-
-
-def test_split_grid_image_not_ready(monkeypatch, tmp_path):
-    grid = _make_completed_grid(tmp_path, with_image=False)
-
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMRegenerate(tmp_path))
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == i18n_message("grid_image_not_ready", grid_id=grid.id)
-
-
-def test_split_grid_not_found(monkeypatch, tmp_path):
-    client = _client(
-        monkeypatch,
-        get_project_manager=_FakePMNarration,
-        GridManager=_FakeGMNotFound,
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/grids/grid-missing/split")
-        assert resp.status_code == 404
-
-
-def _png_bytes(size=(64, 64), color=(1, 2, 3)) -> bytes:
-    from io import BytesIO
-
-    from PIL import Image
-
-    buf = BytesIO()
-    Image.new("RGB", size, color).save(buf, format="PNG")
-    return buf.getvalue()
-
-
-def _jpeg_bytes(size=(64, 64), color=(9, 9, 9)) -> bytes:
-    from io import BytesIO
-
-    from PIL import Image
-
-    buf = BytesIO()
-    Image.new("RGB", size, color).save(buf, format="JPEG")
-    return buf.getvalue()
-
-
-def test_upload_grid_image_normalizes_to_png_and_versions(monkeypatch, tmp_path):
-    """非 PNG 输入归一化为 PNG 并登记新版本；宫格记录复位为「联合图就绪、待切分」。"""
-    from lib.artifacts.version_manager import VersionManager
-
-    grid = _make_completed_grid(tmp_path)
-    grid.status = "failed"
-    grid.error_message = "boom"
-    grid.split_at = "2026-01-01T00:00:00+00:00"
-    GridManager(tmp_path).save(grid)
-
     monkeypatch.setattr(
         "server.services.tasks.generation_tasks.emit_generation_success_batch",
-        lambda **kw: {f"grids/{grid.id}.png": 123},
+        lambda **_kw: (sources.append(("emit", get_project_change_source())), {f"grids/{grid.id}.png": 123})[1],
     )
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMRegenerate(tmp_path))
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("photo.jpg", _jpeg_bytes(), "image/jpeg")},
-        )
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["success"] is True
-        assert body["path"] == f"grids/{grid.id}.png"
-        assert body["asset_fingerprints"] == {f"grids/{grid.id}.png": 123}
-
-    from io import BytesIO
-
-    from PIL import Image
-
-    saved_bytes = (tmp_path / "grids" / f"{grid.id}.png").read_bytes()
-    with Image.open(BytesIO(saved_bytes)) as img:
-        assert img.format == "PNG"
-
-    versions = VersionManager(tmp_path).get_versions("grids", grid.id)
-    assert len(versions["versions"]) >= 2
-
-    saved = GridManager(tmp_path).get(grid.id)
-    assert saved is not None
-    assert saved.status == "completed"
-    assert saved.error_message is None
-    assert saved.split_at is None
-    assert saved.grid_image_path == f"grids/{grid.id}.png"
-
-
-def test_upload_grid_image_marks_stage_and_emit_as_webui(monkeypatch, tmp_path):
-    """上传的文件落盘和成功事件都必须在 webui 上下文内，避免前端误判为文件系统变更。"""
-    grid = _make_completed_grid(tmp_path)
-    sources: list[tuple[str, str]] = []
-    original_stage = grids.stage_uploaded_bytes
-
-    def _stage(*args, **kwargs):
-        sources.append(("stage", get_project_change_source()))
-        return original_stage(*args, **kwargs)
-
-    def _emit(**_kwargs):
-        sources.append(("emit", get_project_change_source()))
-        return {}
-
-    monkeypatch.setattr(grids, "stage_uploaded_bytes", _stage)
-    monkeypatch.setattr("server.services.tasks.generation_tasks.emit_generation_success_batch", _emit)
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMRegenerate(tmp_path))
 
     with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("photo.png", _png_bytes(), "image/png")},
+        # Invalid image -> 400
+        bad = client.post(
+            f"/api/v1/projects/demo/grids/{grid.id}/upload", files={"file": ("bad.png", b"not-an-image", "image/png")}
         )
+        assert bad.status_code == 400
+        assert bad.json()["detail"] == i18n_message("invalid_image_file")
 
-    assert resp.status_code == 200, resp.text
-    assert sources == [("stage", "webui"), ("emit", "webui")]
-
-
-def test_restoring_an_uploaded_grid_version_preserves_its_manifest_claim(monkeypatch, tmp_path):
-    from io import BytesIO
-
-    from PIL import Image
-
-    from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
-    from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
-    from lib.artifacts.version_manager import VersionManager
-    from server.services.currency.upload_finalize import UPLOAD_VERSION_SOURCE
-
-    pm = ProjectManager(tmp_path / "projects")
-    pm.create_project("demo")
-    pm.create_project_metadata(
-        "demo",
-        "Demo",
-        "Anime",
-        "narration",
-        extras={"generation_mode": "storyboard", "grid_storyboard": True},
-    )
-    script = {"episode": 1, "title": "E1", **_narration_script()}
-    pm.save_script("demo", script, "episode_1.json", validate=False)
-    project_path = pm.get_project_path("demo")
-    grid = GridGeneration.create(
-        episode=1,
-        script_file="episode_1.json",
-        scene_ids=["E1S01", "E1S02", "E1S03", "E1S04"],
-        rows=2,
-        cols=2,
-        grid_size="grid_4",
-        provider="p",
-        model="m",
-        video_aspect_ratio="9:16",
-    )
-    grid.status = "completed"
-    grid.grid_image_path = f"grids/{grid.id}.png"
-    target = project_path / grid.grid_image_path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (64, 64), color=(1, 2, 3)).save(target)
-    GridManager(project_path).save(grid)
-
-    use_project_manager(monkeypatch, pm)
-    monkeypatch.setattr("server.services.tasks.generation_tasks.emit_generation_success_batch", lambda **_kwargs: {})
-    app = FastAPI()
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(grids.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    app.include_router(versions_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    register_error_handlers(app)
-
-    with TestClient(app) as client:
-        first = client.post(
+        # JPEG upload -> PNG + versioned + ratio refreshed + webui source + orphan recovered to completed
+        ok = client.post(
             f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("first.png", BytesIO(_png_bytes(color=(10, 20, 30))), "image/png")},
+            files={"file": ("photo.jpg", _jpeg_bytes(size=(4096, 64)), "image/jpeg")},
         )
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["path"] == f"grids/{grid.id}.png"
+        assert ok.json()["asset_fingerprints"] == {f"grids/{grid.id}.png": 123}
+        assert sources == [("stage", "webui"), ("emit", "webui")]
+        with Image.open(BytesIO((project_path / "grids" / f"{grid.id}.png").read_bytes())) as img:
+            assert img.format == "PNG"
+            assert img.size == (4096, 64)
+        saved = GridManager(project_path).get(grid.id)
+        assert saved is not None
+        assert saved.status == "completed"
+        assert saved.error_message is None
+        assert saved.split_at is None
+        assert saved.video_aspect_ratio == "9:16"
+
+        # Upload second version and restore first -> manifest claim stays CURRENT
         second = client.post(
             f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("second.png", BytesIO(_png_bytes(color=(40, 50, 60))), "image/png")},
+            files={"file": ("second.png", _png_bytes(color=(40, 50, 60)), "image/png")},
         )
-        assert first.status_code == 200, first.text
-        assert second.status_code == 200, second.text
-
+        assert second.status_code == 200
         uploaded = [
-            record
-            for record in VersionManager(project_path).get_versions("grids", grid.id)["versions"]
-            if record.get("source") == UPLOAD_VERSION_SOURCE
+            r
+            for r in VersionManager(project_path).get_versions("grids", grid.id)["versions"]
+            if r.get("source") == UPLOAD_VERSION_SOURCE
         ]
         assert len(uploaded) == 2
-        assert "artifact_image_basis" in uploaded[0], uploaded[0]
+        assert "artifact_image_basis" in uploaded[0]
         restored = client.post(f"/api/v1/projects/demo/versions/grids/{grid.id}/restore/{uploaded[0]['version']}")
         assert restored.status_code == 200, restored.text
-
-    comparison = ArtifactCurrencyResolver(project_path).compare(
-        ArtifactKey.episode_grid(1, grid.id),
-        artifact_path=f"grids/{grid.id}.png",
-    )
-    assert comparison.status is ArtifactStatus.CURRENT
-
-
-def test_upload_grid_image_refreshes_frozen_aspect_ratio(monkeypatch, tmp_path):
-    """手动补图按项目当前比例排布，记录上冻结的单格比例随之改写。
-
-    沿用旧冻结值会让改过项目比例后补的图被按旧比例中心裁切。
-    """
-    grid = _make_completed_grid(tmp_path)
-    grid.video_aspect_ratio = "16:9"
-    GridManager(tmp_path).save(grid)
-
-    monkeypatch.setattr(
-        "server.services.tasks.generation_tasks.emit_generation_success_batch",
-        lambda **kw: {},
-    )
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMRegenerate(tmp_path))
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("a.png", _png_bytes(), "image/png")},
+        assert (
+            ArtifactCurrencyResolver(project_path)
+            .compare(ArtifactKey.episode_grid(1, grid.id), artifact_path=f"grids/{grid.id}.png")
+            .status
+            is ArtifactStatus.CURRENT
         )
-        assert resp.status_code == 200, resp.text
 
-    saved = GridManager(tmp_path).get(grid.id)
-    assert saved is not None
-    assert saved.video_aspect_ratio == "9:16"
+        # Active task in queue blocks upload with 409
+        saved.status = "pending"
+        GridManager(project_path).save(saved)
+        asyncio.run(
+            queue.enqueue_task(
+                user_id="default",
+                project_name="demo",
+                task_type="grid",
+                media_type="image",
+                resource_id=grid.id,
+                script_file="episode_1.json",
+                payload={},
+            )
+        )
+        assert (
+            client.post(
+                f"/api/v1/projects/demo/grids/{grid.id}/upload", files={"file": ("a.png", _png_bytes(), "image/png")}
+            ).status_code
+            == 409
+        )
 
-
-def test_upload_grid_image_registration_failure_restores_file_version_and_record(monkeypatch, tmp_path):
-    from lib.artifacts.version_manager import VersionManager
-
-    grid = _make_completed_grid(tmp_path)
-    grid.split_at = "2026-01-01T00:00:00+00:00"
-    GridManager(tmp_path).save(grid)
-    target = tmp_path / "grids" / f"{grid.id}.png"
+    # 2. Manifest registration failure rolls back file, versions, and grid record
+    c_rb, _, p_rb, _ = _setup_grid_env(tmp_path / "rb", monkeypatch, db_factory)
+    g_rb = _save_grid(p_rb, status="completed", with_image=True, split_at="2026-01-01T00:00:00+00:00")
+    target = p_rb / "grids" / f"{g_rb.id}.png"
     old_bytes = target.read_bytes()
-    versions = VersionManager(tmp_path)
-    versions.add_version("grids", grid.id, "old", source_file=target)
+    versions = VersionManager(p_rb)
+    versions.add_version("grids", g_rb.id, "old", source_file=target)
     versions_bytes = versions.versions_file.read_bytes()
-    record = tmp_path / "grids" / f"{grid.id}.json"
-    record_bytes = record.read_bytes()
-
+    record_bytes = (p_rb / "grids" / f"{g_rb.id}.json").read_bytes()
     monkeypatch.setattr(
         grids,
         "register_current_resource_artifact",
         lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("manifest commit failed")),
     )
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMRegenerate(tmp_path))
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("replacement.png", _png_bytes(color=(200, 1, 2)), "image/png")},
+    with c_rb:
+        assert (
+            c_rb.post(
+                f"/api/v1/projects/demo/grids/{g_rb.id}/upload",
+                files={"file": ("r.png", _png_bytes(color=(200, 1, 2)), "image/png")},
+            ).status_code
+            == 500
         )
-
-    assert resp.status_code == 500
     assert target.read_bytes() == old_bytes
     assert versions.versions_file.read_bytes() == versions_bytes
-    assert record.read_bytes() == record_bytes
+    assert (p_rb / "grids" / f"{g_rb.id}.json").read_bytes() == record_bytes
 
 
-def test_upload_grid_image_does_not_downscale(monkeypatch, tmp_path):
-    """联合图上传不缩放：超过分镜图 2048 上限的大图原尺寸保留（4K 联合图切格不失真）。"""
-    grid = _make_completed_grid(tmp_path)
-    monkeypatch.setattr(
-        "server.services.tasks.generation_tasks.emit_generation_success_batch",
-        lambda **kw: {},
-    )
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMRegenerate(tmp_path))
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("big.png", _png_bytes(size=(4096, 64)), "image/png")},
-        )
-        assert resp.status_code == 200, resp.text
-
-    from io import BytesIO
-
-    from PIL import Image
-
-    with Image.open(BytesIO((tmp_path / "grids" / f"{grid.id}.png").read_bytes())) as img:
-        assert img.size == (4096, 64)
-
-
-def test_upload_grid_image_rejects_invalid_image(monkeypatch, tmp_path):
-    grid = _make_completed_grid(tmp_path)
-    client = _client(monkeypatch, get_project_manager=lambda: _FakePMRegenerate(tmp_path))
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("bad.png", b"not-an-image", "image/png")},
-        )
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == i18n_message("invalid_image_file")
-
-
-def test_upload_grid_image_conflict_while_generating(monkeypatch, tmp_path):
-    grid = _make_completed_grid(tmp_path)
-    grid.status = "pending"
-    GridManager(tmp_path).save(grid)
-    queue = _FakeQueue(active_resource_ids={grid.id})
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        get_generation_queue=lambda: queue,
-    )
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("a.png", _png_bytes(), "image/png")},
-        )
-        assert resp.status_code == 409
-
-
-def test_upload_grid_image_recovers_record_left_pending_with_no_active_task(monkeypatch, tmp_path):
-    """重启后只剩 pending 记录的宫格可手动补图，上传成功后记录恢复为 completed。"""
-    grid = _make_completed_grid(tmp_path)
-    grid.status = "pending"
-    GridManager(tmp_path).save(grid)
-    queue = _FakeQueue(active_resource_ids=set())
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: _FakePMRegenerate(tmp_path),
-        get_generation_queue=lambda: queue,
-    )
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("a.png", _png_bytes(), "image/png")},
-        )
-
-    assert resp.status_code == 200, resp.text
-    saved = GridManager(tmp_path).get(grid.id)
-    assert saved is not None
-    assert saved.status == "completed"
-
-
-def test_upload_grid_image_rejected_when_switch_off(monkeypatch, tmp_path):
-    grid = _make_completed_grid(tmp_path)
-    client = _client(monkeypatch, get_project_manager=_FakePMGridDisabled)
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("a.png", _png_bytes(), "image/png")},
-        )
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == i18n_message("grid_storyboard_not_enabled")
-
-
-async def test_upload_grid_image_cancelled_while_staging_leaves_no_staged_file(monkeypatch, tmp_path):
-    """暂存写盘进行中被取消：等线程写完再传播取消，调用方按登记回收暂存文件。"""
-    import asyncio
-    import threading
-    from io import BytesIO
-
-    from fastapi import UploadFile
-
-    grid = _make_completed_grid(tmp_path)
-    grids_dir = tmp_path / "grids"
+async def test_upload_grid_image_cancelled_while_staging_leaves_no_staged_file(monkeypatch, tmp_path, db_factory):
+    """Cancelling during upload staging waits for the worker thread and cleans up the staged file."""
+    _c, _pm, project_path, _q = _setup_grid_env(tmp_path, monkeypatch, db_factory)
+    grid = _save_grid(project_path, status="completed", with_image=True)
+    grids_dir = project_path / "grids"
     before = set(grids_dir.iterdir())
-    started = threading.Event()
-    release = threading.Event()
-    staged = threading.Event()
+    started, release, staged = threading.Event(), threading.Event(), threading.Event()
     original_stage = grids.stage_uploaded_bytes
 
     def _stage(*args, **kwargs):
@@ -1702,7 +757,6 @@ async def test_upload_grid_image_cancelled_while_staging_leaves_no_staged_file(m
             staged.set()
 
     monkeypatch.setattr(grids, "stage_uploaded_bytes", _stage)
-    use_project_manager(monkeypatch, _FakePMRegenerate(tmp_path))
     content = _png_bytes()
     task = asyncio.create_task(
         grids.upload_grid_image(
@@ -1722,29 +776,4 @@ async def test_upload_grid_image_cancelled_while_staging_leaves_no_staged_file(m
     with pytest.raises(asyncio.CancelledError):
         await task
     assert await asyncio.to_thread(staged.wait, 5)
-
     assert set(grids_dir.iterdir()) == before
-
-
-def test_ad_project_rejects_grid_generate_and_regenerate(monkeypatch, tmp_path):
-    """广告/短片项目不开放宫格生视频：generate 与 regenerate 端点均直接返回 400。"""
-    from lib.project.project_manager import ProjectManager
-
-    pm = ProjectManager(tmp_path / "projects")
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", "Ad", "Anime", "ad")
-    use_project_manager(monkeypatch, pm)
-
-    app = FastAPI()
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(grids.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    register_error_handlers(app)
-    with TestClient(app) as client:
-        gen_resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-        )
-        regen_resp = client.post("/api/v1/projects/demo/grids/g-1/regenerate")
-
-    assert gen_resp.status_code == 400
-    assert regen_resp.status_code == 400

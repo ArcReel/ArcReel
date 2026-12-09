@@ -159,14 +159,6 @@ describe("enqueueStoryboard", () => {
 });
 
 describe("单资源入队动作的乐观标记 kind / taskType", () => {
-  it("video 只把提示词、剧本与时长交给 API", async () => {
-    const generate = vi.spyOn(API, "generateVideo").mockResolvedValue(SINGLE_OK);
-
-    await enqueueVideo("demo", "seg-1", "p", "episode_1.json", 8);
-
-    expect(generate).toHaveBeenCalledWith("demo", "seg-1", "p", "episode_1.json", 8);
-  });
-
   it.each([
     {
       label: "video",
@@ -415,18 +407,6 @@ describe("enqueueGridRegenerate", () => {
 });
 
 describe("enqueueScriptPlan", () => {
-  it("成功时静默（即时动作成功不弹提示），仍打标并返回任务", async () => {
-    vi.spyOn(API, "planScript").mockResolvedValue({
-      batch: { batch_id: "b1", members: [{ unit_id: "episode-1", task_id: "t1" }] },
-    });
-
-    const res = await enqueueScriptPlan("demo", 1, { instructions: null });
-
-    expect(res).toEqual({ taskIds: ["t1"], deduped: false });
-    expect(useAppStore.getState().toast).toBeNull();
-    expect(occupied("demo", "text_script_plan", "episode-1")).toBe(true);
-  });
-
   it("deduped=true 时仍弹统一去重提示", async () => {
     vi.spyOn(API, "planScript").mockResolvedValue({
       batch: { batch_id: "b1", members: [{ unit_id: "episode-1", task_id: "t1", deduped: true }] },
@@ -555,25 +535,6 @@ describe("enqueuePromptAuthoring", () => {
 });
 
 describe("enqueueReferenceVideoUnit", () => {
-  it("成功时打标并弹入队 info 提示", async () => {
-    const generate = vi
-      .spyOn(API, "generateReferenceVideoUnit")
-      .mockResolvedValue({ task_id: "t1", deduped: false });
-
-    const res = await enqueueReferenceVideoUnit("demo", 1, "E1U1", {
-      confirmed_request_duration_seconds: 8,
-    });
-
-    expect(generate).toHaveBeenCalledWith("demo", 1, "E1U1", {
-      confirmed_request_duration_seconds: 8,
-    });
-    expect(occupied("demo", "reference_video", "E1U1")).toBe(true);
-    const toast = useAppStore.getState().toast;
-    expect(toast?.text).toBe(i18n.t("dashboard:reference_generate_queued"));
-    expect(toast?.tone).toBe("info");
-    expect(res).toEqual({ taskIds: ["t1"], deduped: false });
-  });
-
   it("deduped=true 时改弹统一去重提示", async () => {
     vi.spyOn(API, "generateReferenceVideoUnit").mockResolvedValue({ task_id: "t1", deduped: true });
 

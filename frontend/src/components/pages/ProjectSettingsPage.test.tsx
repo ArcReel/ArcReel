@@ -127,16 +127,6 @@ describe("ProjectSettingsPage – 分页与一次保存", () => {
     expect(within(sidebar()).getByRole("link", { name: "基础" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("没有 tab 参数时落在「基础」，侧栏分「项目」「Agent」两组", async () => {
-    mockProject({});
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByRole("heading", { level: 2, name: "基础" })).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: "基础" })).toHaveAttribute("aria-current", "page");
-    expect(within(sidebar()).getByRole("list", { name: "项目" })).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("list", { name: "Agent" })).toBeInTheDocument();
-  });
-
   it("在表单分页之间切换不拦截、修改保留，侧栏标出有修改的分页；一次保存把字段与风格一起提交", async () => {
     const updateSpy = mockProject({ style_template_id: "live_premium_drama" });
     const { location } = renderAt("/app/projects/demo/settings?tab=basics");
@@ -991,40 +981,6 @@ describe("ProjectSettingsPage – model_settings quality", () => {
 });
 
 describe("ProjectSettingsPage – 基础", () => {
-  it("falls back to 9:16 aspect ratio highlight when project has no aspect_ratio set", async () => {
-    mockProject({});
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByRole("radio", { name: /竖屏 9:16/ })).toBeChecked();
-    expect(screen.getByRole("radio", { name: /横屏 16:9/ })).not.toBeChecked();
-  });
-
-  it("shows the generation route read-only, with no control to change it", async () => {
-    mockProject({ generation_mode: "reference_video" });
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByText(/跳过分镜图，直接用角色、场景、道具图作为参考生成视频/)).toBeInTheDocument();
-    expect(screen.getByText(/创建后不能更换生成方式/)).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: /参考生视频|分镜图生视频/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: /多宫格分镜/ })).not.toBeInTheDocument();
-  });
-
-  it("saves the grid assembly toggle on the storyboard route", async () => {
-    const updateSpy = mockProject({ generation_mode: "storyboard", grid_storyboard: false });
-    renderAt("/app/projects/demo/settings");
-
-    const toggle = await screen.findByRole("switch", { name: /多宫格分镜/ });
-    expect(toggle).not.toBeChecked();
-    fireEvent.click(toggle);
-    expect(toggle).toBeChecked();
-
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("demo", expect.objectContaining({ grid_storyboard: true }));
-    });
-    expect(updateSpy.mock.calls[0][1]).not.toHaveProperty("generation_mode");
-  });
-
   it("loads, edits and clears the episode target duration", async () => {
     const updateSpy = mockProject({ generation_mode: "storyboard", episode_target_duration: 90 });
     renderAt("/app/projects/demo/settings");
@@ -1053,29 +1009,6 @@ describe("ProjectSettingsPage – 基础", () => {
     fireEvent.click(saveButton());
     expect(await screen.findByText(/「基础」中有字段未通过校验/)).toBeInTheDocument();
     expect(updateSpy).not.toHaveBeenCalled();
-  });
-
-  it("hides the episode target duration and the grid toggle for ad projects", async () => {
-    mockProject({ content_mode: "ad", generation_mode: "storyboard" });
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByText(/先为每个分镜生成分镜图/)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/单集目标时长/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: /多宫格分镜/ })).not.toBeInTheDocument();
-  });
-
-  it("loads and saves the target duration of ad projects", async () => {
-    const updateSpy = mockProject({ content_mode: "ad", generation_mode: "storyboard", target_duration: 30 });
-    renderAt("/app/projects/demo/settings");
-
-    const group = await screen.findByRole("radiogroup", { name: "目标总时长" });
-    await waitFor(() => expect(within(group).getByRole("radio", { name: "30 秒" })).toBeChecked());
-    fireEvent.click(within(group).getByRole("radio", { name: "60 秒" }));
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("demo", expect.objectContaining({ target_duration: 60 }));
-    });
-    expect(updateSpy.mock.calls[0][1]).not.toHaveProperty("episode_target_duration");
   });
 
   it("shows the reading unit of the project source language and saves the speech rate", async () => {

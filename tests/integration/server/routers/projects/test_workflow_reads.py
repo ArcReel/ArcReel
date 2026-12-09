@@ -19,14 +19,12 @@ from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowBlocker, WorkflowStatus
 from server.http.auth import CurrentUserInfo, get_current_user
-from server.mcp import session_mcp
 from server.mcp.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp, remote_mcp_app
 from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from server.routers.projects import projects
-from server.services import runtime as service_runtime
 from server.services.project import workflow_planner
 from server.services.project.coalesce import RequestCoalescer, application_reads
-from tests.fakes import use_project_manager
+from tests.fakes import use_generation_queue, use_project_manager
 from tests.integration.lib.workflow.test_workflow_state import _narration_project_with_confirmed_plan
 
 
@@ -42,10 +40,7 @@ async def _call_session_mcp(server, grant: SessionMCPTokenGrant, name: str, argu
 def _app(pm, monkeypatch, db_factory):
     use_project_manager(monkeypatch, pm)
     queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
-    monkeypatch.setattr(workflow_planner, "get_generation_queue", lambda: queue)
-    monkeypatch.setattr(service_runtime, "get_generation_queue", lambda: queue)
-    monkeypatch.setattr(service_runtime, "get_project_manager", lambda: pm)
-    monkeypatch.setattr(session_mcp, "get_project_manager", lambda: pm)
+    use_generation_queue(monkeypatch, queue)
     app = FastAPI()
     app.include_router(projects.router)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="test")

@@ -14,6 +14,7 @@ from server.http.error_handlers import register_error_handlers
 from server.routers.episodes import episode_management
 from server.routers.projects import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -48,8 +49,7 @@ def _client(monkeypatch, tmp_path: Path, episodes: list[dict]) -> tuple[TestClie
     for entry in episodes:
         rng = entry["source_range"]
         (source_dir / f"episode_{entry['episode']}.txt").write_text(NOVEL[rng["start"] : rng["end"]], encoding="utf-8")
-    monkeypatch.setattr(episode_management, "get_project_manager", lambda: pm)
-    monkeypatch.setattr(trash_router, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")

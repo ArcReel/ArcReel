@@ -714,9 +714,16 @@ def fail_project_json_write(monkeypatch, project_file: Path, *, after_write: boo
 
 
 def use_generation_queue(monkeypatch, queue: Any) -> None:
-    monkeypatch.setattr("server.routers.assets.asset_sheets.get_generation_queue", lambda: queue)
-    monkeypatch.setattr("server.routers.generation.generate.get_generation_queue", lambda: queue)
-    monkeypatch.setattr("server.routers.generation.reference_videos.get_generation_queue", lambda: queue)
+    import lib.generation.generation_queue as generation_queue_module
+
+    previous = generation_queue_module._QUEUE_INSTANCE
+    generation_queue_module._QUEUE_INSTANCE = queue
+
+    def _restore() -> None:
+        generation_queue_module._QUEUE_INSTANCE = previous
+
+    finalizer = _MonkeypatchFinalizer(_restore)
+    monkeypatch.setattr(finalizer, "armed", True)
 
 
 def use_video_read_bucket(monkeypatch, handler: Callable[..., Any]) -> None:

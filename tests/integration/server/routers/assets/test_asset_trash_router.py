@@ -47,7 +47,6 @@ def asset_dir(asset_pm: ProjectManager) -> Path:
 @pytest.fixture
 def asset_client(asset_pm: ProjectManager, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     use_project_manager(monkeypatch, asset_pm)
-    monkeypatch.setattr(scenes, "get_project_manager", lambda: asset_pm)
     app = FastAPI()
     for module in (characters, scenes, trash_router, asset_sheets, files):
         app.include_router(module.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)

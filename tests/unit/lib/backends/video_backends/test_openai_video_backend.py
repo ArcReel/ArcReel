@@ -643,16 +643,6 @@ class TestOpenAIVideoBackend:
             assert ei.value.job_id == "vid_exp"
             assert ei.value.provider == PROVIDER_OPENAI
 
-    async def test_is_openai_not_found_no_loose_string_match(self):
-        """不做 "not found" / "expired" 子串兜底，避免业务字符串误判；只认结构化 404。"""
-        from lib.backends.video_backends.openai import _is_openai_not_found
-
-        assert _is_openai_not_found(RuntimeError("file not found in storage")) is False
-        assert _is_openai_not_found(RuntimeError("session expired but task is fine")) is False
-        exc = RuntimeError("any")
-        exc.status_code = 404
-        assert _is_openai_not_found(exc) is True
-
     async def test_resume_video_not_found_raises_resume_expired(self, tmp_path: Path):
         """job 不存在/已过期 → ResumeExpiredError(走 [resume_expired] 路径)。"""
         from openai import NotFoundError

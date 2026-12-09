@@ -39,7 +39,7 @@ def _demo_dir(data_root):
 
 @pytest.fixture
 def client(demo_data_root, monkeypatch):
-    monkeypatch.setattr(agent_memory, "get_project_manager", lambda: ProjectManager(str(demo_data_root)))
+    use_project_manager(monkeypatch, ProjectManager(str(demo_data_root)))
 
     app = FastAPI()
     app.include_router(agent_memory.user_router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
@@ -281,7 +281,7 @@ class TestSearchAndRebuild:
 
 class TestAuthentication:
     def test_routes_require_login(self, demo_data_root, monkeypatch):
-        monkeypatch.setattr(agent_memory, "get_project_manager", lambda: ProjectManager(str(demo_data_root)))
+        use_project_manager(monkeypatch, ProjectManager(str(demo_data_root)))
 
         app = FastAPI()
         app.include_router(agent_memory.user_router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)

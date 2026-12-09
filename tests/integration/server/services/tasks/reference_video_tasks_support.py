@@ -59,8 +59,8 @@ def write_project(tmp_path: Path, *, register_script: bool = True) -> Path:
             },
         ],
     }
-    proj_dir = tmp_path / "demo"
-    proj_dir.mkdir()
+    proj_dir = tmp_path / "projects" / "demo"
+    proj_dir.mkdir(parents=True)
     (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     (proj_dir / "scripts").mkdir()
     (proj_dir / "scripts" / "episode_1.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
