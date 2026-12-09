@@ -16,7 +16,7 @@ paths:
 
 # 中文文案
 
-通用中文技术写作见 [tech-doc-style-chinese](../../.agents/skills/tech-doc-style-chinese/SKILL.md)，Agent 文档见 [writing-for-agents](../../.agents/skills/writing-for-agents/SKILL.md)；标点与范围符号由 `frontend/src/i18n/locale-wording.test.ts` 守护。
+通用中文技术写作见 [tech-doc-style-chinese](../../.agents/skills/tech-doc-style-chinese/SKILL.md)，Agent 文档见 [writing-for-agents](../../.agents/skills/writing-for-agents/SKILL.md)。
 
 ### 术语遵从 GLOSSARY，破坏性操作直述结果，报错折叠原始详情
 
