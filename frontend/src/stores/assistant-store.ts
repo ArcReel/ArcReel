@@ -51,6 +51,7 @@ interface AssistantState {
   interrupting: boolean;
   error: string | null;
   errorDetail: string | null;
+  sessionListError: string | null;
   startupFailure: FailureObservation | null;
   startupFailureOrigin: StartupFailureOrigin | null;
 
@@ -98,6 +99,7 @@ interface AssistantState {
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
   setError: (error: string | null, detail?: string | null) => void;
+  setSessionListError: (error: string | null) => void;
   setStartupFailure: (failure: FailureObservation | null, origin?: StartupFailureOrigin) => void;
   setSessionStatus: (status: SessionStatus | null) => void;
   setSessionStatusDetail: (detail: string | null) => void;
@@ -169,6 +171,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     interrupting: false,
     error: null,
     errorDetail: null,
+    sessionListError: null,
     startupFailure: null,
     startupFailureOrigin: null,
     sessionStatus: null,
@@ -304,6 +307,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setSending: (sending) => set({ sending }),
     setInterrupting: (interrupting) => set({ interrupting }),
     setError: (error, errorDetail = null) => set({ error, errorDetail }),
+    setSessionListError: (sessionListError) => set({ sessionListError }),
     setStartupFailure: (failure, origin = "send") =>
       set({ startupFailure: failure, startupFailureOrigin: failure ? origin : null }),
     setSessionStatus: (status) => set({ sessionStatus: status }),
@@ -341,7 +345,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setSkills: (skills) => set({ skills }),
     setSkillsLoading: (loading) => set({ skillsLoading: loading }),
     setEditingTurnUuid: (uuid) => set({ editingTurnUuid: uuid }),
-    setCurrentProject: (project) => set({ currentProject: project }),
+    setCurrentProject: (project) => set({ currentProject: project, sessionListError: null }),
     setIsDraftSession: (draft) => set({ isDraftSession: draft }),
     notifySessionResumed: (projectName, sessionId) =>
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resumed", projectName, sessionId }] })),

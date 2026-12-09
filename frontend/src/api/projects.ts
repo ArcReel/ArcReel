@@ -609,8 +609,8 @@ export const projectsApi = {
       try {
         const body = (await response.json()) as { detail?: { existing?: string; suggested_name?: string; message?: string } };
         detail = body?.detail ?? null;
-      } catch {
-        /* ignore */
+      } catch (parseErr) {
+        console.warn("[api/projects] failed to parse 409 upload conflict payload", parseErr);
       }
       if (!detail?.existing || !detail?.suggested_name) {
         throw new Error(i18n.t("errors:upload_conflict_incomplete", { filename: file.name }));

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ChevronRight, Loader2, Lock, Plus, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -79,7 +79,7 @@ export function McpServerDialog({
   const [transport, setTransport] = useState<McpTransport>(initial?.transport ?? "stdio");
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [command, setCommand] = useState(initial?.command ?? "");
-  const [argsText, setArgsText] = useState((initial?.args ?? []).join("\n"));
+  const [argsText, setArgsText] = useState(() => (initial?.args ?? []).join("\n"));
   const [cwd, setCwd] = useState(initial?.cwd ?? "");
   const [url, setUrl] = useState(initial?.url ?? "");
 
@@ -106,20 +106,21 @@ export function McpServerDialog({
   const [clearOauthSecret, setClearOauthSecret] = useState(false);
   const [oauthAuthUrl, setOauthAuthUrl] = useState(initial?.oauth.authorization_url ?? "");
   const [oauthTokenUrl, setOauthTokenUrl] = useState(initial?.oauth.token_url ?? "");
-  const [oauthScopes, setOauthScopes] = useState((initial?.oauth.scopes ?? []).join(" "));
+  const [oauthScopes, setOauthScopes] = useState(() => (initial?.oauth.scopes ?? []).join(" "));
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [nextRowId, setNextRowId] = useState(100);
+  const nextRowIdRef = useRef(100);
 
-  const existingSecretEnvKeys = (initial?.secret_env_keys ?? []).filter((k) => !clearedSecretEnvKeys.includes(k));
+  const clearedEnvSet = new Set(clearedSecretEnvKeys);
+  const clearedHeaderSet = new Set(clearedSecretHeaderKeys);
+  const existingSecretEnvKeys = (initial?.secret_env_keys ?? []).filter((k) => !clearedEnvSet.has(k));
   const existingSecretHeaderKeys = (initial?.secret_header_keys ?? []).filter(
-    (k) => !clearedSecretHeaderKeys.includes(k),
+    (k) => !clearedHeaderSet.has(k),
   );
 
   const addRow = (setter: React.Dispatch<React.SetStateAction<KvRow[]>>) => {
-    const id = nextRowId;
-    setNextRowId((n) => n + 1);
+    const id = nextRowIdRef.current++;
     setter((prev) => [...prev, { id, key: "", value: "" }]);
   };
 

@@ -1,0 +1,550 @@
+import type { TFunction } from "i18next";
+import { AgentFailureError, API } from "@/api";
+import type { AttachedImage } from "@/hooks/useImageAttachments";
+import { useAppStore } from "@/stores/app-store";
+import type {
+  AgentSessionConfigPatch,
+  ApprovalDecision,
+  ImagePayload,
+  QueuedMessageWithdrawal,
+} from "@/types";
+import { errMsg, fallbackOnNonAbort } from "@/utils/async";
+import { uid } from "@/utils/id";
+import {
+  buildDraftSessionConfigArg,
+  buildOptimisticBranchSession,
+  buildOptimisticNewSession,
+  configErrorDetail,
+  defaultsResponseToConfig,
+  lastEntrySeq,
+  parseContextUsage,
+  saveLastSessionId,
+  sessionMetaToConfig,
+  toImagePayloads,
+} from "./protocol";
+import type { AssistantSessionLifecycle } from "./session-lifecycle";
+import type { AssistantStoreApi, AssistantStreamController } from "./stream-controller";
+
+export interface AssistantSessionActions {
+  sendMessage: (
+    projectName: string | null,
+    content: string,
+    t: TFunction<"dashboard">,
+    images?: AttachedImage[],
+  ) => Promise<boolean>;
+  rewriteMessage: (
+    projectName: string | null,
+    anchorEntryUuid: string,
+    content: string,
+    t: TFunction<"dashboard">,
+    images?: ImagePayload[],
+  ) => Promise<boolean>;
+  branchFromSummary: (projectName: string | null, t: TFunction<"dashboard">, content?: string) => Promise<boolean>;
+  answerQuestion: (
+    projectName: string | null,
+    questionId: string,
+    answers: Record<string, string>,
+  ) => Promise<void>;
+  respondApproval: (
+    projectName: string | null,
+    approvalId: string,
+    decision: ApprovalDecision,
+    t: TFunction<"dashboard">,
+    feedback?: string | null,
+  ) => Promise<void>;
+  withdrawQueuedMessage: (
+    projectName: string | null,
+    messageId: string,
+    intent: QueuedMessageWithdrawal,
+    t: TFunction<"dashboard">,
+  ) => Promise<void>;
+  resendQueuedMessage: (
+    projectName: string | null,
+    messageId: string,
+    t: TFunction<"dashboard">,
+  ) => Promise<void>;
+  sendQueuedMessageNow: (
+    projectName: string | null,
+    messageId: string,
+    t: TFunction<"dashboard">,
+  ) => Promise<void>;
+  interrupt: (projectName: string | null) => Promise<void>;
+  updateSessionConfig: (
+    projectName: string | null,
+    patch: AgentSessionConfigPatch,
+    t: TFunction<"dashboard">,
+  ) => Promise<boolean>;
+}
+
+export function createAssistantSessionActions(deps: {
+  store: AssistantStoreApi;
+  stream: AssistantStreamController;
+  lifecycle: AssistantSessionLifecycle;
+}): AssistantSessionActions {
+  const { store, stream, lifecycle } = deps;
+
+  let failedSend: { clientKey: string; signature: string } | null = null;
+  let rewriteAttempt: { clientKey: string; signature: string } | null = null;
+  const summaryBranchAttempts = new Map<string, { clientKey: string }>();
+
+  const notifyReasoningEffortReset = (
+    t: TFunction<"dashboard">,
+    reset: boolean | undefined,
+    resetFrom: string | null | undefined,
+  ) => {
+    if (!reset || !resetFrom) return;
+    useAppStore.getState().pushToast(
+      t("agent_reasoning_effort_reset_toast", {
+        effort: t(`pm_cap_reasoning_effort_${resetFrom}`),
+      }),
+      "info",
+    );
+  };
+
+  const sendMessage = async (
+    projectName: string | null,
+    content: string,
+    t: TFunction<"dashboard">,
+    images?: AttachedImage[],
+  ): Promise<boolean> => {
+    if ((!content.trim() && (!images || images.length === 0)) || store.getState().sending) {
+      return false;
+    }
+
+    const operation = lifecycle.sessionOperation(projectName);
+    if (!projectName || !operation.isCurrent()) return false;
+    let { sessionId } = operation;
+    store.getState().setSending(true);
+    store.getState().setError(null);
+    store.getState().setStartupFailure(null);
+
+    const imagePayload = toImagePayloads(images);
+    const signature = JSON.stringify([projectName, sessionId, content.trim(), imagePayload ?? []]);
+    const clientKey = failedSend?.signature === signature ? failedSend.clientKey : uid();
+
+    const draftConfig = !sessionId ? store.getState().sessionConfig : null;
+    const sessionConfigArg = buildDraftSessionConfigArg(draftConfig);
+
+    try {
+      const result = sessionConfigArg
+        ? await API.sendAssistantMessage(
+            projectName,
+            content,
+            sessionId,
+            imagePayload,
+            clientKey,
+            sessionConfigArg,
+          )
+        : await API.sendAssistantMessage(projectName, content, sessionId, imagePayload, clientKey);
+
+      if (!operation.isCurrent(sessionId)) return false;
+      failedSend = null;
+      lifecycle.abortSessionLoad();
+      store.getState().setMessagesLoading(false);
+
+      const returnedSessionId = result.session_id;
+      if (!sessionId) {
+        const newSession = buildOptimisticNewSession(
+          projectName,
+          returnedSessionId,
+          content,
+          draftConfig,
+          t("image_message_session_title"),
+        );
+        store.getState().setCurrentSessionId(returnedSessionId);
+        lifecycle.writeSessions(projectName, [newSession, ...store.getState().sessions]);
+        store.getState().setIsDraftSession(false);
+        saveLastSessionId(projectName, returnedSessionId);
+        sessionId = returnedSessionId;
+      }
+
+      if (!operation.isCurrent(sessionId)) return false;
+
+      if (result.entry) {
+        const lastSeq = lastEntrySeq(store.getState().entries);
+        if (result.entry.seq > lastSeq + 1) {
+          const gap = await API.listAssistantEntries(projectName, sessionId, lastSeq, {
+            signal: operation.signal,
+          }).catch(fallbackOnNonAbort("assistant-session:fill-gap", null, operation.signal));
+          if (!operation.isCurrent(sessionId)) return false;
+          if (gap) store.getState().setEntries(gap.entries ?? []);
+        }
+        if (result.entry.seq === lastEntrySeq(store.getState().entries) + 1) {
+          store.getState().appendEntry(result.entry);
+        }
+      }
+
+      const acceptedId = result.queued_message?.id;
+      const acceptedEntry =
+        result.entry ?? (acceptedId ? store.getState().entries.find((e) => e.uuid === acceptedId) : undefined);
+      const discarded = !acceptedEntry && acceptedId !== undefined && store.getState().hasLeftQueue(acceptedId);
+      const statusCursor = stream.getStatusCursor();
+      if (
+        !discarded &&
+        (!acceptedEntry || statusCursor?.sessionId !== sessionId || statusCursor.seq < acceptedEntry.seq)
+      ) {
+        stream.setStatus("running");
+        store.getState().setSessionStatus("running");
+      }
+      store.getState().setSending(false);
+      stream.connect(projectName, sessionId);
+      return true;
+    } catch (err) {
+      if (!operation.isCurrent(sessionId)) return false;
+      failedSend = { clientKey, signature };
+      if (err instanceof AgentFailureError) {
+        store.getState().setStartupFailure(err.failure);
+      } else {
+        store.getState().setError(errMsg(err, "发送失败"));
+      }
+      store.getState().setSending(false);
+      return false;
+    }
+  };
+
+  const rewriteMessage = async (
+    projectName: string | null,
+    anchorEntryUuid: string,
+    content: string,
+    t: TFunction<"dashboard">,
+    images?: ImagePayload[],
+  ): Promise<boolean> => {
+    const originSessionId = store.getState().currentSessionId;
+    if (!projectName || !originSessionId) return false;
+    if (!content.trim() && (!images || images.length === 0)) return false;
+    if (store.getState().sending) return false;
+
+    const operation = lifecycle.sessionOperation(projectName);
+    const projectSignal = lifecycle.getProjectSignal();
+    if (!operation.isCurrent()) return false;
+    store.getState().setSending(true);
+    store.getState().setError(null);
+    store.getState().setStartupFailure(null);
+
+    const signature = JSON.stringify([projectName, originSessionId, anchorEntryUuid, content.trim(), images ?? []]);
+    const clientKey = rewriteAttempt?.signature === signature ? rewriteAttempt.clientKey : uid();
+    rewriteAttempt = { clientKey, signature };
+
+    try {
+      const result = await API.rewriteAssistantMessage(
+        projectName,
+        originSessionId,
+        anchorEntryUuid,
+        content,
+        images,
+        clientKey,
+      );
+
+      if (!operation.isCurrent()) {
+        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
+        return false;
+      }
+      rewriteAttempt = null;
+
+      const newSessionId = result.session_id;
+      const sessions = store.getState().sessions;
+      const origin = sessions.find((s) => s.id === originSessionId);
+      const branch = buildOptimisticBranchSession(
+        projectName,
+        newSessionId,
+        origin,
+        store.getState().sessionConfig,
+        true,
+      );
+      lifecycle.writeSessions(projectName, [
+        branch,
+        ...sessions.filter((s) => s.id !== originSessionId && s.id !== newSessionId),
+      ]);
+      store.getState().setSending(false);
+
+      await lifecycle.switchSession(projectName, newSessionId, t);
+      return true;
+    } catch (err) {
+      if (!operation.isCurrent()) {
+        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
+        return false;
+      }
+      if (err instanceof AgentFailureError) {
+        store.getState().setStartupFailure(err.failure, "rewrite");
+      } else {
+        store.getState().setError(errMsg(err, t("message_rewrite_failed")));
+      }
+      store.getState().setSending(false);
+      return false;
+    }
+  };
+
+  const branchFromSummary = async (
+    projectName: string | null,
+    t: TFunction<"dashboard">,
+    content = "",
+  ): Promise<boolean> => {
+    const originSessionId = store.getState().currentSessionId;
+    if (!projectName || !originSessionId || store.getState().sending) return false;
+
+    const operation = lifecycle.sessionOperation(projectName);
+    const projectSignal = lifecycle.getProjectSignal();
+    if (!operation.isCurrent()) return false;
+    store.getState().setSending(true);
+    store.getState().setError(null);
+    store.getState().setStartupFailure(null);
+
+    const signature = JSON.stringify([projectName, originSessionId, content]);
+    const existing = summaryBranchAttempts.get(signature);
+    const attempt = { clientKey: existing?.clientKey ?? uid() };
+    summaryBranchAttempts.set(signature, attempt);
+
+    try {
+      const result = await API.branchAssistantSessionFromSummary(
+        projectName,
+        originSessionId,
+        content,
+        undefined,
+        undefined,
+        attempt.clientKey,
+      );
+      if (summaryBranchAttempts.get(signature) === attempt) {
+        summaryBranchAttempts.delete(signature);
+      }
+      if (!operation.isCurrent()) {
+        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
+        return false;
+      }
+
+      const newSessionId = result.session_id;
+      const sessions = store.getState().sessions;
+      const origin = sessions.find((s) => s.id === originSessionId);
+      const branch = buildOptimisticBranchSession(
+        projectName,
+        newSessionId,
+        origin,
+        store.getState().sessionConfig,
+        false,
+      );
+      lifecycle.writeSessions(projectName, [branch, ...sessions.filter((s) => s.id !== newSessionId)]);
+      store.getState().setSending(false);
+
+      await lifecycle.switchSession(projectName, newSessionId, t);
+      return true;
+    } catch (err) {
+      if (!operation.isCurrent()) {
+        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
+        return false;
+      }
+      if (err instanceof AgentFailureError) {
+        store.getState().setStartupFailure(err.failure, "summary_branch");
+      } else {
+        store.getState().setError(errMsg(err, t("agent_branch_from_summary_failed")));
+      }
+      store.getState().setSending(false);
+      return false;
+    }
+  };
+
+  const answerQuestion = async (
+    projectName: string | null,
+    questionId: string,
+    answers: Record<string, string>,
+  ) => {
+    const operation = lifecycle.sessionOperation(projectName);
+    const { sessionId } = operation;
+    if (!projectName || !sessionId || !operation.isCurrent()) return;
+
+    store.getState().setError(null);
+    store.getState().setAnsweringQuestion(true);
+
+    try {
+      await API.answerAssistantQuestion(projectName, sessionId, questionId, answers);
+      if (operation.isCurrent()) store.getState().setPendingQuestion(null);
+    } catch (err) {
+      if (operation.isCurrent()) store.getState().setError(errMsg(err, "回答失败"));
+    } finally {
+      if (operation.isCurrent()) store.getState().setAnsweringQuestion(false);
+    }
+  };
+
+  const respondApproval = async (
+    projectName: string | null,
+    approvalId: string,
+    decision: ApprovalDecision,
+    t: TFunction<"dashboard">,
+    feedback?: string | null,
+  ) => {
+    const operation = lifecycle.sessionOperation(projectName);
+    const { sessionId } = operation;
+    if (!projectName || !sessionId || !operation.isCurrent()) return;
+
+    const state = store.getState();
+    if (state.pendingApprovals[0]?.approval_id !== approvalId || state.respondingApprovalId === approvalId) return;
+    state.setRespondingApprovalId(approvalId);
+    state.setError(null);
+
+    try {
+      const result = await API.respondAssistantApproval(projectName, sessionId, approvalId, decision, feedback);
+      if (!operation.isCurrent()) return;
+      stream.removeApproval(approvalId);
+      if (result.status === "rule_saved") {
+        useAppStore.getState().pushToast(t("agent_approval_rule_saved_after_cancel"), "info");
+      }
+    } catch (err) {
+      if (!operation.isCurrent() || store.getState().respondingApprovalId !== approvalId) return;
+      store.getState().setRespondingApprovalId(null);
+      store.getState().setError(errMsg(err, t("agent_approval_respond_failed")));
+    }
+  };
+
+  const withdrawQueuedMessage = async (
+    projectName: string | null,
+    messageId: string,
+    intent: QueuedMessageWithdrawal,
+    t: TFunction<"dashboard">,
+  ) => {
+    const operation = lifecycle.sessionOperation(projectName);
+    const { sessionId } = operation;
+    if (!projectName || !sessionId || !operation.isCurrent()) return;
+    if (intent === "edit") stream.trackPendingEdit(messageId);
+    try {
+      const result = await API.withdrawQueuedMessage(projectName, sessionId, messageId, intent);
+      if (result.message && stream.consumePendingEdit(messageId)) {
+        store.getState().appendToComposer(result.message.content);
+      }
+      if (!operation.isCurrent()) return;
+      if (result.outcome === "accepted") {
+        useAppStore.getState().pushToast(t("queued_message_already_accepted"), "info");
+        return;
+      }
+      store.getState().removeQueuedMessage(messageId);
+    } catch (err) {
+      stream.untrackPendingEdit(messageId);
+      if (!operation.isCurrent()) return;
+      store.getState().setError(errMsg(err, t("queued_message_withdraw_failed")));
+    }
+  };
+
+  const resendQueuedMessage = async (
+    projectName: string | null,
+    messageId: string,
+    t: TFunction<"dashboard">,
+  ) => {
+    const operation = lifecycle.sessionOperation(projectName);
+    const { sessionId } = operation;
+    if (!projectName || !sessionId || !operation.isCurrent()) return;
+    try {
+      await API.resendQueuedMessage(projectName, sessionId, messageId);
+    } catch (err) {
+      if (!operation.isCurrent()) return;
+      store.getState().setError(errMsg(err, t("queued_message_resend_failed")));
+    }
+  };
+
+  const sendQueuedMessageNow = async (
+    projectName: string | null,
+    messageId: string,
+    t: TFunction<"dashboard">,
+  ) => {
+    const operation = lifecycle.sessionOperation(projectName);
+    const { sessionId } = operation;
+    if (!projectName || !sessionId || !operation.isCurrent()) return;
+    try {
+      const result = await API.sendQueuedMessageNow(projectName, sessionId, messageId);
+      if (!operation.isCurrent()) return;
+      if (result.outcome === "accepted") {
+        useAppStore.getState().pushToast(t("queued_message_already_accepted"), "info");
+      }
+    } catch (err) {
+      if (!operation.isCurrent()) return;
+      store.getState().setError(errMsg(err, t("queued_message_send_now_failed")));
+    }
+  };
+
+  const interrupt = async (projectName: string | null) => {
+    const operation = lifecycle.sessionOperation(projectName);
+    const { sessionId } = operation;
+    if (!projectName || !sessionId || !operation.isCurrent() || stream.getStatus() !== "running") return;
+
+    store.getState().setInterrupting(true);
+    try {
+      await API.interruptAssistantSession(projectName, sessionId);
+    } catch (err) {
+      if (!operation.isCurrent()) return;
+      store.getState().setError(errMsg(err, "中断失败"));
+      store.getState().setInterrupting(false);
+    }
+  };
+
+  const updateSessionConfig = async (
+    projectName: string | null,
+    patch: AgentSessionConfigPatch,
+    t: TFunction<"dashboard">,
+  ): Promise<boolean> => {
+    if (!projectName) return false;
+    const state = store.getState();
+    if (
+      state.switchingConfig ||
+      state.sending ||
+      state.sessionStatus === "running" ||
+      state.queuedMessages.length > 0 ||
+      state.pendingQuestion !== null ||
+      state.pendingApprovals.length > 0
+    ) {
+      return false;
+    }
+
+    const operation = lifecycle.sessionOperation(projectName);
+    const { sessionId } = operation;
+    if (!operation.isCurrent(sessionId)) return false;
+
+    store.getState().setSwitchingConfig(true);
+    store.getState().setError(null);
+    store.getState().setStartupFailure(null);
+
+    try {
+      if (sessionId) {
+        const res = await API.updateAssistantSessionConfig(projectName, sessionId, patch);
+        if (!operation.isCurrent(sessionId)) return false;
+        const epoch = typeof res.config_epoch === "string" ? res.config_epoch : null;
+        const revision = res.config_revision ?? 0;
+        if (!stream.acceptConfigRevision(epoch, revision)) return true;
+        store.getState().setSessionConfig(sessionMetaToConfig(res.session as unknown as Record<string, unknown>));
+        store.getState().setContextUsage(parseContextUsage(res.session.context_usage));
+        store.getState().updateSessionMeta(res.session);
+        notifyReasoningEffortReset(t, res.reasoning_effort_reset, res.reasoning_effort_reset_from);
+        return true;
+      }
+      lifecycle.invalidateDefaults();
+      const res = await API.updateAgentSessionDefaults(patch);
+      if (!operation.isCurrent(null)) return false;
+      store.getState().setSessionConfig(defaultsResponseToConfig(res));
+      notifyReasoningEffortReset(t, res.reasoning_effort_reset, res.reasoning_effort_reset_from);
+      return true;
+    } catch (err) {
+      if (!operation.isCurrent(sessionId)) return false;
+      if (sessionId === null && store.getState().sessionConfig === null) {
+        lifecycle.loadSessionDefaults(projectName, lifecycle.getProjectSignal());
+      }
+      if (err instanceof AgentFailureError) {
+        store.getState().setStartupFailure(err.failure);
+      } else {
+        store.getState().setError(errMsg(err, t("agent_config_switch_failed")), configErrorDetail(err));
+      }
+      return false;
+    } finally {
+      if (operation.isCurrent(sessionId)) {
+        store.getState().setSwitchingConfig(false);
+      }
+    }
+  };
+
+  return {
+    sendMessage,
+    rewriteMessage,
+    branchFromSummary,
+    answerQuestion,
+    respondApproval,
+    withdrawQueuedMessage,
+    resendQueuedMessage,
+    sendQueuedMessageNow,
+    interrupt,
+    updateSessionConfig,
+  };
+}

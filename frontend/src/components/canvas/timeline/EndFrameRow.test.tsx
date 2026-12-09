@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
 import { type RefreshProjectResult, useProjectsStore } from "@/stores/projects-store";
 import type { TaskItem, VideoCapabilities } from "@/types";
 import { EndFrameRow } from "./EndFrameRow";
@@ -220,7 +219,7 @@ describe("EndFrameRow 能力警告", () => {
     expect(queryByRole("alert")).not.toBeInTheDocument();
 
     spy.mockResolvedValue(caps(false));
-    act(() => useCapabilitiesStore.getState().invalidate());
+    act(() => useAppStore.getState().invalidateCapabilities());
     expect(await findByRole("alert")).toHaveTextContent(/当前模型不支持尾帧/);
   });
 
@@ -232,7 +231,7 @@ describe("EndFrameRow 能力警告", () => {
     await findByRole("alert");
 
     spy.mockResolvedValue(caps(true));
-    act(() => useCapabilitiesStore.getState().invalidate());
+    act(() => useAppStore.getState().invalidateCapabilities());
     await waitFor(() => expect(queryByRole("alert")).not.toBeInTheDocument());
   });
 

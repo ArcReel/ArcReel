@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { EntriesResponse, SessionMeta, TimelineEntry } from "@/types";
-import { useAssistantSession } from "./useAssistantSession";
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
+import { useAssistantSession } from "./useAssistantSession";
 
 function makeSession(id: string, status: SessionMeta["status"]): SessionMeta {
   return {
@@ -49,26 +49,34 @@ describe("useAssistantSession summary branch", () => {
     vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
   });
 
-  it("reuses a summary branch key only for an unfinished attempt with the same content", async () => {
+  it("reuses a summary branch key for retries of an unfinished attempt and mints a fresh key after completion", async () => {
     mockIdleSession();
     const branch = vi.spyOn(API, "branchAssistantSessionFromSummary").mockRejectedValue(new Error("network offline"));
     const { result } = renderHook(() => useAssistantSession("demo"));
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
+
     await act(async () => {
       await result.current.branchFromSummary("first");
       await result.current.branchFromSummary("first");
       await result.current.branchFromSummary("second");
     });
+
     branch.mockResolvedValueOnce({
-      status: "accepted", branch_mode: "summary", session_id: "branch", origin_session_id: "session-1",
-      entry: userEntry(0, "摘要"), queued_message: null,
+      status: "accepted",
+      branch_mode: "summary",
+      session_id: "branch",
+      origin_session_id: "session-1",
+      entry: userEntry(0, "摘要"),
+      queued_message: null,
     });
     vi.mocked(API.getAssistantSession).mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
+
     await act(async () => {
       expect(await result.current.branchFromSummary("second")).toBe(true);
       await result.current.switchSession("session-1");
       await result.current.branchFromSummary("second");
     });
+
     const keys = branch.mock.calls.map((call) => call[5]);
     expect(keys).toHaveLength(5);
     expect(keys[0]).toEqual(expect.any(String));
@@ -85,16 +93,30 @@ describe("useAssistantSession summary branch", () => {
     vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_, id) => makeEntriesResponse({ session_id: id }));
     const deferred = createDeferred<Awaited<ReturnType<typeof API.branchAssistantSessionFromSummary>>>();
     vi.spyOn(API, "branchAssistantSessionFromSummary").mockReturnValue(deferred.promise);
+
     const { result } = renderHook(() => useAssistantSession("demo"));
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
+
     let pending!: Promise<boolean>;
-    act(() => { pending = result.current.branchFromSummary(); });
-    await act(async () => { await result.current.switchSession("session-3"); });
+    act(() => {
+      pending = result.current.branchFromSummary();
+    });
+    await act(async () => {
+      await result.current.switchSession("session-3");
+    });
+
     const sessions = [makeSession("branch", "running"), ...original];
     list.mockResolvedValue({ sessions });
     await act(async () => {
       if (response === "accepted") {
-        deferred.resolve({ status: "accepted", branch_mode: "summary", session_id: "branch", origin_session_id: "session-1", entry: userEntry(0, "摘要"), queued_message: null });
+        deferred.resolve({
+          status: "accepted",
+          branch_mode: "summary",
+          session_id: "branch",
+          origin_session_id: "session-1",
+          entry: userEntry(0, "摘要"),
+          queued_message: null,
+        });
       } else {
         deferred.reject(new Error("response lost"));
       }
@@ -104,7 +126,7 @@ describe("useAssistantSession summary branch", () => {
     expect(useAssistantStore.getState().sessions).toEqual(sessions);
   });
 
-  it("keeps unfinished summary branch client keys isolated per origin session", async () => {
+  it("keeps unfinished summary branch client keys isolated per origin session even for identical prompts", async () => {
     const sessions = [makeSession("session-1", "idle"), makeSession("session-2", "idle")];
     vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions });
     vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
@@ -114,11 +136,11 @@ describe("useAssistantSession summary branch", () => {
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
     await act(async () => {
-      await result.current.branchFromSummary("retry-me");
+      await result.current.branchFromSummary("same-retry-prompt");
       await result.current.switchSession("session-2");
-      await result.current.branchFromSummary("other");
+      await result.current.branchFromSummary("same-retry-prompt");
       await result.current.switchSession("session-1");
-      await result.current.branchFromSummary("retry-me");
+      await result.current.branchFromSummary("same-retry-prompt");
     });
 
     const keys = branch.mock.calls.map((call) => call[5]);
@@ -128,7 +150,7 @@ describe("useAssistantSession summary branch", () => {
     expect(keys[2]).toBe(keys[0]);
   });
 
-  it("preserves a newer retry attempt bucket when an earlier stale branch request resolves", async () => {
+  it("preserves a newer retry attempt key when an earlier stale branch request resolves", async () => {
     const sessions = [makeSession("session-1", "idle"), makeSession("session-2", "idle")];
     vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions });
     vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
@@ -198,7 +220,8 @@ describe("useAssistantSession summary branch", () => {
     });
 
     expect(sentBodies).toHaveLength(2);
-    expect(sentBodies[0].client_key).toEqual(expect.any(String));
+    expect(typeof sentBodies[0].client_key).toBe("string");
+    expect(String(sentBodies[0].client_key).length).toBeGreaterThan(0);
     expect(sentBodies[1].client_key).toBe(sentBodies[0].client_key);
   });
 });

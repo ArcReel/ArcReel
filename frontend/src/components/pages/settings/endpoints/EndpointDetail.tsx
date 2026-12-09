@@ -4,7 +4,8 @@ import { Link } from "wouter";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { marketSettingsPath } from "@/app-routes";
-import { errMsg, voidCall } from "@/utils/async";
+import { errMsg, reportNonAbortError, voidCall } from "@/utils/async";
+import { tryParseJson } from "@/utils/json";
 import { useAppStore } from "@/stores/app-store";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
@@ -215,8 +216,9 @@ export function EndpointDetail({
           .then((result) => {
             if (!controller.signal.aborted) setValidation(result);
           })
-          .catch(() => {
+          .catch((error: unknown) => {
             // 校验请求本身失败时保留上一轮结果，不把网络问题呈现成定义错误。
+            reportNonAbortError("endpoint-detail:validate", error, controller.signal);
           }),
       );
     }, VALIDATE_DEBOUNCE_MS);
@@ -619,13 +621,9 @@ export function EndpointDetail({
                     aria-invalid={jsonIssue !== null || undefined}
                     onChange={(e) => {
                       const text = e.target.value;
-                      let definition = draft;
-                      try {
-                        const parsed: unknown = JSON.parse(text);
-                        if (isRenderableDefinition(parsed)) definition = parsed;
-                      } catch {
-                        // 非法原文仍登记为修改，表单与诊断保留最后一份可渲染定义。
-                      }
+                      const parsed = tryParseJson(text);
+                      // 非法原文仍登记为修改，表单与诊断保留最后一份可渲染定义。
+                      const definition = parsed.ok && isRenderableDefinition(parsed.value) ? parsed.value : draft;
                       unit.setValue({ definition, jsonText: text });
                     }}
                   />

@@ -104,4 +104,37 @@ describe("useProviderCatalog", () => {
     await waitFor(() => expect(result.current.error).toBeNull());
     expect(result.current.providers.map((p) => p.id)).toEqual(["a"]);
   });
+
+  it("keeps loading true when a silent refresh supersedes the initial load", async () => {
+    const first = createDeferred<{ providers: ProviderInfo[] }>();
+    const second = createDeferred<{ providers: ProviderInfo[] }>();
+    let call = 0;
+    vi.spyOn(API, "getProviders").mockImplementation(() => {
+      call += 1;
+      return call === 1 ? first.promise : second.promise;
+    });
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+
+    const { result } = renderHook(() => useProviderCatalog("zh"));
+    expect(result.current.loading).toBe(true);
+
+    let refreshPromise!: Promise<CatalogRefreshResult>;
+    act(() => {
+      refreshPromise = result.current.refresh();
+    });
+    await act(async () => {
+      first.reject(new DOMException("aborted", "AbortError"));
+      await Promise.resolve();
+    });
+
+    expect(result.current.loading).toBe(true);
+
+    await act(async () => {
+      second.resolve({ providers: [preset("fresh")] });
+      expect(await refreshPromise).toEqual({ status: "ok", customProviders: [] });
+    });
+
+    expect(result.current.loading).toBe(false);
+    expect(result.current.providers.map((p) => p.id)).toEqual(["fresh"]);
+  });
 });

@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { useAppStore } from "@/stores/app-store";
 import type { AcpRegistryEntry } from "@/types/agent/agent-connection";
-import { errMsg } from "@/utils/async";
+import { errMsg, reportNonAbortError } from "@/utils/async";
 
 export const ACP_CUSTOM_PRESET_ID = "acp-custom";
 
@@ -49,7 +49,9 @@ export function AcpLocalCommandEditor({
           setEntries((res.entries ?? []).filter((entry) => entry.entry_id !== "antigravity"));
         }
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        reportNonAbortError("acp:list-registry", err, controller.signal);
+      })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingRegistry(false);
       });

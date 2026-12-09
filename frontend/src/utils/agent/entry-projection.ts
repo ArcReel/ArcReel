@@ -1,4 +1,5 @@
 
+import { tryParseJson } from "@/utils/json";
 import type {
   ContentBlock,
   DraftDeltaPayload,
@@ -568,13 +569,10 @@ export function applyDraftDelta(
         : { type: "tool_use" as const, id: undefined, name: "", input: {} };
     const updated = `${base.toolJson[index] ?? ""}${payload.partial_json ?? ""}`;
     base.toolJson[index] = updated;
-    try {
-      const parsed: unknown = JSON.parse(updated);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        block.input = parsed as Record<string, unknown>;
-      }
-    } catch {
-      // 未闭合 JSON：继续累积
+    // 未闭合 JSON 解析失败时继续累积后续 delta
+    const parsed = tryParseJson(updated);
+    if (parsed.ok && parsed.value && typeof parsed.value === "object" && !Array.isArray(parsed.value)) {
+      block.input = parsed.value as Record<string, unknown>;
     }
     base.content[index] = block;
     return base;

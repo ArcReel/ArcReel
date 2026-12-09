@@ -643,5 +643,37 @@ describe("PresentationPlayer", () => {
       fireEvent.loadedMetadata(video);
       expect(play).not.toHaveBeenCalled();
     });
+
+    it("suppresses expected narration autoplay rejections and warns unexpected errors once per source", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {});
+      const playSpy = vi
+        .spyOn(HTMLMediaElement.prototype, "play")
+        .mockRejectedValue(new DOMException("blocked", "NotAllowedError"));
+
+      render(
+        <PresentationPlayer
+          projectName="demo"
+          resourceType="videos"
+          resourceId="E1S01"
+          initialVariant="use_tts"
+        />,
+      );
+      const video = await findVideoReady();
+      Object.defineProperty(video, "paused", { configurable: true, value: false });
+      Object.defineProperty(video, "currentTime", { configurable: true, writable: true, value: 1 });
+
+      fireEvent.timeUpdate(video);
+      fireEvent.timeUpdate(video);
+      await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(2));
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(debugSpy).not.toHaveBeenCalled();
+
+      playSpy.mockRejectedValue(new DOMException("decode failure", "NotSupportedError"));
+      fireEvent.timeUpdate(video);
+      fireEvent.timeUpdate(video);
+      await waitFor(() => expect(playSpy).toHaveBeenCalledTimes(4));
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });

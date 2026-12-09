@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import { Download, Loader2, RotateCcw, Trash2 } from "lucide-react";
 
 import { API } from "@/api";
+import { reportNonAbortError } from "@/utils/async";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -111,7 +112,9 @@ function useEpisodeLedger(projectName: string, revision: number): EpisodeLedger 
       .then((response) => {
         if (!controller.signal.aborted) setFetched({ projectName, episodes: response.project.episodes });
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        reportNonAbortError("trash-section:episode-ledger", err, controller.signal);
+      });
     return () => controller.abort();
   }, [needsFetch, projectName, revision]);
   return loaded ?? (fetched?.projectName === projectName ? fetched.episodes : NO_EPISODES);

@@ -37,6 +37,16 @@ function getEffectiveEndSeconds(presentationEnd: number, mediaDuration: number):
     : presentationEnd;
 }
 
+function isExpectedMediaPlayRejection(err: unknown): boolean {
+  const name =
+    err instanceof Error
+      ? err.name
+      : typeof err === "object" && err !== null && "name" in err
+        ? String(err.name)
+        : "";
+  return name === "NotAllowedError" || name === "AbortError";
+}
+
 interface PresentationLoadState {
   resourceKey: string;
   requestKey: string;
@@ -77,6 +87,8 @@ export function PresentationPlayer({
   const [nativeCaptionsShowing, setNativeCaptionsShowing] = useState(false);
   const fullscreenAutoTrackRef = useRef<TextTrack | null>(null);
   const togglingAutoTrackRef = useRef(false);
+  const loggedNarrationErrorSrcRef = useRef<string | null>(null);
+  const loggedVideoPlayErrorSrcRef = useRef<string | null>(null);
   const canonicalPath =
     resourceType === "videos"
       ? `videos/scene_${resourceId}.mp4`
@@ -226,7 +238,16 @@ export function PresentationPlayer({
         return;
       }
       if (Math.abs(audio.currentTime - audioTime) > 0.1) audio.currentTime = audioTime;
-      if (play) void audio.play().catch(() => undefined);
+      if (play) {
+        void audio.play().catch((err: unknown) => {
+          if (isExpectedMediaPlayRejection(err)) return;
+          const srcKey = `${narration.artifact_path}:${narration.content_digest}`;
+          if (loggedNarrationErrorSrcRef.current !== srcKey) {
+            loggedNarrationErrorSrcRef.current = srcKey;
+            console.warn("[presentation-player] narration audio play failed", err);
+          }
+        });
+      }
     },
     [presentation, synchronizeNarrationControls],
   );
@@ -254,7 +275,14 @@ export function PresentationPlayer({
       appliedStartRef.current = startAt.requestId;
       video.currentTime = target;
       video.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-      void video.play().catch(() => undefined);
+      void video.play().catch((err: unknown) => {
+        if (isExpectedMediaPlayRejection(err)) return;
+        const srcKey = video.currentSrc || video.src || "video";
+        if (loggedVideoPlayErrorSrcRef.current !== srcKey) {
+          loggedVideoPlayErrorSrcRef.current = srcKey;
+          console.warn("[presentation-player] video autoplay failed", err);
+        }
+      });
       onStartApplied?.(startAt.requestId);
     };
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {

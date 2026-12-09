@@ -8,7 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { usePromptAuthoringStore, type PromptAuthoringScope } from "@/stores/prompt-authoring-store";
+import { useAppStore, type PromptAuthoringScope } from "@/stores/app-store";
 import { TextTaskProgress } from "@/components/shared/task-status/TextTaskProgress";
 import { selectActiveTasks, useTasksStore, useActiveResourceIds } from "@/stores/tasks-store";
 
@@ -32,7 +32,7 @@ export function PromptAuthoringButton({
   variant = "outline",
 }: Props) {
   const { t } = useTranslation("dashboard");
-  const open = usePromptAuthoringStore((s) => s.open);
+  const open = useAppStore((s) => s.openPromptAuthoring);
   const resourceId = promptAuthoringResourceId(episode);
   const task = useTasksStore((s) => selectActiveTasks(s).find((row) => row.project_name === projectName &&
     row.task_type === "text_episode_script" && row.resource_id === resourceId));

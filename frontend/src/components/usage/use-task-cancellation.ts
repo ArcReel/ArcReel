@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { API, ApiRequestError } from "@/api";
 import type { EpisodeItemRef } from "@/types";
+import { reportNonAbortError } from "@/utils/async";
 
 interface CascadeTask {
   task_id: string;
@@ -95,8 +96,11 @@ export function useTaskCancellation(
           failed: false,
           failureDetail: null,
         });
-      } catch {
-        // 任务已不在可取消状态，或预览被更新的操作接管
+      } catch (err) {
+        // 任务已不在可取消状态（404/409）或预览被更新的操作接管时静默放弃；其余错误记入日志
+        if (!(err instanceof ApiRequestError && (err.status === 404 || err.status === 409))) {
+          reportNonAbortError("task-cancellation:preview-single", err, controller.signal);
+        }
       }
     },
     [beginPreview, gen, updateSession],
@@ -115,8 +119,11 @@ export function useTaskCancellation(
           failed: false,
           failureDetail: null,
         });
-      } catch {
-        // 没有排队中的任务，或预览被更新的操作接管
+      } catch (err) {
+        // 没有排队中的任务（404/409）或预览被更新的操作接管时静默放弃；其余错误记入日志
+        if (!(err instanceof ApiRequestError && (err.status === 404 || err.status === 409))) {
+          reportNonAbortError("task-cancellation:preview-all", err, controller.signal);
+        }
       }
     },
     [beginPreview, gen, updateSession],

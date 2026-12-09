@@ -2,9 +2,9 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { enqueueScriptPlan, scriptPlanResourceId } from "@/actions/generation";
-import { prefillAssistant } from "@/components/shared/prefill-assistant";
 import { useEpisodeLedger } from "@/hooks/useEpisodeLedger";
 import { useAppStore } from "@/stores/app-store";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { isResourceBusy } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
 import { episodeAgentRef } from "@/utils/episode-display";
@@ -57,7 +57,8 @@ export function useScriptPlanSubmit(projectName: string, episode: number, replac
       const lines = [t("script_plan_agent_prefill", { episodeRef: episodeAgentRef(ledger, episode, t) })];
       if (replacing) lines.push(t("script_plan_agent_prefill_replace"));
       if (extra) lines.push(t("script_plan_agent_prefill_instructions", { instructions: extra }));
-      prefillAssistant(lines.join("\n"));
+      useAssistantStore.getState().setInput(lines.join("\n"));
+      useAppStore.getState().setAssistantPanelOpen(true);
       return true;
     },
     [submitting, projectName, episode, replacing, ledger, t],

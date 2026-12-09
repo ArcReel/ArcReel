@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { API } from "@/api";
 import type { UsageRecord, UsageRecordDetail, UsageSummary } from "@/types";
+import { fallbackOnNonAbort, reportNonAbortError } from "@/utils/async";
 
 export const HEADER_RECENT_LIMIT = 10;
 
@@ -78,12 +79,16 @@ export const useUsageHeaderStore = create<UsageHeaderState>((set, get) => {
     const projectName = get().projectName;
     if (projectName === null) return;
     const [summary, recent, pending] = await Promise.all([
-      API.getUsageSummary({ projectName }, { signal }).catch(() => null),
+      API.getUsageSummary({ projectName }, { signal }).catch(
+        fallbackOnNonAbort("usage-header:summary", null, signal),
+      ),
       API.getUsageRecords(
         { projectName, statuses: FINISHED_STATUSES, limit: HEADER_RECENT_LIMIT },
         { signal },
-      ).catch(() => null),
-      API.getUsageRecords({ projectName, statuses: ["pending"] }, { signal }).catch(() => null),
+      ).catch(fallbackOnNonAbort("usage-header:recent", null, signal)),
+      API.getUsageRecords({ projectName, statuses: ["pending"] }, { signal }).catch(
+        fallbackOnNonAbort("usage-header:pending", null, signal),
+      ),
     ]);
     if (signal.aborted || get().projectName !== projectName) return;
     set({
@@ -138,8 +143,9 @@ export const useUsageHeaderStore = create<UsageHeaderState>((set, get) => {
         const detail = await API.getUsageRecord(recordId, { signal: controller.signal });
         if (controller.signal.aborted) return;
         set({ detail, detailLoading: false });
-      } catch {
+      } catch (err) {
         if (controller.signal.aborted) return;
+        reportNonAbortError("usage-header:detail", err, controller.signal);
         set({ detailLoading: false, detailFailed: true });
       }
     },

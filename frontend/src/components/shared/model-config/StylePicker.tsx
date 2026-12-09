@@ -44,7 +44,10 @@ function TemplateCard({ thumbnail, label, tagline, isSelected, isDefault, defaul
   const [shown, setShown] = useState(false);
   const reveal = useCallback((img: HTMLImageElement) => {
     void (typeof img.decode === "function" ? img.decode() : Promise.resolve())
-      .catch(() => undefined)
+      .catch((err: unknown) => {
+        // 部分浏览器在图片解码取消或格式受限时拒绝 decode()，回退为直接显现
+        console.debug("[style-picker] image decode rejected", err);
+      })
       .then(() => setShown(true));
   }, []);
   const imageRef = useCallback(
