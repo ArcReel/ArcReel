@@ -144,6 +144,35 @@ async def test_cold_scope_get_project_manager_does_not_block_event_loop(
         assert cold_root.is_dir()
 
 
+async def test_cold_scope_get_project_manager_preserves_dotdot_after_symlink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ARCREEL_DATA_DIR with ``..`` after a symlink must preserve symlink semantics without calling Path.resolve()."""
+    other_nested = tmp_path / "other" / "nested"
+    other_nested.mkdir(parents=True)
+    real_data = tmp_path / "other" / "data"
+    _seed_project(real_data, "demo")
+
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "link").symlink_to(other_nested)
+    configured = base / "link" / ".." / "data"
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(configured))
+
+    with bind_lib_runtime():
+        with monkeypatch.context() as mp:
+
+            def _forbid_resolve(self: Path, strict: bool = False) -> Path:
+                raise AssertionError(f"cold get_project_manager() performed synchronous Path.resolve({self})")
+
+            mp.setattr(Path, "resolve", _forbid_resolve)
+            manager = get_project_manager()
+
+        assert manager.list_projects() == ["demo"]
+        assert app_data_dir() == real_data.resolve()
+
+
 def test_manifest_read_cache_rejects_negative_limit_and_facades_keep_public_constants() -> None:
     from lib.artifacts.artifact_manifest import (
         CONTENT_FACT_ARTIFACT_KINDS,
