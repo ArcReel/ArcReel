@@ -228,12 +228,13 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
 
     def _verify_and_settle_revoked_claims_against_recreated(self, project_name: str) -> None:
         """Exercise real production writes under revoked claims once *project_name* exists again."""
-        revoked = self.revoked_claims.pop(project_name, [])
+        revoked = self.revoked_claims.get(project_name)
         if not revoked:
             return
         project_json = self.pm.get_project_path(project_name) / "project.json"
         before_bytes = project_json.read_bytes()
-        for handle in revoked:
+        while revoked:
+            handle = revoked[0]
             try:
                 assert handle.claim.revoked is True
                 with pytest.raises(ProjectDeletedDuringTaskError):
@@ -247,6 +248,8 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
                 assert settled == 1
             finally:
                 self._close_claim_handle(handle)
+                revoked.pop(0)
+        self.revoked_claims.pop(project_name, None)
 
     @staticmethod
     def _close_claim_handle(handle: ActiveTaskHandle) -> None:
@@ -754,10 +757,19 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             tomb_dir = layout.deleted_projects_dir / tombstone
             data = json.loads((tomb_dir / "project.json").read_text(encoding="utf-8"))
             assert data["title"] == tracked.title
-            assert set((data.get("characters") or {}).keys()) == set(tracked.characters.keys())
+            characters = data.get("characters") or {}
+            assert set(characters.keys()) == set(tracked.characters.keys())
+            tomb_manifest_adapter = ProjectArtifactManifestAdapter(tomb_dir)
             for char_name, expected_char in tracked.characters.items():
-                sheet_rel = data["characters"][char_name]["character_sheet"]
+                entry = characters[char_name]
+                assert entry["description"] == expected_char.description
+                sheet_rel = entry["character_sheet"]
                 assert (tomb_dir / sheet_rel).read_bytes() == expected_char.sheet_bytes
+                key = ArtifactKey.asset_sheet("character", asset_name_comparison_key(char_name))
+                manifest_entry = tomb_manifest_adapter.get_entry(key)
+                assert manifest_entry is not None
+                assert manifest_entry.artifact_path == sheet_rel
+                assert manifest_entry.basis_digest == expected_char.basis_digest
             for rel, expected_bytes in tracked.files.items():
                 assert (tomb_dir / rel).read_bytes() == expected_bytes
             expected_trash_ids = set(tracked.trashed_characters.keys()) | set(tracked.trashed_files.keys())
@@ -856,8 +868,11 @@ def test_replay_file_trash_concurrent_overwrite_and_restore(trash_machine: Trash
     assert len(m.projects["proj-a"].files) == 2
 
 
-def test_overlapping_duplicate_trash_restore_consumes_once(trash_machine: TrashConcurrencyMachine) -> None:
-    """Two threads racing on project_trash.restore for the same record consume it exactly once."""
+def test_overlapping_duplicate_trash_restore_consumes_once(
+    trash_machine: TrashConcurrencyMachine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two threads racing on project_trash.restore after both read the record consume it exactly once."""
     m = trash_machine
     m.create_project(0)
     m.upsert_character(0, 0)
@@ -869,21 +884,50 @@ def test_overlapping_duplicate_trash_restore_consumes_once(trash_machine: TrashC
     (char_record_id,) = project.trashed_characters.keys()
     (file_record_id,) = project.trashed_files.keys()
 
-    for record_id in (char_record_id, file_record_id):
+    for record_id, lock_module in (
+        (char_record_id, trash_restore),
+        (file_record_id, project_trash),
+    ):
         barrier = threading.Barrier(2)
+        real_lock = lock_module.project_metadata_lock
+        synced = threading.local()
+        arrivals = 0
+        arrivals_lock = threading.Lock()
 
-        def _attempt(rid: str = record_id, b: threading.Barrier = barrier) -> Any:
-            b.wait(timeout=5.0)
-            try:
-                return ("ok", project_trash.restore(project_dir, rid))
-            except NotFoundError as exc:
-                return ("not_found", exc.key)
+        @contextmanager
+        def _sync_after_record_read(
+            target_dir: Path,
+            *args: Any,
+            _real: Any = real_lock,
+            _barrier: threading.Barrier = barrier,
+            _synced: threading.local = synced,
+            _lock: threading.Lock = arrivals_lock,
+            **kwargs: Any,
+        ):
+            nonlocal arrivals
+            if target_dir == project_dir and not getattr(_synced, "done", False):
+                _synced.done = True
+                with _lock:
+                    arrivals += 1
+                _barrier.wait(timeout=5.0)
+            with _real(target_dir, *args, **kwargs):
+                yield
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            f1 = pool.submit(_attempt)
-            f2 = pool.submit(_attempt)
-            results = [f1.result(timeout=15.0), f2.result(timeout=15.0)]
+        with monkeypatch.context() as patch:
+            patch.setattr(lock_module, "project_metadata_lock", _sync_after_record_read)
 
+            def _attempt(rid: str = record_id) -> Any:
+                try:
+                    return ("ok", project_trash.restore(project_dir, rid))
+                except NotFoundError as exc:
+                    return ("not_found", exc.key)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f1 = pool.submit(_attempt)
+                f2 = pool.submit(_attempt)
+                results = [f1.result(timeout=15.0), f2.result(timeout=15.0)]
+
+        assert arrivals == 2, f"expected both threads to pass require_record before locking, got {arrivals}"
         ok_results = [res for kind, res in results if kind == "ok"]
         not_found_keys = [res for kind, res in results if kind == "not_found"]
         assert len(ok_results) == 1, f"expected 1 winner, got {results!r}"
@@ -900,6 +944,62 @@ def test_overlapping_duplicate_trash_restore_consumes_once(trash_machine: TrashC
     )
     trashed_file = project.trashed_files.pop(file_record_id)
     project.files[trashed_file.original_rel] = trashed_file.content
+    m.no_data_loss_or_manifest_corruption()
+
+
+def test_overlapping_duplicate_deleted_project_restore_consumes_once(
+    trash_machine: TrashConcurrencyMachine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two concurrent whole-project restores racing after passing source-dir validation consume the tombstone once."""
+    m = trash_machine
+    m.create_project(0)
+    m.upsert_character(0, 0)
+    m.start_active_task_and_assert_delete_blocked(0, 0)
+    m.soft_delete_project(0, inject_commit_failure=False)
+
+    (tombstone,) = m.deleted_projects.keys()
+    tracked = m.deleted_projects[tombstone]
+    barrier = threading.Barrier(2)
+    real_names_lock = deleted_projects.project_names_lock
+    synced = threading.local()
+    arrivals = 0
+    arrivals_lock = threading.Lock()
+
+    @contextmanager
+    def _sync_after_tombstone_check(layout: Any, *args: Any, **kwargs: Any):
+        nonlocal arrivals
+        if not getattr(synced, "done", False):
+            synced.done = True
+            with arrivals_lock:
+                arrivals += 1
+            barrier.wait(timeout=5.0)
+        with real_names_lock(layout, *args, **kwargs):
+            yield
+
+    monkeypatch.setattr(deleted_projects, "project_names_lock", _sync_after_tombstone_check)
+
+    async def _attempt() -> tuple[str, str]:
+        try:
+            response = await restore_deleted_project_route(tombstone)
+            return ("ok", str(response["name"]))
+        except NotFoundError as exc:
+            return ("not_found", exc.key)
+
+    async def _race() -> list[tuple[str, str]]:
+        return list(await asyncio.gather(_attempt(), _attempt()))
+
+    results = m.run(_race())
+    assert arrivals == 2, f"expected both restores to pass _require before rename lock, got {arrivals}"
+    ok_names = [value for kind, value in results if kind == "ok"]
+    not_found_keys = [value for kind, value in results if kind == "not_found"]
+    assert ok_names == [tracked.name], f"expected 1 winner named {tracked.name!r}, got {results!r}"
+    assert not_found_keys == ["deleted_project_not_found"]
+
+    del m.deleted_projects[tombstone]
+    tracked.name = ok_names[0]
+    m.projects[tracked.name] = tracked
+    m._verify_and_settle_revoked_claims_against_recreated(tracked.name)
     m.no_data_loss_or_manifest_corruption()
 
 
