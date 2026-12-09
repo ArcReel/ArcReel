@@ -340,7 +340,7 @@ class TestLockPathAliasing:
 
         lock_paths = set()
         for alias in ["episode_1.json", "./episode_1.json", "scripts/episode_1.json"]:
-            with pm._script_lock(name, alias):
+            with pm.locked_script(name, alias):
                 hidden = [p for p in scripts_dir.iterdir() if p.name.startswith(".") and p.name.endswith(".lock")]
                 assert len(hidden) == 1, f"期望唯一锁文件，实际 {[p.name for p in hidden]}"
                 lock_paths.add(hidden[0].resolve())
@@ -354,14 +354,29 @@ class TestLockPathAliasing:
 
 
 class TestArchiveExcludesLocks:
-    def test_is_hidden_member_filters_lock_and_tmp(self) -> None:
-        """导出 ZIP 的隐藏成员判定应覆盖 lock 与原子写入的 tmp 残留。"""
-        assert ProjectArchiveService._is_hidden_member((".project.json.lock",))
-        assert ProjectArchiveService._is_hidden_member(("scripts", ".episode_1.json.lock"))
-        assert ProjectArchiveService._is_hidden_member((".project.abc.tmp",))
-        assert ProjectArchiveService._is_hidden_member(("scripts", ".project.xyz.tmp"))
-        assert not ProjectArchiveService._is_hidden_member(("scripts", "episode_1.json"))
-        assert not ProjectArchiveService._is_hidden_member(("project.json",))
+    def test_export_excludes_lock_and_tmp_hidden_files(self, tmp_path: Path) -> None:
+        """导出 ZIP 排除 lock 与原子写入的 tmp 残留，保留正常项目与剧本文件。"""
+        from zipfile import ZipFile
+
+        pm = ProjectManager(tmp_path)
+        name = "proj-export-hidden"
+        pm.create_project(name)
+        pm.create_project_metadata(name, "Demo", "Anime", "narration")
+        pm.save_script(name, _make_script(1, payload_size=2), "episode_1.json")
+        project_dir = pm.get_project_path(name)
+        (project_dir / ".project.abc.tmp").write_text("tmp", encoding="utf-8")
+        (project_dir / "scripts" / ".project.xyz.tmp").write_text("tmp", encoding="utf-8")
+
+        archive, _ = ProjectArchiveService(pm).export_project(name)
+        try:
+            with ZipFile(archive) as zf:
+                names = set(zf.namelist())
+        finally:
+            archive.unlink(missing_ok=True)
+
+        assert f"{name}/project.json" in names
+        assert f"{name}/scripts/episode_1.json" in names
+        assert not any(member.endswith((".lock", ".tmp")) for member in names)
 
 
 class TestSyncAfterConcurrentWrite:

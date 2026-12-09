@@ -834,16 +834,19 @@ class TestProjectManager:
         _write(project_dir / "source" / "1.txt", "a" * 10)
         _write(project_dir / "source" / "2.md", "b" * 10)
         _write(project_dir / "source" / "3.bin", "ignored")
-        content = pm._read_source_files("demo", max_chars=15)
-        assert "1.txt" in content
+        backend = _FakeTextBackend()
 
         async def _fake_create_backend(*args, **kwargs):
-            return _FakeTextBackend(), SimpleNamespace(
+            return backend, SimpleNamespace(
                 provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
             )
 
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
         overview = await pm.generate_overview("demo")
+        assert backend.last_request is not None
+        assert "1.txt" in backend.last_request.prompt
+        assert "2.md" in backend.last_request.prompt
+        assert "ignored" not in backend.last_request.prompt
         assert overview["genre"] == "悬疑"
         assert "generated_at" in overview
         assert overview["language"] == "zh"
@@ -936,9 +939,9 @@ class TestProjectManager:
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
         await pm.generate_overview("demo")
 
-        source_content = pm._read_source_files("demo")
+        expected_source = "\n\n".join(f"--- {index}.txt ---\n源文本内容{index}" for index in range(1, len(kinds) + 1))
         assert backend.last_request is not None
-        assert backend.last_request.prompt == build_overview_prompt(source_content, source_kind=expected)
+        assert backend.last_request.prompt == build_overview_prompt(expected_source, source_kind=expected)
 
     @pytest.mark.parametrize("dirty_source_language", [123, ["zh"], {}, "", "   "])
     @pytest.mark.asyncio
@@ -965,10 +968,9 @@ class TestProjectManager:
         monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
         await pm.generate_overview("demo")
 
-        source_content = pm._read_source_files("demo")
         assert backend.last_request is not None
         assert backend.last_request.prompt == build_overview_prompt(
-            source_content, source_kind="novel", target_language="中文"
+            "--- 1.txt ---\n源文本内容", source_kind="novel", target_language="中文"
         )
 
 
@@ -1018,15 +1020,6 @@ class TestPathTraversalProtection:
         script = {"novel": {"chapter": "ch1"}, "scenes": [], "metadata": {}}
         with pytest.raises(ValueError, match="非法文件名"):
             pm.save_script("demo", script, filename="../../evil.json")
-
-    def test_safe_subpath_allows_normal_filenames(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        project_dir = pm.get_project_path("demo")
-        scripts_dir = project_dir / "scripts"
-        scripts_dir.mkdir(exist_ok=True)
-        real = pm._safe_subpath(scripts_dir, "episode_1.json")
-        assert real.endswith("episode_1.json")
 
 
 class TestResolveEpisodeFromScript:
@@ -1114,17 +1107,17 @@ class TestScenePropLifecycle:
         assert "宝剑" in project["props"]
 
 
-def test_read_source_files_raises_on_non_utf8(tmp_path):
+async def test_generate_overview_raises_on_non_utf8_source(tmp_path):
     import random
 
     from lib.script.source_loader.errors import SourceDecodeError
 
     pm = ProjectManager(tmp_path)
-    project_dir = pm.projects_dir / "demo"
-    (project_dir / "source").mkdir(parents=True)
-    bad = project_dir / "source" / "broken.txt"
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo")
+    bad = pm.get_project_path("demo") / "source" / "broken.txt"
     bad.write_bytes(random.Random(42).randbytes(4000))
 
     with pytest.raises(SourceDecodeError) as exc_info:
-        pm._read_source_files("demo")
+        await pm.generate_overview("demo")
     assert exc_info.value.filename == "broken.txt"

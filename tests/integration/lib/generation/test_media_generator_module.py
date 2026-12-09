@@ -89,25 +89,6 @@ class _FakeVideoBackend:
         return _FakeVideoResult(duration_seconds=duration)
 
 
-class _FakeVersions:
-    def __init__(self):
-        self.ensure_calls = []
-        self.add_calls = []
-
-    def ensure_current_tracked(self, **kwargs):
-        self.ensure_calls.append(kwargs)
-
-    def add_version(self, **kwargs):
-        self.add_calls.append(kwargs)
-        return len(self.add_calls)
-
-    def get_versions(self, resource_type, resource_id):
-        return {
-            "current_version": len(self.add_calls),
-            "versions": [{"created_at": "2026-01-01T00:00:00Z"}] * max(1, len(self.add_calls)),
-        }
-
-
 class _FakeLedgerCall:
     def __init__(self, call_id):
         self.call_id = call_id
@@ -168,7 +149,7 @@ def _build_generator(tmp_path: Path) -> MediaGenerator:
     gen._config = FakeConfigResolver(requested_generate_audio=False)
     gen._image_provider_id = "fake-image"
     gen._video_provider_id = None
-    gen.versions = _FakeVersions()
+    gen.versions = VersionManager(gen.project_path)
     gen.ledger = _FakeLedger()
     return gen
 
@@ -212,7 +193,6 @@ class TestTargetDeletedDuringGeneration:
 
     async def test_image(self, tmp_path):
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
         with pytest.raises(GenerationTargetDeletedError) as caught:
             await gen.generate_image_async(
                 prompt="p",
@@ -226,7 +206,6 @@ class TestTargetDeletedDuringGeneration:
 
     async def test_video(self, tmp_path):
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
         with pytest.raises(GenerationTargetDeletedError) as caught:
             await gen.generate_video_async(
                 prompt="p",
@@ -241,7 +220,6 @@ class TestTargetDeletedDuringGeneration:
 
     async def test_audio(self, tmp_path):
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
         gen._audio_backend = _FakeAudioBackend()
         gen._audio_provider_id = "fake-audio"
         with pytest.raises(GenerationTargetDeletedError) as caught:
@@ -279,31 +257,22 @@ class TestSegmentIdFor:
     """segment_id_for 是 image/video/audio 三条记账路径共用的单点判定函数。"""
 
     @pytest.mark.parametrize(
-        "resource_type",
-        ["storyboards", "videos", "grids"],
+        ("call_type", "resource_type", "resource_id", "expected"),
+        [
+            ("image", "storyboards", "E1S01", "E1S01"),
+            ("image", "videos", "E1S01", "E1S01"),
+            ("image", "grids", "E1S01", "E1S01"),
+            ("image", "characters", "Alice", None),
+            ("video", "storyboards", "E1S01", "E1S01"),
+            ("video", "videos", "E1S01", "E1S01"),
+            ("video", "reference_videos", "E1S01", "E1S01"),
+            ("video", "grids", "E1G1", None),
+            ("audio", "audio", "E1S01", "E1S01"),
+            ("audio", "characters", "E1S01", "E1S01"),
+        ],
     )
-    def test_image_whitelist_hit(self, resource_type):
-        assert segment_id_for("image", resource_type, "E1S01") == "E1S01"
-
-    def test_image_whitelist_miss(self):
-        assert segment_id_for("image", "characters", "Alice") is None
-
-    @pytest.mark.parametrize(
-        "resource_type",
-        ["storyboards", "videos", "reference_videos"],
-    )
-    def test_video_whitelist_hit(self, resource_type):
-        assert segment_id_for("video", resource_type, "E1S01") == "E1S01"
-
-    def test_video_whitelist_miss(self):
-        assert segment_id_for("video", "grids", "E1G1") is None
-
-    @pytest.mark.parametrize(
-        "resource_type",
-        ["audio", "storyboards", "characters"],
-    )
-    def test_audio_unconditional(self, resource_type):
-        assert segment_id_for("audio", resource_type, "E1S01") == "E1S01"
+    def test_channel_whitelist(self, call_type, resource_type, resource_id, expected):
+        assert segment_id_for(call_type, resource_type, resource_id) == expected
 
     def test_unknown_call_type_raises(self):
         with pytest.raises(ValueError, match="unknown ledger channel"):
@@ -311,14 +280,10 @@ class TestSegmentIdFor:
 
 
 class TestMediaGenerator:
-    def test_get_output_path_and_invalid_type(self, tmp_path):
+    async def test_invalid_resource_type_raises(self, tmp_path):
         gen = _build_generator(tmp_path)
-        assert gen._get_output_path("storyboards", "E1S01").name == "scene_E1S01.png"
-        assert gen._get_output_path("videos", "E1S01").name == "scene_E1S01.mp4"
-        assert gen._get_output_path("characters", "Alice").name == "Alice.png"
-        assert gen._get_output_path("reference_videos", "E1U1").name == "E1U1.mp4"
         with pytest.raises(ValueError, match=r"不支持的资源类型: bad"):
-            gen._get_output_path("bad", "x")
+            await gen.generate_image_async(prompt="p", resource_type="bad", resource_id="x")
 
     async def test_declarative_video_submit_poll_download_and_accounting(self, tmp_path):
         from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
@@ -411,8 +376,9 @@ class TestMediaGenerator:
 
         sent = json.loads(submit.calls.last.request.content)["prompt"]
         assert output.read_bytes() == MP4_BYTES
-        assert gen.versions.add_calls[-1]["workflow_sha256"] == workflow_sha256(sent)
-        assert gen.versions.add_calls[-1]["seed"] == sent["3"]["inputs"]["seed"]
+        history = gen.versions.get_versions("videos", "E1S01")
+        assert history["versions"][-1]["workflow_sha256"] == workflow_sha256(sent)
+        assert history["versions"][-1]["seed"] == sent["3"]["inputs"]["seed"]
 
     async def test_comfyui_execution_warnings_reach_the_caller(self, tmp_path):
         """backend 执行期的提示要一路走到任务 result.warnings，日志只有运维看得到。"""
@@ -516,7 +482,7 @@ class TestMediaGenerator:
         assert output.read_bytes() == PNG_BYTES
         assert version == 1
         assert upload.call_count == 1
-        assert gen.versions.add_calls[-1]["resource_id"] == "E1S01"
+        assert len(gen.versions.get_versions("storyboards", "E1S01")["versions"]) == 1
         sent = json.loads(submit.calls.last.request.content)["prompt"]
         assert sent["20"]["inputs"]["image"] == "arcreel/job-7-reference_images-1.png"
         assert gen.ledger.outcomes[0]["status"] == "success"
@@ -539,7 +505,7 @@ class TestMediaGenerator:
                 )
 
         gen._image_backend = _BlockingImageBackend()
-        canonical = gen._get_output_path("storyboards", "E1S01")
+        canonical = gen.project_path / "storyboards" / "scene_E1S01.png"
         canonical.parent.mkdir(parents=True, exist_ok=True)
         canonical.write_bytes(b"old-image")
         committed: list[Path] = []
@@ -562,7 +528,7 @@ class TestMediaGenerator:
 
         assert canonical.read_bytes() == b"old-image"
         assert committed == []
-        assert gen.versions.add_calls == []
+        assert gen.versions.get_versions("storyboards", "E1S01")["versions"] == []
         assert not any(canonical.parent.glob(".*.task-output.png"))
 
     async def test_image_before_submit_runs_at_the_backend_boundary(self, tmp_path):
@@ -594,7 +560,7 @@ class TestMediaGenerator:
         gen = _build_generator(tmp_path)
         backend = _FakeImageBackend()
         gen._image_backend = backend
-        canonical = gen._get_output_path("storyboards", "E1S01")
+        canonical = gen.project_path / "storyboards" / "scene_E1S01.png"
         canonical.parent.mkdir(parents=True, exist_ok=True)
         staged = task_image_staging_path(canonical, "image-task")
         staged.write_bytes(b"recoverable-output")
@@ -679,10 +645,10 @@ class TestMediaGenerator:
         video_path2, version2, _, _ = await gen.generate_video_async(
             prompt="p",
             resource_type="videos",
-            resource_id="E1S02",
+            resource_id="E1S01",
             duration_seconds="6",
         )
-        assert video_path2.name == "scene_E1S02.mp4"
+        assert video_path2.name == "scene_E1S01.mp4"
         assert version2 == 2
         assert gen.ledger.started[-1]["call_type"] == "video"
 
@@ -814,11 +780,8 @@ class TestMediaGenerator:
         tmp_path,
         monkeypatch,
     ):
-        from lib.artifacts.version_manager import VersionManager
-
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
-        current = gen._get_output_path("reference_videos", "E1U1")
+        current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
         current.write_bytes(b"old-current")
 
@@ -842,11 +805,8 @@ class TestMediaGenerator:
 
     @pytest.mark.asyncio
     async def test_formal_video_output_cleans_staging_when_ledger_settlement_fails(self, tmp_path, monkeypatch):
-        from lib.artifacts.version_manager import VersionManager
-
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
-        current = gen._get_output_path("reference_videos", "E1U1")
+        current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
         current.write_bytes(b"old-current")
 
@@ -873,10 +833,7 @@ class TestMediaGenerator:
 
     @pytest.mark.asyncio
     async def test_formal_video_output_commits_file_and_history_together(self, tmp_path, monkeypatch):
-        from lib.artifacts.version_manager import VersionManager
-
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
 
         events = []
 
@@ -914,11 +871,8 @@ class TestMediaGenerator:
         tmp_path,
         monkeypatch,
     ):
-        from lib.artifacts.version_manager import VersionManager
-
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
-        current = gen._get_output_path("reference_videos", "E1U1")
+        current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
         current.write_bytes(b"old-current")
 
@@ -940,19 +894,25 @@ class TestMediaGenerator:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("failure", [RuntimeError("paid output validation failed"), asyncio.CancelledError()])
-    async def test_formal_video_prepare_failure_or_cancellation_archives_paid_history_without_selecting_it(
+    async def test_formal_video_prepare_failure_or_cancellation_archives_paid_history_off_event_loop(
         self,
         tmp_path,
         monkeypatch,
         failure: BaseException,
     ):
-        from lib.artifacts.version_manager import VersionManager
-
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
-        current = gen._get_output_path("reference_videos", "E1U1")
+        current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
         current.write_bytes(b"old-current")
+        event_loop_thread = threading.get_ident()
+        archive_threads: list[int] = []
+        orig_commit = gen.versions.commit_staged_paid_version
+
+        def _track_archive(**kwargs):
+            archive_threads.append(threading.get_ident())
+            return orig_commit(**kwargs)
+
+        monkeypatch.setattr(gen.versions, "commit_staged_paid_version", _track_archive)
 
         async def _fail_prepare(*_args):
             raise failure
@@ -967,6 +927,8 @@ class TestMediaGenerator:
                 before_formal_commit=_fail_prepare,
             )
 
+        assert archive_threads
+        assert archive_threads[0] != event_loop_thread
         assert current.read_bytes() == b"old-current"
         history = gen.versions.get_versions("reference_videos", "E1U1")
         assert history["current_version"] == 1
@@ -975,50 +937,11 @@ class TestMediaGenerator:
         assert (gen.project_path / history["versions"][-1]["file"]).read_bytes() == b"fake-video-data"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("failure", [RuntimeError("validation failed"), asyncio.CancelledError()])
-    async def test_formal_video_prepare_failure_archives_paid_history_off_the_event_loop(
-        self,
-        tmp_path,
-        monkeypatch,
-        failure: BaseException,
-    ):
-        import threading
-
-        gen = _build_generator(tmp_path)
-        event_loop_thread = threading.get_ident()
-        archive_threads: list[int] = []
-
-        def _archive(**_kwargs):
-            archive_threads.append(threading.get_ident())
-
-        monkeypatch.setattr(gen.versions, "commit_staged_paid_version", _archive, raising=False)
-
-        async def _fail_prepare(*_args):
-            raise failure
-
-        with pytest.raises(type(failure)):
-            await gen._prepare_formal_video_commit(
-                resource_type="reference_videos",
-                resource_id="E1U1",
-                prompt="paid request",
-                output_path=tmp_path / "current.mp4",
-                staged_output_path=tmp_path / "staged.mp4",
-                duration_seconds=8,
-                version_metadata={},
-                before_formal_commit=_fail_prepare,
-            )
-
-        assert archive_threads
-        assert archive_threads[0] != event_loop_thread
-
-    @pytest.mark.asyncio
     async def test_video_commit_thread_keeps_event_loop_responsive_and_defers_cancellation(
         self,
         tmp_path,
         monkeypatch,
     ):
-        import threading
-
         gen = _build_generator(tmp_path)
         started = threading.Event()
         release = threading.Event()
@@ -1030,14 +953,12 @@ class TestMediaGenerator:
             return expected
 
         commit_task = asyncio.create_task(
-            gen._commit_video_output_version(
+            gen.generate_video_async(
+                prompt="paid request",
                 resource_type="videos",
                 resource_id="E1S01",
-                prompt="paid request",
-                output_path=tmp_path / "current.mp4",
-                staged_output_path=tmp_path / "staged.mp4",
-                duration_seconds=8,
-                version_metadata={},
+                formal_output=True,
+                task_id="task-defer-cancel",
                 commit_formal_output=_blocked_commit,
             )
         )
@@ -1049,15 +970,13 @@ class TestMediaGenerator:
         assert not commit_task.done()
 
         release.set()
-        assert await commit_task == expected
+        _output, version, _ref, _uri = await commit_task
+        assert version == expected.version
 
     @pytest.mark.asyncio
     async def test_formal_video_output_reclaims_the_same_task_path_after_interruption(self, tmp_path, monkeypatch):
-        from lib.artifacts.version_manager import VersionManager
-
         gen = _build_generator(tmp_path)
-        gen.versions = VersionManager(gen.project_path)
-        current = gen._get_output_path("reference_videos", "E1U1")
+        current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
         staged = task_video_staging_path(current, "task-restarted")
         staged.write_bytes(b"interrupted-download")
@@ -1083,7 +1002,7 @@ class TestMediaGenerator:
 
     def test_formal_video_cleanup_unlinks_a_symlink_without_touching_its_target(self, tmp_path):
         gen = _build_generator(tmp_path)
-        current = gen._get_output_path("reference_videos", "E1U1")
+        current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
         paid_history = tmp_path / "paid-history.mp4"
         paid_history.write_bytes(b"paid-history")
@@ -1104,7 +1023,7 @@ class TestMediaGenerator:
         from lib.generation import media_generator
 
         gen = _build_generator(tmp_path)
-        current = gen._get_output_path("reference_videos", "E1U1")
+        current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
         staged = task_video_staging_path(current, "task-junction")
         staged.mkdir()
@@ -1137,21 +1056,6 @@ class TestMediaGenerator:
 
         await gen.generate_video_async(prompt="p", resource_type="grids", resource_id="E1G1")
         assert gen.ledger.started[-1]["segment_id"] is None
-
-    @pytest.mark.asyncio
-    async def test_video_billed_duration_passed_to_finish_call(self, tmp_path):
-        """backend 返回与请求不同的实际计费时长时，视频路径透传给 finish_call。"""
-        gen = _build_generator(tmp_path)
-        gen._video_backend = _FakeVideoBackend(result_duration_seconds=15)
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S10",
-            duration_seconds="6",
-        )
-        assert gen.ledger.started[-1]["duration_seconds"] == 6
-        assert gen.ledger.outcomes[-1]["result"].duration_seconds == 15
 
     @pytest.mark.asyncio
     async def test_video_billed_duration_lands_in_ledger(self, tmp_path):
@@ -1187,44 +1091,18 @@ class TestMediaGenerator:
             await engine.dispose()
 
     @pytest.mark.asyncio
-    async def test_video_generate_audio_from_config_resolver(self, tmp_path):
-        """验证 generate_video_async 通过 ConfigResolver 获取 audio 设置。"""
+    @pytest.mark.parametrize(
+        ("config_audio", "expected"),
+        [(False, False), (True, True), (None, True)],
+        ids=["config-false", "config-true", "config-none-defaults-true"],
+    )
+    async def test_video_generate_audio_config_resolution(self, tmp_path, config_audio, expected):
+        """generate_video_async 按 ConfigResolver 决定 generate_audio，_config 为 None 时默认 True。"""
         gen = _build_generator(tmp_path)
-        gen._config = FakeConfigResolver(requested_generate_audio=False)
+        gen._config = None if config_audio is None else FakeConfigResolver(requested_generate_audio=config_audio)
 
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S03",
-        )
-        assert gen.ledger.started[-1]["generate_audio"] is False
-
-    @pytest.mark.asyncio
-    async def test_video_generate_audio_respects_config_true(self, tmp_path):
-        """验证 video_backend 尊重 ConfigResolver 返回的 True。"""
-        gen = _build_generator(tmp_path)
-        gen._config = FakeConfigResolver(requested_generate_audio=True)
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S04",
-        )
-        assert gen.ledger.started[-1]["generate_audio"] is True
-
-    @pytest.mark.asyncio
-    async def test_video_generate_audio_defaults_true_when_config_none(self, tmp_path):
-        """当 self._config is None 时，fallback 默认 True，
-        与 ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO 对齐。"""
-        gen = _build_generator(tmp_path)
-        gen._config = None
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S05",
-        )
-        assert gen.ledger.started[-1]["generate_audio"] is True
+        await gen.generate_video_async(prompt="p", resource_type="videos", resource_id="E1S01")
+        assert gen.ledger.started[-1]["generate_audio"] is expected
 
     @pytest.mark.asyncio
     async def test_end_image_rejected_when_backend_lacks_last_frame(self, tmp_path):
@@ -1452,14 +1330,24 @@ class TestMediaGenerator:
 
 from PIL import Image
 
-from lib.generation.media_generator import _is_413
 from lib.references.reference_compression import LADDER_STEPS, ReferencePayloadFloorError
 
 
-def _http_413_error() -> httpx2.HTTPStatusError:
-    req = httpx2.Request("POST", "https://example.test")
-    resp = httpx2.Response(status_code=413, request=req)
-    return httpx2.HTTPStatusError("Request Entity Too Large", request=req, response=resp)
+def _http_413_error(method: str = "POST", status: int = 413) -> httpx2.HTTPStatusError:
+    req = httpx2.Request(method, "https://example.test")
+    resp = httpx2.Response(status_code=status, request=req)
+    return httpx2.HTTPStatusError(
+        "Request Entity Too Large" if status == 413 else "bad request", request=req, response=resp
+    )
+
+
+def _sdk_err(message: str, *, status_code: object = None, code: object = None) -> Exception:
+    attrs: dict[str, object] = {}
+    if status_code is not None:
+        attrs["status_code"] = status_code
+    if code is not None:
+        attrs["code"] = code
+    return type("_SdkErr", (Exception,), attrs)(message)
 
 
 def _noise_png(tmp_path: Path, name: str, w: int, h: int) -> Path:
@@ -1475,7 +1363,7 @@ def _solid_png(tmp_path: Path, name: str, w: int, h: int) -> Path:
 
 
 class _ConfigurableImageBackend:
-    """可配置 413 失败次数的 image backend，记录每次收到的参考图路径。"""
+    """可配置首轮异常与 413 失败次数的 image backend，记录每次收到的参考图路径。"""
 
     name = "fake-image"
     model = "img-model"
@@ -1484,17 +1372,18 @@ class _ConfigurableImageBackend:
     async def reference_image_limit(self) -> int | None:
         return None
 
-    def __init__(self, fail_413_times: int = 0):
+    def __init__(self, fail_413_times: int = 0, *, error_factory=None):
         self.calls = []
         self.received_refs: list[list[Path]] = []
         self._fail_left = fail_413_times
+        self._error_factory = error_factory or _http_413_error
 
     async def generate(self, request):
         self.calls.append(request)
         self.received_refs.append([Path(r.path) for r in request.reference_images])
         if self._fail_left > 0:
             self._fail_left -= 1
-            raise _http_413_error()
+            raise self._error_factory()
         await write_backend_output(request.output_path, b"img")
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -1504,83 +1393,88 @@ class _ConfigurableImageBackend:
         )
 
 
-class TestIs413:
-    def test_httpx_413(self):
-        assert _is_413(_http_413_error()) is True
+class TestPayloadTooLargeRetryAndPathRecording:
+    """通过公开生成入口验证 413 异常判定（HTTP/SDK/短语 vs 非 413）及记账输入相对路径归一。"""
 
-    @pytest.mark.parametrize("method", ["GET", "HEAD"])
-    def test_artifact_request_413_does_not_trigger_compression(self, method):
-        request = httpx2.Request(method, "https://example.test/output.png")
-        response = httpx2.Response(413, request=request)
-        error = httpx2.HTTPStatusError("Payload Too Large", request=request, response=response)
-        assert _is_413(error) is False
+    @pytest.mark.parametrize(
+        "error_factory",
+        [
+            pytest.param(_http_413_error, id="httpx_413"),
+            pytest.param(lambda: _sdk_err("Request payload size exceeds the limit", code=413), id="sdk_code_413"),
+            pytest.param(lambda: _sdk_err("too big", status_code=413), id="sdk_status_code_413"),
+            pytest.param(lambda: _sdk_err("too big", status_code="413"), id="string_status_code_413"),
+            pytest.param(lambda: RuntimeError("oops: PAYLOAD TOO LARGE"), id="phrase_match"),
+            pytest.param(
+                lambda: _sdk_err("request entity too large", status_code="not-a-number"),
+                id="non_numeric_status_code_phrase_fallback",
+            ),
+        ],
+    )
+    async def test_413_variants_retry_then_succeed_with_single_ledger_settlement(self, tmp_path, error_factory):
+        gen = _build_generator(tmp_path)
+        backend = _ConfigurableImageBackend(fail_413_times=1, error_factory=error_factory)
+        gen._image_backend = backend
 
-    def test_phrase_match(self):
-        assert _is_413(RuntimeError("Request Entity Too Large")) is True
-        assert _is_413(RuntimeError("oops: PAYLOAD TOO LARGE")) is True
-
-    def test_byte_count_not_misread(self):
-        assert _is_413(RuntimeError("only 41300 bytes uploaded")) is False
-        assert _is_413(RuntimeError("error code 413xyz")) is False
-
-    def test_non_413_status(self):
-        req = httpx2.Request("POST", "https://example.test")
-        resp = httpx2.Response(status_code=400, request=req)
-        err = httpx2.HTTPStatusError("bad request", request=req, response=resp)
-        assert _is_413(err) is False
-
-    def test_sdk_status_code_attr(self):
-        class _SdkErr(Exception):
-            status_code = 413
-
-        assert _is_413(_SdkErr("too big")) is True
-
-    def test_sdk_code_attr(self):
-        class _ApiErr(Exception):
-            code = 413
-
-        assert _is_413(_ApiErr("Request payload size exceeds the limit")) is True
-
-    def test_sdk_non_413_code_not_matched(self):
-        class _ApiErr(Exception):
-            code = 400
-
-        assert _is_413(_ApiErr("bad request")) is False
-
-    def test_string_status_code_413(self):
-        class _StrErr(Exception):
-            status_code = "413"
-
-        assert _is_413(_StrErr("too big")) is True
-
-    def test_non_numeric_status_code_falls_back_to_phrase(self):
-        class _WeirdErr(Exception):
-            status_code = "not-a-number"
-
-        assert _is_413(_WeirdErr("totally unrelated")) is False
-        assert _is_413(_WeirdErr("request entity too large")) is True
-
-
-class TestProjectRelativePath:
-    """调用记录里的文件路径归一为项目内相对路径；项目根或素材路径任一为相对路径时同样能归一。"""
-
-    def test_absolute_material_under_relative_project_root_is_relativised(self, tmp_path, monkeypatch):
-        from lib.generation.media_generator import _project_relative_path
-
-        monkeypatch.chdir(tmp_path)
-        (tmp_path / "demo" / "characters").mkdir(parents=True)
-
-        assert _project_relative_path(Path("demo"), tmp_path / "demo" / "characters" / "a.png") == "characters/a.png"
-        assert _project_relative_path(tmp_path / "demo", "demo/characters/a.png") == "characters/a.png"
-
-    def test_material_outside_project_keeps_its_own_form(self, tmp_path):
-        from lib.generation.media_generator import _project_relative_path
-
-        assert (
-            _project_relative_path(tmp_path / "demo", tmp_path / "elsewhere" / "a.png")
-            == (tmp_path / "elsewhere" / "a.png").as_posix()
+        src = _noise_png(tmp_path, "ref.png", 1200, 1200)
+        await gen.generate_image_async(
+            prompt="p",
+            resource_type="storyboards",
+            resource_id="E1S01",
+            reference_images=[str(src)],
         )
-        assert _project_relative_path(tmp_path / "demo", object()) is None
+
+        assert len(backend.calls) == 2
+        assert len(gen.ledger.outcomes) == 1
+        assert gen.ledger.outcomes[0]["status"] == "success"
+
+    @pytest.mark.parametrize(
+        "error_factory",
+        [
+            pytest.param(lambda: _http_413_error(method="GET"), id="get_413_no_retry"),
+            pytest.param(lambda: _http_413_error(method="HEAD"), id="head_413_no_retry"),
+            pytest.param(lambda: _http_413_error(status=400), id="http_400"),
+            pytest.param(lambda: _sdk_err("bad request", code=400), id="sdk_code_400"),
+            pytest.param(lambda: RuntimeError("only 41300 bytes uploaded"), id="byte_count_not_413"),
+            pytest.param(
+                lambda: _sdk_err("totally unrelated", status_code="not-a-number"),
+                id="non_numeric_status_code_unrelated",
+            ),
+        ],
+    )
+    async def test_non_413_errors_fail_immediately_without_retry(self, tmp_path, error_factory):
+        gen = _build_generator(tmp_path)
+        err = error_factory()
+        backend = _ConfigurableImageBackend(fail_413_times=1, error_factory=lambda: err)
+        gen._image_backend = backend
+
+        src = _noise_png(tmp_path, "ref.png", 400, 400)
+        with pytest.raises(type(err)):
+            await gen.generate_image_async(
+                prompt="p",
+                resource_type="storyboards",
+                resource_id="E1S01",
+                reference_images=[str(src)],
+            )
+
+        assert len(backend.calls) == 1
+        assert [o["status"] for o in gen.ledger.outcomes] == ["failed"]
+
+    async def test_reference_input_paths_relativised_under_project_root_and_kept_outside(self, tmp_path):
+        gen = _build_generator(tmp_path)
+        (gen.project_path / "characters").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "elsewhere").mkdir(parents=True, exist_ok=True)
+        inside = _solid_png(gen.project_path / "characters", "a.png", 32, 32)
+        outside = _solid_png(tmp_path / "elsewhere", "b.png", 32, 32)
+
+        await gen.generate_image_async(
+            prompt="p",
+            resource_type="storyboards",
+            resource_id="E1S01",
+            reference_images=[inside, outside],
+        )
+
+        recorded = [entry["path"] for entry in gen.ledger.started[-1]["inputs"]["reference_images"]]
+        assert recorded == ["characters/a.png", outside.as_posix()]
 
 
 class TestReferenceCompressionSeam:
@@ -1682,23 +1576,6 @@ class TestReferenceCompressionSeam:
         assert received[0] != src
         assert src.read_bytes() == src_bytes_before
         assert not received[0].exists()
-
-    async def test_413_retry_then_success_single_finish_call(self, tmp_path):
-        gen = _build_generator(tmp_path)
-        backend = _ConfigurableImageBackend(fail_413_times=1)
-        gen._image_backend = backend
-
-        src = _noise_png(tmp_path, "ref.png", 1200, 1200)
-        await gen.generate_image_async(
-            prompt="p",
-            resource_type="storyboards",
-            resource_id="E1S01",
-            reference_images=[str(src)],
-        )
-
-        assert len(backend.calls) == 2
-        assert len(gen.ledger.outcomes) == 1
-        assert gen.ledger.outcomes[0]["status"] == "success"
 
     @pytest.mark.parametrize("failure_phase", ["submit", "download"])
     async def test_h3_413_only_resubmits_rejected_input(self, tmp_path, failure_phase):
@@ -2043,138 +1920,58 @@ class TestReferenceCompressionSeam:
 
         assert probe_calls == []
 
-    async def test_prompt_over_limit_raises_before_backend_call(self, tmp_path):
-        """超长 prompt 在调 backend.generate（即付费请求）之前被拦截，不留记账行。"""
+    @pytest.mark.parametrize(("prompt", "should_fail"), [("x" * 10, False), ("x" * 11, True)])
+    async def test_prompt_length_gating(self, tmp_path, prompt, should_fail):
+        """prompt 长度限制在调用 backend 前拦截，且适用于纯文生路径。"""
         from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoCapabilityError
 
         gen = _build_generator(tmp_path)
-
-        class _PromptLimitedVideoBackend:
-            name = "fake-video"
-            model = "video-model"
-            video_capabilities = VideoCapabilities(max_prompt_chars=10)
-
-            def __init__(self):
-                self.called = False
-
-            async def generate(self, request):
-                self.called = True
-                raise AssertionError("超限请求不应到达 backend.generate")
-
-        backend = _PromptLimitedVideoBackend()
+        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(max_prompt_chars=10))
         gen._video_backend = backend
 
-        with pytest.raises(VideoCapabilityError) as exc:
-            await gen.generate_video_async(prompt="x" * 11, resource_type="videos", resource_id="E1S01")
-
-        assert exc.value.code == "video_prompt_too_long"
-        assert backend.called is False
-        assert gen.ledger.outcomes == []
-
-    async def test_prompt_gating_applies_without_optional_paths(self, tmp_path):
-        """prompt 长度对每个请求都适用：纯文生/首帧路径（无尾帧、参考图、参考音频）同样查能力。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-        gen = _build_generator(tmp_path)
-
-        class _PromptLimitedVideoBackend:
-            name = "fake-video"
-            model = "video-model"
-            video_capabilities = VideoCapabilities(max_prompt_chars=10)
-
-            async def generate(self, request):
-                await write_backend_output(request.output_path, b"v")
-                return _FakeVideoResult()
-
-        gen._video_backend = _PromptLimitedVideoBackend()
-
-        await gen.generate_video_async(prompt="x" * 10, resource_type="videos", resource_id="E1S01")
-
-        assert gen.ledger.outcomes
+        if should_fail:
+            with pytest.raises(VideoCapabilityError) as exc:
+                await gen.generate_video_async(prompt=prompt, resource_type="videos", resource_id="E1S01")
+            assert exc.value.code == "video_prompt_too_long"
+            assert backend.calls == []
+            assert gen.ledger.outcomes == []
+        else:
+            await gen.generate_video_async(prompt=prompt, resource_type="videos", resource_id="E1S01")
+            assert len(backend.calls) == 1
+            assert gen.ledger.outcomes
 
 
 class TestFirstFrameRatioAdaptiveOnly:
-    """VideoCapabilities.first_frame_ratio_adaptive_only 的共享施加逻辑。
+    """VideoCapabilities.first_frame_ratio_adaptive_only 的共享施加逻辑。"""
 
-    覆盖点见 lib.backends.video_frame_slots.resolve_first_frame_aspect_ratio 的调用点
-    （lib.generation.media_generator.MediaGenerator.generate_video_async）。用能力白名单测试缝
-    （伪造 backend 声明该约束）覆盖施加逻辑，不依赖真实 backend 是否已声明该字段。
-    """
-
-    async def test_first_frame_task_forced_to_adaptive(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("adaptive_only", "has_start", "expected_backend_ratio"),
+        [
+            (True, True, "adaptive"),
+            (True, False, "16:9"),
+            (False, True, "16:9"),
+        ],
+        ids=["forced-adaptive", "no-start-keeps-ratio", "default-cap-keeps-ratio"],
+    )
+    async def test_first_frame_ratio_override_and_ledger_intent(
+        self, tmp_path, adaptive_only, has_start, expected_backend_ratio
+    ):
         from arcreel_market_core.video_backend_contract import VideoCapabilities
 
         gen = _build_generator(tmp_path)
-        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(first_frame_ratio_adaptive_only=True))
+        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(first_frame_ratio_adaptive_only=adaptive_only))
         gen._video_backend = backend
-
-        start = _solid_png(tmp_path, "start.png", 100, 100)
+        start = _solid_png(tmp_path, "start.png", 100, 100) if has_start else None
 
         await gen.generate_video_async(
             prompt="p",
             resource_type="videos",
             resource_id="E1S01",
-            start_image=str(start),
+            start_image=str(start) if start else None,
             aspect_ratio="16:9",
         )
 
-        assert backend.calls[-1].aspect_ratio == "adaptive"
-
-    async def test_no_first_frame_task_keeps_user_ratio(self, tmp_path):
-        """未带首帧（纯文生 / 仅参考图）不受该约束影响，原样透传用户比例。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-        gen = _build_generator(tmp_path)
-        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(first_frame_ratio_adaptive_only=True))
-        gen._video_backend = backend
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S01",
-            aspect_ratio="16:9",
-        )
-
-        assert backend.calls[-1].aspect_ratio == "16:9"
-
-    async def test_default_capability_leaves_existing_model_payload_unchanged(self, tmp_path):
-        """默认 False（现有模型未声明该约束）：首帧任务的请求 payload 保持原样。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-        gen = _build_generator(tmp_path)
-        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities())
-        gen._video_backend = backend
-
-        start = _solid_png(tmp_path, "start.png", 100, 100)
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S01",
-            start_image=str(start),
-            aspect_ratio="16:9",
-        )
-
-        assert backend.calls[-1].aspect_ratio == "16:9"
-
-    async def test_ledger_records_user_intent_not_adaptive_override(self, tmp_path):
-        """记账沿用用户原始比例意图，与下发给 backend 的实际值分离。"""
-        from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-        gen = _build_generator(tmp_path)
-        backend = _FakeVideoBackend(video_capabilities=VideoCapabilities(first_frame_ratio_adaptive_only=True))
-        gen._video_backend = backend
-
-        start = _solid_png(tmp_path, "start.png", 100, 100)
-
-        await gen.generate_video_async(
-            prompt="p",
-            resource_type="videos",
-            resource_id="E1S01",
-            start_image=str(start),
-            aspect_ratio="16:9",
-        )
-
+        assert backend.calls[-1].aspect_ratio == expected_backend_ratio
         assert gen.ledger.started[-1]["aspect_ratio"] == "16:9"
 
 

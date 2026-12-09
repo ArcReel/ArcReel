@@ -127,7 +127,6 @@ def test_reset_on_corrupted_ledger_clears_everything(tmp_path: Path) -> None:
     project = _load_project(project_dir)
     assert project["episodes"] == []
     assert _planning_start(project_dir) == ("source/novel.txt", 0)
-    assert _planning_start(project_dir) == ("source/novel.txt", 0)
 
 
 def test_full_reset_succeeds_with_an_unreadable_artifact_manifest_and_leaves_it_alone(tmp_path: Path) -> None:
@@ -583,38 +582,21 @@ def test_reset_tolerates_unconvertible_digit_episode_num(tmp_path: Path) -> None
     assert result.removed_episodes == []
 
 
-def test_orphan_disk_product_with_padded_filename_requires_confirmation(tmp_path: Path) -> None:
-    """账本丢失条目、产物文件名 padding 与规范路径不一致（episode_01.json 而非
-    episode_1.json）时，仍要求确认——不能因为 has_downstream_products 只认规范路径
-    就漏判已消费。"""
+@pytest.mark.parametrize(
+    "rel_path",
+    [
+        "scripts/episode_01.json",
+        "scripts/episode_1.json",
+        "drafts/episode_1/script_plan_segments.json",
+    ],
+    ids=["padded_script", "canonical_script", "draft_script_plan"],
+)
+def test_orphan_disk_product_requires_confirmation(tmp_path: Path, rel_path: str) -> None:
+    """账本丢失条目、无对应 source/episode_N.txt，但 scripts/（含补零文件名）或 drafts/ 仍有产物时仍要求确认。"""
     project_dir = _write_project(tmp_path)
-    scripts = project_dir / "scripts"
-    scripts.mkdir()
-    (scripts / "episode_01.json").write_text("{}", encoding="utf-8")
-
-    result = reset_episode_planning(project_dir)
-
-    assert isinstance(result, ResetConfirmationRequired)
-    assert result.consumed_episodes == [1]
-
-
-def test_orphan_disk_product_requires_confirmation(tmp_path: Path) -> None:
-    """账本丢失条目、无对应 source/episode_N.txt，但 scripts/ 下仍有产物时仍要求确认。"""
-    project_dir = _write_project(tmp_path)
-    _write_script(project_dir, 1)
-
-    result = reset_episode_planning(project_dir)
-
-    assert isinstance(result, ResetConfirmationRequired)
-    assert result.consumed_episodes == [1]
-
-
-def test_orphan_draft_dir_requires_confirmation(tmp_path: Path) -> None:
-    """账本丢失条目、无对应 source/episode_N.txt，但 drafts/ 下仍有 script_plan 产物时仍要求确认。"""
-    project_dir = _write_project(tmp_path)
-    drafts = project_dir / "drafts" / "episode_1"
-    drafts.mkdir(parents=True)
-    (drafts / "script_plan_segments.json").write_text("{}", encoding="utf-8")
+    target = project_dir / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{}", encoding="utf-8")
 
     result = reset_episode_planning(project_dir)
 
@@ -678,7 +660,6 @@ def test_partial_reset_keeps_retained_episodes_and_rewinds_cursor(tmp_path: Path
     assert result.removed_episodes == [2, 3]
     project = _load_project(project_dir)
     assert [e["episode"] for e in project["episodes"]] == [1]
-    assert _planning_start(project_dir) == ("source/novel.txt", end1)
     assert _planning_start(project_dir) == ("source/novel.txt", end1)
 
 
@@ -775,29 +756,17 @@ def test_reset_from_first_ledger_episode_is_full_reset(tmp_path: Path) -> None:
     assert _planning_start(project_dir) == ("source/novel.txt", 0)
 
 
-def test_partial_reset_rejects_when_retain_boundary_has_no_source_range(tmp_path: Path) -> None:
-    """保留段没有任何带位置记录的集时无法确定重置后的规划起点。"""
+@pytest.mark.parametrize(
+    "bad_range",
+    [None, {"source_file": "source/novel.txt", "start": "0", "end": 10}],
+    ids=["missing", "structurally_incomplete"],
+)
+def test_partial_reset_rejects_untrusted_retain_boundary_source_range(tmp_path: Path, bad_range: dict | None) -> None:
+    """保留段缺乏可信位置记录（None 或字段非法）时无法确定重置后的规划起点，拒绝且不改动账本。"""
     project_dir = _write_project(
         tmp_path,
         episodes=[
-            _entry(1, source_range=None),
-            _entry(2, source_range={"source_file": "source/novel.txt", "start": 10, "end": 20}),
-        ],
-    )
-    before = _load_project(project_dir)
-
-    with pytest.raises(EpisodeResetError, match="没有带可信原文范围记录"):
-        reset_episode_planning(project_dir, episode_id=2)
-
-    assert _load_project(project_dir) == before
-
-
-def test_partial_reset_rejects_structurally_incomplete_boundary_same_as_missing(tmp_path: Path) -> None:
-    """source_range 结构不完整（非 None 但字段非法）与缺失同口径处理：都归为「无可信坐标」。"""
-    project_dir = _write_project(
-        tmp_path,
-        episodes=[
-            _entry(1, source_range={"source_file": "source/novel.txt", "start": "0", "end": 10}),
+            _entry(1, source_range=bad_range),
             _entry(2, source_range={"source_file": "source/novel.txt", "start": 10, "end": 20}),
         ],
     )
@@ -1082,46 +1051,39 @@ def test_partial_reset_trusts_source_range_under_legacy_status(tmp_path: Path) -
     assert _planning_start(project_dir) == ("source/novel.txt", 10)
 
 
-def test_partial_reset_rejects_non_positive_episode_numbers_in_ledger(tmp_path: Path) -> None:
-    """账本存在非正数集号（如损坏写出的 0）时拒绝：不能证明它属于保留段还是应被清除。"""
-    project_dir = _write_project(
-        tmp_path,
-        episodes=[
-            _entry(0, source_range={"source_file": "source/novel.txt", "start": 0, "end": 0}),
-            _entry(1, source_range={"source_file": "source/novel.txt", "start": 0, "end": 10}),
-            _entry(2, source_range={"source_file": "source/novel.txt", "start": 10, "end": 20}),
-        ],
-    )
+@pytest.mark.parametrize(
+    ("episodes", "extra", "match"),
+    [
+        pytest.param(
+            [
+                _entry(0, source_range={"source_file": "source/novel.txt", "start": 0, "end": 0}),
+                _entry(1, source_range={"source_file": "source/novel.txt", "start": 0, "end": 10}),
+                _entry(2, source_range={"source_file": "source/novel.txt", "start": 10, "end": 20}),
+            ],
+            None,
+            "非法集 ID",
+            id="non_positive_episode_id",
+        ),
+        pytest.param(
+            [
+                _entry(1, source_range={"source_file": "source/novel.txt", "start": 0, "end": 10}),
+                _entry(1, source_range={"source_file": "source/novel.txt", "start": 0, "end": 10}),
+                _entry(2, source_range={"source_file": "source/novel.txt", "start": 10, "end": 20}),
+            ],
+            None,
+            "重复集 ID",
+            id="duplicate_episode_id",
+        ),
+        pytest.param(None, {"episodes": 1}, "形状异常", id="non_list_episodes"),
+    ],
+)
+def test_partial_reset_rejects_malformed_ledger(
+    tmp_path: Path, episodes: list | None, extra: dict | None, match: str
+) -> None:
+    project_dir = _write_project(tmp_path, episodes=episodes, extra=extra)
     before = _load_project(project_dir)
 
-    with pytest.raises(EpisodeResetError, match="非法集 ID"):
-        reset_episode_planning(project_dir, episode_id=2)
-
-    assert _load_project(project_dir) == before
-
-
-def test_partial_reset_rejects_duplicate_episode_numbers(tmp_path: Path) -> None:
-    project_dir = _write_project(
-        tmp_path,
-        episodes=[
-            _entry(1, source_range={"source_file": "source/novel.txt", "start": 0, "end": 10}),
-            _entry(1, source_range={"source_file": "source/novel.txt", "start": 0, "end": 10}),
-            _entry(2, source_range={"source_file": "source/novel.txt", "start": 10, "end": 20}),
-        ],
-    )
-    before = _load_project(project_dir)
-
-    with pytest.raises(EpisodeResetError, match="重复集 ID"):
-        reset_episode_planning(project_dir, episode_id=2)
-
-    assert _load_project(project_dir) == before
-
-
-def test_partial_reset_rejects_non_list_episodes(tmp_path: Path) -> None:
-    project_dir = _write_project(tmp_path, extra={"episodes": 1})
-    before = _load_project(project_dir)
-
-    with pytest.raises(EpisodeResetError, match="形状异常"):
+    with pytest.raises(EpisodeResetError, match=match):
         reset_episode_planning(project_dir, episode_id=2)
 
     assert _load_project(project_dir) == before

@@ -10,7 +10,6 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -27,7 +26,7 @@ from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEdit
 from lib.script.script_document import SCRIPT_PLAN_CONVERSION_GENERATOR
 from lib.script.script_generator import PromptAuthoringTargetError, ScriptGenerator
 from lib.script.script_models import PENDING_AUTHORING_FIELD
-from tests.fakes import FakeConfigResolver
+from tests.fakes import FakeConfigResolver, FakeTextGenerator
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("video_request_facts")]
 
@@ -68,12 +67,9 @@ def _write_plan(project_dir: Path, filename: str, document: dict[str, Any]) -> P
     return path
 
 
-def _fake_generator(responses: list[str]) -> MagicMock:
+def _fake_generator(responses: list[str]) -> FakeTextGenerator:
     """按调用次序吐出预置响应；多调一次即耗尽，用例据此断言「本轮没有调用模型」。"""
-    generator = MagicMock()
-    generator.model = "mock"
-    generator.generate = AsyncMock(side_effect=[MagicMock(text=text) for text in responses])
-    return generator
+    return FakeTextGenerator(*responses)
 
 
 def _script(project_dir: Path) -> dict[str, Any]:

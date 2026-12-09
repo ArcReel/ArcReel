@@ -1,6 +1,6 @@
 """Reference request projection contract across public consumers."""
 
-from pathlib import Path
+import json
 from typing import Any, cast
 
 import pytest
@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 
 from lib.config.resolver import ConfigResolver
 from lib.generation.generation_queue import reference_projection_for_queued_task
+from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
 from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.media_generation import GENERATE_VIDEOS
@@ -63,11 +64,13 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
         "generation_mode": "reference_video",
         "video_units": [unit],
     }
-    (tmp_path / "characters").mkdir()
-    (tmp_path / "characters/a.png").write_bytes(b"a")
-    (tmp_path / "characters/b.png").write_bytes(b"b")
+    pm = ProjectManager(tmp_path / "projects")
+    project_dir = pm.create_project("demo")
+    (project_dir / "characters").mkdir(exist_ok=True)
+    (project_dir / "characters/a.png").write_bytes(b"a")
+    (project_dir / "characters/b.png").write_bytes(b"b")
     project: dict[str, Any] = activate_reference_project(
-        tmp_path,
+        project_dir,
         {
             "title": "Narration",
             "characters": {
@@ -78,6 +81,9 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
             "episodes": [{"episode": 1, "title": "", "script_file": "scripts/episode_1.json"}],
         },
     )
+    script_path = project_dir / "scripts" / "episode_1.json"
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
     project_current = fake_reference_request_projector(request_facts=request_facts)
 
     async def quote_current(facts, _session_factory):
@@ -89,20 +95,6 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
             request_duration_seconds=facts.duration_seconds,
         )
 
-    class _ProjectManager:
-        def load_project(self, project_name):
-            assert project_name == "demo"
-            return project
-
-        def load_script(self, project_name, script_file):
-            assert (project_name, Path(script_file).name) == ("demo", "episode_1.json")
-            return script
-
-        def get_project_path(self, project_name):
-            assert project_name == "demo"
-            return tmp_path
-
-    pm = _ProjectManager()
     monkeypatch.setattr(
         "server.services.admission.cost_estimation.configured_reference_request_facts",
         lambda _project, _resolver: request_facts,
@@ -115,7 +107,7 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
         "lib.script.reference_video.request_projection.project_reference_unit_request",
         project_current,
     )
-    service = CostEstimationService(ConfigResolver(db_factory), db_factory, project_path=tmp_path)
+    service = CostEstimationService(ConfigResolver(db_factory), db_factory, project_path=project_dir)
 
     async def observe(expected_input: int, expected_slot: int) -> None:
         quote = await service.compute(
@@ -209,4 +201,5 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
 
     await observe(5, 8)
     unit["duration_seconds"] = 13
+    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
     await observe(13, 12)

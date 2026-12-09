@@ -5,7 +5,6 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -16,6 +15,7 @@ from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEdit
 from lib.script.script_generator import ScriptGenerator
 from lib.script.script_models import PENDING_AUTHORING_FIELD
 from lib.script.script_review import content_fingerprint
+from tests.fakes import FakeTextGenerator
 
 pytestmark = pytest.mark.asyncio
 
@@ -52,10 +52,7 @@ def _write_ad_project(tmp_path: Path, generation_mode: str) -> Path:
 
 def _generator(project_dir: Path, responses: list[str]) -> ScriptGenerator:
     """按调用次序吐出预置响应；多调一次即耗尽，用例据此断言「本轮没有调用模型」。"""
-    text_generator = MagicMock()
-    text_generator.model = "mock"
-    text_generator.generate = AsyncMock(side_effect=[MagicMock(text=text) for text in responses])
-    return ScriptGenerator(project_dir, generator=text_generator)
+    return ScriptGenerator(project_dir, generator=FakeTextGenerator(*responses))
 
 
 def _script_path(project_dir: Path) -> Path:

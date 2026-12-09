@@ -17,12 +17,13 @@ from lib.generation.video_request_facts import (
     VideoRequestFactsFailure,
 )
 from lib.project.project_migrations import CURRENT_SCHEMA_VERSION
-from lib.script.prompt_authoring_scope import select_prompt_authoring
-from lib.script.script_generator import AdScriptRejected, PlanningVideoFacts, PromptAuthoringTargets, ScriptGenerator
+from lib.script.script_document import finish_script_document, prepare_script_entries
+from lib.script.script_generator import AdScriptRejected, PlanningVideoFacts, ScriptGenerator
+from lib.script.script_models import item_duration
 from lib.script.script_review import content_fingerprint, script_plan_path
 from lib.speech.speech_composition import SpeechAdmissionError
 from tests.factories import make_video_request_facts
-from tests.fakes import FakeConfigResolver
+from tests.fakes import FakeConfigResolver, FakeTextGenerator
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
 
@@ -120,6 +121,7 @@ def _drama_project(tmp_path):
     _write_drama_ledger_project(
         project_path,
         [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
+        characters={"姜月茴": {}},
     )
     return project_path
 
@@ -160,39 +162,8 @@ def _drama_visual_response() -> dict:
     }
 
 
-class _FakeTextBackend:
-    def __init__(self, response_text: str = "{}"):
-        self._response_text = response_text
-        self.last_request = None
-
-    @property
-    def name(self):
-        return "fake"
-
-    @property
-    def model(self):
-        return "fake-model"
-
-    @property
-    def capabilities(self):
-        return set()
-
-    async def generate(self, request):
-        self.last_request = request
-        from lib.backends.text_backends.base import TextGenerationResult
-
-        return TextGenerationResult(text=self._response_text, provider="fake", model="fake-model")
-
-
-class _FakeTextGenerator:
-    """模拟 TextGenerator，包装 _FakeTextBackend。"""
-
-    def __init__(self, response_text: str = "{}"):
-        self.backend = _FakeTextBackend(response_text)
-        self.model = self.backend.model
-
-    async def generate(self, request, project_name=None):
-        return await self.backend.generate(request)
+def _fake_text_generator(response_text: str = "{}") -> FakeTextGenerator:
+    return FakeTextGenerator(response_text)
 
 
 class TestScriptGenerator:
@@ -291,197 +262,119 @@ class TestScriptGenerator:
 
         generator = ScriptGenerator(project_path)
         with pytest.raises(FileNotFoundError, match=re.escape("script_plan_normalized_script.json")):
-            generator._load_script_plan(1)
-
-    async def test_load_drama_script_plan_content_rejects_non_dict_top_level(self, tmp_path):
-        """drama script_plan 顶层非对象（如 JSON 数组）→ ValueError，不静默当空剧本。"""
-        project_path = tmp_path / "projects" / "demo"
-        _write_drama_ledger_project(
-            project_path,
-            [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
-        )
-        _write(project_path / "drafts" / "episode_1" / "script_plan_normalized_script.json", "[]")
-        _activate_project_artifacts(project_path)
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="顶层应为对象"):
-            generator._load_drama_script_plan_content(1)
-
-    async def test_load_drama_script_plan_content_rejects_non_list_scenes(self, tmp_path):
-        """drama script_plan scenes 非列表（如对象）→ ValueError fail-fast，不被当成空剧本继续。"""
-        project_path = tmp_path / "projects" / "demo"
-        _write_drama_ledger_project(
-            project_path,
-            [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
-        )
-        _write_drama_script_plan_json(
-            project_path,
-            1,
-            {"title": "第一集", "scenes": {}},
-        )
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="scenes 必须是非空"):
-            generator._load_drama_script_plan_content(1)
-
-    async def test_load_drama_script_plan_content_rejects_empty_scenes(self, tmp_path):
-        """drama script_plan scenes 为空列表 → ValueError fail-fast（空剧本不是合法 script_plan 产物，避免落盘 scenes=[]）。"""
-        project_path = tmp_path / "projects" / "demo"
-        _write_drama_ledger_project(
-            project_path,
-            [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
-        )
-        _write_drama_script_plan_json(
-            project_path,
-            1,
-            {"title": "第一集", "scenes": []},
-        )
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="scenes 必须是非空"):
-            generator._load_drama_script_plan_content(1)
-
-    async def test_load_drama_script_plan_content_rejects_non_dict_scene_item(self, tmp_path):
-        """drama script_plan scenes 列表含非对象项（数字 / 字符串）→ ValueError，不拖到 render/merge 阶段才炸。"""
-        project_path = tmp_path / "projects" / "demo"
-        _write_drama_ledger_project(
-            project_path,
-            [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
-        )
-        _write_drama_script_plan_json(
-            project_path,
-            1,
-            {"title": "第一集", "scenes": [{"scene_id": "E1S01"}, 42]},
-        )
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="必须是分镜对象"):
-            generator._load_drama_script_plan_content(1)
-
-    async def test_load_drama_script_plan_content_rejects_empty_scene_id(self, tmp_path):
-        """drama script_plan 分镜的 scene_id 为空串 / 缺失 → ValueError fail-fast（拖到合并阶段才暴露）。"""
-        project_path = tmp_path / "projects" / "demo"
-        _write_drama_ledger_project(
-            project_path,
-            [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
-        )
-        _write_drama_script_plan_json(
-            project_path,
-            1,
-            {"title": "第一集", "scenes": [{"scene_id": ""}]},
-        )
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="scene_id 必须是非空字符串"):
-            generator._load_drama_script_plan_content(1)
-
-    async def test_load_drama_script_plan_content_rejects_rewritten_scene_id_collision(self, tmp_path):
-        """原始 scene_id 互异但改写 episode 前缀后相撞（E1S02_1 与 E2S02_1 在 ep2 都成 E2S02_1）→ fail-loud，
-        避免下游产物文件名 / 资产键撞车（与 _load_narration_script_plan 同口径）。"""
-        project_path = tmp_path / "projects" / "demo"
-        _write_drama_ledger_project(
-            project_path,
-            [{"episode": 2, "title": "第二集", "script_file": "scripts/episode_2.json"}],
-        )
-        _write_drama_script_plan_json(
-            project_path,
-            2,
-            {"title": "第二集", "scenes": [{"scene_id": "E1S02_1"}, {"scene_id": "E2S02_1"}]},
-        )
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="改写到 episode=2 后重复"):
-            generator._load_drama_script_plan_content(2)
-
-    async def test_drama_prompt_authoring_rejects_script_plan_duration_out_of_constrained_set(
-        self, tmp_path, set_video_request_facts
-    ):
-        """script_plan 在宽松档位下拆好、事实收窄到只剩 8 秒后再跑 prompt_authoring → 越界时长 fail-loud。
-
-        prompt_authoring 原样透传 script_plan 时长，落盘前的静态校验只要求正整数；缺这道校验时越界值会一路存进
-        剧本，直到视频入队才被拒。与 narration / reference_video 的 script_plan 读回校验对称。
-        """
-        set_video_request_facts(make_video_request_facts(supported_durations=(4, 6, 8), allowed_durations=(8,)))
-        project_path = _drama_project(tmp_path)
-
-        content = _drama_script_plan_content()
-        content["scenes"][0]["duration_seconds"] = 4
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
-            await generator._assert_drama_script_plan_durations(content["scenes"])
+            await generator.materialize_script_plan(
+                1,
+                expected_plan_revision="sha256-v1:" + "0" * 64,
+                expected_script_fingerprint=None,
+                project_update=lambda _project: None,
+            )
 
     @pytest.mark.parametrize(
-        "raw",
-        ["4", 4.0],
-        ids=["numeric-string", "integral-float"],
+        ("episode", "raw_payload", "expected_match"),
+        [
+            pytest.param(1, "[]", "顶层应为对象", id="non_dict_top_level"),
+            pytest.param(1, {"title": "第一集", "scenes": {}}, "scenes 必须是非空", id="non_list_scenes"),
+            pytest.param(1, {"title": "第一集", "scenes": []}, "scenes 必须是非空", id="empty_scenes"),
+            pytest.param(
+                1, {"title": "第一集", "scenes": [{"scene_id": "E1S01"}, 42]}, "必须是分镜对象", id="non_dict_scene"
+            ),
+            pytest.param(
+                1, {"title": "第一集", "scenes": [{"scene_id": ""}]}, "scene_id 必须是非空字符串", id="empty_scene_id"
+            ),
+            pytest.param(
+                2,
+                {"title": "第二集", "scenes": [{"scene_id": "E1S02_1"}, {"scene_id": "E2S02_1"}]},
+                "改写到 episode=2 后重复",
+                id="rewritten_scene_id_collision",
+            ),
+        ],
     )
-    async def test_drama_prompt_authoring_rejects_out_of_range_duration_in_coercible_form(
-        self, tmp_path, set_video_request_facts, raw
+    async def test_drama_script_plan_materialization_rejects_malformed_plan(
+        self, tmp_path, episode: int, raw_payload: str | dict, expected_match: str
     ):
-        """手编的 `"4"` / `4.0` 同样拦下：它们会被最终 schema 归一成 4 落盘，不能绕过校验。
-
-        校验若按 `isinstance(..., int)` 判定就会整个跳过这两种形态，等于给越界值开一条绕路。
-        """
-        set_video_request_facts(make_video_request_facts(supported_durations=(4, 6, 8), allowed_durations=(8,)))
-        project_path = _drama_project(tmp_path)
-
-        content = _drama_script_plan_content()
-        content["scenes"][0]["duration_seconds"] = raw
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
-            await generator._assert_drama_script_plan_durations(content["scenes"])
-
-    async def test_drama_prompt_authoring_checks_declared_default_when_duration_absent(
-        self, tmp_path, set_video_request_facts
-    ):
-        """缺 duration_seconds 键时按字段声明默认值校验——不填不代表不校验，落盘补的正是该默认值。
-
-        事实只给 6 秒（海螺 1080p），而 DramaSceneContent 的默认是 8 秒，故该场景须被拦下。
-        """
-        set_video_request_facts(
-            make_video_request_facts(
-                provider_id="minimax",
-                model_id="MiniMax-Hailuo-2.3",
-                supported_durations=(6, 10),
-                allowed_durations=(6,),
-            )
+        """drama script_plan 结构畸形或改写集号后撞车时，在内容确认转换入口 fail-loud。"""
+        project_path = tmp_path / "projects" / "demo"
+        _write_drama_ledger_project(
+            project_path,
+            [{"episode": episode, "title": f"第{episode}集", "script_file": f"scripts/episode_{episode}.json"}],
         )
-        project_path = _drama_project(tmp_path)
+        if isinstance(raw_payload, str):
+            _write(project_path / "drafts" / f"episode_{episode}" / "script_plan_normalized_script.json", raw_payload)
+            _activate_project_artifacts(project_path, episode)
+        else:
+            _write_drama_script_plan_json(project_path, episode, raw_payload)
+        generator = ScriptGenerator(project_path, config_resolver=_resolver())
+        with pytest.raises(ValueError, match=expected_match):
+            await _materialize(generator, episode)
 
-        content = _drama_script_plan_content()
-        del content["scenes"][0]["duration_seconds"]
-        generator = ScriptGenerator(project_path)
-        with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
-            await generator._assert_drama_script_plan_durations(content["scenes"])
-
-    async def test_drama_prompt_authoring_checks_declared_default_when_duration_null(
-        self, tmp_path, set_video_request_facts
+    @pytest.mark.parametrize(
+        ("facts", "duration_mode"),
+        [
+            pytest.param(
+                make_video_request_facts(supported_durations=(4, 6, 8), allowed_durations=(8,)),
+                ("value", 4),
+                id="int-out-of-constrained-set",
+            ),
+            pytest.param(
+                make_video_request_facts(supported_durations=(4, 6, 8), allowed_durations=(8,)),
+                ("value", "4"),
+                id="numeric-string",
+            ),
+            pytest.param(
+                make_video_request_facts(supported_durations=(4, 6, 8), allowed_durations=(8,)),
+                ("value", 4.0),
+                id="integral-float",
+            ),
+            pytest.param(
+                make_video_request_facts(
+                    provider_id="minimax",
+                    model_id="MiniMax-Hailuo-2.3",
+                    supported_durations=(6, 10),
+                    allowed_durations=(6,),
+                ),
+                ("absent", None),
+                id="absent-uses-declared-default",
+            ),
+            pytest.param(
+                make_video_request_facts(
+                    provider_id="minimax",
+                    model_id="MiniMax-Hailuo-2.3",
+                    supported_durations=(6, 10),
+                    allowed_durations=(6,),
+                ),
+                ("value", None),
+                id="null-uses-declared-default",
+            ),
+        ],
+    )
+    async def test_drama_materialization_rejects_script_plan_duration_out_of_constrained_set(
+        self, tmp_path, set_video_request_facts, facts, duration_mode
     ):
-        """显式 null 与缺键同口径：都按声明默认值校验，不得绕过。
-
-        `dict.get` 的默认值只在缺键时生效，显式 null 会取到 None；不特判的话该场景跳过校验，
-        要等 prompt_authoring 跑完、落盘时才被 Pydantic 拒，白耗一次完整的剧本生成调用。
-        """
-        set_video_request_facts(
-            make_video_request_facts(
-                provider_id="minimax",
-                model_id="MiniMax-Hailuo-2.3",
-                supported_durations=(6, 10),
-                allowed_durations=(6,),
-            )
-        )
+        """drama script_plan 时长（含可强转字符串/浮点、缺键/null 落默认）越出收窄档位时在转换入口 fail-loud。"""
+        set_video_request_facts(facts)
         project_path = _drama_project(tmp_path)
 
         content = _drama_script_plan_content()
-        content["scenes"][0]["duration_seconds"] = None
-        generator = ScriptGenerator(project_path)
+        kind, value = duration_mode
+        if kind == "absent":
+            del content["scenes"][0]["duration_seconds"]
+        else:
+            content["scenes"][0]["duration_seconds"] = value
+        _write_drama_script_plan_json(project_path, 1, content)
+        generator = ScriptGenerator(project_path, config_resolver=_resolver())
         with pytest.raises(ValueError, match="script_plan 已定分镜时长非法"):
-            await generator._assert_drama_script_plan_durations(content["scenes"])
+            await _materialize(generator)
 
-    async def test_drama_prompt_authoring_accepts_script_plan_duration_within_constrained_set(
+    async def test_drama_materialization_accepts_script_plan_duration_within_constrained_set(
         self, tmp_path, set_video_request_facts
     ):
         """事实收窄到只剩 8 秒时 8 秒仍合法——收窄后集合的成员不得被这道校验误拒。"""
         set_video_request_facts(make_video_request_facts(supported_durations=(4, 6, 8), allowed_durations=(8,)))
         project_path = _drama_project(tmp_path)
+        _write_drama_script_plan_json(project_path, 1, _drama_script_plan_content())
 
-        generator = ScriptGenerator(project_path)
-
-        assert await generator._assert_drama_script_plan_durations(_drama_script_plan_content()["scenes"]) is None
+        payload = await _materialized_script(project_path)
+        assert payload["scenes"][0]["duration_seconds"] == 8
 
     async def test_drama_prompt_authoring_build_prompt_renders_formal_scene_content(self, tmp_path):
         """drama prompt_authoring（视觉层）build_prompt 把正式剧本里待编写分镜的内容字段渲染入 prompt，仅求视觉字段。"""
@@ -548,21 +441,13 @@ class TestScriptGenerator:
         assert "所有字符串值必须使用 English" in prompt
         assert "所有字符串值必须使用 中文" not in prompt
 
-    async def test_parse_response_invalid_json_raises(self, tmp_path):
+    async def test_generate_ad_invalid_json_raises(self, tmp_path):
         project_path = tmp_path / "projects" / "demo"
-        _write_json(project_path / "project.json", {"title": "项目"})
+        _write_ad_project(project_path)
 
-        generator = ScriptGenerator(project_path)
+        generator = ScriptGenerator(project_path, generator=_fake_text_generator("not-json"))
         with pytest.raises(ValueError, match=r"JSON 解析失败"):
-            generator._parse_response("not-json", 1)
-
-    async def test_parse_response_validation_error_returns_raw_data(self, tmp_path):
-        project_path = tmp_path / "projects" / "demo"
-        _write_json(project_path / "project.json", {"title": "项目"})
-
-        generator = ScriptGenerator(project_path)
-        parsed = generator._parse_response('{"foo": "bar"}', 1)
-        assert parsed == {"foo": "bar", "title": ""}
+            await generator.generate(1)
 
     async def test_generate_writes_script_and_metadata(self, tmp_path):
         """待编写分镜补上视觉层并清除标记：内容字段逐字保留，metadata 刷新 generator、保留 created_at。"""
@@ -586,7 +471,7 @@ class TestScriptGenerator:
         )
         converted = await _materialized_script(project_path)
 
-        fake = _FakeTextGenerator(json.dumps(_narration_visual_response(["E1S01"]), ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(_narration_visual_response(["E1S01"]), ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake, config_resolver=_resolver())
         output = await generator.generate(1)
 
@@ -598,7 +483,7 @@ class TestScriptGenerator:
         assert seg["characters_in_segment"] == ["姜月茴"]
         assert seg["image_prompt"]["scene"] == "画面"
         assert "pending_authoring" not in seg
-        assert payload["metadata"]["generator"] == "fake-model"
+        assert payload["metadata"]["generator"] == "fake-text"
         assert payload["metadata"]["created_at"] == converted["metadata"]["created_at"]
 
     @pytest.mark.parametrize("content_mode", ["narration", "drama"])
@@ -633,10 +518,10 @@ class TestScriptGenerator:
         loop_tick = threading.Event()
         provider_saw_tick: list[bool] = []
 
-        class _OrderedTextGenerator(_FakeTextGenerator):
-            async def generate(self, request, project_name=None):
+        class _OrderedTextGenerator(FakeTextGenerator):
+            async def generate(self, request, project_name=None, *, require_complete: bool = False):
                 provider_saw_tick.append(loop_tick.is_set())
-                return await super().generate(request, project_name)
+                return await super().generate(request, project_name, require_complete=require_complete)
 
         generator = ScriptGenerator(
             project_path,
@@ -782,7 +667,7 @@ class TestScriptGenerator:
         _write_script_plan_json(project_path, 10, [_script_plan_seg("E10S01", "原文", duration=4)])
         await _materialized_script(project_path, 10)
 
-        fake = _FakeTextGenerator(
+        fake = _fake_text_generator(
             json.dumps(_narration_visual_response(["E10S01"], title="第十集"), ensure_ascii=False)
         )
         generator = ScriptGenerator(project_path, generator=fake, config_resolver=_resolver())
@@ -808,11 +693,11 @@ class TestScriptGenerator:
         _write_drama_script_plan_json(project_path, 1, _drama_script_plan_content())
         await _materialized_script(project_path)
 
-        fake = _FakeTextGenerator(json.dumps(_drama_visual_response(), ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(_drama_visual_response(), ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake, config_resolver=_resolver())
         output = await generator.generate(1)
 
-        schema = fake.backend.last_request.response_schema
+        schema = fake.requests[-1].response_schema
         assert schema is DramaVisualScript
         props = DramaVisualScript.model_json_schema()["$defs"]["DramaSceneVisual"]["properties"]
         assert "utterances" not in props
@@ -834,11 +719,11 @@ class TestScriptGenerator:
         _write_drama_script_plan_json(project_path, 1, _drama_script_plan_content())
         await _materialized_script(project_path)
 
-        fake = _FakeTextGenerator(json.dumps(_drama_visual_response(), ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(_drama_visual_response(), ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake, config_resolver=_resolver())
         await generator.generate(1, instructions="打斗场面多给全景")
 
-        assert fake.backend.last_request.prompt.endswith("# 附加指令\n打斗场面多给全景")
+        assert fake.requests[-1].prompt.endswith("# 附加指令\n打斗场面多给全景")
 
     async def test_generate_drama_prompt_authoring_rejects_mixed_scene_before_backend_call(self, tmp_path):
         """待编写分镜的台词混入旁白：发声准入在调用文本模型之前拒绝，正式剧本不动。"""
@@ -857,7 +742,7 @@ class TestScriptGenerator:
         _write_json(script_path, script)
         before = script_path.read_bytes()
 
-        fake = _FakeTextGenerator(json.dumps(_drama_visual_response(), ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(_drama_visual_response(), ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake, config_resolver=_resolver())
 
         with pytest.raises(SpeechAdmissionError) as exc_info:
@@ -866,7 +751,7 @@ class TestScriptGenerator:
         admission = exc_info.value.admission
         assert admission.unit_id == "E1S01"
         assert admission.problems
-        assert fake.backend.last_request is None
+        assert fake.requests == []
         assert script_path.read_bytes() == before
 
     async def test_generate_leaves_output_limit_to_text_generator(self, tmp_path):
@@ -879,12 +764,12 @@ class TestScriptGenerator:
         _write_drama_script_plan_json(project_path, 1, _drama_script_plan_content())
         await _materialized_script(project_path)
 
-        fake = _FakeTextGenerator(json.dumps({"foo": "bar"}))
+        fake = _fake_text_generator(json.dumps({"foo": "bar"}))
         generator = ScriptGenerator(project_path, generator=fake, config_resolver=_resolver())
         with pytest.raises(ValueError, match="视觉层结构校验失败"):
             await generator.generate(1)
 
-        assert fake.backend.last_request.max_output_tokens is None
+        assert fake.requests[-1].max_output_tokens is None
 
     async def test_generate_without_backend_raises(self, tmp_path):
         """未注入 backend 时调用 generate() 应抛 RuntimeError。"""
@@ -914,237 +799,146 @@ class TestScriptGenerator:
         project_path = tmp_path / "projects" / "demo"
         _write_json(project_path / "project.json", {"title": "项目"})
 
-        fake = _FakeTextGenerator(json.dumps(_valid_narration_response(), ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(_valid_narration_response(), ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake)
         with pytest.raises(ValueError, match="只接受纯文件名"):
             await generator.generate(1, output_filename=bad_filename)
 
 
-class TestAddMetadataRewritesEpisodePrefix:
-    """_add_metadata 兜底改写 segment/scene/unit ID 的 E\\d+ 前缀。"""
+def _finish_document(
+    data: dict,
+    *,
+    episode: int,
+    content_mode: str = "narration",
+    generation_mode: str = "storyboard",
+    title: str = "项目标题",
+) -> dict:
+    project = {
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "title": title,
+        "content_mode": content_mode,
+        "generation_mode": generation_mode,
+        "episodes": [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
+    }
+    prepare_script_entries(data, project=project, episode=episode)
+    return finish_script_document(data, project=project, episode=episode, generator="fake-text")
 
-    @staticmethod
-    def _make_generator(
-        tmp_path: Path, content_mode: str = "narration", generation_mode: str = "storyboard"
-    ) -> ScriptGenerator:
-        project_path = tmp_path / "projects" / "demo"
-        _write_project_json(
-            project_path,
-            {
-                "title": "项目",
-                "content_mode": content_mode,
-                "generation_mode": generation_mode,
-            },
-        )
-        return ScriptGenerator(project_path)
 
-    def test_drama_rewrites_scene_ids(self, tmp_path: Path) -> None:
-        sg = self._make_generator(tmp_path, content_mode="drama")
-        data = {
-            "scenes": [
-                {"scene_id": "E1S01", "other": "keep"},
-                {"scene_id": "E1S04_2"},
-            ],
-        }
-        out = sg._add_metadata(data, episode=2)
-        assert out["scenes"][0]["scene_id"] == "E2S01"
-        assert out["scenes"][1]["scene_id"] == "E2S04_2"
-        assert out["scenes"][0]["other"] == "keep"
+class TestScriptDocumentMetadataAndPrefix:
+    """公开文档收口契约（``prepare_script_entries`` + ``finish_script_document``）：前缀改写、混合发声标重拆、元数据兜底。"""
 
-    def test_narration_rewrites_segment_ids(self, tmp_path: Path) -> None:
-        sg = self._make_generator(tmp_path, content_mode="narration")
-        data = {
-            "segments": [
-                {"segment_id": "E1S01"},
-                {"segment_id": "E1S02_1"},
-            ],
-        }
-        out = sg._add_metadata(data, episode=3)
-        assert out["segments"][0]["segment_id"] == "E3S01"
-        assert out["segments"][1]["segment_id"] == "E3S02_1"
+    @pytest.mark.parametrize(
+        ("content_mode", "generation_mode", "items_key", "id_field", "episode", "raw_ids", "expected_ids"),
+        [
+            ("drama", "storyboard", "scenes", "scene_id", 2, ["E1S01", "E1S04_2"], ["E2S01", "E2S04_2"]),
+            ("narration", "storyboard", "segments", "segment_id", 3, ["E1S01", "E1S02_1"], ["E3S01", "E3S02_1"]),
+            (
+                "narration",
+                "reference_video",
+                "video_units",
+                "unit_id",
+                2,
+                ["E1U01", "E1U02_1"],
+                ["E2U01", "E2U02_1"],
+            ),
+            ("narration", "storyboard", "segments", "segment_id", 2, ["E2S01", "E2S02_3"], ["E2S01", "E2S02_3"]),
+            ("narration", "storyboard", "segments", "segment_id", 2, ["G01", "scene_1"], ["G01", "scene_1"]),
+        ],
+        ids=["drama", "narration", "reference_video", "idempotent_prefix", "unknown_format_unchanged"],
+    )
+    def test_rewrites_episode_prefix_across_skeletons(
+        self, content_mode, generation_mode, items_key, id_field, episode, raw_ids, expected_ids
+    ) -> None:
+        data = {items_key: [{id_field: raw_id, "other": "keep"} for raw_id in raw_ids]}
+        out = _finish_document(data, episode=episode, content_mode=content_mode, generation_mode=generation_mode)
+        assert [item[id_field] for item in out[items_key]] == expected_ids
+        assert out[items_key][0]["other"] == "keep"
 
     @pytest.mark.parametrize("case", SPEECH_CONTRACT_CASES, ids=lambda case: case.route_id)
-    def test_six_route_machine_candidates_preserve_mixed_speech_and_mark_replan(
-        self,
-        tmp_path: Path,
-        case: SpeechContractCase,
-    ) -> None:
-        sg = self._make_generator(tmp_path, content_mode=case.content_mode, generation_mode=case.generation_mode)
+    def test_six_route_machine_candidates_preserve_mixed_speech_and_mark_replan(self, case: SpeechContractCase) -> None:
         original = case.unit()
         data = {case.kind: [case.unit()]}
 
-        out = sg._add_metadata(data, episode=1)
+        out = _finish_document(data, episode=1, content_mode=case.content_mode, generation_mode=case.generation_mode)
 
         assert out[case.kind][0]["needs_replan"] is True
         assert {key: value for key, value in out[case.kind][0].items() if key != "needs_replan"} == original
 
-    def test_reference_video_rewrites_unit_ids(self, tmp_path: Path) -> None:
-        project_path = tmp_path / "projects" / "demo"
-        _write_project_json(
-            project_path,
-            {
-                "title": "项目",
-                "content_mode": "narration",
-                "generation_mode": "reference_video",
-            },
-        )
-        sg = ScriptGenerator(project_path)
-        data = {
-            "video_units": [
-                {"unit_id": "E1U01"},
-                {"unit_id": "E1U02_1"},
-            ],
-        }
-        out = sg._add_metadata(data, episode=2)
-        assert out["video_units"][0]["unit_id"] == "E2U01"
-        assert out["video_units"][1]["unit_id"] == "E2U02_1"
-
-    def test_idempotent_when_prefix_already_correct(self, tmp_path: Path) -> None:
-        """ID 前缀已经匹配 episode 时，rewrite 不应改动（不破坏正确数据）。"""
-        sg = self._make_generator(tmp_path, content_mode="narration")
-        data = {"segments": [{"segment_id": "E2S01"}, {"segment_id": "E2S02_3"}]}
-        out = sg._add_metadata(data, episode=2)
-        assert out["segments"][0]["segment_id"] == "E2S01"
-        assert out["segments"][1]["segment_id"] == "E2S02_3"
-
-    def test_unknown_id_format_unchanged(self, tmp_path: Path) -> None:
-        """ID 不带 `E\\d+[SU]` 前缀时不应被改写（避免误伤）。"""
-        sg = self._make_generator(tmp_path, content_mode="narration")
-        data = {"segments": [{"segment_id": "G01"}, {"segment_id": "scene_1"}]}
-        out = sg._add_metadata(data, episode=2)
-        assert out["segments"][0]["segment_id"] == "G01"
-        assert out["segments"][1]["segment_id"] == "scene_1"
-
-
-class TestAddMetadataInjectsHiddenFields:
-    """LLM schema 隐藏 content_mode / novel 之后,_add_metadata 必须保证持久化 JSON 仍带这些字段。
-
-    下游消费方(项目摘要 / files router / jianying)读 dict,不读 model,
-    所以兜底必须落在 dict 层。
-    """
-
-    @staticmethod
-    def _make_generator(tmp_path: Path, content_mode: str = "drama") -> ScriptGenerator:
-        project_path = tmp_path / "projects" / "demo"
-        _write_project_json(
-            project_path,
-            {
-                "title": "项目标题",
-                "content_mode": content_mode,
-            },
-        )
-        return ScriptGenerator(project_path)
-
-    def test_drama_injects_content_mode_and_novel_when_llm_omits(self, tmp_path: Path) -> None:
-        sg = self._make_generator(tmp_path, content_mode="drama")
-        data = {"title": "第一集", "scenes": [{"scene_id": "E1S01"}]}
-        out = sg._add_metadata(data, episode=1)
-        assert out["content_mode"] == "drama"
+    @pytest.mark.parametrize("content_mode", ["drama", "narration"])
+    def test_injects_content_mode_and_novel_and_strips_generation_mode(self, content_mode: str) -> None:
+        items_key, id_field = ("scenes", "scene_id") if content_mode == "drama" else ("segments", "segment_id")
+        data = {"title": "第一集", "generation_mode": "reference_video", items_key: [{id_field: "E1S01"}]}
+        out = _finish_document(data, episode=1, content_mode=content_mode)
+        assert out["content_mode"] == content_mode
         assert out["novel"] == {"title": "项目标题", "chapter": "第一集"}
-
-    def test_narration_injects_content_mode_and_novel_when_llm_omits(self, tmp_path: Path) -> None:
-        sg = self._make_generator(tmp_path, content_mode="narration")
-        data = {"title": "第一集", "segments": [{"segment_id": "E1S01"}]}
-        out = sg._add_metadata(data, episode=1)
-        assert out["content_mode"] == "narration"
-        assert out["novel"]["chapter"] == "第一集"
-
-    def test_strips_legacy_generation_mode_stamp(self, tmp_path: Path) -> None:
-        """生成模式的真相源是 project.json，剧本不留标记：存量剧本重生成、或校验失败降级保存的
-        原始后端 dict 里带的 generation_mode，必须在写盘前剥离。"""
-        sg = self._make_generator(tmp_path, content_mode="drama")
-        data = {"title": "第一集", "generation_mode": "reference_video", "scenes": [{"scene_id": "E1S01"}]}
-        out = sg._add_metadata(data, episode=1)
         assert "generation_mode" not in out
 
-    def test_setdefault_does_not_overwrite_existing_values(self, tmp_path: Path) -> None:
-        """LLM 若主动填了 content_mode / novel(理论上不会,但兜底要稳),setdefault 不应覆盖。"""
-        sg = self._make_generator(tmp_path, content_mode="drama")
-        data = {
-            "title": "第一集",
-            "content_mode": "drama",
-            "novel": {"title": "用户的小说", "chapter": "卷一·风起"},
-            "scenes": [{"scene_id": "E1S01"}],
+    def test_keeps_complete_novel_and_reinjects_empty_or_partial_novel(self) -> None:
+        from lib.script.script_models import DramaEpisodeScript, NarrationEpisodeScript
+
+        complete = _finish_document(
+            {
+                "title": "第一集",
+                "content_mode": "drama",
+                "novel": {"title": "用户的小说", "chapter": "卷一·风起"},
+                "scenes": [{"scene_id": "E1S01"}],
+            },
+            episode=1,
+            content_mode="drama",
+        )
+        assert complete["novel"] == {"title": "用户的小说", "chapter": "卷一·风起"}
+
+        partial = _finish_document(
+            {"title": "第一集", "novel": {"title": "残缺标题", "chapter": ""}, "scenes": [{"scene_id": "E1S01"}]},
+            episode=1,
+            content_mode="drama",
+        )
+        assert partial["novel"] == {"title": "项目标题", "chapter": "第一集"}
+
+        drama_dumped = DramaEpisodeScript.model_validate(
+            {
+                "title": "第一集",
+                "scenes": [
+                    {
+                        "scene_id": "E1S01",
+                        "characters_in_scene": ["A"],
+                        "image_prompt": {
+                            "scene": "s",
+                            "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
+                        },
+                        "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
+                    }
+                ],
+            }
+        ).model_dump()
+        assert drama_dumped["novel"] == {"title": "", "chapter": ""}
+        assert _finish_document(drama_dumped, episode=1, content_mode="drama")["novel"] == {
+            "title": "项目标题",
+            "chapter": "第一集",
         }
-        out = sg._add_metadata(data, episode=1)
-        assert out["content_mode"] == "drama"
-        assert out["novel"] == {"title": "用户的小说", "chapter": "卷一·风起"}
 
-    def test_drama_overrides_empty_novel_after_model_dump(self, tmp_path: Path) -> None:
-        """e2e: model_validate → model_dump 后 novel 永远存在但为空字典,_add_metadata
-        必须按"内容是否为空"判断而非"key 是否存在",否则 novel 停留在空占位。
-        """
-        from lib.script.script_models import DramaEpisodeScript
-
-        sg = self._make_generator(tmp_path, content_mode="drama")
-        llm_response = {
-            "title": "第一集",
-            "scenes": [
-                {
-                    "scene_id": "E1S01",
-                    "characters_in_scene": ["A"],
-                    "image_prompt": {
-                        "scene": "s",
-                        "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                    },
-                    "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                }
-            ],
+        narration_dumped = NarrationEpisodeScript.model_validate(
+            {
+                "title": "第一集",
+                "segments": [
+                    {
+                        "segment_id": "E1S01",
+                        "duration_seconds": 4,
+                        "novel_text": "x",
+                        "characters_in_segment": [],
+                        "image_prompt": {
+                            "scene": "s",
+                            "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
+                        },
+                        "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
+                    }
+                ],
+            }
+        ).model_dump()
+        assert _finish_document(narration_dumped, episode=2, content_mode="narration")["novel"] == {
+            "title": "项目标题",
+            "chapter": "",
         }
-        dumped = DramaEpisodeScript.model_validate(llm_response).model_dump()
-        assert dumped["novel"] == {"title": "", "chapter": ""}
-
-        out = sg._add_metadata(dumped, episode=1)
-        assert out["novel"] == {"title": "项目标题", "chapter": "第一集"}
-
-    def test_narration_overrides_empty_novel_after_model_dump(self, tmp_path: Path) -> None:
-        from lib.script.script_models import NarrationEpisodeScript
-
-        sg = self._make_generator(tmp_path, content_mode="narration")
-        llm_response = {
-            "title": "第一集",
-            "segments": [
-                {
-                    "segment_id": "E1S01",
-                    "duration_seconds": 4,
-                    "novel_text": "x",
-                    "characters_in_segment": [],
-                    "image_prompt": {
-                        "scene": "s",
-                        "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                    },
-                    "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                }
-            ],
-        }
-        dumped = NarrationEpisodeScript.model_validate(llm_response).model_dump()
-        assert dumped["novel"] == {"title": "", "chapter": ""}
-
-        out = sg._add_metadata(dumped, episode=2)
-        assert out["novel"] == {"title": "项目标题", "chapter": ""}
-
-    def test_partial_novel_only_title_is_also_reinjected(self, tmp_path: Path) -> None:
-        """半填 novel(只有 title 或只有 chapter)也应触发重注入,避免 novel 残缺。"""
-        sg = self._make_generator(tmp_path, content_mode="drama")
-        data = {
-            "title": "第一集",
-            "novel": {"title": "残缺标题", "chapter": ""},
-            "scenes": [{"scene_id": "E1S01"}],
-        }
-        out = sg._add_metadata(data, episode=1)
-        assert out["novel"]["chapter"] == "第一集"
-        assert out["novel"]["title"] == "项目标题"
-
-
-def _sg_with_project(tmp_path, project: dict, *, config_resolver: ConfigResolver | None = None) -> ScriptGenerator:
-    """只为读取视频请求事实造一个不走 __init__ 的 ScriptGenerator（不需要 TextGenerator）。"""
-    project_dir = tmp_path / "p"
-    project_dir.mkdir(exist_ok=True)
-    sg = ScriptGenerator.__new__(ScriptGenerator)
-    sg.project_path = project_dir
-    sg.project_json = project
-    sg.config_resolver = config_resolver
-    return sg
 
 
 _VEO = "gemini-vertex/veo-3.1-generate-001"
@@ -1161,11 +955,7 @@ class TestPlanningVideoFacts:
         assert facts.planning_durations("i2v") == [8]
 
     def test_an_endpoint_fixed_tier_borrows_the_planning_durations(self):
-        """时长由端点固定的模型行不该把剧本规划也一并挡下（``docs/adr/0082``）。
-
-        ComfyUI 的 workflow 自己决定出多长，档位因此是合法的空集；但剧本规划仍要有「一个分镜大概
-        多长」的篇幅依据，借用固定的规划档位。
-        """
+        """时长由端点固定的模型行不该把剧本规划也一并挡下（``docs/adr/0082``）。"""
         facts = PlanningVideoFacts(
             by_bucket={
                 "i2v": make_video_request_facts(
@@ -1190,38 +980,6 @@ class TestPlanningVideoFacts:
         with pytest.raises(VideoRequestFactsError) as excinfo:
             facts.planning_durations("i2v")
         assert excinfo.value.code == code
-
-
-class TestFetchVideoRequestFacts:
-    """规划按路线逐桶读事实：分镜路线只有项目生成模式所落的桶，参考路线求 r2v 与 i2v 两桶。"""
-
-    async def test_storyboard_route_reads_the_single_bucket(self, tmp_path, set_video_request_facts):
-        set_video_request_facts({"i2v": make_video_request_facts(allowed_durations=(8,))})
-        sg = _sg_with_project(tmp_path, {"video_backend": _VEO, "generation_mode": "storyboard"})
-
-        facts = await sg._fetch_video_request_facts()
-
-        assert set(facts.by_bucket) == {"i2v"}
-        assert sg._storyboard_planning_durations(facts) == [8]
-
-    async def test_reference_route_keeps_a_failed_bucket_without_raising(self, tmp_path, set_video_request_facts):
-        """参考路线读两桶；解析不出的桶保存失败对象，到需要该桶的检查点才抛。"""
-        set_video_request_facts(
-            {
-                "r2v": VideoRequestFactsFailure("reference_capability_unavailable", (("capability", "r2v"),)),
-                "i2v": make_video_request_facts(route="reference_video", allowed_durations=(4, 6, 8)),
-            }
-        )
-        sg = _sg_with_project(tmp_path, {"video_backend": _VEO, "generation_mode": "reference_video"})
-
-        facts = await sg._fetch_video_request_facts()
-
-        assert set(facts.by_bucket) == {"r2v", "i2v"}
-        assert facts.planning_durations("i2v") == [4, 6, 8]
-        assert sg._resolve_max_refs(facts) is None
-        with pytest.raises(VideoRequestFactsError) as excinfo:
-            facts.planning_durations("r2v")
-        assert excinfo.value.code == "reference_capability_unavailable"
 
 
 @pytest.mark.parametrize(
@@ -1256,49 +1014,16 @@ class TestFetchVideoRequestFacts:
 async def test_planning_and_execution_read_the_same_tiers_under_one_configuration(
     tmp_path, db_factory, project, bucket, expected
 ):
-    """同一份配置下，剧本规划可选的档位与执行侧按实际执行模型求得的档位一致。
-
-    两侧读同一次事实求值；规划侧多写出的秒数执行期照样被拒，规划侧少给的秒数则凭空锁死剧本节奏。
-    """
-    resolver = ConfigResolver(db_factory)
-    sg = _sg_with_project(tmp_path, project, config_resolver=resolver)
-
-    planning = await sg._fetch_video_request_facts()
+    """同一份配置下，剧本规划可选的档位与执行侧按实际执行模型求得的档位一致。"""
+    from lib.generation.video_request_facts import planning_durations
     from lib.video_runtime.resolution import read_video_request_facts
 
-    executed = await read_video_request_facts(
-        project,
-        route=planning.require(bucket).route,
-        generation_type=bucket,
-        resolver=resolver,
-    )
+    resolver = ConfigResolver(db_factory)
+    route = "reference_video" if project["generation_mode"] == "reference_video" else "storyboard"
+    executed = await read_video_request_facts(project, route=route, generation_type=bucket, resolver=resolver)
 
     assert isinstance(executed, VideoRequestFacts)
-    assert planning.planning_durations(bucket) == expected == list(executed.allowed_durations)
-
-
-def _bare_generator(tmp_path: Path, project_extra: dict | None = None) -> ScriptGenerator:
-    """构造跳过 backend 初始化的 narration ScriptGenerator（用于直接测内部方法）。
-
-    project.json 落到磁盘（不只是内存字段）：_load_reference_script_plan 的确认指纹搬移经
-    ProjectManager.update_project 无条件加锁读写该文件（不再靠内存快照短路），缺文件会
-    在那一步 FileNotFoundError。
-    """
-    project_dir = tmp_path / "projects" / "demo"
-    project_dir.mkdir(parents=True, exist_ok=True)
-    sg = ScriptGenerator.__new__(ScriptGenerator)
-    sg.generator = None
-    sg.project_path = project_dir
-    sg.project_json = {
-        "schema_version": CURRENT_SCHEMA_VERSION,
-        "content_mode": "narration",
-        "generation_mode": "storyboard",
-        "episodes": [{"episode": n, "title": f"第{n}集", "script_file": f"scripts/episode_{n}.json"} for n in (1, 2)],
-        **(project_extra or {}),
-    }
-    sg.content_mode = sg.project_json.get("content_mode", "narration")
-    (project_dir / "project.json").write_text(json.dumps(sg.project_json, ensure_ascii=False), encoding="utf-8")
-    return sg
+    assert planning_durations(executed) == expected == list(executed.allowed_durations)
 
 
 _KIND_TO_MODES: dict[str, tuple[str, str | None]] = {
@@ -1310,45 +1035,34 @@ _KIND_TO_MODES: dict[str, tuple[str, str | None]] = {
 
 
 class TestScriptGeneratorSkeletonExhaustiveness:
-    """穷尽性断言：script_generator 的骨架分派覆盖 SKELETONS 全部键。
-
-    第五种骨架加入 SKELETONS（+ 规范解析映射）时，未登记的本地映射与未处置的分派逐个报红。
-    """
-
-    def test_parse_schema_covers_every_skeleton_kind(self):
-        from lib.script.script_generator import _KIND_PARSE_SCHEMA
-        from lib.script.script_skeleton import SKELETONS
-
-        assert set(_KIND_PARSE_SCHEMA) == set(SKELETONS)
+    """穷尽性断言：骨架收口与脏数据时长兜底覆盖 SKELETONS 全部键。"""
 
     def test_item_fallback_duration_covers_every_skeleton_kind(self):
-        from lib.script.script_models import _ITEM_FALLBACK_DURATIONS
         from lib.script.script_skeleton import SKELETONS
 
-        assert set(_ITEM_FALLBACK_DURATIONS) == set(SKELETONS)
+        for kind in SKELETONS:
+            assert isinstance(item_duration(kind, {}), int)
 
     @pytest.mark.parametrize("kind", list(_KIND_TO_MODES))
-    def test_add_metadata_handles_every_skeleton_kind(self, kind: str, tmp_path: Path):
+    def test_finish_document_handles_every_skeleton_kind(self, kind: str):
         from lib.script.script_skeleton import SKELETONS
 
         assert set(_KIND_TO_MODES) == set(SKELETONS)
 
         content_mode, gen_mode = _KIND_TO_MODES[kind]
-        extra: dict = {"content_mode": content_mode}
-        if gen_mode:
-            extra["generation_mode"] = gen_mode
-        sg = _bare_generator(tmp_path, extra)
-
         id_field = SKELETONS[kind].id_field
-        out = sg._add_metadata({kind: [{id_field: "E1S01"}]}, episode=2)
+        out = _finish_document(
+            {kind: [{id_field: "E1S01"}]},
+            episode=2,
+            content_mode=content_mode,
+            generation_mode=gen_mode or "storyboard",
+        )
 
         assert out[kind][0][id_field] == "E2S01"
         assert "duration_seconds" not in out
 
-    def test_add_metadata_survives_dirty_degraded_items(self, tmp_path: Path):
-        sg = _bare_generator(tmp_path, {"content_mode": "narration"})
-
-        out = sg._add_metadata(
+    def test_finish_document_survives_dirty_degraded_items_and_non_list(self):
+        out = _finish_document(
             {
                 "segments": [
                     {"segment_id": "E1S01", "duration_seconds": 5},
@@ -1359,28 +1073,16 @@ class TestScriptGeneratorSkeletonExhaustiveness:
                 ]
             },
             episode=2,
+            content_mode="narration",
         )
-
         assert out["segments"][0]["segment_id"] == "E2S01"
         assert out["segments"][1] == "junk_not_a_dict"
         assert out["segments"][2]["segment_id"] == "E2S02"
         assert out["segments"][4]["segment_id"] == "E2S04"
 
-    def test_add_metadata_survives_non_list_array(self, tmp_path: Path):
-        sg = _bare_generator(tmp_path, {"content_mode": "narration"})
-
-        out = sg._add_metadata({"segments": 123}, episode=1)
-
-        assert out["segments"] == 123
-        assert out["episode"] == 1
-
-    def test_quality_probe_survives_non_list_array(self, tmp_path: Path, caplog):
-        sg = _bare_generator(tmp_path, {"content_mode": "narration"})
-
-        with caplog.at_level("WARNING", logger="lib.script.script_generator"):
-            sg._quality_probe({"segments": 123}, episode=1)
-
-        assert not any("quality probe skipped" in r.message for r in caplog.records)
+        non_list = _finish_document({"segments": 123}, episode=1, content_mode="narration")
+        assert non_list["segments"] == 123
+        assert non_list["episode"] == 1
 
 
 def _script_plan_seg(
@@ -1458,237 +1160,281 @@ async def _materialize(generator: ScriptGenerator, episode: int = 1) -> None:
     )
 
 
-def _segment_targets(segments: list[dict], target_ids: list[str]) -> PromptAuthoringTargets:
-    script = {"segments": segments}
-    wanted = set(target_ids)
-    return PromptAuthoringTargets(
-        kind="segments",
-        id_field="segment_id",
-        script=script,
-        entries=tuple(seg for seg in segments if seg["segment_id"] in wanted),
-        selection=select_prompt_authoring(
-            segments, kind="segments", id_field="segment_id", entry_ids=target_ids, rewrite=True
-        ),
-    )
-
-
 class TestMergeVisualLayer:
     """视觉层按条目 id 写回正式剧本条目：只覆盖 image_prompt / video_prompt，其余字段逐字保留。"""
 
-    def test_content_fields_pass_through_verbatim(self):
-        segments = [
-            {**_script_plan_seg("E1S01", "原文甲。", duration=6, brk=True), "note": "用户备注"},
-            _script_plan_seg("E1S02", "原文乙！"),
-        ]
-        targets = _segment_targets(segments, ["E1S01", "E1S02"])
+    @staticmethod
+    async def _seed_narration(tmp_path: Path, segments: list[dict]) -> Path:
+        project_path = tmp_path / "projects" / "demo"
+        _write_project_json(
+            project_path,
+            {
+                "title": "项目",
+                "content_mode": "narration",
+                "overview": {},
+                "characters": {},
+                "style": "古风",
+                "style_description": "cinematic",
+            },
+        )
+        _write_script_plan_json(project_path, 1, segments)
+        await _materialized_script(project_path)
+        return project_path
 
-        merged = ScriptGenerator._merge_visual_layer(targets, [_visual_seg("E1S01"), _visual_seg("E1S02")], 1)
+    async def test_content_fields_and_user_note_pass_through_and_align_by_id(self, tmp_path, video_request_facts):
+        """内容字段与用户备注逐字保留；LLM 视觉层乱序也按 segment_id 对齐，顺序随正式剧本。"""
+        project_path = await self._seed_narration(
+            tmp_path,
+            [
+                _script_plan_seg("E1S01", "原文甲。", duration=6, brk=True),
+                _script_plan_seg("E1S02", "原文乙！", duration=4),
+            ],
+        )
+        script_path = project_path / "scripts" / "episode_1.json"
+        script = json.loads(script_path.read_text(encoding="utf-8"))
+        script["segments"][0]["note"] = "用户备注"
+        _write_json(script_path, script)
+
+        visual_response = {
+            "title": "第一集",
+            "segments": [_visual_seg("E1S02", scene="乙画面"), _visual_seg("E1S01", scene="甲画面")],
+        }
+        generator = ScriptGenerator(
+            project_path,
+            generator=_fake_text_generator(json.dumps(visual_response, ensure_ascii=False)),
+            config_resolver=_resolver(),
+        )
+        output = await generator.generate(1)
+        merged = json.loads(output.read_text(encoding="utf-8"))["segments"]
 
         assert [s["segment_id"] for s in merged] == ["E1S01", "E1S02"]
         assert merged[0]["novel_text"] == "原文甲。"
         assert merged[0]["duration_seconds"] == 6
         assert merged[0]["segment_break"] is True
         assert merged[0]["note"] == "用户备注"
-        assert merged[1]["novel_text"] == "原文乙！"
-        assert merged[0]["image_prompt"]["scene"] == "画面"
-        assert merged[0]["video_prompt"]["action"] == "动作"
-
-    def test_merge_aligns_by_id_not_order(self):
-        """LLM 视觉层乱序也按 segment_id 对齐，顺序随正式剧本。"""
-        segments = [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S02", "乙")]
-        targets = _segment_targets(segments, ["E1S01", "E1S02"])
-        visual = [_visual_seg("E1S02", scene="乙画面"), _visual_seg("E1S01", scene="甲画面")]
-
-        merged = ScriptGenerator._merge_visual_layer(targets, visual, 1)
-
-        assert [s["segment_id"] for s in merged] == ["E1S01", "E1S02"]
         assert merged[0]["image_prompt"]["scene"] == "甲画面"
+        assert merged[0]["video_prompt"]["action"] == "动作"
+        assert merged[1]["novel_text"] == "原文乙！"
         assert merged[1]["image_prompt"]["scene"] == "乙画面"
 
-    def test_merge_returns_only_the_authored_entries(self):
-        segments = [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S02", "乙")]
-        targets = _segment_targets(segments, ["E1S02"])
-
-        merged = ScriptGenerator._merge_visual_layer(targets, [_visual_seg("E1S02")], 1)
-
-        assert [s["segment_id"] for s in merged] == ["E1S02"]
-
-    def test_missing_visual_segment_raises(self):
-        segments = [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S02", "乙")]
-        targets = _segment_targets(segments, ["E1S01", "E1S02"])
-        with pytest.raises(ValueError, match="E1S02"):
-            ScriptGenerator._merge_visual_layer(targets, [_visual_seg("E1S01")], 1)
-
-    def test_visual_segment_outside_the_targets_raises(self):
-        segments = [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S02", "乙")]
-        targets = _segment_targets(segments, ["E1S01"])
-        with pytest.raises(ValueError, match="E1S02"):
-            ScriptGenerator._merge_visual_layer(targets, [_visual_seg("E1S01"), _visual_seg("E1S02")], 1)
-
-    def test_duplicate_visual_segment_raises(self):
-        segments = [_script_plan_seg("E1S01", "甲")]
-        targets = _segment_targets(segments, ["E1S01"])
-        with pytest.raises(ValueError, match="E1S01"):
-            ScriptGenerator._merge_visual_layer(targets, [_visual_seg("E1S01"), _visual_seg("E1S01")], 1)
+    @pytest.mark.parametrize(
+        ("entry_ids", "returned_ids", "expected_id"),
+        [
+            (["E1S01", "E1S02"], ["E1S01"], "E1S02"),
+            (["E1S01"], ["E1S01", "E1S02"], "E1S02"),
+            (["E1S01"], ["E1S01", "E1S01"], "E1S01"),
+        ],
+        ids=["missing_visual", "extra_visual_outside_targets", "duplicate_visual"],
+    )
+    async def test_visual_layer_id_mismatch_raises(
+        self, tmp_path, video_request_facts, entry_ids: list[str], returned_ids: list[str], expected_id: str
+    ):
+        project_path = await self._seed_narration(
+            tmp_path,
+            [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S02", "乙")],
+        )
+        response = {"title": "第一集", "segments": [_visual_seg(sid) for sid in returned_ids]}
+        generator = ScriptGenerator(
+            project_path,
+            generator=_fake_text_generator(json.dumps(response, ensure_ascii=False)),
+            config_resolver=_resolver(),
+        )
+        with pytest.raises(ValueError, match=expected_id):
+            await generator.generate(1, entry_ids=entry_ids, rewrite=True)
 
 
 class TestLoadNarrationScriptPlan:
-    """script_plan 结构化中间文件 script_plan_segments.json 的读取与校验。"""
+    """narration script_plan_segments.json 经内容确认转换入口的读取与校验。"""
 
     @staticmethod
-    def _script_plan_path(sg: ScriptGenerator, episode: int) -> Path:
-        return sg.project_path / "drafts" / f"episode_{episode}" / "script_plan_segments.json"
-
-    def _write(self, sg: ScriptGenerator, episode: int, payload: dict) -> None:
-        path = self._script_plan_path(sg, episode)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        _activate_project_artifacts(sg.project_path, episode)
-
-    def test_loads_structured_segments_verbatim(self, tmp_path):
-        sg = _bare_generator(tmp_path)
-        self._write(
-            sg,
-            1,
+    def _narration_project(tmp_path: Path) -> Path:
+        project_path = tmp_path / "projects" / "demo"
+        _write_project_json(
+            project_path,
             {
-                "episode": 1,
-                "segments": [
-                    _script_plan_seg("E1S01", "第一段原文，逐字保留。", duration=6, brk=True),
-                    _script_plan_seg("E1S02", "第二段原文！"),
+                "title": "项目",
+                "content_mode": "narration",
+                "episodes": [
+                    {"episode": n, "title": f"第{n}集", "script_file": f"scripts/episode_{n}.json"} for n in (1, 2)
                 ],
             },
         )
-        segments = sg._load_narration_script_plan(1, [4, 6, 8])
+        return project_path
+
+    async def test_materializes_structured_segments_verbatim_including_empty_asset_arrays(
+        self, tmp_path, video_request_facts
+    ):
+        project_path = self._narration_project(tmp_path)
+        _write_script_plan_json(
+            project_path,
+            1,
+            [
+                _script_plan_seg(
+                    "E1S01", "第一段原文，逐字保留。", duration=6, brk=True, characters=[], scenes=[], props=[]
+                ),
+                _script_plan_seg("E1S02", "第二段原文！"),
+            ],
+        )
+        payload = await _materialized_script(project_path, 1)
+        segments = payload["segments"]
         assert [s["segment_id"] for s in segments] == ["E1S01", "E1S02"]
         assert segments[0]["novel_text"] == "第一段原文，逐字保留。"
         assert segments[0]["duration_seconds"] == 6
         assert segments[0]["segment_break"] is True
-
-    def test_missing_json_without_legacy_md_raises(self, tmp_path):
-        sg = _bare_generator(tmp_path)
-        with pytest.raises(FileNotFoundError, match=re.escape("script_plan_segments.json")):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_legacy_md_only_raises_rerun_hint(self, tmp_path):
-        """仅有结构化前的旧 script_plan_segments.md：明确要求重跑拆分，不读旧 md。"""
-        sg = _bare_generator(tmp_path)
-        legacy = sg.project_path / "drafts" / "episode_1" / "script_plan_segments.md"
-        legacy.parent.mkdir(parents=True, exist_ok=True)
-        legacy.write_text("| 片段 | 原文 |\n| G01 | 旧表 |", encoding="utf-8")
-        with pytest.raises(FileNotFoundError, match="generate_script_plan"):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_malformed_json_raises(self, tmp_path):
-        sg = _bare_generator(tmp_path)
-        path = self._script_plan_path(sg, 1)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{not json", encoding="utf-8")
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json 解析失败"):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_invalid_structure_missing_novel_text_raises(self, tmp_path):
-        sg = _bare_generator(tmp_path)
-        self._write(sg, 1, {"segments": [{"segment_id": "E1S01", "duration_seconds": 4}]})
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json 结构校验失败"):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_duplicate_segment_id_raises(self, tmp_path):
-        sg = _bare_generator(tmp_path)
-        self._write(sg, 1, {"segments": [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S01", "乙")]})
-        with pytest.raises(ValueError, match=r"segment_id 重复"):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_post_rewrite_collision_raises(self, tmp_path):
-        """原始 id 互异但改写 episode 前缀后相撞（E1S02 与 E2S02 在 ep2 都成 E2S02）→ fail-loud。"""
-        sg = _bare_generator(tmp_path)
-        self._write(sg, 2, {"segments": [_script_plan_seg("E1S02", "甲"), _script_plan_seg("E2S02", "乙")]})
-        with pytest.raises(ValueError, match=r"segment_id 改写到 episode=2 后重复"):
-            sg._load_narration_script_plan(2, [4, 6, 8])
-
-    def test_duration_outside_supported_raises(self, tmp_path):
-        sg = _bare_generator(tmp_path)
-        self._write(sg, 1, {"segments": [_script_plan_seg("E1S01", "甲", duration=5)]})
-        with pytest.raises(ValueError, match="duration"):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_empty_segments_raises(self, tmp_path):
-        sg = _bare_generator(tmp_path)
-        self._write(sg, 1, {"segments": []})
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json segments 为空"):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_missing_asset_arrays_raises(self, tmp_path):
-        """script_plan 资产字段必填：漏写 characters_in_segment/scenes/props → fail-loud（不静默补 []）。"""
-        sg = _bare_generator(tmp_path)
-        self._write(sg, 1, {"segments": [{"segment_id": "E1S01", "novel_text": "甲", "duration_seconds": 4}]})
-        with pytest.raises(ValueError, match=r"script_plan_segments\.json 结构校验失败"):
-            sg._load_narration_script_plan(1, [4, 6, 8])
-
-    def test_explicit_empty_asset_arrays_pass(self, tmp_path):
-        """无资产时显式写 [] 合法，通过校验。"""
-        sg = _bare_generator(tmp_path)
-        self._write(sg, 1, {"segments": [_script_plan_seg("E1S01", "甲", characters=[], scenes=[], props=[])]})
-        segments = sg._load_narration_script_plan(1, [4, 6, 8])
         assert segments[0]["characters_in_segment"] == []
+
+    @pytest.mark.parametrize(
+        ("write_legacy_md", "expected_match"),
+        [
+            (False, re.escape("script_plan_segments.json")),
+            (True, "generate_script_plan"),
+        ],
+        ids=["missing_json", "legacy_md_only_prompts_rerun"],
+    )
+    async def test_missing_structured_plan_raises(
+        self, tmp_path, video_request_facts, write_legacy_md: bool, expected_match: str
+    ):
+        project_path = self._narration_project(tmp_path)
+        if write_legacy_md:
+            _write(project_path / "drafts" / "episode_1" / "script_plan_segments.md", "| 片段 | 原文 |\n| G01 | 旧表 |")
+        generator = ScriptGenerator(project_path, config_resolver=_resolver())
+        with pytest.raises(FileNotFoundError, match=expected_match):
+            await generator.materialize_script_plan(
+                1,
+                expected_plan_revision="sha256-v1:" + "0" * 64,
+                expected_script_fingerprint=None,
+                project_update=lambda _p: None,
+            )
+
+    @pytest.mark.parametrize(
+        ("episode", "raw_payload", "expected_match"),
+        [
+            pytest.param(1, "{not json", r"script_plan_segments\.json 解析失败", id="malformed_json"),
+            pytest.param(
+                1,
+                {"segments": [{"segment_id": "E1S01", "duration_seconds": 4}]},
+                r"script_plan_segments\.json 结构校验失败",
+                id="missing_novel_text",
+            ),
+            pytest.param(
+                1,
+                {"segments": [_script_plan_seg("E1S01", "甲"), _script_plan_seg("E1S01", "乙")]},
+                r"segment_id 重复",
+                id="duplicate_segment_id",
+            ),
+            pytest.param(
+                2,
+                {"segments": [_script_plan_seg("E1S02", "甲"), _script_plan_seg("E2S02", "乙")]},
+                r"segment_id 改写到 episode=2 后重复",
+                id="post_rewrite_collision",
+            ),
+            pytest.param(
+                1,
+                {"segments": [_script_plan_seg("E1S01", "甲", duration=5)]},
+                "duration",
+                id="duration_outside_supported",
+            ),
+            pytest.param(1, {"segments": []}, r"script_plan_segments\.json segments 为空", id="empty_segments"),
+            pytest.param(
+                1,
+                {"segments": [{"segment_id": "E1S01", "novel_text": "甲", "duration_seconds": 4}]},
+                r"script_plan_segments\.json 结构校验失败",
+                id="missing_asset_arrays",
+            ),
+        ],
+    )
+    async def test_invalid_narration_plan_raises(
+        self, tmp_path, video_request_facts, episode: int, raw_payload: str | dict, expected_match: str
+    ):
+        project_path = self._narration_project(tmp_path)
+        plan_file = project_path / "drafts" / f"episode_{episode}" / "script_plan_segments.json"
+        if isinstance(raw_payload, str):
+            _write(plan_file, raw_payload)
+            _activate_project_artifacts(project_path, episode)
+        else:
+            _write(plan_file, json.dumps(raw_payload, ensure_ascii=False))
+            _activate_project_artifacts(project_path, episode)
+        generator = ScriptGenerator(project_path, config_resolver=_resolver())
+        with pytest.raises(ValueError, match=expected_match):
+            await _materialize(generator, episode)
 
 
 class TestLoadReferenceScriptPlan:
-    """script_plan 结构化中间文件 script_plan_reference_units.json 的读取与校验。"""
+    """reference_video script_plan_reference_units.json 经内容确认转换入口的读取、校验与收编迁移。"""
 
     @staticmethod
-    def _script_plan_path(sg: ScriptGenerator, episode: int) -> Path:
-        return sg.project_path / "drafts" / f"episode_{episode}" / "script_plan_reference_units.json"
+    def _reference_project(tmp_path: Path) -> Path:
+        project_path = tmp_path / "projects" / "demo"
+        _write_project_json(
+            project_path,
+            {
+                "title": "项目",
+                "content_mode": "narration",
+                "generation_mode": "reference_video",
+                "episodes": [
+                    {"episode": n, "title": f"第{n}集", "script_file": f"scripts/episode_{n}.json"} for n in (1, 2)
+                ],
+            },
+        )
+        return project_path
 
     @staticmethod
-    def _generator(tmp_path: Path, project_extra: dict | None = None) -> ScriptGenerator:
-        """参考生视频项目：script_plan 的规范位置随 generation_mode 变，登记也据此定位。"""
-        return _bare_generator(tmp_path, {"generation_mode": "reference_video", **(project_extra or {})})
-
-    def _write(self, sg: ScriptGenerator, episode: int, payload: dict) -> None:
-        path = self._script_plan_path(sg, episode)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        _activate_project_artifacts(sg.project_path, episode)
+    def _write_plan(project_path: Path, episode: int, payload: dict) -> Path:
+        path = project_path / "drafts" / f"episode_{episode}" / "script_plan_reference_units.json"
+        _write(path, json.dumps(payload, ensure_ascii=False))
+        _activate_project_artifacts(project_path, episode)
+        return path
 
     @staticmethod
     def _unit(unit_id: str, *, duration: int = 6) -> dict:
         return {"unit_id": unit_id, "text": "甲走进屋子", "duration_seconds": duration}
 
-    def test_loads_structured_units_verbatim(self, tmp_path):
-        sg = self._generator(tmp_path)
-        self._write(sg, 1, {"units": [self._unit("E1U01"), self._unit("E1U02", duration=8)]})
-        units = sg._load_reference_script_plan(1, [4, 6, 8])
-        assert [u["unit_id"] for u in units] == ["E1U01", "E1U02"]
+    async def test_materializes_structured_units_verbatim(self, tmp_path, video_request_facts):
+        project_path = self._reference_project(tmp_path)
+        self._write_plan(project_path, 1, {"units": [self._unit("E1U01"), self._unit("E1U02", duration=8)]})
+        payload = await _materialized_script(project_path, 1)
+        assert [u["duration_seconds"] for u in payload["video_units"]] == [6, 8]
 
-    def test_duplicate_unit_id_raises(self, tmp_path):
-        sg = self._generator(tmp_path)
-        self._write(sg, 1, {"units": [self._unit("E1U01"), self._unit("E1U01")]})
-        with pytest.raises(ValueError, match=r"unit_id 重复"):
-            sg._load_reference_script_plan(1, [4, 6, 8])
+    @pytest.mark.parametrize(
+        ("episode", "units", "expected_match"),
+        [
+            (
+                1,
+                [
+                    {"unit_id": "E1U01", "text": "甲", "duration_seconds": 6},
+                    {"unit_id": "E1U01", "text": "甲", "duration_seconds": 6},
+                ],
+                r"unit_id 重复",
+            ),
+            (
+                2,
+                [
+                    {"unit_id": "E1U01", "text": "甲", "duration_seconds": 6},
+                    {"unit_id": "E2U01", "text": "甲", "duration_seconds": 6},
+                ],
+                r"unit_id 改写到 episode=2 后重复",
+            ),
+            (1, [], r"script_plan_reference_units\.json units 为空"),
+        ],
+        ids=["duplicate_unit_id", "post_rewrite_collision", "empty_units"],
+    )
+    async def test_invalid_reference_plan_raises(
+        self, tmp_path, video_request_facts, episode: int, units: list[dict], expected_match: str
+    ):
+        project_path = self._reference_project(tmp_path)
+        self._write_plan(project_path, episode, {"units": units})
+        with pytest.raises(ValueError, match=expected_match):
+            await _materialize(ScriptGenerator(project_path, config_resolver=_resolver()), episode)
 
-    def test_post_rewrite_collision_raises(self, tmp_path):
-        """原始 unit_id 互异但改写 episode 前缀后相撞（E1U01 与 E2U01 在 ep2 都成 E2U01）→ fail-loud。
+    async def test_strips_retired_duration_override_marker_and_persists_idempotently(
+        self, tmp_path, video_request_facts
+    ):
+        """存量草稿的退役 ``duration_override`` 标记被剥掉并就地回写；二次转换不再改动文件。"""
+        from lib.script.script_review import ScriptPlanWriteConflict
 
-        对应 lib/script/script_generator.py::_add_metadata 落盘前无条件改写 E\\d+ 前缀的既有行为：
-        LLM 若在 script_plan 混用集号前缀，需在 script_plan 读取侧提前拦截，不能拖到最终脚本静默落盘
-        （与 _load_narration_script_plan / _load_drama_script_plan_content 同口径）。
-        """
-        sg = self._generator(tmp_path)
-        self._write(sg, 2, {"units": [self._unit("E1U01"), self._unit("E2U01")]})
-        with pytest.raises(ValueError, match=r"unit_id 改写到 episode=2 后重复"):
-            sg._load_reference_script_plan(2, [4, 6, 8])
-
-    def test_loading_preserves_duration_for_per_unit_admission(self, tmp_path):
-        sg = self._generator(tmp_path)
-        self._write(sg, 1, {"units": [self._unit("E1U01", duration=5)]})
-        units = sg._load_reference_script_plan(1, [4, 6, 8])
-        assert units[0]["duration_seconds"] == 5
-
-    def test_strips_retired_duration_override_marker_and_persists(self, tmp_path):
-        """存量草稿的退役 ``duration_override`` 标记被剥掉并就地回写；二次加载不再触发。"""
-        sg = self._generator(tmp_path)
-        self._write(
-            sg,
+        project_path = self._reference_project(tmp_path)
+        plan_path = self._write_plan(
+            project_path,
             1,
             {
                 "units": [
@@ -1701,23 +1447,25 @@ class TestLoadReferenceScriptPlan:
                 ]
             },
         )
-        units = sg._load_reference_script_plan(1, [4, 6, 8])
-        assert units[0]["duration_seconds"] == 4
-        assert units[0]["text"] == "甲起身\n甲出门"
+        with pytest.raises(ScriptPlanWriteConflict):
+            await _materialize(ScriptGenerator(project_path, config_resolver=_resolver()), 1)
 
-        on_disk = json.loads(self._script_plan_path(sg, 1).read_text(encoding="utf-8"))
+        on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
         assert on_disk["units"][0]["duration_seconds"] == 4
+        assert on_disk["units"][0]["text"] == "甲起身\n甲出门"
         assert "duration_override" not in on_disk["units"][0]
 
-        before_second_load = self._script_plan_path(sg, 1).read_bytes()
-        sg._load_reference_script_plan(1, [4, 6, 8])
-        assert self._script_plan_path(sg, 1).read_bytes() == before_second_load
+        before_second_load = plan_path.read_bytes()
+        await _materialize(ScriptGenerator(project_path, config_resolver=_resolver()), 1)
+        assert plan_path.read_bytes() == before_second_load
 
-    def test_migration_clamps_sum_to_supported_slot(self, tmp_path, caplog):
-        """既有时长落在档位之外 → 按容量语义取档后落盘（此处 7 → 8），并落盘 + 记 warning。"""
-        sg = self._generator(tmp_path)
-        self._write(
-            sg,
+    async def test_migration_clamps_sum_to_supported_slot(self, tmp_path, video_request_facts, caplog):
+        """既有时长落在档位之外 → 按容量语义取档后落盘（此处 7 → 8），并记 warning。"""
+        from lib.script.script_review import ScriptPlanWriteConflict
+
+        project_path = self._reference_project(tmp_path)
+        plan_path = self._write_plan(
+            project_path,
             1,
             {
                 "units": [
@@ -1730,20 +1478,13 @@ class TestLoadReferenceScriptPlan:
                 ]
             },
         )
-        with caplog.at_level(logging.WARNING):
-            units = sg._load_reference_script_plan(1, [4, 6, 8])
-        assert units[0]["duration_seconds"] == 8
-        assert any("时长收编迁移" in r.message for r in caplog.records)
+        with caplog.at_level(logging.WARNING), pytest.raises(ScriptPlanWriteConflict):
+            await _materialize(ScriptGenerator(project_path, config_resolver=_resolver()), 1)
 
-        on_disk = json.loads(self._script_plan_path(sg, 1).read_text(encoding="utf-8"))
+        assert any("时长收编迁移" in r.message for r in caplog.records)
+        on_disk = json.loads(plan_path.read_text(encoding="utf-8"))
         assert on_disk["units"][0]["duration_seconds"] == 8
         assert "duration_override" not in on_disk["units"][0]
-
-    def test_empty_units_raises(self, tmp_path):
-        sg = self._generator(tmp_path)
-        self._write(sg, 1, {"units": []})
-        with pytest.raises(ValueError, match=r"script_plan_reference_units\.json units 为空"):
-            sg._load_reference_script_plan(1, [4, 6, 8])
 
 
 def _write_ad_project(project_path: Path, *, generation_mode: str = "storyboard", products: dict | None = None):
@@ -1903,7 +1644,7 @@ class TestAdScriptGeneration:
                 _ad_shot("E1S02", duration=6, section="demo", voiceover="30 秒，倒扣即干。"),
             ],
         }
-        fake = _FakeTextGenerator(json.dumps(response, ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(response, ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake)
 
         output_path = await generator.generate(1)
@@ -1920,13 +1661,13 @@ class TestAdScriptGeneration:
 
         project_path = tmp_path / "projects" / "demo"
         _write_ad_project(project_path)
-        fake = _FakeTextGenerator(json.dumps({"foo": "bar"}))
+        fake = _fake_text_generator(json.dumps({"foo": "bar"}))
         generator = ScriptGenerator(project_path, generator=fake)
 
         with pytest.raises(AdScriptRejected):
             await generator.generate(1)
 
-        schema = fake.backend.last_request.response_schema
+        schema = fake.requests[-1].response_schema
         assert isinstance(schema, type)
         assert issubclass(schema, AdEpisodeScript)
         duration_enums = [
@@ -1942,13 +1683,13 @@ class TestAdScriptGeneration:
 
         project_path = tmp_path / "projects" / "demo"
         _write_ad_project(project_path, generation_mode="reference_video")
-        fake = _FakeTextGenerator(json.dumps({"foo": "bar"}))
+        fake = _fake_text_generator(json.dumps({"foo": "bar"}))
         generator = ScriptGenerator(project_path, generator=fake)
 
         with pytest.raises(ValueError, match="广告参考剧本结构校验失败"):
             await generator.generate(1)
 
-        schema = fake.backend.last_request.response_schema
+        schema = fake.requests[-1].response_schema
         assert schema is AdReferenceFlatScript
         field_schemas = [
             props["duration_seconds"]
@@ -1965,7 +1706,7 @@ class TestAdScriptGeneration:
             "title": "速干杯短片",
             "shots": [_ad_shot("E3S01", duration=4)],
         }
-        fake = _FakeTextGenerator(json.dumps(response, ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(response, ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake)
 
         output_path = await generator.generate(1)
@@ -1974,37 +1715,30 @@ class TestAdScriptGeneration:
 
 
 class TestAdParseResponseDriftRecovery:
-    """代理网关不执行约束解码时的输出容错：枚举风格漂移归一 + title 缺失兜底。
-
-    复刻 2026-07-13 诊断日志捕获的失败形态：gemini 代理网关输出大写/小写蛇形枚举
-    （MEDIUM_SHOT / dolly_in）、dialogue 为 null、顶层 title 缺失，三次生成全部
-    折在 save_script 结构校验上。_parse_response 须把这类可挽救漂移归一后放行。
-    """
+    """代理网关不执行约束解码时的输出容错：枚举风格漂移归一 + dialogue null 归一 + title 缺失兜底。"""
 
     @staticmethod
     def _drifted_shot(shot_id: str, shot_type: str, camera_motion: str) -> dict:
         return {
             "shot_id": shot_id,
             "section": "hook",
-            "duration_seconds": 3,
+            "duration_seconds": 4,
             "voiceover_text": "开场口播",
             "image_prompt": {
-                "scene": "老伴在广场中央起舞",
+                "scene": "老伴在广场中央起舞" * 5,
                 "composition": {"shot_type": shot_type, "lighting": "夕阳侧光", "ambiance": "人群环绕"},
             },
             "video_prompt": {
-                "action": "旋转舞动",
+                "action": "旋转舞动，灯光洒在广场上" * 2,
                 "camera_motion": camera_motion,
                 "ambiance_audio": "广场音乐",
                 "dialogue": None,
             },
         }
 
-    def test_parse_response_recovers_drifted_payload_without_title(self, tmp_path):
+    async def test_generate_recovers_drifted_payload_without_title(self, tmp_path, video_request_facts):
         project_path = tmp_path / "projects" / "demo"
         _write_ad_project(project_path)
-        generator = ScriptGenerator(project_path)
-
         llm_response = json.dumps(
             {
                 "shots": [
@@ -2014,76 +1748,30 @@ class TestAdParseResponseDriftRecovery:
             },
             ensure_ascii=False,
         )
-        parsed = generator._parse_response(llm_response, 1)
+        generator = ScriptGenerator(project_path, generator=_fake_text_generator(llm_response))
 
-        assert parsed["title"] == ""
-        first, second = parsed["shots"]
+        output_path = await generator.generate(1)
+        saved = json.loads(output_path.read_text(encoding="utf-8"))
+
+        assert saved["title"] == ""
+        first, second = saved["shots"]
         assert first["image_prompt"]["composition"]["shot_type"] == "Medium Shot"
         assert first["video_prompt"]["camera_motion"] == "Zoom Out"
         assert first["video_prompt"]["dialogue"] == []
         assert second["image_prompt"]["composition"]["shot_type"] == "Medium Shot"
         assert second["video_prompt"]["camera_motion"] == "Static"
 
-    def test_parse_response_keeps_model_title_when_present(self, tmp_path):
-        project_path = tmp_path / "projects" / "demo"
-        _write_ad_project(project_path)
-        generator = ScriptGenerator(project_path)
-
-        llm_response = json.dumps(
-            {"title": "速干杯广场舞", "shots": [self._drifted_shot("E1S01", "Medium Shot", "Static")]},
-            ensure_ascii=False,
-        )
-        parsed = generator._parse_response(llm_response, 1)
-        assert parsed["title"] == "速干杯广场舞"
-
 
 class TestAdQualityProbe:
-    """ad 总时长偏差探针：仅日志 WARN，不阻断、不推前端。"""
+    """ad 质量与时长偏差探针：仅日志 WARN，不阻断落盘。"""
 
-    def _sg(self, tmp_path, *, target_duration: int = 30) -> ScriptGenerator:
-        project_path = tmp_path / "projects" / "demo"
-        _write_ad_project(project_path)
-        sg = ScriptGenerator.__new__(ScriptGenerator)
-        sg.generator = None
-        sg.project_path = project_path
-        sg.project_json = {
-            "content_mode": "ad",
-            "target_duration": target_duration,
-            "generation_mode": "storyboard",
-        }
-        sg.content_mode = "ad"
-        return sg
-
-    def _script(self, durations: list[int]) -> dict:
-        return {"shots": [_ad_shot(f"E1S{i:02d}", duration=d) for i, d in enumerate(durations, start=1)]}
-
-    def test_drift_above_threshold_warns(self, tmp_path, caplog):
-        sg = self._sg(tmp_path, target_duration=30)
-        with caplog.at_level("WARNING", logger="lib.script.script_generator"):
-            sg._quality_probe(self._script([4, 4]), episode=1)
-        assert any("target_duration drift" in r.message for r in caplog.records)
-
-    def test_drift_within_threshold_silent(self, tmp_path, caplog):
-        sg = self._sg(tmp_path, target_duration=30)
-        with caplog.at_level("WARNING", logger="lib.script.script_generator"):
-            sg._quality_probe(self._script([4, 6, 6, 6, 4, 6]), episode=1)
-        assert not any("target_duration drift" in r.message for r in caplog.records)
-
-    def test_short_prompt_probe_covers_shots(self, tmp_path, caplog):
-        sg = self._sg(tmp_path)
-        script = self._script([4])
-        script["shots"][0]["image_prompt"]["scene"] = "短"
-        with caplog.at_level("WARNING", logger="lib.script.script_generator"):
-            sg._quality_probe(script, episode=1)
-        assert any("quality probe" in r.message and "E1S01" in r.message for r in caplog.records)
-
-    async def test_save_not_blocked_by_drift(self, tmp_path, video_request_facts, caplog):
-        """偏差超阈值时保存照常成功（探针仅 WARN，不抛、不拒）。"""
+    async def test_drift_above_threshold_warns_without_blocking_save(self, tmp_path, video_request_facts, caplog):
         project_path = tmp_path / "projects" / "demo"
         _write_ad_project(project_path)
         response = {"title": "短片", "shots": [_ad_shot("E1S01", duration=4)]}
-        fake = _FakeTextGenerator(json.dumps(response, ensure_ascii=False))
-        generator = ScriptGenerator(project_path, generator=fake)
+        generator = ScriptGenerator(
+            project_path, generator=_fake_text_generator(json.dumps(response, ensure_ascii=False))
+        )
 
         with caplog.at_level("WARNING", logger="lib.script.script_generator"):
             output_path = await generator.generate(1)
@@ -2091,16 +1779,48 @@ class TestAdQualityProbe:
         assert output_path.exists()
         assert any("target_duration drift" in r.message for r in caplog.records)
 
+    async def test_drift_within_threshold_stays_silent(self, tmp_path, video_request_facts, caplog):
+        project_path = tmp_path / "projects" / "demo"
+        _write_ad_project(project_path)
+        shots = [_ad_shot(f"E1S{i:02d}", duration=d) for i, d in enumerate([4, 6, 6, 6, 4, 6], start=1)]
+        response = {"title": "短片", "shots": shots}
+        generator = ScriptGenerator(
+            project_path, generator=_fake_text_generator(json.dumps(response, ensure_ascii=False))
+        )
+
+        with caplog.at_level("WARNING", logger="lib.script.script_generator"):
+            await generator.generate(1)
+
+        assert not any("target_duration drift" in r.message for r in caplog.records)
+
+    async def test_short_prompt_probe_warns_with_shot_id(self, tmp_path, video_request_facts, caplog):
+        project_path = tmp_path / "projects" / "demo"
+        _write_ad_project(project_path)
+        shot = _ad_shot("E1S01", duration=4)
+        shot["image_prompt"]["scene"] = "短"
+        response = {"title": "短片", "shots": [shot]}
+        generator = ScriptGenerator(
+            project_path, generator=_fake_text_generator(json.dumps(response, ensure_ascii=False))
+        )
+
+        with caplog.at_level("WARNING", logger="lib.script.script_generator"):
+            await generator.generate(1)
+
+        assert any("quality probe" in r.message and "E1S01" in r.message for r in caplog.records)
+
 
 class TestAdAspectRatioFallback:
-    def test_ad_without_aspect_ratio_falls_back_to_portrait(self, tmp_path):
+    async def test_ad_without_aspect_ratio_falls_back_to_portrait(self, tmp_path, video_request_facts):
         """ad 项目缺 aspect_ratio 时回退 9:16 竖屏（与创建向导默认一致）。"""
-        sg = ScriptGenerator.__new__(ScriptGenerator)
-        sg.generator = None
-        sg.project_path = tmp_path
-        sg.project_json = {"content_mode": "ad"}
-        sg.content_mode = "ad"
-        assert sg._resolve_aspect_ratio() == "9:16"
+        project_path = tmp_path / "projects" / "demo"
+        _write_ad_project(project_path)
+        project_file = project_path / "project.json"
+        payload = json.loads(project_file.read_text(encoding="utf-8"))
+        del payload["aspect_ratio"]
+        _write_json(project_file, payload)
+
+        prompt = await ScriptGenerator(project_path).build_prompt(1)
+        assert "9:16" in prompt
 
 
 class TestAdReferenceSkeletonUnity:
@@ -2116,7 +1836,7 @@ class TestAdReferenceSkeletonUnity:
                 {"duration_seconds": 5, "text": "镜头1：@[小美] 举起 @[速干杯]\n@[小美]：{现在就试试。}"},
             ],
         }
-        fake = _FakeTextGenerator(json.dumps(response, ensure_ascii=False))
+        fake = _fake_text_generator(json.dumps(response, ensure_ascii=False))
         generator = ScriptGenerator(project_path, generator=fake)
 
         output_path = await generator.generate(1)
@@ -2134,7 +1854,7 @@ class TestAdReferenceSkeletonUnity:
         project_path = tmp_path / "projects" / "demo"
         _write_ad_project(project_path, generation_mode="reference_video")
         text = "镜头1：@[小美] 举起 @[速干杯]\n@[小美]：{试试这一杯。}\n{旁白补充卖点。}"
-        fake = _FakeTextGenerator(
+        fake = _fake_text_generator(
             json.dumps({"title": "混合发声", "units": [{"duration_seconds": 8, "text": text}]}, ensure_ascii=False)
         )
         generator = ScriptGenerator(project_path, generator=fake)
