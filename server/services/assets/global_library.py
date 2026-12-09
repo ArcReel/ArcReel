@@ -797,8 +797,10 @@ async def apply_global_assets_to_project_service(
                                 return {}, missing_reason
                             if rel_path in staged:
                                 continue
+                            ext = src.suffix.lower() or (".wav" if missing_reason == "audio_missing" else ".png")
+                            dst = stage_dir / f"{file_idx}{ext}"
                             try:
-                                content = src.read_bytes()
+                                src_file = src.open("rb")
                             except OSError as exc:
                                 logger.warning(
                                     "apply_to_project: asset %s file unreadable (%s): %s (%s)",
@@ -808,9 +810,22 @@ async def apply_global_assets_to_project_service(
                                     exc,
                                 )
                                 return {}, missing_reason
-                            ext = src.suffix.lower() or (".wav" if missing_reason == "audio_missing" else ".png")
-                            dst = stage_dir / f"{file_idx}{ext}"
-                            dst.write_bytes(content)
+                            with src_file, dst.open("wb") as dst_file:
+                                while True:
+                                    try:
+                                        chunk = src_file.read(64 * 1024)
+                                    except OSError as exc:
+                                        logger.warning(
+                                            "apply_to_project: asset %s file unreadable (%s): %s (%s)",
+                                            asset_row.id,
+                                            missing_reason,
+                                            rel_path,
+                                            exc,
+                                        )
+                                        return {}, missing_reason
+                                    if not chunk:
+                                        break
+                                    dst_file.write(chunk)
                             staged[rel_path] = dst
                         return staged, None
 
