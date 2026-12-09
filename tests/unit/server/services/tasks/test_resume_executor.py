@@ -1,11 +1,4 @@
-"""Resume executor 单元测试。
-
-关注点：
-- resume_executor 直接调 generator.resume_video_async（→ backend.resume_video），
-  而不是 generate_video_async（→ backend.generate），避免重复扣费。
-- 跳过 storyboard / reference 本地文件存在性校验——provider 端 job 已经在跑。
-- ResumeExpiredError 沿调用链上抛由 worker mark_failed 时识别。
-"""
+"""Focused unit tests for resume_executor contracts not covered by full-chain integration tests."""
 
 import tempfile
 from pathlib import Path
@@ -14,22 +7,28 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from arcreel_market_core.video_backend_contract import ResumeExpiredError
+from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError, ResumeExpiredError
 from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
 from lib.artifacts.version_manager import PaidVersionCommit
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
+from lib.config.resolver import ProviderModel
 from lib.infra.content_digest import canonical_json_digest
 from lib.script.reference_video.execution_checkpoint import (
+    ReferenceExecutionIdentityError,
+    ReferenceSubmissionCheckpoint,
     StagedProviderMedia,
     StoryboardSubmissionCheckpoint,
 )
+from server.services.tasks import resume_executor
+from server.services.tasks.generation_context import GenerationContext, SubmittedVideoLaneRequest, VideoLaneResult
+from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.fakes import use_project_manager, use_video_thumbnail_extractor, write_backend_output
 
 
-class _FakeProjectManager:
-    def __init__(self, project_path: Path, project: dict[str, Any]) -> None:
+class _StubPM:
+    def __init__(self, project_path: Path) -> None:
         self.project_path = project_path
-        self.project = project
+        self.project: dict[str, Any] = {"content_mode": "narration", "default_duration": 8, "aspect_ratio": "9:16"}
         self.scene_assets: list[dict[str, Any]] = []
 
     def load_project(self, _project_name: str) -> dict[str, Any]:
@@ -42,26 +41,25 @@ class _FakeProjectManager:
         self.scene_assets.append(kwargs)
 
 
-class _FakeGenerator:
-    """模拟 MediaGenerator：resume_video_async 可控、versions 提供历史查询。"""
-
-    def __init__(self, *, raises: Exception | None = None) -> None:
+class _StubGenerator:
+    def __init__(self, *, raises: Exception | None = None, warning: dict[str, Any] | None = None) -> None:
         self.resume_calls: list[dict[str, Any]] = []
         self.raises = raises
+        self.warning = warning
         self.versions = self
 
     async def resume_video_async(self, **kwargs: Any) -> tuple[Path, int, Any, str | None]:
         self.resume_calls.append(kwargs)
+        if self.warning is not None:
+            kwargs["warnings"].append(self.warning)
         if self.raises is not None:
             raise self.raises
         output_path = kwargs.get("output_path") or Path(tempfile.gettempdir()) / "video.mp4"
         await write_backend_output(output_path, b"paid-resume-video")
-        prepare = kwargs.get("before_formal_commit")
-        if prepare is not None:
-            metadata = {key: value for key, value in kwargs.items() if key.startswith(("execution_", "artifact_"))}
+        if (prepare := kwargs.get("before_formal_commit")) is not None:
+            metadata = {k: v for k, v in kwargs.items() if k.startswith(("execution_", "artifact_"))}
             await prepare(output_path, int(kwargs.get("duration_seconds") or 8), metadata)
-        commit = kwargs.get("commit_formal_output")
-        if commit is not None:
+        if (commit := kwargs.get("commit_formal_output")) is not None:
             commit.outcome = PaidVersionCommit(version=3, selected=True)
         return output_path, 3, None, "video-uri-xyz"
 
@@ -69,42 +67,7 @@ class _FakeGenerator:
         return {"versions": [{"created_at": "2026-05-26T00:00:00Z"}]}
 
 
-@pytest.fixture
-def fake_pm(tmp_path: Path) -> _FakeProjectManager:
-    project_path = tmp_path / "projects" / "demo"
-    (project_path / "videos").mkdir(parents=True, exist_ok=True)
-    (project_path / "thumbnails").mkdir(parents=True, exist_ok=True)
-    return _FakeProjectManager(
-        project_path=project_path,
-        project={"content_mode": "narration", "default_duration": 8, "aspect_ratio": "9:16"},
-    )
-
-
-@pytest.fixture
-def video_task() -> dict[str, Any]:
-    task = {
-        "task_id": "T-1",
-        "task_type": "video",
-        "media_type": "video",
-        "project_name": "demo",
-        "resource_id": "E1S01",
-        "provider_id": "openai",
-        "provider_job_id": "openai-job-1",
-        "script_file": "episode_1.json",
-        "payload": {"script_file": "episode_1.json", "prompt": "p"},
-    }
-    task["execution_checkpoint_json"] = _storyboard_checkpoint_json()
-    return task
-
-
-def _storyboard_checkpoint_json(
-    *,
-    task_id: str = "T-1",
-    provider_id: str = "openai",
-    provider_model_id: str = "sora-2",
-    backend_model_id: str = "sora-2",
-    endpoint_guard: str | None = None,
-) -> dict[str, Any]:
+def _storyboard_checkpoint(*, provider_id: str = "openai", endpoint_guard: str | None = None) -> dict[str, Any]:
     media = StagedProviderMedia(
         index=0,
         role="start_image",
@@ -112,7 +75,7 @@ def _storyboard_checkpoint_json(
         logical_name="E1S01",
         kind="first_frame",
         source_locator="storyboards/scene_E1S01.png",
-        staged_locator=f".arcreel/tasks/{task_id}/provider_media/000-start_image.png",
+        staged_locator=".arcreel/tasks/T-1/provider_media/000-start_image.png",
         sha256="a" * 64,
         size_bytes=1,
     )
@@ -128,19 +91,17 @@ def _storyboard_checkpoint_json(
     )
     speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
     duration = ArtifactBasis.build(
-        "artifact-speech/video-duration",
-        kind_version=1,
-        inputs={"request_duration_seconds": 8},
+        "artifact-speech/video-duration", kind_version=1, inputs={"request_duration_seconds": 8}
     )
     return StoryboardSubmissionCheckpoint.create(
-        task_id=task_id,
+        task_id="T-1",
         project_name="demo",
         script_file="episode_1.json",
         unit_id="E1S01",
         generation_type="i2v",
         provider_id=provider_id,
-        provider_model_id=provider_model_id,
-        backend_model_id=backend_model_id,
+        provider_model_id="sora-2",
+        backend_model_id="sora-2",
         endpoint_guard=endpoint_guard,
         prompt="p",
         duration_seconds=8,
@@ -167,395 +128,7 @@ def _storyboard_checkpoint_json(
     ).to_dict()
 
 
-def _fake_video_context(
-    fake_generator: _FakeGenerator,
-    *,
-    endpoint: str | None = None,
-    provider_id: str = "openai",
-    provider_model_id: str = "sora-2",
-    backend_model_id: str = "sora-2",
-):
-    """把 fake generator 包成 GenerationContext。
-
-    video lane 必须声明：resume 除 generator 外还读 ``ctx.video.endpoint`` 做 endpoint 比对，
-    与生产路径（``video=VideoLaneRequest()``）一致。
-    """
-    from lib.config.resolver import ProviderModel
-    from server.services.tasks.generation_context import GenerationContext, VideoLaneResult
-
-    return GenerationContext(
-        generator=fake_generator,
-        video_lane=VideoLaneResult(
-            provider_model=ProviderModel(provider_id, provider_model_id),
-            backend_name="openai",
-            backend_model=backend_model_id,
-            resolution="720p",
-            endpoint=endpoint,
-        ),
-    )
-
-
-def _patch_resume_executor_deps(
-    monkeypatch,
-    fake_pm: _FakeProjectManager,
-    fake_generator: _FakeGenerator,
-    *,
-    endpoint: str | None = None,
-    provider_id: str = "openai",
-    provider_model_id: str = "sora-2",
-    backend_model_id: str = "sora-2",
-) -> None:
-    """同时 patch resume_executor 的 pm/generator 来源——它从 generation_tasks 顶层 re-import。"""
-    from server.services.tasks import resume_executor
-
-    monkeypatch.setattr(resume_executor, "get_project_manager", lambda: fake_pm)
-    monkeypatch.setattr(
-        resume_executor,
-        "resolve_generation_context",
-        AsyncMock(
-            return_value=_fake_video_context(
-                fake_generator,
-                endpoint=endpoint,
-                provider_id=provider_id,
-                provider_model_id=provider_model_id,
-                backend_model_id=backend_model_id,
-            )
-        ),
-    )
-    use_project_manager(monkeypatch, fake_pm)
-
-    async def _fake_thumb(*_args, **_kwargs):
-        return False
-
-    use_video_thumbnail_extractor(monkeypatch, _fake_thumb)
-
-
-def _with_storyboard_identity(
-    task: dict[str, Any],
-    *,
-    provider_id: str,
-    endpoint_guard: str | None,
-) -> dict[str, Any]:
-    return {
-        **task,
-        "provider_id": provider_id,
-        "execution_checkpoint_json": _storyboard_checkpoint_json(
-            provider_id=provider_id,
-            endpoint_guard=endpoint_guard,
-        ),
-    }
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_video_calls_backend_resume_directly(monkeypatch, fake_pm, video_task):
-    """resume_executor 调 generator.resume_video_async（间接走 backend.resume_video），而非 generate。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    video_task["payload"].update(
-        {
-            "prompt": "stale enqueue prompt",
-            "duration_seconds": 12,
-            "video_provider_i2v": "grok/grok-imagine-video",
-        }
-    )
-    fake_pm.project.update({"default_duration": 12, "aspect_ratio": "16:9"})
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    result = await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    assert len(fake_gen.resume_calls) == 1
-    call = fake_gen.resume_calls[0]
-    assert call["job_id"] == "openai-job-1"
-    assert call["resource_type"] == "videos"
-    assert call["resource_id"] == "E1S01"
-    assert call["task_id"] == "T-1"
-    assert call["prompt"] == "p"
-    assert call["duration_seconds"] == 8
-    assert call["aspect_ratio"] == "9:16"
-    assert call["resolution"] == "720p"
-    assert call["generate_audio"] is True
-    assert call["formal_output"] is True
-    assert "api_call_id" not in call
-    assert call["execution_provider_id"] == "openai"
-    assert call["execution_provider_model_id"] == "sora-2"
-    assert call["execution_backend_model_id"] == "sora-2"
-    assert call["execution_visual_basis_digest"] == "b" * 64
-    checkpoint = StoryboardSubmissionCheckpoint.from_json(video_task["execution_checkpoint_json"])
-    assert checkpoint.artifact_visual_basis is not None
-    assert checkpoint.artifact_currency is not None
-    assert call["artifact_video_currency"] == checkpoint.artifact_currency.to_dict()
-    assert call["execution_provider_media"][0]["source_locator"] == "storyboards/scene_E1S01.png"
-    assert result["resource_type"] == "videos"
-    assert result["file_path"] == "videos/scene_E1S01.mp4"
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_carries_backend_warnings_into_the_result(monkeypatch, fake_pm, video_task):
-    """续跑期 backend 产生的提示要落到任务 result 上。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    warning = {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final.mp4"}}
-
-    class _WarningGenerator(_FakeGenerator):
-        async def resume_video_async(self, **kwargs: Any) -> tuple[Path, int, Any, str | None]:
-            kwargs["warnings"].append(warning)
-            return await super().resume_video_async(**kwargs)
-
-    _patch_resume_executor_deps(monkeypatch, fake_pm, _WarningGenerator())
-
-    result = await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    assert result["warnings"] == [warning]
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_skips_storyboard_check(monkeypatch, fake_pm, video_task):
-    """resume 路径不读 storyboard 本地文件——即使 storyboard 不存在也能成功。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    storyboard_dir = fake_pm.project_path / "storyboards"
-    if storyboard_dir.exists():
-        for f in storyboard_dir.glob("*.png"):
-            f.unlink()
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    result = await execute_resume_video_task(video_task, job_id="openai-job-1")
-    assert result["file_path"] == "videos/scene_E1S01.mp4"
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_writes_scene_asset(monkeypatch, fake_pm, video_task):
-    """resume 成功后写 scene asset（video_clip + video_uri）。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    asset_types = {a["asset_type"] for a in fake_pm.scene_assets}
-    assert "video_clip" in asset_types
-    assert "video_uri" in asset_types
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_expired_propagates(monkeypatch, fake_pm, video_task):
-    """backend.resume_video raise ResumeExpiredError → resume_executor 不吞，往上抛。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator(raises=ResumeExpiredError(job_id="openai-job-1", provider="openai"))
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    with pytest.raises(ResumeExpiredError):
-        await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_declares_video_lane_only(monkeypatch, fake_pm, video_task):
-    """resume_executor 只声明 video lane、不声明 image lane —— 不构造 image backend，
-    image 配置坏不影响接续（等价于旧 require_image_backend=False 的意图）。"""
-    from server.services.tasks import resume_executor
-    from server.services.tasks.generation_context import SubmittedVideoLaneRequest
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    monkeypatch.setattr(resume_executor, "get_project_manager", lambda: fake_pm)
-    use_project_manager(monkeypatch, fake_pm)
-
-    async def _fake_thumb(*_args, **_kwargs):
-        return False
-
-    use_video_thumbnail_extractor(monkeypatch, _fake_thumb)
-
-    captured: dict[str, Any] = {}
-
-    async def _capturing_resolve_context(*args: Any, **kwargs: Any) -> Any:
-        captured["kwargs"] = kwargs
-        return _fake_video_context(fake_gen)
-
-    monkeypatch.setattr(resume_executor, "resolve_generation_context", _capturing_resolve_context)
-
-    await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    assert isinstance(captured["kwargs"].get("video"), SubmittedVideoLaneRequest)
-    assert captured["kwargs"].get("image") is None
-    assert captured["kwargs"].get("audio") is None
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_emits_project_change_batch(monkeypatch, fake_pm, video_task):
-    """resume 成功后同步触发 emit_generation_success_batch（推 SSE 给前端）。"""
-    from server.services.tasks import resume_executor
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    calls: list[dict[str, Any]] = []
-
-    def _capture(**kwargs: Any) -> None:
-        calls.append(kwargs)
-
-    monkeypatch.setattr(resume_executor, "emit_generation_success_batch", _capture)
-
-    await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    assert len(calls) == 1
-    call = calls[0]
-    assert call["task_type"] == "video"
-    assert call["project_name"] == "demo"
-    assert call["resource_id"] == "E1S01"
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_failure_does_not_emit(monkeypatch, fake_pm, video_task):
-    """resume 抛错时不应 emit batch（finalize 未跑成功）。"""
-    from server.services.tasks import resume_executor
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator(raises=RuntimeError("backend boom"))
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    calls: list[dict[str, Any]] = []
-    monkeypatch.setattr(resume_executor, "emit_generation_success_batch", lambda **kwargs: calls.append(kwargs))
-
-    with pytest.raises(RuntimeError):
-        await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    assert calls == []
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_releases_selection_guard_when_generator_fails_after_prepare(
-    monkeypatch,
-    fake_pm,
-    video_task,
-):
-    from server.services.tasks import resume_executor
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    class _FailAfterPrepareGenerator(_FakeGenerator):
-        async def resume_video_async(self, **kwargs: Any) -> tuple[Path, int, Any, str | None]:
-            self.resume_calls.append(kwargs)
-            prepare = kwargs["before_formal_commit"]
-            await prepare(
-                Path(tempfile.gettempdir()) / "video.mp4",
-                int(kwargs["duration_seconds"]),
-                {"execution_script_file": kwargs["execution_script_file"]},
-            )
-            raise RuntimeError("commit failed after selection preparation")
-
-    class _GuardedCommitter:
-        instance: _GuardedCommitter | None = None
-
-        def __init__(self, **_kwargs: Any) -> None:
-            self.guard_active = False
-            type(self).instance = self
-
-        async def prepare_selection(self, *_args: Any, **_kwargs: Any) -> None:
-            self.guard_active = True
-
-        async def release_admission_guard(self) -> None:
-            self.guard_active = False
-
-    fake_gen = _FailAfterPrepareGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-    monkeypatch.setattr(resume_executor, "VideoArtifactCommitter", _GuardedCommitter)
-
-    with pytest.raises(RuntimeError, match="commit failed after selection preparation"):
-        await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    assert _GuardedCommitter.instance is not None
-    assert not _GuardedCommitter.instance.guard_active
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_accepts_float_string_duration(monkeypatch, fake_pm):
-    """Resume ignores legacy payload duration and uses the strict checkpoint value."""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    task = {
-        "task_id": "T-float",
-        "task_type": "video",
-        "media_type": "video",
-        "project_name": "demo",
-        "resource_id": "E1S01",
-        "provider_id": "openai",
-        "provider_job_id": "openai-job-1",
-        "script_file": "episode_1.json",
-        "payload": {"script_file": "episode_1.json", "prompt": "p", "duration_seconds": "8.0"},
-        "execution_checkpoint_json": _storyboard_checkpoint_json(task_id="T-float"),
-    }
-    result = await execute_resume_video_task(task, job_id="openai-job-1")
-    assert result["resource_type"] == "videos"
-    assert fake_gen.resume_calls[0]["duration_seconds"] == 8
-
-
-@pytest.mark.asyncio
-async def test_execute_resume_rejects_image_task(monkeypatch, fake_pm):
-    """非 video / reference_video 任务（如 storyboard）不应被派发到 resume—— image 类无 resume 路径。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen)
-
-    image_task = {
-        "task_id": "T-img",
-        "task_type": "storyboard",
-        "media_type": "image",
-        "project_name": "demo",
-        "resource_id": "E1S01",
-        "provider_id": "gemini-aistudio",
-        "provider_job_id": "x",
-        "payload": {"script_file": "episode_1.json"},
-    }
-    with pytest.raises(NotImplementedError):
-        await execute_resume_video_task(image_task, job_id="x")
-
-
-_V3_USE_TTS_NARRATION = {
-    "delivery": "use_tts",
-    "tts_status": "current",
-    "artifact_path": "audio/segment_E1U1.wav",
-    "basis_digest": "sha256-v1:" + "b" * 64,
-    "actual_duration_seconds": 10.5,
-}
-_V3_POST_PRODUCTION_NARRATION = {
-    "delivery": "post_production",
-    "tts_status": "not_applicable",
-    "artifact_path": "",
-    "basis_digest": None,
-    "actual_duration_seconds": None,
-}
-
-
-def _as_schema_v3(checkpoint_dict: dict[str, Any], narration: dict[str, Any]) -> dict[str, Any]:
-    """把当前版本的检查点改写成升级前落库的 schema v3 形状：多一份旁白交付事实、没有供应商素材引用，摘要随之重算。"""
-
-    raw = dict(checkpoint_dict)
-    raw.pop("request_digest")
-    raw.pop("provider_asset_references")
-    raw.pop("audio_track")
-    raw["schema_version"] = 3
-    raw["narration"] = narration
-    raw["request_digest"] = canonical_json_digest(raw)
-    return raw
-
-
-def _reference_checkpoint(
-    project_path: Path,
-    *,
-    endpoint_guard: str | None = None,
-    legacy_narration: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
-
+def _reference_checkpoint(project_path: Path, *, endpoint_guard: str | None = None, v3_narration: bool = False) -> dict:
     staging = project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media"
     staging.mkdir(parents=True, exist_ok=True)
     (staging / "crash-leftover").write_bytes(b"staged")
@@ -572,11 +145,9 @@ def _reference_checkpoint(
     )
     speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
     duration = ArtifactBasis.build(
-        "artifact-speech/video-duration",
-        kind_version=1,
-        inputs={"request_duration_seconds": 12},
+        "artifact-speech/video-duration", kind_version=1, inputs={"request_duration_seconds": 12}
     )
-    checkpoint_json = ReferenceSubmissionCheckpoint.create(
+    raw = ReferenceSubmissionCheckpoint.create(
         task_id="T-ref",
         project_name="demo",
         script_file="scripts/frozen.json",
@@ -609,456 +180,249 @@ def _reference_checkpoint(
         media=(),
         reference_audio_targets=None,
     ).to_dict()
-    return checkpoint_json if legacy_narration is None else _as_schema_v3(checkpoint_json, legacy_narration)
+    if v3_narration:
+        raw.pop("request_digest")
+        raw.pop("provider_asset_references")
+        raw.pop("audio_track")
+        raw["schema_version"] = 3
+        raw["narration"] = {"delivery": "use_tts", "tts_status": "current", "artifact_path": "audio/segment_E1U1.wav"}
+        raw["request_digest"] = canonical_json_digest(raw)
+    return raw
 
 
-@pytest.mark.asyncio
-async def test_reference_resume_reads_only_strict_checkpoint_request_and_cleans_staging(monkeypatch, fake_pm):
-    from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
-    from server.services.tasks import resume_executor
-    from server.services.tasks.resume_executor import execute_resume_video_task
+def _wire_deps(
+    monkeypatch,
+    tmp_path: Path,
+    gen: _StubGenerator,
+    *,
+    endpoint: str | None = None,
+    provider_id: str = "openai",
+    provider_model_id: str = "sora-2",
+    backend_model_id: str = "sora-2",
+) -> tuple[_StubPM, dict[str, Any]]:
+    project_path = tmp_path / "projects" / "demo"
+    (project_path / "videos").mkdir(parents=True, exist_ok=True)
+    pm = _StubPM(project_path)
+    captured_resolve: dict[str, Any] = {}
 
-    fake_gen = _FakeGenerator()
-    monkeypatch.setattr(resume_executor, "get_project_manager", lambda: fake_pm)
-    captured_context: dict[str, Any] = {}
-
-    async def _resolve(project_name: str, payload: dict, **kwargs: Any):
-        captured_context.update(project_name=project_name, payload=payload, kwargs=kwargs)
-        return _fake_video_context(
-            fake_gen,
-            endpoint="dashscope-async-video",
-            provider_id="custom-7",
-            provider_model_id="cinema-v1",
-            backend_model_id="cinema-v1-resolved",
+    async def _resolve(_project_name: str, payload: Any, **kwargs: Any):
+        captured_resolve.update(payload=payload, kwargs=kwargs)
+        return GenerationContext(
+            generator=gen,
+            video_lane=VideoLaneResult(
+                provider_model=ProviderModel(provider_id, provider_model_id),
+                backend_name="openai",
+                backend_model=backend_model_id,
+                resolution="720p",
+                endpoint=endpoint,
+            ),
         )
 
+    monkeypatch.setattr(resume_executor, "get_project_manager", lambda: pm)
     monkeypatch.setattr(resume_executor, "resolve_generation_context", _resolve)
+    monkeypatch.setattr(resume_executor, "emit_generation_success_batch", lambda **_k: None)
+    use_project_manager(monkeypatch, pm)
+
+    async def _no_thumb(*_a, **_k):
+        return False
+
+    use_video_thumbnail_extractor(monkeypatch, _no_thumb)
+    return pm, captured_resolve
+
+
+async def test_storyboard_resume_uses_checkpoint_declares_video_lane_only_and_carries_warnings(monkeypatch, tmp_path):
+    warning = {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final.mp4"}}
+    gen = _StubGenerator(warning=warning)
+    pm, captured = _wire_deps(monkeypatch, tmp_path, gen)
+    task = {
+        "task_id": "T-1",
+        "task_type": "video",
+        "media_type": "video",
+        "project_name": "demo",
+        "resource_id": "E1S01",
+        "provider_id": "openai",
+        "provider_job_id": "openai-job-1",
+        "script_file": "episode_1.json",
+        "payload": {"script_file": "episode_1.json", "prompt": "stale", "duration_seconds": "12.0"},
+        "execution_checkpoint_json": _storyboard_checkpoint(),
+    }
+
+    result = await execute_resume_video_task(task, job_id="openai-job-1")
+
+    assert result["warnings"] == [warning]
+    assert result["file_path"] == "videos/scene_E1S01.mp4"
+    assert isinstance(captured["kwargs"].get("video"), SubmittedVideoLaneRequest)
+    assert captured["kwargs"].get("image") is None
+    assert captured["kwargs"].get("audio") is None
+    assert gen.resume_calls[0]["prompt"] == "p"
+    assert gen.resume_calls[0]["duration_seconds"] == 8
+    assert {"video_clip", "video_uri"} <= {a["asset_type"] for a in pm.scene_assets}
+
+
+async def test_resume_rejects_non_video_and_propagates_expired_and_releases_guard(monkeypatch, tmp_path):
+    # Non-video raises NotImplementedError
+    gen = _StubGenerator()
+    _wire_deps(monkeypatch, tmp_path, gen)
+    with pytest.raises(NotImplementedError):
+        await execute_resume_video_task(
+            {"task_id": "T-img", "task_type": "storyboard", "project_name": "demo", "resource_id": "E1S01"}, job_id="x"
+        )
+
+    # ResumeExpiredError propagates
+    expired_gen = _StubGenerator(raises=ResumeExpiredError(job_id="j1", provider="openai"))
+    _wire_deps(monkeypatch, tmp_path, expired_gen)
+    task = {
+        "task_id": "T-1",
+        "task_type": "video",
+        "project_name": "demo",
+        "resource_id": "E1S01",
+        "provider_id": "openai",
+        "script_file": "episode_1.json",
+        "payload": {"script_file": "episode_1.json"},
+        "execution_checkpoint_json": _storyboard_checkpoint(),
+    }
+    with pytest.raises(ResumeExpiredError):
+        await execute_resume_video_task(task, job_id="j1")
+
+    # Guard released when generator fails after prepare_selection
+    class _FailAfterPrepare(_StubGenerator):
+        async def resume_video_async(self, **kwargs: Any):
+            await kwargs["before_formal_commit"](
+                Path(tempfile.gettempdir()) / "video.mp4", 8, {"execution_script_file": kwargs["execution_script_file"]}
+            )
+            raise RuntimeError("post-prepare boom")
+
+    class _GuardedCommitter:
+        active = False
+
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def prepare_selection(self, *_a: Any, **_k: Any) -> None:
+            _GuardedCommitter.active = True
+
+        async def release_admission_guard(self) -> None:
+            _GuardedCommitter.active = False
+
+    _wire_deps(monkeypatch, tmp_path, _FailAfterPrepare())
+    monkeypatch.setattr(resume_executor, "VideoArtifactCommitter", _GuardedCommitter)
+    with pytest.raises(RuntimeError, match="post-prepare boom"):
+        await execute_resume_video_task(task, job_id="j1")
+    assert _GuardedCommitter.active is False
+
+
+@pytest.mark.parametrize(
+    ("raw_base_url", "expected"),
+    [
+        ("HTTPS://maas-a.example.com/ws-1/api/v1", "HTTPS://maas-a.example.com/ws-1/api/v1"),
+        ("dashscope-async-video", None),
+        (None, None),
+    ],
+)
+async def test_resume_submitted_base_url_validation_and_uppercase_scheme(monkeypatch, tmp_path, raw_base_url, expected):
+    gen = _StubGenerator()
+    _wire_deps(monkeypatch, tmp_path, gen)
+    task = {
+        "task_id": "T-1",
+        "task_type": "video",
+        "project_name": "demo",
+        "resource_id": "E1S01",
+        "provider_id": "dashscope",
+        "script_file": "episode_1.json",
+        "submitted_base_url": raw_base_url,
+        "payload": {"script_file": "episode_1.json"},
+        "execution_checkpoint_json": _storyboard_checkpoint(),
+    }
+    await execute_resume_video_task(task, job_id="job-1")
+    assert gen.resume_calls[0]["submitted_base_url"] == expected
+
+
+@pytest.mark.parametrize("v3_narration", [False, True])
+async def test_reference_resume_reads_checkpoint_declares_no_audio_lane_and_cleans_staging(
+    monkeypatch, tmp_path, v3_narration
+):
+    gen = _StubGenerator()
+    pm, captured = _wire_deps(
+        monkeypatch,
+        tmp_path,
+        gen,
+        endpoint="dashscope-async-video",
+        provider_id="custom-7",
+        provider_model_id="cinema-v1",
+        backend_model_id="cinema-v1-resolved",
+    )
     finalize = AsyncMock(return_value={"resource_type": "reference_videos", "resource_id": "E1U1"})
     monkeypatch.setattr(resume_executor, "finalize_reference_video_unit", finalize)
-    monkeypatch.setattr(resume_executor, "emit_generation_success_batch", lambda **_kwargs: None)
     task = {
         "task_id": "T-ref",
         "task_type": "reference_video",
-        "media_type": "video",
         "project_name": "demo",
         "resource_id": "E1U1",
         "script_file": "scripts/frozen.json",
-        "provider_id": "stale-provider",
-        "provider_job_id": "job-1",
-        "provider_endpoint": "stale-protocol-id",
         "submitted_base_url": "https://submitted.example/v1",
         "execution_checkpoint_json": _reference_checkpoint(
-            fake_pm.project_path,
-            endpoint_guard="dashscope-async-video",
+            pm.project_path, endpoint_guard="dashscope-async-video", v3_narration=v3_narration
         ),
-        "payload": {
-            "script_file": "scripts/current-wrong.json",
-            "prompt": "current wrong prompt",
-            "duration_seconds": 3,
-            "video_provider_r2v": "wrong/model",
-            "resolution": "360p",
-            "generate_audio": True,
-        },
+        "payload": {"script_file": "scripts/wrong.json", "prompt": "wrong", "duration_seconds": 3},
     }
 
     result = await execute_resume_video_task(task, job_id="job-1")
 
     assert result["resource_type"] == "reference_videos"
-    assert captured_context["payload"] is None
-    assert captured_context["kwargs"]["video"].identity.pair_key == "custom-7/cinema-v1"
-    call = fake_gen.resume_calls[0]
-    assert call["prompt"] == "frozen actual prompt"
-    assert call["duration_seconds"] == 12
-    assert call["aspect_ratio"] == "16:9"
-    assert call["resolution"] == "1080p"
-    assert call["generate_audio"] is False
-    assert call["service_tier"] == "pro"
-    assert call["seed"] == 123
-    assert "api_call_id" not in call
-    assert call["formal_output"] is True
-    assert call["submitted_base_url"] == "https://submitted.example/v1"
-    assert call["execution_prompt_sha256"]
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(task["execution_checkpoint_json"])
-    assert call["execution_request_digest"] == checkpoint.request_digest
-    assert call["execution_provider_media"] == []
-    assert call["visual_basis_digest"] == checkpoint.visual_basis_digest
-    assert checkpoint.artifact_visual_basis is not None
-    assert checkpoint.artifact_currency is not None
-    assert call["artifact_video_currency"] == checkpoint.artifact_currency.to_dict()
-    finalize.assert_awaited_once()
-    assert finalize.await_args.kwargs["script_file"] == "scripts/frozen.json"
-    assert not (fake_pm.project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media").exists()
+    assert captured["payload"] is None
+    assert captured["kwargs"].get("audio") is None
+    assert gen.resume_calls[0]["prompt"] == "frozen actual prompt"
+    assert gen.resume_calls[0]["duration_seconds"] == 12
+    assert gen.resume_calls[0]["submitted_base_url"] == "https://submitted.example/v1"
+    assert not (pm.project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media").exists()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "legacy_narration",
-    [None, _V3_USE_TTS_NARRATION, _V3_POST_PRODUCTION_NARRATION],
-    ids=["schema-current", "schema-v3-use-tts", "schema-v3-post-production"],
-)
-async def test_reference_resume_without_tts_config_declares_no_audio_lane(
-    monkeypatch, fake_pm, legacy_narration: dict[str, Any] | None
-):
-    """项目没有任何 TTS 配置时，中断的视频任务照常续跑：只声明 video lane，按检查点冻结的秒数轮询。
-
-    升级前落库的 v3 检查点带着旁白交付事实（含 use_tts），续跑同样不声明音频 lane。
-    """
-    from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
-    from server.services.tasks import resume_executor
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    assert not {"audio_backend", "narration_voice", "narration_speed"} & fake_pm.project.keys()
-    fake_gen = _FakeGenerator()
-    monkeypatch.setattr(resume_executor, "get_project_manager", lambda: fake_pm)
-    captured: dict[str, Any] = {}
-
-    async def _resolve(project_name: str, payload: dict, **kwargs: Any):
-        captured.update(kwargs)
-        return _fake_video_context(
-            fake_gen,
-            provider_id="custom-7",
-            provider_model_id="cinema-v1",
-            backend_model_id="cinema-v1-resolved",
-        )
-
-    monkeypatch.setattr(resume_executor, "resolve_generation_context", _resolve)
-    monkeypatch.setattr(
-        resume_executor,
-        "finalize_reference_video_unit",
-        AsyncMock(return_value={"resource_type": "reference_videos", "resource_id": "E1U1"}),
-    )
-    monkeypatch.setattr(resume_executor, "emit_generation_success_batch", lambda **_kwargs: None)
-    checkpoint_json = _reference_checkpoint(fake_pm.project_path, legacy_narration=legacy_narration)
-    task = {
-        "task_id": "T-ref",
-        "task_type": "reference_video",
-        "project_name": "demo",
-        "resource_id": "E1U1",
-        "script_file": "scripts/frozen.json",
-        "execution_checkpoint_json": checkpoint_json,
-        "payload": {},
-    }
-
-    result = await execute_resume_video_task(task, job_id="job-1")
-
-    assert result == {"resource_type": "reference_videos", "resource_id": "E1U1"}
-    assert captured.get("audio") is None
-    assert captured["video"].identity.pair_key == "custom-7/cinema-v1"
-    call = fake_gen.resume_calls[0]
-    assert call["duration_seconds"] == 12
-    assert call["execution_request_digest"] == ReferenceSubmissionCheckpoint.from_json(checkpoint_json).request_digest
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("checkpoint_endpoint", "current_endpoint"),
     [(None, "openai-video"), ("openai-video", None), ("openai-video", "minimax-video")],
 )
-async def test_reference_resume_endpoint_guard_is_exact(
-    monkeypatch,
-    fake_pm,
-    checkpoint_endpoint: str | None,
-    current_endpoint: str | None,
+async def test_reference_resume_endpoint_guard_and_model_drift_fail_and_clean_staging(
+    monkeypatch, tmp_path, checkpoint_endpoint, current_endpoint
 ):
-    from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
-    from server.services.tasks import resume_executor
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    monkeypatch.setattr(resume_executor, "get_project_manager", lambda: fake_pm)
-    monkeypatch.setattr(
-        resume_executor,
-        "resolve_generation_context",
-        AsyncMock(
-            return_value=_fake_video_context(
-                fake_gen,
-                endpoint=current_endpoint,
-                provider_id="custom-7",
-                provider_model_id="cinema-v1",
-                backend_model_id="cinema-v1-resolved",
-            )
-        ),
-    )
-    task = {
-        "task_id": "T-ref",
-        "task_type": "reference_video",
-        "project_name": "demo",
-        "resource_id": "E1U1",
-        "script_file": "scripts/frozen.json",
-        "execution_checkpoint_json": _reference_checkpoint(fake_pm.project_path, endpoint_guard=checkpoint_endpoint),
-        "payload": {},
-    }
-
-    with pytest.raises(ResumeEndpointChangedError):
-        await execute_resume_video_task(task, job_id="job-1")
-
-    assert fake_gen.resume_calls == []
-    assert not (fake_pm.project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media").exists()
-
-
-@pytest.mark.asyncio
-async def test_reference_resume_rejects_resolved_model_drift_before_poll(monkeypatch, fake_pm):
-    from lib.script.reference_video.execution_checkpoint import ReferenceExecutionIdentityError
-    from server.services.tasks import resume_executor
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    monkeypatch.setattr(resume_executor, "get_project_manager", lambda: fake_pm)
-    monkeypatch.setattr(
-        resume_executor,
-        "resolve_generation_context",
-        AsyncMock(
-            return_value=_fake_video_context(
-                fake_gen,
-                provider_id="custom-7",
-                provider_model_id="cinema-v1",
-                backend_model_id="fallback-model",
-            )
-        ),
-    )
-    task = {
-        "task_id": "T-ref",
-        "task_type": "reference_video",
-        "project_name": "demo",
-        "resource_id": "E1U1",
-        "script_file": "scripts/frozen.json",
-        "execution_checkpoint_json": _reference_checkpoint(fake_pm.project_path),
-        "payload": {},
-    }
-
-    with pytest.raises(ReferenceExecutionIdentityError):
-        await execute_resume_video_task(task, job_id="job-1")
-
-    assert fake_gen.resume_calls == []
-    assert not (fake_pm.project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media").exists()
-
-
-@pytest.mark.asyncio
-async def test_resume_fails_when_endpoint_changed(monkeypatch, fake_pm, video_task):
-    """提交时的 endpoint 与模型行当下的 endpoint 不同 → 显式失败，绝不接续轮询。
-
-    换 endpoint 等于换协议：拿新协议 backend 轮旧协议下创建的 job 会误读响应，把仍在跑
-    仍在计费的远端 job 标成失败（docs/adr/0054）。
-    """
-    from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint="minimax-video", provider_id="custom-7")
-
-    task = _with_storyboard_identity(video_task, provider_id="custom-7", endpoint_guard="openai-video")
-    with pytest.raises(ResumeEndpointChangedError) as exc_info:
-        await execute_resume_video_task(task, job_id="custom-job-1")
-
-    assert exc_info.value.submitted_endpoint == "openai-video"
-    assert exc_info.value.current_endpoint == "minimax-video"
-    assert fake_gen.resume_calls == []
-
-
-@pytest.mark.asyncio
-async def test_resume_proceeds_when_endpoint_unchanged(monkeypatch, fake_pm, video_task):
-    """endpoint 未变更 → 续跑行为与现状一致。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint="openai-video", provider_id="custom-7")
-
-    task = _with_storyboard_identity(video_task, provider_id="custom-7", endpoint_guard="openai-video")
-    await execute_resume_video_task(task, job_id="custom-job-1")
-
-    assert len(fake_gen.resume_calls) == 1
-
-
-@pytest.mark.asyncio
-async def test_resume_rejects_builtin_checkpoint_when_current_backend_is_custom(monkeypatch, fake_pm, video_task):
-    """A null checkpoint guard means builtin submit and cannot be replayed through a custom protocol."""
-    from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint="minimax-video")
-
-    with pytest.raises(ResumeEndpointChangedError):
-        await execute_resume_video_task(video_task, job_id="custom-job-1")
-
-    assert fake_gen.resume_calls == []
-
-
-@pytest.mark.asyncio
-async def test_resume_proceeds_for_builtin_provider_without_endpoint(monkeypatch, fake_pm, video_task):
-    """内置供应商无 endpoint 维度（两侧皆空）→ 闸不介入。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint=None)
-
-    await execute_resume_video_task(video_task, job_id="openai-job-1")
-
-    assert len(fake_gen.resume_calls) == 1
-
-
-@pytest.mark.asyncio
-async def test_resume_replays_submitted_base_url_for_builtin(monkeypatch, fake_pm, video_task):
-    """内置供应商重启续跑：持久化的提交域名透传给 backend，改配置后仍轮原主机。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint=None)
-
-    task = {
-        **video_task,
-        "provider_id": "dashscope",
-        "provider_endpoint": None,
-        "submitted_base_url": "https://maas-a.example.com/ws-1/api/v1",
-    }
-    await execute_resume_video_task(task, job_id="dashscope-job-1")
-
-    assert fake_gen.resume_calls[0]["submitted_base_url"] == "https://maas-a.example.com/ws-1/api/v1"
-
-
-@pytest.mark.asyncio
-async def test_resume_replays_submitted_base_url_with_uppercase_scheme(monkeypatch, fake_pm, video_task):
-    """域名形态判别不区分 scheme 大小写：用户填的 base_url 原样落库，大写 scheme 同样是域名。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint=None)
-
-    task = {**video_task, "provider_id": "dashscope", "submitted_base_url": "HTTPS://maas-a.example.com/ws-1/api/v1"}
-    await execute_resume_video_task(task, job_id="dashscope-job-1")
-
-    assert fake_gen.resume_calls[0]["submitted_base_url"] == "HTTPS://maas-a.example.com/ws-1/api/v1"
-
-
-@pytest.mark.asyncio
-async def test_resume_replays_submitted_base_url_for_custom(monkeypatch, fake_pm, video_task):
-    """自定义供应商重启续跑：协议标识与域名各在其列，在途改 base_url 后仍按提交时的域名轮询。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(
+    gen = _StubGenerator()
+    pm, _ = _wire_deps(
         monkeypatch,
-        fake_pm,
-        fake_gen,
-        endpoint="dashscope-async-video",
+        tmp_path,
+        gen,
+        endpoint=current_endpoint,
         provider_id="custom-7",
+        provider_model_id="cinema-v1",
+        backend_model_id="cinema-v1-resolved",
     )
-
     task = {
-        **_with_storyboard_identity(
-            video_task,
-            provider_id="custom-7",
-            endpoint_guard="dashscope-async-video",
-        ),
-        "provider_endpoint": "dashscope-async-video",
-        "submitted_base_url": "https://custom-a.example.com/api/v1",
-    }
-    await execute_resume_video_task(task, job_id="custom-job-1")
-
-    assert fake_gen.resume_calls[0]["submitted_base_url"] == "https://custom-a.example.com/api/v1"
-
-
-@pytest.mark.asyncio
-async def test_resume_does_not_read_domain_from_endpoint_column(monkeypatch, fake_pm, video_task):
-    """协议标识列不参与域名回放：未记域名的任务回退到按当下配置的域名轮询。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint="openai-video", provider_id="custom-7")
-
-    task = _with_storyboard_identity(video_task, provider_id="custom-7", endpoint_guard="openai-video")
-    task["provider_endpoint"] = "openai-video"
-    task["submitted_base_url"] = None
-    await execute_resume_video_task(task, job_id="custom-job-1")
-
-    assert fake_gen.resume_calls[0]["submitted_base_url"] is None
-
-
-@pytest.mark.asyncio
-async def test_resume_ignores_non_domain_value_in_base_url_column(monkeypatch, fake_pm, video_task):
-    """专列里躺着非域名形态的值（人工改库等来路不明的行）：不回放，退回按当下配置轮询。"""
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint=None)
-
-    task = {**video_task, "provider_id": "dashscope", "submitted_base_url": "dashscope-async-video"}
-    await execute_resume_video_task(task, job_id="dashscope-job-1")
-
-    assert fake_gen.resume_calls[0]["submitted_base_url"] is None
-
-
-@pytest.mark.asyncio
-async def test_resume_fails_when_custom_endpoint_changed_even_with_base_url(monkeypatch, fake_pm, video_task):
-    """协议标识不一致仍显式失败——域名回放不为换协议的续跑开口子。"""
-    from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint="minimax-video", provider_id="custom-7")
-
-    task = {
-        **_with_storyboard_identity(
-            video_task,
-            provider_id="custom-7",
-            endpoint_guard="dashscope-async-video",
-        ),
-        "provider_endpoint": "dashscope-async-video",
-        "submitted_base_url": "https://custom-a.example.com/api/v1",
+        "task_id": "T-ref",
+        "task_type": "reference_video",
+        "project_name": "demo",
+        "resource_id": "E1U1",
+        "script_file": "scripts/frozen.json",
+        "execution_checkpoint_json": _reference_checkpoint(pm.project_path, endpoint_guard=checkpoint_endpoint),
+        "payload": {},
     }
     with pytest.raises(ResumeEndpointChangedError):
-        await execute_resume_video_task(task, job_id="custom-job-1")
+        await execute_resume_video_task(task, job_id="job-1")
+    assert gen.resume_calls == []
+    assert not (pm.project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media").exists()
 
-    assert fake_gen.resume_calls == []
-
-
-@pytest.mark.asyncio
-async def test_resume_does_not_replay_domain_across_provider_kind_switch(monkeypatch, fake_pm, video_task):
-    """任务由自定义供应商提交、模型行在途被改成内置供应商：比对闸先拦下，域名无从回放。
-
-    落库域名属于提交时那套凭据，拿它配另一类供应商的凭据轮询只会把可归因的 404 换成认证或
-    连接错误；比对闸对内置/自定义跨类切换逐字判不等，回放分支根本到不了。
-    """
-    from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint=None, provider_id="custom-7")
-
-    task = {
-        **_with_storyboard_identity(
-            video_task,
-            provider_id="custom-7",
-            endpoint_guard="dashscope-async-video",
-        ),
-        "provider_endpoint": "dashscope-async-video",
-        "submitted_base_url": "https://custom-a.example.com/api/v1",
+    # Backend model drift also fails before polling and cleans staging
+    gen2 = _StubGenerator()
+    pm2, _ = _wire_deps(
+        monkeypatch,
+        tmp_path / "drift",
+        gen2,
+        provider_id="custom-7",
+        provider_model_id="cinema-v1",
+        backend_model_id="fallback-model",
+    )
+    drift_task = {
+        **task,
+        "execution_checkpoint_json": _reference_checkpoint(pm2.project_path),
     }
-    with pytest.raises(ResumeEndpointChangedError):
-        await execute_resume_video_task(task, job_id="dashscope-job-1")
-
-    assert fake_gen.resume_calls == []
-
-
-@pytest.mark.asyncio
-async def test_resume_fails_when_builtin_task_switched_to_custom_provider(monkeypatch, fake_pm, video_task):
-    """任务由内置供应商提交（无协议标识）、模型行在途被改成自定义供应商：比对闸拦下。
-
-    宁可显式失败，也不拿新协议 backend 轮旧的供应商任务。
-    """
-    from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError
-    from server.services.tasks.resume_executor import execute_resume_video_task
-
-    fake_gen = _FakeGenerator()
-    _patch_resume_executor_deps(monkeypatch, fake_pm, fake_gen, endpoint="dashscope-async-video")
-
-    task = {
-        **video_task,
-        "provider_id": "dashscope",
-        "provider_endpoint": None,
-        "submitted_base_url": "https://maas-a.example.com/ws-1/api/v1",
-    }
-    with pytest.raises(ResumeEndpointChangedError):
-        await execute_resume_video_task(task, job_id="dashscope-job-1")
-
-    assert fake_gen.resume_calls == []
+    with pytest.raises(ReferenceExecutionIdentityError):
+        await execute_resume_video_task(drift_task, job_id="job-1")
+    assert gen2.resume_calls == []
+    assert not (pm2.project_path / ".arcreel" / "tasks" / "T-ref" / "provider_media").exists()
