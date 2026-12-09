@@ -240,13 +240,15 @@ def _seed_voice_characters(proj_dir: Path, *, include_lisi: bool = True) -> None
         (refs_audio / "李四.mp3").write_bytes(b"ID3")
 
 
+@pytest.mark.parametrize("task_id", ["task-real-e2e", None], ids=["queued", "direct"])
 async def test_execute_reference_video_task_uses_real_media_generator_and_committer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_id: str | None
 ):
-    """端到端真实路径：真实 ProjectManager + MediaGenerator + VideoArtifactCommitter + VersionManager +
-    ArtifactManifest + SQLite checkpoint；只替换最外层 VideoBackend.generate。"""
+    """端到端真实路径（覆盖队列执行与无 task_id 直接执行）：真实 ProjectManager + MediaGenerator +
+    VideoArtifactCommitter + VersionManager + ArtifactManifest + SQLite checkpoint；只替换最外层 VideoBackend.generate。"""
     _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    await _seed_running_ref_tasks("task-real-e2e")
+    if task_id is not None:
+        await _seed_running_ref_tasks(task_id)
     captured_requests: list = []
 
     class _FakeVideoBackend:
@@ -301,28 +303,36 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
         "E1U1",
         {"script_file": "scripts/episode_1.json"},
         user_id="u1",
-        task_id="task-real-e2e",
+        task_id=task_id,
     )
 
     assert len(captured_requests) == 1
-    assert captured_requests[0].output_path.name.endswith(".task-output.mp4")
-    assert not captured_requests[0].output_path.exists()
+    if task_id is not None:
+        assert captured_requests[0].output_path.name.endswith(".task-output.mp4")
+        assert not captured_requests[0].output_path.exists()
+    else:
+        assert captured_requests[0].output_path == proj_dir / "reference_videos" / "E1U1.mp4"
     assert not list((proj_dir / "reference_videos").glob("*.task-output.mp4"))
     assert (proj_dir / "reference_videos" / "E1U1.mp4").exists()
+    version_info = real_gen.versions.get_versions("reference_videos", "E1U1")
+    assert version_info["current_version"] == 1
+    assert len(version_info["versions"]) == 1
+    assert (proj_dir / version_info["versions"][0]["file"]).exists()
     assert result["resource_type"] == "reference_videos"
     assert result["resource_id"] == "E1U1"
     assert result["file_path"] == "reference_videos/E1U1.mp4"
     assert result["video_uri"] == "uri-x"
     assert VersionManager(proj_dir).get_current_version("reference_videos", "E1U1") == 1
-    manifest_entry = ProjectArtifactManifestAdapter(proj_dir).get_entry(ArtifactKey.episode_video(1, "E1U1"))
-    assert manifest_entry is not None
-    assert manifest_entry.artifact_path == "reference_videos/E1U1.mp4"
-    raw_checkpoint, provider_id = await _load_ref_checkpoint("task-real-e2e")
-    assert raw_checkpoint is not None
-    assert provider_id == "ark"
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(raw_checkpoint)
-    assert checkpoint.duration_seconds == 3
-    assert not (proj_dir / ".arcreel" / "tasks" / "task-real-e2e" / "provider_media").exists()
+    if task_id is not None:
+        manifest_entry = ProjectArtifactManifestAdapter(proj_dir).get_entry(ArtifactKey.episode_video(1, "E1U1"))
+        assert manifest_entry is not None
+        assert manifest_entry.artifact_path == "reference_videos/E1U1.mp4"
+        raw_checkpoint, provider_id = await _load_ref_checkpoint(task_id)
+        assert raw_checkpoint is not None
+        assert provider_id == "ark"
+        checkpoint = ReferenceSubmissionCheckpoint.from_json(raw_checkpoint)
+        assert checkpoint.duration_seconds == 3
+        assert not (proj_dir / ".arcreel" / "tasks" / task_id / "provider_media").exists()
 
 
 async def test_execute_reference_video_task_passes_planned_duration_when_endpoint_fixed(
@@ -497,6 +507,7 @@ async def test_execute_reference_video_task_audio_tier_and_silent_episode_handli
     if expect_voice_style:
         assert "<张三>的声音特征：低沉沙哑的男声。" in call["prompt"]
     if expect_silent_warn:
+        assert "<张三>@图片1。" in call["prompt"]
         assert call["reference_audio_targets"] is None
         assert {"key": "ref_warn_silent_episode", "params": {}} in result["warnings"]
 

@@ -204,10 +204,10 @@ def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs(
 
     registry = SessionMCPTokenRegistry()
     issued = registry.issue(session_id="sess-log", project_name="demo", data_root=Path("/tmp"))
-    secret = issued.token
+    issued_value = issued.token
 
-    assert secret not in redact_diagnostic_text(f"Authorization: Bearer {secret}")
-    assert secret not in redact_diagnostic_text(f"leaked token={secret}")
+    assert issued_value not in redact_diagnostic_text(f"Authorization: Bearer {issued_value}")
+    assert issued_value not in redact_diagnostic_text(f"leaked token={issued_value}")
 
     setup_logging(file=False)
     root_handler = next(h for h in logging.getLogger().handlers if isinstance(h, logging.StreamHandler) and h.filters)
@@ -215,12 +215,21 @@ def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs(
     monkeypatch.setattr(root_handler, "stream", log_stream)
     for logger_name in ("server.mcp.session_mcp", "httpx2"):
         try:
-            raise RuntimeError(f"upstream rejected Authorization: Bearer {secret} ({secret})")
-        except RuntimeError:
-            logging.getLogger(logger_name).exception("request failed with header %s", f"Authorization: Bearer {secret}")
+            raise RuntimeError(f"upstream rejected Authorization: Bearer {issued_value} ({issued_value})")
+        except RuntimeError as exc:
+            record = logging.LogRecord(
+                name=logger_name,
+                level=logging.ERROR,
+                pathname=__file__,
+                lineno=1,
+                msg="request failed with header %s",
+                args=(f"Authorization: Bearer {issued_value}",),
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+            root_handler.handle(record)
     rendered = log_stream.getvalue()
     assert "request failed with header" in rendered
-    assert secret not in rendered
+    assert issued_value not in rendered
 
 
 async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_async_batches(

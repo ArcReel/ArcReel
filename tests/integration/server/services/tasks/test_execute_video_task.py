@@ -170,7 +170,15 @@ class TestGenerationTasks:
         use_video_thumbnail_extractor(monkeypatch, AsyncMock(return_value=False))
 
         lock_held = threading.Event()
+        entered_update = threading.Event()
         release_lock = threading.Event()
+        orig_update_scene_asset = pm.update_scene_asset
+
+        def _signaling_update_scene_asset(*args, **kwargs):
+            entered_update.set()
+            return orig_update_scene_asset(*args, **kwargs)
+
+        monkeypatch.setattr(pm, "update_scene_asset", _signaling_update_scene_asset)
 
         def _hold_script_lock() -> None:
             with pm.locked_script("demo", "episode_1.json", validate=False):
@@ -192,8 +200,8 @@ class TestGenerationTasks:
                     generator=FakeGenerator(),
                 )
             )
-            await asyncio.sleep(0.05)
-            task.cancel()
+            assert await asyncio.to_thread(entered_update.wait, 5)
+            assert task.cancel() is True
             await asyncio.sleep(0)
         finally:
             release_lock.set()
@@ -585,6 +593,66 @@ class TestGenerationTasks:
         persisted, _ = await _load_video_checkpoint(bound_db_factory, "task-legacy-storyboard-race")
         assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-legacy-storyboard-race" / "provider_media").exists()
+
+    async def test_video_rejects_storyboard_replaced_between_staging_and_binding(
+        self,
+        monkeypatch,
+        tmp_path,
+        bound_db_factory,
+    ):
+        from lib.artifacts.artifact_activation import activate_artifact_target_state
+
+        pm, project_path = seed_ad_task_project(tmp_path, with_sheet=False)
+        mutate_project_json(project_path, lambda p: p.__setitem__("target_duration", 30))
+
+        def _set_shot(script: dict) -> None:
+            item = script["shots"][0]
+            item["video_prompt"] = {"action": "跑", "camera_motion": "Static", "dialogue": []}
+            item["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
+
+        mutate_script_json(project_path, _set_shot)
+        assert activate_artifact_target_state(project_path, bump_schema=False) is True
+        provider_submissions: list[str] = []
+
+        def _replace_and_reactivate() -> None:
+            (project_path / "storyboards" / "scene_E1S01.png").write_bytes(b"replacement")
+            register_stale_visual_claim(
+                project_path,
+                ArtifactKey.episode_storyboard(1, "E1S01"),
+                "storyboards/scene_E1S01.png",
+            )
+
+        original_stage = generation_tasks.stage_provider_media_for_task
+
+        async def _stage_then_replace(project_dir, task_id, inputs):
+            staged = await original_stage(project_dir, task_id, inputs)
+            await asyncio.to_thread(_replace_and_reactivate)
+            return staged
+
+        class _SubmittingGenerator(FakeGenerator):
+            async def generate_video_async(self, **kwargs):
+                await kwargs["before_submit"]()
+                provider_submissions.append("submitted")
+                raise AssertionError("provider submission must remain unreachable")
+
+        fake_generator = _SubmittingGenerator()
+        use_project_manager(monkeypatch, pm)
+        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
+        monkeypatch.setattr(generation_tasks, "stage_provider_media_for_task", _stage_then_replace)
+        await _seed_running_video_task(bound_db_factory, "task-staging-binding-race")
+
+        with pytest.raises(ValueError, match="changed while it was selected"):
+            await generation_tasks.execute_video_task(
+                "demo",
+                "E1S01",
+                {"script_file": "episode_1.json"},
+                task_id="task-staging-binding-race",
+            )
+
+        assert provider_submissions == []
+        persisted, _ = await _load_video_checkpoint(bound_db_factory, "task-staging-binding-race")
+        assert persisted is None
+        assert not (project_path / ".arcreel" / "tasks" / "task-staging-binding-race" / "provider_media").exists()
 
     async def test_execute_video_task_generated_assets_non_dict_is_refused(self, monkeypatch, tmp_path):
         """generated_assets 被损坏为非 dict 时按无登记指针拒绝。"""
