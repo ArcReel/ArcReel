@@ -54,6 +54,7 @@ from server.agent_runtime.drivers.base import (
     cancel_and_drain_tasks,
     close_subprocess_stdin,
     fail_pending_futures,
+    iter_json_object_lines,
     probe_cli_version,
     shutdown_subprocess,
     terminate_subprocess,
@@ -868,21 +869,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait(None)
             return
         try:
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    logger.warning("Skipping invalid JSON line from Codex app-server")
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-
+            async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Codex app-server"):
                 if "id" in frame and "method" not in frame:
                     self._handle_rpc_response(frame)
                     continue

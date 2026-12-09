@@ -134,7 +134,7 @@ def _commit_non_typed_restore_claim(
     )
 
 
-def _restore_non_typed_version(
+def restore_non_typed_version(
     *,
     project_manager: ProjectManager,
     versions: VersionManager,
@@ -147,7 +147,12 @@ def _restore_non_typed_version(
     project_path: Path,
     change_source: ProjectChangeSource,
 ) -> dict[str, Any]:
-    """Restore metadata -> version bytes/pointer -> claim in canonical lock order."""
+    """Restore metadata -> version bytes/pointer -> claim in canonical lock order.
+
+    Asset rename, grid split, formal generation, and typed restore take metadata
+    locks before the versions lock. Enter the same transaction first to avoid
+    ABBA cycles and keep their nested rollback scopes intact.
+    """
     restored: list[dict[str, Any]] = []
 
     def _restore(*, owner_present: bool) -> None:
@@ -272,7 +277,7 @@ async def restore_non_typed_media_resource(
         project_path = project_manager.get_project_path(project_name)
         vm = VersionManager(project_path)
         current_file, file_path = resolve_media_file(resource_type, resource_id, project_path)
-        result = _restore_non_typed_version(
+        result = restore_non_typed_version(
             project_manager=project_manager,
             versions=vm,
             resource_type=resource_type,
@@ -328,4 +333,5 @@ async def restore_non_typed_media_resource(
 __all__ = [
     "NON_TYPED_RESTORABLE_RESOURCE_TYPES",
     "restore_non_typed_media_resource",
+    "restore_non_typed_version",
 ]

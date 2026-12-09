@@ -284,24 +284,26 @@ class TestModeAudioAndSubpathWireContracts:
 
 class TestValidationBeforeSubmit:
     @pytest.mark.parametrize(
-        ("case", "model", "expected_code"),
+        ("case", "model", "expected_code", "prefer_image_url"),
         [
-            ("ref_with_start", "kling-video-o1", "video_reference_images_with_frames_unsupported"),
-            ("ref_with_end", "kling-video-o1", "video_reference_images_with_frames_unsupported"),
-            ("missing_ref", "kling-v3-omni", "video_reference_images_unreadable"),
-            ("ref_unsupported", "kling-v3", "video_reference_images_unsupported"),
-            ("ref_over_limit", "kling-v3-omni", "video_reference_images_exceeded"),
-            ("t2v_unsupported", "kling-video-o1", "video_capability_missing_t2v"),
-            ("end_at_std", "kling-v2-5-turbo", "video_last_frame_requires_pro"),
-            ("empty_end", "kling-v2-5-turbo", "video_end_image_unreadable"),
-            ("end_only", "kling-v3", "video_end_image_requires_start_image"),
-            ("end_unsupported", "kling-unlisted-model", "video_last_frame_unsupported"),
-            ("ref_audio", "kling-v3", "video_reference_audio_unsupported"),
-            ("missing_start", "kling-v2-5-turbo", "video_start_image_unreadable"),
+            ("ref_with_start", "kling-video-o1", "video_reference_images_with_frames_unsupported", False),
+            ("ref_with_end", "kling-video-o1", "video_reference_images_with_frames_unsupported", False),
+            ("missing_ref", "kling-v3-omni", "video_reference_images_unreadable", False),
+            ("ref_unsupported", "kling-v3", "video_reference_images_unsupported", False),
+            ("ref_over_limit", "kling-v3-omni", "video_reference_images_exceeded", False),
+            ("t2v_unsupported", "kling-video-o1", "video_capability_missing_t2v", False),
+            ("end_at_std", "kling-v2-5-turbo", "video_last_frame_requires_pro", False),
+            ("empty_end", "kling-v2-5-turbo", "video_end_image_unreadable", False),
+            ("end_only", "kling-v3", "video_end_image_requires_start_image", False),
+            ("end_unsupported", "kling-unlisted-model", "video_last_frame_unsupported", False),
+            ("ref_audio", "kling-v3", "video_reference_audio_unsupported", False),
+            ("missing_start", "kling-v2-5-turbo", "video_start_image_unreadable", False),
+            ("end_at_std", "kling-v2-5-turbo", "video_last_frame_requires_pro", True),
+            ("ref_over_limit", "kling-v3-omni", "video_reference_images_exceeded", True),
         ],
     )
     async def test_invalid_requests_rejected_before_http_submit(
-        self, tmp_path: Path, case: str, model: str, expected_code: str
+        self, tmp_path: Path, case: str, model: str, expected_code: str, prefer_image_url: bool
     ):
         first = tmp_path / "first.png"
         last = tmp_path / "last.png"
@@ -343,7 +345,11 @@ class TestValidationBeforeSubmit:
 
         with _kling_api() as routes:
             with pytest.raises(VideoCapabilityError) as exc:
-                await _jwt_backend(model).generate(_request(tmp_path, **overrides))
+                await (
+                    _jwt_backend(model)
+                    .with_prefer_image_url(prefer_image_url)
+                    .generate(_request(tmp_path, **overrides))
+                )
             assert routes.submit.call_count == 0
         assert exc.value.code == expected_code
 

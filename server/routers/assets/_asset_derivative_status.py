@@ -13,12 +13,11 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactStatus
 from lib.infra.api_errors import NotFoundError
-from lib.project.asset_derivatives import derivative_artifact_key, derivative_table
-from lib.project.asset_types import DERIVATIVES_FIELD, AssetSpec, asset_name_comparison_key, resolve_asset_key
+from lib.project.asset_types import DERIVATIVES_FIELD, AssetSpec, resolve_asset_key
 from lib.project.project_manager import ProjectManager
 from server.http.i18n import Translator
+from server.services.project.asset_identity import derivative_status_view
 
 logger = logging.getLogger(__name__)
 
@@ -50,27 +49,7 @@ def register_derivative_status_routes(
             if owner_key is None or not isinstance(entry, dict):
                 raise HTTPException(status_code=404, detail=_t(not_found_key, name=entry_name))
             resolver = active_artifact_currency_resolver(project_dir, project)
-            derivatives: dict[str, dict[str, Any]] = {}
-            for name, derivative in derivative_table(entry).items():
-                if not isinstance(derivative, dict):
-                    continue
-                sheet = derivative.get(spec.sheet_field)
-                sheet_path = sheet if isinstance(sheet, str) and sheet else ""
-                stale = False
-                artifact_status = ArtifactStatus.MISSING
-                if sheet_path:
-                    comparison = resolver.compare(
-                        derivative_artifact_key(asset_name_comparison_key(owner_key), asset_name_comparison_key(name)),
-                        artifact_path=sheet_path,
-                    )
-                    stale = comparison.status is ArtifactStatus.STALE
-                    artifact_status = comparison.status
-                derivatives[name] = {
-                    "description": derivative.get("description", ""),
-                    spec.sheet_field: sheet_path,
-                    "stale": stale,
-                    "artifact_status": artifact_status.value,
-                }
+            derivatives = derivative_status_view(entry, owner_key=owner_key, spec=spec, resolver=resolver)
             return {"success": True, DERIVATIVES_FIELD: derivatives}
 
         try:

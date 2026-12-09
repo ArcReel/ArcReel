@@ -53,6 +53,7 @@ from server.agent_runtime.drivers.base import (
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
     fail_pending_futures,
+    iter_json_object_lines,
     shutdown_subprocess,
     terminate_subprocess,
 )
@@ -642,21 +643,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait(None)
             return
         try:
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    logger.warning("Skipping invalid JSON line from Claude CLI")
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-
+            async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Claude CLI"):
                 sid = frame.get("session_id")
                 if isinstance(sid, str) and sid.strip() and not self._engine_thread_id:
                     self._engine_thread_id = sid.strip()
