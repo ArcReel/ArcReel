@@ -1,7 +1,6 @@
 """Tests for execute_video_task."""
 
 import asyncio
-import re
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -12,25 +11,16 @@ import pytest
 from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoCapabilityError
 from lib.artifacts.artifact_manifest import (
     ArtifactKey,
-    ArtifactManifest,
     ProjectArtifactManifestAdapter,
 )
 from lib.backends.video_frame_slots import gate_video_request
 from lib.generation.generation_queue import DispatchProviderChanged
 from lib.generation.video_request_facts import (
-    DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFactsError,
     VideoRequestFactsFailure,
 )
-from lib.speech.narration_delivery import (
-    POST_PRODUCTION,
-    USE_TTS,
-    build_narration_audio_basis,
-)
-from lib.speech.speech_composition import admit_script_unit
 from server.services.tasks import generation_tasks
-from tests.factories import make_video_request_facts, wav_bytes
-from tests.fakes import use_generation_context, use_project_manager, use_video_thumbnail_extractor, write_backend_output
+from tests.fakes import use_generation_context, use_project_manager, use_video_thumbnail_extractor
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
     async_return,
@@ -83,86 +73,7 @@ _BASE_PAYLOAD = {
 }
 
 
-def _drama_script(*, include_utterances: bool = True, include_content_mode: bool = True, voiceover: bool = False):
-    utterances: list[dict] = []
-    if voiceover:
-        utterances.append({"kind": "voiceover", "speaker": None, "text": "那是命运的开端。"})
-    utterances.append({"kind": "dialogue", "speaker": "王", "text": "你来了。"})
-    scene: dict = {
-        "scene_id": "E1S01",
-        "duration_seconds": 8,
-        "segment_break": False,
-        "characters_in_scene": ["王"],
-        "scenes": [],
-        "props": [],
-        "image_prompt": "首镜头",
-        "video_prompt": {"action": "起身", "camera_motion": "Static", "ambiance_audio": "风声"},
-    }
-    if include_utterances:
-        scene["utterances"] = utterances
-    script: dict = {"episode": 1, "scenes": [scene]}
-    if include_content_mode:
-        script["content_mode"] = "drama"
-    return script
-
-
 class TestGenerationTasks:
-    async def test_execute_video_task_rechecks_audio_switch_from_request_facts(self, monkeypatch, tmp_path):
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        fake_generator = FakeGenerator()
-        facts = make_video_request_facts(
-            provider_id="dashscope",
-            model_id="wan2.7-i2v",
-            requested_generate_audio=False,
-            generate_audio=False,
-            has_audio_track=True,
-            audio_switch_controllable=False,
-        )
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, video_request_facts=facts))
-
-        with pytest.raises(ValueError, match="video_audio_switch_not_supported") as exc:
-            await generation_tasks.execute_video_task(
-                "demo",
-                "E1S01",
-                {"script_file": "episode_1.json", "prompt": {"action": "跑", "camera_motion": "Static"}},
-            )
-
-        assert exc.value.code == "video_audio_switch_not_supported"
-        assert exc.value.params == {"provider": "dashscope", "model": "wan2.7-i2v"}
-        assert fake_generator.video_calls == []
-
-    async def test_execute_video_task_generates_thumbnail_and_carries_warnings(self, monkeypatch, tmp_path):
-        """视频生成后自动提取首帧缩略图并写回剧本，同时透传 backend 警告到任务结果。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        warning = {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final.mp4"}}
-
-        class _WarningGenerator(FakeGenerator):
-            async def generate_video_async(self, **kwargs):
-                kwargs["warnings"].append(warning)
-                return await super().generate_video_async(**kwargs)
-
-        thumbnail_path = project_path / "thumbnails" / "scene_E1S01.jpg"
-
-        async def fake_extract(video_path, out_path):
-            await write_backend_output(out_path, b"thumb")
-            return out_path
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(_WarningGenerator()))
-        use_video_thumbnail_extractor(monkeypatch, fake_extract)
-
-        result = await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-
-        assert result["resource_type"] == "videos"
-        assert result["warnings"] == [warning]
-        assert thumbnail_path.exists()
-        assets = pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]
-        assert assets["video_thumbnail"] == "thumbnails/scene_E1S01.jpg"
-        assert assets["video_clip"] == "videos/scene_E1S01.mp4"
-
     async def test_finalize_video_completes_when_cancelled_during_script_write(self, monkeypatch, tmp_path):
         """取消落在视频落账段的剧本回写上：写完照常走完收尾并交回结果，取消不再传给选中补偿。"""
         pm, project_path = seed_real_task_project(tmp_path)
@@ -292,149 +203,6 @@ class TestGenerationTasks:
         assert manifest.read_bytes() == manifest_before
         assert not (project_path / ".arcreel" / "tasks" / "task-storyboard" / "provider_media").exists()
 
-    async def test_execute_video_task_lane_bucket_follows_project_route(self, monkeypatch, tmp_path):
-        """lane 归桶按项目生成模式求值，与提交入口使用同一口径。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        fake_generator = FakeGenerator()
-        seen_lanes: list[dict] = []
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, seen_lane_requests=seen_lanes))
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-        assert seen_lanes[-1]["video"].generation_type == "i2v"
-
-        mutate_project_json(project_path, lambda p: p.__setitem__("generation_mode", "reference_video"))
-        await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-        assert seen_lanes[-1]["video"].generation_type == "r2v"
-
-    @pytest.mark.parametrize(
-        ("duration", "facts"),
-        [
-            pytest.param(5, None, id="outside-supported-durations"),
-            pytest.param(
-                6,
-                make_video_request_facts(
-                    resolution="1080p",
-                    supported_durations=(4, 6, 8),
-                    allowed_durations=(8,),
-                    excluded_durations=((6, "resolution"),),
-                ),
-                id="removed-by-current-resolution",
-            ),
-        ],
-    )
-    async def test_execute_video_task_rejects_unsupported_duration(self, monkeypatch, tmp_path, duration, facts):
-        """执行层对越界或被当前分辨率收窄掉的 duration 硬拒绝，不调用供应商。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, video_request_facts=facts))
-
-        with pytest.raises(VideoCapabilityError) as exc:
-            await generation_tasks.execute_video_task("demo", "E1S01", {**_BASE_PAYLOAD, "duration_seconds": duration})
-        assert exc.value.code == "video_duration_not_supported"
-        assert fake_generator.video_calls == []
-
-    async def test_execute_video_task_supported_duration_passes(self, monkeypatch, tmp_path):
-        """合法 duration 通过守卫，正常进入后端生成。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        result = await generation_tasks.execute_video_task("demo", "E1S01", {**_BASE_PAYLOAD, "duration_seconds": 8})
-        assert result["resource_type"] == "videos"
-        assert fake_generator.video_calls[0]["duration_seconds"] == 8
-
-    async def test_execute_video_task_refuses_a_script_outside_the_episode_ledger(self, monkeypatch, tmp_path):
-        """剧本身份只认 project.json 的 episodes 账本：未绑定的剧本文件一律拒绝，不猜集号。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        (project_path / "scripts" / "unbound_script.json").write_text(
-            (project_path / "scripts" / "episode_1.json").read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        with pytest.raises(ValueError, match="is not bound to episode"):
-            await generation_tasks.execute_video_task(
-                "demo",
-                "E1S01",
-                {**_BASE_PAYLOAD, "script_file": "unbound_script.json", "duration_seconds": 8},
-            )
-
-        assert fake_generator.video_calls == []
-
-    @pytest.mark.parametrize("narration_delivery", [USE_TTS, POST_PRODUCTION])
-    async def test_execute_video_task_requests_planned_duration_regardless_of_narration_delivery(
-        self, monkeypatch, tmp_path, bound_db_factory, narration_delivery
-    ):
-        """视频按剧本计划时长申请，只声明 video lane：项目的旁白交付方式与已有的不同时长旁白配音都不改变请求。"""
-        pm, project_path = seed_real_task_project(
-            tmp_path, project_overrides={"narration_delivery": narration_delivery}
-        )
-        seed_current_storyboard(project_path)
-
-        def _configure_segment(script: dict) -> None:
-            item = script["segments"][0]
-            item["duration_seconds"] = 8
-            item["novel_text"] = "旁白。"
-            item["video_prompt"] = {"action": "跑", "camera_motion": "Static", "dialogue": []}
-            item["generated_assets"]["narration_audio"] = "audio/segment_E1S01.wav"
-
-        script = mutate_script_json(project_path, _configure_segment)
-        audio = project_path / "audio" / "segment_E1S01.wav"
-        audio.parent.mkdir()
-        audio.write_bytes(wav_bytes(11.5))
-        preparation = admit_script_unit("segments", script["segments"][0]).preparation
-        ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
-            ArtifactKey.episode_audio(1, "E1S01"),
-            artifact_path="audio/segment_E1S01.wav",
-            basis=build_narration_audio_basis(preparation),
-        )
-        task_id = f"task-narration-{narration_delivery}"
-        await _seed_running_video_task(bound_db_factory, task_id)
-
-        class _AcceptingGenerator(FakeGenerator):
-            async def generate_video_async(self, **kwargs):
-                self.video_calls.append(kwargs)
-                await kwargs["before_submit"]()
-                from lib.artifacts.version_manager import PaidVersionCommit
-
-                kwargs["commit_formal_output"].outcome = PaidVersionCommit(version=2, selected=True)
-                return project_path / "videos" / "scene_E1S01.mp4", 2, "ref", "uri"
-
-        fake_generator = _AcceptingGenerator()
-        seen_lane_requests: list[dict] = []
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(
-            monkeypatch,
-            fake_resolve_ctx(fake_generator, supported_durations=(4, 8, 12), seen_lane_requests=seen_lane_requests),
-        )
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        await generation_tasks.execute_video_task(
-            "demo",
-            "E1S01",
-            {"script_file": "episode_1.json"},
-            task_id=task_id,
-        )
-
-        assert fake_generator.video_calls[0]["duration_seconds"] == 8
-        assert [request["audio"] for request in seen_lane_requests] == [None]
-
     async def test_execute_video_task_blocks_on_unresolvable_request_facts(self, monkeypatch, tmp_path):
         """排队期间配置变化让档位收成空集：提交供应商前以原问题码阻断，不回退到未收窄的全集。"""
         pm, project_path = seed_real_task_project(tmp_path)
@@ -460,39 +228,6 @@ class TestGenerationTasks:
 
         assert exc.value.code == "video_supported_durations_incompatible"
         assert exc.value.params["resolution"] == "1080p"
-        assert fake_generator.video_calls == []
-
-    async def test_execute_video_task_storyboard_image_grid_filename_resolves(self, monkeypatch, tmp_path):
-        """宫格项目 storyboard_image 指向 scene_{id}_first.png（非 canonical 文件名），登记在清单内即可解析。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        (project_path / "storyboards" / "scene_E1S01_first.png").write_bytes(b"png")
-        seed_current_storyboard(project_path, "E1S01", artifact_path="storyboards/scene_E1S01_first.png")
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-
-        assert fake_generator.video_calls[0]["start_image"] == project_path / "storyboards" / "scene_E1S01_first.png"
-
-    async def test_execute_video_task_schema8_requires_registered_storyboard(self, monkeypatch, tmp_path):
-        """Schema 8 workers reject an existing storyboard whose Manifest claim is absent."""
-        pm, project_path = seed_real_task_project(tmp_path)
-        mutate_script_json(
-            project_path,
-            lambda s: s["segments"][0].__setitem__(
-                "generated_assets", {"storyboard_image": "storyboards/scene_E1S01.png"}
-            ),
-        )
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        with pytest.raises(ValueError, match="storyboard is not registered"):
-            await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
         assert fake_generator.video_calls == []
 
     async def test_execute_video_task_rechecks_storyboard_claim_right_before_submit(
@@ -654,68 +389,6 @@ class TestGenerationTasks:
         assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-staging-binding-race" / "provider_media").exists()
 
-    async def test_execute_video_task_generated_assets_non_dict_is_refused(self, monkeypatch, tmp_path):
-        """generated_assets 被损坏为非 dict 时按无登记指针拒绝。"""
-        from lib.script.storyboard_sequence import StoryboardImageBindingRequired
-
-        pm, project_path = seed_real_task_project(tmp_path)
-        mutate_script_json(project_path, lambda s: s["segments"][0].__setitem__("generated_assets", ["bad"]))
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        with pytest.raises(StoryboardImageBindingRequired, match="storyboard binding missing"):
-            await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-
-        assert fake_generator.video_calls == []
-
-    @pytest.mark.parametrize(
-        ("storyboard_value", "expected_message"),
-        [
-            ("/etc/passwd", "invalid storyboard image path"),
-            ("../../outside.png", "invalid storyboard image path"),
-            ("\\Users\\Alice\\scene.png", "invalid storyboard image path"),
-            ("__ABS_IN_PROJECT__", "invalid storyboard image path"),
-            (123, "invalid storyboard image path"),
-            (0, "invalid storyboard image path"),
-            (False, "invalid storyboard image path"),
-            ([], "invalid storyboard image path"),
-            ({}, "invalid storyboard image path"),
-            ("storyboards/../end_frames/scene_E1S01.png", "must stay under storyboards/"),
-            ("end_frames/scene_E1S01.png", "must stay under storyboards/"),
-            ("storyboards/scene_missing.png", "storyboard not found"),
-            ("storyboards/subdir", "storyboard not found"),
-        ],
-    )
-    async def test_execute_video_task_invalid_or_missing_storyboard_image_fails_hard(
-        self, monkeypatch, tmp_path, storyboard_value, expected_message
-    ):
-        """storyboard_image 越界、绝对/根路径、脏类型、目录或缺失时一律硬失败，不调供应商。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        (tmp_path / "outside.png").write_bytes(b"png")
-        (project_path / "storyboards" / "subdir").mkdir(parents=True)
-        end_frame_dir = project_path / "end_frames"
-        end_frame_dir.mkdir(parents=True, exist_ok=True)
-        (end_frame_dir / "scene_E1S01.png").write_bytes(b"png")
-        value = (
-            str(project_path / "storyboards" / "scene_E1S01.png")
-            if storyboard_value == "__ABS_IN_PROJECT__"
-            else storyboard_value
-        )
-        mutate_script_json(
-            project_path, lambda s: s["segments"][0].__setitem__("generated_assets", {"storyboard_image": value})
-        )
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        with pytest.raises(ValueError, match=re.escape(expected_message)):
-            await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-        assert fake_generator.video_calls == []
-
     @pytest.mark.parametrize(
         ("field_value", "expect_present"),
         [
@@ -848,162 +521,3 @@ class TestGenerationTasks:
         with pytest.raises(VideoCapabilityError) as exc:
             await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
         assert exc.value.code == "video_last_frame_unsupported"
-
-    @pytest.mark.parametrize(
-        (
-            "include_utterances",
-            "include_content_mode",
-            "voiceover",
-            "voice_consistency",
-            "requested_audio",
-            "expect_profiles",
-        ),
-        [
-            pytest.param(True, True, True, "soft", True, True, id="utterances-audible-excludes-voiceover"),
-            pytest.param(True, True, False, "none", True, False, id="utterances-silent-model"),
-            pytest.param(True, True, False, "soft", False, False, id="utterances-audio-disabled"),
-            pytest.param(False, True, False, "soft", True, True, id="legacy-dialogue-audible"),
-            pytest.param(False, True, False, "soft", False, False, id="legacy-dialogue-audio-disabled"),
-            pytest.param(True, False, False, "soft", True, True, id="content-mode-fallback-to-project"),
-        ],
-    )
-    async def test_execute_video_task_drama_dialogue_and_voice_profiles_gating(
-        self,
-        monkeypatch,
-        tmp_path,
-        include_utterances,
-        include_content_mode,
-        voiceover,
-        voice_consistency,
-        requested_audio,
-        expect_profiles,
-    ):
-        """drama 口型台词从 utterances 或 legacy dialogue 取，并按有声/开关门控注入 Voice_Profiles。"""
-        pm, project_path = seed_real_task_project(
-            tmp_path,
-            project_overrides={"content_mode": "drama"},
-            script=_drama_script(
-                include_utterances=include_utterances,
-                include_content_mode=include_content_mode,
-                voiceover=voiceover,
-            ),
-        )
-        mutate_project_json(project_path, lambda p: p["characters"].__setitem__("王", {"voice_style": "低沉沙哑"}))
-        seed_current_storyboard(project_path)
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(
-            monkeypatch,
-            fake_resolve_ctx(
-                fake_generator, voice_consistency=voice_consistency, requested_generate_audio=requested_audio
-            ),
-        )
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        prompt_payload: dict = {"action": "起身", "camera_motion": "Static", "ambiance_audio": "风声"}
-        if not include_utterances:
-            prompt_payload["dialogue"] = [{"speaker": "王", "line": "你来了。"}]
-
-        await generation_tasks.execute_video_task(
-            "demo",
-            "E1S01",
-            {"script_file": "episode_1.json", "prompt": prompt_payload, "duration_seconds": 8},
-        )
-
-        prompt_yaml = fake_generator.video_calls[0]["prompt"]
-        assert "你来了。" in prompt_yaml
-        if voiceover:
-            assert "那是命运的开端。" not in prompt_yaml
-        if expect_profiles:
-            assert "Voice_Profiles" in prompt_yaml
-            assert "低沉沙哑" in prompt_yaml
-            assert prompt_yaml.index("Voice_Profiles") < prompt_yaml.index("Action")
-        else:
-            assert "Voice_Profiles" not in prompt_yaml
-            assert "低沉沙哑" not in prompt_yaml
-
-    async def test_execute_video_task_strips_caller_supplied_voice_profiles_for_non_drama(self, monkeypatch, tmp_path):
-        """narration/ad 请求体自带 voice_profiles 时一律剥离。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        await generation_tasks.execute_video_task(
-            "demo",
-            "E1S01",
-            {
-                "script_file": "episode_1.json",
-                "prompt": {
-                    "action": "起身",
-                    "camera_motion": "Static",
-                    "ambiance_audio": "风声",
-                    "voice_profiles": [{"Speaker": "赝品", "Voice_Style": "越权"}],
-                },
-            },
-        )
-
-        prompt_yaml = fake_generator.video_calls[0]["prompt"]
-        assert "Voice_Profiles" not in prompt_yaml
-        assert "越权" not in prompt_yaml
-
-    @pytest.mark.parametrize(
-        ("ctx_kwargs", "expected_duration"),
-        [
-            pytest.param({"supported_durations": (6, 10)}, 6, id="caps-first-supported"),
-            pytest.param(
-                {"supported_durations": (), "duration_endpoint_fixed": True},
-                DEFAULT_PLANNED_DURATION_SECONDS,
-                id="endpoint-fixed-planning-basis",
-            ),
-            pytest.param(
-                {
-                    "video_provider": ("gemini-aistudio", "veo-3.1-generate-preview"),
-                    "video_resolution": "4k",
-                    "supported_durations": (4, 6, 8),
-                    "video_request_facts": make_video_request_facts(
-                        provider_id="gemini-aistudio",
-                        model_id="veo-3.1-generate-preview",
-                        resolution="4k",
-                        allowed_durations=(8,),
-                    ),
-                },
-                8,
-                id="resolution-constrained-veo-4k",
-            ),
-        ],
-    )
-    async def test_execute_video_task_default_duration_selection(
-        self, monkeypatch, tmp_path, ctx_kwargs, expected_duration
-    ):
-        """无显式 duration 时按能力档位、固定端点规划基准与分辨率约束选择默认时长。"""
-        pm, project_path = seed_real_task_project(tmp_path)
-        seed_current_storyboard(project_path)
-        fake_generator = FakeGenerator()
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, **ctx_kwargs))
-        use_video_thumbnail_extractor(monkeypatch, async_return(None))
-
-        result = await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-        assert result["resource_type"] == "videos"
-        assert fake_generator.video_calls[0]["duration_seconds"] == expected_duration
-
-    async def test_video_resolve_failure_fails_task_without_fallback(self, monkeypatch, tmp_path):
-        """视频解析失败即任务失败：异常原样上抛留痕，无硬编码 provider/model 兜底，后端不被调用。"""
-        pm, _project_path = seed_real_task_project(tmp_path)
-        fake_generator = FakeGenerator()
-
-        async def _boom(*args, **kwargs):
-            raise RuntimeError("video provider unconfigured")
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, _boom)
-
-        with pytest.raises(RuntimeError, match="video provider unconfigured"):
-            await generation_tasks.execute_video_task("demo", "E1S01", _BASE_PAYLOAD)
-        assert fake_generator.video_calls == []

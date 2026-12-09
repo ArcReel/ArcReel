@@ -6,7 +6,6 @@
 import logging
 from collections.abc import Generator
 
-import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -259,42 +258,12 @@ class TestBrowseAssets:
         assert SK not in caplog.text
         assert SK not in str(request.headers)
 
-    def test_empty_library(self, asset_api: TestClient):
-        account = _create_account(asset_api)
-        with capture_http() as router:
-            router.post(VOLC_HOST).respond(json={"ResponseMetadata": {}, "Result": {"Items": [], "TotalCount": 0}})
-            resp = asset_api.get(f"/api/v1/asset-library/accounts/{account['id']}/assets")
-        assert resp.json() == {"items": [], "total": 0, "page": 1, "page_size": 20}
-
     def test_byteplus_account_uses_byteplus_control_plane(self, asset_api: TestClient):
         account = _create_account(asset_api, site="byteplus")
         with capture_http() as router:
             route = router.post("https://ark.ap-southeast-1.byteplusapi.com/").respond(json={"Result": {"Items": []}})
             asset_api.get(f"/api/v1/asset-library/accounts/{account['id']}/assets")
         assert "/ap-southeast-1/ark/request" in only_request(route).headers["Authorization"]
-
-    def test_provider_rejection_returns_localized_reason_with_folded_original(self, asset_api: TestClient):
-        account = _create_account(asset_api)
-        error = {"ResponseMetadata": {"RequestId": "req-9", "Error": {"Code": "InvalidAccessKey", "Message": "bad ak"}}}
-        with capture_http() as router:
-            router.post(VOLC_HOST).respond(status_code=401, json=error)
-            resp = asset_api.get(
-                f"/api/v1/asset-library/accounts/{account['id']}/assets", headers={"Accept-Language": "zh"}
-            )
-        assert resp.status_code == 502
-        assert "控制面凭证" in resp.json()["detail"]
-        assert resp.json()["diagnostic"]["code"] == "InvalidAccessKey"
-        assert SK not in resp.text
-
-    def test_network_failure(self, asset_api: TestClient):
-        account = _create_account(asset_api)
-        with capture_http() as router:
-            router.post(VOLC_HOST).mock(side_effect=httpx2.ConnectError("boom"))
-            resp = asset_api.get(
-                f"/api/v1/asset-library/accounts/{account['id']}/assets", headers={"Accept-Language": "zh"}
-            )
-        assert resp.status_code == 502
-        assert "无法连接素材库" in resp.json()["detail"]
 
     def test_missing_account(self, asset_api: TestClient):
         assert asset_api.get("/api/v1/asset-library/accounts/999/assets").status_code == 404

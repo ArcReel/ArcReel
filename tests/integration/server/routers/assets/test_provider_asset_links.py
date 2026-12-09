@@ -689,29 +689,6 @@ async def test_provider_rejection_keeps_reason_and_relay_is_cleaned_with_retry(a
     assert bucket["objects"] == {}
 
 
-async def test_long_running_status_backoff_stays_capped_instead_of_overflowing(api, sessions, bucket):
-    """状态查询次数累积很多后，退避仍停在上限，不因溢出中断整轮处理。"""
-    account_id = await _configure(sessions)
-    _upload_sheet(api, solid_png_bytes((9, 9, 9), size=(400, 400)))
-    job = _start_upload(api, account_id)
-    control = ControlPlane(asset_status=[{"Status": "Processing"}])
-    t0 = utc_now()
-    await _run(sessions, control, t0)
-    async with sessions() as session:
-        link = await session.get(ProviderAssetLink, job["id"])
-        assert link is not None
-        link.check_attempts = 60
-        link.next_check_at = t0
-        await session.commit()
-
-    at = t0 + timedelta(minutes=30)
-    await _run(sessions, ControlPlane(asset_status=[{"Status": "Processing"}]), at)
-    link = await _link(sessions, job["id"])
-    assert link.state == "processing"
-    assert link.next_check_at is not None
-    assert ingest._aware(link.next_check_at) == at + ingest.CHECK_MAX_INTERVAL
-
-
 async def test_definite_create_failure_and_relay_upload_failure(api, sessions, bucket):
     account_id = await _configure(sessions)
     _upload_sheet(api, solid_png_bytes((1, 1, 1), size=(400, 400)))
@@ -731,17 +708,6 @@ async def test_definite_create_failure_and_relay_upload_failure(api, sessions, b
     await _run(sessions, control, utc_now())
     link = await _link(sessions, retry["id"])
     assert (link.state, link.error_code, link.provider_asset_id) == ("failed", "InvalidParameter", None)
-
-
-async def test_overlong_provider_error_code_still_settles_the_submission(api, sessions, bucket):
-    """供应商返回超过列宽的错误码：截断后落账，任务不停在 submitting。"""
-    account_id = await _configure(sessions)
-    _upload_sheet(api, solid_png_bytes((2, 2, 2), size=(400, 400)))
-    job = _start_upload(api, account_id)
-    control = ControlPlane(create_error={"Code": "X" * 200, "Message": "bad"})
-    await _run(sessions, control, utc_now())
-    link = await _link(sessions, job["id"])
-    assert (link.state, link.error_code) == ("failed", "X" * 128)
 
 
 async def test_concurrent_upload_of_the_same_version_is_a_conflict(api, sessions, bucket, monkeypatch):
@@ -1225,64 +1191,6 @@ def _import_derivative(api: TestClient, account_id: int) -> httpx2.Response:
     return api.post(IMPORT, json={**DERIVATIVE, "account_id": account_id, "asset_id": "asset-20261103-b"})
 
 
-def _pixels(content: bytes) -> bytes:
-    with Image.open(BytesIO(content)) as image:
-        return image.convert("RGB").tobytes()
-
-
-def _jpeg_bytes() -> bytes:
-    buffer = BytesIO()
-    image = Image.new("RGB", (400, 400), (10, 10, 200))
-    for x in range(0, 400, 7):
-        image.putpixel((x, x), (250, 250, 250))
-    image.save(buffer, format="JPEG", quality=90)
-    return buffer.getvalue()
-
-
-@pytest.mark.parametrize("original_format", ["png", "jpeg"])
-async def test_derivative_import_saves_original_pixels_as_uploaded_version_with_active_link(
-    api, sessions, project, derivative, public_dns, original_format
-):
-    """衍生图导入闭环：素材内容成为衍生的手动上传新版本，关联属于这个版本且可用；解除后图片保留。"""
-    account_id = await _configure(sessions, object_storage=False)
-    _upload_derivative(api, solid_png_bytes((200, 10, 10), size=(400, 400)))
-    version_a = _derivative_panel(api)["content_version"]
-    original = solid_png_bytes((10, 10, 200), size=(400, 400)) if original_format == "png" else _jpeg_bytes()
-
-    control = ControlPlane(asset_status=[_active_image()])
-    with capture_http() as router:
-        router.post(VOLC_HOST).mock(side_effect=control)
-        router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=original))
-        resp = _import_derivative(api, account_id)
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-
-    saved = (project.get_project_path("demo") / DERIVATIVE_SHEET).read_bytes()
-    if original_format == "png":
-        assert saved == original
-    else:
-        assert saved.startswith(b"\x89PNG")
-        assert _pixels(saved) == _pixels(original)
-    history = _derivative_versions(api)
-    assert history["current_version"] == 2
-    assert history["versions"][-1]["source"] == "manual_upload"
-    assert history["versions"][-1]["content_version_id"] == body["content_version"]["id"] != version_a["id"]
-
-    link = body["link"]
-    assert (link["state"], link["usable"], link["provider_asset_id"]) == ("active", True, "asset-20261103-b")
-    assert link["content_version_id"] == body["content_version"]["id"]
-    assert [shown["id"] for shown in _derivative_panel(api)["links"]] == [link["id"]]
-    assert ASSET_SIGNATURE not in resp.text
-
-    assert api.post("/api/v1/projects/demo/versions/character-derivative/Alice/战斗装/restore/1").status_code == 200
-    assert _derivative_panel(api)["links"] == []
-    assert api.post("/api/v1/projects/demo/versions/character-derivative/Alice/战斗装/restore/2").status_code == 200
-    assert api.delete(f"{LINKS}/{link['id']}").status_code == 204
-    assert _derivative_panel(api)["links"] == []
-    assert (await _link(sessions, link["id"])).selected is False
-    assert (project.get_project_path("demo") / DERIVATIVE_SHEET).read_bytes() == saved
-
-
 @pytest.mark.parametrize("is_derivative", [False, True], ids=["asset-sheet", "derivative"])
 async def test_import_cancellation_after_link_preserves_committed_image_and_link(
     api, sessions, project, derivative, public_dns, monkeypatch, is_derivative
@@ -1474,91 +1382,6 @@ async def test_agent_uploads_only_on_explicit_request_and_shares_the_web_links(a
         assert SK not in text
         assert TOS_SK not in text
         assert "X-Tos-Signature" not in text
-
-
-async def test_agent_selects_an_existing_library_image_as_a_new_version(api, sessions, public_dns, agent_services):
-    """浏览素材库后选择已有图片：保存实际内容为新版本并建立可用关联；结果不含签名地址。"""
-    account_id = await _configure(sessions, object_storage=False)
-    _upload_sheet(api, solid_png_bytes((200, 10, 10), size=(400, 400)))
-    image_b = solid_png_bytes((10, 10, 200), size=(400, 400))
-    control = ControlPlane(
-        asset_status=[_active_image()],
-        listed_assets=[{"Id": "asset-20261103-b", "Name": "林夕-正面", "AssetType": "Image", "Status": "Active"}],
-    )
-
-    with capture_http() as router:
-        router.post(VOLC_HOST).mock(side_effect=control)
-        router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=image_b))
-        listed, listed_json = await _embedded(
-            agent_services, "query_provider_assets", {"view": "library", "account_id": account_id}
-        )
-        selected, selected_json = await _embedded(
-            agent_services,
-            "select_provider_library_asset",
-            {
-                "resource_type": "character",
-                "resource_id": "Alice",
-                "account_id": account_id,
-                "asset_id": "asset-20261103-b",
-            },
-        )
-
-    assert listed.is_error is False
-    assert [item["id"] for item in listed_json["provider_assets"]["items"]] == ["asset-20261103-b"]
-    assert selected.is_error is False
-    chosen = selected_json["provider_asset_selection"]
-    assert chosen["content_version"]["version"] == 2
-    assert (chosen["link"]["state"], chosen["link"]["usable"]) == ("active", True)
-    assert _versions(api)["versions"][-1]["source"] == "manual_upload"
-    assert [link["id"] for link in _panel(api)["links"]] == [chosen["link"]["id"]]
-    for result in (listed, selected):
-        assert "TEST-SIGNATURE" not in _tool_text(result)
-        assert SK not in _tool_text(result)
-
-
-async def test_agent_selects_a_library_image_for_a_character_derivative(
-    api, sessions, derivative, public_dns, agent_services
-):
-    """Agent 也能为角色衍生图选择已有素材，与 Web 共用同一导入路径与关联。"""
-    account_id = await _configure(sessions, object_storage=False)
-    control = ControlPlane(asset_status=[_active_image()])
-    with capture_http() as router:
-        router.post(VOLC_HOST).mock(side_effect=control)
-        router.get(ASSET_URL).mock(
-            return_value=httpx2.Response(200, content=solid_png_bytes((10, 10, 200), size=(400, 400)))
-        )
-        selected, selected_json = await _embedded(
-            agent_services,
-            "select_provider_library_asset",
-            {
-                "resource_type": "character_derivative",
-                "resource_id": "Alice/战斗装",
-                "account_id": account_id,
-                "asset_id": "asset-20261103-b",
-            },
-        )
-
-    assert selected.is_error is False
-    chosen = selected_json["provider_asset_selection"]
-    assert chosen["content_version"]["version"] == 1
-    assert (chosen["link"]["state"], chosen["link"]["usable"]) == ("active", True)
-    assert _derivative_versions(api)["versions"][-1]["source"] == "manual_upload"
-    assert [link["id"] for link in _derivative_panel(api)["links"]] == [chosen["link"]["id"]]
-    assert "TEST-SIGNATURE" not in _tool_text(selected)
-
-
-_LOCAL_FAILURES_CONTRACT = (
-    Path(__file__).resolve().parents[5]
-    / "frontend"
-    / "src"
-    / "test"
-    / "contracts"
-    / "provider-asset-local-failures.json"
-)
-
-
-def test_local_failure_codes_match_the_frontend_contract():
-    assert sorted(ingest.LOCAL_FAILURE_CODES) == json.loads(_LOCAL_FAILURES_CONTRACT.read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize(

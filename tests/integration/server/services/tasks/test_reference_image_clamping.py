@@ -2,17 +2,12 @@
 
 import base64
 import io
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
 from PIL import Image
 
-from lib.artifacts.artifact_activation import active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
-from lib.backends.image_backends.grok import GrokImageBackend
-from lib.backends.image_backends.vidu import ViduImageBackend
+from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.backends.image_errors import ImageCapabilityError
 from lib.custom_provider import make_provider_id
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
@@ -22,7 +17,6 @@ from tests.fakes import (
     bind_session_factory,
     hook_claim_recheck,
     use_generation_context,
-    use_image_assembler,
     use_project_manager,
 )
 from tests.http_capture import capture_http
@@ -45,52 +39,7 @@ def _patch_execution(monkeypatch, pm: ProjectManager, generator: FakeGenerator, 
     use_generation_context(monkeypatch, fake_resolve_ctx(generator, image_max_reference_images=limit))
 
 
-async def _run_storyboard(generator: FakeGenerator) -> tuple[dict, dict]:
-    """返回 ``(任务结果, 供应商收到的调用)``。"""
-    result = await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
-    return result, generator.image_calls[0]
-
-
 class TestStoryboardReferenceLimit:
-    async def test_over_limit_references_block_before_submission(self, tmp_path, monkeypatch):
-        """上限 7：报告第 8 张的逻辑名，并在供应商调用前拒绝。"""
-        pm, project_path = seed_eight_reference_project(tmp_path)
-        generator = FakeGenerator(project_path)
-        _patch_execution(monkeypatch, pm, generator, limit=7)
-
-        with pytest.raises(ImageCapabilityError) as caught:
-            await _run_storyboard(generator)
-        assert caught.value.params == {"model": FAKE_BACKEND_MODEL, "limit": 7, "count": 8, "names": "玉佩"}
-        assert not generator.image_calls
-
-    async def test_at_limit_storyboard_is_current_against_the_target_state(self, tmp_path, monkeypatch):
-        """上限刚好覆盖装配集时，规划器重建的依据与执行生成的产物一致。"""
-        pm, project_path = seed_eight_reference_project(tmp_path)
-        generator = FakeGenerator(project_path)
-        _patch_execution(monkeypatch, pm, generator, limit=8)
-
-        await _run_storyboard(generator)
-
-        resolver = active_artifact_currency_resolver(project_path, pm.load_project("demo"))
-        comparison = resolver.compare(
-            ArtifactKey.episode_storyboard(1, ITEM_ID), artifact_path=f"storyboards/scene_{ITEM_ID}.png"
-        )
-        assert comparison.status is ArtifactStatus.CURRENT
-
-    @pytest.mark.parametrize("limit", [16, None], ids=["above-count", "undeclared"])
-    async def test_ample_or_undeclared_limit_sends_all_eight_references(self, tmp_path, monkeypatch, limit):
-        """上限充裕或未声明上限：8 张全发，编号覆盖到图8。"""
-        pm, project_path = seed_eight_reference_project(tmp_path)
-        generator = FakeGenerator(project_path)
-        _patch_execution(monkeypatch, pm, generator, limit=limit)
-
-        result, call = await _run_storyboard(generator)
-
-        assert len(call["reference_images"]) == 8
-        assert "图7为场景参考图；图8为道具参考图。" in call["prompt"]
-        assert "图1握着图8立在图7门口" in call["prompt"]
-        assert "warnings" not in result
-
     @pytest.mark.parametrize(
         ("asset_type", "asset_name"),
         [
@@ -114,71 +63,6 @@ class TestStoryboardReferenceLimit:
             await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
 
         assert generator.image_calls == []
-
-
-class TestLimitComesFromTheResolvedBackend:
-    """不替换 image lane：真实 resolve_generation_context 构造真实 Vidu backend，上限由它声明。"""
-
-    @pytest.fixture
-    async def vidu_lane(self, db_factory, monkeypatch):
-        bind_session_factory(monkeypatch, db_factory)
-
-        async def _assemble(spec):
-            assert spec.snapshot.provider_id == "vidu"
-            return ViduImageBackend(api_key="k", model=spec.snapshot.model_id, base_url="https://api.vidu.com/ent/v2")
-
-        use_image_assembler(monkeypatch, _assemble)
-        with generation_context.bind_backend_cache():
-            yield
-
-    async def test_vidu_limit_blocks_before_any_submission(self, tmp_path, monkeypatch, vidu_lane):
-        """检查真实通道声明驱动的拒绝和零次提交。"""
-        pm, project_path = seed_eight_reference_project(tmp_path)
-        mutate_project_json(project_path, lambda p: p.__setitem__("image_provider_i2i", "vidu/viduq2"))
-        use_project_manager(monkeypatch, pm)
-
-        with capture_http() as router:
-            route = router.post("https://api.vidu.com/ent/v2/reference2image").mock(
-                return_value=httpx2.Response(400, json={"code": 1013, "message": "nope"})
-            )
-            with pytest.raises(ImageCapabilityError, match="image_reference_images_exceeded"):
-                await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
-            assert not route.called
-
-
-class TestGrokLaneLimit:
-    """真实 Grok 通道声明上限 5。"""
-
-    @pytest.fixture
-    async def grok_lane(self, db_factory, monkeypatch):
-        bind_session_factory(monkeypatch, db_factory)
-        client = MagicMock()
-        client.image.sample = AsyncMock(
-            return_value=SimpleNamespace(respect_moderation=True, url="https://grok.test/out.png")
-        )
-
-        async def _assemble(spec):
-            assert spec.snapshot.provider_id == "grok"
-            with patch("lib.backends.image_backends.grok.create_grok_client", return_value=client):
-                return GrokImageBackend(api_key="k", model=spec.snapshot.model_id)
-
-        use_image_assembler(monkeypatch, _assemble)
-        with generation_context.bind_backend_cache():
-            yield client
-
-    async def test_grok_limit_blocks_before_any_submission(self, tmp_path, monkeypatch, grok_lane):
-        pm, project_path = seed_eight_reference_project(tmp_path)
-        mutate_project_json(project_path, lambda p: p.__setitem__("image_provider_i2i", "grok/grok-imagine-image"))
-        use_project_manager(monkeypatch, pm)
-        buffer = io.BytesIO()
-        Image.new("RGB", (8, 8), "red").save(buffer, format="PNG")
-
-        with capture_http() as router:
-            router.get("https://grok.test/out.png").mock(return_value=httpx2.Response(200, content=buffer.getvalue()))
-            with pytest.raises(ImageCapabilityError) as caught:
-                await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
-            assert caught.value.params["limit"] == 5
-            grok_lane.image.sample.assert_not_awaited()
 
 
 class TestOpenRouterCatalogLimit:

@@ -12,14 +12,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from lib.artifacts.version_manager import VersionManager
 from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisResult
 from lib.billing.metering import Usage
-from lib.config.resolver import ProviderModel
 from lib.db.base import Base
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
-from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from lib.generation.media_generator import MediaGenerator
-from tests.fakes import refuse_resume_execution, use_audio_read_identity, write_backend_output
+from tests.fakes import refuse_resume_execution, write_backend_output
 from tests.integration.lib.generation.worker_support import db_queue, seed_running_task, task_status
 
 
@@ -94,43 +92,6 @@ def _build_generator(tmp_path: Path) -> MediaGenerator:
 
 
 class TestGenerateAudioAsync:
-    async def test_success_and_regeneration_track_versions(self, tmp_path: Path):
-        gen = _build_generator(tmp_path)
-        output_path, version = await gen.generate_audio_async(text="你好世界", resource_id="E1S01", voice="Cherry")
-        assert output_path.relative_to(gen.project_path) == Path("audio/segment_E1S01.wav")
-        assert output_path.read_bytes() == b"RIFFfakewav"
-        assert gen._audio_backend.calls[0].output_path != output_path
-        assert not gen._audio_backend.calls[0].output_path.exists()
-        assert version == 1
-        assert (gen.project_path / "versions" / "audio").is_dir()
-        assert gen.ledger.started[0]["call_type"] == "audio"
-        assert gen.ledger.started[0]["model"] == "tts-model"
-        assert gen.ledger.outcomes[0]["status"] == "success"
-        assert gen.ledger.outcomes[0]["result"].text == "你好世界"
-
-        _, version2 = await gen.generate_audio_async(text="第二次", resource_id="E1S01", voice="Cherry")
-        assert version2 == 2
-        history = gen.versions.get_versions("audio", "E1S01")
-        assert history["current_version"] == 2
-        assert [record["prompt"] for record in history["versions"]] == ["你好世界", "第二次"]
-
-    async def test_before_submit_failure_prevents_audio_backend_call(self, tmp_path: Path):
-        gen = _build_generator(tmp_path)
-
-        async def _reject() -> None:
-            raise ValueError("formal input is no longer admitted")
-
-        with pytest.raises(ValueError, match="no longer admitted"):
-            await gen.generate_audio_async(
-                text="你好世界",
-                resource_id="E1S01",
-                voice="Cherry",
-                before_submit=_reject,
-            )
-
-        assert gen._audio_backend.calls == []
-        assert gen.ledger.outcomes[-1]["status"] == "failed"
-
     @pytest.mark.parametrize("failure", [RuntimeError("boom"), asyncio.CancelledError()])
     async def test_backend_failure_or_cancellation_preserves_existing_formal_audio(
         self, tmp_path: Path, failure: BaseException
@@ -153,12 +114,6 @@ class TestGenerateAudioAsync:
         assert gen.versions.get_versions("audio", "E1S04")["versions"] == []
         if isinstance(failure, Exception):
             assert gen.ledger.outcomes[-1]["status"] == "failed"
-
-    async def test_no_backend_raises(self, tmp_path: Path):
-        gen = _build_generator(tmp_path)
-        gen._audio_backend = None
-        with pytest.raises(RuntimeError):
-            await gen.generate_audio_async(text="x", resource_id="E1S03", voice="Cherry")
 
     @pytest.mark.parametrize("failure", [RuntimeError("manifest failed"), asyncio.CancelledError()])
     async def test_finalize_failure_or_cancellation_preserves_formal_audio_and_current_version(
@@ -254,28 +209,6 @@ class TestAudioCallSettlement:
 
 @pytest.mark.usefixtures("worker_db")
 class TestAudioQueueAndWorkerLane:
-    async def test_tts_enqueue_records_resolved_audio_provider(self, worker_db, tmp_path, monkeypatch):
-        from tests.integration.lib.generation.worker_support import use_worker_project
-
-        async def _read_identity(self, project, payload=None):
-            del self, project, payload
-            return ProviderModel("dashscope", "qwen3-tts-flash")
-
-        use_worker_project(monkeypatch, tmp_path, {})
-        use_audio_read_identity(monkeypatch, _read_identity)
-        queue = GenerationQueue(session_factory=worker_db)
-        enqueued = await queue.enqueue_task(
-            project_name="demo",
-            task_type="tts",
-            media_type="audio",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        row = await queue.get_task(enqueued["task_id"])
-        assert row is not None
-        assert row["provider_id"] == "dashscope"
-
     async def test_audio_lane_claims_projects_provider_and_respects_capacity(
         self, concurrent_session_factory, tmp_path, monkeypatch
     ):

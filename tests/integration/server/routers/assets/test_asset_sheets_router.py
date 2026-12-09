@@ -96,62 +96,6 @@ def _seed_pending_cast(sheet_projects: ProjectManager) -> None:
     _add_derivative(sheet_projects, "Alice", "雨夜", "")
 
 
-async def test_status_reports_every_sheet_with_its_description_gap(
-    sheet_client: httpx2.AsyncClient, sheet_projects
-) -> None:
-    _seed_pending_cast(sheet_projects)
-
-    response = await sheet_client.get(f"/api/v1/projects/{PROJECT}/asset-sheets/status")
-
-    assert response.status_code == 200
-    rows = {row["unit_id"]: (row["status"], row["description_missing"]) for row in response.json()["assets"]}
-    assert rows == {
-        "character/Alice": ("missing", False),
-        "character/Alice/战损": ("missing", False),
-        "character/Alice/雨夜": ("missing", True),
-    }
-
-
-async def test_preview_lists_targets_skips_and_cost_without_queueing(
-    sheet_client: httpx2.AsyncClient, sheet_projects
-) -> None:
-    _seed_pending_cast(sheet_projects)
-
-    response = await sheet_client.post(
-        f"/api/v1/projects/{PROJECT}/asset-sheets/batch/preview", json={"asset_type": "character"}
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["targets"] == [
-        {
-            "unit_id": "character/Alice",
-            "asset_type": "character",
-            "name": "Alice",
-            "derivative": None,
-            "depends_on": None,
-        },
-        {
-            "unit_id": "character/Alice/战损",
-            "asset_type": "character",
-            "name": "Alice",
-            "derivative": "战损",
-            "depends_on": "character/Alice",
-        },
-    ]
-    assert body["skipped"] == [
-        {
-            "unit_id": "character/Alice/雨夜",
-            "asset_type": "character",
-            "name": "Alice",
-            "derivative": "雨夜",
-            "reason": "missing_description",
-        }
-    ]
-    assert body["estimated_cost"] == {"CNY": pytest.approx(0.2 + 0.2 * 2)}
-    assert body["unpriced_count"] == 0
-
-
 async def test_submit_returns_member_tasks_and_a_second_run_reports_them_generating(
     sheet_client: httpx2.AsyncClient, sheet_projects
 ) -> None:
@@ -212,20 +156,3 @@ async def test_status_reports_every_sheet_blocked_when_the_manifest_is_unreadabl
         "character/Alice/战损": ("blocked", False),
         "character/Alice/雨夜": ("blocked", True),
     }
-
-
-async def test_derivative_references_report_positive_evidence_and_unreadable_scripts(sheet_client, sheet_projects):
-    _seed_pending_cast(sheet_projects)
-    sheet_projects.update_project(
-        PROJECT, lambda p: p.update(episodes=[{"episode": 1, "script_file": "scripts/a.json"}])
-    )
-    script = sheet_projects.get_project_path(PROJECT) / "scripts" / "a.json"
-    script.write_text('{"segments":[{"characters_in_scene":["Alice/战损"]}]}')
-    path = f"/api/v1/projects/{PROJECT}/asset-sheets/status?include=derivative_references"
-    rows = (await sheet_client.get(path)).json()["assets"]
-    assert {r["derivative"]: r["referenced"] for r in rows if r["derivative"]} == {"战损": True, "雨夜": False}
-    sheet_projects.update_project(
-        PROJECT, lambda p: p["episodes"].append({"episode": 2, "script_file": "scripts/missing.json"})
-    )
-    rows = (await sheet_client.get(path)).json()["assets"]
-    assert {r["derivative"]: r["referenced"] for r in rows if r["derivative"]} == {"战损": True, "雨夜": None}

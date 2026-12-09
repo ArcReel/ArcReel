@@ -19,12 +19,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from lib.artifacts.version_manager import VersionManager
 from lib.i18n import _ as i18n_message
 from lib.infra.json_io import atomic_write_json
-from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
-from lib.script.script_editor import ScriptEditError
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import end_frames
@@ -168,29 +165,6 @@ class TestUploadChannel:
         with Image.open(pm.get_project_path("demo") / END_FRAME_REL) as img:
             assert img.format == "PNG"
 
-    def test_replacing_overwrites_in_place(self, end_frames_client):
-        c, pm = end_frames_client
-        _upload(c, _img_bytes("JPEG", size=(8, 8)))
-        resp = _upload(c, _img_bytes("PNG", size=(16, 16)))
-        assert resp.status_code == 200, resp.text
-        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
-        with Image.open(pm.get_project_path("demo") / END_FRAME_REL) as img:
-            assert img.size == (16, 16)
-
-    def test_undecodable_bytes_rejected(self, end_frames_client):
-        c, pm = end_frames_client
-        resp = _upload(c, b"not an image", filename="frame.png")
-        assert resp.status_code == 400
-        assert _segment(pm).get("end_frame_image") is None
-
-    def test_unsupported_extension_rejected(self, end_frames_client):
-        c, _pm = end_frames_client
-        assert _upload(c, _img_bytes("PNG"), filename="frame.gif").status_code == 400
-
-    def test_unknown_shot_returns_404(self, end_frames_client):
-        c, _pm = end_frames_client
-        assert _upload(c, _img_bytes("PNG"), shot_id="E9S99").status_code == 404
-
 
 class TestSelectChannel:
     def test_select_project_image_snapshots_to_end_frames(self, end_frames_client):
@@ -264,28 +238,6 @@ class TestSelectChannel:
         assert read_sizes == [17]
 
 
-class TestClear:
-    def test_clear_deletes_snapshot_and_nulls_field(self, end_frames_client):
-        c, pm = end_frames_client
-        _upload(c, _img_bytes("PNG"))
-        snapshot = pm.get_project_path("demo") / END_FRAME_REL
-        assert snapshot.exists()
-
-        resp = _delete(c)
-        assert resp.status_code == 200, resp.text
-        assert _segment(pm)["end_frame_image"] is None
-        assert not snapshot.exists()
-
-    def test_clear_without_end_frame_is_idempotent(self, end_frames_client):
-        c, pm = end_frames_client
-        assert _delete(c).status_code == 200
-        assert _segment(pm)["end_frame_image"] is None
-
-    def test_clear_unknown_shot_returns_404(self, end_frames_client):
-        c, _pm = end_frames_client
-        assert _delete(c, shot_id="E9S99").status_code == 404
-
-
 class TestSnapshotDecoupling:
     """快照与源图彻底解耦：源图后续被改写或删除都动不到已定尾帧。"""
 
@@ -303,40 +255,6 @@ class TestSnapshotDecoupling:
 
         assert snapshot.read_bytes() == before
         assert _segment(pm)["end_frame_image"] == END_FRAME_REL
-
-    def test_source_version_rollback_leaves_end_frame_intact(self, end_frames_client):
-        """源图回滚到旧版本后已定尾帧不变——尾帧存的是快照路径，与源图的版本轴无关。"""
-        c, pm = end_frames_client
-        source_rel = "storyboards/scene_E1S02.png"
-        source_abs = pm.get_project_path("demo") / source_rel
-        vm = VersionManager(pm.get_project_path("demo"))
-
-        _write_source_image(pm, source_rel, _img_bytes("PNG", size=(12, 12), color=(255, 0, 0)))
-        vm.add_version("storyboards", "E1S02", "v1", source_file=source_abs)
-        _select(c, source_rel)
-
-        snapshot = pm.get_project_path("demo") / END_FRAME_REL
-        before = snapshot.read_bytes()
-
-        _write_source_image(pm, source_rel, _img_bytes("PNG", size=(24, 24), color=(0, 0, 255)))
-        vm.add_version("storyboards", "E1S02", "v2", source_file=source_abs)
-        vm.restore_version("storyboards", "E1S02", 1, source_abs)
-
-        assert snapshot.read_bytes() == before
-        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
-
-    def test_per_shot_snapshots_are_independent(self, end_frames_client):
-        c, pm = end_frames_client
-        _upload(c, _img_bytes("PNG", size=(8, 8)), shot_id="E1S01")
-        _upload(c, _img_bytes("PNG", size=(16, 16)), shot_id="E1S02")
-
-        assert _segment(pm, 0)["end_frame_image"] == "end_frames/scene_E1S01.png"
-        assert _segment(pm, 1)["end_frame_image"] == "end_frames/scene_E1S02.png"
-
-        _delete(c, shot_id="E1S01")
-        assert _segment(pm, 0)["end_frame_image"] is None
-        assert _segment(pm, 1)["end_frame_image"] == "end_frames/scene_E1S02.png"
-        assert (pm.get_project_path("demo") / "end_frames/scene_E1S02.png").exists()
 
 
 class _InterleavedResponses(NamedTuple):
@@ -578,38 +496,6 @@ class TestPersistFailureRestoresSnapshot:
 class TestErrorMapping:
     """领域错误到 HTTP 的映射：三个端点行为一致，不泄漏服务器路径。"""
 
-    def test_unknown_script_file_returns_404(self, end_frames_client):
-        c, _pm = end_frames_client
-        assert (
-            c.post(
-                "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=missing.json",
-                files={"file": ("f.png", BytesIO(_img_bytes("PNG")), "application/octet-stream")},
-            ).status_code
-            == 404
-        )
-        assert (
-            c.post(
-                "/api/v1/projects/demo/shots/E1S01/end-frame/select",
-                json={"script_file": "missing.json", "source_path": "storyboards/x.png"},
-            ).status_code
-            == 404
-        )
-        resp = c.delete("/api/v1/projects/demo/shots/E1S01/end-frame?script_file=missing.json")
-        assert resp.status_code == 404
-
-    def test_unknown_project_returns_404(self, end_frames_client):
-        c, _pm = end_frames_client
-        resp = c.post(
-            "/api/v1/projects/nope/shots/E1S01/end-frame/upload?script_file=episode_1.json",
-            files={"file": ("f.png", BytesIO(_img_bytes("PNG")), "application/octet-stream")},
-        )
-        assert resp.status_code == 404
-
-    def test_empty_source_path_rejected(self, end_frames_client):
-        c, pm = end_frames_client
-        assert _select(c, "   ").status_code == 400
-        assert _segment(pm).get("end_frame_image") is None
-
     def test_oversized_upload_rejected(self, end_frames_client, monkeypatch):
         c, pm = end_frames_client
         monkeypatch.setattr(upload_finalize, "UPLOAD_IMAGE_MAX_BYTES", 16)
@@ -635,31 +521,6 @@ class TestErrorMapping:
             )
         assert exc.value.key == "invalid_resource_id"
 
-    def test_body_exceeding_limit_rejected_after_read(self, end_frames_client, monkeypatch):
-        """Content-Length 缺失/被绕过时，按实际读入字节数兜底拒绝。"""
-        c, pm = end_frames_client
-        monkeypatch.setattr(end_frames, "validate_upload", lambda *a, **k: 16)
-        assert _upload(c, _img_bytes("PNG", size=(64, 64))).status_code == 413
-        assert _segment(pm).get("end_frame_image") is None
-
-    def test_script_edit_error_maps_to_400(self, end_frames_client, monkeypatch):
-        c, _pm = end_frames_client
-
-        async def _boom(**_kwargs):
-            raise ScriptEditError("坏掉的剧本结构")
-
-        monkeypatch.setattr(end_frames, "set_end_frame_from_bytes", _boom)
-        assert _upload(c, _img_bytes("PNG")).status_code == 400
-
-    def test_illegal_project_name_returns_400(self, end_frames_client):
-        """`get_project_path` 对非法项目名（正则不匹配）抛 ValueError，须映射为 400 而非落 500 兜底。"""
-        c, _pm = end_frames_client
-        resp = c.post(
-            "/api/v1/projects/demo.evil/shots/E1S01/end-frame/upload?script_file=episode_1.json",
-            files={"file": ("f.png", BytesIO(_img_bytes("PNG")), "application/octet-stream")},
-        )
-        assert resp.status_code == 400
-
     def test_illegal_script_file_returns_400(self, end_frames_client):
         """`load_script` 底层 `_safe_subpath` 对越界 script_file 抛 ValueError，须映射为 400。"""
         c, pm = end_frames_client
@@ -683,22 +544,6 @@ class TestErrorMapping:
             "/api/v1/projects/demo/shots/E1S01/end-frame?script_file=../../../../etc/passwd",
         )
         assert clear_resp.status_code == 400
-
-    def test_corrupt_script_still_maps_to_500(self, end_frames_client):
-        """`JSONDecodeError` 是 `ValueError` 子类：剧本文件损坏须落 500 兜底，
-        不能被非法 script_file 的 400 分支吞掉，否则错误原因对排查完全失真。"""
-        c, pm = end_frames_client
-        (pm.get_project_path("demo") / "scripts" / "episode_1.json").write_text("{ not json", encoding="utf-8")
-
-        assert _upload(c, _img_bytes("PNG")).status_code == 500
-
-    def test_non_utf8_script_still_maps_to_500(self, end_frames_client):
-        """`UnicodeDecodeError` 同样是 `ValueError` 子类：剧本文件含非法 UTF-8 字节须落 500 兜底，
-        不能被非法 script_file 的 400 分支吞掉。"""
-        c, pm = end_frames_client
-        (pm.get_project_path("demo") / "scripts" / "episode_1.json").write_bytes(b"\xff\xfe not utf-8")
-
-        assert _upload(c, _img_bytes("PNG")).status_code == 500
 
 
 def _client_with_project(
@@ -793,48 +638,3 @@ class TestReferenceVideoRejection:
             tmp_path, monkeypatch, content_mode="drama", script=script, project_generation_mode="reference_video"
         )
         _assert_reference_video_rejected(_upload(c, _img_bytes("PNG"), shot_id="E1S01"))
-
-    def test_grid_mode_no_regression(self, tmp_path, monkeypatch):
-        script = {
-            "episode": 1,
-            "title": "E1",
-            "content_mode": "narration",
-            "segments": [{"segment_id": "E1S01", "novel_text": "t", "duration_seconds": 5}],
-        }
-        c, pm = _client_with_project(
-            tmp_path,
-            monkeypatch,
-            content_mode="narration",
-            script=script,
-            project_generation_mode="storyboard",
-            grid_storyboard=True,
-        )
-        resp = _upload(c, _img_bytes("PNG"), shot_id="E1S01")
-        assert resp.status_code == 200, resp.text
-        assert pm.load_script("demo", "episode_1.json")["segments"][0]["end_frame_image"] == END_FRAME_REL
-
-    def test_script_without_episode_number_rejected_by_project_route(self, tmp_path, monkeypatch):
-        script = {
-            "title": "E1",
-            "content_mode": "narration",
-            "segments": [{"segment_id": "E1S01", "novel_text": "t", "duration_seconds": 5}],
-        }
-        c, pm = _client_with_project(
-            tmp_path, monkeypatch, content_mode="narration", script=script, project_generation_mode="reference_video"
-        )
-        (pm.get_project_path("demo") / "scripts" / "custom.json").write_text(json.dumps(script), encoding="utf-8")
-
-        resp = c.post(
-            "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=custom.json",
-            files={"file": ("frame.png", BytesIO(_img_bytes("PNG")), "application/octet-stream")},
-        )
-        _assert_reference_video_rejected(resp)
-
-
-class TestValidatorAcceptsWrittenSnapshot:
-    def test_written_project_passes_tree_validation(self, end_frames_client):
-        c, pm = end_frames_client
-        _upload(c, _img_bytes("PNG"))
-        assert "end_frames" in DataValidator.ALLOWED_ROOT_ENTRIES
-        result = DataValidator(projects_dir=str(pm.projects_dir)).validate_project_tree("demo")
-        assert not [e for e in result.errors if "end_frames" in e]

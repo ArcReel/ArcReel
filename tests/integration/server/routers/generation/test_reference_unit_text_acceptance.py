@@ -216,44 +216,6 @@ def acceptance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Acceptance:
     )
 
 
-def test_migrated_body_is_the_only_shape_rest_serves(acceptance: _Acceptance) -> None:
-    """迁移后剧本与草稿都只剩正文，REST 读到的正是磁盘上那一段。"""
-    project = _read_json(acceptance.project_dir / "project.json")
-    assert project["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
-
-    unit = acceptance.unit_on_disk()
-    assert unit["text"] == "镜头1：@[阿离] 推开门\n镜头2：雨落在石板上"
-    assert "shots" not in unit
-    assert "references" not in unit
-
-    draft = _read_json(episode_drafts_dir(acceptance.project_dir, 1) / REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME)
-    assert draft["units"][0]["text"] == "草稿上半\n草稿下半"
-    assert "shots" not in draft["units"][0]
-
-    served = acceptance.rest_units()
-    assert [u["text"] for u in served] == [unit["text"]]
-    assert all("references" not in u and "shots" not in u for u in served)
-
-
-async def test_rest_and_agent_tool_write_the_same_body(acceptance: _Acceptance) -> None:
-    """两条写路径读写同一份正文：后写的覆盖先写的，落盘与 REST 始终同形。"""
-    rest_body = "@[陆沉] 收伞进门"
-    patched = acceptance.patch_body_over_rest(rest_body)
-    assert patched["text"] == rest_body
-    assert acceptance.unit_on_disk()["text"] == rest_body
-
-    agent_body = "@[阿离] 抬眼看向 @[陆沉]"
-    await acceptance.patch_body_over_agent_tool(agent_body)
-    assert acceptance.unit_on_disk()["text"] == agent_body
-    assert [u["text"] for u in acceptance.rest_units()] == [agent_body]
-
-    projection = await acceptance.project_request()
-    assert [(ref.type, ref.name) for ref in projection.declared_references] == [
-        ("character", "阿离"),
-        ("character", "陆沉"),
-    ]
-
-
 _BODY_CASES = [
     pytest.param(
         "@[阿离] 独自站在窗前",

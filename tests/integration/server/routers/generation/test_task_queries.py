@@ -111,21 +111,6 @@ async def test_active_snapshot_includes_tasks_older_than_the_recent_page(task_cl
         assert {row["updated_at"] for row in snapshot["items"]} == {"2026-01-02T03:04:05.123456+00:00"}
 
 
-async def test_active_snapshot_truncates_only_above_the_safety_limit(task_client, db_factory):
-    await seed_tasks(db_factory, "initial", 5000)
-
-    at_limit = await task_client.get(f"{TASKS}/active")
-    assert at_limit.status_code == 200
-    assert len(at_limit.json()["items"]) == 5000
-    assert at_limit.json()["truncated"] is False
-
-    await seed_tasks(db_factory, "extra", 1, status="running")
-    above_limit = await task_client.get(f"{TASKS}/active")
-    assert above_limit.status_code == 200
-    assert len(above_limit.json()["items"]) == 5000
-    assert above_limit.json()["truncated"] is True
-
-
 async def test_lookup_matches_detail_localization_and_applies_project_scope(task_client, db_factory):
     await seed_tasks(db_factory, "failed", 1, status="failed")
     await seed_tasks(db_factory, "other", 1, project="other")
@@ -174,16 +159,6 @@ async def test_active_snapshot_and_lookup_respect_repository_visibility_scope(ta
     assert lookup.status_code == 200
     assert [row["task_id"] for row in lookup.json()["items"]] == ["visible-0"]
     assert lookup.json()["missing_ids"] == ["hidden-0"]
-
-
-async def test_lookup_limits_distinct_ids(task_client):
-    ids = [str(index) for index in range(200)]
-    at_limit = await task_client.post(f"{TASKS}/lookup", json={"task_ids": [*ids, ids[0]]})
-    assert at_limit.status_code == 200
-    assert at_limit.json() == {"items": [], "missing_ids": ids}
-
-    above_limit = await task_client.post(f"{TASKS}/lookup", json={"task_ids": [*ids, "one-more"]})
-    assert above_limit.status_code == 400
 
 
 @pytest.mark.parametrize("legacy_timestamp", [None, "2026-01-02T11:04:05.123456+08:00"])

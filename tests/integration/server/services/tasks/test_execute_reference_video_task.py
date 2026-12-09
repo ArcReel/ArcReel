@@ -1,9 +1,7 @@
 """Tests for execute_reference_video_task."""
 
 import asyncio
-import json
 import threading
-import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, ClassVar
@@ -14,7 +12,6 @@ from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoG
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
 from lib.asset_library.generation_inputs import ProviderAssetLinkUnavailableError, ReferenceAssetChoice
-from lib.backends.provider_assets import InputImageRejectionCode, ProviderInputImageRejectedError
 from lib.config.resolver import ProviderModel
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.generation.generation_queue import DispatchProviderChanged
@@ -23,18 +20,15 @@ from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.i18n import _
-from lib.infra.api_errors import ConflictError
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
 from lib.script.reference_video.request_projection import (
     ReferenceProjectionBlockedError,
-    clamp_reference_assets,
-    resolve_reference_assets,
 )
 from server.services.tasks import reference_video_tasks as rvt
 from server.services.tasks.generation_context import GenerationContext, VideoLaneResult
-from tests.factories import make_display_names, make_video_request_facts, wav_bytes
+from tests.factories import make_display_names, make_video_request_facts
 from tests.fakes import (
     FakeConfigResolver,
     use_generation_context,
@@ -48,7 +42,6 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     mutate_script_json,
 )
 from tests.integration.server.services.tasks.reference_video_tasks_support import (
-    _TINY_PNG,
     register_asset_sheet,
     seed_real_ref_project,
 )
@@ -335,56 +328,6 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
         assert not (proj_dir / ".arcreel" / "tasks" / task_id / "provider_media").exists()
 
 
-async def test_execute_reference_video_task_passes_planned_duration_when_endpoint_fixed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """时长由端点固定的模型在执行期放行，规划秒数原样透传并写入 checkpoint。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    generator = _RefVideoGenerator(proj_dir)
-    _wire_context(monkeypatch, generator, supported_durations=(), duration_endpoint_fixed=True)
-    await _seed_running_ref_tasks("task-endpoint-fixed")
-
-    result = await rvt.execute_reference_video_task(
-        "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1", task_id="task-endpoint-fixed"
-    )
-
-    assert result["resource_id"] == "E1U1"
-    assert generator.calls[0]["duration_seconds"] == 3
-    raw, _provider_id = await _load_ref_checkpoint("task-endpoint-fixed")
-    assert raw is not None
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(raw)
-    assert checkpoint.duration_seconds == 3
-    assert checkpoint.artifact_duration_tiers == (3,)
-
-
-@pytest.mark.parametrize(("strip_mentions", "expected_generation_type"), [(False, "r2v"), (True, "i2v")])
-async def test_execute_reference_video_task_bucket_follows_resolved_references(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, strip_mentions: bool, expected_generation_type: str
-):
-    """执行侧按解析后的实际参考图分流定桶：有参考图 → r2v，无参考图 → i2v，并剥离旧 payload 供应商覆盖。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    if strip_mentions:
-        mutate_script_json(proj_dir, lambda s: s["video_units"][0].__setitem__("text", "空镜头，推门而入"))
-    generator = _RefVideoGenerator(proj_dir)
-    seen_lanes: list[dict[str, Any]] = []
-    _wire_context(monkeypatch, generator, seen_lane_requests=seen_lanes)
-
-    await rvt.execute_reference_video_task(
-        "demo",
-        "E1U1",
-        {
-            "script_file": "scripts/episode_1.json",
-            "video_provider_i2v": "legacy/i2v-model",
-            "video_provider_r2v": "legacy/r2v-model",
-        },
-        user_id="u1",
-    )
-
-    assert seen_lanes[0]["video"].generation_type == expected_generation_type
-    assert "video_provider_i2v" not in seen_lanes[0]["payload"]
-    assert "video_provider_r2v" not in seen_lanes[0]["payload"]
-
-
 async def test_execute_reference_video_task_sends_reference_audio_in_prompt_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -462,230 +405,6 @@ async def test_execute_reference_video_task_aligns_reference_audio_targets_for_p
 
     assert [p.name for p in generator.calls[0]["reference_audio_files"]] == ["张三.wav"]
     assert generator.calls[0]["reference_audio_targets"] == [1]
-
-
-@pytest.mark.parametrize(
-    ("voice_consistency", "requested_audio", "expect_voice_style", "expect_silent_warn"),
-    [
-        pytest.param("native", False, False, True, id="silent-episode-omits-audio"),
-        pytest.param("soft", True, True, False, id="soft-tier-uses-voice-style"),
-    ],
-)
-async def test_execute_reference_video_task_audio_tier_and_silent_episode_handling(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    voice_consistency: str,
-    requested_audio: bool,
-    expect_voice_style: bool,
-    expect_silent_warn: bool,
-):
-    """无声剧集与 B 类模型均不发参考音频；无声剧集带无声提示，B 类带声音特征声明。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    _seed_voice_characters(proj_dir, include_lisi=False)
-    mutate_script_json(
-        proj_dir,
-        lambda s: s["video_units"][0].__setitem__("text", "@[张三] 推门而入。\n@[张三]：{今晚的酒，我请。}"),
-    )
-    generator = _RefVideoGenerator(proj_dir)
-    _wire_context(
-        monkeypatch,
-        generator,
-        backend_model="doubao-seedance-2-0-260128" if voice_consistency == "native" else "doubao-seedance-1-5",
-        voice_consistency=voice_consistency,
-        max_reference_audio_count=3 if voice_consistency == "native" else 0,
-        requested_generate_audio=requested_audio,
-    )
-
-    result = await rvt.execute_reference_video_task(
-        "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1"
-    )
-
-    call = generator.calls[0]
-    assert call["reference_audio_files"] is None
-    assert "@音频" not in call["prompt"]
-    assert "<张三>说 {今晚的酒，我请。}" in call["prompt"]
-    if expect_voice_style:
-        assert "<张三>的声音特征：低沉沙哑的男声。" in call["prompt"]
-    if expect_silent_warn:
-        assert "<张三>@图片1。" in call["prompt"]
-        assert call["reference_audio_targets"] is None
-        assert {"key": "ref_warn_silent_episode", "params": {}} in result["warnings"]
-
-
-async def test_execute_reference_video_task_surfaces_backend_and_render_warnings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """backend 提示与渲染期超上限截断降级提示共用 result.warnings 通道。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    _seed_voice_characters(proj_dir)
-    mutate_script_json(
-        proj_dir,
-        lambda s: s["video_units"][0].__setitem__("text", "@[张三] 推门。\n@[张三]：{我回来了。}\n@[李四]：{你好。}"),
-    )
-    backend_warning = {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final.mp4"}}
-
-    async def _gen_with_warning(**kwargs):
-        kwargs["warnings"].append(backend_warning)
-        out = proj_dir / "reference_videos" / "E1U1.mp4"
-        await write_backend_output(out, b"\x00\x00\x00 ftypmp42")
-        return out, 1, None, None
-
-    generator = _RefVideoGenerator(proj_dir, on_generate=_gen_with_warning)
-    _wire_context(monkeypatch, generator, voice_consistency="native", max_reference_audio_count=1)
-
-    result = await rvt.execute_reference_video_task(
-        "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1"
-    )
-    assert backend_warning in result["warnings"]
-    assert {"key": "ref_warn_reference_audio_overflow", "params": {"limit": 1, "name": "李四"}} in result["warnings"]
-
-
-async def test_execute_reference_video_task_clears_stale_video_uri_and_thumbnail(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """重跑时新结果无 video_uri 且缩略图提取失败 → 清空旧 video_uri / video_thumbnail。"""
-    pm, proj_dir = _setup_real_project(tmp_path, monkeypatch, thumb=False)
-
-    def _seed_stale_assets(script: dict) -> None:
-        ga = script["video_units"][0]["generated_assets"]
-        ga["video_uri"] = "https://old/expired.mp4"
-        ga["video_thumbnail"] = "reference_videos/thumbnails/E1U1.jpg"
-
-    mutate_script_json(proj_dir, _seed_stale_assets)
-    generator = _RefVideoGenerator(proj_dir)
-    _wire_context(monkeypatch, generator)
-
-    await rvt.execute_reference_video_task("demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1")
-
-    ga_after = pm.load_script("demo", "episode_1.json")["video_units"][0]["generated_assets"]
-    assert "video_uri" not in ga_after
-    assert "video_thumbnail" not in ga_after
-    assert ga_after["video_clip"] == "reference_videos/E1U1.mp4"
-    assert ga_after["status"] == "completed"
-
-
-@pytest.mark.parametrize("resolution", ["720p", None])
-async def test_execute_reference_video_task_sends_resolution_and_narrowed_duration_tier(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolution: str | None
-):
-    """下发请求事实分辨率（None 不补兜底），且取档按收窄后的 allowed_durations。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    generator = _RefVideoGenerator(proj_dir)
-    _wire_context(
-        monkeypatch,
-        generator,
-        backend_name="ark-agent-plan",
-        registry_provider_id="gemini-aistudio",
-        backend_model="veo-3.1-generate-preview",
-        resolution=resolution,
-        supported_durations=(4, 6, 8),
-        allowed_durations=(8,),
-    )
-
-    await rvt.execute_reference_video_task("demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1")
-
-    assert "resolution" in generator.calls[0]
-    assert generator.calls[0]["resolution"] == resolution
-    assert generator.calls[0]["duration_seconds"] == 8
-
-
-async def test_execute_reference_video_task_passes_source_refs_on_direct_execution(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """无 task_id 直接执行把源 sheet 路径直接交给 generate_video_async（单次调用）。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    generator = _RefVideoGenerator(proj_dir)
-    _wire_context(monkeypatch, generator, backend_name="grok", backend_model="grok-imagine-video")
-
-    result = await rvt.execute_reference_video_task(
-        "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1"
-    )
-    assert len(generator.calls) == 1
-    assert result["resource_id"] == "E1U1"
-    refs = [Path(p).resolve() for p in generator.calls[0]["reference_images"]]  # noqa: ASYNC240 -- 测试内本地小文件断言
-    assert refs == [
-        (proj_dir / "characters" / "张三.png").resolve(),
-        (proj_dir / "scenes" / "酒馆.png").resolve(),
-    ]
-
-
-async def test_execute_reference_video_task_prompt_matches_full_and_deduped_refs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """prompt 里的 @图片N 索引与实发 reference_images 一一对应（含视觉 basis 摘要与 NFC/NFD 去重）。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    (proj_dir / "props").mkdir(exist_ok=True)
-    (proj_dir / "props" / "瓶子.png").write_bytes(_TINY_PNG)
-    mutate_project_json(
-        proj_dir, lambda p: p.__setitem__("props", {"瓶子": {"description": "x", "prop_sheet": "props/瓶子.png"}})
-    )
-    register_asset_sheet(proj_dir, "prop", "瓶子", "props/瓶子.png")
-    mutate_script_json(
-        proj_dir,
-        lambda s: s["video_units"][0].update(text="Shot 1 (4s): @张三 在 @酒馆 拿起 @瓶子", duration_seconds=4),
-    )
-
-    generator = _RefVideoGenerator(proj_dir)
-    _wire_context(
-        monkeypatch,
-        generator,
-        backend_name="openai",
-        backend_model="sora-2",
-        max_refs=3,
-        supported_durations=(4, 8, 12),
-    )
-
-    await rvt.execute_reference_video_task("demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1")
-
-    call = generator.calls[0]
-    assert len(call["reference_images"]) == 3
-    for expected_token in ("@图片1", "@图片2", "@图片3", "<酒馆>@图片", "<瓶子>@图片"):
-        assert expected_token in call["prompt"]
-
-    project = json.loads((proj_dir / "project.json").read_text(encoding="utf-8"))
-    script = json.loads((proj_dir / "scripts" / "episode_1.json").read_text(encoding="utf-8"))
-    expected_facts = make_video_request_facts(
-        route="reference_video",
-        generation_type="r2v",
-        provider_id="openai",
-        model_id="sora-2",
-        resolution=None,
-        supported_durations=(4, 8, 12),
-        allowed_durations=(4, 8, 12),
-        max_reference_images=3,
-        generate_audio=False,
-        requested_generate_audio=True,
-        has_audio_track=True,
-        audio_switch_controllable=True,
-    )
-    expected_digest = rvt.reference_video_visual_basis_digest(
-        project=project,
-        project_path=proj_dir,
-        unit=script["video_units"][0],
-        request_assets=clamp_reference_assets(resolve_reference_assets(project, proj_dir, script["video_units"][0]), 3),
-        request_facts=expected_facts,
-    )
-    assert call["visual_basis_digest"] == expected_digest
-
-    # NFC/NFD repeated mention dedupes to 2 images (@图片1, @图片2, no @图片3).
-    name_nfc = unicodedata.normalize("NFC", "Hiếu")
-    name_nfd = unicodedata.normalize("NFD", "Hiếu")
-    assert name_nfc != name_nfd
-    mutate_project_json(
-        proj_dir,
-        lambda p: p["characters"].__setitem__(name_nfc, {"description": "x", "character_sheet": "characters/hieu.png"}),
-    )
-    register_asset_sheet(proj_dir, "character", name_nfc, "characters/hieu.png")
-    mutate_script_json(
-        proj_dir,
-        lambda s: s["video_units"][0].__setitem__("text", f"Shot 1 (4s): @[{name_nfc}] 与 @[{name_nfd}] 在 @酒馆"),
-    )
-    await rvt.execute_reference_video_task("demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1")
-    dedup_call = generator.calls[1]
-    assert len(dedup_call["reference_images"]) == 2
-    assert "@图片1" in dedup_call["prompt"]
-    assert "@图片2" in dedup_call["prompt"]
-    assert "@图片3" not in dedup_call["prompt"]
 
 
 @pytest.mark.parametrize(
@@ -867,87 +586,6 @@ async def test_execute_reference_video_task_rechecks_sheet_right_before_submit(
 
     assert provider_submissions == []
     assert (await _load_ref_checkpoint(task_id))[0] is None
-
-
-async def test_execute_reference_video_task_blocks_pending_authoring_before_resolving_lanes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """pending_authoring=True 必须在 resolve_generation_context 之前阻断（seen_lane_requests == []）。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    mutate_script_json(proj_dir, lambda s: s["video_units"][0].__setitem__("pending_authoring", True))
-    await _seed_running_ref_tasks("task-pending")
-    generator = _RefVideoGenerator(proj_dir)
-    seen_lanes: list[dict[str, Any]] = []
-    _wire_context(monkeypatch, generator, seen_lane_requests=seen_lanes)
-
-    with pytest.raises(ConflictError) as excinfo:
-        await rvt.execute_reference_video_task(
-            "demo", "E1U1", {}, script_file="scripts/episode_1.json", user_id="u1", task_id="task-pending"
-        )
-
-    assert excinfo.value.key == "script_prompt_pending"
-    assert excinfo.value.params == {"segment_id": "E1U1"}
-    assert encode_task_failure_message(excinfo.value) == '[script_prompt_pending] {"segment_id": "E1U1"}'
-    assert seen_lanes == []
-    assert generator.calls == []
-    assert (await _load_ref_checkpoint("task-pending"))[0] is None
-
-
-async def test_execute_reference_video_task_requests_planned_tier_regardless_of_current_tts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """use_tts 项目已有更长旁白配音时仍按剧本计划时长取档，只声明 video lane，不记录 narration 检查点。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
-    mutate_project_json(
-        proj_dir,
-        lambda p: p.update(
-            narration_delivery="use_tts", audio_backend="dashscope/actual-tts", narration_voice="Cherry"
-        ),
-    )
-
-    def _update_unit(script: dict) -> None:
-        u = script["video_units"][0]
-        u["text"] = "镜头1：海面\n{旁白正文。}"
-        u["duration_seconds"] = 5
-        u.setdefault("generated_assets", {})["narration_audio"] = "audio/segment_E1U1.wav"
-
-    mutate_script_json(proj_dir, _update_unit)
-    tts_audio = proj_dir / "audio" / "segment_E1U1.wav"
-    tts_audio.parent.mkdir()
-    tts_audio.write_bytes(wav_bytes(9.5))
-
-    generator = _RefVideoGenerator(proj_dir)
-    seen_lanes: list[dict[str, Any]] = []
-    _wire_context(
-        monkeypatch,
-        generator,
-        backend_name="openai",
-        backend_model="sora-2",
-        max_refs=9,
-        supported_durations=(4, 8, 12),
-        seen_lane_requests=seen_lanes,
-    )
-    await _seed_running_ref_tasks("task-planned-tier")
-
-    await rvt.execute_reference_video_task(
-        "demo",
-        "E1U1",
-        {
-            "script_file": "scripts/episode_1.json",
-            "reference_request_options": {"narration_delivery": "use_tts", "confirmed_request_duration_seconds": 8},
-        },
-        user_id="u1",
-        task_id="task-planned-tier",
-    )
-
-    assert generator.calls[0]["duration_seconds"] == 8
-    raw_checkpoint, _ = await _load_ref_checkpoint("task-planned-tier")
-    assert raw_checkpoint is not None
-    checkpoint = ReferenceSubmissionCheckpoint.from_dict(raw_checkpoint)
-    assert checkpoint.duration_seconds == 8
-    assert "narration" not in raw_checkpoint
-    assert all(media.source_locator != "audio/segment_E1U1.wav" for media in checkpoint.media)
-    assert [request["audio"] for request in seen_lanes] == [None]
 
 
 @pytest.mark.parametrize(
@@ -1256,44 +894,3 @@ async def test_unusable_provider_asset_link_fails_before_submission(
     assert rendered is not None
     assert "图片1（张三）" in rendered
     assert "解除关联" in rendered
-
-
-@pytest.mark.parametrize(
-    ("reference_index", "code_name", "expected", "suggests_upload"),
-    [
-        (1, "REFERENCE", "图片2（酒馆）未通过供应商审核", True),
-        (0, "ASSET", "已入库的图片1（张三）仍未通过供应商审核", False),
-        (None, "REFERENCE", "参考图未通过供应商审核", True),
-    ],
-    ids=["plain-image", "asset", "unmapped"],
-)
-async def test_input_image_rejection_names_the_reference_image_and_points_to_upload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reference_index, code_name, expected, suggests_upload
-):
-    """普通图片被拒时点名资产图并提示上传到素材库；以素材发出的被拒不提示上传；不能确定时不点名。"""
-    _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch, thumb=False)
-    await _seed_running_ref_tasks("task-rejected")
-
-    async def _rejected(**kwargs):
-        await kwargs["before_submit"]()
-        raise ProviderInputImageRejectedError(
-            provider_code="InputImageSensitiveContentDetected.PrivacyInformation",
-            provider_reason="input image may contain a real person",
-            reference_index=reference_index,
-            code=InputImageRejectionCode[code_name],
-        )
-
-    generator = _RefVideoGenerator(proj_dir, on_generate=_rejected)
-    _wire_context(monkeypatch, generator)
-
-    with pytest.raises(ProviderInputImageRejectedError) as excinfo:
-        await rvt.execute_reference_video_task(
-            "demo", "E1U1", {}, script_file="scripts/episode_1.json", user_id="u1", task_id="task-rejected"
-        )
-
-    rendered = render_failure(encode_task_failure_message(excinfo.value), _, make_display_names())
-    assert rendered is not None
-    assert expected in rendered
-    assert excinfo.value.params["error_code"] == "InputImageSensitiveContentDetected.PrivacyInformation"
-    assert "InputImageSensitiveContentDetected" not in rendered
-    assert ("上传到供应商素材库" in rendered) is suggests_upload

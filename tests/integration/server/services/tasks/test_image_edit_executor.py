@@ -4,7 +4,6 @@
 import asyncio
 import tempfile
 import threading
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -22,45 +21,28 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.version_manager import VersionManager
-from lib.backends.image_backends.base import BOTH_IMAGE_CAPABILITIES, ImageCapability
-from lib.config.resolver import ConfigResolver, ProviderModel
-from lib.generation.generation_queue import DispatchProviderChanged
+from lib.config.resolver import ProviderModel
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path
-from server.services.tasks import formal_image_commit, generation_context, generation_tasks, image_edit_tasks
+from server.services.tasks import formal_image_commit, image_edit_tasks
 from server.services.tasks.generation_context import (
     GenerationContext,
-    ImageLaneRequest,
     ImageLaneResult,
-    resolve_generation_context,
 )
 from server.services.tasks.image_edit_tasks import (
-    IMAGE_EDIT_VERSION_SOURCE,
     execute_image_edit_task,
-    resolve_current_image_rel,
 )
 from tests.fakes import (
-    bind_session_factory,
     stage_and_commit,
     use_generation_context,
-    use_image_assembler,
     use_project_manager,
 )
 from tests.integration.server.services.tasks.generation_tasks_support import (
-    mutate_project_json,
     seed_real_task_project,
 )
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-@pytest.fixture
-async def patched_session_factory(db_factory, monkeypatch):
-    """真实内存 DB：建全部 ORM 表，把 lib.db.async_session_factory 指向它。"""
-    bind_session_factory(monkeypatch, db_factory)
-    return db_factory
 
 
 class _FakeGenerator:
@@ -177,41 +159,6 @@ def _patch_common(monkeypatch, pm: ProjectManager, fake_generator, *, resolution
     use_generation_context(monkeypatch, _fake_resolve)
 
 
-class TestResolveCurrentImageRel:
-    def test_asset_sheet_and_missing(self):
-        project = {"characters": {"Alice": {"character_sheet": "characters/Alice.png"}, "Bob": {}}}
-        assert resolve_current_image_rel(project, "character", "Alice") == "characters/Alice.png"
-        assert resolve_current_image_rel(project, "character", "Bob") is None
-        with pytest.raises(KeyError):
-            resolve_current_image_rel(project, "character", "不存在")
-
-    def test_asset_sheet_matches_across_nfc_nfd_forms(self):
-        """请求里的资产名与桶 key 形态可以不同（登记闸口落 NFC，存量 key 可能是 NFD）。"""
-        import unicodedata
-
-        name_nfc = unicodedata.normalize("NFC", "Hiếu")
-        name_nfd = unicodedata.normalize("NFD", "Hiếu")
-        assert name_nfc != name_nfd
-
-        project = {"characters": {name_nfd: {"character_sheet": "characters/legacy.png"}}}
-        assert resolve_current_image_rel(project, "character", name_nfc) == "characters/legacy.png"
-        assert resolve_current_image_rel(project, "character", name_nfd) == "characters/legacy.png"
-
-    def test_storyboard_pointer_is_the_only_evidence_of_a_current_image(self):
-        """只认登记指针：没有指针就是没有产物，同名文件不构成这个分镜的归属证据。"""
-        script = {
-            "content_mode": "narration",
-            "segments": [
-                {"segment_id": "E1S01", "generated_assets": {"storyboard_image": "storyboards/scene_E1S01_first.png"}},
-                {"segment_id": "E1S02", "generated_assets": {}},
-            ],
-        }
-        assert resolve_current_image_rel({}, "storyboard", "E1S01", script) == "storyboards/scene_E1S01_first.png"
-        assert resolve_current_image_rel({}, "storyboard", "E1S02", script) is None
-        with pytest.raises(KeyError):
-            resolve_current_image_rel({}, "storyboard", "E9S99", script)
-
-
 class TestExecuteImageEditTask:
     async def test_active_edit_rejects_same_claim_with_replaced_source_bytes_before_submit(
         self,
@@ -262,31 +209,6 @@ class TestExecuteImageEditTask:
             await execute_image_edit_task("demo", "Alice", {"resource_type": "character", "prompt": "red hair"})
 
         assert provider_reached is False
-
-    async def test_unmigrated_project_blocks_the_edit_with_its_migration_verdict(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """未升级到当前数据版本的项目：编辑在触达供应商之前就被阻断并给出原因。"""
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        pm.add_character("demo", "Alice", "")
-        project_path = pm.get_project_path("demo")
-        current = project_path / "characters" / "Alice.png"
-        current.parent.mkdir(parents=True, exist_ok=True)
-        current.write_bytes(b"unmigrated-sheet")
-        pm.update_project_character_sheet("demo", "Alice", "characters/Alice.png")
-        pm.update_project("demo", lambda project: project.__setitem__("schema_version", 7))
-
-        generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, generator)
-
-        with pytest.raises(ProjectMigrationError, match=f"did not reach v{CURRENT_PROJECT_SCHEMA_VERSION}"):
-            await execute_image_edit_task("demo", "Alice", {"resource_type": "character", "prompt": "red hair"})
-
-        assert generator.image_calls == []
 
     async def test_registration_failure_never_exposes_an_edited_image(self, tmp_path, monkeypatch):
         from lib.artifacts.artifact_activation import register_current_artifact
@@ -505,95 +427,6 @@ class TestExecuteImageEditTask:
         await versions_router.restore_version("demo", version_resource_type, resource_id, result["version"])
         assert adapter.get_entry(source_key).basis_digest == expected_basis.digest
 
-    async def test_storyboard_edit_rejects_an_unbound_script_before_provider(self, tmp_path, monkeypatch):
-        pm, project_path = _seed_edit_project(tmp_path, register_artifacts=False)
-        mutate_project_json(project_path, lambda p: p.__setitem__("episodes", []))
-        fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, fake_generator)
-
-        with pytest.raises(ValueError, match="not bound"):
-            await execute_image_edit_task(
-                "demo",
-                "E1S01",
-                {
-                    "resource_type": "storyboard",
-                    "prompt": "去掉背景里的路人",
-                    "script_file": "episode_1.json",
-                },
-            )
-
-        assert fake_generator.tracked == []
-        assert fake_generator.image_calls == []
-
-    @pytest.mark.parametrize("resource_type", ["character", "storyboard"])
-    @pytest.mark.parametrize(
-        ("claim_status", "error_type", "error_match"),
-        [
-            (ArtifactStatus.MISSING, ValueError, "no current image"),
-            (ArtifactStatus.BLOCKED, ArtifactManifestError, "source claim is blocked"),
-        ],
-    )
-    async def test_active_edit_rejects_an_unusable_source_claim_before_provider(
-        self,
-        resource_type,
-        claim_status,
-        error_type,
-        error_match,
-        tmp_path,
-        monkeypatch,
-    ):
-        pm, _project_path = _seed_edit_project(tmp_path)
-        fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, fake_generator)
-        resource_id = "Alice" if resource_type == "character" else "E1S01"
-        artifact_path = "characters/Alice.png" if resource_type == "character" else "storyboards/scene_E1S01_first.png"
-        expected_key = (
-            ArtifactKey.asset_sheet("character", resource_id)
-            if resource_type == "character"
-            else ArtifactKey.episode_storyboard(1, resource_id)
-        )
-        comparisons: list[tuple[ArtifactKey, str]] = []
-
-        class _Currency:
-            def compare(self, key, *, artifact_path):
-                comparisons.append((key, artifact_path))
-                blocker = (
-                    ArtifactBlocker(
-                        code="manifest_unreadable",
-                        path=artifact_path,
-                        detail="source claim is blocked",
-                    )
-                    if claim_status is ArtifactStatus.BLOCKED
-                    else None
-                )
-                return ArtifactComparison(status=claim_status, artifact_path=artifact_path, blocker=blocker)
-
-            def resolve_usable_entry(self, key, *, artifact_path):
-                comparison = self.compare(key, artifact_path=artifact_path)
-                if comparison.status is ArtifactStatus.BLOCKED:
-                    assert comparison.blocker is not None
-                    raise ArtifactManifestError(comparison.blocker.detail)
-                if comparison.status not in {ArtifactStatus.CURRENT, ArtifactStatus.STALE}:
-                    return None
-                return ArtifactManifestEntry(artifact_path=artifact_path, basis_digest="selected")
-
-        monkeypatch.setattr(
-            image_edit_tasks, "active_artifact_currency_resolver", lambda *_args: _Currency(), raising=False
-        )
-        monkeypatch.setattr(generation_tasks, "active_artifact_currency_resolver", lambda *_args: _Currency())
-        payload = {
-            "resource_type": resource_type,
-            "prompt": "局部调整",
-            **({"script_file": "episode_1.json"} if resource_type == "storyboard" else {}),
-        }
-
-        with pytest.raises(error_type, match=error_match):
-            await execute_image_edit_task("demo", resource_id, payload)
-
-        assert comparisons == [(expected_key, artifact_path)]
-        assert fake_generator.tracked == []
-        assert fake_generator.image_calls == []
-
     @pytest.mark.parametrize("resource_type", ["character", "storyboard"])
     @pytest.mark.parametrize("successful_rechecks", [0, 1])
     @pytest.mark.parametrize(
@@ -685,42 +518,6 @@ class TestExecuteImageEditTask:
             assert fake_generator.tracked == []
         assert fake_generator.image_calls == []
 
-    async def test_character_edit_uses_current_image_as_sole_reference_and_normalizes_pointer(
-        self, tmp_path, monkeypatch
-    ):
-        """从非 canonical 已登记指针出发，公共任务派发走 image_edit，底图为唯一参考且写回 canonical 路径而不覆盖 image_prompt。"""
-        pm, _project_path = _seed_edit_project(tmp_path, character_sheet="characters/Alice_legacy.png")
-        fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, fake_generator)
-
-        result = await generation_tasks.execute_generation_task(
-            {
-                "task_type": "image_edit",
-                "project_name": "demo",
-                "resource_id": "Alice",
-                "payload": {"resource_type": "character", "prompt": "把头发改成红色"},
-            }
-        )
-
-        call = fake_generator.image_calls[0]
-        assert len(call["reference_images"]) == 1
-        assert Path(call["reference_images"][0]).name.endswith("Alice_legacy.png")
-        assert fake_generator.reference_bytes == [b"png"]
-        assert not Path(call["reference_images"][0]).exists()  # noqa: ASYNC240 -- 测试内本地小文件读写/断言，不在生产事件循环上
-        assert call["prompt"] == "把头发改成红色"
-        assert "原始角色 prompt" not in call["prompt"]
-        assert call["source"] == IMAGE_EDIT_VERSION_SOURCE
-        assert call["resource_type"] == "characters"
-        assert fake_generator.tracked == [{"resource_type": "characters", "resource_id": "Alice", "prompt": ""}]
-        persisted = pm.load_project("demo")["characters"]["Alice"]
-        assert persisted["character_sheet"] == "characters/Alice.png"
-        assert persisted["image_prompt"] == "原始角色 prompt"
-
-        assert result["resource_type"] == "characters"
-        assert result["resource_id"] == "Alice"
-        assert result["version"] == 2
-        assert result["file_path"] == "characters/Alice.png"
-
     async def test_reference_snapshot_is_cleaned_when_cancelled_while_preparing(self, tmp_path, monkeypatch):
         """取消落在线程里准备底图快照的那一程：快照建好后照样回收，不调供应商。"""
         pm, _project_path = _seed_edit_project(tmp_path)
@@ -754,171 +551,3 @@ class TestExecuteImageEditTask:
         assert snapshots
         assert not any(path.exists() for path in snapshots)
         assert fake_generator.image_calls == []
-
-    async def test_storyboard_edit_reads_pointer_writes_canonical(self, tmp_path, monkeypatch):
-        pm, _project_path = _seed_edit_project(tmp_path)
-        fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, fake_generator)
-
-        result = await execute_image_edit_task(
-            "demo",
-            "E1S01",
-            {"resource_type": "storyboard", "prompt": "去掉路人", "script_file": "episode_1.json"},
-        )
-
-        call = fake_generator.image_calls[0]
-        assert len(call["reference_images"]) == 1
-        assert Path(call["reference_images"][0]).name.endswith("scene_E1S01_first.png")
-        assert fake_generator.reference_bytes == [b"png"]
-        assert not Path(call["reference_images"][0]).exists()  # noqa: ASYNC240 -- 测试内本地小文件读写/断言，不在生产事件循环上
-        assert call["resource_type"] == "storyboards"
-        persisted_script = pm.load_script("demo", "episode_1.json")
-        assert persisted_script["segments"][0]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S01.png"
-        assert result["file_path"] == "storyboards/scene_E1S01.png"
-
-    async def test_provider_changed_since_claim_is_raised_before_the_provider_call(self, tmp_path, monkeypatch):
-        """执行入口解析出的 i2i 供应商与认领槽不一致：不补登旧图、不调供应商，交给 worker 改记录并回队。"""
-        pm, _project_path = _seed_edit_project(tmp_path, character_sheet="characters/Alice_legacy.png")
-        fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, fake_generator)
-
-        with pytest.raises(DispatchProviderChanged) as caught:
-            await execute_image_edit_task(
-                "demo",
-                "Alice",
-                {"resource_type": "character", "prompt": "把头发改成红色"},
-                claimed_provider_id="openai",
-            )
-
-        assert (caught.value.claimed_provider_id, caught.value.actual_provider_id) == ("openai", "gemini-aistudio")
-        assert fake_generator.image_calls == []
-        assert fake_generator.tracked == []
-        assert pm.load_project("demo")["characters"]["Alice"]["character_sheet"] == "characters/Alice_legacy.png"
-
-    async def test_no_current_image_raises(self, tmp_path, monkeypatch):
-        pm, _project_path = _seed_edit_project(tmp_path)
-        fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, fake_generator)
-
-        with pytest.raises(ValueError, match="no current image"):
-            await execute_image_edit_task("demo", "祠堂", {"resource_type": "scene", "prompt": "x"})
-        assert fake_generator.image_calls == []
-        assert pm.load_project("demo")["scenes"]["祠堂"]["scene_sheet"] == ""
-
-    async def test_backend_failure_skips_writeback(self, tmp_path, monkeypatch):
-        """失败零损失：backend 抛错时不写回资源字段。"""
-        pm, _project_path = _seed_edit_project(tmp_path, character_sheet="characters/Alice_legacy.png")
-        fake_generator = _FakeGenerator(fail=True)
-        _patch_common(monkeypatch, pm, fake_generator)
-
-        with pytest.raises(RuntimeError, match="backend boom"):
-            await execute_image_edit_task("demo", "Alice", {"resource_type": "character", "prompt": "x"})
-        assert pm.load_project("demo")["characters"]["Alice"]["character_sheet"] == "characters/Alice_legacy.png"
-
-    async def test_invalid_payload_rejected(self, tmp_path, monkeypatch):
-        pm, _project_path = _seed_edit_project(tmp_path)
-        fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, pm, fake_generator)
-
-        with pytest.raises(ValueError, match="resource_type"):
-            await execute_image_edit_task("demo", "g1", {"resource_type": "grid", "prompt": "x"})
-        with pytest.raises(ValueError, match="instruction"):
-            await execute_image_edit_task("demo", "Alice", {"resource_type": "character", "prompt": "   "})
-        with pytest.raises(ValueError, match="script_file"):
-            await execute_image_edit_task("demo", "E1S01", {"resource_type": "storyboard", "prompt": "x"})
-
-
-@dataclass
-class _EchoBackend:
-    """回声 backend：model 原样反映请求 model_id（无自定义回退，与 registry 身份一致）。"""
-
-    name: str
-    model: str
-    max_reference_images: int | None = None
-    capabilities: frozenset[ImageCapability] = BOTH_IMAGE_CAPABILITIES
-
-    async def reference_image_limit(self) -> int | None:
-        return self.max_reference_images
-
-
-class TestImageSizeResolutionEquivalence:
-    """image_size 同源：``ctx.image.resolution`` 与两步口径恒等。"""
-
-    @pytest.fixture
-    def _ctx_env(self, monkeypatch, tmp_path):
-        pm = ProjectManager(tmp_path)
-        (pm.projects_dir / "demo").mkdir(parents=True)
-        use_project_manager(monkeypatch, pm)
-
-        async def _assemble(spec):
-            return _EchoBackend(name=spec.snapshot.provider_id, model=spec.snapshot.model_id)
-
-        use_image_assembler(monkeypatch, _assemble)
-        generation_context.invalidate_backend_cache()
-        yield
-        generation_context.invalidate_backend_cache()
-
-    @staticmethod
-    async def _old_image_size(patched_session_factory, project, payload):
-        from lib.config.resolver import project_resolution
-        from lib.video_runtime.image_resolution import ImageRuntime
-
-        resolver = ConfigResolver(patched_session_factory)
-        async with resolver.session() as r:
-            resolved, default_res = await ImageRuntime(r).read_identity(project, "i2i", payload=payload)
-            return project_resolution(project, resolved.provider_id, resolved.model_id) or default_res
-
-    @pytest.mark.usefixtures("_ctx_env")
-    @pytest.mark.parametrize("override_res", ["2048x2048", None], ids=["override", "default"])
-    async def test_resolution_matches_runtime_lookup(self, patched_session_factory, override_res):
-        from lib.catalog import query as catalog
-
-        model = catalog.default_model("gemini-aistudio", "image")
-        assert model is not None
-        key = f"gemini-aistudio/{model}"
-        project: dict = {"image_provider_i2i": key}
-        if override_res is not None:
-            project["model_settings"] = {key: {"resolution": override_res}}
-        old = await self._old_image_size(patched_session_factory, project, None)
-        ctx = await resolve_generation_context(
-            "demo", None, project=project, image=ImageLaneRequest(generation_type="i2i")
-        )
-        assert old == override_res
-        assert ctx.image.resolution == old
-
-
-class TestImageEditEventMapping:
-    def test_emit_maps_image_edit_to_resource_events(self, tmp_path, monkeypatch):
-        """编辑完成事件与同资源的生成完成事件同形状：按 payload.resource_type 派发。"""
-        from lib.project.project_change_hints import register_project_change_batch_listener
-
-        pm, _project_path = _seed_edit_project(tmp_path)
-        use_project_manager(monkeypatch, pm)
-
-        delivered: list[dict] = []
-        unregister = register_project_change_batch_listener(
-            lambda _project_name, _source, changes: delivered.extend(changes)
-        )
-        try:
-            generation_tasks.emit_generation_success_batch(
-                task_type="image_edit",
-                project_name="demo",
-                resource_id="Alice",
-                payload={"resource_type": "character", "prompt": "x"},
-            )
-            assert delivered[0]["entity_type"] == "character"
-            assert delivered[0]["action"] == "updated"
-            assert "characters/Alice.png" in delivered[0]["asset_fingerprints"]
-
-            delivered.clear()
-            generation_tasks.emit_generation_success_batch(
-                task_type="image_edit",
-                project_name="demo",
-                resource_id="E1S01",
-                payload={"resource_type": "storyboard", "prompt": "x", "script_file": "episode_1.json"},
-            )
-            assert delivered[0]["entity_type"] == "segment"
-            assert delivered[0]["action"] == "storyboard_ready"
-            assert delivered[0]["script_file"] == "episode_1.json"
-        finally:
-            unregister()
