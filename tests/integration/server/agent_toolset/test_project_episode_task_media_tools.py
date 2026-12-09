@@ -678,8 +678,6 @@ async def test_grid_id_respects_filters(media_grid, filters):
 
 @pytest.mark.parametrize("task_id", ["queued-task", ""], ids=["failed", "not_queued"])
 async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_id):
-    from unittest.mock import AsyncMock
-
     from lib.generation.generation_queue_client import BatchTaskResult
     from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
     from server.services.grid.grid_submission import grid_artifact_key
@@ -688,7 +686,13 @@ async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_i
     problem = GenerationProblem(code="provider_error", detail="请稍后重试", action=GenerationAction.RETRY)
     raw_error = encode_generation_problem(problem) if task_id else "RAW_ENQUEUE_ERROR"
     failure = BatchTaskResult(grid.id, task_id, "failed", error=raw_error, enqueue_problem=None if task_id else problem)
-    waiter = AsyncMock(return_value=([], [failure]))
+    waiter_calls = 0
+
+    async def waiter(**_kwargs):
+        nonlocal waiter_calls
+        waiter_calls += 1
+        return [], [failure]
+
     result = await invoke_declaration(
         REGENERATE_GRID,
         {"grid_id": grid.id},
@@ -696,7 +700,7 @@ async def test_failed_grid_regeneration_reports_grid_identity(media_grid, task_i
         CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=waiter),
         services,
     )
-    waiter.assert_awaited_once()
+    assert waiter_calls == 1
     assert isinstance(result.value, dict)
     items = result.value["generation_result"].items
     key = grid_artifact_key(grid.episode, grid.id)
@@ -798,21 +802,21 @@ async def test_list_grids_preserves_structured_failure_code_and_redacts_params(
 
 
 async def test_failed_regeneration_sanitizes_worker_error_and_summary(media_grid):
-    from unittest.mock import AsyncMock
-
     from lib.generation.generation_queue_client import BatchTaskResult
 
     services, _, grid = media_grid
     failure = BatchTaskResult(
         grid.id, "queued-task", "failed", error="upstream failed api_key=sk-worker-secret-12345 at /srv/private/grid.py"
     )
+
+    async def _waiter(**_kwargs):
+        return [], [failure]
+
     result = await invoke_declaration(
         REGENERATE_GRID,
         {"grid_id": grid.id},
         _scope(services.projects, "media-p"),
-        CallerContext(
-            user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=AsyncMock(return_value=([], [failure]))
-        ),
+        CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=_waiter),
         services,
     )
     assert isinstance(result.value, dict)

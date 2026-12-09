@@ -1098,7 +1098,6 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
 @pytest.mark.usefixtures("video_request_facts")
 async def test_reference_authoring_partial_commit_and_accounting(file_db_factory, monkeypatch, race):
     bind_session_factory(monkeypatch, file_db_factory)
-    from unittest.mock import AsyncMock
 
     from lib.backends.providers import CallPurpose
     from lib.billing.ledger import Ledger
@@ -1133,40 +1132,44 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
         if race == "before_retry" and "scripts/episode_1.json" in paths:
             external_edit()
 
-    backend = AsyncMock()
-    backend.name = "gemini"
-    backend.model = "gemini-3-flash-preview"
+    class _StubBackend:
+        name = "gemini"
+        model = "gemini-3-flash-preview"
 
-    async def generate(request):
-        if backend.generate.await_count == 1:
-            rows = [
-                {"unit_id": "E1U4", "text": "重复之一"},
-                {"unit_id": "E1U5", "text": "未知目标"},
-                {"unit_id": "E1U2", "text": "@[陌生人] 站在路口"},
-                {"unit_id": "E1U1", "text": "晨光中的街道"},
-                {"unit_id": "E1U4", "text": "重复之二"},
-            ]
-        else:
-            assert "#### unit E1U1" not in request.prompt
-            assert "missing_unit" in request.prompt
-            assert "duplicate_unit" in request.prompt
-            if race == "provider_error":
-                raise ConnectionError("provider offline")
-            rows = [{"unit_id": f"E1U{i}", "text": f"晨光{i}"} for i in (4, 3, 2)]
-            if race == "partial":
-                rows.pop()
-        return BackendTextGenerationResult(
-            text=json.dumps({"units": rows}), provider="gemini", model=backend.model, input_tokens=20, output_tokens=10
-        )
+        def __init__(self) -> None:
+            self.calls = 0
 
-    backend.generate.side_effect = generate
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                rows = [
+                    {"unit_id": "E1U4", "text": "重复之一"},
+                    {"unit_id": "E1U5", "text": "未知目标"},
+                    {"unit_id": "E1U2", "text": "@[陌生人] 站在路口"},
+                    {"unit_id": "E1U1", "text": "晨光中的街道"},
+                    {"unit_id": "E1U4", "text": "重复之二"},
+                ]
+            else:
+                assert "#### unit E1U1" not in request.prompt
+                assert "missing_unit" in request.prompt
+                assert "duplicate_unit" in request.prompt
+                if race == "provider_error":
+                    raise ConnectionError("provider offline")
+                rows = [{"unit_id": f"E1U{i}", "text": f"晨光{i}"} for i in (4, 3, 2)]
+                if race == "partial":
+                    rows.pop()
+            return BackendTextGenerationResult(
+                text=json.dumps({"units": rows}), provider="gemini", model=self.model, input_tokens=20, output_tokens=10
+            )
+
+    backend = _StubBackend()
 
     class EditingGenerator(TextGenerator):
         async def generate(self, *args, **kwargs):
             result = await super().generate(*args, **kwargs)
-            if race == "after_reply" and backend.generate.await_count == 2:
+            if race == "after_reply" and backend.calls == 2:
                 await run_sync_transaction(external_edit)
-            if race == "after_reply_caps" and backend.generate.await_count == 2:
+            if race == "after_reply_caps" and backend.calls == 2:
                 await run_sync_transaction(
                     projects.update_project, "demo", lambda data: data.update(default_duration=6)
                 )
@@ -1175,7 +1178,11 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     generator = EditingGenerator(
         backend, Ledger(session_factory=file_db_factory), "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION
     )
-    use_text_generator(monkeypatch, AsyncMock(return_value=generator))
+
+    async def _create_generator(*_args, **_kwargs):
+        return generator
+
+    use_text_generator(monkeypatch, _create_generator)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
     services = Services(projects, object(), ConfigResolver(async_session_factory), queue)
     scope = ProjectScope(project_name="demo", data_root=projects.data_root)
@@ -1266,7 +1273,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     async with file_db_factory() as session:
         calls = list((await session.scalars(select(ApiCall).where(ApiCall.project_name == "demo"))).all())
     expected_calls = 1 if race == "before_retry" else 2
-    assert backend.generate.await_count == len(calls) == expected_calls
+    assert backend.calls == len(calls) == expected_calls
     if race == "provider_error":
         assert sorted(c.status for c in calls) == ["failed", "success"]
         assert all("provider offline" in f["abort_reason"] for f in member["failed_units"])

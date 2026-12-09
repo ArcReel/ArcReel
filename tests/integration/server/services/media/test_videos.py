@@ -11,8 +11,6 @@ from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionM
 from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path
-from lib.script.script_skeleton import SkeletonRouteMismatchError
-from server.services.media import videos as enqueue_videos_mod
 from server.services.media.batch_submission import generation_is_error
 from server.services.runtime import ToolOutcome
 from tests.factories import make_video_request_facts
@@ -219,7 +217,10 @@ async def test_generate_videos_refuses_a_narration_delivery_without_enqueuing(
     assert (await fake_ctx.queue.list_tasks(project_name="demo"))["items"] == []
 
 
-@pytest.mark.parametrize("retired_param", sorted(enqueue_videos_mod._RETIRED_PARAMS))
+@pytest.mark.parametrize(
+    "retired_param",
+    ["narration_delivery", "reference_images", "references", "resume", "shot_ids", "shots", "unit_id", "unit_ids"],
+)
 async def test_generate_videos_refuses_a_retired_param_with_its_replacement(
     fake_ctx: ToolHarness, retired_param: str
 ) -> None:
@@ -1122,7 +1123,7 @@ async def test_generate_video_reference_duration_confirmation_across_entries(
 
 def test_build_video_specs_does_not_validate_duration_at_enqueue(tmp_path) -> None:
     """duration 是能力维度，入队侧不再校验——任意 duration 都透传给执行层（见 ADR-0001）。"""
-    from server.services.admission.video_batch_admission import build_storyboard_video_specs as _build_video_specs
+    from server.services.admission.video_batch_admission import build_storyboard_video_specs
 
     (tmp_path / "storyboards").mkdir()
     (tmp_path / "storyboards" / "scene_S01.png").write_bytes(b"png")
@@ -1136,7 +1137,7 @@ def test_build_video_specs_does_not_validate_duration_at_enqueue(tmp_path) -> No
             "generated_assets": {"storyboard_image": "storyboards/scene_S01.png"},
         }
     ]
-    specs, _refused = _build_video_specs(
+    specs, _refused = build_storyboard_video_specs(
         items=items,
         id_field="segment_id",
         content_mode="narration",
@@ -1150,7 +1151,7 @@ def test_build_video_specs_does_not_validate_duration_at_enqueue(tmp_path) -> No
     assert specs[0].payload["duration_seconds"] == 7
 
     items[0].pop("duration_seconds")
-    specs2, _ = _build_video_specs(
+    specs2, _ = build_storyboard_video_specs(
         items=items,
         id_field="segment_id",
         content_mode="narration",
@@ -1164,19 +1165,19 @@ def test_build_video_specs_does_not_validate_duration_at_enqueue(tmp_path) -> No
 
 
 @pytest.mark.parametrize(
-    "storyboard_value",
+    "generated_assets",
     [
-        123,
-        "/etc/passwd",
-        "../../outside.png",
+        pytest.param({"storyboard_image": 123}, id="non-str-path"),
+        pytest.param({"storyboard_image": "/etc/passwd"}, id="absolute-path"),
+        pytest.param({"storyboard_image": "../../outside.png"}, id="traversal-path"),
+        pytest.param(["bad"], id="non-dict-generated-assets"),
     ],
 )
-def test_build_video_specs_skips_invalid_storyboard_image_without_aborting_batch(
-    tmp_path: Path, storyboard_value: object
+def test_build_video_specs_skips_invalid_storyboard_assets_without_aborting_batch(
+    tmp_path: Path, generated_assets: object
 ) -> None:
-    """批量入队场景下，单个条目 storyboard_image 非法（脏数据/越界/绝对路径）只记为该 ID 的
-    blocked，不应让 `project_dir / storyboard_image` 抛未处理异常中断整批。"""
-    from server.services.admission.video_batch_admission import build_storyboard_video_specs as _build_video_specs
+    """单条镜头 storyboard_image 非法或 generated_assets 损坏为非 dict 时只记为该 ID 的 blocked，不中断整批。"""
+    from server.services.admission.video_batch_admission import build_storyboard_video_specs
 
     (tmp_path / "storyboards").mkdir()
     (tmp_path / "storyboards" / "scene_S02.png").write_bytes(b"png")
@@ -1186,7 +1187,7 @@ def test_build_video_specs_skips_invalid_storyboard_image_without_aborting_batch
             "segment_id": "S01",
             "novel_text": "第一段旁白。",
             "video_prompt": "非法引用",
-            "generated_assets": {"storyboard_image": storyboard_value},
+            "generated_assets": generated_assets,
         },
         {
             "segment_id": "S02",
@@ -1195,43 +1196,7 @@ def test_build_video_specs_skips_invalid_storyboard_image_without_aborting_batch
             "generated_assets": {"storyboard_image": "storyboards/scene_S02.png"},
         },
     ]
-    specs, refused = _build_video_specs(
-        items=items,
-        id_field="segment_id",
-        content_mode="narration",
-        skeleton_kind="segments",
-        script_filename="episode_1.json",
-        project_dir=tmp_path,
-        skip_ids=None,
-        project=project,
-    )
-    assert [s.resource_id for s in specs] == ["S02"]
-    assert _refused_problems(refused) == {"S01": ("generation_unit_input_unusable", "generate_dependency")}
-
-
-def test_build_video_specs_skips_non_dict_generated_assets_without_aborting_batch(tmp_path: Path) -> None:
-    """generated_assets 容器本身被外部编辑损坏为非 dict（如 list）时按「没有分镜图」跳过，
-    不应让 `.get("storyboard_image")` 在非 dict 上抛未处理 AttributeError 中断整批。"""
-    from server.services.admission.video_batch_admission import build_storyboard_video_specs as _build_video_specs
-
-    (tmp_path / "storyboards").mkdir()
-    (tmp_path / "storyboards" / "scene_S02.png").write_bytes(b"png")
-    project = _activated_project(tmp_path, {"S02": "storyboards/scene_S02.png"})
-    items = [
-        {
-            "segment_id": "S01",
-            "novel_text": "第一段旁白。",
-            "video_prompt": "脏数据",
-            "generated_assets": ["bad"],
-        },
-        {
-            "segment_id": "S02",
-            "novel_text": "第二段旁白。",
-            "video_prompt": "合法引用",
-            "generated_assets": {"storyboard_image": "storyboards/scene_S02.png"},
-        },
-    ]
-    specs, refused = _build_video_specs(
+    specs, refused = build_storyboard_video_specs(
         items=items,
         id_field="segment_id",
         content_mode="narration",
@@ -1355,9 +1320,9 @@ def test_storyboard_video_prompt_strips_caller_supplied_voice_profiles_for_non_d
 
 async def test_resolve_voice_context_skips_non_drama(fake_ctx: ToolHarness) -> None:
     """narration/ad：不解析 voice_consistency，直接跳过（无 drama dialogue speaker 概念）。"""
-    from server.services.admission.video_batch_admission import resolve_voice_context as _resolve_voice_context
+    from server.services.admission.video_batch_admission import resolve_voice_context
 
-    assert await _resolve_voice_context(fake_ctx.pm.project_payload, "narration") is None
+    assert await resolve_voice_context(fake_ctx.pm.project_payload, "narration") is None
 
 
 async def test_resolve_voice_context_drama_reads_project_characters_and_gate(
@@ -1609,42 +1574,80 @@ _SKELETON_BY_MODE_PAIR: dict[tuple[str, str], str] = {
 }
 
 
-def _video_call(ctx: ToolHarness) -> Any:
-    return enqueue_videos_mod._VideoCall(scope=ctx.scope, caller=ctx.caller, services=ctx.services)
+@pytest.mark.parametrize(("content_mode", "generation_mode"), sorted(_SKELETON_BY_MODE_PAIR))
+async def test_video_generation_dispatches_by_generation_mode_for_every_content_mode(
+    fake_ctx: ToolHarness,
+    set_video_request_facts,
+    content_mode: str,
+    generation_mode: str,
+) -> None:
+    """六个组合各自经公共入口派给正确的生成模式，且骨架闸门放行本组合应有的骨架。"""
+    if generation_mode == "reference_video":
+        use_reference_route(fake_ctx)
+        set_video_request_facts(
+            make_video_request_facts(
+                route="reference_video",
+                provider_id="grok",
+                model_id="grok-imagine-video",
+                supported_durations=(5,),
+                allowed_durations=(5,),
+            )
+        )
+        fake_ctx.pm.project_payload["content_mode"] = content_mode
+        fake_ctx.pm.script_payload = {
+            "content_mode": content_mode,
+            "episode": 1,
+            "video_units": [{"unit_id": "E1U1", "text": "推门走入房间。", "duration_seconds": 5}],
+        }
+        expected_task_type = "reference_video"
+    else:
+        fake_ctx.pm.project_payload["content_mode"] = content_mode
+        fake_ctx.pm.project_payload["generation_mode"] = "storyboard"
+        skeleton = _SKELETON_BY_MODE_PAIR[(content_mode, generation_mode)]
+        id_field = {"segments": "segment_id", "scenes": "scene_id", "shots": "shot_id"}[skeleton]
+        item: dict[str, Any] = {
+            id_field: "E1S01",
+            "video_prompt": {"action": "推门", "camera_motion": "Static", "ambiance_audio": "风声"},
+            "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
+        }
+        if content_mode == "narration":
+            item["novel_text"] = "他推门走进房间。"
+        elif content_mode == "ad":
+            item["voiceover_text"] = "极简设计，一触即亮。"
+        fake_ctx.pm.script_payload = {
+            "content_mode": content_mode,
+            "episode": 1,
+            skeleton: [item],
+        }
+        expected_task_type = "video"
+
+    enqueued: list[Any] = []
+    out = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=_recording_batch(enqueued))
+
+    assert out.problem is None, out
+    assert [spec.task_type for spec in enqueued] == [expected_task_type]
 
 
 @pytest.mark.parametrize(("content_mode", "generation_mode"), sorted(_SKELETON_BY_MODE_PAIR))
-def test_video_generation_dispatches_by_generation_mode_for_every_content_mode(
+async def test_video_generation_refuses_a_script_from_the_other_generation_mode(
     fake_ctx: ToolHarness,
     content_mode: str,
     generation_mode: str,
 ) -> None:
-    """六个组合各自派给正确的生成模式，且骨架闸门放行本组合应有的骨架。"""
-    fake_ctx.pm.project_payload["content_mode"] = content_mode
-    fake_ctx.pm.project_payload["generation_mode"] = generation_mode
-    skeleton = _SKELETON_BY_MODE_PAIR[(content_mode, generation_mode)]
-    script = {"content_mode": content_mode, "episode": 1, skeleton: []}
-
-    route = enqueue_videos_mod._resolve_reference_route(_video_call(fake_ctx), script)
-
-    assert route == ("reference" if generation_mode == "reference_video" else None)
-
-
-@pytest.mark.parametrize(("content_mode", "generation_mode"), sorted(_SKELETON_BY_MODE_PAIR))
-def test_video_generation_refuses_a_script_from_the_other_generation_mode(
-    fake_ctx: ToolHarness,
-    content_mode: str,
-    generation_mode: str,
-) -> None:
-    """骨架来自另一种生成模式时六个组合一律拒绝入队，不静默按剧本形态改派。"""
+    """骨架来自另一种生成模式时六个组合经公共入口一律拒绝入队，不静默按剧本形态改派。"""
     other_mode = "storyboard" if generation_mode == "reference_video" else "reference_video"
+    if generation_mode == "reference_video":
+        use_reference_route(fake_ctx)
     fake_ctx.pm.project_payload["content_mode"] = content_mode
     fake_ctx.pm.project_payload["generation_mode"] = generation_mode
     mismatched = _SKELETON_BY_MODE_PAIR[(content_mode, other_mode)]
-    script = {"content_mode": content_mode, "episode": 1, mismatched: []}
+    fake_ctx.pm.script_payload = {"content_mode": content_mode, "episode": 1, mismatched: []}
 
-    with pytest.raises(SkeletonRouteMismatchError):
-        enqueue_videos_mod._resolve_reference_route(_video_call(fake_ctx), script)
+    out = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=AsyncMock(return_value=([], [])))
+
+    assert out.value is None
+    assert out.problem is not None
+    assert "骨架" in out.problem.detail
 
 
 @pytest.mark.parametrize(

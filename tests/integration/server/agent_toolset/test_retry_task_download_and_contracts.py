@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp import Client, types
+from mcp import types
 from sqlalchemy import func, select
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
@@ -40,10 +40,10 @@ from server.agent_toolset.orientation import GET_PROMPT_PREVIEW
 from server.agent_toolset.remote import remote_tool
 from server.agent_toolset.resource_versions import LIST_RESOURCE_VERSIONS, RESTORE_RESOURCE_VERSION
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
-from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import CallerContext, ProjectScope, Services
 from server.services.tasks.worker_runtime import get_active_generation_worker, register_active_generation_worker
+from tests.integration.server.agent_tool_support import session_mcp_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -437,26 +437,16 @@ async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hos
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
 
     try:
-        emb_server = build_session_mcp_server(
-            declarations=(RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
-            services_factory=lambda _g: services,
-        )
-        grant = SessionMCPTokenGrant(
-            token_hash="test",
-            session_id="sess-test",
-            project_name=scope.project_name,
-            data_root=scope.data_root,
-            user_id=DEFAULT_USER_ID,
-            role="main",
-        )
 
         async def call_embedded(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-            token = _CURRENT_SESSION_GRANT.set(grant)
-            try:
-                async with Client(emb_server) as client:
-                    root = await client.call_tool(name, args)
-            finally:
-                _CURRENT_SESSION_GRANT.reset(token)
+            async with session_mcp_client(
+                project_name=scope.project_name,
+                data_root=scope.data_root,
+                user_id=DEFAULT_USER_ID,
+                declarations=(RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
+                services_factory=lambda _g: services,
+            ) as client:
+                root = await client.call_tool(name, args)
             assert isinstance(root, types.CallToolResult)
             if root.structured_content is not None:
                 return bool(root.is_error), dict(root.structured_content)

@@ -6,10 +6,11 @@ from server.services.tasks import generation_tasks
 from tests.fakes import use_generation_context, use_project_manager, use_video_thumbnail_extractor
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
-    ad_pm,
     async_return,
     fake_resolve_ctx,
-    prepare_files,
+    mutate_project_json,
+    mutate_script_json,
+    seed_ad_task_project,
     seed_current_storyboard,
     skip_artifact_registration,
 )
@@ -31,9 +32,7 @@ class TestAdProductFidelityStoryboard:
 
     async def test_product_shot_injects_sheet_then_originals_before_other_sheets(self, tmp_path, monkeypatch):
         """有确认 sheet 的商品分镜：注入集为「sheet 多角度 + 原图压阵」，排序绝对优先于角色/场景 sheet。"""
-        project_path = prepare_files(tmp_path)
-        (project_path / "products" / "保温杯.png").write_bytes(b"png")
-        pm = ad_pm(project_path, with_sheet=True)
+        pm, _project_path = seed_ad_task_project(tmp_path, with_sheet=True)
         generator = FakeGenerator()
         self._patch(monkeypatch, pm, generator)
 
@@ -56,8 +55,7 @@ class TestAdProductFidelityStoryboard:
 
     async def test_product_shot_without_sheet_injects_originals_directly(self, tmp_path, monkeypatch):
         """无 sheet 的商品分镜：原图直注、仍排首位。"""
-        project_path = prepare_files(tmp_path)
-        pm = ad_pm(project_path, with_sheet=False)
+        pm, _project_path = seed_ad_task_project(tmp_path, with_sheet=False)
         generator = FakeGenerator()
         self._patch(monkeypatch, pm, generator)
 
@@ -73,16 +71,21 @@ class TestAdProductFidelityStoryboard:
 
     async def test_declaration_only_numbers_products_with_injected_references(self, tmp_path, monkeypatch):
         """声明行只为实际注入了参考图的商品编号：既没有资产图也没有原图的商品只用文字，不占序位。"""
-        project_path = prepare_files(tmp_path)
-        pm = ad_pm(project_path, with_sheet=False)
-        pm.project["products"]["杯刷"] = {
-            "description": "配套杯刷",
-            "product_sheet": "",
-            "brand": "",
-            "reference_images": [],
-            "selling_points": [],
-        }
-        pm.script["shots"][1]["products_in_shot"] = ["保温杯", "杯刷"]
+        pm, project_path = seed_ad_task_project(tmp_path, with_sheet=False)
+        mutate_project_json(
+            project_path,
+            lambda p: p["products"].__setitem__(
+                "杯刷",
+                {
+                    "description": "配套杯刷",
+                    "product_sheet": "",
+                    "brand": "",
+                    "reference_images": [],
+                    "selling_points": [],
+                },
+            ),
+        )
+        mutate_script_json(project_path, lambda s: s["shots"][1].__setitem__("products_in_shot", ["保温杯", "杯刷"]))
         generator = FakeGenerator()
         self._patch(monkeypatch, pm, generator)
 
@@ -99,9 +102,7 @@ class TestAdProductFidelityStoryboard:
 
     async def test_atmosphere_shot_zero_product_images(self, tmp_path, monkeypatch):
         """氛围分镜（products_in_shot 为空）：零商品图，场景/角色 sheet 照常注入，prompt 无保真指令。"""
-        project_path = prepare_files(tmp_path)
-        (project_path / "products" / "保温杯.png").write_bytes(b"png")
-        pm = ad_pm(project_path, with_sheet=True)
+        pm, _project_path = seed_ad_task_project(tmp_path, with_sheet=True)
         generator = FakeGenerator()
         self._patch(monkeypatch, pm, generator)
 
@@ -131,11 +132,9 @@ class TestAdProductVideoRequest:
     """商品分镜的视频请求走纯图生视频：分镜图作首帧，不带参考图。"""
 
     async def test_product_shot_video_request_carries_no_reference_images(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        (project_path / "products" / "保温杯.png").write_bytes(b"png")
+        pm, project_path = seed_ad_task_project(tmp_path, with_sheet=True)
         (project_path / "storyboards" / "scene_E1S02.png").write_bytes(b"png")
-        pm = ad_pm(project_path, with_sheet=True)
-        seed_current_storyboard(pm, "E1S02")
+        seed_current_storyboard(project_path, "E1S02")
         generator = FakeGenerator()
         _patch_video_path(monkeypatch, pm, generator)
 

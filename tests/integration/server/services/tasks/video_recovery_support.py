@@ -18,7 +18,7 @@ from lib.script.reference_video.execution_checkpoint import (
     StoryboardSubmissionCheckpoint,
 )
 from tests.factories import custom_endpoint_definition
-from tests.fakes import bind_session_factory, use_video_thumbnail_extractor
+from tests.fakes import bind_session_factory, use_project_manager, use_video_thumbnail_extractor
 
 
 def configure_chain_project(session_factory, tmp_path: Path, monkeypatch) -> Path:
@@ -37,17 +37,7 @@ def configure_chain_project(session_factory, tmp_path: Path, monkeypatch) -> Pat
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "appdata"))
 
     pm = ProjectManager(tmp_path)
-    for target in (
-        "lib.project.project_manager.get_project_manager",
-        "lib.generation.generation_worker.get_project_manager",
-        "lib.generation.restart_recovery.get_project_manager",
-        "lib.generation.video_resume.get_project_manager",
-        "server.services.tasks.generation_context.get_project_manager",
-        "server.services.tasks.resume_executor.get_project_manager",
-        "server.services.tasks.generation_tasks.get_project_manager",
-        "server.services.tasks.reference_video_tasks.get_project_manager",
-    ):
-        monkeypatch.setattr(target, lambda: pm)
+    use_project_manager(monkeypatch, pm)
     project_dir = tmp_path / "projects" / "demo"
     (project_dir / "scripts").mkdir(parents=True)
     (project_dir / "project.json").write_text(

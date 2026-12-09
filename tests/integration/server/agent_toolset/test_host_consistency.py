@@ -12,11 +12,9 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
 
 import pytest
-from mcp import Client, types
-from mcp.server import Server
+from mcp import types
 from PIL import Image
 
 from lib.artifacts.artifact_activation import register_current_artifact
@@ -65,16 +63,11 @@ from server.agent_toolset.toolset import (
 )
 from server.agent_toolset.video_review import INSPECT_VIDEO_UNITS
 from server.mcp.remote_mcp import build_remote_mcp_server
-from server.mcp.session_mcp import (
-    _CURRENT_SESSION_GRANT,
-    _SESSION_ASYNC_TASK_NOTE,
-    SessionMCPTokenGrant,
-    build_session_mcp_server,
-)
 from server.services.media.batch_submission import GenerationBatchToolRequest, get_generation_batch
 from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 from tests.factories import install_current_video, make_test_clip
+from tests.integration.server.agent_tool_support import session_mcp_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -208,38 +201,17 @@ def _answering[DeclarationT: ToolDeclaration[Any, Any]](
     return replace(declaration, handler=handler)
 
 
-def _grant(data_root: Path, *, user_id: str = "u1") -> SessionMCPTokenGrant:
-    return SessionMCPTokenGrant(
-        token_hash="test",
-        session_id="sess-test",
-        project_name="demo",
-        data_root=data_root,
-        user_id=user_id,
-        role="main",
-    )
-
-
-async def _call_server(
-    server: Server, name: str, arguments: dict[str, Any], *, grant: SessionMCPTokenGrant | None = None
-) -> types.CallToolResult:
-    """经 session MCP server 的请求入口调用，拿到的就是模型能看到的 content 与 isError。"""
-    token = _CURRENT_SESSION_GRANT.set(grant) if grant is not None else None
-    try:
-        async with Client(server) as client:
-            return await client.call_tool(name, arguments)
-    finally:
-        if token is not None:
-            _CURRENT_SESSION_GRANT.reset(token)
-
-
 async def _call_embedded(
     declaration: AgentToolDeclaration, arguments: dict[str, Any], services: Services
 ) -> types.CallToolResult:
-    server = build_session_mcp_server(
+    async with session_mcp_client(
+        project_name="demo",
+        data_root=services.projects.data_root,
+        user_id="u1",
         declarations=[declaration],
         services_factory=lambda _g: services,
-    )
-    return await _call_server(server, declaration.name, arguments, grant=_grant(services.projects.data_root))
+    ) as client:
+        return await client.call_tool(declaration.name, arguments)
 
 
 async def _call_remote(
@@ -265,13 +237,8 @@ def _embedded_json(result: types.CallToolResult) -> Any:
 
 
 async def _embedded_listing(seeded_projects: ProjectManager) -> dict[str, types.Tool]:
-    server = build_session_mcp_server()
-    token = _CURRENT_SESSION_GRANT.set(_grant(seeded_projects.data_root))
-    try:
-        async with Client(server) as client:
-            result = await client.list_tools()
-    finally:
-        _CURRENT_SESSION_GRANT.reset(token)
+    async with session_mcp_client(project_name="demo", data_root=seeded_projects.data_root, user_id="u1") as client:
+        result = await client.list_tools()
     assert isinstance(result, types.ListToolsResult)
     return {tool.name: tool for tool in result.tools}
 
@@ -299,10 +266,14 @@ async def test_both_host_listings_match_every_declaration(seeded_projects: Proje
         assert local.input_schema == declaration.input_schema, name
         assert "project" not in local.input_schema["properties"], name
         assert all(spec.get("description") for spec in local.input_schema["properties"].values()), name
-        expected_local_desc = tool_description(declaration) + (
-            _SESSION_ASYNC_TASK_NOTE if isinstance(declaration, ToolDeclaration) and declaration.long_task else ""
-        )
-        assert local.description == expected_local_desc, name
+        base_desc = tool_description(declaration)
+        if isinstance(declaration, ToolDeclaration) and declaration.long_task:
+            assert local.description is not None, name
+            assert local.description.startswith(base_desc), name
+            assert "generation_batch" in local.description, name
+            assert "wakeup_delivery" in local.description, name
+        else:
+            assert local.description == base_desc, name
         if isinstance(declaration, UnscopedToolDeclaration):
             assert name in _TOOLS_BY_POLICY[UnscopedToolDeclaration], name
             assert external.input_schema == local.input_schema, name
@@ -356,9 +327,14 @@ async def test_invalid_arguments_are_rejected_as_the_same_invalid_request_by_bot
 ) -> None:
     declaration = GET_PROJECT_CONTENT
     arguments = {"unexpected": 1}
-    session_server = build_session_mcp_server(services_factory=lambda _g: services)
 
-    embedded = await _call_server(session_server, declaration.name, arguments, grant=_grant(seeded_projects.data_root))
+    async with session_mcp_client(
+        project_name="demo",
+        data_root=seeded_projects.data_root,
+        user_id="u1",
+        services_factory=lambda _g: services,
+    ) as client:
+        embedded = await client.call_tool(declaration.name, arguments)
     remote = await _call_remote(declaration, {"project": "demo", **arguments}, services)
 
     assert embedded.is_error is True
@@ -601,7 +577,13 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
     services = replace(services, queue=GenerationQueue(session_factory=db_factory, project_manager=seeded_projects))
     declaration = next(declaration for declaration in AGENT_TOOLSET if declaration.name == "generate_assets")
     arguments = {"type": "character", "names": ["李四"]}
-    waiter = AsyncMock(return_value=([], []))
+    waiter_calls = 0
+
+    async def waiter(**_kwargs: Any) -> tuple[list[Any], list[Any]]:
+        nonlocal waiter_calls
+        waiter_calls += 1
+        return [], []
+
     embedded_caller = CallerContext(user_id="u1", source="session_mcp", batch_waiter=waiter)
     remote_caller = CallerContext(user_id="u1", source="mcp")
 
@@ -637,7 +619,7 @@ async def test_embedded_terminal_generation_result_has_the_shape_remote_polling_
     polled_result = json_value(polled.value.generation_result)
     assert GenerationBatchResult.model_validate(terminal["generation_result"]).blocked == ["character/李四"]
     assert terminal["generation_result"] == polled_result
-    waiter.assert_not_awaited()
+    assert waiter_calls == 0
 
 
 async def test_grid_list_only_preview_is_the_same_json_in_both_hosts(

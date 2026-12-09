@@ -3,14 +3,16 @@
 import asyncio
 import contextlib
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.sse import ServerSentEvent
-from fastapi.testclient import TestClient
 
+from server.agent_runtime.driver import DriverRegistry
 from server.agent_runtime.event_log import EventLogService, EventLogStore
 from server.agent_runtime.models import Heartbeat, LiveMessage, SubscriptionReady
 from server.agent_runtime.service import AssistantService
+from server.agent_runtime.session_store import SessionMetaStore
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.i18n import get_translator
 from server.routers.agent import assistant
@@ -21,23 +23,12 @@ SESSION_ID = "entry-stream-s1"
 HEARTBEAT = object()
 
 
-class _FakeMetaStore:
-    def __init__(self, meta):
-        self._meta = meta
-
-    async def get(self, session_id):
-        return self._meta if session_id == self._meta.id else None
-
-    async def update_status(self, session_id, status):
-        if session_id == self._meta.id:
-            self._meta.status = status
-
-
 class _FakeEntrySessionManager:
     def __init__(self, status="running", draft_state=None, pending=None):
         self.streams_stopped = asyncio.Event()
         self.config_epoch = 0
         self.sessions: dict = {}
+        self.drivers = DriverRegistry()
         self.status_value = status
         self.queue: asyncio.Queue = asyncio.Queue()
         self.draft_state = draft_state or {"draft": None, "rev": 0}
@@ -87,11 +78,11 @@ class _FakeEntrySessionManager:
 @pytest.fixture
 async def entry_service(bound_db_factory, tmp_path):
     store = EventLogStore(session_factory=bound_db_factory)
+    meta_store = SessionMetaStore(session_factory=bound_db_factory)
+    await meta_store.create(project_name=PROJECT, session_id=SESSION_ID)
+    await meta_store.update_status(SESSION_ID, "running")
 
-    service = AssistantService(project_root=tmp_path, event_log_store=store)
-    meta = make_session_meta(id=SESSION_ID, status="running")
-    service.meta_store = _FakeMetaStore(meta)
-    service.event_log_store = store
+    service = AssistantService(project_root=tmp_path, meta_store=meta_store, event_log_store=store)
     service.event_log = EventLogService(store)
     return service, store
 
@@ -368,15 +359,13 @@ class TestStreamEntryEvents:
             model="old-model",
             reasoning_effort="high",
         )
-        fresh_meta = make_session_meta(
-            id=SESSION_ID,
-            status="idle",
+        await service.meta_store.update_config(
+            SESSION_ID,
             connection_id=2,
             model="new-model",
             reasoning_effort=None,
-            context_usage=None,
+            clear_context_usage=True,
         )
-        service.meta_store = _FakeMetaStore(fresh_meta)
         manager.end_stream()
 
         events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, meta=stale_meta)]
@@ -417,76 +406,68 @@ PROJECT = "demo"
 PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
 
 
-class _CursorCapturingService:
-    """记录 stream_entry_events 收到的 after_seq，验证路由层游标优先级。"""
-
-    def __init__(self):
-        self.captured_after = None
-        self.meta = make_session_meta(id=SESSION_ID, status="idle", project_name=PROJECT)
-
-    async def get_session(self, session_id):
-        return self.meta if session_id == SESSION_ID else None
-
-    async def stream_entry_events(self, session_id, *, meta=None, request=None, after_seq=-1):
-        self.captured_after = after_seq
-        yield ServerSentEvent(event="status", data={"status": "idle"})
-
-    async def list_session_entries(self, session_id, *, meta=None, after_seq=-1):
-        self.captured_after = after_seq
-        return {"session_id": session_id, "status": "idle", "entries": [], "draft": None, "draft_rev": 0}
-
-
-def _build_client(monkeypatch, fake_service) -> TestClient:
-    monkeypatch.setattr(assistant, "get_assistant_service", lambda: fake_service)
+def _build_app(monkeypatch, service: AssistantService) -> FastAPI:
+    monkeypatch.setattr(assistant, "get_assistant_service", lambda: service)
     app = FastAPI()
     app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
     app.dependency_overrides[get_translator] = lambda: make_translator()
     app.include_router(
         assistant.router, prefix="/api/v1/projects/{project_name}/assistant", dependencies=AUTH_DEPENDENCIES
     )
-    return TestClient(app)
+    return app
+
+
+def _sse_entry_ids(body: str) -> list[str]:
+    ids: list[str] = []
+    current_event: str | None = None
+    for line in body.splitlines():
+        if line.startswith("event:"):
+            current_event = line.split(":", 1)[1].strip()
+        elif line.startswith("id:") and current_event == "entry":
+            ids.append(line.split(":", 1)[1].strip())
+        elif not line.strip():
+            current_event = None
+    return ids
 
 
 class TestEntryStreamRouter:
-    def test_last_event_id_takes_precedence_over_after(self, monkeypatch):
-        fake = _CursorCapturingService()
-        with _build_client(monkeypatch, fake) as client:
-            resp = client.get(
-                f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=2",
-                headers={"Last-Event-ID": "5"},
-            )
-        assert resp.status_code == 200
-        assert fake.captured_after == 5
+    async def test_stream_cursor_precedence_and_fallback(self, entry_service, monkeypatch):
+        service, store = entry_service
+        await store.append(SESSION_ID, [{"type": "user", "uuid": f"u{i}"} for i in range(6)])
+        app = _build_app(monkeypatch, service)
 
-    def test_after_query_used_without_last_event_id(self, monkeypatch):
-        fake = _CursorCapturingService()
-        with _build_client(monkeypatch, fake) as client:
-            resp = client.get(f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=3")
-        assert resp.status_code == 200
-        assert fake.captured_after == 3
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+            for url, headers, expected_ids in [
+                (f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=2", {"Last-Event-ID": "4"}, ["5"]),
+                (f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=3", {}, ["4", "5"]),
+                (
+                    f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=4",
+                    {"Last-Event-ID": "not-a-number"},
+                    ["5"],
+                ),
+            ]:
+                manager = _FakeEntrySessionManager(status="completed")
+                manager.end_stream()
+                service.session_manager = manager
+                resp = await client.get(url, headers=headers)
+                assert resp.status_code == 200
+                assert _sse_entry_ids(resp.text) == expected_ids
 
-    def test_invalid_last_event_id_falls_back_to_after(self, monkeypatch):
-        fake = _CursorCapturingService()
-        with _build_client(monkeypatch, fake) as client:
-            client.get(
-                f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=4",
-                headers={"Last-Event-ID": "not-a-number"},
-            )
-        assert fake.captured_after == 4
+    async def test_entries_rest_endpoint_and_404(self, entry_service, monkeypatch):
+        service, store = entry_service
+        await store.append(SESSION_ID, [{"type": "user", "uuid": f"u{i}"} for i in range(6)])
+        service.session_manager = _FakeEntrySessionManager(status="idle")
+        app = _build_app(monkeypatch, service)
 
-    def test_entries_rest_endpoint(self, monkeypatch):
-        fake = _CursorCapturingService()
-        with _build_client(monkeypatch, fake) as client:
-            resp = client.get(f"{PREFIX}/sessions/{SESSION_ID}/entries?after=7")
-        assert resp.status_code == 200
-        assert resp.json()["session_id"] == SESSION_ID
-        assert fake.captured_after == 7
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get(f"{PREFIX}/sessions/{SESSION_ID}/entries?after=3")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["session_id"] == SESSION_ID
+            assert [entry["seq"] for entry in body["entries"]] == [4, 5]
 
-    def test_entries_404_for_unknown_session(self, monkeypatch):
-        fake = _CursorCapturingService()
-        with _build_client(monkeypatch, fake) as client:
-            resp = client.get(f"{PREFIX}/sessions/unknown/entries")
-        assert resp.status_code == 404
+            missing = await client.get(f"{PREFIX}/sessions/unknown/entries")
+            assert missing.status_code == 404
 
 
 async def test_shutdown_ends_blocked_history_and_late_session_stream(entry_service, monkeypatch):

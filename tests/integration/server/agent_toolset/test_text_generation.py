@@ -13,6 +13,7 @@ from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifest
 from lib.backends.providers import CallPurpose
 from lib.backends.text_backends.base import TextOutputTruncatedError
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+from lib.config.resolver import ProviderModel
 from lib.generation.generation_result import GenerationAction
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
@@ -21,7 +22,8 @@ from server.agent_toolset.envelope import json_value
 from server.agent_toolset.orientation import GET_MODEL_CAPABILITIES
 from server.services.episodes.script_authoring import GenerateScriptPlanRequest, generate_script_plan
 from server.services.runtime import ToolRequest
-from server.text_generation import TextGenerationRequest, TextGenerationResult, _parse_normalized_content
+from server.services.tasks.generation_context import ImageLaneResult
+from server.text_generation import TextGenerationRequest, TextGenerationResult
 from tests.factories import make_video_request_facts, seed_endpoint_fixed_video_model
 from tests.fakes import FakeTextGenerator, use_text_generator
 from tests.integration.server.agent_tool_support import (
@@ -41,13 +43,13 @@ def _as_json(value: Any) -> Any:
 
 
 async def test_get_image_capabilities_reports_each_selected_lane(fake_ctx, monkeypatch):
-    from types import SimpleNamespace
-
     async def lane(project_name, project, path, bucket):
         assert project_name == fake_ctx.project_name
-        return SimpleNamespace(
+        return ImageLaneResult(
+            provider_model=ProviderModel(provider_id="local", model_id=f"{bucket}-model"),
+            backend_name="local",
             backend_model=f"{bucket}-model",
-            provider_model=SimpleNamespace(provider_id="local"),
+            resolution=None,
             max_reference_images=0 if bucket == "t2i" else None,
         )
 
@@ -65,15 +67,17 @@ async def test_get_image_capabilities_reports_each_selected_lane(fake_ctx, monke
 
 async def test_get_image_capabilities_reports_model_missing_from_catalog_with_provider_guidance(fake_ctx, monkeypatch):
     """模型已不在供应商清单时沿用任务失败的稳定码与「去配置供应商」指引，不塌成通用的解析失败。"""
-    from types import SimpleNamespace
-
     from lib.catalog.errors import ModelNotInCatalogError
 
     async def lane(project_name, project, path, bucket):
         if bucket == "i2i":
             raise ModelNotInCatalogError(provider_id="gemini-aistudio", model_id="retired-image", media_type="image")
-        return SimpleNamespace(
-            backend_model="t2i-model", provider_model=SimpleNamespace(provider_id="local"), max_reference_images=None
+        return ImageLaneResult(
+            provider_model=ProviderModel(provider_id="local", model_id="t2i-model"),
+            backend_name="local",
+            backend_model="t2i-model",
+            resolution=None,
+            max_reference_images=None,
         )
 
     monkeypatch.setattr("server.services.project.orientation.project_image_lane", lane)
@@ -856,27 +860,42 @@ async def test_generate_episode_script_does_not_wait_for_script_plan_review(fake
     assert "张三推门走进酒馆。" in said(out)
 
 
-def test_parse_normalized_content_uses_dynamic_duration_schema() -> None:
-    """_parse_normalized_content 复用按 supported_durations 构造的动态 schema：合法 duration 经模型
-    校验并补全默认字段；超出枚举的 duration 触发 fail-loud（抛 ValueError），而非被静态模型(ge=1,le=60)
-    静默放行、也不降级保留未校验内容写盘。"""
-    from lib.script.script_models import build_drama_script_plan_model
+async def test_drama_script_plan_uses_dynamic_duration_schema(
+    fake_ctx: ToolHarness, monkeypatch, set_video_request_facts
+) -> None:
+    """drama 剧本规划复用按 supported_durations 构造的动态 schema：合法 duration 经模型
+    校验并补全默认字段落盘；超出枚举的 duration 触发 fail-loud，不静默放行也不写盘。"""
+    source_dir = fake_ctx.project_path / "source"
+    source_dir.mkdir(parents=True, exist_ok=True)
+    (source_dir / "episode_1.txt").write_text("林清立于窗前。", encoding="utf-8")
+    fake_ctx.pm.project_payload["content_mode"] = "drama"
+    fake_ctx.pm.project_payload["characters"] = {"林清": {"description": "主角"}}
+    fake_ctx.pm.mirror_to_disk()
+    set_video_request_facts(make_video_request_facts(supported_durations=(4, 6, 8), allowed_durations=(4, 6, 8)))
 
-    model = build_drama_script_plan_model([4, 6, 8])
     base_scene = {
         "scene_id": "E1S01",
         "duration_seconds": 8,
         "characters_in_scene": ["林清"],
         "scene_description": "林清立于窗前。",
     }
+    bad_scene = {**base_scene, "duration_seconds": 5}
 
-    valid = _parse_normalized_content(json.dumps({"title": "t", "scenes": [base_scene]}), model)
-    assert valid["scenes"][0]["duration_seconds"] == 8
-    assert valid["scenes"][0]["source_text"] == ""
+    from lib.episode.episode_paths import SCRIPT_PLAN_FILENAMES
 
-    bad = {**base_scene, "duration_seconds": 5}
-    with pytest.raises(ValueError, match="script_plan 规范化内容结构校验失败"):
-        _parse_normalized_content(json.dumps({"title": "t", "scenes": [bad]}), model)
+    use_text_generator(monkeypatch, FakeTextGenerator(json.dumps({"title": "t", "scenes": [bad_scene]})).create)
+    rejected = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
+    assert rejected.problem is not None
+    assert "script_plan 规范化内容结构校验失败" in said(rejected)
+    draft_path = fake_ctx.project_path / "drafts" / "episode_1" / SCRIPT_PLAN_FILENAMES["drama"]
+    assert not draft_path.exists()
+
+    use_text_generator(monkeypatch, FakeTextGenerator(json.dumps({"title": "t", "scenes": [base_scene]})).create)
+    accepted = await run_declared_tool("generate_script_plan", fake_ctx, {"episode_id": 1})
+    assert accepted.problem is None, accepted
+    saved = json.loads(draft_path.read_text(encoding="utf-8"))
+    assert saved["scenes"][0]["duration_seconds"] == 8
+    assert saved["scenes"][0]["source_text"] == ""
 
 
 async def test_fetch_storyboard_durations_raises_typed_code_when_facts_fail(set_video_request_facts) -> None:

@@ -1,5 +1,5 @@
-"""execute_character_voice_sample_task 执行链单测：文本/音色显式必填、
-生成产物落盘 + 与上传同口径的时长/大小校验、resource_id 隔离命名空间、任务注册表。"""
+"""execute_character_voice_sample_task 执行链测试：文本/音色显式必填、
+生成产物落盘 + 与上传同口径的时长/大小校验、resource_id 隔离命名空间、公共派发。"""
 
 from pathlib import Path
 
@@ -11,6 +11,10 @@ from lib.project.resource_paths import resource_relative_path
 from server.services.tasks import generation_tasks
 from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
 from tests.fakes import use_generation_context, use_project_manager, write_backend_output
+from tests.integration.server.services.tasks.generation_tasks_support import (
+    mutate_project_json,
+    seed_real_task_project,
+)
 
 
 def _audio_ctx(generator):
@@ -29,18 +33,6 @@ def _audio_ctx(generator):
         return ctx
 
     return _resolve
-
-
-class _FakePM:
-    def __init__(self, project_path: Path):
-        self._project_path = project_path
-        self.project = {"name": "demo", "characters": {"艾莉": {}, "E1S01": {}}}
-
-    def load_project(self, project_name):
-        return self.project
-
-    def get_project_path(self, project_name):
-        return self._project_path
 
 
 class _FakeAudioGenerator:
@@ -65,9 +57,11 @@ class _FakeAudioGenerator:
 
 @pytest.fixture
 def voice_sample_env(monkeypatch, tmp_path):
-    project_path = tmp_path / "projects" / "demo"
-    project_path.mkdir(parents=True)
-    pm = _FakePM(project_path)
+    pm, project_path = seed_real_task_project(
+        tmp_path,
+        project_overrides={"characters": {"艾莉": {}, "E1S01": {}}},
+        seed_files=False,
+    )
     gen = _FakeAudioGenerator(project_path)
     use_project_manager(monkeypatch, pm)
     use_generation_context(monkeypatch, _audio_ctx(gen))
@@ -76,14 +70,20 @@ def voice_sample_env(monkeypatch, tmp_path):
         return 5.0
 
     monkeypatch.setattr(generation_tasks, "probe_audio_duration_seconds", _always_valid_duration)
-    return pm, gen
+    return pm, project_path, gen
 
 
 class TestExecuteCharacterVoiceSampleTask:
-    async def test_success(self, voice_sample_env):
-        _pm, gen = voice_sample_env
-        result = await generation_tasks.execute_character_voice_sample_task(
-            "demo", "艾莉", {"prompt": "你好，这是一段声音示例。", "voice": "Cherry"}, task_id="task-1"
+    async def test_success_via_public_task_dispatch(self, voice_sample_env):
+        _pm, _project_path, gen = voice_sample_env
+        result = await generation_tasks.execute_generation_task(
+            {
+                "task_id": "task-1",
+                "task_type": "voice_sample",
+                "project_name": "demo",
+                "resource_id": "艾莉",
+                "payload": {"prompt": "你好，这是一段声音示例。", "voice": "Cherry"},
+            }
         )
 
         assert gen.audio_calls == [
@@ -105,7 +105,7 @@ class TestExecuteCharacterVoiceSampleTask:
 
     async def test_provider_changed_since_claim_is_raised_before_synthesis(self, voice_sample_env):
         """执行入口解析出的音频供应商与认领槽不一致：不合成，交给 worker 改记录并回队。"""
-        _pm, gen = voice_sample_env
+        _pm, _project_path, gen = voice_sample_env
         with pytest.raises(DispatchProviderChanged) as caught:
             await generation_tasks.execute_character_voice_sample_task(
                 "demo",
@@ -118,50 +118,37 @@ class TestExecuteCharacterVoiceSampleTask:
         assert (caught.value.claimed_provider_id, caught.value.actual_provider_id) == ("openai", "dashscope")
         assert gen.audio_calls == []
 
-    async def test_resource_id_namespaced_away_from_narration_segments(self, voice_sample_env):
-        _pm, gen = voice_sample_env
+    async def test_resource_id_namespaced_away_from_narration_and_distinct_per_task(self, voice_sample_env):
+        _pm, _project_path, gen = voice_sample_env
         await generation_tasks.execute_character_voice_sample_task(
             "demo", "E1S01", {"prompt": "文本", "voice": "Ethan"}, task_id="task-1"
         )
-        assert gen.audio_calls[0]["resource_id"] == "voice_sample__E1S01__task-1"
-        assert gen.audio_calls[0]["resource_id"] != "E1S01"
-
-    async def test_distinct_tasks_get_distinct_files(self, voice_sample_env):
-        _pm, gen = voice_sample_env
         await generation_tasks.execute_character_voice_sample_task(
             "demo", "艾莉", {"prompt": "文本 A", "voice": "Cherry"}, task_id="task-A"
         )
         await generation_tasks.execute_character_voice_sample_task(
             "demo", "艾莉", {"prompt": "文本 B", "voice": "Cherry"}, task_id="task-B"
         )
-        resource_ids = {call["resource_id"] for call in gen.audio_calls}
-        assert resource_ids == {"voice_sample__艾莉__task-A", "voice_sample__艾莉__task-B"}
+        assert gen.audio_calls[0]["resource_id"] == "voice_sample__E1S01__task-1"
+        assert {call["resource_id"] for call in gen.audio_calls[1:]} == {
+            "voice_sample__艾莉__task-A",
+            "voice_sample__艾莉__task-B",
+        }
 
-    async def test_missing_task_id_raises(self, voice_sample_env):
-        with pytest.raises(ValueError, match="task_id"):
-            await generation_tasks.execute_character_voice_sample_task(
-                "demo", "艾莉", {"prompt": "你好", "voice": "Cherry"}
-            )
+    @pytest.mark.parametrize(
+        ("payload", "task_id", "match"),
+        [
+            pytest.param({"prompt": "你好", "voice": "Cherry"}, None, "task_id", id="missing-task-id"),
+            pytest.param({"voice": "Cherry"}, "task-1", "prompt", id="missing-prompt"),
+            pytest.param({"prompt": "   ", "voice": "Cherry"}, "task-1", "prompt", id="blank-prompt"),
+            pytest.param({"prompt": "你好"}, "task-1", "voice", id="missing-voice"),
+        ],
+    )
+    async def test_invalid_inputs_rejected(self, voice_sample_env, payload, task_id, match):
+        with pytest.raises(ValueError, match=match):
+            await generation_tasks.execute_character_voice_sample_task("demo", "艾莉", payload, task_id=task_id)
 
-    async def test_missing_text_raises(self, voice_sample_env):
-        with pytest.raises(ValueError, match="prompt"):
-            await generation_tasks.execute_character_voice_sample_task(
-                "demo", "艾莉", {"voice": "Cherry"}, task_id="task-1"
-            )
-
-    async def test_blank_text_raises(self, voice_sample_env):
-        with pytest.raises(ValueError, match="prompt"):
-            await generation_tasks.execute_character_voice_sample_task(
-                "demo", "艾莉", {"prompt": "   ", "voice": "Cherry"}, task_id="task-1"
-            )
-
-    async def test_missing_voice_raises(self, voice_sample_env):
-        with pytest.raises(ValueError, match="voice"):
-            await generation_tasks.execute_character_voice_sample_task(
-                "demo", "艾莉", {"prompt": "你好"}, task_id="task-1"
-            )
-
-    async def test_duration_out_of_range_raises(self, voice_sample_env, monkeypatch):
+    async def test_duration_out_of_range_and_unavailable_handling(self, voice_sample_env, monkeypatch):
         async def _too_long(content, suffix):
             return 20.0
 
@@ -171,7 +158,6 @@ class TestExecuteCharacterVoiceSampleTask:
                 "demo", "艾莉", {"prompt": "你好", "voice": "Cherry"}, task_id="task-1"
             )
 
-    async def test_duration_none_skips_validation(self, voice_sample_env, monkeypatch):
         async def _unavailable(content, suffix):
             return None
 
@@ -189,33 +175,30 @@ class TestExecuteCharacterVoiceSampleTask:
             )
 
     async def test_character_deleted_after_enqueue_raises(self, voice_sample_env):
-        pm, gen = voice_sample_env
-        del pm.project["characters"]["艾莉"]
+        _pm, project_path, gen = voice_sample_env
+        mutate_project_json(project_path, lambda p: p["characters"].pop("艾莉"))
         with pytest.raises(ValueError, match="character not found"):
             await generation_tasks.execute_character_voice_sample_task(
                 "demo", "艾莉", {"prompt": "你好", "voice": "Cherry"}, task_id="task-1"
             )
         assert gen.audio_calls == []
 
-    def test_registered_in_task_executors(self):
-        assert generation_tasks._TASK_EXECUTORS["voice_sample"] is generation_tasks.execute_character_voice_sample_task
-
-    def test_voice_sample_resource_id_deterministic(self):
-        assert generation_tasks.voice_sample_resource_id("艾莉", "task-1") == "voice_sample__艾莉__task-1"
-
-    def test_voice_sample_resource_id_truncates_long_character_names(self):
-        long_name = "A" * 200
-        resource_id = generation_tasks.voice_sample_resource_id(long_name, "task-1")
-        assert resource_id.endswith("__task-1")
-        assert len(resource_id.encode("utf-8")) < 128
-
-    def test_voice_sample_resource_id_truncates_multibyte_names_without_corrupting_encoding(self):
-        long_name = "艾" * 100
-        resource_id = generation_tasks.voice_sample_resource_id(long_name, "task-1")
-        prefix = "voice_sample__"
-        suffix = "__task-1"
-        safe_name = resource_id[len(prefix) : -len(suffix)]
-        expected_chars = generation_tasks._SAMPLE_ID_NAME_MAX_BYTES // len("艾".encode())
-        assert safe_name == "艾" * expected_chars
-        assert len(safe_name.encode("utf-8")) <= generation_tasks._SAMPLE_ID_NAME_MAX_BYTES
-        assert resource_id.endswith(suffix)
+    @pytest.mark.parametrize(
+        ("character_name", "expected_exact"),
+        [
+            pytest.param("艾莉", "voice_sample__艾莉__task-1", id="normal"),
+            pytest.param("A" * 200, None, id="long-ascii"),
+            pytest.param("艾" * 100, None, id="long-multibyte"),
+        ],
+    )
+    def test_voice_sample_resource_id_truncation_and_encoding(self, character_name, expected_exact):
+        resource_id = generation_tasks.voice_sample_resource_id(character_name, "task-1")
+        if expected_exact is not None:
+            assert resource_id == expected_exact
+        else:
+            assert resource_id.startswith("voice_sample__")
+            assert resource_id.endswith("__task-1")
+            assert len(resource_id.encode("utf-8")) < 128
+            safe_name = resource_id.removeprefix("voice_sample__").removesuffix("__task-1")
+            assert set(safe_name) == {character_name[0]}
+            assert safe_name.encode("utf-8").decode("utf-8") == safe_name

@@ -9,7 +9,6 @@ from lib.backends.agnes_shared import AGNES_BASE_URL
 from lib.backends.vidu_shared import VIDU_BASE_URL
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.config.service import ConfigService
-from lib.project.project_manager import ProjectManager
 from server.services.admission.cost_estimation import estimate_image_batch_cost
 from server.services.admission.storyboard_batch import plan_storyboard_image_batch
 from server.services.tasks import generation_context, generation_tasks
@@ -19,10 +18,9 @@ from tests.fakes import bind_session_factory, use_project_manager
 from tests.http_capture import capture_http, only_request, request_json
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.services.tasks.generation_tasks_support import (
-    _FakePM,
-    persist_active_fake_project,
-    prepare_files,
+    mutate_script_json,
     register_asset_sheet_claims,
+    seed_real_task_project,
 )
 
 _T2I_PROVIDER = "agnes"
@@ -72,36 +70,41 @@ async def _seed_split_image_project(
     if i2i_resolution is not None:
         model_settings[_I2I_PAIR] = {"resolution": i2i_resolution}
 
-    project_path = prepare_files(tmp_path)
-    (project_path / "characters" / "Alice.png").write_bytes(solid_png_bytes((200, 80, 80)))
-    seed = _FakePM(project_path)
-    seed.project.update(
-        default_image_backend=_T2I_PAIR,
-        image_provider_i2i=_I2I_PAIR,
-        model_settings=model_settings,
+    pm, project_path = seed_real_task_project(
+        tmp_path,
+        project_overrides={
+            "default_image_backend": _T2I_PAIR,
+            "image_provider_i2i": _I2I_PAIR,
+            "model_settings": model_settings,
+        },
     )
-    first_shot = {
-        **seed.script["segments"][0],
-        "segment_id": "E1S01",
-        "segment_break": False,
-        "characters_in_segment": [],
-        "scenes": [],
-        "props": [],
-        "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
-    }
-    second_shot = {
-        **seed.script["segments"][0],
-        "segment_id": "E1S02",
-        "segment_break": True,
-        "characters_in_segment": ["Alice"],
-        "scenes": [],
-        "props": [],
-        "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
-    }
-    seed.script["segments"] = [first_shot, second_shot]
-    persist_active_fake_project(seed)
-    register_asset_sheet_claims(seed)
-    pm = ProjectManager(tmp_path)
+    (project_path / "characters" / "Alice.png").write_bytes(solid_png_bytes((200, 80, 80)))
+
+    def _set_two_shots(script: dict) -> None:
+        base = script["segments"][0]
+        script["segments"] = [
+            {
+                **base,
+                "segment_id": "E1S01",
+                "segment_break": False,
+                "characters_in_segment": [],
+                "scenes": [],
+                "props": [],
+                "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
+            },
+            {
+                **base,
+                "segment_id": "E1S02",
+                "segment_break": True,
+                "characters_in_segment": ["Alice"],
+                "scenes": [],
+                "props": [],
+                "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
+            },
+        ]
+
+    mutate_script_json(project_path, _set_two_shots)
+    register_asset_sheet_claims(project_path)
     use_project_manager(monkeypatch, pm)
     return pm, project_path
 

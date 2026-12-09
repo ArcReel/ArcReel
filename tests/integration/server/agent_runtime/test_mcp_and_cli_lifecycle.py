@@ -603,15 +603,20 @@ def test_windows_launcher_resolves_configured_path(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("method", "action"), [("PUT", "path"), ("POST", "install"), ("POST", "update")])
 async def test_cli_mutations_require_creator_identity(session_factory, tmp_path, monkeypatch, method, action):
-    from unittest.mock import AsyncMock
-
     from server.agent_runtime.cli_manager import CliJobStatus
     from server.http.auth import EMBEDDED_AGENT_SUB, create_token
 
-    manager = CliLifecycleManager(data_root=tmp_path, version_probe=AsyncMock(return_value="1"))
+    async def _probe_version(*_args, **_kwargs) -> str:
+        return "1"
+
+    manager = CliLifecycleManager(data_root=tmp_path, version_probe=_probe_version)
     job = CliJobStatus("example", "claude_code", "install", "queued", "queued", 0)
-    monkeypatch.setattr(manager, "start_managed_install", AsyncMock(return_value=job))
-    monkeypatch.setattr(manager, "start_controlled_update", AsyncMock(return_value=job))
+
+    async def _return_job(*_args, **_kwargs) -> CliJobStatus:
+        return job
+
+    monkeypatch.setattr(manager, "start_managed_install", _return_job)
+    monkeypatch.setattr(manager, "start_controlled_update", _return_job)
     app = _build_test_app(session_factory, cli_manager=manager)
     del app.dependency_overrides[get_current_user]
     monkeypatch.setenv("AUTH_ENABLED", "true")

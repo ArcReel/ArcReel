@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mcp import Client, types
+from mcp import types
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.project.data_validator import DataValidator
@@ -18,10 +18,9 @@ from lib.script.reference_video.request_projection import unit_reference_declara
 from lib.script.script_batch_edit import script_revision
 from server.agent_toolset.repair_channel import MERGE_ASSET, PATCH_EPISODE_META, PATCH_PROJECT, RENAME_ASSET
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
-from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from server.services.episodes.script_editing import ScriptPatchResult
 from server.services.runtime import ToolMessage, ToolOutcome
-from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool, session_mcp_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -232,15 +231,6 @@ class TestPatchEpisodeScript:
     async def test_four_operation_union_commits_as_one_batch(self, ctx: ToolHarness, spelling: str) -> None:
         """内嵌信封：摘要在前，其后的 JSON 就是结构化结果，重新生成提示与 mention 警告同时出现在两处。"""
         revision = script_revision(_load(ctx))
-        session_server = build_session_mcp_server()
-        grant = SessionMCPTokenGrant(
-            token_hash="test",
-            session_id="sess-test",
-            project_name="demo",
-            data_root=ctx.data_root,
-            user_id="default",
-            role="main",
-        )
         arguments = {
             "script": "episode_1.json",
             "base_revision": revision.removeprefix("sha256-v1:") if spelling == "bare" else revision,
@@ -252,12 +242,8 @@ class TestPatchEpisodeScript:
             ],
         }
 
-        token = _CURRENT_SESSION_GRANT.set(grant)
-        try:
-            async with Client(session_server) as client:
-                result = await client.call_tool("patch_episode_script", arguments)
-        finally:
-            _CURRENT_SESSION_GRANT.reset(token)
+        async with session_mcp_client(project_name="demo", data_root=ctx.data_root) as client:
+            result = await client.call_tool("patch_episode_script", arguments)
 
         assert isinstance(result, types.CallToolResult)
         assert result.is_error is False

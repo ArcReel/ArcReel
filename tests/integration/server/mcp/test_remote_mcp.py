@@ -357,39 +357,33 @@ async def test_remote_mcp_describes_selecting_uploaded_video_versions(remote_ser
 async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
     remote_server, remote_projects: ProjectManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from unittest.mock import AsyncMock
-
     from server.services.project import orientation as orientation_service
     from server.services.project import script_review as script_review_service
 
-    monkeypatch.setattr(
-        script_review_service,
-        "resolve_plan_capabilities",
-        AsyncMock(return_value=[4, 6]),
-    )
-    monkeypatch.setattr(
-        orientation_service,
-        "resolve_agent_video_capabilities",
-        AsyncMock(
-            return_value={
-                "provider_id": "fake",
-                "model": "video-1",
-                "supported_durations": [4, 6],
-                "end_frame_unit_durations": {
-                    "without_end_frame": [4, 6],
-                    "with_end_frame": [4, 6],
-                    "excluded": {},
-                    "problem": None,
-                },
-                "duration_constraints": {
-                    "resolution": None,
-                    "uses_reference_images": False,
-                    "allowed": [4, 6],
-                    "excluded": {},
-                },
-            }
-        ),
-    )
+    async def _plan_caps(*_args, **_kwargs):
+        return [4, 6]
+
+    async def _video_caps(*_args, **_kwargs):
+        return {
+            "provider_id": "fake",
+            "model": "video-1",
+            "supported_durations": [4, 6],
+            "end_frame_unit_durations": {
+                "without_end_frame": [4, 6],
+                "with_end_frame": [4, 6],
+                "excluded": {},
+                "problem": None,
+            },
+            "duration_constraints": {
+                "resolution": None,
+                "uses_reference_images": False,
+                "allowed": [4, 6],
+                "excluded": {},
+            },
+        }
+
+    monkeypatch.setattr(script_review_service, "resolve_plan_capabilities", _plan_caps)
+    monkeypatch.setattr(orientation_service, "resolve_agent_video_capabilities", _video_caps)
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
@@ -1227,34 +1221,29 @@ async def test_remote_mcp_host_initializes_first_request_and_can_restart() -> No
 
 async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monkeypatch: pytest.MonkeyPatch) -> None:
     """远程工具未捕获异常走 MCPServer 的 UnexpectedToolError 边界，响应与 MCP 异常日志均不泄露凭据。"""
-    from lib.infra.logging_config import _default_log_formatter, _StripUrlQueryFilter
+    from lib.infra.logging_config import setup_logging
     from server.agent_toolset import remote as remote_toolset
 
     async def _crash(*_args, **_kwargs):
         raise RuntimeError("boom token=sk-secret-999 path=/srv/arcreel/private.db")
 
     monkeypatch.setattr(remote_toolset, "invoke_declaration", _crash)
+    setup_logging(file=False)
+    root_handler = next(h for h in logging.getLogger().handlers if isinstance(h, logging.StreamHandler) and h.filters)
     log_stream = io.StringIO()
-    log_handler = logging.StreamHandler(log_stream)
-    log_handler.setFormatter(_default_log_formatter())
-    log_handler.addFilter(_StripUrlQueryFilter())
-    mcp_logger = logging.getLogger("mcp.server.mcpserver.server")
-    mcp_logger.addHandler(log_handler)
+    monkeypatch.setattr(root_handler, "stream", log_stream)
     app = _mounted(remote_server)
-    try:
-        async with (
-            remote_server.session_manager.run(),
-            httpx2.AsyncClient(
-                transport=httpx2.ASGITransport(app=app),
-                base_url="http://localhost",
-                headers={"Authorization": "Bearer arc-valid"},
-                follow_redirects=True,
-            ) as client,
-            Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
-        ):
-            result = await session.call_tool("get_project_content", {"project": "demo"})
-    finally:
-        mcp_logger.removeHandler(log_handler)
+    async with (
+        remote_server.session_manager.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url="http://localhost",
+            headers={"Authorization": "Bearer arc-valid"},
+            follow_redirects=True,
+        ) as client,
+        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+    ):
+        result = await session.call_tool("get_project_content", {"project": "demo"})
 
     assert result.is_error is True
     rendered = "".join(block.text for block in result.content if isinstance(block, TextContent))
