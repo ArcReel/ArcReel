@@ -1320,7 +1320,9 @@ async def test_video_execution_reads_one_configuration_through_provider_submissi
     }
     event.listen(db_engine.sync_engine, "before_cursor_execute", _record_sql)
     try:
-        ctx = await resolve_generation_context("demo", None, project=project, video=VideoLaneRequest(route="storyboard"))
+        ctx = await resolve_generation_context(
+            "demo", None, project=project, video=VideoLaneRequest(route="storyboard")
+        )
         resolve_sql = list(sql_statements)
         sql_statements.clear()
         facts = ctx.video.request_facts
