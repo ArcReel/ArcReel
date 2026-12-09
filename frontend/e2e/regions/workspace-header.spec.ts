@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { clearAgentOverlay } from "../support/region-helpers.ts";
@@ -298,7 +300,7 @@ defineRegionScenarios("工作区顶栏", [
       expect((await saved).postDataJSON()).toEqual({ after: null });
     },
   },
-]);
+], { spec: "workspace-header.spec.ts" });
 
 async function notFoundReady(page: Page) {
   await shellReady(page);

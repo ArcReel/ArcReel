@@ -123,13 +123,18 @@ async def _discard_staged_output(path: Path | None) -> None:
 
 
 @asynccontextmanager
-async def _remove_staged_output_on_error(path: Path | None):
+async def _remove_staged_output_on_error(
+    path: Path | None,
+    *,
+    should_remove: Callable[[], bool] | None = None,
+):
     """Remove a formal-output staging file whenever the guarded operation aborts."""
 
     try:
         yield
     except BaseException:
-        await _discard_staged_output(path)
+        if should_remove is None or should_remove():
+            await _discard_staged_output(path)
         raise
 
 
@@ -336,6 +341,7 @@ class MediaGenerator:
         *,
         formal_output: bool,
         task_id: str | None,
+        clear_existing: bool = True,
     ) -> tuple[Path | None, Path]:
         """Return an optional same-directory staging path and the path the backend must write."""
 
@@ -344,7 +350,8 @@ class MediaGenerator:
         if task_id is None:
             raise ValueError("formal video output requires a task_id")
         staged_output_path = task_video_staging_path(output_path, task_id)
-        _remove_task_video_staging_path(staged_output_path)
+        if clear_existing:
+            _remove_task_video_staging_path(staged_output_path)
         return staged_output_path, staged_output_path
 
     @staticmethod
@@ -1247,11 +1254,13 @@ class MediaGenerator:
 
             effective_generate_audio = ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
 
+        staged_output_owned = before_submit is None
         staged_output_path, backend_output_path = await run_sync_transaction(
             self._prepare_video_output,
             output_path,
             formal_output=formal_output,
             task_id=task_id,
+            clear_existing=staged_output_owned,
         )
         if before_formal_commit is not None and staged_output_path is None:
             raise ValueError("before_formal_commit requires formal video output")
@@ -1263,7 +1272,7 @@ class MediaGenerator:
         video_ref = None
         video_uri: str | None = None
         async with (
-            _remove_staged_output_on_error(staged_output_path),
+            _remove_staged_output_on_error(staged_output_path, should_remove=lambda: staged_output_owned),
             self.ledger.record(
                 project_name=self.project_name,
                 call_type="video",
@@ -1354,10 +1363,14 @@ class MediaGenerator:
                 return video_backend.generate(request)
 
             async def _before_first_submit() -> None:
+                nonlocal staged_output_owned
                 if before_submit is not None:
                     checkpoint_metadata = await before_submit()
                     if checkpoint_metadata is not None:
                         version_metadata.update(checkpoint_metadata)
+                if staged_output_path is not None and not staged_output_owned:
+                    await run_sync_transaction(_remove_task_video_staging_path, staged_output_path)
+                    staged_output_owned = True
 
             from lib.backends.external_image_inputs import resolve_external_image_session_factory
 
@@ -1375,7 +1388,8 @@ class MediaGenerator:
                     ),
                 )
             except BaseException:
-                await _discard_staged_output(staged_output_path)
+                if staged_output_owned:
+                    await _discard_staged_output(staged_output_path)
                 raise
             video_uri = result.video_uri
             _merge_result_provenance(version_metadata, result)

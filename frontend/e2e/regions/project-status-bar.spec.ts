@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { waitForEntrance } from "../support/region-helpers.ts";
 import { recorded } from "../support/recorded.ts";
@@ -145,4 +147,4 @@ defineRegionScenarios("顶栏状态条", [
       await waitForEntrance(popover(page));
     },
   },
-]);
+], { spec: "project-status-bar.spec.ts" });

@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { box, clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -216,4 +218,4 @@ defineRegionScenarios("广告项目概览与故事设定", [
       await expect(save).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "ad-project.spec.ts" });

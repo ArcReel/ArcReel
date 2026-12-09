@@ -175,4 +175,4 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
       await page.getByText("还没有访问令牌").waitFor();
     },
   },
-]);
+], { spec: "agent-access.spec.ts" });

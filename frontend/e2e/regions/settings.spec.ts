@@ -440,4 +440,4 @@ defineRegionScenarios("全局设置", [
       await expect(usages.getByRole("listitem").last()).toBeInViewport();
     },
   },
-]);
+], { spec: "settings.spec.ts" });

@@ -1,5 +1,8 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
+import { FROZEN_WORKBENCH_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, test, type ApiOverrides } from "../support/test.ts";
 import { idleSessionApi } from "../support/assistant-session.ts";
@@ -241,9 +244,9 @@ defineRegionScenarios("Agent 消息区", [
       await dialog.waitFor();
     },
   },
-]);
+], { spec: "agent-messages.spec.ts" });
 
-test("代码块高亮分块晚于聚焦到达时，焦点留在代码块上", async ({ page, api }) => {
+test("代码块高亮分块晚于聚焦到达时，焦点留在代码块上", { tag: FROZEN_WORKBENCH_TAG }, async ({ page, api }) => {
   api.override(API);
   let release!: () => void;
   const released = new Promise<void>((resolve) => {

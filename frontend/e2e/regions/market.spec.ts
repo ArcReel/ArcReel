@@ -360,4 +360,4 @@ defineRegionScenarios("市场", [
       await expect(install).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "market.spec.ts" });

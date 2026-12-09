@@ -105,4 +105,4 @@ defineRegionScenarios("全局设置 · ArcReel Agent", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
     },
   },
-]);
+], { spec: "settings-arcreel-agent.spec.ts" });

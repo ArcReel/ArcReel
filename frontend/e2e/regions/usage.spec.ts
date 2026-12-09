@@ -364,6 +364,7 @@ defineRegionScenarios("使用记录", [
   },
   {
     name: "顶栏使用记录弹层在进行中与已结束都很多时，两栏各自滚动、底部链接可见",
+    contract: "frozen-workbench",
     viewports: "both",
     path: EPISODE_PATH,
     api: POPOVER_STRESS,
@@ -378,4 +379,4 @@ defineRegionScenarios("使用记录", [
       await expect(popover.getByRole("link", { name: "查看全部记录" })).toBeInViewport();
     },
   },
-]);
+], { spec: "usage.spec.ts" });

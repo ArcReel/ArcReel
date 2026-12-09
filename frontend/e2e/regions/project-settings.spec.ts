@@ -276,4 +276,4 @@ defineRegionScenarios("项目设置", [
       await expect(sidebar(page).getByRole("link", { name: /^模型.*有未保存的修改/ })).toBeVisible();
     },
   },
-]);
+], { spec: "project-settings.spec.ts" });
