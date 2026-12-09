@@ -1772,11 +1772,11 @@ class TestCostEstimationService:
             "title": "Ad",
             "content_mode": "ad",
             "generation_mode": "reference_video",
+            "video_provider_i2v": "kling/kling-v3",
             "target_duration": 30,
             "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
         }
         script = _make_reference_video_script(1, "ad", [("E1U1", 6)])
-        script["video_units"][0]["needs_replan"] = True
         await _seed_call(
             db_factory,
             "ad-replan-cost",
@@ -1787,6 +1787,12 @@ class TestCostEstimationService:
             currency="USD",
         )
 
+        baseline = await service.compute(project_data, {"ep1.json": script}, project_name="ad-replan-cost")
+        baseline_estimate = baseline["episodes"][0]["segments"][0]["estimate"]["video"]
+        assert baseline_estimate
+        assert sum(baseline_estimate.values()) > 0
+
+        script["video_units"][0]["needs_replan"] = True
         result = await service.compute(project_data, {"ep1.json": script}, project_name="ad-replan-cost")
 
         segment = result["episodes"][0]["segments"][0]

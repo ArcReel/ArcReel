@@ -835,25 +835,26 @@ class TestEventLogStore:
     async def test_append_ignores_sql_statement_text_when_driver_orig_is_none(self, log_store: EventLogStore):
         """``exc.orig`` 为 None 时的兜底不能对 ``str(exc)`` 全文匹配：
         SQLAlchemy 把 INSERT 语句（含 client_key 列名）拼进异常文本，若不剥离
-        ``[SQL: ...]``，任何与 client_key 无关的异常都会被误判为 client_key 冲突并
-        错误返回既有条目。"""
+        ``[SQL: ...]``，普通 seq 唯一约束冲突会被误判为 client_key 冲突，导致跳过重试并丢失新条目。"""
         from sqlalchemy.exc import IntegrityError
 
-        existing_entry = build_user_entry([{"type": "text", "text": "existing"}])
-        await log_store.append("s1", [existing_entry], client_key="ck-1")
-
-        faulty_store, calls = self._store_with_commit_faults(
-            log_store,
-            IntegrityError(
-                "INSERT INTO agent_session_event_log (session_id, seq, client_key, payload) VALUES (?, ?, ?, ?)",
-                {"session_id": "s1", "seq": 1, "client_key": "ck-1", "payload": "{}"},
-                None,
-            ),
+        await log_store.append(
+            "s1", [build_user_entry([{"type": "text", "text": "existing"}])], client_key="ck-existing"
         )
 
-        with pytest.raises(IntegrityError):
-            await faulty_store.append("s1", [build_user_entry([{"type": "text", "text": "new"}])], client_key="ck-1")
-        assert calls["n"] == 1
+        fault = IntegrityError(
+            "INSERT INTO agent_session_event_log (session_id, seq, client_key, payload) VALUES (?, ?, ?, ?)",
+            {"session_id": "s1", "seq": 1, "client_key": "ck-new", "payload": "{}"},
+            None,
+        )
+        fault.add_detail("UNIQUE constraint failed: agent_session_event_log.session_id, agent_session_event_log.seq")
+        faulty_store, calls = self._store_with_commit_faults(log_store, fault)
+
+        new_entry = build_user_entry([{"type": "text", "text": "new"}])
+        result = await faulty_store.append("s1", [new_entry], client_key="ck-new")
+        assert result[0]["uuid"] == new_entry["uuid"]
+        assert calls["n"] == 2
+        assert len(await log_store.list_after("s1")) == 2
 
     async def test_append_seq_race_retries_when_client_key_absent_despite_false_positive_violation_check(
         self, log_store: EventLogStore

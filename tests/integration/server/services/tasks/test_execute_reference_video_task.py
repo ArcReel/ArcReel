@@ -803,6 +803,13 @@ async def test_execute_reference_video_task_pre_submission_rejections_leave_no_c
             assert exc_info.value.params["count"] == 2
         elif case in {"missing_sheet_file", "unclaimed_sheet"}:
             assert exc_info.value.params["missing"] == (("character", "张三"),)
+        elif case == "facts_failure":
+            assert exc_info.value.params == {
+                "provider": "gemini-aistudio",
+                "model": "veo-3.1-generate-preview",
+                "resolution": "1080p",
+                "capability": "r2v",
+            }
     else:
         assert expected_code_or_match in str(exc_info.value)
 

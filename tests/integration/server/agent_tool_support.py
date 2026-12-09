@@ -1,7 +1,7 @@
 """Agent 工具测试共享的装配、替身与 helper；``fake_ctx`` 等 fixture 在 ``tests/integration/server/conftest.py``。"""
 
 import json
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
@@ -434,7 +434,7 @@ async def session_mcp_client(
     role: Literal["main", "review"] = "main",
     declarations: Iterable[AgentToolDeclaration] | None = None,
     services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,
-) -> AsyncIterator[Client]:
+) -> AsyncGenerator[Client]:
     """Open an authenticated in-process MCP client against the real ``SessionMCPHost``."""
     registry = SessionMCPTokenRegistry()
     host_kwargs: dict[str, Any] = {"registry": registry, "services_factory": services_factory}
