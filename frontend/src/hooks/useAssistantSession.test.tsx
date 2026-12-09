@@ -1196,5 +1196,78 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().error).toBe("配置保存失败");
       expect(useAssistantStore.getState().errorDetail).toBe("upstream timeout");
     });
+
+    it("does not overwrite a user-created draft when an in-flight retrySessionList resolves", async () => {
+      const retryDeferred = createDeferred<{ sessions: SessionMeta[] }>();
+      vi.spyOn(API, "listAssistantSessions")
+        .mockRejectedValueOnce(new Error("initial list failed"))
+        .mockReturnValueOnce(retryDeferred.promise);
+      const getSessionSpy = vi.spyOn(API, "getAssistantSession");
+
+      const { result } = renderHook(() => useAssistantSession("demo"));
+      await waitFor(() => expect(useAssistantStore.getState().sessionListError).toBeTruthy());
+
+      let retryPromise!: Promise<void>;
+      act(() => {
+        retryPromise = result.current.retrySessionList();
+      });
+      act(() => {
+        result.current.createNewSession();
+      });
+      expect(useAssistantStore.getState().isDraftSession).toBe(true);
+      expect(useAssistantStore.getState().currentSessionId).toBeNull();
+
+      await act(async () => {
+        retryDeferred.resolve({ sessions: [makeSession("session-hist", "idle")] });
+        await retryPromise;
+      });
+
+      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-hist"]);
+      expect(useAssistantStore.getState().sessionListError).toBeNull();
+      expect(useAssistantStore.getState().isDraftSession).toBe(true);
+      expect(useAssistantStore.getState().currentSessionId).toBeNull();
+      expect(getSessionSpy).not.toHaveBeenCalled();
+    });
+
+    it("does not resurrect a session deleted while retrySessionList is in flight", async () => {
+      const retryDeferred = createDeferred<{ sessions: SessionMeta[] }>();
+      vi.spyOn(API, "listAssistantSessions")
+        .mockRejectedValueOnce(new Error("initial list failed"))
+        .mockReturnValueOnce(retryDeferred.promise);
+      vi.spyOn(API, "sendAssistantMessage").mockResolvedValueOnce({
+        status: "accepted",
+        session_id: "session-new",
+        entry: userEntry(0, "hello"),
+        queued_message: null,
+      });
+      vi.spyOn(API, "deleteAssistantSession").mockResolvedValueOnce({ success: true });
+
+      const { result } = renderHook(() => useAssistantSession("demo"));
+      await waitFor(() => expect(useAssistantStore.getState().sessionListError).toBeTruthy());
+
+      await act(async () => {
+        await result.current.sendMessage("hello");
+      });
+      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-new"]);
+
+      let retryPromise!: Promise<void>;
+      act(() => {
+        retryPromise = result.current.retrySessionList();
+      });
+      await act(async () => {
+        expect(await result.current.deleteSession("session-new")).toBe(true);
+      });
+      expect(useAssistantStore.getState().sessions).toEqual([]);
+
+      await act(async () => {
+        retryDeferred.resolve({
+          sessions: [makeSession("session-new", "idle"), makeSession("session-older", "idle")],
+        });
+        await retryPromise;
+      });
+
+      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-older"]);
+      expect(useAssistantStore.getState().sessionListError).toBeNull();
+    });
   });
 });

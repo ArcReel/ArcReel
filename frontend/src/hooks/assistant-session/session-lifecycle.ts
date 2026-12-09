@@ -55,6 +55,7 @@ export function createAssistantSessionLifecycle(deps: {
   let deferredResume: { projectName: string; sessionId: string } | null = null;
   const deletingCurrent: Record<string, number> = {};
   const deferredRefresh = new Set<string>();
+  const deletedSessionIds = new Set<string>();
 
   const invalidateDefaults = () => {
     defaultsVersion += 1;
@@ -199,6 +200,7 @@ export function createAssistantSessionLifecycle(deps: {
     options: { isRetry?: boolean } = {},
   ) => {
     const isRetry = options.isRetry === true;
+    const retryGeneration = sessionGeneration;
     let loadSignal = isRetry ? currentProjectAbort.signal : beginSessionLoad(projectName);
     let ownsLoadingIndicator = !isRetry;
     if (!isRetry) {
@@ -224,25 +226,34 @@ export function createAssistantSessionLifecycle(deps: {
 
     try {
       if (projectAbortOwner !== projectName || currentProjectAbort.signal.aborted) return;
+      let effectiveSessions = sessions;
       if (sessionsWriteVersion !== writeVersion) {
         if (!isRetry) return;
         const localSessions = store.getState().sessions.filter((s) => s.project_name === projectName);
-        const serverIds = new Set(sessions.map((s) => s.id));
+        const visibleServerSessions = sessions.filter((s) => !deletedSessionIds.has(s.id));
+        const serverIds = new Set(visibleServerSessions.map((s) => s.id));
         const localOnly = localSessions.filter((s) => !serverIds.has(s.id));
-        store.getState().setSessions([...localOnly, ...sessions]);
+        effectiveSessions = [...localOnly, ...visibleServerSessions];
+        store.getState().setSessions(effectiveSessions);
       } else {
         store.getState().setSessions(sessions);
       }
       store.getState().setSessionListError(null);
 
-      // Keep an active session or an in-flight draft send undisturbed when retrying the list.
-      if (isRetry && (store.getState().sending || store.getState().currentSessionId !== null)) {
+      // Keep an active session, a user-initiated navigation/new draft, or an in-flight draft send undisturbed.
+      if (
+        isRetry &&
+        (retryGeneration !== sessionGeneration ||
+          store.getState().sending ||
+          store.getState().currentSessionId !== null)
+      ) {
         return;
       }
       if (loadSignal.aborted) return;
 
       const lastId = getLastSessionId(projectName);
-      const sessionId = lastId && sessions.some((s: SessionMeta) => s.id === lastId) ? lastId : sessions[0]?.id;
+      const sessionId =
+        lastId && effectiveSessions.some((s: SessionMeta) => s.id === lastId) ? lastId : effectiveSessions[0]?.id;
       if ((sessionId ?? null) !== store.getState().currentSessionId) {
         invalidateSession();
         loadSignal = beginSessionLoad(projectName);
@@ -282,6 +293,7 @@ export function createAssistantSessionLifecycle(deps: {
     projectAbort = currentProjectAbort;
     projectAbortOwner = projectName;
     loadedSessionId = null;
+    deletedSessionIds.clear();
 
     API.listAssistantSkills(projectName, { signal: currentProjectAbort.signal })
       .then((res) => {
@@ -390,6 +402,7 @@ export function createAssistantSessionLifecycle(deps: {
     try {
       await API.deleteAssistantSession(projectName, sessionId);
       if (projectSignal?.aborted || projectAbortOwner !== projectName) return true;
+      deletedSessionIds.add(sessionId);
       const sessions = store.getState().sessions.filter((s) => s.id !== sessionId);
       writeSessions(projectName, sessions);
 
