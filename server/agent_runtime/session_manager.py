@@ -116,19 +116,19 @@ from server.agent_runtime.session_models import (
     SwitchMode,
     UnrecordedMessageError,
     WithdrawalOutcome,
-    _agent_model_call,
-    _approval_rule_key,
-    _build_append_system_prompt,
-    _build_process_env_overrides,
-    _content_text,
-    _credential_fingerprint_async,
-    _default_driver_registry,
-    _extract_title_from_content,
-    _load_session_mcp_servers,
-    _make_agent_startup_error,
-    _make_session_channel,
-    _parse_always_rules,
-    _same_credential_fingerprint,
+    agent_model_call,
+    approval_rule_key,
+    build_append_system_prompt,
+    build_process_env_overrides,
+    content_text,
+    credential_fingerprint_async,
+    default_driver_registry,
+    extract_title_from_content,
+    load_session_mcp_servers,
+    make_agent_startup_error,
+    make_session_channel,
+    parse_always_rules,
+    same_credential_fingerprint,
 )
 
 
@@ -150,7 +150,7 @@ class SessionManager:
         self.data_root = Path(data_root) if data_root is not None else DataRootLayout.current().root
         self.meta_store = meta_store
         self.event_log_store = event_log_store or EventLogStore()
-        self.drivers = drivers or _default_driver_registry()
+        self.drivers = drivers or default_driver_registry()
         self.max_sessions: int | None = max(1, max_sessions) if max_sessions is not None else None
         self.idle_timeout_seconds: float | None = idle_timeout_seconds
 
@@ -266,7 +266,7 @@ class SessionManager:
             return managed.channel
         channel = self._pending_channels.get(session_id)
         if channel is None:
-            channel = _make_session_channel()
+            channel = make_session_channel()
             self._pending_channels[session_id] = channel
         return channel
 
@@ -448,7 +448,7 @@ class SessionManager:
         factory = self._db_session_factory()
         async with factory() as db:
             raw = await SystemSettingRepository(db).get(APPROVAL_ALWAYS_SETTING_KEY)
-        return _parse_always_rules(raw)
+        return parse_always_rules(raw)
 
     async def _persist_always_allowed_rule(self, rule_key: str) -> None:
         factory = self._db_session_factory()
@@ -458,7 +458,7 @@ class SessionManager:
             locked = (
                 select(SystemSetting.value).where(SystemSetting.key == APPROVAL_ALWAYS_SETTING_KEY).with_for_update()
             )
-            rules = _parse_always_rules(await db.scalar(locked))
+            rules = parse_always_rules(await db.scalar(locked))
             rules.add(rule_key)
             await repo.upsert(APPROVAL_ALWAYS_SETTING_KEY, json.dumps(sorted(rules)))
 
@@ -532,7 +532,7 @@ class SessionManager:
         project_cwd = self._project_cwd(project_name)
         pricing = runtime_source.pricing
         billing_mode = runtime_source.billing_mode
-        env_overrides = _build_process_env_overrides(
+        env_overrides = build_process_env_overrides(
             api_binding=api_binding,
             model=model,
             role="main",
@@ -590,7 +590,7 @@ class SessionManager:
 
         async def _on_approval(request: ApprovalRequest) -> ApprovalResolution:
             managed = managed_holder[0]
-            rule_key = _approval_rule_key(request.category, request.tool_name)
+            rule_key = approval_rule_key(request.category, request.tool_name)
             if rule_key in managed.session_allowed_rules:
                 return ApprovalResolution(decision="allow_once")
             always_rules = await self._load_always_allowed_rules()
@@ -629,7 +629,7 @@ class SessionManager:
 
         handle = None
         try:
-            effective_mcp_servers = await _load_session_mcp_servers(
+            effective_mcp_servers = await load_session_mcp_servers(
                 self._db_session_factory(),
                 data_root=self.data_root,
                 project_name=project_name,
@@ -657,7 +657,7 @@ class SessionManager:
                 resume_thread_id=resume_thread_id,
                 fork_from_thread_id=fork_from_thread_id,
                 fork_anchor_uuid=fork_anchor_uuid,
-                append_system_prompt=_build_append_system_prompt(
+                append_system_prompt=build_append_system_prompt(
                     project_name=project_name,
                     project_cwd=project_cwd,
                     data_root=self.data_root,
@@ -686,7 +686,7 @@ class SessionManager:
                 spec = replace(spec, verified_account_ref=live_account_ref)
 
             handle = await driver.open_session(spec)
-            fingerprint = await _credential_fingerprint_async(api_binding)
+            fingerprint = await credential_fingerprint_async(api_binding)
             channel = existing_channel or self._get_or_create_channel(session_id)
             managed = ManagedSession(
                 session_id=session_id,
@@ -742,7 +742,7 @@ class SessionManager:
                 exc, Exception
             ):
                 raise
-            raise _make_agent_startup_error(
+            raise make_agent_startup_error(
                 exc,
                 project_name=project_name,
                 session_id=session_id,
@@ -864,7 +864,7 @@ class SessionManager:
             if isinstance(cli_uuid, str) and cli_uuid in managed.sent_message_entries:
                 content = frame.get("content")
                 if isinstance(content, str | list):
-                    managed.last_user_prompt = _content_text(content)
+                    managed.last_user_prompt = content_text(content)
                 entry_uuid = managed.sent_message_entries[cli_uuid]
                 replayed = {
                     **frame,
@@ -920,7 +920,7 @@ class SessionManager:
         state = frame.get("state")
         if state in ("started", "accepted"):
             if state == "started":
-                managed.last_user_prompt = _content_text(queued.content)
+                managed.last_user_prompt = content_text(queued.content)
             await self._record_accepted_input(managed, queued)
         elif state in ("cancelled", "dropped"):
             if queued.withdrawal == "send_now":
@@ -1015,7 +1015,7 @@ class SessionManager:
                 provider=provider_tag,
                 pricing=managed.agent_pricing,
                 status=call_status,
-                calls=[_agent_model_call(u) for u in turn_usages],
+                calls=[agent_model_call(u) for u in turn_usages],
                 billing_mode=managed.billing_mode,
             )
         except Exception:
@@ -1086,7 +1086,7 @@ class SessionManager:
         entry = user_entry or build_user_entry(
             [{"type": "text", "text": content}] if isinstance(content, str) else content
         )
-        resolved_title = title or _extract_title_from_content(content)
+        resolved_title = title or extract_title_from_content(content)
 
         managed = await self._open_handle_for_session(
             session_id=session_id,
@@ -1131,7 +1131,7 @@ class SessionManager:
 
             cli_uuid = str(uuid4())
             managed.sent_message_entries[cli_uuid] = str(authoritative["uuid"])
-            managed.last_user_prompt = _content_text(content)
+            managed.last_user_prompt = content_text(content)
             managed.enter_running()
             await self.meta_store.update_status(session_id, "running")
             try:
@@ -1200,14 +1200,14 @@ class SessionManager:
             raise
 
         expected_fingerprint = (
-            await _credential_fingerprint_async(runtime_source.api_binding)
+            await credential_fingerprint_async(runtime_source.api_binding)
             if resident is not None and meta.source_kind == "provider"
             else None
         )
         async with resident.send_lock if resident else contextlib.nullcontext():
             current = self.sessions.get(session_id)
             if current is not None:
-                credential_changed = meta.source_kind == "provider" and not _same_credential_fingerprint(
+                credential_changed = meta.source_kind == "provider" and not same_credential_fingerprint(
                     current.credential_fingerprint, expected_fingerprint
                 )
                 if credential_changed and current.status == "running":
@@ -1264,7 +1264,7 @@ class SessionManager:
                 raise CapabilityUnsupportedError("cold_resume", engine_kind=driver.engine_kind)
             if not resume_thread_id:
                 exc = EngineConnectionError("Cannot restore recorded history without a native thread binding")
-                raise _make_agent_startup_error(exc, project_name=meta.project_name, session_id=session_id) from exc
+                raise make_agent_startup_error(exc, project_name=meta.project_name, session_id=session_id) from exc
 
         managed = await self._open_handle_for_session(
             session_id=session_id,
@@ -1301,7 +1301,7 @@ class SessionManager:
         except BaseException as exc:
             await self._teardown_managed(managed)
             if isinstance(exc, Exception):
-                raise _make_agent_startup_error(exc, project_name=meta.project_name, session_id=session_id) from exc
+                raise make_agent_startup_error(exc, project_name=meta.project_name, session_id=session_id) from exc
             raise
         return managed
 
@@ -1337,7 +1337,7 @@ class SessionManager:
             )
             cli_uuid = str(uuid4())
             if not meta.title:
-                title = _extract_title_from_content(content)
+                title = extract_title_from_content(content)
                 if title:
                     try:
                         await self.meta_store.update_title(session_id, title)
@@ -1373,7 +1373,7 @@ class SessionManager:
             else:
                 assert authoritative is not None
                 managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
-                managed.last_user_prompt = _content_text(content)
+                managed.last_user_prompt = content_text(content)
                 managed.enter_running()
                 await self.meta_store.update_status(session_id, "running")
                 accepted = {"entry": authoritative}
@@ -1448,7 +1448,7 @@ class SessionManager:
         if pending.submitting or pending.decision_future.done():
             raise FileNotFoundError(f"approval {approval_id} was already resolved")
         pending.submitting = True
-        rule_key = _approval_rule_key(pending.request.category, pending.request.tool_name)
+        rule_key = approval_rule_key(pending.request.category, pending.request.tool_name)
         try:
             if resolution.decision == "allow_always":
                 await self._persist_always_allowed_rule(rule_key)
@@ -1852,7 +1852,7 @@ class SessionManager:
                     reasoning_effort=target_reasoning_effort,
                     permission_mode=effective_permission,
                     locale=locale,
-                    env_overrides=_build_process_env_overrides(
+                    env_overrides=build_process_env_overrides(
                         api_binding=api_binding,
                         model=target_model,
                         role="main",
@@ -1869,7 +1869,7 @@ class SessionManager:
                 except EngineAccountMismatchError:
                     raise
                 except Exception as exc:
-                    raise _make_agent_startup_error(
+                    raise make_agent_startup_error(
                         exc,
                         project_name=meta.project_name,
                         session_id=session_id,
@@ -1925,7 +1925,7 @@ class SessionManager:
             elif managed is not None and switch_mode == "hot":
                 await self.close_session(session_id, reason="config commit failed")
             if isinstance(exc, Exception):
-                raise _make_agent_startup_error(
+                raise make_agent_startup_error(
                     exc, project_name=meta.project_name, session_id=session_id, sdk_stderr=""
                 ) from exc
             raise

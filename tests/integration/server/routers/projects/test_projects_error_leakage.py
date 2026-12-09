@@ -1,4 +1,4 @@
-"""projects 路由的未预期异常不泄漏内部细节。"""
+"""projects 路由的领域错误映射与非 500 响应脱敏契约。"""
 
 import pytest
 
@@ -15,25 +15,7 @@ from tests.integration.server.routers.projects_router_support import (
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
-def _raise(sentinel):
-    """返回一个「一调用即抛 RuntimeError(sentinel)」的可调用，用于替换 try 块内最早被命中的内部函数。
-
-    RuntimeError 不会被路由前面的 except FileNotFoundError / ValueError / HTTPException 捕获，
-    必然落到 except Exception 兜底分支，从而走到「通用 500 + 不回显内部异常」路径。
-    """
-
-    def _factory(*_a, **_k):
-        raise RuntimeError(sentinel)
-
-    return _factory
-
-
 def _raising_service(sentinel):
-    """服务替身：任意方法一被调用即抛 RuntimeError(sentinel)。
-
-    经依赖覆盖注入，异常因而落在处理器体内，与被替换的内部函数同一位置。
-    """
-
     class _Raising:
         def __getattr__(self, _name):
             def _call(*_a, **_k):
@@ -44,132 +26,11 @@ def _raising_service(sentinel):
     return _Raising()
 
 
-class TestUnexpectedErrorsDoNotLeak:
-    """未预期异常统一映射为通用 500，且响应体不得回显内部异常文本（不泄露）。
-
-    每个端点用独一无二的哨兵串替换 try 块内最早被调用的内部函数，再断言：
-    响应 500 且哨兵串不出现在响应体里。
-    """
+class TestProjectDomainErrorMapping:
+    """保留路由特有领域错误映射（200 局部错误脱敏 / 400 / 422 / 导入 500 自定义载体 / JSONDecodeError 区分）。"""
 
     def _body(self, resp):
         return resp.text
-
-    def test_create_project_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_create_project"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={"generation_mode": "storyboard", "name": "demo", "title": "T", "content_mode": "narration"},
-            )
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_get_project_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_get_project"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.get("/api/v1/projects/ready")
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_update_project_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_update_project"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.patch("/api/v1/projects/ready", json={"title": "X"})
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_delete_project_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_delete_project"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.delete("/api/v1/projects/remove-me")
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_get_script_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_get_script"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.get("/api/v1/projects/ready/scripts/episode_1.json")
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_update_scene_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_update_scene"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.patch(
-                "/api/v1/projects/ready/script-scenes/001",
-                json={"script_file": "scripts/episode_1.json", "updates": {"note": "x"}},
-            )
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_update_shot_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_update_shot"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.patch(
-                "/api/v1/projects/ready/script-shots/shot-1",
-                json={"script_file": "scripts/episode_1.json", "updates": {"note": "x"}},
-            )
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_move_script_item_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_move_script_item"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.post(
-                "/api/v1/projects/ready/script-items/a/move",
-                json={"script_file": "scripts/episode_1.json", "after_id": "b"},
-            )
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_update_segment_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_update_segment"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.patch(
-                "/api/v1/projects/ready/segments/E1S01",
-                json={"script_file": "scripts/narration.json", "duration_seconds": 5},
-            )
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_update_episode_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_update_episode"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.patch("/api/v1/projects/ready/episodes/1", json={"title": "新标题"})
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_set_project_source_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_set_source"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.post(
-                "/api/v1/projects/ready/source",
-                data={"content": "正文", "generate_overview": "false"},
-            )
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
 
     def test_set_project_source_overview_error_does_not_leak_path(self, tmp_path, monkeypatch):
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
@@ -198,15 +59,6 @@ class TestUnexpectedErrorsDoNotLeak:
             payload = resp.json()
             assert payload["overview"] is None
             assert "重新选择模型" in payload["overview_error"]
-
-    def test_generate_overview_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_generate_overview"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.post("/api/v1/projects/ready/generate-overview")
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
 
     def test_generate_overview_corrupted_project_maps_to_500_not_provider_error(self, tmp_path, monkeypatch):
         client = build_projects_client(monkeypatch, _FakePM(tmp_path))
@@ -290,35 +142,6 @@ class TestUnexpectedErrorsDoNotLeak:
             assert resp.status_code == 400
             assert "配置文本供应商" not in self._body(resp)
             assert "illegal-name" in self._body(resp)
-
-    def test_update_overview_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_update_overview"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.patch("/api/v1/projects/ready/overview", json={"synopsis": "新简介"})
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_create_export_token_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_export_token"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        override(client, projects.get_archive_service, lambda: _raising_service(sentinel))
-        monkeypatch.setattr(projects, "get_project_manager", _raise(sentinel))
-        with client:
-            resp = client.post("/api/v1/projects/ready/export/token")
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
-
-    def test_export_project_archive_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
-        sentinel = "LEAKED_SECRET_export_archive"
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        monkeypatch.setattr(projects, "verify_download_token", lambda token, name: {"sub": "u"})
-        override(client, projects.get_archive_service, lambda: _raising_service(sentinel))
-        with client:
-            resp = client.get("/api/v1/projects/ready/export?download_token=tok&scope=full")
-            assert resp.status_code == 500
-            assert sentinel not in self._body(resp)
 
     def test_import_project_archive_unexpected_error_maps_to_500(self, tmp_path, monkeypatch):
         sentinel = "LEAKED_SECRET_import_archive"

@@ -152,6 +152,3 @@ async def upload_shot_media(
         raise HTTPException(status_code=400, detail=script_edit_detail(e, _t)) from e
     except HTTPException, ApiError:
         raise
-    except Exception as e:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e

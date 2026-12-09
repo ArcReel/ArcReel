@@ -18,7 +18,7 @@ from lib.artifacts.media_artifact_currency import (
     VideoDurationOverride,
 )
 from lib.artifacts.planner_context import (
-    _ACTIVATION_SCHEMA_VERSIONS,
+    ACTIVATION_SCHEMA_VERSIONS,
     ARTIFACT_MANIFEST_SCHEMA_VERSION,
     ArtifactTargetStatePlan,
     EpisodeScriptInputs,
@@ -41,9 +41,9 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
 
     def plan(self) -> ArtifactTargetStatePlan:
         schema = parse_project_schema_version(self.project)
-        if schema not in _ACTIVATION_SCHEMA_VERSIONS:
+        if schema not in ACTIVATION_SCHEMA_VERSIONS:
             raise ValueError(
-                f"artifact activation requires schema in {sorted(_ACTIVATION_SCHEMA_VERSIONS)}, got {schema!r}"
+                f"artifact activation requires schema in {sorted(ACTIVATION_SCHEMA_VERSIONS)}, got {schema!r}"
             )
 
         self._activation_mode = True

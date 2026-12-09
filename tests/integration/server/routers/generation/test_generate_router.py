@@ -1236,103 +1236,6 @@ class TestGenerateRouter:
             assert missing_prop.status_code == 404
 
 
-class TestUnexpectedErrorMapsTo500:
-    """未预期异常 → 通用 500 且不泄露内部异常细节。
-
-    每个端点最早调用 get_project_manager()（storyboard/video/tts 在 _sync 内，
-    character/scene/prop/product 经 _enqueue_asset_generation 的 _sync 内），将其 monkeypatch
-    成抛 RuntimeError。RuntimeError 绕过 FileNotFoundError/ScriptEditError 等专属处理器，
-    落到 app 级 Exception handler，断言 500 且哨兵串不出现在响应体。
-    """
-
-    def _client_with_leak(self, monkeypatch, sentinel: str) -> TestClient:
-        def _boom():
-            raise RuntimeError(sentinel)
-
-        monkeypatch.setattr(generate, "get_project_manager", _boom)
-        app = FastAPI()
-        register_error_handlers(app)
-        app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-        app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-        return TestClient(app, raise_server_exceptions=False)
-
-    def test_storyboard_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_storyboard")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert resp.status_code == 500
-            assert "LEAK_storyboard" not in resp.text
-
-    def test_video_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_video")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert resp.status_code == 500
-            assert "LEAK_video" not in resp.text
-
-    def test_tts_segment_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_tts_segment")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/tts/E1S01",
-                json={"script_file": "episode_1.json"},
-            )
-            assert resp.status_code == 500
-            assert "LEAK_tts_segment" not in resp.text
-
-    def test_tts_batch_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_tts_batch")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/tts",
-                json={"script_file": "episode_1.json"},
-            )
-            assert resp.status_code == 500
-            assert "LEAK_tts_batch" not in resp.text
-
-    def test_character_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_character")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/character/Alice",
-            )
-            assert resp.status_code == 500
-            assert "LEAK_character" not in resp.text
-
-    def test_scene_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_scene")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/scene/祠堂",
-            )
-            assert resp.status_code == 500
-            assert "LEAK_scene" not in resp.text
-
-    def test_prop_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_prop")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/prop/玉佩",
-            )
-            assert resp.status_code == 500
-            assert "LEAK_prop" not in resp.text
-
-    def test_product_unexpected_error_maps_to_500(self, monkeypatch):
-        client = self._client_with_leak(monkeypatch, "LEAK_product")
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/product/保温杯",
-            )
-            assert resp.status_code == 500
-            assert "LEAK_product" not in resp.text
-
-
 class TestVideoRouteGate:
     """逐条视频生成端点按项目生成模式定轴：参考生视频在提交入口即拒绝。"""
 
@@ -1621,25 +1524,6 @@ class TestNoServerPathLeak:
                 json={"script_file": "episode_1.json", "prompt": ""},
             )
             assert resp.status_code == 400, resp.text
-            self._assert_no_path(resp)
-
-    def test_unexpected_error_500_hides_path(self, tmp_path, monkeypatch):
-        """未预期异常消息含路径时，500 响应仍为通用文案。"""
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-
-        def _raise(*args, **kwargs):
-            raise RuntimeError(f"boom at {tmp_path / 'projects' / 'demo' / 'project.json'}")
-
-        fake_pm.load_project = _raise
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert resp.status_code == 500, resp.text
-            assert "boom" not in resp.text
             self._assert_no_path(resp)
 
 

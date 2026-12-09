@@ -65,17 +65,17 @@ from lib.script.reference_video.duration_migration import migrate_unit_durations
 from lib.script.reference_video.text_parser import extract_mentions
 from lib.script.script_skeleton import SKELETONS, resolve_declared_kind, resolve_kind_items
 from server.services.project.archive.models import (
-    _ARTIFACT_ACTIVATION_ERRORS,
     ARCHIVE_MANIFEST_NAME,
+    ARTIFACT_ACTIVATION_ERRORS,
     DEFAULT_IMPORT_FILENAME,
     ArchiveDiagnostics,
     ArchiveMember,
     FormalCommit,
     ProjectArchiveValidationError,
     ProviderAssetLinkArchive,
-    _failure_location,
-    _registry_supported_durations,
-    _resolve_existing_asset,
+    failure_location,
+    registry_supported_durations,
+    resolve_existing_asset,
 )
 from server.services.project.project_retirement import RetireProject
 
@@ -134,7 +134,7 @@ class ProjectArchiveImportRepairer:
             "blocking",
             "artifact_activation_failed",
             ValidationMessage("arch_artifact_activation_failed", {"reason": str(cause)}),
-            location=_failure_location(cause),
+            location=failure_location(cause),
         )
         raise ProjectArchiveValidationError(
             ValidationMessage("arch_import_validation_failed"),
@@ -164,9 +164,9 @@ class ProjectArchiveImportRepairer:
             "blocking",
             "project_migration_failed",
             ValidationMessage("arch_project_migration_failed", {"reason": detail.violation}),
-            location=_failure_location(cause),
+            location=failure_location(cause),
         )
-        data_rejected = isinstance(cause, _ARTIFACT_ACTIVATION_ERRORS) and not isinstance(cause, OSError)
+        data_rejected = isinstance(cause, ARTIFACT_ACTIVATION_ERRORS) and not isinstance(cause, OSError)
         raise ProjectArchiveValidationError(
             ValidationMessage("arch_import_validation_failed"),
             status_code=400 if data_rejected else 500,
@@ -648,10 +648,10 @@ class ProjectArchiveImportRepairer:
     ) -> bool:
         """为缺失的角色引用补占位定义，返回是否改动 project_payload。
 
-        成员判定经 :func:`_resolve_existing_asset`：已登记角色的另一种编码形式不再被
+        成员判定经 :func:`resolve_existing_asset`：已登记角色的另一种编码形式不再被
         当作缺失补进第二条占位定义（后写入胜出会盖掉真实的 sheet / 配音元数据）。
         """
-        if _resolve_existing_asset(character_name, project_characters) in project_characters:
+        if resolve_existing_asset(character_name, project_characters) in project_characters:
             return False
         project_payload.setdefault("characters", {})
         if not isinstance(project_payload.get("characters"), dict):
@@ -675,7 +675,7 @@ class ProjectArchiveImportRepairer:
         diagnostics: ArchiveDiagnostics,
     ) -> bool:
         """剧本引用了未定义的场景或道具：补一条不带描述的占位定义，返回是否改动 project_payload。"""
-        if _resolve_existing_asset(name, pool) in pool:
+        if resolve_existing_asset(name, pool) in pool:
             return False
         bucket_key = ASSET_SPECS[asset_type].bucket_key
         project_payload.setdefault(bucket_key, {})
@@ -718,7 +718,7 @@ class ProjectArchiveImportRepairer:
             return False
 
         migrated, migration_warnings = migrate_unit_durations(
-            raw_units, supported_durations=_registry_supported_durations(project_payload)
+            raw_units, supported_durations=registry_supported_durations(project_payload)
         )
         changed = migrated
         for message in migration_warnings:
@@ -852,7 +852,7 @@ class ProjectArchiveImportRepairer:
         让这句台词丢掉声音绑定，故与 narration/drama 同口径补占位角色。
 
         名字与 registered 集合的 key 可以是 NFC/NFD 中的任一形态，成员判定一律经
-        :func:`_resolve_existing_asset`，与 narration/drama 分支同口径。
+        :func:`resolve_existing_asset`，与 narration/drama 分支同口径。
 
         返回是否补过占位角色（即 ``project_payload`` 是否改动）。
         """
@@ -863,7 +863,7 @@ class ProjectArchiveImportRepairer:
         project_changed = False
         for speaker in dialogue_speakers(text):
             name = asset_name_comparison_key(speaker)
-            if _resolve_existing_asset(name, project_characters) in project_characters:
+            if resolve_existing_asset(name, project_characters) in project_characters:
                 continue
             if self._add_placeholder_character(project_payload, project_characters, name, diagnostics):
                 project_changed = True
@@ -871,7 +871,7 @@ class ProjectArchiveImportRepairer:
         unresolved: list[str] = []
         for name in extract_mentions(text):
             if any(
-                _resolve_existing_asset(name, pool) in pool
+                resolve_existing_asset(name, pool) in pool
                 for pool in (project_characters, project_scenes, project_props, project_products)
             ):
                 continue

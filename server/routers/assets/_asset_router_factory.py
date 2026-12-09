@@ -265,9 +265,6 @@ def build_asset_router(
             raise NotFoundError("project_not_found", name=project_name) from exc
         except HTTPException:
             raise
-        except Exception as exc:
-            logger.exception("请求处理失败")
-            raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     @router.patch(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}")
     async def update_entry(
@@ -336,9 +333,6 @@ def build_asset_router(
             raise NotFoundError("project_not_found", name=project_name) from exc
         except HTTPException, ApiError:
             raise
-        except Exception as exc:
-            logger.exception("请求处理失败")
-            raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     @router.post(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}/rename")
     async def rename_entry(
@@ -387,9 +381,6 @@ def build_asset_router(
             raise HTTPException(status_code=422, detail=_t("asset_rename_rejected", name=entry_name)) from exc
         except HTTPException, ApiError:
             raise
-        except Exception as exc:
-            logger.exception("请求处理失败")
-            raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     if asset_type in MERGEABLE_ASSET_TYPES:
 
@@ -440,9 +431,6 @@ def build_asset_router(
                 raise HTTPException(status_code=422, detail=_t("asset_merge_rejected", name=entry_name)) from exc
             except HTTPException, ApiError:
                 raise
-            except Exception as exc:
-                logger.exception("请求处理失败")
-                raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     @router.delete(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}")
     async def delete_entry(project_name: str, entry_name: str, _t: Translator, dry_run: bool = False):
@@ -475,9 +463,6 @@ def build_asset_router(
             raise NotFoundError("project_not_found", name=project_name) from exc
         except HTTPException, ApiError:
             raise
-        except Exception as exc:
-            logger.exception("请求处理失败")
-            raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
     if spec.supports_derivatives:
         register_derivative_routes(router, spec=spec, not_found_key=keys["not_found"], pm_getter=pm_getter)

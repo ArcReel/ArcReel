@@ -750,9 +750,6 @@ async def upload_file(
         raise NotFoundError("project_not_found", name=project_name) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 _BGM_ERROR_STATUS: dict[str, tuple[int, str]] = {
@@ -824,9 +821,6 @@ async def delete_character_reference_audio(project_name: str, name: str, _t: Tra
         raise NotFoundError("project_not_found", name=project_name) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 async def _handle_source_upload(
@@ -1083,9 +1077,6 @@ async def list_project_files(project_name: str, _t: Translator):
         raise NotFoundError("project_not_found", name=project_name) from exc
     except HTTPException:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.get("/projects/{project_name}/source/{filename}")
@@ -1115,9 +1106,6 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
         raise HTTPException(status_code=400, detail=_t("invalid_encoding")) from exc
     except HTTPException:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 async def _ensure_no_displaced_tasks_for_whole_source(
@@ -1194,9 +1182,6 @@ async def update_source_file(
         raise NotFoundError("project_not_found", name=project_name) from exc
     except HTTPException:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.delete("/projects/{project_name}/source/{filename}", dependencies=[Depends(require_project_migration_ok)])
@@ -1246,9 +1231,6 @@ async def delete_source_file(project_name: str, filename: str, _t: Translator, r
         raise NotFoundError("project_not_found", name=project_name) from exc
     except HTTPException:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/projects/{project_name}/style-image")
@@ -1386,8 +1368,5 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         ) from e
     except ModelNotInCatalogError, UnsupportedReasoningEffortError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
     finally:
         await run_sync_transaction(cleanup.close)

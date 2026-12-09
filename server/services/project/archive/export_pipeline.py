@@ -61,11 +61,11 @@ FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | Non
 
 from server.services.project.archive.import_repair import ProjectArchiveImportRepairer
 from server.services.project.archive.models import (
-    _EXPORT_SNAPSHOT_ATTEMPTS,
     ARCHIVE_FORMAT_VERSION,
     ARCHIVE_SCRIPT_SCHEMA_VERSION,
     ARCHIVED_LINKS_KEY,
     CURRENT_EXPORT_VERSION_RETENTION,
+    EXPORT_SNAPSHOT_ATTEMPTS,
     ArchiveDiagnostics,
     CurrentExportVersionRetention,
 )
@@ -467,7 +467,7 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
         """
 
         last_missing: FileNotFoundError | None = None
-        for _attempt in range(_EXPORT_SNAPSHOT_ATTEMPTS):
+        for _attempt in range(EXPORT_SNAPSHOT_ATTEMPTS):
             with project_metadata_lock(source_dir):
                 if target_dir.exists():
                     shutil.rmtree(target_dir)  # hard-delete: temp -- 导出用的目录快照

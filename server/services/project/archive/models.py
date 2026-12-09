@@ -88,8 +88,8 @@ ARCHIVED_LINKS_KEY = "provider_asset_links"
 ARCHIVE_FORMAT_VERSION = 2
 ARCHIVE_SCRIPT_SCHEMA_VERSION = 2
 DEFAULT_IMPORT_FILENAME = "imported-project.zip"
-_ARTIFACT_ACTIVATION_ERRORS = (ArtifactManifestError, OSError, UnicodeError, ValueError)
-_EXPORT_SNAPSHOT_ATTEMPTS = 3
+ARTIFACT_ACTIVATION_ERRORS = (ArtifactManifestError, OSError, UnicodeError, ValueError)
+EXPORT_SNAPSHOT_ATTEMPTS = 3
 
 
 class CurrentExportVersionRetention(Enum):
@@ -123,7 +123,7 @@ CURRENT_EXPORT_VERSION_RETENTION: Mapping[str, CurrentExportVersionRetention] = 
 )
 
 
-def _resolve_existing_asset(name: str, candidates: set[str]) -> str:
+def resolve_existing_asset(name: str, candidates: set[str]) -> str:
     """把剧本里的资产名解析为 *candidates* 中等价的真实名字；未命中原样返回。
 
     导入的剧本与 project.json 可以各自是 NFC/NFD 中的任一形态（登记闸口落 NFC，
@@ -139,14 +139,14 @@ def _resolve_existing_asset(name: str, candidates: set[str]) -> str:
     return name
 
 
-def _failure_location(exc: BaseException) -> str | None:
+def failure_location(exc: BaseException) -> str | None:
     """迁移拒绝点名的文件与集，作为诊断的定位。"""
     if not isinstance(exc, ProjectMigrationError) or exc.file is None:
         return None
     return exc.file if exc.episode is None else f"{exc.file} (episode {exc.episode})"
 
 
-def _take_placeholder_adjustments(diagnostics: ArchiveDiagnostics) -> list[MigrationAdjustment]:
+def take_placeholder_adjustments(diagnostics: ArchiveDiagnostics) -> list[MigrationAdjustment]:
     """把修复期补的资产占位从诊断里取出，作为迁移报告的「已调整」。"""
     adjustments: list[MigrationAdjustment] = []
     kept: list[ArchiveDiagnostic] = []
@@ -308,7 +308,7 @@ def _registry_bucket_durations(
     return list(model_info.supported_durations)
 
 
-def _registry_supported_durations(project: dict[str, Any]) -> list[int] | None:
+def registry_supported_durations(project: dict[str, Any]) -> list[int] | None:
     """归档自报的视频模型在 registry 声明的时长全集；未声明型号或不在 registry 时为 None。
 
     只读 project.json 与 registry，不经能力合成也不收窄：导入在没有配置库会话的线程里跑，
@@ -329,10 +329,10 @@ __all__ = [
     "ARCHIVE_FORMAT_VERSION",
     "ARCHIVE_MANIFEST_NAME",
     "ARCHIVE_SCRIPT_SCHEMA_VERSION",
+    "ARTIFACT_ACTIVATION_ERRORS",
     "CURRENT_EXPORT_VERSION_RETENTION",
     "DEFAULT_IMPORT_FILENAME",
-    "_ARTIFACT_ACTIVATION_ERRORS",
-    "_EXPORT_SNAPSHOT_ATTEMPTS",
+    "EXPORT_SNAPSHOT_ATTEMPTS",
     "ArchiveDiagnostic",
     "ArchiveDiagnostics",
     "ArchiveMember",
@@ -341,9 +341,9 @@ __all__ = [
     "ProjectArchiveValidationError",
     "ProjectImportResult",
     "ProviderAssetLinkArchive",
-    "_failure_location",
-    "_registry_supported_durations",
-    "_resolve_existing_asset",
-    "_take_placeholder_adjustments",
+    "failure_location",
     "provider_asset_link_archive_on",
+    "registry_supported_durations",
+    "resolve_existing_asset",
+    "take_placeholder_adjustments",
 ]

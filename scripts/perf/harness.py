@@ -595,7 +595,9 @@ class Probe:
                     yield fd
 
             adapter._locked = _locked
-        portalocker = getattr(am, "portalocker", None)
+        from lib.artifacts import manifest_storage
+
+        portalocker = getattr(manifest_storage, "portalocker", None)
         if portalocker is not None:
             real_lock = portalocker.lock
             probe = self
@@ -612,7 +614,7 @@ class Probe:
                             probe.lock_fail += 1
                         raise
 
-            am.portalocker = _Counting()
+            manifest_storage.portalocker = _Counting()
 
     def _enter(self, name: str) -> None:
         with self.lock:

@@ -24,15 +24,15 @@ from lib.artifacts.generation_input import (
 )
 from lib.artifacts.input_gap import InputGap
 from lib.artifacts.planner_context import (
-    _GRID_RECORD_RE,
+    GRID_RECORD_RE,
+    EpisodeBinding,
     EpisodeScriptInputs,
     PlannerBase,
-    _EpisodeBinding,
-    _PlannerInputObservation,
-    _refusal_reason,
-    _same_present_file,
+    PlannerInputObservation,
     control_file_names,
     normalize_script_binding,
+    refusal_reason,
+    same_present_file,
 )
 from lib.artifacts.version_manager import selected_manual_upload_snapshot
 from lib.artifacts.visual_artifact_provenance import (
@@ -84,7 +84,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
         style_description = self.project.get("style_description", "")
         if not isinstance(style, str) or not isinstance(style_description, str):
             raise ValueError("project visual style fields must be strings")
-        observation = _PlannerInputObservation(self)
+        observation = PlannerInputObservation(self)
         for asset_type, spec in ASSET_SPECS.items():
             bucket = self.project.get(spec.bucket_key, {})
             if not isinstance(bucket, Mapping):
@@ -114,7 +114,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
         entry = self._asset_by_identity(bucket, owner)
         if entry is None:
             return
-        observation = _PlannerInputObservation(self)
+        observation = PlannerInputObservation(self)
         project = {**self.project, spec.bucket_key: {owner: entry}}
         if derivative is None:
             self._plan_owner_sheet(asset_type, spec, owner, entry, observation, project)
@@ -149,7 +149,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
         spec: AssetSpec,
         name: str,
         raw_entry: Mapping[str, Any],
-        observation: _PlannerInputObservation,
+        observation: PlannerInputObservation,
         project: Mapping[str, Any],
     ) -> None:
         artifact_path = raw_entry.get(spec.sheet_field)
@@ -207,7 +207,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
         if artifact is None or snapshot is None:
             return None
         try:
-            if _same_present_file(artifact, snapshot):
+            if same_present_file(artifact, snapshot):
                 return None
             artifact_digest = visual_file_digest(artifact)
             snapshot_digest = visual_file_digest(snapshot)
@@ -224,7 +224,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
         spec: AssetSpec,
         owner_name: str,
         entry: Mapping[str, Any],
-        observation: _PlannerInputObservation,
+        observation: PlannerInputObservation,
         project: Mapping[str, Any],
     ) -> None:
         """规划一个本体条目下全部衍生资产图的规范依据。
@@ -280,7 +280,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
             assembled = generation_input()
             refusal = assembled.refusal
             if refusal is not None and not self._records_gaps:
-                self._skip(key, artifact_path, _refusal_reason(refusal))
+                self._skip(key, artifact_path, refusal_reason(refusal))
                 if self.allow_stale_formal_targets:
                     observed = self.observe(self._pending_source(artifact_path))
                     if observed.blocker is None and observed.present:
@@ -329,7 +329,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
             if self.episode_scope is None or binding.episode == self.episode_scope:
                 self._plan_one_script_plan(binding)
 
-    def _plan_one_script_plan(self, binding: _EpisodeBinding) -> None:
+    def _plan_one_script_plan(self, binding: EpisodeBinding) -> None:
         if self.project.get("content_mode") not in {"narration", "drama"}:
             return
         script_plan_path = script_review.script_plan_path(self.project_dir, self.project, binding.episode)
@@ -386,7 +386,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
         style_description = self.project.get("style_description", "")
         if not isinstance(style, str) or not isinstance(style_description, str):
             raise ValueError("project storyboard style and style description must be strings")
-        observation = _PlannerInputObservation(self)
+        observation = PlannerInputObservation(self)
         if self.runtime is not None and self.runtime.catalog is None:
             self.runtime.catalog = build_reference_catalog(self.project)
         catalog = self.runtime.catalog if self.runtime is not None else build_reference_catalog(self.project)
@@ -617,7 +617,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
     def load_grid_records(self, grid_id: str | None = None) -> tuple[GridGeneration, ...]:
         if grid_id is not None:
             filename = f"{grid_id}.json"
-            if not _GRID_RECORD_RE.fullmatch(filename):
+            if not GRID_RECORD_RE.fullmatch(filename):
                 return ()
             rel = f"grids/{filename}"
             observation = self.observe(rel)

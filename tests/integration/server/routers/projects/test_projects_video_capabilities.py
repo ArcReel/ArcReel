@@ -13,7 +13,6 @@ from lib.generation.video_request_facts import (
 )
 from lib.i18n.zh import errors as zh_errors
 from lib.video_runtime.resolution import read_video_request_facts
-from server.routers.projects import projects
 from tests.factories import make_display_names, seed_endpoint_fixed_video_model
 from tests.integration.server.routers.projects_router_support import (
     _FakePM,
@@ -31,7 +30,7 @@ class TestGetVideoCapabilities:
         from unittest.mock import AsyncMock
 
         mock = AsyncMock(side_effect=side_effect) if side_effect is not None else AsyncMock(return_value=return_value)
-        monkeypatch.setattr(projects, "resolve_project_video_capabilities", mock)
+        monkeypatch.setattr("server.routers.projects.workspace_routes.resolve_project_video_capabilities", mock)
         return mock
 
     def test_malformed_video_backend_returns_400(self, tmp_path, monkeypatch):

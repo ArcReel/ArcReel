@@ -124,7 +124,7 @@ WithdrawalOutcome = Literal["withdrawn", "accepted"]
 SendNowOutcome = Literal["sent", "accepted"]
 
 
-def _make_agent_startup_error(
+def make_agent_startup_error(
     exc: BaseException,
     *,
     project_name: str,
@@ -150,7 +150,7 @@ def _make_agent_startup_error(
     )
 
 
-def _agent_model_call(usage: ModelTurnUsage) -> AgentModelCall:
+def agent_model_call(usage: ModelTurnUsage) -> AgentModelCall:
     total = usage.total
     return AgentModelCall(
         model=usage.model,
@@ -174,24 +174,24 @@ def _agent_model_call(usage: ModelTurnUsage) -> AgentModelCall:
     )
 
 
-def _content_text(content: str | list[dict[str, Any]]) -> str:
+def content_text(content: str | list[dict[str, Any]]) -> str:
     if isinstance(content, str):
         return content
     return "\n".join(str(block.get("text", "")) for block in content if block.get("type") == "text")
 
 
-def _extract_title_from_content(content: str | list[dict[str, Any]], max_len: int = 80) -> str:
-    text = " ".join(_content_text(content).split()).strip()
+def extract_title_from_content(content: str | list[dict[str, Any]], max_len: int = 80) -> str:
+    text = " ".join(content_text(content).split()).strip()
     if len(text) <= max_len:
         return text
     return text[: max_len - 1] + "…"
 
 
-def _approval_rule_key(category: str, tool_name: str) -> str:
+def approval_rule_key(category: str, tool_name: str) -> str:
     return f"{category}:{tool_name.strip().lower()}"
 
 
-def _parse_always_rules(raw: str | None) -> set[str]:
+def parse_always_rules(raw: str | None) -> set[str]:
     if not raw or not raw.strip():
         return set()
     try:
@@ -203,7 +203,7 @@ def _parse_always_rules(raw: str | None) -> set[str]:
     return set()
 
 
-def _make_session_channel() -> SseChannel:
+def make_session_channel() -> SseChannel:
     return SseChannel(
         overflow=EvictNonCriticalAndSignal(
             is_critical=lambda message: message.get("type") in ManagedSession._CRITICAL_MESSAGE_TYPES,
@@ -211,7 +211,7 @@ def _make_session_channel() -> SseChannel:
     )
 
 
-def _default_driver_registry() -> DriverRegistry:
+def default_driver_registry() -> DriverRegistry:
     registry = DriverRegistry()
     registry.register(ClaudeCodeDriver())
     registry.register(CodexDriver())
@@ -220,7 +220,7 @@ def _default_driver_registry() -> DriverRegistry:
     return registry
 
 
-def _build_append_system_prompt(*, project_name: str, project_cwd: Path, data_root: Path, locale: str) -> str:
+def build_append_system_prompt(*, project_name: str, project_cwd: Path, data_root: Path, locale: str) -> str:
     del data_root
     mem_dir = project_memory_dir(project_cwd)
     parts = [
@@ -232,7 +232,7 @@ def _build_append_system_prompt(*, project_name: str, project_cwd: Path, data_ro
     return "\n".join(parts)
 
 
-async def _load_session_mcp_servers(
+async def load_session_mcp_servers(
     session_factory: AsyncSessionFactory,
     *,
     data_root: Path,
@@ -253,7 +253,7 @@ async def _load_session_mcp_servers(
         return tuple(resolved)
 
 
-def _build_process_env_overrides(
+def build_process_env_overrides(
     *,
     api_binding: UpstreamApiBinding | None,
     model: str | None,
@@ -317,13 +317,13 @@ def _credential_fingerprint(binding: UpstreamApiBinding | None) -> str | None:
     return hashlib.scrypt(values, salt=_CREDENTIAL_FINGERPRINT_SALT, n=16384, r=8, p=1).hex()
 
 
-async def _credential_fingerprint_async(binding: UpstreamApiBinding | None) -> str | None:
+async def credential_fingerprint_async(binding: UpstreamApiBinding | None) -> str | None:
     if binding is None:
         return None
     return await asyncio.to_thread(_credential_fingerprint, binding)
 
 
-def _same_credential_fingerprint(left: str | None, right: str | None) -> bool:
+def same_credential_fingerprint(left: str | None, right: str | None) -> bool:
     if left is None or right is None:
         return left is right
     return hmac.compare_digest(left, right)
@@ -338,7 +338,7 @@ class ManagedSession:
     engine_kind: str
     status: SessionStatus = "idle"
     project_name: str = ""
-    channel: SseChannel = field(default_factory=_make_session_channel)
+    channel: SseChannel = field(default_factory=make_session_channel)
     pending_questions: dict[str, PendingQuestion] = field(default_factory=dict)
     pending_approvals: dict[str, PendingApproval] = field(default_factory=dict)
     session_allowed_rules: set[str] = field(default_factory=set)
@@ -433,18 +433,18 @@ __all__ = [
     "SwitchMode",
     "UnrecordedMessageError",
     "WithdrawalOutcome",
-    "_agent_model_call",
-    "_approval_rule_key",
-    "_build_append_system_prompt",
-    "_build_process_env_overrides",
-    "_content_text",
     "_credential_fingerprint",
-    "_credential_fingerprint_async",
-    "_default_driver_registry",
-    "_extract_title_from_content",
-    "_load_session_mcp_servers",
-    "_make_agent_startup_error",
-    "_make_session_channel",
-    "_parse_always_rules",
-    "_same_credential_fingerprint",
+    "agent_model_call",
+    "approval_rule_key",
+    "build_append_system_prompt",
+    "build_process_env_overrides",
+    "content_text",
+    "credential_fingerprint_async",
+    "default_driver_registry",
+    "extract_title_from_content",
+    "load_session_mcp_servers",
+    "make_agent_startup_error",
+    "make_session_channel",
+    "parse_always_rules",
+    "same_credential_fingerprint",
 ]

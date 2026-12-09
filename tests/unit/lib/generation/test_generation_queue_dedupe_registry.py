@@ -45,8 +45,8 @@ def test_parameterized_task_types_extract_request_facts() -> None:
 
     ref_extractor = resolve_dedupe_fact_extractor(TaskType.REFERENCE_VIDEO)
     assert ref_extractor is not None
-    assert ref_extractor(
-        {"reference_request_options": {"confirmed_request_duration_seconds": 5}}
-    ) != ref_extractor({"reference_request_options": {"confirmed_request_duration_seconds": 10}})
+    assert ref_extractor({"reference_request_options": {"confirmed_request_duration_seconds": 5}}) != ref_extractor(
+        {"reference_request_options": {"confirmed_request_duration_seconds": 10}}
+    )
 
     assert resolve_dedupe_fact_extractor(TaskType.STORYBOARD) is None

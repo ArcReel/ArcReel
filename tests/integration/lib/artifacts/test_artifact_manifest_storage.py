@@ -25,8 +25,8 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
     ArtifactRegistrationError,
     ArtifactStatus,
-    ProjectArtifactManifestAdapter,
     ManifestReadCache,
+    ProjectArtifactManifestAdapter,
     bind_manifest_read_cache,
     get_manifest_read_cache,
 )

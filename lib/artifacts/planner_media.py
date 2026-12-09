@@ -25,7 +25,7 @@ from lib.artifacts.media_artifact_currency import (
 from lib.artifacts.planner_assets import AssetAndGridPlannerMixin
 from lib.artifacts.planner_context import (
     EpisodeScriptInputs,
-    _PersistedPresentationProof,
+    PersistedPresentationProof,
     inspect_registered_media,
     normalize_script_binding,
     selected_media_record,
@@ -627,7 +627,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         presentation: Mapping[str, Any],
         allow_unselected_media: bool = False,
         require_current_basis: bool = True,
-    ) -> _PersistedPresentationProof | None:
+    ) -> PersistedPresentationProof | None:
         """Validate a frozen typed presentation and derive its current basis.
 
         ``allow_unselected_media`` 为真时，视频与音频可按各自记录的历史版本核验（见 :meth:`_presentation_media_pair`）。
@@ -740,7 +740,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                 )
             except TypeError, ValueError:
                 current_subtitle = current_presentation = None
-        return _PersistedPresentationProof(
+        return PersistedPresentationProof(
             frozen=frozen,
             preparation=frozen_preparation,
             frozen_presentation_basis=frozen_presentation_basis,

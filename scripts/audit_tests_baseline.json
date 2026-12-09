@@ -13,10 +13,7 @@
     "INTEG-CORE-MOCK tests/integration/server/routers/generation/test_cost_estimation_router.py::server.routers.generation.cost_estimation.get_project_manager": 4,
     "INTEG-CORE-MOCK tests/integration/server/routers/generation/test_generate_router.py::lib.generation.generation_queue.get_generation_queue": 1,
     "INTEG-CORE-MOCK tests/integration/server/routers/generation/test_generate_router.py::server.routers.generation.generate.ConfigResolver": 1,
-    "INTEG-CORE-MOCK tests/integration/server/routers/generation/test_generate_router.py::server.routers.generation.generate.get_project_manager": 1,
     "INTEG-CORE-MOCK tests/integration/server/routers/generation/test_reference_videos_router.py::server.routers.generation.reference_videos.get_generation_queue": 2,
-    "INTEG-CORE-MOCK tests/integration/server/routers/projects/test_files_router.py::server.routers.projects.files.get_project_manager": 1,
-    "INTEG-CORE-MOCK tests/integration/server/routers/projects/test_projects_error_leakage.py::server.routers.projects.projects.get_project_manager": 14,
     "INTEG-CORE-MOCK tests/integration/server/routers/projects/test_remote_material_storage.py::lib.artifacts.version_manager.VersionManager.restore_version": 1,
     "INTEG-CORE-MOCK tests/integration/server/routers/projects/test_uploaded_video_history.py::lib.artifacts.artifact_manifest.ArtifactManifest.register_descriptor": 1,
     "INTEG-CORE-MOCK tests/integration/server/routers/providers/test_model_candidates_api.py::MagicMock(ConfigService)": 1,
@@ -40,7 +37,6 @@
     "PRIVATE-PATCH tests/unit/lib/artifacts/test_version_manager.py::vm._save_versions": 1,
     "PRIVATE-PATCH tests/unit/lib/backends/video_backends/test_vidu_video_backend.py::backend._create_task": 1,
     "PRIVATE-PATCH tests/unit/server/agent_runtime/test_acp_driver.py::handle._handle_permission_request": 1,
-    "PRIVATE-PATCH tests/unit/server/agent_runtime/test_acp_driver.py::handle._send_rpc_result": 1,
-    "PRIVATE-PATCH tests/unit/server/agent_runtime/test_event_log.py::log_store._append_once": 7
+    "PRIVATE-PATCH tests/unit/server/agent_runtime/test_acp_driver.py::handle._send_rpc_result": 1
   }
 }

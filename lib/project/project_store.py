@@ -167,6 +167,7 @@ class ProjectStore(AgentProfileSync):
         *,
         script_reader: Callable[[Path], dict] | None = None,
         script_writer: Callable[[Path, dict], None] | None = None,
+        ensure_dir: bool = True,
     ):
         """
         初始化项目管理器
@@ -175,11 +176,13 @@ class ProjectStore(AgentProfileSync):
             data_root: 数据根；项目目录等位置由数据根布局给出
             script_reader: 剧本 JSON 读取 seam；缺省时从文件系统读取。
             script_writer: 剧本 JSON 原子写入 seam；缺省时使用 atomic_write_json。
+            ensure_dir: 是否在构造时立即创建 projects 目录；延迟按需构造的运行期容器传 False，避免事件循环阻塞。
         """
         self.layout = DataRootLayout(Path(data_root))
         self.data_root = self.layout.root
         self.projects_dir = self.layout.projects_dir
-        self.projects_dir.mkdir(parents=True, exist_ok=True)
+        if ensure_dir:
+            self.projects_dir.mkdir(parents=True, exist_ok=True)
         self._script_reader = script_reader
         self._script_writer = script_writer
 
@@ -229,6 +232,7 @@ class ProjectStore(AgentProfileSync):
         project_dir = self.projects_dir / name
 
         with project_names_lock(self.layout):
+            self.projects_dir.mkdir(parents=True, exist_ok=True)
             try:
                 project_dir.mkdir()
             except FileExistsError as exc:
@@ -1100,7 +1104,7 @@ class ProjectStore(AgentProfileSync):
 def _default_project_manager_factory(data_root: Path) -> ProjectManager:
     from lib.project.project_manager import ProjectManager
 
-    return ProjectManager(data_root)
+    return ProjectManager(data_root, ensure_dir=False)
 
 
 class ProjectManagerStore:

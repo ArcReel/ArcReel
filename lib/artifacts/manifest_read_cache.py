@@ -21,7 +21,7 @@ reparses all Manifests every time. Keep it well above realistic project counts; 
 parsed Manifest costs little memory next to reparsing it.
 """
 
-_MANIFEST_SETTLED_AGE_NS = 2_000_000_000
+MANIFEST_SETTLED_AGE_NS = 2_000_000_000
 """Age a Manifest change must have when read before its file identity alone proves it unchanged.
 
 Longer than common timestamp granularity (FAT: 2 s), so any later change gets a new
@@ -29,7 +29,7 @@ identity; a younger file may still be rewritten in place within the same tick.
 """
 
 
-class _ManifestFileIdentity(NamedTuple):
+class ManifestFileIdentity(NamedTuple):
     device: int
     inode: int
     size: int
@@ -48,7 +48,7 @@ class _ManifestFileIdentity(NamedTuple):
         return max(self.modified_ns, self.changed_ns)
 
 
-class _ParsedManifest:
+class ParsedManifest:
     """Immutable raw bytes and validated entries of one Manifest version."""
 
     __slots__ = ("_decoded", "_lock", "entries", "raw")
@@ -71,33 +71,33 @@ class _ParsedManifest:
 
 
 @dataclass(frozen=True, slots=True)
-class _ManifestCacheSlot:
-    identity: _ManifestFileIdentity
+class ManifestCacheSlot:
+    identity: ManifestFileIdentity
     settled: bool
-    parsed: _ParsedManifest
+    parsed: ParsedManifest
 
 
 class ManifestReadCache:
     """Thread-safe LRU of the latest parsed Manifest per project directory identity."""
 
     def __init__(self, limit: int = MANIFEST_READ_CACHE_PROJECT_LIMIT) -> None:
-        self._read_locks: WeakValueDictionary[_ManifestFileIdentity, threading.Lock] = WeakValueDictionary()
+        self._read_locks: WeakValueDictionary[ManifestFileIdentity, threading.Lock] = WeakValueDictionary()
         self._limit = limit
-        self._slots: OrderedDict[tuple[int, int], _ManifestCacheSlot] = OrderedDict()
+        self._slots: OrderedDict[tuple[int, int], ManifestCacheSlot] = OrderedDict()
         self._lock = threading.Lock()
 
-    def read_lock(self, identity: _ManifestFileIdentity) -> threading.Lock:
+    def read_lock(self, identity: ManifestFileIdentity) -> threading.Lock:
         with self._lock:
             return self._read_locks.setdefault(identity, threading.Lock())
 
-    def get(self, project: tuple[int, int]) -> _ManifestCacheSlot | None:
+    def get(self, project: tuple[int, int]) -> ManifestCacheSlot | None:
         with self._lock:
             slot = self._slots.get(project)
             if slot is not None:
                 self._slots.move_to_end(project)
             return slot
 
-    def put(self, project: tuple[int, int], slot: _ManifestCacheSlot) -> None:
+    def put(self, project: tuple[int, int], slot: ManifestCacheSlot) -> None:
         with self._lock:
             self._slots[project] = slot
             self._slots.move_to_end(project)

@@ -295,9 +295,6 @@ async def send_message(
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.patch("/sessions/{session_id}/config")
@@ -377,9 +374,6 @@ async def update_session_config(
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/sessions/{session_id}/rewrite")
@@ -447,9 +441,6 @@ async def rewrite_message(
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/sessions/{session_id}/branch-from-summary")
@@ -501,9 +492,6 @@ async def branch_from_summary(
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.get("/sessions")
@@ -514,45 +502,27 @@ async def list_sessions(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
-    try:
-        sessions = await get_assistant_service().list_sessions(
-            project_name=project_name, status=status, limit=limit, offset=offset
-        )
-        return {"sessions": [s.model_dump(mode="json") for s in sessions]}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+    sessions = await get_assistant_service().list_sessions(
+        project_name=project_name, status=status, limit=limit, offset=offset
+    )
+    return {"sessions": [s.model_dump(mode="json") for s in sessions]}
 
 
 @router.get("/sessions/{session_id}")
 async def get_session(project_name: str, session_id: str, _t: Translator):
-    try:
-        service = get_assistant_service()
-        session = await _validate_session_ownership(service, session_id, project_name, _t)
-        return session.model_dump(mode="json")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+    service = get_assistant_service()
+    session = await _validate_session_ownership(service, session_id, project_name, _t)
+    return session.model_dump(mode="json")
 
 
 @router.delete("/sessions/{session_id}")
 async def delete_session(project_name: str, session_id: str, _t: Translator):
-    try:
-        service = get_assistant_service()
-        await _validate_session_ownership(service, session_id, project_name, _t)
-        deleted = await service.delete_session(session_id)
-        if not deleted:
-            raise HTTPException(status_code=404, detail=_t("session_not_found", session_id=session_id))
-        return {"success": True}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+    service = get_assistant_service()
+    await _validate_session_ownership(service, session_id, project_name, _t)
+    deleted = await service.delete_session(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=_t("session_not_found", session_id=session_id))
+    return {"success": True}
 
 
 @router.get("/sessions/{session_id}/messages")
@@ -582,9 +552,6 @@ async def list_entries(
         raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("session_not_found", session_id=session_id) from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.get("/sessions/{session_id}/entries/stream", response_class=EventSourceResponse)
@@ -618,9 +585,6 @@ async def stream_entries(
         )
         async for event in service.stream_startup_failure_events(session_id, detail["failure"]):
             yield event
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/sessions/{session_id}/interrupt")
@@ -638,9 +602,6 @@ async def interrupt_session(project_name: str, session_id: str, _t: Translator):
     except ValueError as exc:
         logger.warning("会话中断请求非法: %s", exc)
         raise BadRequestError("request_invalid") from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 async def _act_on_queued_message(
@@ -678,9 +639,6 @@ async def _act_on_queued_message(
                 title=_t("agent_startup_failed_title"),
             ),
         ) from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 async def _withdraw_queued_message(
@@ -752,9 +710,6 @@ async def answer_question(
     except ValueError as exc:
         logger.warning("会话回答请求非法: %s", exc)
         raise BadRequestError("session_question_unavailable") from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/sessions/{session_id}/approvals/{approval_id}/respond")
@@ -782,9 +737,6 @@ async def respond_approval(
         raise NotFoundError("session_not_found", session_id=session_id) from exc
     except ValueError as exc:
         raise BadRequestError("request_invalid") from exc
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.get("/sessions/{session_id}/stream")
@@ -801,6 +753,3 @@ async def list_skills(project_name: str, _t: Translator):
         raise NotFoundError("project_not_found", name=project_name) from exc
     except HTTPException:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

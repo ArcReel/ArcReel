@@ -40,9 +40,9 @@ logger = logging.getLogger(__name__)
 
 from server.agent_runtime.driver import EngineError
 from server.agent_runtime.session_models import (
-    _agent_model_call,
-    _build_process_env_overrides,
-    _load_session_mcp_servers,
+    agent_model_call,
+    build_process_env_overrides,
+    load_session_mcp_servers,
 )
 
 
@@ -70,7 +70,7 @@ class DriverDelegatedSessionRunner:
         driver = self._drivers.require(engine_kind)
 
         project_cwd = DataRootLayout(spec.data_root).projects_dir / spec.project_name
-        env_overrides = _build_process_env_overrides(
+        env_overrides = build_process_env_overrides(
             api_binding=runtime_source.api_binding,
             model=model,
             role=spec.role,
@@ -85,7 +85,7 @@ class DriverDelegatedSessionRunner:
         )
         child_mcp_servers: tuple[ResolvedMcpServer, ...] = ()
         if spec.role != "review":
-            child_mcp_servers = await _load_session_mcp_servers(
+            child_mcp_servers = await load_session_mcp_servers(
                 self._session_factory,
                 data_root=spec.data_root,
                 project_name=spec.project_name,
@@ -204,7 +204,7 @@ class DriverDelegatedSessionRunner:
                 provider=provider_tag,
                 pricing=runtime_source.pricing,
                 status=status,
-                calls=[_agent_model_call(u) for u in turn_usages],
+                calls=[agent_model_call(u) for u in turn_usages],
                 billing_mode=runtime_source.billing_mode,
             )
         except Exception:

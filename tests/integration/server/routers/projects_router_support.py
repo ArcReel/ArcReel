@@ -465,7 +465,7 @@ def build_projects_client(monkeypatch, fake_pm, fake_summaries=None, *, session_
     app.include_router(projects.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(projects.self_auth_router, prefix="/api/v1")
     register_error_handlers(app)
-    return TestClient(app)
+    return TestClient(app, raise_server_exceptions=False)
 
 
 def override(client: TestClient, dependency: Callable[..., Any], provider: Callable[..., Any]) -> None:

@@ -80,6 +80,3 @@ async def upload_derivative_sheet(
         raise HTTPException(status_code=e.status_code, detail=_t(e.key, **e.params)) from e
     except HTTPException, ApiError:
         raise
-    except Exception as e:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e

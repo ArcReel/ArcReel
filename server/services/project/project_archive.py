@@ -47,10 +47,10 @@ FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | Non
 
 from server.services.project.archive.export_pipeline import ProjectArchiveExporter
 from server.services.project.archive.models import (
-    _ARTIFACT_ACTIVATION_ERRORS,
     ARCHIVE_FORMAT_VERSION,
     ARCHIVE_MANIFEST_NAME,
     ARCHIVED_LINKS_KEY,
+    ARTIFACT_ACTIVATION_ERRORS,
     CURRENT_EXPORT_VERSION_RETENTION,
     ArchiveDiagnostic,
     ArchiveDiagnostics,
@@ -59,10 +59,9 @@ from server.services.project.archive.models import (
     ProjectArchiveValidationError,
     ProjectImportResult,
     ProviderAssetLinkArchive,
-    _take_placeholder_adjustments,
     provider_asset_link_archive_on,
+    take_placeholder_adjustments,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -168,7 +167,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
                             if preserved_manifest is not None
                             else frozenset()
                         )
-                    except _ARTIFACT_ACTIVATION_ERRORS as exc:
+                    except ARTIFACT_ACTIVATION_ERRORS as exc:
                         self._raise_artifact_activation_validation_error(ArchiveDiagnostics(), exc)
                     self._confine_version_history(staging_dir)
                     diagnostics = self._repair_project_tree(staging_dir)
@@ -183,7 +182,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
                         staged = preserved_manifest is not None and stage_preserved_artifact_claims(
                             staging_dir, preserved_manifest
                         )
-                    except _ARTIFACT_ACTIVATION_ERRORS as exc:
+                    except ARTIFACT_ACTIVATION_ERRORS as exc:
                         self._raise_artifact_activation_validation_error(diagnostics, exc)
                     try:
                         staged_version = parse_supported_project_schema_version(
@@ -202,7 +201,7 @@ class ProjectArchiveService(ProjectArchiveExporter):
                             preserved_manifest = take_migrated_artifact_claims(
                                 staging_dir, preserved_manifest, verified_json=verified_json
                             )
-                        except _ARTIFACT_ACTIVATION_ERRORS as exc:
+                        except ARTIFACT_ACTIVATION_ERRORS as exc:
                             self._raise_artifact_activation_validation_error(diagnostics, exc)
                     diagnostics.extend_validation(self.validator.validate_project_tree(staging_dir))
                     if diagnostics.blocking:
@@ -217,12 +216,12 @@ class ProjectArchiveService(ProjectArchiveExporter):
                             staging_dir,
                             preserved_manifest=preserved_manifest,
                         )
-                    except _ARTIFACT_ACTIVATION_ERRORS as exc:
+                    except ARTIFACT_ACTIVATION_ERRORS as exc:
                         self._raise_artifact_activation_validation_error(diagnostics, exc)
 
                     extend_migration_report(
                         staging_dir,
-                        adjusted=_take_placeholder_adjustments(diagnostics),
+                        adjusted=take_placeholder_adjustments(diagnostics),
                         skipped=import_skipped,
                     )
                     report = visible_migration_report(staging_dir)

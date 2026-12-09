@@ -58,12 +58,12 @@ from lib.speech.speech_presentation import (
 
 ARTIFACT_MANIFEST_SCHEMA_VERSION = 8
 
-_ACTIVATION_SCHEMA_VERSIONS = frozenset(
+ACTIVATION_SCHEMA_VERSIONS = frozenset(
     {ARTIFACT_MANIFEST_SCHEMA_VERSION - 1, *range(ARTIFACT_MANIFEST_SCHEMA_VERSION, CURRENT_PROJECT_SCHEMA_VERSION + 1)}
 )
 
 
-_GRID_RECORD_RE = re.compile(r"grid_[0-9a-f]{12}\.json\Z")
+GRID_RECORD_RE = re.compile(r"grid_[0-9a-f]{12}\.json\Z")
 
 
 def control_file_names(directory: Path) -> frozenset[str]:
@@ -76,7 +76,7 @@ def control_file_names(directory: Path) -> frozenset[str]:
     return frozenset(
         path.name
         for path in directory.glob("*.json")
-        if directory.name != "grids" or _GRID_RECORD_RE.fullmatch(path.name)
+        if directory.name != "grids" or GRID_RECORD_RE.fullmatch(path.name)
     )
 
 
@@ -113,13 +113,13 @@ class ArtifactTargetStatePlan:
 
 
 @dataclass(frozen=True, slots=True)
-class _EpisodeBinding:
+class EpisodeBinding:
     episode: int
     script_file: str
 
 
-def _episode_bindings(project: Mapping[str, Any]) -> list[_EpisodeBinding]:
-    bindings: list[_EpisodeBinding] = []
+def _episode_bindings(project: Mapping[str, Any]) -> list[EpisodeBinding]:
+    bindings: list[EpisodeBinding] = []
     raw_episodes = project.get("episodes")
     if raw_episodes is None:
         raw_episodes = []
@@ -139,7 +139,7 @@ def _episode_bindings(project: Mapping[str, Any]) -> list[_EpisodeBinding]:
             raise ValueError("project episode bindings must be unique")
         seen_episodes.add(episode)
         seen_scripts.add(normalized)
-        bindings.append(_EpisodeBinding(episode=episode, script_file=normalized))
+        bindings.append(EpisodeBinding(episode=episode, script_file=normalized))
     return bindings
 
 
@@ -147,13 +147,13 @@ def _episode_bindings(project: Mapping[str, Any]) -> list[_EpisodeBinding]:
 class RuntimePlanningContext:
     script_snapshot: ArtifactObservation | None = None
     history: LegacyHistoryIndex = field(default_factory=LegacyHistoryIndex)
-    bindings: dict[int, _EpisodeBinding] | None = None
+    bindings: dict[int, EpisodeBinding] | None = None
     catalog: ReferenceCatalog | None = None
 
     selected_sheets: dict[tuple[str, str], dict] = field(default_factory=dict)
     asset_aliases: dict[int, dict[str, str]] = field(default_factory=dict)
 
-    def episode_bindings(self, project: Mapping[str, Any]) -> Mapping[int, _EpisodeBinding]:
+    def episode_bindings(self, project: Mapping[str, Any]) -> Mapping[int, EpisodeBinding]:
         if self.bindings is None:
             self.bindings = {binding.episode: binding for binding in _episode_bindings(project)}
         return self.bindings
@@ -213,7 +213,7 @@ class EpisodeScriptInputs:
     kind: str
 
     @classmethod
-    def parse(cls, directory: Path, binding: _EpisodeBinding, raw_script: bytes) -> EpisodeScriptInputs:
+    def parse(cls, directory: Path, binding: EpisodeBinding, raw_script: bytes) -> EpisodeScriptInputs:
         try:
             parsed = json.loads(raw_script.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
@@ -266,7 +266,7 @@ class EpisodeScriptInputs:
 
 
 @dataclass(frozen=True, slots=True)
-class _PersistedPresentationProof:
+class PersistedPresentationProof:
     frozen: SpeechPresentation
     preparation: SpeechPreparation
     frozen_presentation_basis: ArtifactBasis
@@ -275,7 +275,7 @@ class _PersistedPresentationProof:
     admitted: bool = True
 
 
-class _PlannerInputObservation:
+class PlannerInputObservation:
     """规划器私有的生成输入观测。
 
     观测按待提交的改名映射找到当前落盘位置、按规范路径作答，并为读到的每个依赖文件登记内容
@@ -334,7 +334,7 @@ class SharedVersionMetadata:
         return parsed
 
 
-def _same_present_file(first: Path, second: Path) -> bool:
+def same_present_file(first: Path, second: Path) -> bool:
     """两个在场路径是否同一个文件。缓存已清理的远端工作文件不在本地，不会与另一路径是同一文件。"""
 
     try:
@@ -343,7 +343,7 @@ def _same_present_file(first: Path, second: Path) -> bool:
         return False
 
 
-def _refusal_reason(refused: InputRefused) -> str:
+def refusal_reason(refused: InputRefused) -> str:
     return "generation input refused: " + ", ".join(
         f"{gap.code}({gap.asset_type}: {gap.name})" if gap.asset_type else f"{gap.code}({gap.name})"
         for gap in refused.reasons
@@ -405,7 +405,7 @@ class PlannerBase:
         self.dependencies: dict[Path, bytes] = {}
         self.dependency_digests: dict[Path, str] = {}
         self.script_paths: list[Path] = []
-        self.bindings: list[_EpisodeBinding] = []
+        self.bindings: list[EpisodeBinding] = []
         self.episodes: list[EpisodeScriptInputs] = []
         self._bindings_loaded = False
         self._episodes_loaded = False
@@ -443,7 +443,7 @@ class PlannerBase:
             self.bindings = _episode_bindings(self.project)
             self._bindings_loaded = True
 
-    def _use_runtime_bindings(self, bindings: Mapping[int, _EpisodeBinding]) -> None:
+    def _use_runtime_bindings(self, bindings: Mapping[int, EpisodeBinding]) -> None:
         if self.episode_scope is None:
             self.bindings = list(bindings.values())
         else:
@@ -463,7 +463,7 @@ class PlannerBase:
         self._episodes_loaded = True
 
     @contextmanager
-    def _episode_context(self, binding: _EpisodeBinding) -> Generator[None]:
+    def _episode_context(self, binding: EpisodeBinding) -> Generator[None]:
         """Name the episode and script a preflight rejection came from.
 
         Only active while planning a target state: the runtime resolve paths
@@ -480,7 +480,7 @@ class PlannerBase:
         except (ArtifactManifestError, ValueError) as exc:
             raise ProjectMigrationError(str(exc), episode=binding.episode, file=binding.script_file) from exc
 
-    def _load_episode(self, binding: _EpisodeBinding) -> None:
+    def _load_episode(self, binding: EpisodeBinding) -> None:
         observation = self.observe(binding.script_file)
         if observation.blocker is not None:
             raise ArtifactManifestError(observation.blocker.detail)
@@ -768,24 +768,24 @@ def normalize_script_binding(value: str) -> str:
 
 
 __all__ = [
+    "ACTIVATION_SCHEMA_VERSIONS",
     "ARTIFACT_MANIFEST_SCHEMA_VERSION",
-    "_ACTIVATION_SCHEMA_VERSIONS",
+    "GRID_RECORD_RE",
     "_FORMAL_IMAGE_KINDS",
-    "_GRID_RECORD_RE",
     "ArtifactTargetStatePlan",
+    "EpisodeBinding",
     "EpisodeScriptInputs",
+    "PersistedPresentationProof",
     "PlannerBase",
+    "PlannerInputObservation",
     "RuntimePlanningContext",
     "SharedVersionMetadata",
-    "_EpisodeBinding",
-    "_PersistedPresentationProof",
-    "_PlannerInputObservation",
     "_episode_bindings",
-    "_refusal_reason",
-    "_same_present_file",
     "control_file_names",
     "episode_scope_for_key",
     "inspect_registered_media",
     "normalize_script_binding",
+    "refusal_reason",
+    "same_present_file",
     "selected_media_record",
 ]

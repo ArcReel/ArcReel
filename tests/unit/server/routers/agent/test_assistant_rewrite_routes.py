@@ -128,10 +128,3 @@ class TestRewriteRejections:
 
         assert response.status_code == status
         assert response.json()["detail"] == _T(key)
-
-    def test_unexpected_failure_does_not_leak_internals(self):
-        response, _ = _post(RuntimeError("sentinel-internal-detail"))
-
-        assert response.status_code == 500
-        assert response.json()["detail"] == _T("internal_server_error")
-        assert "sentinel-internal-detail" not in response.text

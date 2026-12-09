@@ -104,53 +104,6 @@ def _client(monkeypatch, **patches):
     return TestClient(app, raise_server_exceptions=False)
 
 
-def test_generate_grid_unexpected_error_no_leak(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: (_ for _ in ()).throw(RuntimeError("LEAK_generate")),
-    )
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-        )
-        assert resp.status_code == 500
-        assert "LEAK_generate" not in resp.text
-
-
-def test_list_grids_unexpected_error_no_leak(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: (_ for _ in ()).throw(RuntimeError("LEAK_list")),
-    )
-    with client:
-        resp = client.get("/api/v1/projects/demo/grids")
-        assert resp.status_code == 500
-        assert "LEAK_list" not in resp.text
-
-
-def test_get_grid_unexpected_error_no_leak(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: (_ for _ in ()).throw(RuntimeError("LEAK_get")),
-    )
-    with client:
-        resp = client.get("/api/v1/projects/demo/grids/grid-123")
-        assert resp.status_code == 500
-        assert "LEAK_get" not in resp.text
-
-
-def test_regenerate_grid_unexpected_error_no_leak(monkeypatch):
-    client = _client(
-        monkeypatch,
-        get_project_manager=lambda: (_ for _ in ()).throw(RuntimeError("LEAK_regen")),
-    )
-    with client:
-        resp = client.post("/api/v1/projects/demo/grids/grid-123/regenerate")
-        assert resp.status_code == 500
-        assert "LEAK_regen" not in resp.text
-
-
 class _FakeGMNotFound:
     """GridManager 替身：get() 恒返回 None，模拟 grid_id 不存在。"""
 

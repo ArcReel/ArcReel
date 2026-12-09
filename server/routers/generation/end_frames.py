@@ -54,9 +54,6 @@ def _translated_errors(script_file: str, _t: Translator) -> Generator[None]:
         raise HTTPException(status_code=400, detail=script_edit_detail(e, _t)) from e
     except HTTPException, ApiError:
         raise
-    except Exception as e:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e
 
 
 @router.post("/projects/{project_name}/shots/{shot_id}/end-frame/upload")

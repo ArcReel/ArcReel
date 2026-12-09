@@ -44,15 +44,15 @@ from lib.artifacts.manifest_types import (
     ArtifactObservation,
     ArtifactRegistrationError,
     ArtifactStatus,
-    _assert_unique_artifact_paths,
-    _encode_optional_entries,
-    _encode_target_entries,
-    _entries_match,
+    assert_unique_artifact_paths,
     compose_video_artifact_basis,
     decode_artifact_key_parts,
     decode_artifact_manifest_payload,
     encode_artifact_key_parts,
     encode_artifact_manifest_payload,
+    encode_optional_entries,
+    encode_target_entries,
+    entries_match,
     normalize_artifact_path,
     same_entry_records,
 )
@@ -82,7 +82,7 @@ class ArtifactEntryRekeyPlan:
                     expected=self.after,
                     replacements=self.before,
                 )
-                if not restored and not _entries_match(self.adapter, self.before):
+                if not restored and not entries_match(self.adapter, self.before):
                     raise ArtifactManifestError("artifact claim rekey did not leave a recoverable state")
             except BaseException as rollback_error:
                 rollback_error.__cause__ = original_error
@@ -168,7 +168,7 @@ class ArtifactManifest:
         without inventing a synthetic basis kind merely to carry that digest.
         """
 
-        _encode_target_entries({key: entry})
+        encode_target_entries({key: entry})
         normalized_path, content = observe_registered_artifact(self._adapter, key, entry.artifact_path)
         expected = ArtifactManifestEntry(
             artifact_path=normalized_path, basis_digest=entry.basis_digest, content=content
@@ -409,7 +409,7 @@ class InMemoryArtifactManifestAdapter:
             if same_entry_records({encoded: self._entries.get(encoded)}, {encoded: entry}):
                 return False
             updated = {**self._entries, encoded: entry}
-            _assert_unique_artifact_paths(updated)
+            assert_unique_artifact_paths(updated)
             self._entries = updated
             return True
 
@@ -423,8 +423,8 @@ class InMemoryArtifactManifestAdapter:
         expected: Mapping[ArtifactKey, ArtifactManifestEntry | None],
         replacements: Mapping[ArtifactKey, ArtifactManifestEntry | None],
     ) -> bool:
-        encoded_expected = _encode_optional_entries(expected)
-        encoded_replacements = _encode_optional_entries(replacements)
+        encoded_expected = encode_optional_entries(expected)
+        encoded_replacements = encode_optional_entries(replacements)
         with self._lock:
             if any(self._entries.get(key) != entry for key, entry in encoded_expected.items()):
                 return False
@@ -436,7 +436,7 @@ class InMemoryArtifactManifestAdapter:
                     updated[key] = entry
             if same_entry_records(updated, self._entries):
                 return False
-            _assert_unique_artifact_paths(updated)
+            assert_unique_artifact_paths(updated)
             self._entries = updated
             return True
 
@@ -446,9 +446,9 @@ class InMemoryArtifactManifestAdapter:
         expected: Mapping[ArtifactKey, ArtifactManifestEntry],
         replacement: Mapping[ArtifactKey, ArtifactManifestEntry],
     ) -> bool:
-        encoded_expected = _encode_target_entries(expected)
-        encoded_replacement = _encode_target_entries(replacement)
-        _assert_unique_artifact_paths(encoded_replacement)
+        encoded_expected = encode_target_entries(expected)
+        encoded_replacement = encode_target_entries(replacement)
+        assert_unique_artifact_paths(encoded_replacement)
         with self._lock:
             if self._entries != encoded_expected:
                 return False
@@ -459,8 +459,8 @@ class InMemoryArtifactManifestAdapter:
         self,
         entries: Mapping[ArtifactKey, ArtifactManifestEntry],
     ) -> bool:
-        encoded = _encode_target_entries(entries)
-        _assert_unique_artifact_paths(encoded)
+        encoded = encode_target_entries(entries)
+        assert_unique_artifact_paths(encoded)
         with self._lock:
             if same_entry_records(self._entries, encoded):
                 return False

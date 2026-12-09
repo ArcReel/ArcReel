@@ -33,7 +33,7 @@ ARCHIVE_MANIFEST_SCHEMA_VERSION = 2
 LOCK_TIMEOUT_SECONDS = 10.0
 _RESERVED_ARTIFACT_PATHS = frozenset({MANIFEST_FILENAME, LOCK_FILENAME})
 _WINDOWS_RESERVED_ARTIFACT_PATHS = frozenset(path.casefold() for path in _RESERVED_ARTIFACT_PATHS)
-_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
 class ArtifactKind(StrEnum):
@@ -79,7 +79,7 @@ class ArtifactManifestError(RuntimeError):
     """Manifest storage cannot be read or safely updated."""
 
 
-class _RuntimeFileReplacedError(ArtifactManifestError):
+class RuntimeFileReplacedError(ArtifactManifestError):
     """A runtime file was replaced or removed between its identity check and open."""
 
 
@@ -706,7 +706,7 @@ def _normalize_artifact_path(value: str) -> str:
     return normalized
 
 
-def _encode_target_entries(
+def encode_target_entries(
     entries: Mapping[ArtifactKey, ArtifactManifestEntry],
 ) -> dict[str, ArtifactManifestEntry]:
     encoded: dict[str, ArtifactManifestEntry] = {}
@@ -723,28 +723,28 @@ def _encode_target_entries(
     return encoded
 
 
-def _encode_optional_entries(
+def encode_optional_entries(
     entries: Mapping[ArtifactKey, ArtifactManifestEntry | None],
 ) -> dict[str, ArtifactManifestEntry | None]:
     present: dict[ArtifactKey, ArtifactManifestEntry] = {
         key: entry for key, entry in entries.items() if entry is not None
     }
-    encoded_present = _encode_target_entries(present)
+    encoded_present = encode_target_entries(present)
     encoded: dict[str, ArtifactManifestEntry | None] = {}
     for key, entry in entries.items():
         encoded[key.encode()] = encoded_present.get(key.encode()) if entry is not None else None
     return encoded
 
 
-def _entries_match(
+def entries_match(
     adapter: ArtifactManifestAdapter,
     expected: Mapping[ArtifactKey, ArtifactManifestEntry | None],
 ) -> bool:
     return all(adapter.get_entry(key) == entry for key, entry in expected.items())
 
 
-def _serialize_manifest(entries: Mapping[str, ArtifactManifestEntry]) -> bytes:
-    _assert_unique_artifact_paths(entries)
+def serialize_manifest(entries: Mapping[str, ArtifactManifestEntry]) -> bytes:
+    assert_unique_artifact_paths(entries)
     payload = {
         "entries": {key: _entry_record(entry) for key, entry in sorted(entries.items())},
         "hash_algorithm": HASH_ALGORITHM,
@@ -782,7 +782,7 @@ def same_entry_records[K](
     return records(left) == records(right)
 
 
-def _assert_unique_artifact_paths(entries: Mapping[str, ArtifactManifestEntry]) -> None:
+def assert_unique_artifact_paths(entries: Mapping[str, ArtifactManifestEntry]) -> None:
     """Reject a target state in which two identities own one formal file."""
 
     owners: dict[str, str] = {}
@@ -801,7 +801,7 @@ def encode_artifact_manifest_payload(
 ) -> dict[str, object]:
     """Encode complete claims and their formal-byte evidence for an archive."""
 
-    encoded = _encode_target_entries(snapshot.entries)
+    encoded = encode_target_entries(snapshot.entries)
     content_digests: dict[str, str] = {}
     for key, digest in snapshot.content_digests.items():
         if CONTENT_DIGEST_RE.fullmatch(digest) is None:
@@ -885,11 +885,11 @@ def decode_artifact_manifest_payload(payload: object) -> ArtifactManifestArchive
         entries[key] = entry
         content_digests[key] = content_digest
         encoded_entries[encoded_key] = entry
-    _assert_unique_artifact_paths(encoded_entries)
+    assert_unique_artifact_paths(encoded_entries)
     return ArtifactManifestArchiveSnapshot(entries=entries, content_digests=content_digests)
 
 
-def _parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[str, ArtifactManifestEntry]:
+def parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[str, ArtifactManifestEntry]:
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
     except (UnicodeDecodeError, ValueError) as exc:
@@ -946,7 +946,7 @@ def _parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict
             content=content,
         )
     if validate_path_ownership:
-        _assert_unique_artifact_paths(entries)
+        assert_unique_artifact_paths(entries)
     return entries
 
 
@@ -967,8 +967,8 @@ __all__ = [
     "LOCK_TIMEOUT_SECONDS",
     "MANIFEST_FILENAME",
     "MANIFEST_SCHEMA_VERSION",
+    "O_NOFOLLOW",
     "PROJECT_LEVEL_ARTIFACT_KINDS",
-    "_O_NOFOLLOW",
     "ArtifactBasis",
     "ArtifactBasisDescriptor",
     "ArtifactBlocker",
@@ -986,21 +986,21 @@ __all__ = [
     "ArtifactObservation",
     "ArtifactRegistrationError",
     "ArtifactStatus",
-    "_RuntimeFileReplacedError",
-    "_assert_unique_artifact_paths",
+    "RuntimeFileReplacedError",
     "_coerce_artifact_basis_descriptor",
     "_coerce_optional_artifact_basis_descriptor",
-    "_encode_optional_entries",
-    "_encode_target_entries",
-    "_entries_match",
     "_normalize_artifact_path",
-    "_parse_manifest",
-    "_serialize_manifest",
+    "assert_unique_artifact_paths",
     "compose_video_artifact_basis",
     "decode_artifact_key_parts",
     "decode_artifact_manifest_payload",
     "encode_artifact_key_parts",
     "encode_artifact_manifest_payload",
+    "encode_optional_entries",
+    "encode_target_entries",
+    "entries_match",
     "normalize_artifact_path",
+    "parse_manifest",
     "same_entry_records",
+    "serialize_manifest",
 ]

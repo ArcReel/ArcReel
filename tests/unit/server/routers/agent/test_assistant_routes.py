@@ -48,20 +48,6 @@ def _build_client() -> TestClient:
     return TestClient(app)
 
 
-_INTERNAL_ERROR_DETAIL = make_translator()("internal_server_error")
-
-
-def _assert_generic_500(response, sentinel: str) -> None:
-    """兜底 500 契约：响应体 detail 必须是通用 i18n 文案、且不泄露内部哨兵串。
-
-    仅断言 ``sentinel not in text`` 不够——detail 被清空或 i18n key 打错时也不含哨兵串，
-    回归会静默通过；故同时正向锁定 detail 等于翻译后的 internal_server_error 文案。
-    """
-    assert response.status_code == 500
-    assert response.json()["detail"] == _INTERNAL_ERROR_DETAIL
-    assert sentinel not in response.text
-
-
 class TestAssistantRoutes:
     def test_messages_endpoint_returns_410(self):
         with _build_client() as client:
@@ -212,107 +198,6 @@ class TestAssistantRoutes:
             response = client.post(f"{PREFIX}/sessions/session-1/queued-messages/m-1/resend")
 
         assert response.status_code == 404
-
-    def test_send_unexpected_error_no_leak(self):
-        """send 末端 catch-all：未预期异常返回通用 500，不泄露内部细节。"""
-        with (
-            patch.object(
-                assistant.assistant_service,
-                "send_or_create",
-                new=AsyncMock(side_effect=RuntimeError("LEAK_send")),
-            ),
-            _build_client() as client,
-        ):
-            response = client.post(f"{PREFIX}/sessions/send", json={"content": "hi"})
-
-        _assert_generic_500(response, "LEAK_send")
-
-    def test_list_sessions_unexpected_error_no_leak(self):
-        with (
-            patch.object(
-                assistant.assistant_service,
-                "list_sessions",
-                new=AsyncMock(side_effect=RuntimeError("LEAK_list")),
-            ),
-            _build_client() as client,
-        ):
-            response = client.get(f"{PREFIX}/sessions")
-
-        _assert_generic_500(response, "LEAK_list")
-
-    def test_get_session_unexpected_error_no_leak(self):
-        with (
-            patch.object(
-                assistant.assistant_service,
-                "get_session",
-                new=AsyncMock(side_effect=RuntimeError("LEAK_get")),
-            ),
-            _build_client() as client,
-        ):
-            response = client.get(f"{PREFIX}/sessions/session-1")
-
-        _assert_generic_500(response, "LEAK_get")
-
-    def test_delete_session_unexpected_error_no_leak(self):
-        session_meta = make_session_meta(id="session-1", project_name=PROJECT)
-        with (
-            patch.object(assistant.assistant_service, "get_session", return_value=session_meta),
-            patch.object(
-                assistant.assistant_service,
-                "delete_session",
-                new=AsyncMock(side_effect=RuntimeError("LEAK_delete")),
-            ),
-            _build_client() as client,
-        ):
-            response = client.delete(f"{PREFIX}/sessions/session-1")
-
-        _assert_generic_500(response, "LEAK_delete")
-
-    def test_interrupt_unexpected_error_no_leak(self):
-        session_meta = make_session_meta(id="session-1", project_name=PROJECT)
-        with (
-            patch.object(assistant.assistant_service, "get_session", return_value=session_meta),
-            patch.object(
-                assistant.assistant_service,
-                "interrupt_session",
-                new=AsyncMock(side_effect=RuntimeError("LEAK_interrupt")),
-            ),
-            _build_client() as client,
-        ):
-            response = client.post(f"{PREFIX}/sessions/session-1/interrupt")
-
-        _assert_generic_500(response, "LEAK_interrupt")
-
-    def test_answer_question_unexpected_error_no_leak(self):
-        session_meta = make_session_meta(id="session-1", project_name=PROJECT)
-        with (
-            patch.object(assistant.assistant_service, "get_session", return_value=session_meta),
-            patch.object(
-                assistant.assistant_service,
-                "answer_user_question",
-                new=AsyncMock(side_effect=RuntimeError("LEAK_answer")),
-            ),
-            _build_client() as client,
-        ):
-            response = client.post(
-                f"{PREFIX}/sessions/session-1/questions/q-1/answer",
-                json={"answers": {"q-1": "yes"}},
-            )
-
-        _assert_generic_500(response, "LEAK_answer")
-
-    def test_list_skills_unexpected_error_no_leak(self):
-        with (
-            patch.object(
-                assistant.assistant_service,
-                "list_available_skills",
-                side_effect=RuntimeError("LEAK_skills"),
-            ),
-            _build_client() as client,
-        ):
-            response = client.get(f"{PREFIX}/skills")
-
-        _assert_generic_500(response, "LEAK_skills")
 
     def test_send_endpoint_translates_agent_startup_error_to_502(self):
         """启动失败通过结构化故障观测返回，空异常消息也不能丢掉异常类型。"""

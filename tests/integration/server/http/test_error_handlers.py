@@ -78,6 +78,13 @@ def _make_client() -> TestClient:
     async def _unexpected():
         raise RuntimeError(f"boom at {_SERVER_PATH}")
 
+    @app.get("/unexpected-with-secrets")
+    async def _unexpected_with_secrets():
+        raise RuntimeError(
+            "upstream failed with Bearer sk-live-secret-99999 at /Users/admin/private/key.json "
+            "and C:\\Users\\admin\\secrets\\token.txt?api_key=supersecret123"
+        )
+
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -218,6 +225,23 @@ class TestLibExceptionHandlers:
         assert resp.json()["detail"] == "服务器内部错误，请稍后重试"
         assert "boom" not in resp.text
         assert _SERVER_PATH not in resp.text
+
+    @pytest.mark.parametrize(
+        ("accept_language", "expected_detail"),
+        [
+            ("zh", "服务器内部错误，请稍后重试"),
+            ("en", "Internal server error, please try again later"),
+        ],
+    )
+    def test_unexpected_exception_500_sanitizes_secrets_and_host_paths_across_locales(
+        self, accept_language: str, expected_detail: str
+    ):
+        client = _make_client()
+        resp = client.get("/unexpected-with-secrets", headers={"Accept-Language": accept_language})
+        assert resp.status_code == 500
+        assert resp.json() == {"detail": expected_detail}
+        for forbidden in ("sk-live-secret-99999", "supersecret123", "/Users/admin", "C:\\Users\\admin", "Bearer"):
+            assert forbidden not in resp.text
 
 
 class TestRealAppRegistration:

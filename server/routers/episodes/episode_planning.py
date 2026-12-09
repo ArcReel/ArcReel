@@ -218,9 +218,6 @@ async def _run_replan[T](name: str, user_id: str, _t: Translator, action: Callab
         raise _replan_http_error(exc.code, _t) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/projects/{project_name}/episode-replan/adopt", dependencies=[Depends(require_project_migration_ok)])

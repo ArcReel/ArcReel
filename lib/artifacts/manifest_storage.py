@@ -19,17 +19,17 @@ import portalocker
 
 from lib.artifacts.legacy_history_index import LegacyHistoryIndex
 from lib.artifacts.manifest_read_cache import (
-    _MANIFEST_SETTLED_AGE_NS,
-    _ManifestCacheSlot,
-    _ManifestFileIdentity,
-    _ParsedManifest,
+    MANIFEST_SETTLED_AGE_NS,
+    ManifestCacheSlot,
+    ManifestFileIdentity,
+    ParsedManifest,
     get_manifest_read_cache,
 )
 from lib.artifacts.manifest_types import (
-    _O_NOFOLLOW,
     LOCK_FILENAME,
     LOCK_TIMEOUT_SECONDS,
     MANIFEST_FILENAME,
+    O_NOFOLLOW,
     ArtifactBlocker,
     ArtifactKey,
     ArtifactManifestEntry,
@@ -37,14 +37,14 @@ from lib.artifacts.manifest_types import (
     ArtifactManifestSnapshot,
     ArtifactObservation,
     ArtifactRegistrationError,
-    _assert_unique_artifact_paths,
-    _encode_optional_entries,
-    _encode_target_entries,
-    _parse_manifest,
-    _RuntimeFileReplacedError,
-    _serialize_manifest,
+    RuntimeFileReplacedError,
+    assert_unique_artifact_paths,
+    encode_optional_entries,
+    encode_target_entries,
     normalize_artifact_path,
+    parse_manifest,
     same_entry_records,
+    serialize_manifest,
 )
 from lib.infra.content_digest import cached_file_digest, digest_stream, remember_file_digest
 from lib.infra.project_write_journal import has_sqlite_history, track_write
@@ -226,7 +226,7 @@ class ProjectArtifactManifestAdapter:
     @property
     def _nofollow_flag(self) -> int:
         """`O_NOFOLLOW` 的实际取值：不支持（平台缺失或注入声明不支持）时为 0，回退到身份校验路径。"""
-        return _O_NOFOLLOW if self._nofollow_supported else 0
+        return O_NOFOLLOW if self._nofollow_supported else 0
 
     def inspect_artifact(self, artifact_path: str) -> ArtifactObservation:
         return self._inspect_artifact(artifact_path, include_content_digest=False)
@@ -651,7 +651,7 @@ class ProjectArtifactManifestAdapter:
             return ArtifactManifestSnapshot(entries=MappingProxyType({}), file_stat=None)
         return ArtifactManifestSnapshot(entries=read[0].decoded(), file_stat=read[1])
 
-    def _load_readonly(self) -> tuple[_ParsedManifest, os.stat_result] | None:
+    def _load_readonly(self) -> tuple[ParsedManifest, os.stat_result] | None:
         """Read one complete Manifest version without the lock or any runtime state.
 
         Every writer publishes a whole Manifest through temp file, fsync and atomic
@@ -668,7 +668,7 @@ class ProjectArtifactManifestAdapter:
         with self._locked() as root_fd:
             entries, original_bytes = self._load_unlocked(root_fd)
             entries[key.encode()] = entry
-            new_bytes = _serialize_manifest(entries)
+            new_bytes = serialize_manifest(entries)
             if original_bytes == new_bytes:
                 return False
             self._atomic_replace(new_bytes, root_fd)
@@ -687,14 +687,14 @@ class ProjectArtifactManifestAdapter:
         accepted and any other readable state makes the caller retry.
         """
 
-        encoded = _encode_target_entries(entries)
+        encoded = encode_target_entries(entries)
         for entry in encoded.values():
             observation = self.inspect_artifact(entry.artifact_path)
             if observation.blocker is not None:
                 raise ArtifactRegistrationError(observation.blocker.detail)
             if not observation.present:
                 raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
-        new_bytes = _serialize_manifest(encoded)
+        new_bytes = serialize_manifest(encoded)
         with self._locked() as root_fd:
             try:
                 current, _original_bytes = self._load_unlocked(root_fd)
@@ -722,14 +722,14 @@ class ProjectArtifactManifestAdapter:
         with self._locked() as root_fd:
             current, _original_bytes = self._load_unlocked(root_fd, validate_path_ownership=False)
             try:
-                _assert_unique_artifact_paths(current)
+                assert_unique_artifact_paths(current)
             except ArtifactManifestError:
                 pass
             else:
                 raise ArtifactManifestError("artifact manifest became readable during recovery; retry the operation")
             decoded = {ArtifactKey.decode(encoded): entry for encoded, entry in current.items()}
-            replacement = _encode_target_entries(repair(decoded))
-            new_bytes = _serialize_manifest(replacement)
+            replacement = encode_target_entries(repair(decoded))
+            new_bytes = serialize_manifest(replacement)
             self._atomic_replace(new_bytes, root_fd)
             return True
 
@@ -741,7 +741,7 @@ class ProjectArtifactManifestAdapter:
             if not entries:
                 self._remove_manifest_unlocked(root_fd)
                 return True
-            new_bytes = _serialize_manifest(entries)
+            new_bytes = serialize_manifest(entries)
             if original_bytes == new_bytes:
                 return False
             self._atomic_replace(new_bytes, root_fd)
@@ -769,8 +769,8 @@ class ProjectArtifactManifestAdapter:
     ) -> bool:
         """Compare-and-swap claims while preserving unrelated Manifest entries."""
 
-        encoded_expected = _encode_optional_entries(expected)
-        encoded_replacements = _encode_optional_entries(replacements)
+        encoded_expected = encode_optional_entries(expected)
+        encoded_replacements = encode_optional_entries(replacements)
         with self._locked() as root_fd:
             entries, original_bytes = self._load_unlocked(root_fd)
             if any(entries.get(key) != entry for key, entry in encoded_expected.items()):
@@ -783,7 +783,7 @@ class ProjectArtifactManifestAdapter:
             if not entries:
                 self._remove_manifest_unlocked(root_fd)
                 return original_bytes is not None
-            new_bytes = _serialize_manifest(entries)
+            new_bytes = serialize_manifest(entries)
             if original_bytes == new_bytes:
                 return False
             self._atomic_replace(new_bytes, root_fd)
@@ -797,9 +797,9 @@ class ProjectArtifactManifestAdapter:
     ) -> bool:
         """Compare and replace the complete Manifest state under one lock."""
 
-        encoded_expected = _encode_target_entries(expected)
-        encoded_replacement = _encode_target_entries(replacement)
-        new_bytes = _serialize_manifest(encoded_replacement)
+        encoded_expected = encode_target_entries(expected)
+        encoded_replacement = encode_target_entries(replacement)
+        new_bytes = serialize_manifest(encoded_replacement)
         with self._locked() as root_fd:
             current, original_bytes = self._load_unlocked(root_fd)
             if current != encoded_expected:
@@ -825,14 +825,14 @@ class ProjectArtifactManifestAdapter:
         storage boundary accepts and serializes the full set at once.
         """
 
-        encoded = _encode_target_entries(entries)
+        encoded = encode_target_entries(entries)
         for entry in encoded.values():
             observation = self.inspect_artifact(entry.artifact_path)
             if observation.blocker is not None:
                 raise ArtifactRegistrationError(observation.blocker.detail)
             if not observation.present:
                 raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
-        new_bytes = _serialize_manifest(encoded)
+        new_bytes = serialize_manifest(encoded)
         with self._locked() as root_fd:
             _current, original_bytes = self._load_unlocked(root_fd)
             if original_bytes == new_bytes:
@@ -990,7 +990,7 @@ class ProjectArtifactManifestAdapter:
             or current_identity != opened_identity
             or (expected_identity is not None and current_identity != expected_identity)
         ):
-            raise _RuntimeFileReplacedError(f"{label} changed while it was being opened: {path}")
+            raise RuntimeFileReplacedError(f"{label} changed while it was being opened: {path}")
 
     def _open_manifest(self, root_fd: int | None) -> BinaryIO | None:
         """Open the manifest after the same no-follow and identity checks; ``None`` when absent."""
@@ -1037,7 +1037,7 @@ class ProjectArtifactManifestAdapter:
         for _ in range(MANIFEST_OPEN_RACE_RETRIES):
             try:
                 return self._open_manifest(root_fd)
-            except _RuntimeFileReplacedError:
+            except RuntimeFileReplacedError:
                 continue
         return self._open_manifest(root_fd)
 
@@ -1063,9 +1063,9 @@ class ProjectArtifactManifestAdapter:
         slot = get_manifest_read_cache().get(self._project_identity)
         if slot is not None and slot.parsed.raw == raw:
             return dict(slot.parsed.entries), raw
-        return _parse_manifest(raw, validate_path_ownership=validate_path_ownership), raw
+        return parse_manifest(raw, validate_path_ownership=validate_path_ownership), raw
 
-    def _load_cached(self, root_fd: int | None) -> tuple[_ParsedManifest, os.stat_result] | None:
+    def _load_cached(self, root_fd: int | None) -> tuple[ParsedManifest, os.stat_result] | None:
         """Read-only load that parses each Manifest version once per process.
 
         Opening and every safety check still happen on each call; the cache key is
@@ -1079,27 +1079,27 @@ class ProjectArtifactManifestAdapter:
             get_manifest_read_cache().discard(self._project_identity)
             return None
         with handle:
-            identity = _ManifestFileIdentity.of(self._fstat_open_manifest(handle))
+            identity = ManifestFileIdentity.of(self._fstat_open_manifest(handle))
             with get_manifest_read_cache().read_lock(identity) if identity is not None else contextlib.nullcontext():
                 return self._read_cached_handle(handle)
 
-    def _read_cached_handle(self, handle: BinaryIO) -> tuple[_ParsedManifest, os.stat_result]:
+    def _read_cached_handle(self, handle: BinaryIO) -> tuple[ParsedManifest, os.stat_result]:
         file_stat = self._fstat_open_manifest(handle)
-        identity = _ManifestFileIdentity.of(file_stat)
+        identity = ManifestFileIdentity.of(file_stat)
         slot = None if identity is None else get_manifest_read_cache().get(self._project_identity)
         if slot is not None and slot.settled and slot.identity == identity:
             return slot.parsed, file_stat
         raw = self._read_open_manifest(handle)
         file_stat = self._fstat_open_manifest(handle)
-        if identity is not None and _ManifestFileIdentity.of(file_stat) != identity:
+        if identity is not None and ManifestFileIdentity.of(file_stat) != identity:
             identity = None
         if slot is not None and slot.parsed.raw == raw:
             parsed = slot.parsed
         else:
-            parsed = _ParsedManifest(raw, _parse_manifest(raw))
+            parsed = ParsedManifest(raw, parse_manifest(raw))
         if identity is not None:
-            settled = self._clock_ns() - identity.last_change_ns > _MANIFEST_SETTLED_AGE_NS
-            get_manifest_read_cache().put(self._project_identity, _ManifestCacheSlot(identity, settled, parsed))
+            settled = self._clock_ns() - identity.last_change_ns > MANIFEST_SETTLED_AGE_NS
+            get_manifest_read_cache().put(self._project_identity, ManifestCacheSlot(identity, settled, parsed))
         return parsed, file_stat
 
     def _fstat_open_manifest(self, handle: BinaryIO) -> os.stat_result:

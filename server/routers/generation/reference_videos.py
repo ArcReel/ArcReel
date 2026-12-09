@@ -866,6 +866,3 @@ async def upload_unit_video(
         raise HTTPException(status_code=400, detail=script_edit_detail(exc, _t)) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

@@ -695,7 +695,7 @@ class TestEventLogStore:
         from sqlalchemy.exc import IntegrityError
 
         calls = {"n": 0}
-        original_append_once = log_store._append_once
+        original_append_once = log_store.append_once
 
         async def _flaky_append_once(session_id, entries, client_key):
             calls["n"] += 1
@@ -707,7 +707,7 @@ class TestEventLogStore:
                 )
             return await original_append_once(session_id, entries, client_key)
 
-        monkeypatch.setattr(log_store, "_append_once", _flaky_append_once)
+        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
 
         result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
 
@@ -727,7 +727,7 @@ class TestEventLogStore:
             sqlstate="23505",
         )
         calls = {"n": 0}
-        original_append_once = log_store._append_once
+        original_append_once = log_store.append_once
 
         async def _flaky_append_once(session_id, entries, client_key):
             calls["n"] += 1
@@ -735,7 +735,7 @@ class TestEventLogStore:
                 raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized)
             return await original_append_once(session_id, entries, client_key)
 
-        monkeypatch.setattr(log_store, "_append_once", _flaky_append_once)
+        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
 
         result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
 
@@ -761,7 +761,7 @@ class TestEventLogStore:
         async def _conflicting_append_once(session_id, entries, client_key):
             raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized)
 
-        monkeypatch.setattr(log_store, "_append_once", _conflicting_append_once)
+        monkeypatch.setattr(log_store, "append_once", _conflicting_append_once)
 
         retry = build_user_entry([{"type": "text", "text": "hi"}])
         result = await log_store.append("s1", [retry], client_key="ck-1")
@@ -788,7 +788,7 @@ class TestEventLogStore:
         async def _conflicting_append_once(session_id, entries, client_key):
             raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error)
 
-        monkeypatch.setattr(log_store, "_append_once", _conflicting_append_once)
+        monkeypatch.setattr(log_store, "append_once", _conflicting_append_once)
 
         retry = build_user_entry([{"type": "text", "text": "hi"}])
         result = await log_store.append("s1", [retry], client_key="ck-1")
@@ -839,7 +839,7 @@ class TestEventLogStore:
         from sqlalchemy.exc import IntegrityError
 
         calls = {"n": 0}
-        original_append_once = log_store._append_once
+        original_append_once = log_store.append_once
         misleading = _FakeDriverError(
             "UNIQUE constraint failed: agent_session_event_log.client_key",
             sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY",
@@ -851,7 +851,7 @@ class TestEventLogStore:
                 raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, misleading)
             return await original_append_once(session_id, entries, client_key)
 
-        monkeypatch.setattr(log_store, "_append_once", _flaky_append_once)
+        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
 
         result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
 
@@ -873,7 +873,7 @@ class TestEventLogStore:
                 _FakeDriverError("verletzt Fremdschlüssel-Constraint", sqlstate="23503"),
             )
 
-        monkeypatch.setattr(log_store, "_append_once", _failing_append_once)
+        monkeypatch.setattr(log_store, "append_once", _failing_append_once)
 
         with pytest.raises(IntegrityError):
             await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
@@ -886,7 +886,7 @@ class TestEventLogStore:
 
         driver_error = _FakeDriverError("constraint failed", sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY")
         calls = {"n": 0}
-        original_append_once = log_store._append_once
+        original_append_once = log_store.append_once
 
         async def _flaky_append_once(session_id, entries, client_key):
             calls["n"] += 1
@@ -894,7 +894,7 @@ class TestEventLogStore:
                 raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error)
             return await original_append_once(session_id, entries, client_key)
 
-        monkeypatch.setattr(log_store, "_append_once", _flaky_append_once)
+        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
 
         result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
 

@@ -105,13 +105,7 @@ async def get_episodes_view(name: str, _t: Translator) -> dict[str, Any]:
             ],
         }
 
-    try:
-        return await run_sync_transaction(_sync)
-    except HTTPException, ApiError:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
+    return await run_sync_transaction(_sync)
 
 
 class AdoptSourceFileRequest(BaseModel):
@@ -143,9 +137,6 @@ async def adopt_source_file(name: str, filename: str, req: AdoptSourceFileReques
         raise episode_source_http_error(exc, _t, episode=req.episode, filename=filename) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 class _ManualSplitBase(BaseModel):
@@ -255,9 +246,6 @@ async def manual_split(name: str, req: ManualSplitRequest, _t: Translator) -> di
         ) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 class SetSourceFileKindRequest(BaseModel):
@@ -297,9 +285,6 @@ async def set_source_file_kind(
         raise episode_source_http_error(exc, _t, filename=filename) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 class _SourceFileChangeBase(BaseModel):
@@ -346,9 +331,6 @@ async def _run_source_file_change(
         raise source_file_change_http_error(exc, _t) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.put(

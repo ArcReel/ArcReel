@@ -66,9 +66,6 @@ async def _run[T](name: str, _t: Translator, action: Callable[[ProjectManager], 
         raise episode_source_http_error(exc, _t, episode=episode) from exc
     except HTTPException, ApiError:
         raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/projects/{name}/episodes", dependencies=[Depends(require_project_migration_ok)], status_code=201)
