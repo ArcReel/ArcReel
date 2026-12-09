@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from lib.infra.api_errors import ApiError, NotFoundError
+from lib.infra.api_errors import NotFoundError
 from lib.script.script_editor import ScriptEditError
 from server.http.error_handlers import script_edit_detail
 from server.http.i18n import Translator
@@ -52,11 +52,6 @@ def _translated_errors(script_file: str, _t: Translator) -> Generator[None]:
         raise NotFoundError("script_not_found", name=script_file) from exc
     except ScriptEditError as e:
         raise HTTPException(status_code=400, detail=script_edit_detail(e, _t)) from e
-    except HTTPException, ApiError:
-        raise
-    except Exception as e:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e
 
 
 @router.post("/projects/{project_name}/shots/{shot_id}/end-frame/upload")

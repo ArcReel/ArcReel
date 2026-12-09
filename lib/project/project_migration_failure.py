@@ -167,6 +167,8 @@ def assert_project_dir_schema_compatible(
     status = inspect_project_schema(project_dir, current_version=current_version)
     if status.state == "supported" or (allow_missing and status.state == "missing"):
         return
+    if status.io_error is not None:
+        raise status.io_error
     if status.state == "missing":
         raise UnsupportedProjectSchemaError(
             -1,

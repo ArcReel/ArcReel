@@ -34,14 +34,14 @@ def _make_pm(tmp_path) -> ProjectManager:
     return pm
 
 
-def _client(monkeypatch, pm: ProjectManager, *routers) -> TestClient:
+def _client(monkeypatch, pm: ProjectManager, *routers, raise_server_exceptions: bool = True) -> TestClient:
     use_project_manager(monkeypatch, pm)
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     for router in routers:
         app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app)
+    return TestClient(app, raise_server_exceptions=raise_server_exceptions)
 
 
 @pytest.mark.parametrize(
@@ -403,9 +403,9 @@ def test_unexpected_io_error_returns_500_without_leaking_details(tmp_path, monke
     pm = _make_pm(tmp_path)
     project_json = pm.get_project_path("demo") / "project.json"
     project_json.unlink()
-    project_json.mkdir()  # Real OS IsADirectoryError on read/write -> hits catch-all except Exception
+    project_json.mkdir()  # Real OS IsADirectoryError on read/write -> hits app-level 500 handler
 
-    with _client(monkeypatch, pm, characters.router) as client:
+    with _client(monkeypatch, pm, characters.router, raise_server_exceptions=False) as client:
         for resp in (
             client.post("/api/v1/projects/demo/characters", json={"name": "Bob", "description": "x"}),
             client.patch("/api/v1/projects/demo/characters/Alice", json={"description": "new"}),

@@ -77,8 +77,3 @@ def register_derivative_status_routes(
             return await asyncio.to_thread(_sync)
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except HTTPException:
-            raise
-        except Exception as exc:
-            logger.exception("请求处理失败")
-            raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc

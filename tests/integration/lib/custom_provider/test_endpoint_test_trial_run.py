@@ -17,6 +17,7 @@ from typing import ClassVar
 import httpx2
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from arcreel_market_core.video_backend_contract import VideoCapabilities, VideoGenerationRequest
@@ -787,6 +788,158 @@ class TestConcurrencyAndCancel:
             _mock_successful_run(router)
             retried = await trial_runs.start(_target(), PARAMETERS)
             await _await_terminal(trial_runs, retried.id)
+
+    async def test_cancel_still_settles_and_releases_slot_when_pending_diagnostic_write_fails(
+        self,
+        tmp_path: Path,
+        trial_runs: TrialRunManager,
+        db_factory: async_sessionmaker,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """取消时挂起的诊断写库抛 SQLAlchemyError，仍必须按取消结算、释放并发名额并清理暂存目录。"""
+        write_entered = asyncio.Event()
+        release_write = asyncio.Event()
+
+        async def _failing_record_response(*, call_id: int, body: object) -> None:
+            write_entered.set()
+            await release_write.wait()
+            raise OperationalError("UPDATE api_calls", {}, OSError("database is locked"))
+
+        staging_dir = tmp_path / "trial-staging"
+        staging_dir.mkdir()
+        frame = staging_dir / "frame.png"
+        frame.write_bytes(image_bytes())
+
+        with capture_http() as router, bounded_poll_clock():
+            with monkeypatch.context() as mp:
+                mp.setattr(trial_runs._ledger, "record_provider_response", _failing_record_response)
+                _mock_pending_run(router)
+                started = await trial_runs.start(
+                    _target(), PARAMETERS, assets={"start_image": frame}, staging=staging_dir
+                )
+                await asyncio.wait_for(write_entered.wait(), timeout=5)
+                assert staging_dir.exists()
+
+                cancel_task = asyncio.create_task(trial_runs.cancel(started.id))
+                await asyncio.sleep(0)
+                release_write.set()
+                assert await cancel_task is True
+
+            assert not staging_dir.exists()
+            _mock_successful_run(router)
+            retried = await trial_runs.start(_target(), PARAMETERS)
+            settled = await _await_terminal(trial_runs, retried.id)
+            assert settled.status is TrialRunStatus.SUCCEEDED
+
+        async with db_factory() as session:
+            rows = (await session.execute(select(ApiCall).order_by(ApiCall.id))).scalars().all()
+        assert [row.status for row in rows] == ["cancelled", "success"]
+
+    async def test_cancelling_cancel_caller_propagates_cancellation_and_still_releases_slot(
+        self,
+        tmp_path: Path,
+        trial_runs: TrialRunManager,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """等待诊断写库期间若 cancel() 调用方被取消，必须传播 CancelledError 且仍释放并发名额和暂存目录。"""
+        write_entered = asyncio.Event()
+        release_write = asyncio.Event()
+
+        async def _slow_record_response(*, call_id: int, body: object) -> None:
+            write_entered.set()
+            await release_write.wait()
+
+        staging_dir = tmp_path / "trial-staging-cancel"
+        staging_dir.mkdir()
+        frame = staging_dir / "frame.png"
+        frame.write_bytes(image_bytes())
+
+        with capture_http() as router, bounded_poll_clock():
+            with monkeypatch.context() as mp:
+                mp.setattr(trial_runs._ledger, "record_provider_response", _slow_record_response)
+                _mock_pending_run(router)
+                started = await trial_runs.start(
+                    _target(), PARAMETERS, assets={"start_image": frame}, staging=staging_dir
+                )
+                await asyncio.wait_for(write_entered.wait(), timeout=5)
+
+                run_task = trial_runs._tasks[started.id]
+                run_done = asyncio.Event()
+                run_task.add_done_callback(lambda _t: run_done.set())
+                cancel_task = asyncio.create_task(trial_runs.cancel(started.id))
+                try:
+                    await asyncio.wait_for(run_done.wait(), timeout=5)
+                    await asyncio.sleep(0)
+                    cancel_task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await cancel_task
+                finally:
+                    release_write.set()
+                await trial_runs.shutdown()
+
+            assert not staging_dir.exists()
+            _mock_successful_run(router)
+            retried = await trial_runs.start(_target(), PARAMETERS)
+            settled = await _await_terminal(trial_runs, retried.id)
+            assert settled.status is TrialRunStatus.SUCCEEDED
+
+    async def test_cancelling_cancel_caller_while_run_task_is_still_settling_still_cleans_up(
+        self,
+        tmp_path: Path,
+        trial_runs: TrialRunManager,
+        db_factory: async_sessionmaker,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """调用方在后台任务尚未退出（如正在做账本取消结算）时取消 cancel()，受管收尾任务仍须释放名额并清理暂存目录。"""
+        from lib.backends.providers import CallStatus
+        from lib.db.repositories.usage_repo import UsageRepository
+
+        ledger_cancel_entered = asyncio.Event()
+        release_ledger_cancel = asyncio.Event()
+        original_finish_call = UsageRepository.finish_call
+
+        async def _slow_finish_call(repo_self, call_id, *, status, **kwargs):
+            if status is CallStatus.CANCELLED:
+                ledger_cancel_entered.set()
+                await release_ledger_cancel.wait()
+            return await original_finish_call(repo_self, call_id, status=status, **kwargs)
+
+        staging_dir = tmp_path / "trial-staging-early-cancel"
+        staging_dir.mkdir()
+        frame = staging_dir / "frame.png"
+        frame.write_bytes(image_bytes())
+
+        with capture_http() as router, bounded_poll_clock():
+            with monkeypatch.context() as mp:
+                mp.setattr(UsageRepository, "finish_call", _slow_finish_call)
+                submitted = _mock_pending_run(router)
+                started = await trial_runs.start(
+                    _target(), PARAMETERS, assets={"start_image": frame}, staging=staging_dir
+                )
+                await asyncio.wait_for(submitted.wait(), timeout=5)
+
+                run_task = trial_runs._tasks[started.id]
+                cancel_task = asyncio.create_task(trial_runs.cancel(started.id))
+                try:
+                    await asyncio.wait_for(ledger_cancel_entered.wait(), timeout=5)
+                    assert not run_task.done()
+                    cancel_task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await cancel_task
+                finally:
+                    release_ledger_cancel.set()
+
+                await trial_runs.shutdown()
+
+            assert not staging_dir.exists()
+            _mock_successful_run(router)
+            retried = await trial_runs.start(_target(), PARAMETERS)
+            settled = await _await_terminal(trial_runs, retried.id)
+            assert settled.status is TrialRunStatus.SUCCEEDED
+
+        async with db_factory() as session:
+            rows = (await session.execute(select(ApiCall).order_by(ApiCall.id))).scalars().all()
+        assert [row.status for row in rows] == ["cancelled", "success"]
 
     async def test_a_failed_directory_frees_the_slot(self, trial_runs: TrialRunManager, monkeypatch):
         """建结果目录失败时名额没让出去，后续测试会被永远拒成 busy，而取消又还没有 task 可停。"""

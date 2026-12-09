@@ -283,9 +283,8 @@ async def list_usage_sessions(
             limit=limit,
             cursor=decoded,
         )
-    titles = await asyncio.to_thread(
-        project_titles, get_project_manager(), (item["project_name"] for item in page["items"])
-    )
+    project_names = [item["project_name"] for item in page["items"]]
+    titles = await asyncio.to_thread(lambda: project_titles(get_project_manager(), project_names))
     page["items"] = [{**item, "project_title": titles.get(item["project_name"])} for item in page["items"]]
     return UsageAgentSessionPage.model_validate(page)
 
@@ -496,6 +495,6 @@ async def get_usage_summary(
     summary["attention"] = await asyncio.to_thread(_with_segment_refs, cast(list[dict[str, Any]], summary["attention"]))
     filter_options = cast(dict[str, Any], summary["filter_options"])
     filter_options["project_titles"] = await asyncio.to_thread(
-        project_titles, get_project_manager(), filter_options["projects"]
+        lambda: project_titles(get_project_manager(), filter_options["projects"])
     )
     return summary

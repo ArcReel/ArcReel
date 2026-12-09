@@ -912,7 +912,8 @@ async def _require_video_external_image_supply_if_needed(
         return
     try:
         target = await VideoRuntime(ConfigResolver(async_session_factory)).bucket(project, bucket)
-    except Exception:
+    except (ValueError, LookupError, RuntimeError) as exc:
+        logger.debug("skipping video external image supply precheck for bucket=%s: %s", bucket, exc)
         return
     if any(video_spec_uses_image_url(target.spec, slot) for slot in slots):
         async with async_session_factory() as session:
@@ -942,7 +943,8 @@ async def _require_i2i_image_provider_configured(project: dict) -> str:
         raise BadRequestError("image_edit_i2i_unavailable") from exc
     try:
         target = await runtime.resolve(project, None, bucket="i2i")
-    except Exception:
+    except (ValueError, LookupError, RuntimeError) as exc:
+        logger.debug("skipping i2i external image supply precheck: %s", exc)
         target = None
     if target is not None and image_spec_uses_image_url(target.spec, "reference_images"):
         async with async_session_factory() as session:

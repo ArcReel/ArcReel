@@ -470,7 +470,6 @@ async def test_reset_episode_planning_settles_real_write_before_propagating_canc
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """取消 reset_episode_planning 时，已进入真实落盘阶段的事务必须写完再传播 CancelledError。"""
-    import lib.project.project_manager as pm_module
     from server.services.episodes.planning import ResetEpisodePlanningRequest, reset_episode_planning
     from tests.factories import register_project_sources
 
@@ -495,10 +494,12 @@ async def test_reset_episode_planning_settles_real_write_before_propagating_canc
     scope = ProjectScope(project_name="demo", data_root=services.projects.data_root)
     caller = CallerContext(user_id="test", source="mcp")
 
+    import lib.project.project_store as project_store_module
+
     started = threading.Event()
     release = threading.Event()
     finished = threading.Event()
-    orig_write = pm_module.atomic_write_json
+    orig_write = project_store_module.atomic_write_json
 
     def _pausing_write(path: Path, data: Any) -> None:
         if path.name == "project.json" and not started.is_set():
@@ -509,7 +510,7 @@ async def test_reset_episode_planning_settles_real_write_before_propagating_canc
             return
         orig_write(path, data)
 
-    monkeypatch.setattr(pm_module, "atomic_write_json", _pausing_write)
+    monkeypatch.setattr(project_store_module, "atomic_write_json", _pausing_write)
     task = asyncio.create_task(
         reset_episode_planning(ToolRequest(ResetEpisodePlanningRequest()), scope, caller, services)
     )
@@ -531,7 +532,7 @@ async def test_rename_asset_settles_real_write_before_propagating_cancellation(
     tmp_path: Path, file_db_factory: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """取消 rename_asset 时，已进入真实 project.json 原子写的重命名事务必须落盘再传播 CancelledError。"""
-    import lib.project.project_manager as pm_module
+    import lib.project.asset_operations as asset_ops_module
     from server.services.assets.project_assets import RenameAssetRequest, rename_asset
 
     pm = ProjectManager(tmp_path / "projects")
@@ -544,7 +545,7 @@ async def test_rename_asset_settles_real_write_before_propagating_cancellation(
 
     started = threading.Event()
     release = threading.Event()
-    orig_write = pm_module.atomic_write_json
+    orig_write = asset_ops_module.atomic_write_json
 
     def _pausing_write(path: Path, data: Any) -> None:
         if path.name == "project.json" and not started.is_set():
@@ -552,7 +553,7 @@ async def test_rename_asset_settles_real_write_before_propagating_cancellation(
             release.wait(timeout=10)
         orig_write(path, data)
 
-    monkeypatch.setattr(pm_module, "atomic_write_json", _pausing_write)
+    monkeypatch.setattr(asset_ops_module, "atomic_write_json", _pausing_write)
     task = asyncio.create_task(
         rename_asset(
             ToolRequest(RenameAssetRequest(table="characters", old_name="Alice", new_name="Alicia")),

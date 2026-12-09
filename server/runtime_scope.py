@@ -1,6 +1,6 @@
 """Full server+lib runtime scope coordinating lifecycle-owned instance containers.
 
-Installs all 9 ``lib`` and ``server`` containers atomically in a single
+Installs all 11 ``lib`` and ``server`` containers atomically in a single
 ``ContextVar`` swap and provides ASGI middleware propagation so every request
 and lifespan task runs inside the application's bound runtime object.
 """
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from lib.app_version import AppVersionStore
+from lib.artifacts.manifest_read_cache import ManifestReadCache
 from lib.catalog.official_sync import OfficialSyncState
 from lib.catalog.query import CatalogRuntime
 from lib.infra.app_data_dir import AppDataDirStore
@@ -19,6 +20,7 @@ from lib.infra.content_digest import FileDigestCache
 from lib.infra.env_init import EnvFileState
 from lib.infra.ffmpeg import FfmpegRuntime
 from lib.infra.runtime_context import bind_runtime_containers
+from lib.project.project_store import ProjectManagerStore
 from lib.runtime_scope import LibRuntimeScope
 from server.http.auth import AuthRuntimeState
 from server.services.tasks.generation_context import BackendCache
@@ -48,6 +50,8 @@ class ServerRuntimeScope:
         isolate_app_version: bool = False,
         ffmpeg_runtime: FfmpegRuntime | None = None,
         isolate_ffmpeg: bool = False,
+        project_manager_store: ProjectManagerStore | None = None,
+        manifest_read_cache: ManifestReadCache | None = None,
         auth_runtime: AuthRuntimeState | None = None,
         backend_cache: BackendCache | None = None,
     ) -> ServerRuntimeScope:
@@ -62,6 +66,8 @@ class ServerRuntimeScope:
             isolate_app_version=isolate_app_version,
             ffmpeg_runtime=ffmpeg_runtime,
             isolate_ffmpeg=isolate_ffmpeg,
+            project_manager_store=project_manager_store,
+            manifest_read_cache=manifest_read_cache,
         )
         return cls(
             lib=lib_scope,
@@ -78,7 +84,7 @@ class ServerRuntimeScope:
 
     @contextlib.contextmanager
     def bind(self) -> Generator[ServerRuntimeScope]:
-        """Atomically bind all 9 ``lib`` + ``server`` containers in the current execution context."""
+        """Atomically bind all 11 ``lib`` + ``server`` containers in the current execution context."""
         with bind_runtime_containers(self.as_mapping()):
             yield self
 
@@ -132,6 +138,8 @@ def bind_server_runtime(
     isolate_app_version: bool = False,
     ffmpeg_runtime: FfmpegRuntime | None = None,
     isolate_ffmpeg: bool = False,
+    project_manager_store: ProjectManagerStore | None = None,
+    manifest_read_cache: ManifestReadCache | None = None,
     auth_runtime: AuthRuntimeState | None = None,
     backend_cache: BackendCache | None = None,
 ) -> Generator[ServerRuntimeScope]:
@@ -147,6 +155,8 @@ def bind_server_runtime(
         isolate_app_version=isolate_app_version,
         ffmpeg_runtime=ffmpeg_runtime,
         isolate_ffmpeg=isolate_ffmpeg,
+        project_manager_store=project_manager_store,
+        manifest_read_cache=manifest_read_cache,
         auth_runtime=auth_runtime,
         backend_cache=backend_cache,
     )

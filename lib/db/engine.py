@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote
 
 from sqlalchemy import URL, event, make_url
-from sqlalchemy.exc import OperationalError, SAWarning
+from sqlalchemy.exc import OperationalError, SAWarning, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -445,8 +445,10 @@ async def close_db() -> None:
         _owned_session_factory = None
     if engine is None:
         return
-    with contextlib.suppress(Exception):
+    try:
         await engine.dispose()
+    except (SQLAlchemyError, OSError, RuntimeError) as exc:
+        logger.debug("ignoring database engine dispose error during shutdown: %s", exc)
 
 
 async def get_async_session() -> AsyncGenerator[AsyncSession]:

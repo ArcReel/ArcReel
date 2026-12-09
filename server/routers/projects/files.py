@@ -24,10 +24,8 @@ from fastapi.responses import PlainTextResponse
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.backends.http_status_errors import TextWaitTimeout
-from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.bgm.library import BGM_DIR, BGM_EXTENSIONS, BGM_MAX_BYTES, BgmTrack
 from lib.bgm.service import BgmError, BgmLibraryService
-from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError, VisionCapabilityError
 from lib.episode.episode_ledger import is_derived_episode_name
 from lib.episode.episode_paths import (
@@ -748,11 +746,6 @@ async def upload_file(
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException, ApiError:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 _BGM_ERROR_STATUS: dict[str, tuple[int, str]] = {
@@ -822,11 +815,6 @@ async def delete_character_reference_audio(project_name: str, name: str, _t: Tra
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException, ApiError:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 async def _handle_source_upload(
@@ -1081,11 +1069,6 @@ async def list_project_files(project_name: str, _t: Translator):
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.get("/projects/{project_name}/source/{filename}")
@@ -1113,11 +1096,6 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
         raise NotFoundError("project_not_found", name=project_name) from exc
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=400, detail=_t("invalid_encoding")) from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 async def _ensure_no_displaced_tasks_for_whole_source(
@@ -1192,11 +1170,6 @@ async def update_source_file(
         raise source_file_change_http_error(exc, _t) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.delete("/projects/{project_name}/source/{filename}", dependencies=[Depends(require_project_migration_ok)])
@@ -1244,11 +1217,6 @@ async def delete_source_file(project_name: str, filename: str, _t: Translator, r
         raise episode_source_http_error(exc, _t, filename=filename) from exc
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/projects/{project_name}/style-image")
@@ -1372,8 +1340,6 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
 
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException, ApiError:
-        raise
     except NoAvailableProviderError as exc:
         raise BadRequestError("text_default_model_not_set").with_diagnostic(
             {"code": "text_default_model_not_set"}
@@ -1384,10 +1350,5 @@ async def upload_style_image(project_name: str, _t: Translator, file: UploadFile
         raise BadRequestError(
             "vision_model_required", provider=e.provider_id, model=e.model_id, task=e.task_type.value
         ) from e
-    except ModelNotInCatalogError, UnsupportedReasoningEffortError:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
     finally:
         await run_sync_transaction(cleanup.close)

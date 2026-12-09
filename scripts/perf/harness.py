@@ -83,6 +83,14 @@ def configure(data_root: Path) -> None:
         from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 
         set_file_digest_cache(FileDigestCache())
+    if "lib.artifacts.manifest_read_cache" in sys.modules:
+        from lib.artifacts.manifest_read_cache import ManifestReadCache, set_manifest_read_cache
+
+        set_manifest_read_cache(ManifestReadCache())
+    if "lib.project.project_store" in sys.modules:
+        from lib.project.project_store import ProjectManagerStore, set_project_manager_store
+
+        set_project_manager_store(ProjectManagerStore())
     if "server.http.auth" in sys.modules:
         from server.http.auth import AuthRuntimeState, set_auth_runtime
 
@@ -447,11 +455,11 @@ async def ensure_db() -> None:
 def clear_caches() -> None:
     """清掉进程内的读缓存，模拟冷态（不含模块导入与首次初始化，那部分用新进程测）。"""
 
-    from lib.artifacts.artifact_manifest import reset_manifest_read_cache_for_tests
+    from lib.artifacts.artifact_manifest import ManifestReadCache, set_manifest_read_cache
     from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 
     set_file_digest_cache(FileDigestCache())
-    reset_manifest_read_cache_for_tests()
+    set_manifest_read_cache(ManifestReadCache())
 
 
 def build_app():
@@ -611,7 +619,9 @@ class Probe:
                     yield fd
 
             adapter._locked = _locked
-        portalocker = getattr(am, "portalocker", None)
+        from lib.artifacts import manifest_storage
+
+        portalocker = getattr(manifest_storage, "portalocker", None)
         if portalocker is not None:
             real_lock = portalocker.lock
             probe = self
@@ -628,7 +638,7 @@ class Probe:
                             probe.lock_fail += 1
                         raise
 
-            am.portalocker = _Counting()
+            manifest_storage.portalocker = _Counting()
 
     def _enter(self, name: str) -> None:
         with self.lock:

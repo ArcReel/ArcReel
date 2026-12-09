@@ -8,7 +8,7 @@
 """
 
 import asyncio
-import contextlib
+import logging
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -265,7 +265,7 @@ async def confirm_character_voice_sample(
                 ref_audio_rel,
                 content,
             )
-        with contextlib.suppress(Exception):
+        try:
             emit_project_change_batch(
                 scope.project_name,
                 [
@@ -280,6 +280,13 @@ async def confirm_character_voice_sample(
                     }
                 ],
                 source="worker",
+            )
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "voice sample change notification failed project=%s character=%s",
+                scope.project_name,
+                char_name,
+                exc_info=True,
             )
         return ref_audio_rel
 

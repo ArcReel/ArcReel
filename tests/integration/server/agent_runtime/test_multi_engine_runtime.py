@@ -780,7 +780,7 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
         )
         enqueued = await queue.enqueue_task(
             project_name="demo",
-            task_type="image",
+            task_type="storyboard",
             media_type="image",
             resource_id="u1",
             source="session_mcp",

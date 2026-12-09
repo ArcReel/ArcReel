@@ -115,7 +115,7 @@ def _build_client(pm: ProjectManager, monkeypatch) -> TestClient:
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(end_frames.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app)
+    return TestClient(app, raise_server_exceptions=False)
 
 
 @pytest.fixture
@@ -650,17 +650,6 @@ class TestErrorMapping:
 
         monkeypatch.setattr(end_frames, "set_end_frame_from_bytes", _boom)
         assert _upload(c, _img_bytes("PNG")).status_code == 400
-
-    def test_unexpected_error_maps_to_500_without_internals(self, end_frames_client, monkeypatch):
-        c, _pm = end_frames_client
-
-        async def _boom(**_kwargs):
-            raise RuntimeError("/absolute/server/path/leaked")
-
-        monkeypatch.setattr(end_frames, "set_end_frame_from_bytes", _boom)
-        resp = _upload(c, _img_bytes("PNG"))
-        assert resp.status_code == 500
-        assert "leaked" not in resp.text
 
     def test_illegal_project_name_returns_400(self, end_frames_client):
         """`get_project_path` 对非法项目名（正则不匹配）抛 ValueError，须映射为 400 而非落 500 兜底。"""

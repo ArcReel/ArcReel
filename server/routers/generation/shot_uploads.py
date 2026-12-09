@@ -18,7 +18,7 @@ from typing import Literal
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from lib.artifacts.version_manager import VersionManager
-from lib.infra.api_errors import ApiError, NotFoundError
+from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.image_utils import normalize_storyboard_upload
 from lib.infra.path_safety import PathTraversalError, safe_join
@@ -150,8 +150,3 @@ async def upload_shot_media(
         raise HTTPException(status_code=404, detail=_t("segment_not_found", id=shot_id)) from exc
     except ScriptEditError as e:
         raise HTTPException(status_code=400, detail=script_edit_detail(e, _t)) from e
-    except HTTPException, ApiError:
-        raise
-    except Exception as e:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from e

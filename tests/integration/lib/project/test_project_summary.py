@@ -24,7 +24,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifest,
     ArtifactStatus,
     ProjectArtifactManifestAdapter,
-    reset_manifest_read_cache_for_tests,
+    get_manifest_read_cache,
 )
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
@@ -601,7 +601,7 @@ def test_registered_currency_never_reads_artifact_content(tmp_path: Path, monkey
     _episode_with_media(pm, project_path, source_text)
     service = WorkflowStateService(pm)
 
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
     verified_counts = _count_artifact_opens(monkeypatch, project_path)
     verified_parses = count_manifest_parses(monkeypatch)
     verified = service.get_project_summary("demo", currency="verified")
@@ -655,7 +655,7 @@ def test_verified_manifest_parses_do_not_grow_with_the_artifact_count(
         if not lock_file:
             lock_path.unlink()
 
-        reset_manifest_read_cache_for_tests()
+        get_manifest_read_cache().clear()
         counts = _count_artifact_opens(monkeypatch, project_path)
         manifest_parses = count_manifest_parses(monkeypatch)
         summary = WorkflowStateService(pm).get_project_summary("demo", currency="verified")
@@ -688,7 +688,7 @@ def test_verified_summary_opens_each_formal_video_once(tmp_path: Path, monkeypat
             opens[Path(path).name] += 1
         return original_os_open(path, *args, **kwargs)
 
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
     monkeypatch.setattr(os, "open", _counted_os_open)
     summary = WorkflowStateService(pm).get_project_summary("demo", currency="verified")
     monkeypatch.undo()

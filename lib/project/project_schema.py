@@ -26,6 +26,7 @@ class ProjectSchemaStatus:
     state: ProjectSchemaState
     version: int | None = None
     reason: str | None = None
+    io_error: OSError | None = None
 
 
 def unsupported_project_schema_message(schema_version: int) -> str:
@@ -91,7 +92,11 @@ def inspect_project_schema(
             raw = project_file.read_text(encoding="utf-8")
         except FileNotFoundError:
             return ProjectSchemaStatus("missing")
-        except (OSError, UnicodeDecodeError) as exc:
+        except OSError as exc:
+            logger.warning("无法读取项目元数据 %s: %s", project_file, exc)
+            sanitized = relativize_project_paths(str(exc), project_path_spellings(project_dir))
+            return ProjectSchemaStatus("invalid", reason=invalid_project_schema_message(sanitized), io_error=exc)
+        except UnicodeDecodeError as exc:
             logger.warning("无法读取项目元数据 %s: %s", project_file, exc)
             sanitized = relativize_project_paths(str(exc), project_path_spellings(project_dir))
             return ProjectSchemaStatus("invalid", reason=invalid_project_schema_message(sanitized))

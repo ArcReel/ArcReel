@@ -27,7 +27,7 @@ from lib.episode.episode_replan import (
     discard_replan_candidate,
     render_replan_adoption_text,
 )
-from lib.infra.api_errors import ApiError, ConflictError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import ConflictError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager
@@ -99,8 +99,8 @@ def _raise_problem(problem: ToolProblem, _t: Translator) -> None:
     raise UnprocessableError("episode_planning_refused", reason=text).with_diagnostic(problem.detail)
 
 
-def _context(project_name: str, user_id: str) -> tuple[ProjectScope, CallerContext, Services]:
-    pm = get_project_manager()
+async def _context(project_name: str, user_id: str) -> tuple[ProjectScope, CallerContext, Services]:
+    pm = await asyncio.to_thread(get_project_manager)
     return (
         ProjectScope(project_name=project_name, data_root=pm.data_root),
         CallerContext(user_id=user_id, source="webui"),
@@ -114,7 +114,7 @@ async def plan_episodes_to_end(project_name: str, req: EpisodePlanningRequest, u
 
     带 ``gap`` 时是「规划这段未切分的原文」：只规划到这段原文的结尾，新集按源文位置插入。
     """
-    scope, caller, services = _context(project_name, user.id)
+    scope, caller, services = await _context(project_name, user.id)
     outcome = await start_episode_planning(
         ToolRequest(PlanEpisodesRequest(instructions=req.instructions)),
         scope,
@@ -130,7 +130,7 @@ async def plan_episodes_to_end(project_name: str, req: EpisodePlanningRequest, u
 @router.post("/projects/{project_name}/episode-planning/stop")
 async def stop_planning(project_name: str, user: CurrentUser):
     """停止分集规划：取消排队中的窗口；执行中的那一窗照常完成，已切出的集保留。"""
-    scope, caller, services = _context(project_name, user.id)
+    scope, caller, services = await _context(project_name, user.id)
     result = await stop_episode_planning(scope, caller, services)
     return {"cancelled": result.cancelled, "running": result.running}
 
@@ -151,7 +151,7 @@ async def start_replan(project_name: str, req: EpisodeReplanRequest, user: Curre
 
     ``dry_run`` 时返回 ``status=preview``：会被替换的切出集 ``replaced`` 与其中已开始制作的集 ``started``。
     """
-    scope, caller, services = _context(project_name, user.id)
+    scope, caller, services = await _context(project_name, user.id)
     outcome = await start_episode_replan(
         ToolRequest(PlanEpisodesRequest(instructions=req.instructions)),
         scope,
@@ -179,7 +179,7 @@ async def continue_replan(project_name: str, req: ReplanContinueRequest, user: C
 
     返回首窗的生成批次。方案已覆盖到结尾、已过时或已不在时按原因码拒绝；分集规划在进行时 409。
     """
-    scope, caller, services = _context(project_name, user.id)
+    scope, caller, services = await _context(project_name, user.id)
     outcome = await continue_episode_replan(req.candidate_id, scope, caller, services)
     if outcome.problem is not None:
         _raise_problem(outcome.problem, _t)
@@ -202,7 +202,7 @@ class ReplanDiscardRequest(BaseModel):
 
 async def _run_replan[T](name: str, user_id: str, _t: Translator, action: Callable[[ProjectManager], T]) -> T:
     """候选生成进行中时拒绝；其余在线程里执行，``ReplanError`` 映射为对应状态码与文案。"""
-    scope, caller, services = _context(name, user_id)
+    scope, caller, services = await _context(name, user_id)
     if not await asyncio.to_thread(services.projects.project_exists, name):
         raise NotFoundError("project_not_found", name=name)
     if await episode_planning_active(scope, caller, services):
@@ -216,11 +216,6 @@ async def _run_replan[T](name: str, user_id: str, _t: Translator, action: Callab
         return await run_sync_transaction(_sync)
     except ReplanError as exc:
         raise _replan_http_error(exc.code, _t) from exc
-    except HTTPException, ApiError:
-        raise
-    except Exception as exc:
-        logger.exception("请求处理失败")
-        raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
 
 
 @router.post("/projects/{project_name}/episode-replan/adopt", dependencies=[Depends(require_project_migration_ok)])

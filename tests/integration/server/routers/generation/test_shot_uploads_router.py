@@ -90,7 +90,7 @@ def _client(monkeypatch, tmp_path):
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(shot_uploads.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(versions_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app), pm
+    return TestClient(app, raise_server_exceptions=False), pm
 
 
 def _upload(client, kind: str, filename: str, content: bytes, shot_id="E1S01", script_file="episode_1.json"):
@@ -525,7 +525,7 @@ def _ref_client(monkeypatch, tmp_path):
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(reference_videos.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app), pm
+    return TestClient(app, raise_server_exceptions=False), pm
 
 
 def _upload_unit(client, unit_id="E1U1", filename="clip.mp4", content=b"\x00" * 256, episode=1):

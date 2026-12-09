@@ -308,3 +308,16 @@ def test_payload_truncated_image_passthrough_no_raise(tmp_path: Path):
     specs = [ReferenceSpec(source=src, role=RefRole.ARRAY)]
     with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
         assert refs[0].path == src
+
+
+def test_payload_truncated_multiframe_gif_passthrough_no_raise(tmp_path: Path):
+    buf = BytesIO()
+    frame_a = Image.new("RGB", (8, 8), (255, 0, 0))
+    frame_b = Image.new("RGB", (8, 8), (0, 255, 0))
+    frame_a.save(buf, format="GIF", save_all=True, append_images=[frame_b], duration=100, loop=0)
+    raw = buf.getvalue()
+    # Truncating frame 2 triggers Pillow IndexError during multi-frame decode; compression must pass through cleanly.
+    src = _write(tmp_path, "truncated.gif", raw[:110])
+    specs = [ReferenceSpec(source=src, role=RefRole.ARRAY)]
+    with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
+        assert refs[0].path == src

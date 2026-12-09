@@ -29,7 +29,7 @@ def _client(monkeypatch, tmp_path: Path, **fields) -> tuple[TestClient, ProjectM
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(episodes_view.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app), pm, pm.get_project_path("demo") / "source"
+    return TestClient(app, raise_server_exceptions=False), pm, pm.get_project_path("demo") / "source"
 
 
 def _entry(episode: int, origin: str, **fields) -> dict:

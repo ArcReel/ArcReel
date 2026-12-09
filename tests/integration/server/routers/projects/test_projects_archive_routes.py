@@ -386,7 +386,7 @@ async def test_export_cancelled_while_packing_leaves_no_archive(tmp_path, monkey
             finally:
                 packed.set()
 
-    monkeypatch.setattr(projects, "verify_download_token", lambda *_args: None)
+    monkeypatch.setattr("server.routers.projects.archive_routes.verify_download_token", lambda *_args: None)
     task = asyncio.create_task(
         projects.export_project_archive(
             name="demo",

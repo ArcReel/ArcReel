@@ -1,5 +1,6 @@
 """收集脱敏后的系统诊断信息，供 /system/logs/download 打包。"""
 
+import logging
 import os
 import platform
 import sys
@@ -29,15 +30,16 @@ def _app_version() -> str:
     except PackageNotFoundError:
         pass
 
-    try:
-        import tomllib
+    import tomllib
 
+    try:
         from lib.infra.env_init import PROJECT_ROOT
 
         with (PROJECT_ROOT / "pyproject.toml").open("rb") as f:
             data = tomllib.load(f)
         return str(data.get("project", {}).get("version", "<unknown>"))
-    except Exception:
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).debug("reading app version from pyproject.toml failed: %s", exc)
         return "<unknown>"
 
 
@@ -107,7 +109,8 @@ def _db_url() -> str:
             ):
                 rebuilt = f"{parsed.scheme}://{rebuilt[len(parsed.scheme) + 1 :]}"
         return rebuilt
-    except Exception:
+    except ValueError as exc:
+        logging.getLogger(__name__).debug("masking database URL failed: %s", exc)
         return raw
 
 

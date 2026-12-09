@@ -836,10 +836,11 @@ def test_force_resync_invalid_mode_raises(tmp_path: Path) -> None:
 
 def _setup_pm_with_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple:
     """构造 ProjectManager + 指向 _make_profile 生成的 profile 目录。"""
+    from lib.project import agent_profile_sync
     from lib.project import project_manager as pm_module
 
     profile = _make_profile(tmp_path)
-    monkeypatch.setattr(pm_module, "agent_profile_dir", lambda: profile)
+    monkeypatch.setattr(agent_profile_sync, "agent_profile_dir", lambda: profile)
     pm = pm_module.ProjectManager(data_root=str(tmp_path / "projects"))
     return pm, profile
 

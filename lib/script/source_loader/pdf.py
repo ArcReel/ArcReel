@@ -1,11 +1,14 @@
 """PDF 抽取：pdf_oxide 主线，扫描件检测后明确报错。"""
 
+import logging
 from pathlib import Path
 
 from pdf_oxide import PdfDocument
 
 from .base import ExtractedText
 from .errors import CorruptFileError
+
+logger = logging.getLogger(__name__)
 
 _SCANNED_CHARS_PER_PAGE = 50
 
@@ -37,8 +40,8 @@ class PdfOxideExtractor:
                     chars = doc.extract_chars(idx) or []
                     total_chars_via_chars_api += len(chars)
                     chars_api_ok_pages += 1
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("PDF extract_chars unavailable file=%s page=%d: %s", path.name, idx, exc)
 
         full = "\n\n".join(pages_text).strip()
         page_count = max(page_count, 1)

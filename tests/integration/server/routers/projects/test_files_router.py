@@ -93,7 +93,7 @@ def _client(monkeypatch, tmp_path):
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(files.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(files.public_router, prefix="/api/v1")
-    return TestClient(app), pm
+    return TestClient(app, raise_server_exceptions=False), pm
 
 
 class TestFilesRouter:
@@ -1932,8 +1932,11 @@ class TestSourceMultiFormatUpload:
         (project_dir / "source/extra.txt").write_text("旧内容", encoding="utf-8")
         (project_dir / "source/raw/extra.docx").write_bytes(b"docx")
         fail_project_json_write(monkeypatch, project_dir / "project.json")
-        with client, pytest.raises(OSError, match="injected project write failure"):
-            _upload_source(client, "demo", "extra.txt", "新内容".encode(), on_conflict="replace")
+        with (
+            TestClient(client.app, raise_server_exceptions=True) as raising_client,
+            pytest.raises(OSError, match="injected project write failure"),
+        ):
+            _upload_source(raising_client, "demo", "extra.txt", "新内容".encode(), on_conflict="replace")
         assert (project_dir / "source/extra.txt").read_text(encoding="utf-8") == "旧内容"
         assert (project_dir / "source/raw/extra.docx").read_bytes() == b"docx"
         assert project_trash.list_records(project_dir) == []
@@ -1980,8 +1983,8 @@ class TestSourceMultiFormatUpload:
             assert entry["raw_filename"] is None
 
 
-class TestFilesUnexpectedErrorsMapTo500:
-    """风格图上传的错误映射与脱敏契约（通用 500 脱敏由 test_error_handlers.py 覆盖）。"""
+class TestStyleImageDomainErrors:
+    """风格图上传的领域错误映射（400 vision / 422 reasoning / 后端 ValueError 不降级为 400）。"""
 
     def test_upload_style_image_vision_unsupported_maps_to_localized_400(self, tmp_path, monkeypatch):
         """简单档模型不支持 vision 时，400 detail 走 i18n 翻译，不透出裸中文技术消息。"""

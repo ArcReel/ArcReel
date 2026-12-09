@@ -37,6 +37,9 @@ class _StubPM:
     def get_project_path(self, _project_name: str) -> Path:
         return self.project_path
 
+    def load_script(self, _project_name: str, script_file: str) -> dict[str, Any]:
+        raise FileNotFoundError(script_file)
+
     def update_scene_asset(self, **kwargs: Any) -> None:
         self.scene_assets.append(kwargs)
 

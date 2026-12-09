@@ -11,7 +11,7 @@ import shutil
 import sys
 import tempfile
 import uuid
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -46,11 +46,19 @@ from server.agent_runtime.driver import (
     EngineCapabilities,
     EngineCLINotFoundError,
     EngineConnectionError,
+    EngineError,
     EngineInputNotSentError,
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+)
+from server.agent_runtime.drivers.base import (
+    SubprocessSessionHandleBase,
+    cancel_and_drain_tasks,
+    fail_pending_futures,
+    shutdown_subprocess,
+    terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
@@ -712,18 +720,7 @@ def _derive_acp_account_ref(
     return None, None
 
 
-async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
-    try:
-        async with asyncio.timeout(2.0):
-            await proc.wait()
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        with contextlib.suppress(Exception):
-            await proc.wait()
+_terminate_process = terminate_subprocess
 
 
 @dataclass
@@ -737,8 +734,11 @@ class _TurnAccumulator:
     usage: dict[str, int] | None = None
 
 
-class AcpSessionHandle:
+class AcpSessionHandle(SubprocessSessionHandleBase):
     """Live JSON-RPC 2.0 ACP session driving Antigravity or any custom local ACP subprocess."""
+
+    engine_label = "ACP subprocess"
+    stderr_log_prefix = "acp"
 
     def __init__(
         self,
@@ -762,6 +762,7 @@ class AcpSessionHandle:
         self._pending_rpc: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._suppressing_replay = False
         self._is_antigravity = False
         self._capabilities: EngineCapabilities = ACP_BASE_CAPABILITIES
@@ -932,18 +933,6 @@ class AcpSessionHandle:
             with contextlib.suppress(_AcpJsonRpcError):
                 await self.set_model(self._spec.model.strip())
 
-    async def _write_json_line(self, payload: Mapping[str, Any]) -> None:
-        data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        async with self._write_lock:
-            proc = self._process
-            if proc is None or proc.stdin is None or proc.stdin.is_closing() or proc.returncode is not None:
-                raise EngineInputNotSentError("ACP subprocess stdin is closed")
-            try:
-                proc.stdin.write(data)
-            except (BrokenPipeError, ConnectionResetError) as exc:
-                raise EngineInputNotSentError("ACP subprocess stdin rejected input") from exc
-            await proc.stdin.drain()
-
     async def _send_rpc(
         self,
         method: str,
@@ -973,27 +962,6 @@ class AcpSessionHandle:
 
     async def _send_rpc_error(self, req_id: Any, code: int, message: str) -> None:
         await self._write_json_line({"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}})
-
-    async def _read_stderr(self) -> None:
-        proc = self._process
-        if proc is None or proc.stderr is None:
-            return
-        try:
-            while True:
-                raw = await proc.stderr.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                if not line:
-                    continue
-                if self._spec.on_stderr is not None:
-                    self._spec.on_stderr(line)
-                else:
-                    logger.debug("acp stderr: %s", redact_diagnostic_text(line))
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.debug("acp stderr reader exited", exc_info=True)
 
     async def _read_stdout(self) -> None:
         proc = self._process
@@ -1049,9 +1017,7 @@ class AcpSessionHandle:
         self._incoming_tasks.pop(key, None)
 
     def _fail_pending_rpc(self, exc: BaseException) -> None:
-        for fut in list(self._pending_rpc.values()):
-            if not fut.done():
-                fut.set_exception(exc)
+        fail_pending_futures(self._pending_rpc, exc)
 
     def _handle_rpc_response(self, frame: dict[str, Any]) -> None:
         req_id = frame.get("id")
@@ -1085,13 +1051,13 @@ class AcpSessionHandle:
                 return
             await self._send_rpc_error(req_id, -32601, f"Method not supported by ArcReel ACP client: {method}")
         except asyncio.CancelledError:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(EngineError, OSError, TimeoutError, RuntimeError):
                 if method == "session/request_permission":
                     async with asyncio.timeout(_CANCEL_REPLY_TIMEOUT_S):
                         await self._send_rpc_result(req_id, {"outcome": {"outcome": "cancelled"}})
             raise
         except Exception as exc:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(EngineError, OSError, TimeoutError, RuntimeError):
                 await self._send_rpc_error(req_id, -32000, redact_diagnostic_text(exc))
 
     async def _handle_permission_request(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1499,61 +1465,27 @@ class AcpSessionHandle:
     async def get_context_usage(self) -> dict[str, Any] | None:
         return None
 
-    async def events(self) -> AsyncIterator[dict[str, Any]]:
-        while True:
-            item = await self._event_queue.get()
-            if item is None:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item
-
     async def close(self, *, interrupt_first: bool = False) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if interrupt_first and self._process is not None and self._process.returncode is None:
-            with contextlib.suppress(Exception):
-                async with asyncio.timeout(2.0):
-                    await self.interrupt()
-
-        for task in list(self._incoming_tasks.values()):
-            if not task.done():
-                task.cancel()
-        if self._incoming_tasks:
-            await asyncio.gather(*self._incoming_tasks.values(), return_exceptions=True)
-        self._incoming_tasks.clear()
-
-        for task in list(self._turn_tasks):
-            if not task.done():
-                task.cancel()
-        if self._turn_tasks:
-            await asyncio.gather(*self._turn_tasks, return_exceptions=True)
-        self._turn_tasks.clear()
-
-        proc = self._process
-        if proc is not None:
-            if proc.stdin is not None and not proc.stdin.is_closing():
-                with contextlib.suppress(Exception):
-                    proc.stdin.close()
+        async def _do_close() -> None:
             try:
-                async with asyncio.timeout(2.0):
-                    await proc.wait()
-            except TimeoutError:
-                await _terminate_process(proc)
+                try:
+                    if interrupt_first and self._process is not None and self._process.returncode is None:
+                        await self._interrupt_best_effort(timeout_seconds=2.0)
+                finally:
+                    await cancel_and_drain_tasks(list(self._incoming_tasks.values()))
+                    self._incoming_tasks.clear()
 
-        for reader in (self._stdout_task, self._stderr_task):
-            if reader is not None and not reader.done():
-                reader.cancel()
-                with contextlib.suppress(BaseException):
-                    await reader
+                    await cancel_and_drain_tasks(list(self._turn_tasks))
+                    self._turn_tasks.clear()
 
-        self._fail_pending_rpc(EngineConnectionError("ACP session closed"))
-        self._event_queue.put_nowait(None)
-        if self._cli_lease is not None:
-            lease = self._cli_lease
-            self._cli_lease = None
-            await self._cli_manager.release_lease(lease)
+                    await shutdown_subprocess(self._process, close_stdin_wait=2.0, terminate_grace=2.0)
+                    await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            finally:
+                self._fail_pending_rpc(EngineConnectionError("ACP session closed"))
+                self._event_queue.put_nowait(None)
+                await self._release_cli_lease()
+
+        await self._run_close_once(_do_close)
 
 
 @dataclass
@@ -1662,7 +1594,8 @@ class AcpEngineDriver:
                 text = ver_out.decode("utf-8", errors="replace").strip()
                 if text:
                     cli_version = text.splitlines()[0].strip()[:120]
-            except Exception:
+            except (OSError, TimeoutError, ValueError) as exc:
+                logger.debug("ACP --version probe failed for %s: %s", resolved_exe, exc)
                 cli_version = None
 
         tmp_dir_holder: list[str] = []
@@ -1758,7 +1691,8 @@ class AcpEngineDriver:
                     state_dir=state_dir,
                     available_models=list(post_features.available_models),
                 )
-            except Exception:
+            except (OSError, TimeoutError, ValueError, RuntimeError, EngineError) as exc:
+                logger.debug("ACP auth probe failed for %s: %s", resolved_exe, exc)
                 return EngineAuthProbe(
                     engine_kind="acp",
                     cli_installed=True,

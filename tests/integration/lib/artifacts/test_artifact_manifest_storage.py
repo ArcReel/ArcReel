@@ -25,8 +25,10 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestError,
     ArtifactRegistrationError,
     ArtifactStatus,
+    ManifestReadCache,
     ProjectArtifactManifestAdapter,
-    reset_manifest_read_cache_for_tests,
+    bind_manifest_read_cache,
+    get_manifest_read_cache,
 )
 from lib.artifacts.visual_artifact_provenance import visual_file_digest
 from tests.integration.lib.manifest_parse_support import count_manifest_parses
@@ -299,7 +301,7 @@ def test_project_adapter_reads_parse_each_manifest_version_once(
     project, writer = _registered_script_project(tmp_path)
     first_key = ArtifactKey.episode_script(1)
     second_key = ArtifactKey.episode_script(2)
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
     parses = count_manifest_parses(monkeypatch)
     readers = [ProjectArtifactManifestAdapter(project, clock_ns=clock_ns) for _ in range(3)]
 
@@ -322,7 +324,7 @@ def test_project_adapter_reads_parse_each_manifest_version_once(
 
 def test_concurrent_readers_share_decoded_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project, _ = _registered_script_project(tmp_path)
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
     parses = count_manifest_parses(monkeypatch)
     ready = threading.Barrier(4)
 
@@ -488,7 +490,7 @@ def test_project_adapter_read_cache_survives_repeated_listing_of_many_projects(
 
     projects = [_registered_script_project(tmp_path, f"project-{index}")[0] for index in range(64)]
     key = ArtifactKey.episode_script(1)
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
     parses = count_manifest_parses(monkeypatch)
 
     for _ in range(2):
@@ -508,7 +510,7 @@ def test_project_adapter_read_cache_is_bounded_across_projects(
         for index in range(MANIFEST_READ_CACHE_PROJECT_LIMIT + 1)
     ]
     key = ArtifactKey.episode_script(1)
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
     parses = count_manifest_parses(monkeypatch)
 
     first = ProjectArtifactManifestAdapter(projects[0])
@@ -521,6 +523,42 @@ def test_project_adapter_read_cache_is_bounded_across_projects(
 
     assert first.get_entry(key) is not None
     assert parses["parses"] == len(projects) + 1
+
+
+def test_bind_manifest_read_cache_isolates_dual_data_roots_and_cold_vs_warm_scopes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit ManifestReadCache bindings isolate warm parses across data roots and cold scopes."""
+
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    root_a.mkdir()
+    root_b.mkdir()
+    project_a, _ = _registered_script_project(root_a, "demo")
+    project_b, _ = _registered_script_project(root_b, "demo")
+    key = ArtifactKey.episode_script(1)
+    cache_a = ManifestReadCache()
+    cache_b = ManifestReadCache()
+    parses = count_manifest_parses(monkeypatch)
+
+    with bind_manifest_read_cache(cache_a):
+        assert ProjectArtifactManifestAdapter(project_a).get_entry(key) is not None
+        assert ProjectArtifactManifestAdapter(project_a).get_entry(key) is not None
+        assert parses["parses"] == 1
+
+        with bind_manifest_read_cache(cache_b):
+            assert ProjectArtifactManifestAdapter(project_a).get_entry(key) is not None
+            assert ProjectArtifactManifestAdapter(project_b).get_entry(key) is not None
+            assert ProjectArtifactManifestAdapter(project_b).get_entry(key) is not None
+            assert parses["parses"] == 3
+
+        assert ProjectArtifactManifestAdapter(project_a).get_entry(key) is not None
+        assert parses["parses"] == 3
+
+        cache_a.clear()
+        assert ProjectArtifactManifestAdapter(project_a).get_entry(key) is not None
+        assert parses["parses"] == 4
 
 
 @pytest.mark.skipif(os.name != "posix", reason="exclusive lock-file creation protects concurrent openat calls")
@@ -701,7 +739,7 @@ def test_lock_free_read_retries_when_a_writer_replaces_the_manifest_mid_open(
     project, _writer = _registered_script_project(tmp_path)
     manifest_path = project / MANIFEST_FILENAME
     reader = ProjectArtifactManifestAdapter(project, nofollow_supported=False)
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
     original_open = os.open
     replaced = False
 

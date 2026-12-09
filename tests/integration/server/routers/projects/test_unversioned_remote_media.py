@@ -282,7 +282,7 @@ def media_env(
     app.dependency_overrides[get_async_session] = _override_session
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="u1", sub="admin", role="admin")
 
-    client = TestClient(app)
+    client = TestClient(app, raise_server_exceptions=False)
     assert (
         client.post("/api/v1/projects/demo/characters", json={"name": "Alice", "description": "Hero"}).status_code
         == 200
@@ -663,7 +663,9 @@ def test_preview_propagates_database_failure_in_existing_project(media_env: _Env
 
     intercept_sqlite_connect(monkeypatch, fail_connect)
     with pytest.raises(sqlite3.OperationalError, match="injected database failure"):
-        media_env.client.get("/api/v1/files/demo/characters/refs/Alice.png")
+        TestClient(media_env.client.app, raise_server_exceptions=True).get(
+            "/api/v1/files/demo/characters/refs/Alice.png"
+        )
 
 
 def test_legacy_local_unversioned_images_remain_readable_without_forced_migration(media_env: _Env) -> None:
@@ -2213,7 +2215,7 @@ def test_work_file_digest_waits_for_locator_move(media_env: _Env, monkeypatch) -
         assert index[destination] == hashlib.sha256(data).hexdigest()
 
 
-def test_product_original_hint_follows_journal_settlement(media_env: _Env, caplog: pytest.LogCaptureFixture) -> None:
+def test_product_original_hint_follows_journal_settlement(media_env: _Env) -> None:
     root = media_env.project_dir
     db_path = SQLiteHistory(root).path
     events = []
@@ -2226,16 +2228,12 @@ def test_product_original_hint_follows_journal_settlement(media_env: _Env, caplo
                 "CREATE TRIGGER fail_settlement BEFORE DELETE ON undo_file "
                 "WHEN EXISTS (SELECT 1 FROM media_locator) BEGIN SELECT RAISE(ABORT, 'settlement'); END"
             )
-            response = media_env.client.post(url, files={"file": ("ref.png", payload)})
-            assert response.status_code == 500
+            with pytest.raises(sqlite3.IntegrityError, match="settlement"):
+                TestClient(media_env.client.app, raise_server_exceptions=True).post(
+                    url, files={"file": ("ref.png", payload)}
+                )
             assert events == []
             first_ref = "products/refs/Mug_1.png"
-            assert any(
-                record.exc_info
-                and isinstance(record.exc_info[1], sqlite3.IntegrityError)
-                and str(record.exc_info[1]) == "settlement"
-                for record in caplog.records
-            )
             db.execute("DROP TRIGGER fail_settlement")
         with project_metadata_lock(root):
             assert not media_env.pm.load_project("demo")["products"]["Mug"].get("reference_images")

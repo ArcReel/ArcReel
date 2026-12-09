@@ -189,7 +189,9 @@ async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Interleaved tasks binding separate roots never cross-read (direct, to_thread, run_sync_transaction) or corrupt teardown."""
+    from lib.artifacts.manifest_read_cache import get_manifest_read_cache
     from lib.infra.async_thread import run_sync_transaction
+    from lib.project.project_manager import get_project_manager, get_project_manager_store
     from server.runtime_scope import ServerRuntimeScope
 
     monkeypatch.delenv("AUTH_TOKEN_SECRET", raising=False)
@@ -218,6 +220,9 @@ async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(
             assert verified_self["sub"] == "user-a"
             assert auth.get_auth_runtime() is scope_a.auth
             assert generation_context.get_backend_cache() is scope_a.backend_cache
+            assert get_project_manager_store() is scope_a.lib.project_manager
+            assert get_project_manager().data_root == root_a.resolve()
+            assert get_manifest_read_cache() is scope_a.lib.manifest_read_cache
             return direct, via_to_thread, via_tx, token
         # Out-of-order exit: A exits BEFORE B.
 
@@ -240,6 +245,9 @@ async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(
             assert auth.verify_token(issued_tokens["a"]) is None
             assert auth.get_auth_runtime() is scope_b.auth
             assert generation_context.get_backend_cache() is scope_b.backend_cache
+            assert get_project_manager_store() is scope_b.lib.project_manager
+            assert get_project_manager().data_root == root_b.resolve()
+            assert get_manifest_read_cache() is scope_b.lib.manifest_read_cache
             return direct, via_to_thread, via_tx, token
 
     async def _run_a() -> tuple[Path, Path, Path, str]:

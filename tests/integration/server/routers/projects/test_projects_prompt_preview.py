@@ -2,7 +2,6 @@
 
 import pytest
 
-from server.routers.projects import projects
 from server.services.admission.prompt_preview import (
     UNAVAILABLE_MISSING,
     ItemPromptPreview,
@@ -41,7 +40,7 @@ class TestPromptPreviewEndpoint:
                 video=RenderedPrompt(unavailable=UNAVAILABLE_MISSING),
             )
 
-        monkeypatch.setattr(projects, "preview_item_prompts", _preview)
+        monkeypatch.setattr("server.routers.projects.script_routes.preview_item_prompts", _preview)
         client = build_projects_client(monkeypatch, self._pm(tmp_path))
 
         with client:
@@ -76,7 +75,7 @@ class TestPromptPreviewEndpoint:
                 video=RenderedPrompt(unavailable=UNAVAILABLE_MISSING),
             )
 
-        monkeypatch.setattr(projects, "preview_item_prompts", _preview)
+        monkeypatch.setattr("server.routers.projects.script_routes.preview_item_prompts", _preview)
         client = build_projects_client(monkeypatch, self._pm(tmp_path))
 
         with client:
@@ -108,7 +107,7 @@ class TestPromptPreviewEndpoint:
                 video=RenderedPrompt(unavailable=UNAVAILABLE_MISSING),
             )
 
-        monkeypatch.setattr(projects, "preview_item_prompts", _preview)
+        monkeypatch.setattr("server.routers.projects.script_routes.preview_item_prompts", _preview)
         client = build_projects_client(monkeypatch, self._pm(tmp_path))
         with client:
             response = client.get(
@@ -130,7 +129,7 @@ class TestPromptPreviewEndpoint:
         async def _preview(project_name: str, script_file: str, item_id: str) -> ItemPromptPreview:
             raise ScriptItemNotFound(item_id)
 
-        monkeypatch.setattr(projects, "preview_item_prompts", _preview)
+        monkeypatch.setattr("server.routers.projects.script_routes.preview_item_prompts", _preview)
         client = build_projects_client(monkeypatch, self._pm(tmp_path))
 
         with client:

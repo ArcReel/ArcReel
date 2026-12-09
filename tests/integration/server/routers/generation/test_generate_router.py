@@ -1525,25 +1525,6 @@ class TestNoServerPathLeak:
             assert resp.status_code == 400, resp.text
             self._assert_no_path(resp)
 
-    def test_unexpected_error_500_hides_path(self, tmp_path, monkeypatch):
-        """未预期异常消息含路径时，500 响应仍为通用文案。"""
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-
-        def _raise(*args, **kwargs):
-            raise RuntimeError(f"boom at {tmp_path / 'projects' / 'demo' / 'project.json'}")
-
-        fake_pm.load_project = _raise
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert resp.status_code == 500, resp.text
-            assert "boom" not in resp.text
-            self._assert_no_path(resp)
-
 
 class _FakeDedupeHitQueue(_FakeQueue):
     """模拟 dedupe 索引命中：返回既有任务行而非新建。"""

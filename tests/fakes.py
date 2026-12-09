@@ -264,6 +264,10 @@ class FakeConfigResolver:
         del snapshot_settings
         yield self
 
+    async def configured_video_identity(self, *args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise ValueError("FakeConfigResolver does not implement execution model resolution")
+
     def _resolve(self, generation_type: str | None) -> dict[str, Any]:
         self.generation_type_calls.append(generation_type)
         if self._error is not None:
@@ -591,8 +595,10 @@ def use_project_manager(monkeypatch, pm: Any) -> None:
 
     consumers = [(importlib.import_module(name), attr) for name, attr in _project_manager_consumers()]
     source = importlib.import_module("lib.project.project_manager")
+    store = importlib.import_module("lib.project.project_store")
     for module, attr in consumers:
         monkeypatch.setattr(module, attr, _for_pm)
+    monkeypatch.setattr(store, "get_project_manager", _for_pm)
     monkeypatch.setattr(source, "get_project_manager", _for_pm)
 
 
@@ -680,9 +686,16 @@ def use_active_tasks_lookup(monkeypatch, lookup: Callable[..., Any]) -> None:
 
 
 def fail_project_json_write(monkeypatch, project_file: Path, *, after_write: bool = False) -> None:
-    import lib.project.project_manager as project_manager_module
+    """``ProjectManager`` 写 *project_file* 时抛 ``OSError("injected project write failure")``，其余文件照常写。
 
-    real_write = project_manager_module.atomic_write_json
+    文件系统边界上的失败注入：用来验证 project.json 写失败时清单与磁盘文件保持一致。
+    """
+    import lib.project.asset_operations as asset_operations_module
+    import lib.project.project_manager as project_manager_module
+    import lib.project.project_store as project_store_module
+    import lib.project.script_store as script_store_module
+
+    real_write = project_store_module.atomic_write_json
 
     def _fail_project_write(path, data):
         if path == project_file:
@@ -691,7 +704,13 @@ def fail_project_json_write(monkeypatch, project_file: Path, *, after_write: boo
             raise OSError("injected project write failure")
         return real_write(path, data)
 
-    monkeypatch.setattr(project_manager_module, "atomic_write_json", _fail_project_write)
+    for target_mod in (
+        project_manager_module,
+        project_store_module,
+        script_store_module,
+        asset_operations_module,
+    ):
+        monkeypatch.setattr(target_mod, "atomic_write_json", _fail_project_write)
 
 
 def use_generation_queue(monkeypatch, queue: Any) -> None:

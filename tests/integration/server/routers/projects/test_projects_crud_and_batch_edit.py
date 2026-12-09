@@ -61,7 +61,7 @@ class TestProjectsRouter:
             return True
 
         monkeypatch.setattr(pm, "load_script", read)
-        monkeypatch.setattr(projects, "script_revision", hash_script)
+        monkeypatch.setattr("server.routers.projects.script_routes.script_revision", hash_script)
         endpoint = "/api/v1/projects/ready/scripts/episode_1.json"
         probe = {"X-ArcReel-Optional-Read": "1", "X-ArcReel-Script-Version": "include"}
         with build_projects_client(monkeypatch, pm) as client:

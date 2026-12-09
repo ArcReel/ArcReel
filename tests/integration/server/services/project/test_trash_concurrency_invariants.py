@@ -22,7 +22,6 @@ from typing import Any
 
 import pytest
 import time_machine
-from fastapi import HTTPException
 from hypothesis import strategies as st
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -43,7 +42,7 @@ from lib.infra.app_data_dir import bind_app_data_dir
 from lib.project import deleted_projects, project_trash, trash_restore
 from lib.project.asset_types import asset_name_comparison_key
 from lib.project.file_view import move_file_to_trash
-from lib.project.project_manager import get_project_manager, reset_project_manager_for_tests
+from lib.project.project_manager import bind_project_manager, get_project_manager
 from lib.project.task_project_claim import (
     ProjectDeletedDuringTaskError,
     TaskProjectClaim,
@@ -186,6 +185,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         try:
             self.root = Path(self.stack.enter_context(TemporaryDirectory(dir=directory)))
             self.stack.enter_context(bind_app_data_dir(self.root))
+            self.stack.enter_context(bind_project_manager())
             self.runner = self.stack.enter_context(asyncio.Runner())
             self.run = self.runner.run
 
@@ -197,8 +197,6 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             self.clock = self.stack.enter_context(time_machine.travel(datetime(2026, 7, 1, tzinfo=UTC), tick=False))
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             self.patch.setenv("ARCREEL_DATA_DIR", str(self.root))
-            reset_project_manager_for_tests()
-            self.stack.callback(reset_project_manager_for_tests)
             bind_session_factory(self.patch, self.factory)
 
             self.pm = get_project_manager()
@@ -601,9 +599,8 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         if inject_commit_failure:
             self.factory.fail_next_commit = True
             try:
-                with pytest.raises(HTTPException) as exc_info:
+                with pytest.raises(_SimulatedTransactionFailure):
                     self.run(delete_project_route(project_name, _identity_translator))
-                assert exc_info.value.status_code == 500
             finally:
                 assert self.factory.fail_next_commit is False, "delete_project must have hit session.commit()"
             # Production rollback invariant: directory restored to live root, no lingering tombstone,

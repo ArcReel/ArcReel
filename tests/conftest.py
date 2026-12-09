@@ -227,15 +227,14 @@ def isolated_data_root(
 ):
     """每个用例默认使用一个逻辑独占的临时数据根与隔离运行时容器，按需由生产代码创建并在通过时回收。
 
-    数据根、文件摘要缓存、.env 状态、目录与同步状态、版本缓存，以及已加载的鉴权与后端实例缓存均由
-    各自生命周期容器持有并在用例结束时自动还原；``get_project_manager()`` 缓存仍由 #4411 接管前暂保留清理。
+    数据根、文件摘要缓存、.env 状态、目录与同步状态、版本缓存、项目管理器容器、清单读缓存，以及已加载的
+    鉴权与后端实例缓存均由各自生命周期容器持有并在用例结束时自动还原。
     """
     import contextlib
     import sys
 
     from lib.app_version import app_version
     from lib.infra.runtime_context import bind_default_runtime_containers, bind_runtime_containers
-    from lib.project.project_manager import reset_project_manager_for_tests
     from lib.runtime_scope import LibRuntimeScope
 
     # 预热代码树静态版本号，避免异步用例在事件循环上首次读 pyproject.toml。
@@ -243,7 +242,6 @@ def isolated_data_root(
     data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
     request.node.stash[_DATA_ROOT_KEY] = data_root
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_project_manager_for_tests()
     updates = LibRuntimeScope.create().as_mapping()
     if "server.http.auth" in sys.modules:
         from server.http.auth import AuthRuntimeState
@@ -256,10 +254,7 @@ def isolated_data_root(
     with contextlib.ExitStack() as stack:
         stack.enter_context(bind_default_runtime_containers(updates))
         stack.enter_context(bind_runtime_containers(updates))
-        try:
-            yield
-        finally:
-            reset_project_manager_for_tests()
+        yield
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"
