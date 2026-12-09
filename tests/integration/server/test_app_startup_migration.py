@@ -150,3 +150,33 @@ async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_
         assert not (project_dir / ".agents").exists()
         assert not (project_dir / ".migration_failure.json").exists()
         assert (project_dir / "project.json.bak.v20-100000000").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("app_lifespan_stubs")
+async def test_lifespan_keeps_model_references_to_retired_models(monkeypatch, file_db_factory):
+    """设置里引用的旧型号启动后原样保留：下线只经目录条目的生命周期提示，启动时不按写死的映射改写。"""
+    from lib.config.repository import SystemSettingRepository
+    from tests.fakes import bind_session_factory
+
+    references = {
+        "text_backend_simple": "grok/grok-4-1-fast-reasoning",
+        "default_text_backend": "ark/doubao-seed-2-0-lite-260215",
+        "default_image_backend": "gemini-aistudio/gemini-3-pro-image-preview",
+    }
+    async with file_db_factory() as session:
+        repo = SystemSettingRepository(session)
+        for key, value in references.items():
+            await repo.set(key, value)
+        await session.commit()
+    stub_lifespan_dependencies(monkeypatch)
+    bind_session_factory(monkeypatch, file_db_factory)
+
+    app = app_module.app
+    app.state = SimpleNamespace()
+    async with app_module.lifespan(app):
+        pass
+
+    async with file_db_factory() as session:
+        repo = SystemSettingRepository(session)
+        assert {key: await repo.get(key) for key in references} == references

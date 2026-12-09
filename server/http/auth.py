@@ -118,39 +118,28 @@ class AuthRuntimeState:
                 ttl = min(ttl, time_to_expiry)
             self._api_key_cache[key_hash] = (payload, time.monotonic() + ttl)
 
-    def set_api_key_raw(self, key_hash: str, payload: dict | None, expiry_monotonic: float) -> None:
-        with self._lock:
-            self._api_key_cache[key_hash] = (payload, expiry_monotonic)
 
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 
-_auth_state_lock = threading.RLock()
-_active_auth_runtime = AuthRuntimeState()
+_AUTH_RUNTIME_SLOT = "auth"
 
 
 def get_auth_runtime() -> AuthRuntimeState:
     """Return the active :class:`AuthRuntimeState` container."""
-    with _auth_state_lock:
-        return _active_auth_runtime
+    return get_runtime_container(_AUTH_RUNTIME_SLOT, AuthRuntimeState)
 
 
 def set_auth_runtime(state: AuthRuntimeState) -> AuthRuntimeState:
     """Install *state* as the active auth runtime and return the previous one."""
-    global _active_auth_runtime
-    with _auth_state_lock:
-        previous = _active_auth_runtime
-        _active_auth_runtime = state
-        return previous
+    return set_runtime_container(_AUTH_RUNTIME_SLOT, state, AuthRuntimeState)
 
 
 @contextlib.contextmanager
 def bind_auth_runtime(state: AuthRuntimeState | None = None) -> Generator[AuthRuntimeState]:
     """Bind an isolated :class:`AuthRuntimeState` for the duration of the block."""
     next_state = state if state is not None else AuthRuntimeState()
-    previous = set_auth_runtime(next_state)
-    try:
+    with bind_runtime_containers({_AUTH_RUNTIME_SLOT: next_state}):
         yield next_state
-    finally:
-        set_auth_runtime(previous)
 
 
 def is_auth_enabled() -> bool:

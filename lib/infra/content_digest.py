@@ -147,34 +147,31 @@ class FileDigestCache:
             return len(self._entries)
 
 
-_cache_state_lock = threading.RLock()
-_active_digest_cache = FileDigestCache(FILE_DIGEST_CACHE_CAPACITY)
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_FILE_DIGEST_CACHE_SLOT = "file_digest_cache"
+
+
+def _default_file_digest_cache() -> FileDigestCache:
+    return FileDigestCache(FILE_DIGEST_CACHE_CAPACITY)
 
 
 def get_file_digest_cache() -> FileDigestCache:
     """Return the active :class:`FileDigestCache` container."""
-    with _cache_state_lock:
-        return _active_digest_cache
+    return get_runtime_container(_FILE_DIGEST_CACHE_SLOT, _default_file_digest_cache)
 
 
 def set_file_digest_cache(cache: FileDigestCache) -> FileDigestCache:
     """Install *cache* as the active file-digest cache and return the previous one."""
-    global _active_digest_cache
-    with _cache_state_lock:
-        previous = _active_digest_cache
-        _active_digest_cache = cache
-        return previous
+    return set_runtime_container(_FILE_DIGEST_CACHE_SLOT, cache, _default_file_digest_cache)
 
 
 @contextlib.contextmanager
 def bind_file_digest_cache(cache: FileDigestCache | None = None) -> Generator[FileDigestCache]:
     """Bind an isolated :class:`FileDigestCache` for the duration of the block."""
     next_cache = cache if cache is not None else FileDigestCache()
-    previous = set_file_digest_cache(next_cache)
-    try:
+    with bind_runtime_containers({_FILE_DIGEST_CACHE_SLOT: next_cache}):
         yield next_cache
-    finally:
-        set_file_digest_cache(previous)
 
 
 def cached_file_digest(file_stat: os.stat_result) -> str | None:

@@ -198,34 +198,27 @@ def _cached_pure_index(data: CatalogData, current_version: str) -> dict[str, _Pr
     return built
 
 
-_runtime_state_lock = threading.RLock()
-_active_runtime = CatalogRuntime()
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_CATALOG_RUNTIME_SLOT = "catalog"
 
 
 def get_catalog_runtime() -> CatalogRuntime:
     """Return the active :class:`CatalogRuntime` container."""
-    with _runtime_state_lock:
-        return _active_runtime
+    return get_runtime_container(_CATALOG_RUNTIME_SLOT, CatalogRuntime)
 
 
 def set_catalog_runtime(runtime: CatalogRuntime) -> CatalogRuntime:
     """Install *runtime* as the active catalog runtime and return the previous one."""
-    global _active_runtime
-    with _runtime_state_lock:
-        previous = _active_runtime
-        _active_runtime = runtime
-        return previous
+    return set_runtime_container(_CATALOG_RUNTIME_SLOT, runtime, CatalogRuntime)
 
 
 @contextlib.contextmanager
 def bind_catalog_runtime(runtime: CatalogRuntime | None = None) -> Generator[CatalogRuntime]:
     """Bind an isolated :class:`CatalogRuntime` for the duration of the block."""
     next_runtime = runtime if runtime is not None else CatalogRuntime()
-    previous = set_catalog_runtime(next_runtime)
-    try:
+    with bind_runtime_containers({_CATALOG_RUNTIME_SLOT: next_runtime}):
         yield next_runtime
-    finally:
-        set_catalog_runtime(previous)
 
 
 def factory_snapshot() -> CatalogData:

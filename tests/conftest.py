@@ -234,8 +234,9 @@ def isolated_data_root(
     import sys
 
     from lib.app_version import app_version
+    from lib.infra.runtime_context import bind_default_runtime_containers, bind_runtime_containers
     from lib.project.project_manager import reset_project_manager_for_tests
-    from lib.runtime_scope import bind_lib_runtime
+    from lib.runtime_scope import LibRuntimeScope
 
     # 预热代码树静态版本号，避免异步用例在事件循环上首次读 pyproject.toml。
     app_version()
@@ -243,16 +244,18 @@ def isolated_data_root(
     request.node.stash[_DATA_ROOT_KEY] = data_root
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_project_manager_for_tests()
+    updates = LibRuntimeScope.create().as_mapping()
+    if "server.http.auth" in sys.modules:
+        from server.http.auth import AuthRuntimeState
+
+        updates["auth"] = AuthRuntimeState()
+    if "server.services.tasks.generation_context" in sys.modules:
+        from server.services.tasks.generation_context import BackendCache
+
+        updates["backend_cache"] = BackendCache()
     with contextlib.ExitStack() as stack:
-        stack.enter_context(bind_lib_runtime())
-        if "server.http.auth" in sys.modules:
-            from server.http.auth import bind_auth_runtime
-
-            stack.enter_context(bind_auth_runtime())
-        if "server.services.tasks.generation_context" in sys.modules:
-            from server.services.tasks.generation_context import bind_backend_cache
-
-            stack.enter_context(bind_backend_cache())
+        stack.enter_context(bind_default_runtime_containers(updates))
+        stack.enter_context(bind_runtime_containers(updates))
         try:
             yield
         finally:
@@ -276,7 +279,7 @@ def use_test_catalog_data(monkeypatch):
 
     出厂快照由发版 PR 刷新成目录数据仓库的最新数据，那边改数据时不跑本仓的测试；用例若读出厂快照，
     数据一变就在发版 PR 上失败。用例自己装入的目录数据（``install_catalog``）在本 fixture 之后生效。
-    只有 ``tests/unit/lib/catalog/test_factory_snapshot.py`` 换回出厂快照，核对它本身的格式与可加载性。
+    只有 ``tests/integration/lib/catalog/test_factory_snapshot.py`` 换回出厂快照，核对它本身的格式与可加载性。
 
     生命周期判定的「今天」同时固定为这份数据的数据集日期：数据冻结后，其中登记的关停日期不能随真实日期到来而让
     用例改判已下线。需要跨过关停日期的用例自己调用 ``set_catalog_today``。

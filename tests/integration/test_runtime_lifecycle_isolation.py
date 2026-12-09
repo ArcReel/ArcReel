@@ -183,3 +183,129 @@ def test_perf_harness_clear_caches_forces_true_cold_digest_read(
     fourth = content_digest.sha256_file(target)
     assert fourth == first
     assert len(hashes) == 2
+
+
+async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(tmp_path: Path) -> None:
+    """Interleaved tasks binding separate roots never cross-read (direct, to_thread, run_sync_transaction) or corrupt teardown."""
+    from lib.infra.async_thread import run_sync_transaction
+    from server.runtime_scope import ServerRuntimeScope
+
+    outer_root = app_data_dir.app_data_dir()
+    root_a = tmp_path / "overlap-a"
+    root_b = tmp_path / "overlap-b"
+
+    a_entered = asyncio.Event()
+    b_entered = asyncio.Event()
+    a_exited = asyncio.Event()
+
+    async def _worker_a() -> tuple[Path, Path, Path, str]:
+        with bind_server_runtime(data_dir=root_a) as scope_a:
+            a_entered.set()
+            await asyncio.wait_for(b_entered.wait(), timeout=5.0)
+            direct = app_data_dir.app_data_dir()
+            via_to_thread = await asyncio.to_thread(app_data_dir.app_data_dir)
+            via_tx = await run_sync_transaction(app_data_dir.app_data_dir)
+            token = auth.create_token("user-a")
+            assert auth.get_auth_runtime() is scope_a.auth
+            assert generation_context.get_backend_cache() is scope_a.backend_cache
+            return direct, via_to_thread, via_tx, token
+        # Out-of-order exit: A exits BEFORE B.
+
+    async def _worker_b() -> tuple[Path, Path, Path, str]:
+        await asyncio.wait_for(a_entered.wait(), timeout=5.0)
+        with bind_server_runtime(data_dir=root_b) as scope_b:
+            b_entered.set()
+            await asyncio.wait_for(a_exited.wait(), timeout=5.0)
+            # Even after A exited, B's binding across all 9 owners must remain completely intact.
+            direct = app_data_dir.app_data_dir()
+            via_to_thread = await asyncio.to_thread(app_data_dir.app_data_dir)
+            via_tx = await run_sync_transaction(app_data_dir.app_data_dir)
+            token = auth.create_token("user-b")
+            assert auth.get_auth_runtime() is scope_b.auth
+            assert generation_context.get_backend_cache() is scope_b.backend_cache
+            return direct, via_to_thread, via_tx, token
+
+    async def _run_a() -> tuple[Path, Path, Path, str]:
+        try:
+            return await _worker_a()
+        finally:
+            a_exited.set()
+
+    res_a, res_b = await asyncio.gather(_run_a(), _worker_b())
+    assert res_a[:3] == (root_a.resolve(), root_a.resolve(), root_a.resolve())
+    assert res_b[:3] == (root_b.resolve(), root_b.resolve(), root_b.resolve())
+    assert res_a[3] != res_b[3]
+
+    # After both overlapping scopes exit, the outer root is cleanly restored (never leaked to A or B).
+    assert app_data_dir.app_data_dir() == outer_root
+    assert ServerRuntimeScope.create(data_dir=root_a).lib.app_data_dir.resolve() == root_a.resolve()
+
+
+async def test_raw_worker_thread_and_concurrent_asgi_apps_isolate_runtime_scopes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Raw worker threads using scope.bind() and two ASGI apps with attached scopes never cross-read."""
+    import threading
+
+    import httpx2
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    from server.runtime_scope import ServerRuntimeScope, attach_server_runtime
+
+    monkeypatch.delenv("AUTH_TOKEN_SECRET", raising=False)
+    root_a = tmp_path / "thread-a"
+    root_b = tmp_path / "thread-b"
+    scope_a = ServerRuntimeScope.create(data_dir=root_a)
+    scope_b = ServerRuntimeScope.create(data_dir=root_b)
+
+    # 1. Raw threading.Thread isolated from main thread's active scope.
+    barrier = threading.Barrier(2)
+    thread_observed: list[tuple[Path, object]] = []
+
+    def _raw_worker() -> None:
+        with scope_b.bind():
+            barrier.wait(timeout=5.0)
+            thread_observed.append((app_data_dir.app_data_dir(), auth.get_auth_runtime()))
+
+    def _run_threaded_check() -> None:
+        worker = threading.Thread(target=_raw_worker)
+        worker.start()
+        try:
+            with scope_a.bind():
+                barrier.wait(timeout=5.0)
+                assert app_data_dir.app_data_dir() == root_a.resolve()
+                assert auth.get_auth_runtime() is scope_a.auth
+        finally:
+            worker.join(timeout=5.0)
+
+    await asyncio.to_thread(_run_threaded_check)
+    assert thread_observed == [(root_b.resolve(), scope_b.auth)]
+
+    # 2. Two independent ASGI apps with attached ServerRuntimeScope objects propagate per request task.
+    def _make_app(scope: ServerRuntimeScope) -> Starlette:
+        async def whoami(_request):
+            resolved = await asyncio.to_thread(app_data_dir.app_data_dir)
+            secret = await asyncio.to_thread(auth.get_token_secret)
+            return JSONResponse({"root": str(resolved), "secret": secret})
+
+        sub_app = Starlette(routes=[Route("/whoami", whoami)])
+        attach_server_runtime(sub_app, scope)
+        return sub_app
+
+    app_a = _make_app(scope_a)
+    app_b = _make_app(scope_b)
+
+    async with (
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app_a), base_url="http://a") as client_a,
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app_b), base_url="http://b") as client_b,
+    ):
+        resp_a, resp_b = await asyncio.gather(client_a.get("/whoami"), client_b.get("/whoami"))
+        assert resp_a.status_code == 200
+        assert resp_b.status_code == 200
+        body_a, body_b = resp_a.json(), resp_b.json()
+
+    assert body_a["root"] == str(root_a.resolve())
+    assert body_b["root"] == str(root_b.resolve())
+    assert body_a["secret"] != body_b["secret"]

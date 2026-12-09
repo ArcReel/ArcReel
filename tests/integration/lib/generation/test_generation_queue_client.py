@@ -81,9 +81,24 @@ async def test_enqueue_task_only_and_wait_for_task_lifecycle(generation_queue):
         )
 
 
-async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancellation(file_db_factory, monkeypatch):
+async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancellation(
+    file_db_factory, tmp_path, monkeypatch
+):
+    import json
+
+    from lib.project.project_manager import ProjectManager
+
     bind_session_factory(monkeypatch, file_db_factory)
-    queue = GenerationQueue(session_factory=file_db_factory)
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo", publish=False)
+    pm.create_project_metadata("demo")
+    project_file = pm.get_project_path("demo") / "project.json"
+    project_data = json.loads(project_file.read_text(encoding="utf-8"))
+    project_data["characters"] = {"SharedName": {"description": "hero"}}
+    project_data["props"] = {"SharedName": {"description": "relic"}}
+    project_file.write_text(json.dumps(project_data, ensure_ascii=False), encoding="utf-8")
+
+    queue = GenerationQueue(session_factory=file_db_factory, project_manager=pm)
     await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker-a", ttl_seconds=30)
     real_wait = mod.wait_for_task
 
@@ -100,16 +115,23 @@ async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancel
 
     async def _settle_queued() -> None:
         settled = 0
-        while settled < 3:
+        deadline = asyncio.get_running_loop().time() + 5.0
+        while settled < 5 and asyncio.get_running_loop().time() < deadline:
             claimed = await queue.claim_next_task(media_type="image")
             if claimed is None:
                 await asyncio.sleep(0.01)
                 continue
             settled += 1
-            if claimed["resource_id"] == "S03":
+            if claimed["resource_id"] == "S03" or (
+                claimed["task_type"] == "prop" and claimed["resource_id"] == "SharedName"
+            ):
                 await queue.mark_task_failed(claimed["task_id"], "API error")
             else:
-                await queue.mark_task_succeeded(claimed["task_id"], {"file_path": f"{claimed['resource_id']}.png"})
+                await queue.mark_task_succeeded(
+                    claimed["task_id"],
+                    {"file_path": f"{claimed['task_type']}_{claimed['resource_id']}.png"},
+                )
+        assert settled == 5, f"expected 5 queued tasks to settle, got {settled}"
 
     def _on_enqueued() -> None:
         steps.append("enqueued")
@@ -126,6 +148,8 @@ async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancel
             dependency_index=1,
         ),
         TaskSpec(task_type="storyboard", media_type="image", resource_id="S03"),
+        TaskSpec(task_type="character", media_type="image", resource_id="SharedName", unit_id="character:SharedName"),
+        TaskSpec(task_type="prop", media_type="image", resource_id="SharedName", unit_id="prop:SharedName"),
     ]
     successes, failures = await batch_enqueue_and_wait(
         project_name="demo",
@@ -139,13 +163,17 @@ async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancel
     await settler_tasks[0]
 
     assert steps == ["enqueued"]
-    assert [r.resource_id for r in successes] == ["S01", "S02"]
-    assert [(r.resource_id, r.status) for r in failures] == [("S03", "failed")], failures
-    assert success_ids == ["S01", "S02"]
-    assert failure_ids == ["S03"]
+    assert [r.resource_id for r in successes] == ["S01", "S02", "character:SharedName"]
+    assert [(r.resource_id, r.status) for r in failures] == [("S03", "failed"), ("prop:SharedName", "failed")], failures
+    assert success_ids == ["S01", "S02", "character:SharedName"]
+    assert failure_ids == ["S03", "prop:SharedName"]
+    char_res = next(r for r in successes if r.resource_id == "character:SharedName")
+    prop_res = next(r for r in failures if r.resource_id == "prop:SharedName")
+    assert char_res.task_id != prop_res.task_id
+    assert char_res.result == {"file_path": "character_SharedName.png"}
 
-    all_tasks = {t["resource_id"]: t for t in (await queue.list_tasks(project_name="demo"))["items"]}
-    assert all_tasks["S02"]["dependency_task_id"] == all_tasks["S01"]["task_id"]
+    all_tasks = {(t["task_type"], t["resource_id"]): t for t in (await queue.list_tasks(project_name="demo"))["items"]}
+    assert all_tasks[("storyboard", "S02")]["dependency_task_id"] == all_tasks[("storyboard", "S01")]["task_id"]
 
     # enqueue_and_wait raises TaskCancelledError when task is cancelled
     async def _cancel_soon():

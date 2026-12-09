@@ -72,22 +72,19 @@ class AppDataDirStore:
 
 
 _state_lock = threading.RLock()
-_active_store = AppDataDirStore()
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_APP_DATA_DIR_SLOT = "app_data_dir"
 
 
 def get_app_data_dir_store() -> AppDataDirStore:
     """Return the active :class:`AppDataDirStore` instance."""
-    with _state_lock:
-        return _active_store
+    return get_runtime_container(_APP_DATA_DIR_SLOT, AppDataDirStore)
 
 
 def set_app_data_dir_store(store: AppDataDirStore) -> AppDataDirStore:
     """Install *store* as the active data-root owner and return the previous one."""
-    global _active_store
-    with _state_lock:
-        previous = _active_store
-        _active_store = store
-        return previous
+    return set_runtime_container(_APP_DATA_DIR_SLOT, store, AppDataDirStore)
 
 
 @contextlib.contextmanager
@@ -100,11 +97,8 @@ def bind_app_data_dir(
     if path is not None and store is not None:
         raise ValueError("Pass either path or store, not both")
     next_store = store if store is not None else AppDataDirStore(path)
-    previous = set_app_data_dir_store(next_store)
-    try:
+    with bind_runtime_containers({_APP_DATA_DIR_SLOT: next_store}):
         yield next_store
-    finally:
-        set_app_data_dir_store(previous)
 
 
 def app_data_dir() -> Path:

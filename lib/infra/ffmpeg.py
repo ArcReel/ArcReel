@@ -99,34 +99,27 @@ class FfmpegRuntime:
             return self._status
 
 
-_state_lock = threading.RLock()
-_active_runtime = FfmpegRuntime()
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_FFMPEG_RUNTIME_SLOT = "ffmpeg_runtime"
 
 
 def get_ffmpeg_runtime() -> FfmpegRuntime:
     """Return the active :class:`FfmpegRuntime` container."""
-    with _state_lock:
-        return _active_runtime
+    return get_runtime_container(_FFMPEG_RUNTIME_SLOT, FfmpegRuntime)
 
 
 def set_ffmpeg_runtime(runtime: FfmpegRuntime) -> FfmpegRuntime:
     """Install *runtime* as the active ffmpeg runtime and return the previous one."""
-    global _active_runtime
-    with _state_lock:
-        previous = _active_runtime
-        _active_runtime = runtime
-        return previous
+    return set_runtime_container(_FFMPEG_RUNTIME_SLOT, runtime, FfmpegRuntime)
 
 
 @contextlib.contextmanager
 def bind_ffmpeg_runtime(runtime: FfmpegRuntime | None = None) -> Generator[FfmpegRuntime]:
     """Bind an isolated :class:`FfmpegRuntime` for the duration of the block."""
     next_runtime = runtime if runtime is not None else FfmpegRuntime()
-    previous = set_ffmpeg_runtime(next_runtime)
-    try:
+    with bind_runtime_containers({_FFMPEG_RUNTIME_SLOT: next_runtime}):
         yield next_runtime
-    finally:
-        set_ffmpeg_runtime(previous)
 
 
 def ffmpeg_status() -> FfmpegStatus:

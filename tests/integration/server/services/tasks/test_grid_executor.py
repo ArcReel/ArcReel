@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +10,14 @@ import pytest
 from PIL import Image
 
 from lib.artifacts.artifact_activation import register_current_resource_artifact
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifest, ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_manifest import (
+    ArtifactKey,
+    ArtifactManifest,
+    ArtifactStatus,
+    ProjectArtifactManifestAdapter,
+)
 from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.visual_artifact_provenance import GridStoryboardVisual, build_grid_composite_visual_basis
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ProviderModel
 from lib.generation.generation_queue import DispatchProviderChanged
@@ -18,7 +25,9 @@ from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.grid.grid_manager import GridManager
+from lib.script.grid.layout import grid_aspect_ratio_for
 from lib.script.grid.models import GridGeneration
+from lib.script.grid.prompt_builder import build_grid_prompt
 from server.services.tasks.generation_context import GenerationContext, ImageLaneResult
 from server.services.tasks.generation_tasks import execute_grid_task
 from tests.factories import activate_project_manifest
@@ -30,17 +39,26 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 class _StubImageGenerator:
     """Thin external image-generation stub that runs real VersionManager commit callbacks."""
 
-    def __init__(self, project_path: Path, *, image_bytes_color: tuple[int, int, int] = (128, 200, 100)) -> None:
+    def __init__(
+        self,
+        project_path: Path,
+        *,
+        image_bytes_color: tuple[int, int, int] = (128, 200, 100),
+        on_before_commit: Callable[[], None] | None = None,
+    ) -> None:
         self.project_path = project_path
         self.versions = VersionManager(project_path)
         self.calls: list[dict[str, Any]] = []
         self._color = image_bytes_color
+        self._on_before_commit = on_before_commit
         self.error: BaseException | None = None
 
     async def generate_image_async(self, **kwargs: Any) -> tuple[Path, int]:
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
+        if self._on_before_commit is not None:
+            await asyncio.to_thread(self._on_before_commit)
         grid_id = kwargs["resource_id"]
         staged = self.project_path / "grids" / f".{grid_id}.staged.png"
         current = self.project_path / "grids" / f"{grid_id}.png"
@@ -179,12 +197,38 @@ async def test_execute_grid_task_commits_version_and_does_not_touch_storyboards(
     _pm, project_path, grid = grid_project
     existing = project_path / "storyboards" / "scene_E1S01.png"
     existing.write_bytes(b"pre-existing")
-    gen = _StubImageGenerator(project_path)
+    script_path = project_path / "scripts" / "episode_1.json"
+    submitted_script = json.loads(script_path.read_text(encoding="utf-8"))
+    submitted_scenes = submitted_script["segments"][:3]
+
+    def _mutate_script_while_provider_pending() -> None:
+        edited = json.loads(script_path.read_text(encoding="utf-8"))
+        edited["segments"][0]["image_prompt"]["scene"] = "edited while provider pending"
+        script_path.write_text(json.dumps(edited, ensure_ascii=False), encoding="utf-8")
+
+    gen = _StubImageGenerator(project_path, on_before_commit=_mutate_script_while_provider_pending)
     use_generation_context(monkeypatch, _ctx_resolver(gen, provider="openai", model="gpt-image-t2i"))
 
     result = await execute_grid_task(
         "test-project", grid.id, {"prompt": "stale", "script_file": "episode_1.json"}, user_id="u1"
     )
+
+    grid_ratio = grid_aspect_ratio_for(2, 2, "9:16")
+    expected_prompt = build_grid_prompt(
+        scenes=submitted_scenes,
+        id_field="segment_id",
+        rows=2,
+        cols=2,
+        style="realistic",
+        style_description="胶片颗粒，低饱和",
+        aspect_ratio="9:16",
+        grid_aspect_ratio=grid_ratio,
+        references=(),
+    )
+    assert len(gen.calls) == 1
+    assert gen.calls[0]["prompt"] == expected_prompt
+    assert "stale" not in gen.calls[0]["prompt"]
+    assert "edited while provider pending" not in gen.calls[0]["prompt"]
 
     assert result["resource_type"] == "grids"
     assert result["resource_id"] == grid.id
@@ -195,10 +239,65 @@ async def test_execute_grid_task_commits_version_and_does_not_touch_storyboards(
     assert stored is not None
     assert stored.status == "completed"
     assert stored.grid_image_path == f"grids/{grid.id}.png"
+    assert stored.prompt == expected_prompt
     assert stored.split_at is None
     assert (stored.provider, stored.model) == ("openai", "gpt-image-t2i")
     assert VersionManager(project_path).get_current_version("grids", grid.id) == 1
-    assert ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_grid(1, grid.id)) is not None
+
+    submitted_basis = build_grid_composite_visual_basis(
+        group_id=grid.id,
+        members=tuple(
+            GridStoryboardVisual(
+                resource_id=seg["segment_id"],
+                image_prompt=seg["image_prompt"],
+                video_prompt=seg["video_prompt"],
+            )
+            for seg in submitted_scenes
+        ),
+        rows=2,
+        columns=2,
+        style="realistic",
+        style_description="胶片颗粒，低饱和",
+        grid_aspect_ratio=grid_ratio,
+        references=(),
+    )
+    mutated_script = json.loads(script_path.read_text(encoding="utf-8"))
+    mutated_basis = build_grid_composite_visual_basis(
+        group_id=grid.id,
+        members=tuple(
+            GridStoryboardVisual(
+                resource_id=seg["segment_id"],
+                image_prompt=seg["image_prompt"],
+                video_prompt=seg["video_prompt"],
+            )
+            for seg in mutated_script["segments"][:3]
+        ),
+        rows=2,
+        columns=2,
+        style="realistic",
+        style_description="胶片颗粒，低饱和",
+        grid_aspect_ratio=grid_ratio,
+        references=(),
+    )
+    assert mutated_basis.digest != submitted_basis.digest
+
+    manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project_path))
+    assert (
+        manifest.compare(
+            ArtifactKey.episode_grid(1, grid.id),
+            artifact_path=f"grids/{grid.id}.png",
+            basis=submitted_basis,
+        ).status
+        is ArtifactStatus.CURRENT
+    )
+    assert (
+        manifest.compare(
+            ArtifactKey.episode_grid(1, grid.id),
+            artifact_path=f"grids/{grid.id}.png",
+            basis=mutated_basis,
+        ).status
+        is ArtifactStatus.STALE
+    )
 
 
 async def test_duplicate_completed_grid_task_is_noop_and_unregistered_composite_fails(grid_project, monkeypatch):

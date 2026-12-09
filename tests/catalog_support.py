@@ -2,7 +2,7 @@
 
 用例默认读测试目录数据（``tests/fixtures/catalog.json``，由根 conftest 装入），不读出厂快照：出厂快照随发版刷新成
 目录数据仓库的最新数据，测试断言的模型与取值不能跟着变。这份数据归测试所有，用例需要的数据变化改这份文件，或用
-本模块的 ``with_*``、``catalog_of`` 在用例内构造。只有 ``tests/unit/lib/catalog/test_factory_snapshot.py`` 读出厂快照，
+本模块的 ``with_*``、``catalog_of`` 在用例内构造。只有 ``tests/integration/lib/catalog/test_factory_snapshot.py`` 读出厂快照，
 核对它本身的格式与可加载性。
 """
 

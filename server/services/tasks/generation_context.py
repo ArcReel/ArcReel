@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import threading
 from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,34 +101,27 @@ class BackendCache:
         self._locks.clear()
 
 
-_cache_state_lock = threading.RLock()
-_active_backend_cache = BackendCache()
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_BACKEND_CACHE_SLOT = "backend_cache"
 
 
 def get_backend_cache() -> BackendCache:
     """Return the active :class:`BackendCache` container."""
-    with _cache_state_lock:
-        return _active_backend_cache
+    return get_runtime_container(_BACKEND_CACHE_SLOT, BackendCache)
 
 
 def set_backend_cache(cache: BackendCache) -> BackendCache:
     """Install *cache* as the active backend cache and return the previous one."""
-    global _active_backend_cache
-    with _cache_state_lock:
-        previous = _active_backend_cache
-        _active_backend_cache = cache
-        return previous
+    return set_runtime_container(_BACKEND_CACHE_SLOT, cache, BackendCache)
 
 
 @contextlib.contextmanager
 def bind_backend_cache(cache: BackendCache | None = None) -> Generator[BackendCache]:
     """Bind an isolated :class:`BackendCache` for the duration of the block."""
     next_cache = cache if cache is not None else BackendCache()
-    previous = set_backend_cache(next_cache)
-    try:
+    with bind_runtime_containers({_BACKEND_CACHE_SLOT: next_cache}):
         yield next_cache
-    finally:
-        set_backend_cache(previous)
 
 
 def invalidate_backend_cache() -> None:

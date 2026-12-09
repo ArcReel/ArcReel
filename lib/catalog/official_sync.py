@@ -87,34 +87,27 @@ class OfficialSyncState:
             self._status = replace(self._status, last_error=error)
 
 
-_state_lock = threading.RLock()
-_active_state = OfficialSyncState()
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_OFFICIAL_SYNC_SLOT = "official_sync"
 
 
 def get_official_sync_state() -> OfficialSyncState:
     """Return the active :class:`OfficialSyncState` container."""
-    with _state_lock:
-        return _active_state
+    return get_runtime_container(_OFFICIAL_SYNC_SLOT, OfficialSyncState)
 
 
 def set_official_sync_state(state: OfficialSyncState) -> OfficialSyncState:
     """Install *state* as the active official-sync state and return the previous one."""
-    global _active_state
-    with _state_lock:
-        previous = _active_state
-        _active_state = state
-        return previous
+    return set_runtime_container(_OFFICIAL_SYNC_SLOT, state, OfficialSyncState)
 
 
 @contextlib.contextmanager
 def bind_official_sync_state(state: OfficialSyncState | None = None) -> Generator[OfficialSyncState]:
     """Bind an isolated :class:`OfficialSyncState` for the duration of the block."""
     next_state = state if state is not None else OfficialSyncState()
-    previous = set_official_sync_state(next_state)
-    try:
+    with bind_runtime_containers({_OFFICIAL_SYNC_SLOT: next_state}):
         yield next_state
-    finally:
-        set_official_sync_state(previous)
 
 
 def _status_of(row: CatalogOfficialSync) -> SyncStatus:

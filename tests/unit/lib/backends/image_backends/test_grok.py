@@ -98,6 +98,39 @@ async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(gr
     grok_backend._client.image.sample.assert_not_awaited()
 
 
+async def test_i2i_sends_every_reference_above_the_channel_limit(grok_backend, tmp_path):
+    """自定义通道覆写参考图上限后，7 张参考图全部编码为 data URI 下发给 SDK。"""
+    from lib.backends.image_capabilities import gate_image_request
+    from lib.custom_provider.backends import CustomImageBackend
+
+    refs: list[ReferenceImage] = []
+    expected_uris: list[str] = []
+    for index in range(7):
+        raw = image_bytes(index)
+        ref_path = tmp_path / f"ref{index}.png"
+        ref_path.write_bytes(raw)
+        refs.append(ReferenceImage(path=str(ref_path)))
+        expected_uris.append("data:image/png;base64," + b64encode(raw).decode())
+
+    url = "https://example.com/merged-7.png"
+    grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=True, url=url))
+    wrapped = CustomImageBackend(
+        provider_id="custom-1",
+        delegate=grok_backend,
+        model=grok_backend.model,
+        reference_limit_override=7,
+    )
+    await gate_image_request(wrapped, provider_id="custom-1", reference_count=7)
+    with capture_http() as router:
+        router.get(url).mock(return_value=httpx2.Response(200, content=b"\x89PNG-7"))
+        await wrapped.generate(
+            ImageGenerationRequest(prompt="Merge", output_path=tmp_path / "out-7.png", reference_images=refs)
+        )
+
+    sent = grok_backend._client.image.sample.call_args.kwargs["image_urls"]
+    assert sent == expected_uris
+
+
 async def test_moderation_failure_raises_runtime_error(grok_backend, tmp_path):
     grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=False, url=""))
     with pytest.raises(RuntimeError, match="内容审核"):

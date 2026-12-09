@@ -84,34 +84,27 @@ class EnvFileState:
         )
 
 
-_state_lock = threading.RLock()
-_active_state = EnvFileState()
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_ENV_FILE_STATE_SLOT = "env_file_state"
 
 
 def get_env_file_state() -> EnvFileState:
     """Return the active :class:`EnvFileState` container."""
-    with _state_lock:
-        return _active_state
+    return get_runtime_container(_ENV_FILE_STATE_SLOT, EnvFileState)
 
 
 def set_env_file_state(state: EnvFileState) -> EnvFileState:
     """Install *state* as the active `.env` state owner and return the previous one."""
-    global _active_state
-    with _state_lock:
-        previous = _active_state
-        _active_state = state
-        return previous
+    return set_runtime_container(_ENV_FILE_STATE_SLOT, state, EnvFileState)
 
 
 @contextlib.contextmanager
 def bind_env_file_state(state: EnvFileState | None = None) -> Generator[EnvFileState]:
     """Bind an isolated :class:`EnvFileState` for the duration of the block."""
     next_state = state if state is not None else EnvFileState()
-    previous = set_env_file_state(next_state)
-    try:
+    with bind_runtime_containers({_ENV_FILE_STATE_SLOT: next_state}):
         yield next_state
-    finally:
-        set_env_file_state(previous)
 
 
 def load_env_file(env_path: Path) -> tuple[str, ...]:

@@ -5,7 +5,6 @@ API Key 认证分流单元测试
 """
 
 import hashlib
-import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -78,8 +77,11 @@ class TestApiKeyCache:
         assert hit
         assert payload is None
 
-    def test_cache_expired_entry(self):
-        auth_module.get_auth_runtime().set_api_key_raw("hash_expired", {"sub": "test"}, time.monotonic() - 1)
+    def test_cache_expired_entry(self, monkeypatch):
+        now = 1000.0
+        monkeypatch.setattr(auth_module.time, "monotonic", lambda: now)
+        auth_module._set_api_key_cache("hash_expired", {"sub": "test"})
+        now += auth_module.API_KEY_CACHE_TTL + 1.0
         hit, _ = auth_module._get_cached_api_key_payload("hash_expired")
         assert not hit
 

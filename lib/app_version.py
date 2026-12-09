@@ -50,23 +50,19 @@ class AppVersionStore:
             return resolved
 
 
-_state_lock = threading.RLock()
-_active_store = AppVersionStore()
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_APP_VERSION_SLOT = "app_version"
 
 
 def get_app_version_store() -> AppVersionStore:
     """Return the active :class:`AppVersionStore` container."""
-    with _state_lock:
-        return _active_store
+    return get_runtime_container(_APP_VERSION_SLOT, AppVersionStore)
 
 
 def set_app_version_store(store: AppVersionStore) -> AppVersionStore:
     """Install *store* as the active version owner and return the previous one."""
-    global _active_store
-    with _state_lock:
-        previous = _active_store
-        _active_store = store
-        return previous
+    return set_runtime_container(_APP_VERSION_SLOT, store, AppVersionStore)
 
 
 @contextlib.contextmanager
@@ -80,11 +76,8 @@ def bind_app_version(
     if store is not None and (version is not None or pyproject_path is not None):
         raise ValueError("Pass either store or version/pyproject_path, not both")
     next_store = store if store is not None else AppVersionStore(version=version, pyproject_path=pyproject_path)
-    previous = set_app_version_store(next_store)
-    try:
+    with bind_runtime_containers({_APP_VERSION_SLOT: next_store}):
         yield next_store
-    finally:
-        set_app_version_store(previous)
 
 
 def app_version() -> str:
