@@ -407,6 +407,9 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             spec.role == "review" and spec.api_binding is not None and spec.api_binding.provider_id == cp_provider_id
             for spec in codex.opened_specs
         )
+        for spec in [*claude.opened_specs, *codex.opened_specs]:
+            if spec.role != "main":
+                assert spec.env_overrides.get("ARCREEL_API_TOKEN") == ""
 
         await _wait_idle(service, ant_sid)
         managed_ant = service.session_manager.sessions[ant_sid]

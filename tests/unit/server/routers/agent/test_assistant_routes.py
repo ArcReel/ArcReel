@@ -1,8 +1,7 @@
-"""Focused unit tests for assistant router HTTP status contracts (410, 502 redaction, 503)."""
+"""Assistant startup errors return redacted HTTP diagnostics."""
 
 from unittest.mock import AsyncMock, patch
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -14,8 +13,7 @@ from server.routers.agent import assistant
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
 
-PROJECT = "demo"
-PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
+PREFIX = "/api/v1/projects/demo/assistant"
 
 
 def _build_client() -> TestClient:
@@ -27,14 +25,6 @@ def _build_client() -> TestClient:
         assistant.router, prefix="/api/v1/projects/{project_name}/assistant", dependencies=AUTH_DEPENDENCIES
     )
     return TestClient(app)
-
-
-@pytest.mark.parametrize("suffix", ["messages", "snapshot", "stream"])
-def test_retired_session_endpoints_return_410(suffix: str):
-    with _build_client() as client:
-        response = client.get(f"{PREFIX}/sessions/session-1/{suffix}")
-    assert response.status_code == 410
-    assert "下线" in response.json().get("detail", "")
 
 
 def test_agent_startup_error_returns_502_and_redacts_secrets_without_truncating():

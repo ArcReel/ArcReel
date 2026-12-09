@@ -9,7 +9,7 @@ from typing import Literal
 import pytest
 
 from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID
-from lib.agent.permissions import PermissionMode
+from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError, resolve_effective_permission_mode
 from lib.db.models.agent_connection import AgentConnection
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.cli_manager import CliLifecycleManager
@@ -17,6 +17,7 @@ from server.agent_runtime.driver import EngineConnectionError, EngineSessionSpec
 from server.agent_runtime.drivers.acp import (
     AcpEngineDriver,
     _select_permission_option_id,
+    negotiate_acp_capabilities,
 )
 
 
@@ -52,6 +53,33 @@ def _make_spec(
         mcp_bearer_token="tok-secret-acp-1",
         mcp_servers=mcp_servers,
     )
+
+
+@pytest.mark.parametrize(
+    ("init_result", "session_result"),
+    [
+        ({"agentCapabilities": {"permissions": False}}, None),
+        ({"agentCapabilities": {"permissionCapabilities": {"enforcesApprovalRequired": False}}}, None),
+        ({"agentCapabilities": {"_meta": {"acp": {"supportsPermissionRequests": False}}}}, None),
+        (
+            {"agentCapabilities": {}},
+            {"modes": {"availableModes": [{"id": "full-access"}, {"id": "bypass"}]}},
+        ),
+    ],
+)
+def test_negotiate_fail_closed_when_approval_required_unsupported(
+    init_result: dict, session_result: dict | None
+) -> None:
+    caps, _ = negotiate_acp_capabilities(init_result, session_result)
+    assert caps.enforces_approval_required is False
+    assert "approval-required" not in caps.supported_permission_modes
+    with pytest.raises(PermissionModeUnsupportedError):
+        resolve_effective_permission_mode(
+            "approval-required",
+            engine_kind="acp",
+            supported_modes=caps.supported_permission_modes,
+            enforces_approval_required=caps.enforces_approval_required,
+        )
 
 
 async def test_acp_driver_rejects_unsafe_project_executable_before_spawn(tmp_path: Path) -> None:

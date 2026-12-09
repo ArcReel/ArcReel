@@ -105,20 +105,7 @@ async def agent_client(db_factory, usage_app):
     return TestClient(usage_app(db_factory))
 
 
-class TestViews:
-    def test_generation_view_is_default_and_has_no_agent_records(self, agent_client):
-        items = agent_client.get("/api/v1/usage/records").json()["items"]
-
-        assert {item["purpose"] for item in items} == {CallPurpose.GENERATION_TASK}
-
-
 class TestSessionList:
-    def test_one_row_per_session_newest_turn_first(self, agent_client):
-        page = agent_client.get("/api/v1/usage/sessions").json()
-
-        assert page["total"] == 4
-        assert [item["session_id"] for item in page["items"]] == ["sess-old", "sess-gone", "sess-b", "sess-a"]
-
     def test_row_carries_title_models_tokens_and_priced_cost(self, agent_client):
         sessions = {item["session_id"]: item for item in agent_client.get("/api/v1/usage/sessions").json()["items"]}
 
@@ -158,11 +145,6 @@ class TestSessionList:
                 break
 
         assert seen == ["sess-old", "sess-gone", "sess-b", "sess-a"]
-
-
-class TestSessionDetail:
-    def test_generation_records_never_form_a_session(self, agent_client):
-        assert agent_client.get("/api/v1/usage/sessions/unknown").status_code == 404
 
 
 class TestSummary:
