@@ -45,63 +45,31 @@ async def unauth_client(db_factory, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_status_reports_not_seen_when_flag_missing(onboarding_client) -> None:
-    resp = await onboarding_client.get("/api/v1/onboarding/status")
-    assert resp.status_code == 200
-    assert resp.json() == {"seen": False}
-
-
-@pytest.mark.asyncio
-async def test_mark_seen_then_status_reports_seen(onboarding_client) -> None:
-    marked = await onboarding_client.post("/api/v1/onboarding/seen")
-    assert marked.status_code == 200
-    assert marked.json() == {"seen": True}
-
-    resp = await onboarding_client.get("/api/v1/onboarding/status")
-    assert resp.json() == {"seen": True}
-
-
-@pytest.mark.asyncio
-async def test_mark_seen_is_idempotent(onboarding_client) -> None:
-    for _ in range(3):
-        resp = await onboarding_client.post("/api/v1/onboarding/seen")
-        assert resp.status_code == 200
-        assert resp.json() == {"seen": True}
-
-    assert (await onboarding_client.get("/api/v1/onboarding/status")).json() == {"seen": True}
-
-
-@pytest.mark.asyncio
-async def test_mark_seen_persists_flag_under_expected_key(onboarding_client, db_factory) -> None:
-    """标记写在实例级 SystemSetting 的 `onboarding_seen` 上，不是内存态。"""
-    await onboarding_client.post("/api/v1/onboarding/seen")
-
-    async with db_factory() as session:
-        stored = await ConfigService(session).get_setting(onboarding.ONBOARDING_SEEN_KEY)
-    assert stored == "true"
-
-
-@pytest.mark.asyncio
-async def test_mark_seen_writes_only_the_flag(onboarding_client, db_factory) -> None:
-    """零副作用：标记引导只落一个 setting，不碰其他配置。"""
+async def test_onboarding_status_mark_seen_idempotent_and_isolated_persistence(onboarding_client, db_factory) -> None:
     async with db_factory() as session:
         before = await ConfigService(session).get_all_settings()
 
-    await onboarding_client.post("/api/v1/onboarding/seen")
+    initial = await onboarding_client.get("/api/v1/onboarding/status")
+    assert initial.status_code == 200
+    assert initial.json() == {"seen": False}
+
+    for _ in range(3):
+        marked = await onboarding_client.post("/api/v1/onboarding/seen")
+        assert marked.status_code == 200
+        assert marked.json() == {"seen": True}
+
+    after_status = await onboarding_client.get("/api/v1/onboarding/status")
+    assert after_status.status_code == 200
+    assert after_status.json() == {"seen": True}
 
     async with db_factory() as session:
         after = await ConfigService(session).get_all_settings()
+    assert after[onboarding.ONBOARDING_SEEN_KEY] == "true"
     assert set(after) - set(before) == {onboarding.ONBOARDING_SEEN_KEY}
     assert {k: v for k, v in after.items() if k != onboarding.ONBOARDING_SEEN_KEY} == before
 
 
 @pytest.mark.asyncio
-async def test_status_rejects_unauthenticated(unauth_client) -> None:
-    resp = await unauth_client.get("/api/v1/onboarding/status")
-    assert resp.status_code == 401
-
-
-@pytest.mark.asyncio
-async def test_mark_seen_rejects_unauthenticated(unauth_client) -> None:
-    resp = await unauth_client.post("/api/v1/onboarding/seen")
-    assert resp.status_code == 401
+async def test_onboarding_routes_reject_unauthenticated(unauth_client) -> None:
+    assert (await unauth_client.get("/api/v1/onboarding/status")).status_code == 401
+    assert (await unauth_client.post("/api/v1/onboarding/seen")).status_code == 401

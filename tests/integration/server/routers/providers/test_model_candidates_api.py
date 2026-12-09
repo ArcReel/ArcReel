@@ -572,17 +572,18 @@ class TestLifecycleNotices:
         assert notice["switch_targets"] == {"default": None}
 
 
-class _Projects:
-    """只实现引用扫描用到的两个方法：项目名 → ``project.json``。"""
+def _seed_projects(tmp_path, monkeypatch, projects: dict[str, dict]) -> None:
+    """用真实 ProjectManager 在磁盘上建项目并绑定全局单测入口。"""
+    from lib.project.project_manager import ProjectManager
 
-    def __init__(self, projects: dict[str, dict]):
-        self._projects = projects
-
-    def list_projects(self) -> list[str]:
-        return list(self._projects)
-
-    def load_project(self, name: str) -> dict:
-        return self._projects[name]
+    pm = ProjectManager(tmp_path / "projects")
+    for name, overrides in projects.items():
+        pm.create_project(name)
+        pm.create_project_metadata(name, overrides.get("title", name))
+        meta = pm.load_project(name)
+        meta.update(overrides)
+        pm.save_project(name, meta)
+    use_project_manager(monkeypatch, pm)
 
 
 def _unlisted(data: CatalogData, option: str) -> CatalogData:
@@ -614,12 +615,14 @@ class TestUnlistedReferenceNotices:
         assert notice["successor_name"]
         assert notice["switch_targets"] == {"default": DS_R2V, "i2v": DS_R2V, "r2v": DS_R2V}
 
-    def test_retained_discontinued_entry_without_successor_is_named_discontinued(self, make_client, monkeypatch):
+    def test_retained_discontinued_entry_without_successor_is_named_discontinued(
+        self, make_client, monkeypatch, tmp_path
+    ):
         data = with_entry_changes(
             catalog.factory_snapshot(), "dashscope", DS_I2V_ONLY.split("/", 1)[1], discontinued=True
         )
         install_catalog(monkeypatch, _unlisted(data, DS_I2V_ONLY))
-        use_project_manager(monkeypatch, _Projects({"p1": {"title": "P1", "video_provider_i2v": DS_I2V_ONLY}}))
+        _seed_projects(tmp_path, monkeypatch, {"p1": {"title": "P1", "video_provider_i2v": DS_I2V_ONLY}})
         with make_client(["dashscope"]) as client:
             notice = client.get(CANDIDATES_URL).json()["lifecycle"][DS_I2V_ONLY]
         assert notice == {
@@ -638,7 +641,7 @@ class TestUnlistedReferenceNotices:
         ],
     )
     def test_reference_without_a_discontinued_entry_is_unavailable(
-        self, make_client, monkeypatch, model_name, has_entry
+        self, make_client, monkeypatch, tmp_path, model_name, has_entry
     ):
         model_id = model_name()
         assert model_id is not None
@@ -646,7 +649,7 @@ class TestUnlistedReferenceNotices:
         assert (catalog.referenced_entry("dashscope", model_id, "video") is not None) is has_entry
         option = f"dashscope/{model_id}"
         assert catalog.get_model("dashscope", model_id) is None
-        use_project_manager(monkeypatch, _Projects({"p1": {"video_backend": option}}))
+        _seed_projects(tmp_path, monkeypatch, {"p1": {"video_backend": option}})
         with make_client(["dashscope"]) as client:
             notice = client.get(CANDIDATES_URL).json()["lifecycle"][option]
         assert notice == {
@@ -657,8 +660,8 @@ class TestUnlistedReferenceNotices:
             "switch_targets": {"default": None, "i2v": None, "r2v": None},
         }
 
-    def test_listed_and_custom_references_get_no_extra_notice(self, make_client, monkeypatch):
-        use_project_manager(monkeypatch, _Projects({"p1": {"video_backend": "custom-9/relay"}}))
+    def test_listed_and_custom_references_get_no_extra_notice(self, make_client, monkeypatch, tmp_path):
+        _seed_projects(tmp_path, monkeypatch, {"p1": {"video_backend": "custom-9/relay"}})
         with make_client(["dashscope"], settings={"default_video_backend": DS_R2V}) as client:
             lifecycle = client.get(CANDIDATES_URL).json()["lifecycle"]
         assert DS_R2V not in lifecycle

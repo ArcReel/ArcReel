@@ -15,7 +15,6 @@ from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
 from lib.project import deleted_projects
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, MIN_SUPPORTED_APP_VERSION
-from lib.workflow.workflow_state import WorkflowStateService
 from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.routers.projects import projects
 from server.services.project import project_retirement
@@ -383,9 +382,7 @@ async def test_patch_overview_rejects_v21_and_v23_without_mutating_disk_while_li
         )
         snapshots[name] = _snapshot_files(project_dir)
 
-    with build_projects_client(
-        monkeypatch, manager, fake_summaries=WorkflowStateService(manager), session_factory=db_factory
-    ) as client:
+    with build_projects_client(monkeypatch, manager, session_factory=db_factory) as client:
         for name, expected_token in (("legacy-v21", MIN_SUPPORTED_APP_VERSION), ("future-v23", "v23")):
             resp = client.patch(
                 f"/api/v1/projects/{name}/overview",

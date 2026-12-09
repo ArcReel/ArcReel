@@ -2,17 +2,30 @@
 
 import asyncio
 import threading
+from unittest.mock import Mock
 
 import httpx2
 import pytest
 
+from lib.artifacts.artifact_planner import TargetStatePlanner
 from lib.i18n import _
+from lib.project.project_manager import ProjectManager
+from lib.workflow.workflow_state import ProjectSummary, WorkflowStateService
 from server.http.dependencies import project_reads
+from server.routers.projects import projects
 from server.services.project.coalesce import RequestCoalescer
+from tests.integration.lib.artifacts.test_content_digest_currency import _count_content_reads
+from tests.integration.lib.project.test_project_summary import (
+    _make_project,
+    _plan_one_episode,
+    _valid_video_unit,
+    _write_artifact,
+    _write_registered_script,
+    _write_source,
+)
 from tests.integration.server.routers.projects_router_support import (
-    _FakePM,
-    _FakeSummaries,
     build_projects_client,
+    create_real_project,
     override,
 )
 
@@ -33,25 +46,46 @@ class _ArrivalSpy(RequestCoalescer):
         return await super().run(key, compute)
 
 
-class _GatedSummaries(_FakeSummaries):
+class _RecordingSummaries(WorkflowStateService):
+    """包装真实 WorkflowStateService，记录路由传入的 preloaded_scripts 与 currency 口径。"""
+
+    def __init__(self, pm: ProjectManager):
+        super().__init__(pm)
+        self.last_preloaded_scripts: dict | None = None
+        self.currencies: list[str] = []
+
+    def get_project_summary(
+        self, name, *, preloaded_scripts=None, currency="verified", project=None, detail_scripts=None
+    ) -> ProjectSummary:
+        self.last_preloaded_scripts = preloaded_scripts
+        self.currencies.append(currency)
+        return super().get_project_summary(
+            name,
+            preloaded_scripts=preloaded_scripts,
+            currency=currency,
+            project=project,
+            detail_scripts=detail_scripts,
+        )
+
+
+class _GatedSummaries(WorkflowStateService):
     """第一次摘要计算停在闸门前；修复原因引用剧本文件，呈现时按请求语言成文。"""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, pm: ProjectManager):
+        super().__init__(pm)
         self._loop = asyncio.get_running_loop()
         self.started = asyncio.Event()
         self.gate = threading.Event()
 
-    def get_project_summary(self, name, **kwargs):
+    def get_project_summary(self, name, **kwargs) -> ProjectSummary:
         self._loop.call_soon_threadsafe(self.started.set)
         self.gate.wait()
-        summary = super().get_project_summary(name, currency=kwargs.get("currency", "verified"))
+        summary = super().get_project_summary(name, **kwargs)
         return summary.model_copy(update={"needs_repair": True, "repair_reason": "scripts/episode_1.json"})
 
 
 async def _until(awaitable, *requests):
     """等到 awaitable 完成；任一请求先结束说明路由提前返回，直接失败而不是挂住。"""
-
     step = asyncio.ensure_future(awaitable)
     done, _pending = await asyncio.wait({step, *requests}, return_when=asyncio.FIRST_COMPLETED)
     if step not in done:
@@ -59,138 +93,113 @@ async def _until(awaitable, *requests):
         raise AssertionError(f"request finished early: {[r.result().status_code for r in done]}")
 
 
+def _seed_ready_project(tmp_path):
+    pm = ProjectManager(tmp_path)
+    project_dir = create_real_project(
+        pm,
+        "ready",
+        episodes=[{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
+        characters={"阿岚": {"description": "主角"}},
+        scripts={
+            "episode_1.json": {
+                "episode": 1,
+                "title": "第一集",
+                "content_mode": "drama",
+                "scenes": [{"scene_id": "001", "duration_seconds": 8, "characters_in_scene": []}],
+            }
+        },
+    )
+    sb = project_dir / "storyboards" / "scene_E1S01.png"
+    sb.parent.mkdir(parents=True, exist_ok=True)
+    sb.write_bytes(b"png")
+    return pm, project_dir
+
+
 class TestProjectsRouter:
-    def test_list_projects_shares_script_preload_with_status(self, tmp_path, monkeypatch):
-        """list_projects 一次性加载 episode scripts，传给项目摘要投影，去除 cover + status 双重 I/O。"""
-        fake_pm = _FakePM(tmp_path)
-        orig_load_script = fake_pm.load_script
-        calls: list[tuple[str, str]] = []
+    def test_list_projects_shares_script_preload_and_uses_registered_currency(self, tmp_path, monkeypatch):
+        """list_projects 一次性加载 episode scripts 传给项目摘要投影，并采用 registered 口径；详情用 verified 口径。"""
+        pm, project_dir = _seed_ready_project(tmp_path)
+        summaries = _RecordingSummaries(pm)
+        reads = _count_content_reads(monkeypatch, project_dir / "scripts" / "episode_1.json")
 
-        def _counting_load(name, script_file):
-            calls.append((name, script_file))
-            return orig_load_script(name, script_file)
+        with build_projects_client(monkeypatch, pm, summaries) as client:
+            listed = client.get("/api/v1/projects")
+            assert listed.status_code == 200
+            assert reads["content_reads"] == 1
+            assert summaries.last_preloaded_scripts is not None
+            assert "scripts/episode_1.json" in summaries.last_preloaded_scripts
+            assert summaries.currencies == ["registered"]
 
-        fake_pm.load_script = _counting_load
+            detail = client.get("/api/v1/projects/ready")
+            assert detail.status_code == 200
+            assert summaries.currencies == ["registered", "verified"]
 
-        fake_summaries = _FakeSummaries()
-        client = build_projects_client(monkeypatch, fake_pm, fake_summaries)
-        with client:
-            resp = client.get("/api/v1/projects")
-            assert resp.status_code == 200
+    def test_list_and_detail_project_summary_fields_and_fingerprints(self, tmp_path, monkeypatch):
+        """列表与详情共用项目摘要口径：无废弃 phase/派生总量，附 style_image 与 asset_fingerprints。"""
+        pm, _project_dir = _seed_ready_project(tmp_path)
+        pm.update_project("ready", lambda p: p.update(style_image="style_reference.png", style=""))
 
-        ready_calls = [c for c in calls if c[0] == "ready"]
-        assert len(ready_calls) == 1, f"expected 1 shared load, got {ready_calls}"
-
-        assert fake_summaries.last_preloaded_scripts is not None
-        assert "scripts/episode_1.json" in fake_summaries.last_preloaded_scripts
-        assert set(fake_summaries.currencies) == {"registered"}
-
-    def test_get_project_status_verifies_artifact_currency(self, tmp_path, monkeypatch):
-        """单个项目的详情走完整比对口径：剧集卡要区分 current 与 stale。"""
-        fake_summaries = _FakeSummaries()
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path), fake_summaries)
-        with client:
-            resp = client.get("/api/v1/projects/ready")
-
-        assert resp.status_code == 200
-        assert fake_summaries.currencies == ["verified"]
-
-    def test_list_projects_status_comes_from_the_project_summary(self, tmp_path, monkeypatch):
-        """列表页的计数一律来自项目摘要：项目阶段已取消，phase 与 current_phase 都不在。"""
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
-            resp = client.get("/api/v1/projects")
-
-        assert resp.status_code == 200
-        status = next(item for item in resp.json()["projects"] if item["name"] == "ready")["status"]
-        assert status["episodes_summary"]["total"] == 1
-        assert "phase" not in status
-        assert "current_phase" not in status
-        assert status["assets"]["character"] == {"total": 1, "available": 0, "stale": 0}
-        assert "episodes" not in status
-
-    def test_get_project_status_comes_from_the_project_summary(self, tmp_path, monkeypatch):
-        """全局头读的项目级状态与列表同源。"""
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
-            resp = client.get("/api/v1/projects/ready")
-
-        assert resp.status_code == 200
-        status = resp.json()["project"]["status"]
-        assert status["episodes_summary"]["completed"] == 0
-        assert "phase" not in status
-        assert status["needs_repair"] is False
-        assert "current_phase" not in status
-
-    def test_get_project_episode_fields_come_from_the_project_summary(self, tmp_path, monkeypatch):
-        """剧集卡 / 剧集头读的每集字段由项目摘要提供，project.json 侧字段原样保留。"""
-        fake_pm = _FakePM(tmp_path)
-        fake_pm.project_data["ready"]["episodes"] = [
-            {"episode": 1, "title": "第一集", "script_file": "scripts/ep1.json"},
-        ]
-        client = build_projects_client(monkeypatch, fake_pm)
-        with client:
-            resp = client.get("/api/v1/projects/ready")
-
-        assert resp.status_code == 200
-        episode = resp.json()["project"]["episodes"][0]
-        assert (episode["title"], episode["script_file"]) == ("第一集", "scripts/ep1.json")
-        assert episode["script_status"] == "generated"
-        assert episode["status"] == "in_production"
-        assert episode["item_count"] == 1
-        assert "scenes_count" not in episode
-        assert episode["duration_seconds"] == 8
-        assert episode["storyboards"] == {"total": 1, "available": 1, "stale": 0}
-        assert episode["videos"] == {"total": 1, "available": 0, "stale": 0}
-        assert "episodes" not in resp.json()["project"]["status"]
-
-    def test_get_project_scripts_carry_no_derived_totals(self, tmp_path, monkeypatch):
-        """剧本响应不再注入条目数 / 总时长 / 出场名单：这些派生值只有项目摘要一个来源。"""
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
-            resp = client.get("/api/v1/projects/ready")
-
-        assert resp.status_code == 200
-        script = next(iter(resp.json()["scripts"].values()))
-        assert "duration_seconds" not in script
-        assert "characters_in_episode" not in script
-        assert "total_scenes" not in script.get("metadata", {})
-        assert "estimated_duration_seconds" not in script.get("metadata", {})
-
-    def test_list_projects_returns_style_image_field(self, tmp_path, monkeypatch):
-        """列表端点需返回 style_image：否则前端无法区分"自定义风格"与"未设置"。"""
-        fake_pm = _FakePM(tmp_path)
-        fake_pm.project_data["ready"]["style_image"] = "style_reference.png"
-        fake_pm.project_data["ready"].pop("style_template_id", None)
-        fake_pm.project_data["ready"]["style"] = ""
-
-        client = build_projects_client(monkeypatch, fake_pm)
-        with client:
-            resp = client.get("/api/v1/projects")
-            assert resp.status_code == 200
-            ready = next(p for p in resp.json()["projects"] if p["name"] == "ready")
+        with build_projects_client(monkeypatch, pm) as client:
+            listed = client.get("/api/v1/projects")
+            assert listed.status_code == 200
+            ready = next(item for item in listed.json()["projects"] if item["name"] == "ready")
             assert ready["style_image"] == "style_reference.png"
             assert ready.get("style_template_id") is None
+            list_status = ready["status"]
+            assert list_status["episodes_summary"]["total"] == 1
+            assert list_status["assets"]["character"] == {"total": 1, "available": 0, "stale": 0}
+            assert "phase" not in list_status
+            assert "current_phase" not in list_status
+            assert "episodes" not in list_status
 
-    def test_get_project_includes_asset_fingerprints(self, tmp_path, monkeypatch):
-        """项目 API 应返回 asset_fingerprints 字段"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
+            detail = client.get("/api/v1/projects/ready")
+            assert detail.status_code == 200
+            body = detail.json()
+            detail_status = body["project"]["status"]
+            assert detail_status["episodes_summary"]["completed"] == 0
+            assert detail_status["needs_repair"] is False
+            assert "phase" not in detail_status
+            assert "current_phase" not in detail_status
+            assert "episodes" not in detail_status
 
-        with client:
-            resp = client.get("/api/v1/projects/ready")
-            assert resp.status_code == 200
-            data = resp.json()
-            assert "asset_fingerprints" in data
-            assert "storyboards/scene_E1S01.png" in data["asset_fingerprints"]
-            assert isinstance(data["asset_fingerprints"]["storyboards/scene_E1S01.png"], int)
+            episode = body["project"]["episodes"][0]
+            assert (episode["title"], episode["script_file"]) == ("第一集", "scripts/episode_1.json")
+            assert episode["item_count"] == 1
+            assert episode["duration_seconds"] == 8
+            assert "scenes_count" not in episode
+            assert episode["storyboards"]["total"] == 1
+            assert episode["videos"]["total"] == 1
+
+            script = next(iter(body["scripts"].values()))
+            assert "duration_seconds" not in script
+            assert "characters_in_episode" not in script
+            assert "total_scenes" not in script.get("metadata", {})
+            assert "estimated_duration_seconds" not in script.get("metadata", {})
+
+            assert "storyboards/scene_E1S01.png" in body["asset_fingerprints"]
+            assert isinstance(body["asset_fingerprints"]["storyboards/scene_E1S01.png"], int)
 
     @pytest.mark.parametrize("suffix", ["", "/workspace"])
     async def test_get_project_does_not_share_results_across_languages(self, tmp_path, monkeypatch, suffix):
         """合流按语言分开：中文计算在跑、中文请求已占等待位时到达的英文请求，拿到英文文案。"""
-        summaries = _GatedSummaries()
+        episodes = [{"episode": 1, "title": "", "script_file": "scripts/episode_1.json"}]
+        pm = ProjectManager(tmp_path)
+        create_real_project(
+            pm,
+            "ready",
+            episodes=episodes,
+            scripts={
+                "episode_1.json": {
+                    "episode": 1,
+                    "title": "",
+                    "content_mode": "drama",
+                    "scenes": [{"scene_id": "001", "duration_seconds": 8, "characters_in_scene": []}],
+                }
+            },
+        )
+        summaries = _GatedSummaries(pm)
         spy = _ArrivalSpy()
-        sync_client = build_projects_client(monkeypatch, _FakePM(tmp_path), summaries)
+        sync_client = build_projects_client(monkeypatch, pm, summaries)
         override(sync_client, project_reads, lambda: spy)
         async with httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=sync_client.app), base_url="http://test"
@@ -208,7 +217,6 @@ class TestProjectsRouter:
                 for _arrival in range(3):
                     await _until(spy.arrivals.get(), running, waiting, english)
             finally:
-                # 断言失败时也放行闸门，不留阻塞的工作线程。
                 summaries.gate.set()
             responses = await asyncio.gather(running, waiting, english)
 
@@ -222,20 +230,6 @@ class TestProjectsRouter:
 
 
 def test_workspace_registered_counts_and_legacy_script_reuse(tmp_path, monkeypatch):
-    from unittest.mock import Mock
-
-    from lib.artifacts.artifact_planner import TargetStatePlanner
-    from lib.workflow.workflow_state import WorkflowStateService
-    from server.routers.projects import projects
-    from tests.integration.lib.artifacts.test_content_digest_currency import _count_content_reads
-    from tests.integration.lib.project.test_project_summary import (
-        _make_project,
-        _plan_one_episode,
-        _valid_video_unit,
-        _write_registered_script,
-        _write_source,
-    )
-
     manager, project_dir = _make_project(tmp_path, "ad", generation_mode="reference_video")
     _write_source(manager, project_dir, "原文")
     _plan_one_episode(manager, project_dir, "原文")
@@ -304,17 +298,6 @@ def test_workspace_registered_counts_and_legacy_script_reuse(tmp_path, monkeypat
 
 
 def test_workspace_include_episodes_false_skips_scripts_and_full_fingerprints(tmp_path, monkeypatch):
-    from lib.workflow.workflow_state import WorkflowStateService
-    from tests.integration.lib.artifacts.test_content_digest_currency import _count_content_reads
-    from tests.integration.lib.project.test_project_summary import (
-        _make_project,
-        _plan_one_episode,
-        _valid_video_unit,
-        _write_artifact,
-        _write_registered_script,
-        _write_source,
-    )
-
     manager, project_dir = _make_project(tmp_path, "drama", generation_mode="reference_video")
     _write_source(manager, project_dir, "原文")
     _plan_one_episode(manager, project_dir, "原文")

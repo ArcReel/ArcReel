@@ -21,7 +21,7 @@ from lib.workflow.workflow_state import WorkflowBlocker, WorkflowStatus
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.mcp import session_mcp
 from server.mcp.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp, remote_mcp_app
-from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
+from server.mcp.session_mcp import SessionMCPHost
 from server.routers.projects import projects
 from server.services import runtime as service_runtime
 from server.services.project import workflow_planner
@@ -30,13 +30,16 @@ from tests.fakes import use_project_manager
 from tests.integration.lib.workflow.test_workflow_state import _narration_project_with_confirmed_plan
 
 
-async def _call_session_mcp(server, grant: SessionMCPTokenGrant, name: str, arguments: dict):
-    token = _CURRENT_SESSION_GRANT.set(grant)
-    try:
-        async with Client(server) as client:
-            return await client.call_tool(name, arguments)
-    finally:
-        _CURRENT_SESSION_GRANT.reset(token)
+async def _call_session_mcp(host: SessionMCPHost, bearer: str, name: str, arguments: dict):
+    async with (
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": f"Bearer {bearer}"},
+        ) as http_client,
+        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http_client)) as client,
+    ):
+        return await client.call_tool(name, arguments)
 
 
 def _app(pm, monkeypatch, db_factory):
@@ -102,111 +105,113 @@ async def test_mixed_hosts_share_two_rounds_and_independent_keys_progress(tmp_pa
     reads = app.state.project_reads = _Arrivals()
     token = application_reads.set(reads)
     try:
-        embedded = build_session_mcp_server()
-        session_grant = SessionMCPTokenGrant(
-            token_hash="test",
+        embedded_host = SessionMCPHost()
+        session_bearer = embedded_host.registry.issue(
             session_id="sess-test",
             project_name="demo",
             data_root=pm.data_root,
             user_id="default",
             role="main",
-        )
+        ).token
 
         async def verify(token):
             return {"sub": "test"} if token == "arc-test" else None
 
         remote = build_remote_mcp_server(projects=pm, token_verifier=ArcApiKeyVerifier(verify))
         mount_remote_mcp(app, remote_mcp_app(remote))
+
+        run = reads.run
+        first_key = None
+        started = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+        active = 0
+        peak = 0
+
+        async def observe(key, compute):
+            nonlocal first_key
+            if first_key is None:
+                first_key = key
+
+            async def gated():
+                nonlocal calls, active, peak
+                calls += 1
+                active += 1
+                peak = max(peak, active)
+                try:
+                    read = await compute()
+                    started.set()
+                    await release.wait()
+                    read.value.blockers.append(
+                        WorkflowBlocker(code="test", path="script", reason="scripts/episode_1.json")
+                    )
+                    return read
+                finally:
+                    active -= 1
+
+            return await run(key, gated if key == first_key else compute)
+
+        monkeypatch.setattr(reads, "run", observe)
+        url = "/projects/demo/workflow-plan"
+        args = {"episode_id": 1}
+        async with (
+            embedded_host.run(),
+            remote.session_manager.run(),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=app),
+                base_url="http://localhost",
+                headers={"Authorization": "Bearer arc-test"},
+            ) as client,
+            Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+        ):
+            async with asyncio.timeout(20):
+                first = asyncio.create_task(client.post(url, json=args))
+                await started.wait()
+                batch = asyncio.gather(
+                    *[
+                        call
+                        for _ in range(4)
+                        for call in (
+                            client.post(url, json=args, headers={"Accept-Language": "en"}),
+                            _call_session_mcp(embedded_host, session_bearer, "get_workflow_plan", args),
+                            session.call_tool("get_workflow_plan", {"project": "demo", **args}),
+                        )
+                    ]
+                )
+                try:
+                    keys = [await reads.keys.get() for _ in range(13)]
+                    assert len(set(keys)) == 1
+                    await asyncio.to_thread(pm.update_project, "demo", lambda project: project.update(title="Updated"))
+                    independent, visible = await asyncio.gather(
+                        client.post(url, json={**args, "confirmed_request_durations": {"E1S01": 4}}),
+                        client.get("/projects/demo/workflow-status", params={"episode": 1}),
+                    )
+                    assert independent.status_code == visible.status_code == 200
+                finally:
+                    release.set()
+                first_result = await first
+                results = await batch
+            tracemalloc.start()
+            try:
+                many = []
+                for index in range(14):
+                    options = {**args, "confirmed_request_durations": {"E1S01": index + 1}}
+                    if index % 3 == 0:
+                        many.append(client.post(url, json=options))
+                    elif index % 3 == 1:
+                        many.append(_call_session_mcp(embedded_host, session_bearer, "get_workflow_plan", options))
+                    else:
+                        many.append(session.call_tool("get_workflow_plan", {"project": "demo", **options}))
+                many.append(client.get("/projects/demo/workflow-status", params={"episode": 1}))
+                responses = await asyncio.gather(*many)
+                assert all(
+                    r.status_code == 200 if isinstance(r, httpx2.Response) else not r.is_error for r in responses
+                )
+                assert tracemalloc.get_traced_memory()[1] < 192 * 1024 * 1024
+            finally:
+                tracemalloc.stop()
     finally:
         application_reads.reset(token)
-
-    run = reads.run
-    first_key = None
-    started = asyncio.Event()
-    release = asyncio.Event()
-    calls = 0
-    active = 0
-    peak = 0
-
-    async def observe(key, compute):
-        nonlocal first_key
-        if first_key is None:
-            first_key = key
-
-        async def gated():
-            nonlocal calls, active, peak
-            calls += 1
-            active += 1
-            peak = max(peak, active)
-            try:
-                read = await compute()
-                started.set()
-                await release.wait()
-                read.value.blockers.append(WorkflowBlocker(code="test", path="script", reason="scripts/episode_1.json"))
-                return read
-            finally:
-                active -= 1
-
-        return await run(key, gated if key == first_key else compute)
-
-    monkeypatch.setattr(reads, "run", observe)
-    url = "/projects/demo/workflow-plan"
-    args = {"episode_id": 1}
-    async with (
-        remote.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app),
-            base_url="http://localhost",
-            headers={"Authorization": "Bearer arc-test"},
-        ) as client,
-        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
-    ):
-        async with asyncio.timeout(20):
-            first = asyncio.create_task(client.post(url, json=args))
-            await started.wait()
-            batch = asyncio.gather(
-                *[
-                    call
-                    for _ in range(4)
-                    for call in (
-                        client.post(url, json=args, headers={"Accept-Language": "en"}),
-                        asyncio.to_thread(
-                            lambda: asyncio.run(_call_session_mcp(embedded, session_grant, "get_workflow_plan", args))
-                        ),
-                        session.call_tool("get_workflow_plan", {"project": "demo", **args}),
-                    )
-                ]
-            )
-            try:
-                keys = [await reads.keys.get() for _ in range(13)]
-                assert len(set(keys)) == 1
-                await asyncio.to_thread(pm.update_project, "demo", lambda project: project.update(title="Updated"))
-                independent, visible = await asyncio.gather(
-                    client.post(url, json={**args, "confirmed_request_durations": {"E1S01": 4}}),
-                    client.get("/projects/demo/workflow-status", params={"episode": 1}),
-                )
-                assert independent.status_code == visible.status_code == 200
-            finally:
-                release.set()
-            first_result = await first
-            results = await batch
-        tracemalloc.start()
-        try:
-            many = []
-            for index in range(14):
-                options = {**args, "confirmed_request_durations": {"E1S01": index + 1}}
-                if index % 3 == 0:
-                    many.append(client.post(url, json=options))
-                elif index % 3 == 1:
-                    many.append(_call_session_mcp(embedded, session_grant, "get_workflow_plan", options))
-                else:
-                    many.append(session.call_tool("get_workflow_plan", {"project": "demo", **options}))
-            many.append(client.get("/projects/demo/workflow-status", params={"episode": 1}))
-            responses = await asyncio.gather(*many)
-            assert all(r.status_code == 200 if isinstance(r, httpx2.Response) else not r.is_error for r in responses)
-            assert tracemalloc.get_traced_memory()[1] < 192 * 1024 * 1024
-        finally:
-            tracemalloc.stop()
     assert peak == 1
     assert calls == 2
     zh_reason = first_result.json()["blockers"][-1]["reason"]

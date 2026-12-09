@@ -1014,17 +1014,17 @@ class TestVideoCapabilitiesEndpoint:
 
     @staticmethod
     def _client(
-        monkeypatch, custom_providers_app_session_factory, provider_id: str, model_id: str = VIDEO_MODEL
+        monkeypatch, tmp_path, custom_providers_app_session_factory, provider_id: str, model_id: str = VIDEO_MODEL
     ) -> TestClient:
-
+        from lib.project.project_manager import ProjectManager
         from server.routers.projects import projects as projects_mod
 
-        class _FakePM:
-            def load_project(self, name: str) -> dict:
-                return {"name": name, "video_backend": f"{provider_id}/{model_id}"}
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo", extras={"video_backend": f"{provider_id}/{model_id}"})
 
         bind_session_factory(monkeypatch, custom_providers_app_session_factory)
-        use_project_manager(monkeypatch, _FakePM())
+        use_project_manager(monkeypatch, pm)
 
         app = FastAPI()
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="t", sub="t", role="admin")
@@ -1032,18 +1032,20 @@ class TestVideoCapabilitiesEndpoint:
         register_error_handlers(app)
         return TestClient(app)
 
-    async def test_endpoint_returns_effective_boolean_caps(self, custom_providers_app_session_factory, monkeypatch):
+    async def test_endpoint_returns_effective_boolean_caps(
+        self, tmp_path, custom_providers_app_session_factory, monkeypatch
+    ):
         async with custom_providers_app_session_factory() as db_session:
             pid = await TestResolverReturnsEffectiveCapabilities._seed(db_session, overrides=None)
 
-        with self._client(monkeypatch, custom_providers_app_session_factory, pid) as capability_client:
+        with self._client(monkeypatch, tmp_path, custom_providers_app_session_factory, pid) as capability_client:
             body = capability_client.get("/api/v1/projects/demo/video-capabilities").json()
 
         system = two_sided_video_capabilities(endpoint=VIDEO_ENDPOINT, model_id=VIDEO_MODEL)
         assert body["first_frame"] is system.first_frame
         assert body["last_frame"] is system.last_frame is False
 
-    async def test_endpoint_follows_written_override(self, custom_providers_app_session_factory, monkeypatch):
+    async def test_endpoint_follows_written_override(self, tmp_path, custom_providers_app_session_factory, monkeypatch):
         """AC：对自定义模型写入覆盖后，该接口返回值随之变化。"""
         async with custom_providers_app_session_factory() as db_session:
             pid = await TestResolverReturnsEffectiveCapabilities._seed(
@@ -1051,7 +1053,7 @@ class TestVideoCapabilitiesEndpoint:
             )
 
         with self._client(
-            monkeypatch, custom_providers_app_session_factory, pid, model_id=LAST_FRAME_MODEL
+            monkeypatch, tmp_path, custom_providers_app_session_factory, pid, model_id=LAST_FRAME_MODEL
         ) as capability_client:
             body = capability_client.get("/api/v1/projects/demo/video-capabilities").json()
 

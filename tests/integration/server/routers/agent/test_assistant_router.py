@@ -8,7 +8,6 @@ from lib.agent.session_config import (
     MissingAgentConnectionError,
     UnsupportedAgentReasoningEffortError,
 )
-from lib.i18n import _ as translate
 from server.agent_runtime.driver import CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.service import SessionSupersededError
 from server.agent_runtime.session_manager import (
@@ -138,6 +137,8 @@ class _FakeService:
             )
         if model == "history-locked":
             raise SessionTranscriptTransferError("The original Claude transcript is unavailable")
+        if model and model.startswith("unsupported:"):
+            raise CapabilityUnsupportedError(model.split(":", 1)[1], engine_kind="codex")
         if model == "boom":
             raise SessionConfigSwitchError("switch failed: api_key=secret-value")
         return {
@@ -454,11 +455,24 @@ class TestAssistantRouter:
 
 
 @pytest.mark.parametrize("locale", ["zh", "en", "vi", "ru"])
-def test_capability_errors_render_product_wording_not_internal_identifiers(locale: str) -> None:
-    for capability in [*assistant._CAPABILITY_ERROR_KEYS, "some_future_capability"]:
-        err = assistant._capability_unsupported(CapabilityUnsupportedError(capability, engine_kind="codex"))
-        rendered = translate(err.key, locale=locale, **err.params)
-        assert err.status_code == 422
-        assert "codex" in rendered
-        assert "_" not in rendered
-        assert "{" not in rendered
+def test_capability_errors_render_product_wording_not_internal_identifiers(monkeypatch, locale: str) -> None:
+    fake = _FakeService()
+    monkeypatch.setattr(assistant, "get_assistant_service", lambda: fake)
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
+    app.include_router(
+        assistant.router, prefix="/api/v1/projects/{project_name}/assistant", dependencies=AUTH_DEPENDENCIES
+    )
+    register_error_handlers(app)
+    with TestClient(app) as client:
+        for capability in ("cold_resume", "native_fork", "queue_withdrawal", "interrupt", "some_future_capability"):
+            resp = client.patch(
+                f"{PREFIX}/sessions/session-1/config",
+                json={"model": f"unsupported:{capability}"},
+                headers={"Accept-Language": locale},
+            )
+            assert resp.status_code == 422, resp.text
+            rendered = resp.json()["detail"]
+            assert "codex" in rendered
+            assert "_" not in rendered
+            assert "{" not in rendered
