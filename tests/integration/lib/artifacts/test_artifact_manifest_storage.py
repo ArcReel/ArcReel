@@ -1855,3 +1855,44 @@ def test_put_entry_skips_full_serialization_and_rewrite_when_entry_unchanged(
     assert adapter.put_entry(key, updated_entry) is True
     assert serialize_calls == 1
     assert adapter.get_entry(key) == updated_entry
+
+
+def test_put_entry_canonicalizes_valid_noncanonical_manifest_before_fast_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import lib.artifacts.manifest_storage as manifest_storage_mod
+
+    project = tmp_path / "project"
+    (project / "videos").mkdir(parents=True)
+    (project / "videos" / "E1S01.mp4").write_bytes(b"video-bytes")
+    adapter = ProjectArtifactManifestAdapter(project)
+    key = ArtifactKey.episode_video(1, "E1S01")
+    entry = ArtifactManifestEntry(
+        artifact_path="videos/E1S01.mp4",
+        basis_digest=ArtifactBasis.build("video", kind_version=1, inputs={"episode": 1}).digest,
+    )
+    assert adapter.put_entry(key, entry) is True
+
+    manifest_path = project / MANIFEST_FILENAME
+    canonical_bytes = manifest_path.read_bytes()
+    compact_bytes = json.dumps(json.loads(canonical_bytes), separators=(",", ":")).encode("utf-8")
+    assert compact_bytes != canonical_bytes
+    manifest_path.write_bytes(compact_bytes)
+
+    # First put on noncanonical compact JSON must canonicalize and return True.
+    assert adapter.put_entry(key, entry) is True
+    assert manifest_path.read_bytes() == canonical_bytes
+
+    # Subsequent unchanged put on canonical bytes takes the O(1) fast path without full serialization.
+    serialize_calls = 0
+    real_serialize = manifest_storage_mod.serialize_manifest
+
+    def counting_serialize(entries):
+        nonlocal serialize_calls
+        serialize_calls += 1
+        return real_serialize(entries)
+
+    monkeypatch.setattr(manifest_storage_mod, "serialize_manifest", counting_serialize)
+    assert adapter.put_entry(key, entry) is False
+    assert serialize_calls == 0

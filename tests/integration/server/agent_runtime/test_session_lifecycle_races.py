@@ -12,7 +12,7 @@ from server.agent_runtime.driver import EngineAccountMismatchError
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, resolve_claude_cli_path
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
-from server.agent_runtime.session_manager import SessionCapacityError
+from server.agent_runtime.session_manager import SessionBusyError, SessionCapacityError
 from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
 from tests.integration.server.agent_runtime.test_session_delivery_consistency import wait_message
 from tests.unit.server.agent_runtime.cli_process_support import (
@@ -268,5 +268,105 @@ async def test_saved_session_concurrency_and_cleanup_delay_settings_apply_dynami
             assert second in manager.sessions
     finally:
         release.set()
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_malformed_overflow_context_usage_does_not_fail_completed_session(tmp_path):
+    async def turn(ctx: FakeTurnContext):
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    class _OverflowContextDriver(FakeEngineDriver):
+        async def open_session(self, spec):
+            handle = await super().open_session(spec)
+
+            async def _overflow_usage():
+                return {"totalTokens": 10**400, "maxTokens": 200000, "percentage": 50.0}
+
+            handle.get_context_usage = _overflow_usage
+            return handle
+
+    driver = _OverflowContextDriver(turn_handler=turn)
+    engine, _factory, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    try:
+        async with asyncio.timeout(5), manager.stream_messages("overflow-usage") as stream:
+            await service.meta_store.create("demo", "overflow-usage")
+            await service.send_or_create("demo", "hello", session_id="overflow-usage")
+            status_msg = await wait_message(stream, "runtime_status", status="completed")
+            assert status_msg["status"] == "completed"
+            assert await manager.get_status("overflow-usage") == "completed"
+            assert "overflow-usage" in manager.sessions
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_reconnect_config_switch_preserves_original_when_engine_starts_running_during_startup(tmp_path):
+    first_done = asyncio.Event()
+    candidate_opening = asyncio.Event()
+    release_candidate = asyncio.Event()
+    opened_handles: list[object] = []
+    closed_handles: list[object] = []
+
+    async def turn(ctx: FakeTurnContext):
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        first_done.set()
+
+    class _SlowReconnectDriver(FakeEngineDriver):
+        async def open_session(self, spec):
+            if len(opened_handles) >= 1:
+                candidate_opening.set()
+                await release_candidate.wait()
+            handle = await super().open_session(spec)
+            orig_close = handle.close
+
+            async def _tracked_close(*, interrupt_first: bool = False) -> None:
+                closed_handles.append(handle)
+                await orig_close(interrupt_first=interrupt_first)
+
+            handle.close = _tracked_close
+            opened_handles.append(handle)
+            return handle
+
+    driver = _SlowReconnectDriver(turn_handler=turn)
+    engine, _factory, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    try:
+        async with asyncio.timeout(5), manager.stream_messages("reconnect-race") as stream:
+            await service.meta_store.create("demo", "reconnect-race")
+            await service.send_or_create("demo", "first", session_id="reconnect-race")
+            await first_done.wait()
+            await wait_message(stream, "runtime_status", status="completed")
+
+            original_handle = driver.handles[0]
+            autonomous_running = asyncio.Event()
+            manager.set_autonomous_turn_listener(lambda _project, _sid: autonomous_running.set())
+            switch_task = asyncio.create_task(
+                service.update_session_config(
+                    "demo",
+                    "reconnect-race",
+                    reasoning_effort_provided=True,
+                    reasoning_effort="high",
+                )
+            )
+            await candidate_opening.wait()
+            # Simulate the original engine starting a turn while the candidate driver is opening.
+            original_handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
+            await autonomous_running.wait()
+            release_candidate.set()
+
+            with pytest.raises(SessionBusyError):
+                await switch_task
+
+            assert manager.sessions["reconnect-race"].handle is original_handle
+            assert await manager.get_status("reconnect-race") == "running"
+            assert len(driver.handles) == 2
+            assert driver.handles[1] in closed_handles
+            assert original_handle not in closed_handles
+    finally:
+        release_candidate.set()
         await service.shutdown()
         await engine.dispose()

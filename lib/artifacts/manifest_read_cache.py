@@ -87,6 +87,7 @@ class ManifestReadCache:
         self._read_locks: WeakValueDictionary[ManifestFileIdentity, threading.Lock] = WeakValueDictionary()
         self._limit = limit
         self._slots: OrderedDict[tuple[int, int], ManifestCacheSlot] = OrderedDict()
+        self._canonical_raw: OrderedDict[tuple[int, int], bytes] = OrderedDict()
         self._lock = threading.Lock()
 
     def read_lock(self, identity: ManifestFileIdentity) -> threading.Lock:
@@ -107,13 +108,30 @@ class ManifestReadCache:
             while len(self._slots) > self._limit:
                 self._slots.popitem(last=False)
 
+    def is_canonical_bytes(self, project: tuple[int, int], raw: bytes) -> bool:
+        with self._lock:
+            cached = self._canonical_raw.get(project)
+            if cached is not None and cached == raw:
+                self._canonical_raw.move_to_end(project)
+                return True
+            return False
+
+    def mark_canonical_bytes(self, project: tuple[int, int], raw: bytes) -> None:
+        with self._lock:
+            self._canonical_raw[project] = raw
+            self._canonical_raw.move_to_end(project)
+            while len(self._canonical_raw) > self._limit:
+                self._canonical_raw.popitem(last=False)
+
     def discard(self, project: tuple[int, int]) -> None:
         with self._lock:
             self._slots.pop(project, None)
+            self._canonical_raw.pop(project, None)
 
     def clear(self) -> None:
         with self._lock:
             self._slots.clear()
+            self._canonical_raw.clear()
 
 
 _MANIFEST_READ_CACHE_SLOT = "manifest_read_cache"

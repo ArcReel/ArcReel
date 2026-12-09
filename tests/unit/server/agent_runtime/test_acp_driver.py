@@ -238,6 +238,8 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
 
     entered = asyncio.Event()
     stalled_cancel_write = asyncio.Event()
+    cancel_replies: list[dict[str, object]] = []
+    approval_tasks: list[asyncio.Task[object]] = []
 
     class _FakeStdin:
         def __init__(self, stdout: asyncio.StreamReader) -> None:
@@ -277,6 +279,7 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
                         }
                     )
                 elif msg.get("id") == 7 and isinstance(msg.get("result"), dict):
+                    cancel_replies.append(msg)
                     stalled_cancel_write.set()
 
         def _push(self, payload: dict[str, object]) -> None:
@@ -324,6 +327,9 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
         return fake_proc
 
     async def pending_approval(_req: ApprovalRequest) -> ApprovalResolution:
+        current = asyncio.current_task()
+        assert current is not None
+        approval_tasks.append(current)
         entered.set()
         await asyncio.Event().wait()
         return ApprovalResolution(decision="deny")
@@ -353,3 +359,6 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
     async with asyncio.timeout(5):
         await handle.close()
     assert stalled_cancel_write.is_set()
+    assert cancel_replies == [{"jsonrpc": "2.0", "id": 7, "result": {"outcome": {"outcome": "cancelled"}}}]
+    assert len(approval_tasks) == 1
+    assert approval_tasks[0].cancelled()

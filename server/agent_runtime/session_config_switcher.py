@@ -82,6 +82,7 @@ class SessionConfigSwitcher:
         managed = self._host.sessions.get(session_id)
         if managed is not None and not managed.can_evict():
             raise SessionBusyError(f"session {session_id} is busy")
+        initial_epoch = managed._running_epoch if managed is not None else None
 
         runtime_source, settings = await self._host._lifecycle.load_runtime_source_and_settings(
             source_kind=target_source_kind,
@@ -206,6 +207,7 @@ class SessionConfigSwitcher:
             session_id=session_id,
             meta=meta,
             managed=managed,
+            initial_epoch=initial_epoch,
             new_managed=new_managed,
             switch_mode=switch_mode,
             runtime_source=runtime_source,
@@ -440,6 +442,7 @@ class SessionConfigSwitcher:
         session_id: str,
         meta: SessionMeta,
         managed: ManagedSession | None,
+        initial_epoch: int | None,
         new_managed: ManagedSession | None,
         switch_mode: SwitchMode,
         runtime_source: ResolvedRuntimeSource,
@@ -462,6 +465,15 @@ class SessionConfigSwitcher:
         final_namespace = api_binding.state_namespace if api_binding is not None else None
         try:
             async with managed.send_lock if managed is not None else contextlib.nullcontext():
+                if managed is not None:
+                    if (
+                        self._host.sessions.get(session_id) is not managed
+                        or managed._running_epoch != initial_epoch
+                        or not managed.can_evict()
+                    ):
+                        raise SessionBusyError(f"session {session_id} became busy during config switch")
+                elif self._host.sessions.get(session_id) is not None:
+                    raise SessionBusyError(f"session {session_id} became active during config switch")
                 updated = await self._host.meta_store.update_config(
                     session_id,
                     source_kind=target_source_kind,
@@ -502,8 +514,10 @@ class SessionConfigSwitcher:
         except BaseException as exc:
             if new_managed is not None:
                 await self._host._lifecycle.teardown_managed(new_managed)
-            elif managed is not None and switch_mode == "hot":
+            elif managed is not None and switch_mode == "hot" and not isinstance(exc, SessionBusyError):
                 await self._host._lifecycle.close_session(session_id, reason="config commit failed")
+            if isinstance(exc, SessionBusyError):
+                raise
             if isinstance(exc, Exception):
                 raise make_agent_startup_error(
                     exc, project_name=meta.project_name, session_id=session_id, sdk_stderr=""

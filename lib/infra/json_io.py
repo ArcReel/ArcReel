@@ -47,6 +47,11 @@ def load_json_or_none(path: Path) -> Any | None:
         return None
 
 
+def serialize_json_bytes(data: Any) -> bytes:
+    """Serialize JSON matching ``atomic_write_json``'s exact platform byte layout."""
+    return json.dumps(data, ensure_ascii=False, indent=2).replace("\n", os.linesep).encode("utf-8")
+
+
 def atomic_write_json(path: Path, data: Any) -> None:
     """同目录 tempfile + os.replace 原子写入 JSON。
 

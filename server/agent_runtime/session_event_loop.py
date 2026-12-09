@@ -238,7 +238,7 @@ class SessionEventLoop:
                 async with asyncio.timeout(2.0):
                     raw_usage = await handle.get_context_usage()
                 snap = snapshot_from_sdk_context_usage(raw_usage, fallback_model=model)
-            except EngineError, OSError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError:
+            except EngineError, OSError, TimeoutError, RuntimeError, ValueError, TypeError, KeyError, ArithmeticError:
                 logger.debug("采集空闲上下文用量失败 session_id=%s", managed.session_id, exc_info=True)
         async with managed.send_lock:
             resident = self._host.sessions.get(managed.session_id)

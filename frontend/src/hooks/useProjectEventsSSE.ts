@@ -2,7 +2,7 @@ import { startTransition, useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation } from "wouter";
 import { API } from "@/api";
-import { hasRegisteredUnsavedChanges } from "@/utils/leave-guard-bridge";
+import { useHasUnsavedChanges } from "@/hooks/leave-guard-context";
 import type { SseStreamHandle } from "@/utils/sse-stream";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -229,8 +229,8 @@ function getPrimaryGroupTarget(
   return primaryChange ? buildNotificationTarget(primaryChange) : null;
 }
 
-function isWorkspaceEditing(): boolean {
-  if (hasRegisteredUnsavedChanges()) return true;
+function isWorkspaceEditing(hasUnsavedChanges: () => boolean): boolean {
+  if (hasUnsavedChanges()) return true;
   const active = document.activeElement;
   if (active instanceof HTMLElement) {
     const tagName = active.tagName.toLowerCase();
@@ -291,6 +291,11 @@ export function useProjectEventsSSE(projectName?: string | null): void {
     tEventsRef.current = tEvents;
   }, [tEvents]);
   const [, setLocation] = useLocation();
+  const hasUnsavedChanges = useHasUnsavedChanges();
+  const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
+  useEffect(() => {
+    hasUnsavedChangesRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
   const invalidateEntities = useAppStore((s) => s.invalidateEntities);
   const triggerScrollTo = useAppStore((s) => s.triggerScrollTo);
   const clearScrollTarget = useAppStore((s) => s.clearScrollTarget);
@@ -326,7 +331,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
     const target = queuedFocusRef.current;
     if (!target) return;
     queuedFocusRef.current = null;
-    if (isWorkspaceEditing()) {
+    if (isWorkspaceEditing(hasUnsavedChangesRef.current)) {
       return;
     }
     executeFocus(target);
@@ -621,7 +626,9 @@ export function useProjectEventsSSE(projectName?: string | null): void {
               })
               .find(Boolean) ?? null;
 
-          if (!isDocumentHidden()) queuedFocusRef.current = isWorkspaceEditing() ? null : nextFocusTarget;
+          if (!isDocumentHidden()) {
+            queuedFocusRef.current = isWorkspaceEditing(hasUnsavedChangesRef.current) ? null : nextFocusTarget;
+          }
         }
 
         const deliverNotifications = () => {

@@ -244,7 +244,14 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
 
   // 2. Open project trash tab, reload to verify persistence, restore the character, and verify reload readback.
   const fileSections = page.getByRole("tablist", { name: "文件视图分区" });
+  const initialFileView = page.waitForResponse(
+    (resp) =>
+      resp.request().method() === "GET" &&
+      new URL(resp.url()).pathname === `${API}/projects/${projectName}/file-view` &&
+      resp.status() === 200,
+  );
   await page.goto(`/app/projects/${projectName}/settings?tab=files`);
+  await initialFileView;
   await expect(fileSections).toBeVisible();
   const reloadedFileView = page.waitForResponse(
     (resp) =>

@@ -1,7 +1,6 @@
 """Project/version adapter for the unified speech presentation read model."""
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -19,7 +18,7 @@ from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionMan
 from lib.generation.generation_admission import generation_admission_lock
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.content_digest import unprefixed
-from lib.infra.json_io import atomic_write_bytes
+from lib.infra.json_io import atomic_write_bytes, serialize_json_bytes
 from lib.infra.path_safety import safe_join
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
@@ -727,17 +726,17 @@ class PresentationReadModelService:
             subtitle_artifact_path=subtitle_path,
             presentation_artifact_path=presentation_path,
         )
-        subtitle_bytes = _serialize_json_bytes(presentation.subtitle_artifact_dict())
-        presentation_bytes = _serialize_json_bytes(committed.to_dict())
-        subtitle_written = False
-        presentation_written = False
+        subtitle_bytes = serialize_json_bytes(presentation.subtitle_artifact_dict())
+        presentation_bytes = serialize_json_bytes(committed.to_dict())
+        subtitle_attempted = False
+        presentation_attempted = False
         try:
             if subtitle_snapshot != subtitle_bytes:
+                subtitle_attempted = True
                 atomic_write_bytes(subtitle_file, subtitle_bytes)
-                subtitle_written = True
             if presentation_snapshot != presentation_bytes:
+                presentation_attempted = True
                 atomic_write_bytes(presentation_file, presentation_bytes)
-                presentation_written = True
             manifest = ArtifactManifest(adapter)
             manifest.register(
                 subtitle_key,
@@ -751,10 +750,10 @@ class PresentationReadModelService:
             )
         except BaseException:
             try:
-                if subtitle_written:
-                    _restore_file(subtitle_file, subtitle_snapshot)
-                if presentation_written:
-                    _restore_file(presentation_file, presentation_snapshot)
+                if subtitle_attempted:
+                    _restore_file_if_changed(subtitle_file, subtitle_snapshot)
+                if presentation_attempted:
+                    _restore_file_if_changed(presentation_file, presentation_snapshot)
                 _restore_entry(adapter, subtitle_key, prior_subtitle_entry)
                 _restore_entry(adapter, presentation_key, prior_presentation_entry)
             except BaseException as rollback_error:
@@ -786,9 +785,10 @@ def _presentation_restore_target(
     return parse_typed_media_version_record(resource_type, record)
 
 
-def _serialize_json_bytes(data: Any) -> bytes:
-    """Match ``atomic_write_json`` byte layout so unchanged files skip rewrite."""
-    return json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+def _restore_file_if_changed(path: Path, snapshot: bytes | None) -> None:
+    current = path.read_bytes() if path.is_file() else None
+    if current != snapshot:
+        _restore_file(path, snapshot)
 
 
 def _restore_file(path: Path, snapshot: bytes | None) -> None:
