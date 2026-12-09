@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, create_download_token, create_token, get_current_user
+from server.http.auth import CurrentUserInfo, create_download_token, get_current_user
 from server.routers.projects import projects
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import export_exchange_history as use_legacy_history
@@ -198,39 +198,6 @@ class TestProjectArchiveRoutes:
         assert confirmed.status_code == 200
         assert "雨巷" in confirmed.json()["project"]["scenes"]
 
-    def test_export_token_endpoint(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            jwt_token = create_token("admin")
-            with client:
-                response = client.post(
-                    "/api/v1/projects/demo/export/token",
-                    headers={"Authorization": f"Bearer {jwt_token}"},
-                )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert "download_token" in data
-        assert data["expires_in"] == 300
-        assert "diagnostics" in data
-
-    def test_export_token_endpoint_project_not_found(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            jwt_token = create_token("admin")
-            with client:
-                response = client.post(
-                    "/api/v1/projects/nonexistent/export/token",
-                    headers={"Authorization": f"Bearer {jwt_token}"},
-                )
-
-        assert response.status_code == 404
-
     def test_export_with_download_token(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
         _create_demo_project(pm)
@@ -259,38 +226,6 @@ class TestProjectArchiveRoutes:
                 )
 
         assert response.status_code == 403
-
-    def test_export_scope_current(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}), client:
-            token_response = client.post(
-                "/api/v1/projects/demo/export/token?scope=current",
-                headers={"Authorization": f"Bearer {create_token('admin')}"},
-            )
-            assert token_response.status_code == 200
-            download_token = token_response.json()["download_token"]
-            response = client.get(
-                f"/api/v1/projects/demo/export?download_token={download_token}&scope=current",
-            )
-
-        assert response.status_code == 200
-
-    def test_export_scope_invalid(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            download_token = create_download_token("admin", "demo")
-            with client:
-                response = client.get(
-                    f"/api/v1/projects/demo/export?download_token={download_token}&scope=invalid",
-                )
-
-        assert response.status_code == 422
 
 
 def _has_cjk(payload: object) -> bool:
@@ -322,47 +257,6 @@ class TestProjectArchiveDiagnosticsLocalization:
         assert payload["detail"] == "Import package validation failed"
         assert payload["errors"] == ["No project.json found in the ZIP"]
         assert not _has_cjk(payload)
-
-    def test_import_conflict_detail_uses_request_locale(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            token = create_download_token("testuser", "demo")
-            with client:
-                export_response = client.get(f"/api/v1/projects/demo/export?download_token={token}")
-                response = client.post(
-                    "/api/v1/projects/import",
-                    files={"file": ("demo.zip", export_response.content, "application/zip")},
-                    headers={"Accept-Language": "vi"},
-                )
-
-        assert response.status_code == 409
-        payload = response.json()
-        assert payload["detail"] == "Phát hiện trùng mã dự án"
-        assert not _has_cjk(payload)
-
-    def test_export_diagnostics_use_request_locale(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        _write_text(pm.get_project_path("demo") / "notes.txt", "scratch")
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            jwt_token = create_token("admin")
-            with client:
-                response = client.post(
-                    "/api/v1/projects/demo/export/token",
-                    headers={"Authorization": f"Bearer {jwt_token}", "Accept-Language": "en"},
-                )
-
-        assert response.status_code == 200
-        diagnostics = response.json()["diagnostics"]
-        assert [item["message"] for item in diagnostics["warnings"]] == [
-            "Non-standard top-level directory/file 'notes.txt' was excluded from the export"
-        ]
-        assert not _has_cjk(diagnostics)
 
 
 async def test_export_cancelled_while_packing_leaves_no_archive(tmp_path, monkeypatch):

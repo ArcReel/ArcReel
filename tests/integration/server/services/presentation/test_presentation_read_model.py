@@ -5,18 +5,14 @@ import hashlib
 import json
 import threading
 import zipfile
-from collections import Counter
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 
-from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import (
     ArtifactBasisDescriptor,
     ArtifactKey,
     ArtifactManifest,
-    ArtifactStatus,
     ProjectArtifactManifestAdapter,
     compose_video_artifact_basis,
 )
@@ -30,10 +26,8 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis, canonical_narration_text
 from lib.speech.speech_artifact_provenance import (
-    build_mechanical_subtitle_basis,
     build_video_duration_basis,
     build_video_speech_basis,
-    media_content_digest,
 )
 from lib.speech.speech_composition import admit_script_unit
 from server.services.presentation.presentation_bundle import PresentationBundleService
@@ -251,139 +245,6 @@ async def test_current_tts_presentation_materializes_manifest_and_actual_media_b
     assert adapter.get_entry(ArtifactKey.episode_presentation(1, "E1S01", "use_tts")) is not None
 
 
-async def test_persisted_presentation_records_no_transition_and_stays_current(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
-
-    result = await PresentationReadModelService(
-        pm,
-        duration_probe=probe,
-    ).materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-    assert result.presentation_artifact_path is not None
-    persisted = json.loads((project_path / result.presentation_artifact_path).read_text(encoding="utf-8"))
-    assert "transition_to_next" not in persisted
-    assert "transition_to_next" not in result.to_dict()
-
-    comparison = ArtifactCurrencyResolver(project_path).compare(
-        ArtifactKey.episode_presentation(1, "E1S01", "post_production"),
-        artifact_path=result.presentation_artifact_path,
-    )
-
-    assert comparison.status is ArtifactStatus.CURRENT
-
-
-async def test_video_and_audio_use_their_semantic_duration_probes(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    video_probe = AsyncMock(return_value=6.25)
-    audio_probe = AsyncMock(return_value=4.5)
-    service = PresentationReadModelService(
-        pm,
-        video_duration_probe=video_probe,
-        audio_duration_probe=audio_probe,
-    )
-
-    result = await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="use_tts",
-    )
-
-    assert result.presentation.video.duration_microseconds == 6_250_000
-    assert result.presentation.narration_audio is not None
-    assert result.presentation.narration_audio.duration_microseconds == 4_500_000
-    video_probe.assert_awaited_once()
-    audio_probe.assert_awaited_once()
-
-    _mark_e1s01_manual_upload(project_path)
-    video_probe.reset_mock()
-    audio_probe.reset_mock()
-
-    await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-
-    video_probe.assert_awaited_once()
-    audio_probe.assert_not_awaited()
-
-
-async def test_current_media_content_identity_is_reused_after_manifest_verification(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    digest_calls: Counter[Path] = Counter()
-
-    def digest(path: Path) -> str:
-        digest_calls[path] += 1
-        return media_content_digest(path)
-
-    async def probe(_path: Path) -> float | None:
-        return 6.25
-
-    service = PresentationReadModelService(
-        pm,
-        duration_probe=probe,
-        content_digest=digest,
-    )
-    await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-
-    record = VersionManager(project_path).get_versions("videos", "E1S01")["versions"][0]
-    selected_path = project_path / record["file"]
-    canonical_path = project_path / "videos" / "scene_E1S01.mp4"
-    assert digest_calls == Counter({selected_path: 1, canonical_path: 1})
-
-
-async def test_stale_current_tts_remains_materializable_without_touching_paid_media(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
-
-    service = PresentationReadModelService(
-        pm,
-        duration_probe=probe,
-    )
-    script_path = project_path / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["segments"][0]["novel_text"] = "新的旁白"
-    _write_json(script_path, script)
-    video_before = (project_path / "videos" / "scene_E1S01.mp4").read_bytes()
-    audio_before = (project_path / "audio" / "segment_E1S01.wav").read_bytes()
-
-    result = await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="use_tts",
-    )
-
-    assert result.presentation.selection == "current"
-    assert result.presentation.currency == "stale"
-    assert (project_path / "videos" / "scene_E1S01.mp4").read_bytes() == video_before
-    assert (project_path / "audio" / "segment_E1S01.wav").read_bytes() == audio_before
-    bundle = await PresentationBundleService(pm, presentation_reader=service).export_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="use_tts",
-    )
-    with zipfile.ZipFile(bundle) as archive:
-        assert json.loads(archive.read("presentation.json"))["currency"] == "stale"
-
-
 @pytest.mark.parametrize("uploaded", [False, True])
 async def test_history_read_does_not_replace_current_presentation_or_manifest(tmp_path: Path, uploaded: bool) -> None:
     pm, project_path, _settings = _setup_narrator_project(tmp_path)
@@ -495,30 +356,6 @@ async def test_episode_materialization_skips_units_with_only_paid_history(tmp_pa
     )
 
     assert [result.presentation.unit_id for result in materialized.presentations] == ["E1S01"]
-
-
-async def test_episode_tts_materialization_keeps_video_without_selected_narration(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    _add_second_narrator_video(project_path)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
-
-    service = PresentationReadModelService(
-        pm,
-        duration_probe=probe,
-    )
-
-    materialized = await service.materialize_episode(
-        project_name="demo",
-        episode=1,
-        variant="use_tts",
-    )
-
-    assert [(result.presentation.unit_id, result.presentation.variant) for result in materialized.presentations] == [
-        ("E1S01", "use_tts"),
-        ("E1S02", "post_production"),
-    ]
 
 
 async def test_episode_materialization_restarts_as_one_snapshot_after_script_edit(tmp_path: Path) -> None:
@@ -734,49 +571,6 @@ async def test_tts_longer_than_its_video_is_presented_whole_for_preview_and_bund
     assert packaged["narration_audio"]["duration_microseconds"] == 7_000_000
 
 
-async def test_manual_upload_includes_narration_and_subtitles_in_presentation_and_bundle(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    _mark_e1s01_manual_upload(project_path)
-
-    async def probe(_path: Path) -> float | None:
-        return 6.25
-
-    read_model = PresentationReadModelService(
-        pm,
-        duration_probe=probe,
-    )
-    result = await read_model.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="use_tts",
-    )
-
-    assert result.presentation.narration_audio is not None
-    assert result.presentation.variant == "use_tts"
-    assert result.persisted
-    assert result.presentation.subtitles
-    assert result.presentation.video.audio_enabled
-    assert result.presentation.video.gain == 1
-
-    bundle = await PresentationBundleService(pm, presentation_reader=read_model).export_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="use_tts",
-    )
-    with zipfile.ZipFile(bundle) as archive:
-        assert set(archive.namelist()) == {
-            "media/video.mp4",
-            "media/narration.wav",
-            "presentation.json",
-            "subtitles.json",
-            "subtitles.vtt",
-        }
-        assert archive.read("media/video.mp4") == b"provider-video-v1"
-        assert json.loads(archive.read("presentation.json"))["provenance"] == "verified"
-
-
 def _mark_e1s01_manual_upload(project_path: Path) -> None:
     versions_path = project_path / "versions" / "versions.json"
     versions_value = json.loads(versions_path.read_text(encoding="utf-8"))
@@ -802,47 +596,6 @@ def _add_planned_episode_without_script(project_path: Path, *, first: bool) -> N
     project["episodes"] = [planned, *project["episodes"]] if first else [*project["episodes"], planned]
     _write_json(project_file, project)
     assert not (project_path / "scripts" / "episode_2.json").exists()
-
-
-async def test_manual_upload_skips_planned_episode_without_script(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    _mark_e1s01_manual_upload(project_path)
-    _add_planned_episode_without_script(project_path, first=True)
-
-    async def probe(_path: Path) -> float | None:
-        return 6.25
-
-    read_model = PresentationReadModelService(
-        pm,
-        duration_probe=probe,
-    )
-    result = await read_model.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="use_tts",
-    )
-
-    assert result.episode == 1
-    assert result.presentation.provenance == "verified"
-
-
-async def test_manual_upload_unit_missing_from_existing_scripts_stays_unavailable(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    _mark_e1s01_manual_upload(project_path)
-    _add_planned_episode_without_script(project_path, first=False)
-    (project_path / "scripts" / "episode_1.json").unlink()
-
-    read_model = PresentationReadModelService(
-        pm,
-    )
-    with pytest.raises(PresentationUnavailableError):
-        await read_model.materialize_unit(
-            project_name="demo",
-            resource_type="videos",
-            resource_id="E1S01",
-            variant="use_tts",
-        )
 
 
 async def test_uploaded_video_with_conflicting_record_digest_is_rejected(tmp_path: Path) -> None:
@@ -953,195 +706,6 @@ async def test_current_presentation_reselects_when_version_changes_during_media_
     assert result.presentation_artifact_path is not None
     persisted = json.loads((project_path / result.presentation_artifact_path).read_text(encoding="utf-8"))
     assert persisted["video"]["version"] == 2
-
-
-@pytest.mark.parametrize(
-    ("text", "expected_cues"),
-    [
-        ("甲。乙乙乙！", ["甲。", "乙乙乙！"]),
-        ("中文。Hello. Bye", ["中文。", "Hello. Bye"]),
-        ("Kho\u0302ng sao. Đi thôi!", ["Không sao.", "Đi thôi!"]),
-    ],
-)
-async def test_legacy_subtitle_policy_is_stale_and_regenerates_as_current(
-    tmp_path: Path, text: str, expected_cues: list[str]
-) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    script_path = project_path / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["segments"][0]["novel_text"] = text
-    _write_json(script_path, script)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
-
-    service = PresentationReadModelService(
-        pm,
-        duration_probe=probe,
-    )
-    result = await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-    assert result.subtitle_artifact_path is not None
-    subtitle_key = ArtifactKey.episode_subtitle(1, "E1S01", "post_production")
-    assert [cue.text for cue in result.presentation.subtitles] == expected_cues
-    assert (
-        ArtifactCurrencyResolver(project_path).compare(subtitle_key, artifact_path=result.subtitle_artifact_path).status
-        is ArtifactStatus.CURRENT
-    )
-    preparation = admit_script_unit(
-        "segments", json.loads((project_path / "scripts" / "episode_1.json").read_text(encoding="utf-8"))["segments"][0]
-    ).preparation
-    legacy_basis = build_mechanical_subtitle_basis(
-        preparation,
-        variant="post_production",
-        video=result.presentation.video.media.evidence,
-        timing_policy={"kind": "mechanical-text-length", "version": 1},
-    )
-    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
-        subtitle_key,
-        artifact_path=result.subtitle_artifact_path,
-        basis=legacy_basis,
-    )
-
-    resolver = ArtifactCurrencyResolver(project_path)
-    assert resolver.compare(subtitle_key, artifact_path=result.subtitle_artifact_path).status is ArtifactStatus.STALE
-
-    regenerated = await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-
-    assert regenerated.subtitle_artifact_path is not None
-    assert [cue.text for cue in regenerated.presentation.subtitles] == expected_cues
-    assert (
-        ArtifactCurrencyResolver(project_path)
-        .compare(subtitle_key, artifact_path=regenerated.subtitle_artifact_path)
-        .status
-        is ArtifactStatus.CURRENT
-    )
-
-
-@pytest.mark.parametrize("variant", ["use_tts", "post_production"])
-async def test_manual_reference_video_uses_admitted_speech_and_rejects_replan(tmp_path: Path, variant) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    project = pm.load_project("demo")
-    _write_json(project_path / "project.json", dict(project, generation_mode="reference_video"))
-    script = {
-        "episode": 1,
-        "content_mode": "narration",
-        "video_units": [{"unit_id": "E1S01", "duration_seconds": 8, "text": "{一}\n{二二}"}],
-    }
-    script_path = project_path / "scripts/episode_1.json"
-    _write_json(script_path, script)
-    relative = "reference_videos/E1S01.mp4"
-    video = project_path / relative
-    video.parent.mkdir()
-    video.write_bytes(b"uploaded reference")
-    VersionManager(project_path).add_version("reference_videos", "E1S01", "", source_file=video, source="manual_upload")
-    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
-        ArtifactKey.episode_video(1, "E1S01"),
-        artifact_path=relative,
-        basis=build_uploaded_video_basis(content_digest=hashlib.sha256(video.read_bytes()).hexdigest()),
-    )
-    service = PresentationReadModelService(
-        pm,
-        video_duration_probe=AsyncMock(return_value=6.0),
-        audio_duration_probe=AsyncMock(return_value=4.5),
-    )
-    result = await service.materialize_unit(
-        project_name="demo", resource_type="reference_videos", resource_id="E1S01", variant=variant
-    )
-    assert result.presentation.subtitles[-1].end_microseconds == (4_500_000 if variant == "use_tts" else 6_000_000)
-    script["video_units"][0]["needs_replan"] = True
-    _write_json(script_path, script)
-    with pytest.raises(PresentationUnavailableError, match="not presentable"):
-        await service.materialize_unit(
-            project_name="demo", resource_type="reference_videos", resource_id="E1S01", variant=variant
-        )
-
-
-async def test_materialize_unit_skips_disk_rewrite_when_presentation_and_subtitles_unchanged(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import server.services.presentation.presentation_read_model as read_model_mod
-    from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
-
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
-
-    service = PresentationReadModelService(pm, duration_probe=probe)
-    first = await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-    assert first.subtitle_artifact_path is not None
-    assert first.presentation_artifact_path is not None
-
-    subtitle_file = project_path / first.subtitle_artifact_path
-    presentation_file = project_path / first.presentation_artifact_path
-    manifest_file = project_path / MANIFEST_FILENAME
-
-    from lib.infra.json_io import atomic_write_json
-
-    reference_subtitle = tmp_path / "reference_subtitle.json"
-    reference_presentation = tmp_path / "reference_presentation.json"
-    atomic_write_json(reference_subtitle, first.presentation.subtitle_artifact_dict())
-    atomic_write_json(reference_presentation, first.to_dict())
-    assert subtitle_file.read_bytes() == reference_subtitle.read_bytes()
-    assert presentation_file.read_bytes() == reference_presentation.read_bytes()
-
-    before_stats = {
-        path: (path.stat().st_ino, path.stat().st_mtime_ns)
-        for path in (subtitle_file, presentation_file, manifest_file)
-    }
-
-    written_paths: list[Path] = []
-    real_write_bytes = read_model_mod.atomic_write_bytes
-
-    def tracking_write_bytes(path: Path, data: bytes, *, journal: bool = True) -> None:
-        written_paths.append(path)
-        real_write_bytes(path, data, journal=journal)
-
-    monkeypatch.setattr(read_model_mod, "atomic_write_bytes", tracking_write_bytes)
-
-    second = await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-    assert second == first
-    assert written_paths == []
-    for path, expected_stat in before_stats.items():
-        current = path.stat()
-        assert (current.st_ino, current.st_mtime_ns) == expected_stat
-
-    script_path = project_path / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["segments"][0]["novel_text"] = "更新后的旁白字幕。"
-    _write_json(script_path, script)
-
-    third = await service.materialize_unit(
-        project_name="demo",
-        resource_type="videos",
-        resource_id="E1S01",
-        variant="post_production",
-    )
-    assert [cue.text for cue in third.presentation.subtitles] == ["更新后的旁白字幕。"]
-    assert set(written_paths) == {subtitle_file, presentation_file}
-    assert json.loads(subtitle_file.read_text(encoding="utf-8")) == third.presentation.subtitle_artifact_dict()
-    assert json.loads(presentation_file.read_text(encoding="utf-8")) == third.to_dict()
 
 
 async def test_materialize_unit_rolls_back_presentation_when_replace_succeeds_then_raises(

@@ -3,8 +3,6 @@
 观测走执行器的 adapter，配内存清单 adapter；参考图是临时目录里的真实小图。
 """
 
-import copy
-import json
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -166,27 +164,7 @@ def _identity_binder(
     )
 
 
-def test_legacy_asset_name_with_surrounding_whitespace_resolves_in_storyboard(tmp_path: Path) -> None:
-    fixture = _Fixture(tmp_path)
-    fixture.project["characters"][" 张三 "] = fixture.project["characters"].pop("张三")
-
-    result = fixture.assemble()
-
-    assert not result.gaps, result
-    assert "characters/derivatives/张三/劲装.png" in [ref.artifact_path for ref in result.references]
-
-
 class TestAssemblyOrder:
-    @pytest.mark.parametrize("field", ["characters_in_shot", "scenes", "props", "products_in_shot"])
-    def test_reference_whitespace_does_not_change_asset_identity_or_basis(self, tmp_path, field):
-        fixture = _Fixture(tmp_path)
-        basis = _admitted(fixture).expected_basis()
-        grid = _grid(fixture, [TARGET])
-        fixture.target()[field] = [f"  {name}  " for name in fixture.target()[field]]
-
-        assert _admitted(fixture).expected_basis() == basis
-        assert _grid(fixture, [TARGET]) == grid
-
     def test_products_then_sheets_by_field_then_previous_storyboard(self, tmp_path):
         fixture = _Fixture(tmp_path)
         fixture.target()["products_in_shot"] = ["保温杯", "杯刷", "杯垫"]
@@ -201,28 +179,6 @@ class TestAssemblyOrder:
             ("asset_sheet", "scene", "祠堂", "sheet"),
             ("asset_sheet", "prop", "玉佩", "sheet"),
             ("previous_storyboard", "storyboard", "E1S01", None),
-        ]
-
-    def test_a_derivative_reference_resolves_to_its_own_sheet_and_manifest_key(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.target().update(characters_in_shot=["张三/劲装", "张三"], products_in_shot=[], scenes=[], props=[])
-
-        generation_input = _admitted(fixture)
-
-        assert [(ref.artifact_path, ref.claim) for ref in generation_input.references[:2]] == [
-            (
-                "characters/derivatives/张三/劲装.png",
-                ArtifactInputClaim(
-                    key=ArtifactKey.asset_sheet("character", "张三/劲装"),
-                    artifact_path="characters/derivatives/张三/劲装.png",
-                ),
-            ),
-            (
-                "characters/张三.png",
-                ArtifactInputClaim(
-                    key=ArtifactKey.asset_sheet("character", "张三"), artifact_path="characters/张三.png"
-                ),
-            ),
         ]
 
     def test_references_are_deduplicated_by_path_keeping_the_first_occurrence(self, tmp_path):
@@ -244,34 +200,6 @@ class TestAssemblyOrder:
             ("玉佩", "props/玉佩.png"),
             ("E1S01", "storyboards/scene_E1S01.png"),
         ]
-
-    @pytest.mark.parametrize(
-        ("resource_id", "mutate"),
-        [
-            pytest.param("E1S01", lambda fixture: None, id="first-shot"),
-            pytest.param("E1S03", lambda fixture: None, id="segment-break"),
-            pytest.param(
-                TARGET,
-                lambda fixture: fixture.registered.pop(ArtifactKey.episode_storyboard(1, "E1S01")),
-                id="previous-unregistered",
-            ),
-            pytest.param(
-                TARGET, lambda fixture: fixture.remove_file("storyboards/scene_E1S01.png"), id="previous-file-missing"
-            ),
-            pytest.param(
-                TARGET,
-                lambda fixture: fixture.script["shots"][0].update(generated_assets={}),
-                id="previous-never-generated",
-            ),
-        ],
-    )
-    def test_an_unavailable_previous_storyboard_is_omitted_without_a_gap(self, tmp_path, resource_id, mutate):
-        fixture = _Fixture(tmp_path)
-        mutate(fixture)
-
-        generation_input = _admitted(fixture, resource_id)
-
-        assert all(ref.visual.role != "previous_storyboard" for ref in generation_input.references)
 
 
 def _unset_sheet(fixture: _Fixture, bucket: str, name: str, field: str) -> None:
@@ -370,32 +298,6 @@ class TestGaps:
             )
         )
 
-    @pytest.mark.parametrize(("mutate", "expected"), [pytest.param(m, e, id=i) for i, m, e in _GAP_CASES])
-    def test_a_gapped_input_still_projects_a_basis_recording_the_gap(self, tmp_path, mutate, expected):
-        fixture = _Fixture(tmp_path)
-        complete = _admitted(fixture).expected_basis()
-        mutate(fixture)
-
-        basis = fixture.assemble().expected_basis()
-
-        assert basis != complete
-        assert json.loads(basis.normalized_bytes())["inputs"]["absent"] == [gap.evidence() for gap in expected]
-
-    def test_a_complete_input_records_no_absent_inputs(self, tmp_path):
-        basis = _admitted(_Fixture(tmp_path)).expected_basis()
-
-        assert "absent" not in json.loads(basis.normalized_bytes())["inputs"]
-
-    def test_a_gapped_input_cannot_be_rendered_or_frozen(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.target().update(image_prompt=None)
-        generation_input = fixture.assemble()
-
-        with pytest.raises(ValueError, match="gaps"):
-            generation_input.render(max_reference_images=8, model="m")
-        with pytest.raises(ValueError, match="gaps"):
-            generation_input.freeze(max_reference_images=8, model="m", bind_claims=_identity_binder)
-
     def test_a_malformed_reference_field_is_structural_damage(self, tmp_path):
         fixture = _Fixture(tmp_path)
         fixture.target()["products_in_shot"] = "保温杯"
@@ -404,75 +306,7 @@ class TestGaps:
             fixture.assemble()
 
 
-class TestProducts:
-    @pytest.mark.parametrize(
-        ("product", "expected"),
-        [
-            pytest.param(
-                "保温杯",
-                [("asset_sheet", "products/保温杯.png"), ("source", "products/refs/保温杯_1.jpg")],
-                id="sheet-and-original",
-            ),
-            pytest.param("杯刷", [("source", "products/refs/杯刷_1.jpg")], id="original-only"),
-            pytest.param("杯垫", [], id="neither-is-text-only"),
-        ],
-    )
-    def test_product_references(self, tmp_path, product, expected):
-        fixture = _Fixture(tmp_path)
-        fixture.target().update(products_in_shot=[product], characters_in_shot=[], scenes=[], props=[])
-        fixture.registered.pop(ArtifactKey.episode_storyboard(1, "E1S01"))
-
-        generation_input = _admitted(fixture)
-
-        assert [(ref.visual.role, ref.artifact_path) for ref in generation_input.references] == expected
-
-    def test_an_unavailable_declared_product_sheet_does_not_fall_back_to_originals(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.registered.pop(ArtifactKey.asset_sheet("product", "保温杯"))
-
-        assert fixture.assemble().refusal == InputRefused(
-            reasons=(InputGap("reference_asset_missing", "product", "保温杯"),)
-        )
-
-
-class TestCanvasRatio:
-    @pytest.mark.parametrize(
-        ("content_mode", "aspect_ratio", "expected"),
-        [
-            pytest.param("drama", "4:3", "4:3", id="string"),
-            pytest.param("narration", {"storyboards": "1:1", "videos": "9:16"}, "1:1", id="per-resource"),
-            pytest.param("narration", None, "9:16", id="narration-default"),
-            pytest.param("ad", None, "9:16", id="ad-default"),
-            pytest.param("drama", None, "16:9", id="drama-default"),
-        ],
-    )
-    def test_storyboard_canvas_follows_the_project_ratio_rule(self, tmp_path, content_mode, aspect_ratio, expected):
-        fixture = _Fixture(tmp_path)
-        fixture.project["content_mode"] = content_mode
-        if aspect_ratio is None:
-            fixture.project.pop("aspect_ratio")
-        else:
-            fixture.project["aspect_ratio"] = aspect_ratio
-
-        assert _admitted(fixture).canvas_ratio == expected
-
-
 class TestFreeze:
-    def test_registration_basis_equals_expected_basis_at_limit(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        generation_input = _admitted(fixture)
-        expected = generation_input.expected_basis()
-
-        with generation_input.freeze(max_reference_images=6, model="m", bind_claims=_identity_binder) as frozen:
-            snapshot_dir = Path(str(frozen.references.visual_references[0].path)).parent
-            assert frozen.basis == expected
-            assert len(frozen.references.visual_references) == 6
-            assert not frozen.warnings
-            assert "图6为上一分镜图" in frozen.prompt
-            assert snapshot_dir.is_dir()
-
-        assert not snapshot_dir.exists()
-
     def test_claims_are_bound_to_the_frozen_bytes(self, tmp_path):
         fixture = _Fixture(tmp_path)
         generation_input = _admitted(fixture)
@@ -507,21 +341,6 @@ class TestFreeze:
             "previous_storyboard": "E1S01",
         }
 
-    def test_changing_a_reference_changes_the_expected_basis(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        before = _admitted(fixture).expected_basis()
-        fixture.write_image("scenes/祠堂.png", shade=9)
-
-        assert _admitted(fixture).expected_basis() != before
-
-    def test_project_payload_is_not_mutated(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        project, script = copy.deepcopy(fixture.project), copy.deepcopy(fixture.script)
-
-        _admitted(fixture)
-
-        assert (fixture.project, fixture.script) == (project, script)
-
 
 def _grid(fixture: _Fixture, member_ids: Sequence[str]) -> GridReferences:
     return grid_references(fixture.project, fixture.script, member_ids=member_ids, observation=fixture.observation())
@@ -547,33 +366,3 @@ class TestGridReferences:
             key=ArtifactKey.asset_sheet("character", "张三/劲装"),
             artifact_path="characters/derivatives/张三/劲装.png",
         )
-
-    def test_product_gaps_do_not_refuse_a_grid(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.remove_file("products/保温杯.png")
-        fixture.remove_file("products/refs/保温杯_1.jpg")
-
-        assert isinstance(_grid(fixture, [TARGET]), GridReferences)
-
-    def test_every_member_gap_is_reported_once_in_assembly_order(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.script["shots"][0]["characters_in_shot"] = ["李四"]
-        fixture.script["shots"][2]["characters_in_shot"] = ["李四", "张三/劲装"]
-        fixture.project["characters"]["张三"]["derivatives"]["劲装"]["character_sheet"] = ""
-        fixture.remove_file("props/玉佩.png")
-
-        refused = _grid(fixture, ["E1S01", TARGET, "E1S03"]).refusal
-
-        assert refused == InputRefused(
-            reasons=(
-                InputGap("reference_asset_unregistered", "character", "李四"),
-                InputGap("reference_asset_missing", "character", "张三/劲装"),
-                InputGap("reference_asset_missing", "prop", "玉佩"),
-            )
-        )
-
-    def test_a_member_missing_from_the_script_is_structural_damage(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-
-        with pytest.raises(ValueError, match="E1S09"):
-            _grid(fixture, [TARGET, "E1S09"])

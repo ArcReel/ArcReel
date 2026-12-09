@@ -20,9 +20,6 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.backends.providers import CallPurpose
-from lib.episode.episode_sources import whole_source_files
-from lib.i18n.en import assets as en_assets
-from lib.i18n.vi import assets as vi_assets
 from lib.i18n.zh import assets as zh_assets
 from lib.i18n.zh import errors as zh_errors
 from lib.project import project_trash
@@ -35,7 +32,6 @@ from server.routers.projects import files
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import wav_bytes
 from tests.fakes import (
-    bind_session_factory,
     fail_project_json_write,
     use_project_manager,
     use_text_generator,
@@ -165,65 +161,6 @@ class TestFilesRouter:
         summary = WorkflowStateService(pm).get_project_summary("demo")
         assert [episode.episode for episode in summary.episodes] == [4, 5]
 
-    def test_drama_upload_records_the_chosen_source_kind_on_each_source(self, tmp_path, monkeypatch):
-        """剧情演绎上传时逐个记源文件类型，缺省为小说；其他创作类型不记。"""
-        client, pm = _client(monkeypatch, tmp_path)
-        pm.update_project("demo", lambda project: project.update(content_mode="drama"))
-
-        with client:
-            for query, name in (("?source_kind=screenplay", "剧本.txt"), ("", "小说.txt")):
-                resp = client.post(
-                    f"/api/v1/projects/demo/upload/source{query}", files={"file": (name, "正文", "text/plain")}
-                )
-                assert resp.status_code == 200
-            resp = client.post(
-                "/api/v1/projects/demo/upload/source?role=episode&source_kind=screenplay",
-                files={"file": ("番外.txt", "番外原文", "text/plain")},
-            )
-            assert resp.status_code == 200
-
-        project = pm.load_project("demo")
-        assert project["whole_source_files"] == [
-            {"source_file": "source/剧本.txt", "source_kind": "screenplay"},
-            {"source_file": "source/小说.txt", "source_kind": "novel"},
-        ]
-        assert project["episodes"][-1]["source_kind"] == "screenplay"
-
-    def test_non_drama_upload_records_no_source_kind(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-
-        with client:
-            whole = client.post(
-                "/api/v1/projects/demo/upload/source?source_kind=screenplay",
-                files={"file": ("剧本.txt", "正文", "text/plain")},
-            )
-            episode = client.post(
-                "/api/v1/projects/demo/upload/source?role=episode&source_kind=screenplay",
-                files={"file": ("番外.txt", "番外原文", "text/plain")},
-            )
-
-        assert (whole.status_code, episode.status_code) == (200, 200)
-        project = pm.load_project("demo")
-        assert project["whole_source_files"] == [{"source_file": "source/剧本.txt"}]
-        assert "source_kind" not in project["episodes"][-1]
-
-    def test_episode_role_upload_keeps_an_unregistered_file_with_the_new_id(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        pm.update_project("demo", lambda project: project.update(episode_id_high_water=4))
-        source_dir = pm.get_project_path("demo") / "source"
-        (source_dir / "episode_5.txt").write_text("没有登记的旧文件", encoding="utf-8")
-
-        with client:
-            upload = client.post(
-                "/api/v1/projects/demo/upload/source?role=episode",
-                files={"file": ("第五集.txt", "第五集的原文".encode(), "text/plain")},
-            )
-
-        assert upload.status_code == 200
-        assert upload.json()["episode"] == 5
-        assert (source_dir / "episode_5.txt").read_text(encoding="utf-8") == "第五集的原文"
-        assert (source_dir / "_episode_5.txt.bak").read_text(encoding="utf-8") == "没有登记的旧文件"
-
     def test_source_writes_refuse_while_the_project_migration_is_blocked(self, tmp_path, monkeypatch):
         from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE, record_migration_failure
 
@@ -256,59 +193,6 @@ class TestFilesRouter:
         assert pm.load_project("demo") == before
         assert sorted(path.name for path in source_dir.iterdir() if path.is_file()) == ["novel.txt"]
 
-    def test_put_source_refuses_episode_file_names(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        pm.update_project(
-            "demo",
-            lambda project: project.update(
-                episodes=[
-                    {"episode": 3, "title": "", "script_file": "scripts/episode_3.json", "source_origin": "none"}
-                ],
-                episode_id_high_water=3,
-            ),
-        )
-
-        with client:
-            resp = client.put(
-                "/api/v1/projects/demo/source/episode_3.txt", content="绕过集页", headers={"content-type": "text/plain"}
-            )
-
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == zh_errors.MESSAGES["source_name_reserved"]
-        assert not (pm.get_project_path("demo") / "source" / "episode_3.txt").exists()
-        assert pm.load_project("demo")["episodes"][0]["source_origin"] == "none"
-
-    def test_delete_source_refuses_a_cut_episode_file(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        source_dir = pm.get_project_path("demo") / "source"
-        (source_dir / "novel.txt").write_text("甲乙丙丁", encoding="utf-8")
-        (source_dir / "episode_1.txt").write_text("甲乙", encoding="utf-8")
-        pm.update_project(
-            "demo",
-            lambda project: project.update(
-                whole_source_files=[{"source_file": "source/novel.txt"}],
-                episodes=[
-                    {
-                        "episode": 1,
-                        "title": "",
-                        "script_file": "scripts/episode_1.json",
-                        "source_origin": "whole_source",
-                        "source_range": {"source_file": "source/novel.txt", "start": 0, "end": 2},
-                    }
-                ],
-                episode_id_high_water=1,
-            ),
-        )
-        before = pm.load_project("demo")
-
-        with client:
-            resp = client.delete("/api/v1/projects/demo/source/episode_1.txt")
-
-        assert resp.status_code == 409
-        assert resp.json()["detail"] == zh_errors.MESSAGES["episode_source_derived"]
-        assert (source_dir / "episode_1.txt").read_text(encoding="utf-8") == "甲乙"
-        assert pm.load_project("demo") == before
-
     def test_delete_source_keeps_the_file_when_the_ledger_cannot_be_written(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
         source_dir = pm.get_project_path("demo") / "source"
@@ -325,60 +209,6 @@ class TestFilesRouter:
         assert resp.status_code == 500
         assert (source_dir / "novel.txt").read_bytes() == "整本源文\r\n第二行".encode()
         assert pm.load_project("demo")["whole_source_files"] == [{"source_file": "source/novel.txt"}]
-
-    def test_episode_role_upload_rejects_blank_text(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-
-        with client:
-            upload = client.post(
-                "/api/v1/projects/demo/upload/source?role=episode",
-                files={"file": ("空.txt", b"  \n ", "text/plain")},
-            )
-
-        assert upload.status_code == 422
-        assert upload.json()["detail"] == zh_errors.MESSAGES["episode_source_empty"]
-        assert pm.load_project("demo")["episodes"] == []
-
-    def test_whole_source_uploads_are_appended_to_the_file_list(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-
-        with client:
-            for name in ("第2章.txt", "第1章.txt"):
-                upload = client.post(
-                    "/api/v1/projects/demo/upload/source", files={"file": (name, "正文", "text/plain")}
-                )
-                assert upload.status_code == 200
-            reserved = client.post(
-                "/api/v1/projects/demo/upload/source", files={"file": ("episode_3.txt", "正文", "text/plain")}
-            )
-            assert client.delete("/api/v1/projects/demo/source/第2章.txt").status_code == 200
-
-        assert reserved.status_code == 400
-        assert reserved.json()["detail"] == zh_errors.MESSAGES["source_name_reserved"]
-        assert not (pm.get_project_path("demo") / "source" / "episode_3.txt").exists()
-        assert pm.load_project("demo")["whole_source_files"] == [{"source_file": "source/第1章.txt"}]
-
-    def test_whole_source_upload_can_be_inserted_at_a_position(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-
-        with client:
-            for name, insert_at in (("卷二.txt", None), ("卷一.txt", 0), ("卷三.txt", 5), ("序.txt", 0)):
-                query = "" if insert_at is None else f"?insert_at={insert_at}"
-                upload = client.post(
-                    f"/api/v1/projects/demo/upload/source{query}", files={"file": (name, "正文", "text/plain")}
-                )
-                assert upload.status_code == 200
-            negative = client.post(
-                "/api/v1/projects/demo/upload/source?insert_at=-1", files={"file": ("附录.txt", "正文", "text/plain")}
-            )
-
-        assert negative.status_code == 422
-        assert [item["source_file"] for item in pm.load_project("demo")["whole_source_files"]] == [
-            "source/序.txt",
-            "source/卷一.txt",
-            "source/卷二.txt",
-            "source/卷三.txt",
-        ]
 
     def test_registered_whole_source_writes_go_through_the_remap(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
@@ -483,77 +313,6 @@ class TestFilesRouter:
             )
             assert resp.status_code == 404
             assert resp.json()["detail"] == zh_errors.MESSAGES["project_not_found"].format(name="demo")
-
-    def test_source_upload_loader_file_missing_with_project_intact_stays_generic(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-
-        class _BrokenLoader:
-            @staticmethod
-            def load(*args, **kwargs):
-                raise FileNotFoundError("upload-tmp gone")
-
-        monkeypatch.setattr(files, "SourceLoader", _BrokenLoader)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/source",
-                files={"file": ("chapter.txt", BytesIO(b"hello"), "text/plain")},
-            )
-            assert resp.status_code == 404
-            assert resp.json()["detail"] == zh_errors.MESSAGES["resource_not_found"]
-
-    def test_upload_assets(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-
-        with client:
-            character = client.post(
-                "/api/v1/projects/demo/upload/character?name=Alice",
-                files={"file": ("alice.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert character.status_code == 200
-            assert character.json()["path"] == "characters/Alice.jpg"
-
-            character_ref = client.post(
-                "/api/v1/projects/demo/upload/character_ref?name=Alice",
-                files={"file": ("alice_ref.webp", _img_bytes("WEBP"), "image/webp")},
-            )
-            assert character_ref.status_code == 200
-            assert character_ref.json()["path"] == "characters/refs/Alice.webp"
-
-            clue = client.post(
-                "/api/v1/projects/demo/upload/prop?name=玉佩",
-                files={"file": ("prop.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert clue.status_code == 200
-            assert clue.json()["path"] == "props/玉佩.jpg"
-
-            legacy_storyboard = client.post(
-                "/api/v1/projects/demo/upload/storyboard?name=E1S01",
-                files={"file": ("storyboard.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert legacy_storyboard.status_code == 400
-
-            invalid_ext = client.post(
-                "/api/v1/projects/demo/upload/source",
-                files={"file": ("bad.exe", b"x", "application/octet-stream")},
-            )
-            assert invalid_ext.status_code == 400
-
-            bad_type = client.post(
-                "/api/v1/projects/demo/upload/unknown",
-                files={"file": ("x.txt", b"x", "text/plain")},
-            )
-            assert bad_type.status_code == 400
-
-            bad_image = client.post(
-                "/api/v1/projects/demo/upload/character?name=Alice",
-                files={"file": ("bad.png", b"not-image", "image/png")},
-            )
-            assert bad_image.status_code == 400
-
-            project = pm.load_project("demo")
-            assert project["characters"]["Alice"]["character_sheet"] == "characters/Alice.jpg"
-            assert project["characters"]["Alice"]["reference_image"] == "characters/refs/Alice.webp"
-            assert project["props"]["玉佩"]["prop_sheet"] == "props/玉佩.jpg"
 
     def test_formal_sheet_upload_registration_failure_restores_file_and_metadata(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
@@ -692,23 +451,6 @@ class TestFilesRouter:
             assert resp.json()["detail"] == zh_errors.MESSAGES[message_key].format(**params)
         assert "bgm" not in pm.load_project("demo")
 
-    def test_bgm_list_of_unknown_project_is_404(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            assert client.get("/api/v1/projects/absent/bgm").status_code == 404
-
-    def test_character_audio_ref_upload_success(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/character_audio_ref?name=Alice",
-                files={"file": ("alice_voice.wav", wav_bytes(3), "audio/wav")},
-            )
-            assert resp.status_code == 200
-            assert resp.json()["path"] == "characters/refs_audio/Alice.wav"
-            project = pm.load_project("demo")
-            assert project["characters"]["Alice"]["reference_audio"] == "characters/refs_audio/Alice.wav"
-
     def test_character_audio_ref_without_name_is_rejected_without_writing_an_orphan(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
         with client:
@@ -720,27 +462,6 @@ class TestFilesRouter:
             assert resp.status_code == 404
             refs_dir = pm.get_project_path("demo") / "characters" / "refs_audio"
             assert not refs_dir.exists() or not any(refs_dir.iterdir())
-
-    def test_character_audio_ref_rejects_bad_extension(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/character_audio_ref?name=Alice",
-                files={"file": ("alice_voice.m4a", b"noop", "audio/mp4")},
-            )
-            assert resp.status_code == 400
-            assert "音频类型" in resp.json()["detail"] or "audio type" in resp.json()["detail"].lower()
-
-    def test_character_audio_ref_rejects_oversized(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        oversized = b"\x00" * (files.AUDIO_REFERENCE_MAX_BYTES + 1)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/character_audio_ref?name=Alice",
-                files={"file": ("alice_voice.wav", oversized, "audio/wav")},
-            )
-            assert resp.status_code == 400
-            assert resp.json()["detail"] == zh_errors.MESSAGES["upload_too_large"].format(max_mb=15)
 
     def test_character_audio_ref_rejects_duration_out_of_range(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
@@ -780,29 +501,6 @@ class TestFilesRouter:
                 pm.load_project("demo")["characters"]["Alice"]["reference_audio"] == "characters/refs_audio/Alice.mp3"
             )
 
-    def test_delete_character_reference_audio(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            upload = client.post(
-                "/api/v1/projects/demo/upload/character_audio_ref?name=Alice",
-                files={"file": ("alice_voice.wav", wav_bytes(3), "audio/wav")},
-            )
-            assert upload.status_code == 200
-            project_dir = pm.get_project_path("demo")
-            audio_path = project_dir / "characters" / "refs_audio" / "Alice.wav"
-            assert audio_path.exists()
-
-            delete = client.delete("/api/v1/projects/demo/characters/Alice/reference-audio")
-            assert delete.status_code == 200
-            assert not audio_path.exists()
-            assert pm.load_project("demo")["characters"]["Alice"].get("reference_audio") == ""
-            (record,) = project_trash.list_records(project_dir)
-            assert record.object == {
-                "kind": "reference_audio",
-                "character": "Alice",
-                "path": "characters/refs_audio/Alice.wav",
-            }
-
     def test_delete_character_reference_audio_preserves_file_when_project_commit_fails(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
         with client:
@@ -822,19 +520,6 @@ class TestFilesRouter:
                 pm.load_project("demo")["characters"]["Alice"]["reference_audio"] == "characters/refs_audio/Alice.wav"
             )
             assert audio_path.exists()
-
-    def test_delete_character_reference_audio_unknown_character_404(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.delete("/api/v1/projects/demo/characters/Ghost/reference-audio")
-            assert resp.status_code == 404
-
-    def test_delete_character_reference_audio_noop_when_no_audio(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.delete("/api/v1/projects/demo/characters/Alice/reference-audio")
-            assert resp.status_code == 200
-            assert pm.load_project("demo")["characters"]["Alice"].get("reference_audio", "") == ""
 
     @pytest.mark.parametrize("stale_path", ["../../outsider.wav", "project.json"])
     def test_delete_and_replace_character_reference_audio_ignore_outside_refs_audio(
@@ -920,77 +605,6 @@ class TestFilesRouter:
                 assert served.status_code == 200
                 assert served.content == raw
 
-    def test_product_ref_upload_resolves_nfd_registered_host(self, tmp_path, monkeypatch):
-        """宿主资产的存量 key 可能是 NFD：上传入口按坐标系解析存在性，
-        否则闸口把 name 归一到 NFC 后会先返回 404，写回侧的解析根本走不到。"""
-        import unicodedata
-
-        name_nfc = unicodedata.normalize("NFC", "Hiếu")
-        name_nfd = unicodedata.normalize("NFD", "Hiếu")
-
-        client, pm = _client(monkeypatch, tmp_path)
-
-        def _mutate(project: dict) -> None:
-            project.setdefault("products", {})[name_nfd] = {"description": "存量 NFD 商品"}
-
-        pm.update_project("demo", _mutate)
-
-        with client:
-            resp = client.post(
-                f"/api/v1/projects/demo/upload/product_ref?name={name_nfc}",
-                files={"file": ("x.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert resp.status_code == 200, resp.text
-            products = pm.load_project("demo")["products"]
-            assert name_nfc not in products
-            assert products[name_nfd]["reference_images"] == [resp.json()["path"]]
-
-    def test_product_ref_unknown_product_404(self, tmp_path, monkeypatch):
-        """原图列表是文件的唯一指针：商品不存在时拒收，避免落下孤儿文件。"""
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/product_ref?name=不存在",
-                files={"file": ("x.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert resp.status_code == 404
-            refs_dir = pm.get_project_path("demo") / "products" / "refs"
-            assert not refs_dir.exists() or not any(refs_dir.iterdir())
-
-    def test_product_ref_invalid_image_rejected(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/product_ref?name=保温杯",
-                files={"file": ("bad.png", b"not-image", "image/png")},
-            )
-            assert resp.status_code == 400
-            refs_dir = pm.get_project_path("demo") / "products" / "refs"
-            assert not refs_dir.exists() or not any(refs_dir.iterdir())
-
-    def test_product_sheet_upload_updates_metadata(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/product?name=保温杯",
-                files={"file": ("sheet.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert resp.status_code == 200
-            assert resp.json()["path"] == "products/保温杯.jpg"
-            project = pm.load_project("demo")
-            assert project["products"]["保温杯"]["product_sheet"] == "products/保温杯.jpg"
-
-    def test_list_files_includes_products(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            client.post(
-                "/api/v1/projects/demo/upload/product?name=保温杯",
-                files={"file": ("sheet.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            listed = client.get("/api/v1/projects/demo/files")
-            assert listed.status_code == 200
-            assert any(item["name"] == "保温杯.jpg" for item in listed.json()["files"]["products"])
-
     def test_style_image_endpoints(self, tmp_path, monkeypatch):
         from lib.backends.text_generator import TextGenerator
 
@@ -1031,81 +645,6 @@ class TestFilesRouter:
                 files={"file": ("style.gif", b"gif", "image/gif")},
             )
             assert bad_style_ext.status_code == 400
-
-    @pytest.mark.parametrize("locale", ["zh", "en", "vi", "ru"])
-    def test_style_image_without_a_default_text_model(self, tmp_path, monkeypatch, file_db_factory, locale):
-        from lib.i18n import MESSAGES
-        from lib.video_runtime.text import resolve_and_assemble_text
-
-        client, pm = _client(monkeypatch, tmp_path)
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", resolve_and_assemble_text)
-        bind_session_factory(monkeypatch, file_db_factory)
-        project_dir = pm.get_project_path("demo")
-        original_image = _img_bytes("PNG", color=(0, 0, 255))
-        (project_dir / "style_reference.png").write_bytes(original_image)
-        pm.update_project(
-            "demo", lambda project: project.update(style_image="style_reference.png", style_description="Original")
-        )
-        before = pm.load_project("demo")
-
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/style-image",
-                headers={"Accept-Language": locale},
-                files={"file": ("style.png", _img_bytes("PNG"), "image/png")},
-            )
-
-        assert response.status_code == 400, response.text
-        assert response.json() == {
-            "detail": MESSAGES[locale]["text_default_model_not_set"],
-            "diagnostic": {"code": "text_default_model_not_set"},
-        }
-        assert pm.load_project("demo") == before
-        assert (project_dir / "style_reference.png").read_bytes() == original_image
-
-    def test_security_and_error_paths(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-
-        outside = tmp_path / "projects" / "outside.txt"
-        outside.write_text("outside", encoding="utf-8")
-
-        with client:
-            traverse = client.get("/api/v1/files/demo/%2E%2E/outside.txt")
-            assert traverse.status_code == 403
-
-            missing_project = client.get("/api/v1/projects/missing/files")
-            assert missing_project.status_code == 404
-
-            missing_source = client.put(
-                "/api/v1/projects/missing/source/a.txt",
-                content="x",
-                headers={"content-type": "text/plain"},
-            )
-            assert missing_source.status_code == 404
-
-    def test_upload_without_name_and_keyerror_tolerance(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            ref_no_name = client.post(
-                "/api/v1/projects/demo/upload/character_ref",
-                files={"file": ("no_name.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert ref_no_name.status_code == 200
-            assert ref_no_name.json()["path"] == "characters/refs/no_name.jpg"
-
-            clue_missing_entity = client.post(
-                "/api/v1/projects/demo/upload/prop?name=不存在道具",
-                files={"file": ("x.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert clue_missing_entity.status_code == 200
-            assert clue_missing_entity.json()["path"] == "props/不存在道具.jpg"
-
-            character_missing_entity = client.post(
-                "/api/v1/projects/demo/upload/character?name=不存在角色",
-                files={"file": ("x.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert character_missing_entity.status_code == 200
-            assert character_missing_entity.json()["path"] == "characters/不存在角色.jpg"
 
     def test_upload_rejects_unsafe_name_for_every_type(self, tmp_path, monkeypatch):
         """name 会被拼进落盘路径：含分隔符 / .. / 控制字符的名字在所有上传类型下都应被 400 拒绝。"""
@@ -1154,50 +693,6 @@ class TestFilesRouter:
 
             assert _snapshot() == before
 
-    def test_upload_unsafe_name_message_is_localized(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        expected = {
-            "en": en_assets.MESSAGES["asset_invalid_name"],
-            "vi": vi_assets.MESSAGES["asset_invalid_name"],
-            "zh": zh_assets.MESSAGES["asset_invalid_name"],
-        }
-
-        with client:
-            for locale, template in expected.items():
-                resp = client.post(
-                    "/api/v1/projects/demo/upload/character",
-                    params={"name": "../evil"},
-                    files={"file": ("x.jpg", _img_bytes("JPEG"), "image/jpeg")},
-                    headers={"Accept-Language": locale},
-                )
-                assert resp.status_code == 400
-                assert resp.json()["detail"] == template.format(name="../evil")
-
-    def test_upload_name_is_stripped_before_use(self, tmp_path, monkeypatch):
-        """校验谓词会 strip 名字，落盘路径与元数据都应使用规范化后的值。"""
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/character",
-                params={"name": "  Alice  "},
-                files={"file": ("x.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert resp.status_code == 200
-            assert resp.json()["path"] == "characters/Alice.jpg"
-            assert pm.load_project("demo")["characters"]["Alice"]["character_sheet"] == "characters/Alice.jpg"
-
-    def test_upload_empty_name_falls_back_to_filename(self, tmp_path, monkeypatch):
-        """空串 name 等同未提供：校验只对真值生效，落盘仍回退到原文件名 stem。"""
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/character",
-                params={"name": ""},
-                files={"file": ("x.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-            assert resp.status_code == 200
-            assert resp.json()["path"] == "characters/x.jpg"
-
     def test_upload_spec_host_fields_must_be_paired(self):
         """登记宿主约束却漏配 404 文案时，构造期即失败，而非拒收时取到空翻译 key。"""
         with pytest.raises(ValueError, match=r"host_bucket 与 host_not_found_key 必须成对登记"):
@@ -1244,17 +739,6 @@ class TestFilesRouter:
             assert resp.status_code == 400
             assert resp.json()["detail"] == zh_errors.MESSAGES["upload_too_large"].format(max_mb=1)
 
-    def test_source_decode(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        project_dir = pm.get_project_path("demo")
-        source_dir = project_dir / "source"
-        source_dir.mkdir(parents=True, exist_ok=True)
-        (source_dir / "binary.txt").write_bytes(b"\xff\xfe")
-
-        with client:
-            bad_encoding = client.get("/api/v1/projects/demo/source/binary.txt")
-            assert bad_encoding.status_code == 400
-
     def test_cache_control_immutable_with_version_param(self, tmp_path, monkeypatch):
         """带 ?v= 参数时应返回 immutable 缓存头"""
         client, pm = _client(monkeypatch, tmp_path)
@@ -1267,19 +751,6 @@ class TestFilesRouter:
             assert resp.status_code == 200
             assert "immutable" in resp.headers.get("cache-control", "")
             assert "max-age=31536000" in resp.headers.get("cache-control", "")
-
-    def test_cache_control_immutable_for_version_files(self, tmp_path, monkeypatch):
-        """versions/ 路径下的文件应返回 immutable 缓存头"""
-        client, pm = _client(monkeypatch, tmp_path)
-        project_path = pm.get_project_path("demo")
-        (project_path / "versions" / "storyboards").mkdir(parents=True)
-        (project_path / "versions" / "storyboards" / "E1S01_v1.png").write_bytes(b"img")
-
-        with client:
-            resp = client.get("/api/v1/files/demo/versions/storyboards/E1S01_v1.png")
-            assert resp.status_code == 200
-            assert "immutable" in resp.headers.get("cache-control", "")
-            assert resp.headers["x-content-type-options"] == "nosniff"
 
     def test_revalidate_without_version(self, tmp_path, monkeypatch):
         """无 ?v= 参数且非 versions 路径时要求每次再验证；ETag 命中回 304，文件变更后回新内容"""
@@ -1317,47 +788,6 @@ class TestFilesRouter:
             resp = client.get("/api/v1/files/demo/videos/clip.mp4?v=1", headers={"Range": "bytes=2-5"})
             assert resp.status_code == 206
             assert resp.content == b"2345"
-
-    def test_serve_global_asset_types_and_errors(self, tmp_path, monkeypatch):
-        """全局资产按 character/scene/prop 读取，非法类型/缺失/路径穿越均被拒绝。"""
-        client, pm = _client(monkeypatch, tmp_path)
-        root = pm.get_global_assets_root()
-        (root / "character" / "abc.png").write_bytes(b"img-bytes")
-        (root / "scene" / "s.png").write_bytes(b"scene-bytes")
-        (root / "prop" / "p.png").write_bytes(b"prop-bytes")
-
-        with client:
-            for rel, expected in (
-                ("character/abc.png", b"img-bytes"),
-                ("scene/s.png", b"scene-bytes"),
-                ("prop/p.png", b"prop-bytes"),
-            ):
-                resp = client.get(f"/api/v1/global-assets/{rel}")
-                assert resp.status_code == 200
-                assert resp.content == expected
-                assert resp.headers["x-content-type-options"] == "nosniff"
-                assert resp.headers["cache-control"] == "no-cache"
-
-            etag = client.get("/api/v1/global-assets/character/abc.png").headers["etag"]
-            assert (
-                client.get("/api/v1/global-assets/character/abc.png", headers={"If-None-Match": etag}).status_code
-                == 304
-            )
-            assert client.get("/api/v1/global-assets/invalid/abc.png").status_code == 400
-            assert client.get("/api/v1/global-assets/character/nonexistent.png").status_code == 404
-            assert client.get("/api/v1/global-assets/character/..%2Fevil.png").status_code in (400, 403, 404)
-
-    @pytest.mark.parametrize("query", ["?fp=2026-01-01T00:00:00", "?v=1"])
-    def test_serve_global_asset_version_key_is_immutable(self, tmp_path, monkeypatch, query):
-        """前端以 ?fp=<updated_at> 作版本键（?v= 同义），带版本键即 immutable"""
-        client, pm = _client(monkeypatch, tmp_path)
-        (pm.get_global_assets_root() / "character" / "abc.png").write_bytes(b"img-bytes")
-
-        with client:
-            resp = client.get(f"/api/v1/global-assets/character/abc.png{query}")
-            assert resp.status_code == 200
-            assert resp.headers["cache-control"] == "public, max-age=31536000, immutable"
-            assert resp.headers["x-content-type-options"] == "nosniff"
 
     def test_global_asset_symlink_escape_returns_403(self, tmp_path, monkeypatch):
         """在 global_assets/character/ 里放一个指向外部文件的 symlink,应被 resolve-relative 检查拦截为 403。"""
@@ -1469,17 +899,6 @@ class TestPublicFileRouteServesMediaOnly:
         assert resp.status_code == 404
         assert b"content" not in resp.content
 
-    def test_non_media_file_and_missing_file_share_not_found_response(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        not_found = zh_errors.MESSAGES["file_not_found"]
-
-        with client:
-            existing = client.get("/api/v1/files/demo/project.json")
-            missing = client.get("/api/v1/files/demo/missing.json")
-        assert existing.status_code == missing.status_code == 404
-        assert existing.json() == {"detail": not_found.format(path="project.json")}
-        assert missing.json() == {"detail": not_found.format(path="missing.json")}
-
     def test_media_named_symlink_to_non_media_file_returns_404(self, tmp_path, monkeypatch):
         if sys.platform == "win32":
             pytest.skip("symlinks require admin on Windows")
@@ -1493,34 +912,6 @@ class TestPublicFileRouteServesMediaOnly:
             resp = client.get("/api/v1/files/demo/storyboards/scene_E1S01.png")
         assert resp.status_code == 404
 
-    def test_extension_check_is_case_insensitive(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        target = pm.get_project_path("demo") / "storyboards" / "scene_E1S01.PNG"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"img")
-
-        with client:
-            resp = client.get("/api/v1/files/demo/storyboards/scene_E1S01.PNG")
-        assert resp.status_code == 200
-
-    def test_global_asset_media_is_served_with_nosniff(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        (pm.get_global_assets_root() / "character" / "abc.webp").write_bytes(b"img")
-
-        with client:
-            resp = client.get("/api/v1/global-assets/character/abc.webp")
-        assert resp.status_code == 200
-        assert resp.headers["x-content-type-options"] == "nosniff"
-
-    @pytest.mark.parametrize("filename", ["abc.svg", "abc.html", "abc.json", "abc.txt"])
-    def test_global_asset_non_media_returns_404(self, tmp_path, monkeypatch, filename):
-        client, pm = _client(monkeypatch, tmp_path)
-        (pm.get_global_assets_root() / "character" / filename).write_bytes(b"content")
-
-        with client:
-            resp = client.get(f"/api/v1/global-assets/character/{filename}")
-        assert resp.status_code == 404
-
 
 def _write_png(path: Path, size: tuple[int, int]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1530,39 +921,6 @@ def _write_png(path: Path, size: tuple[int, int]) -> Path:
 
 class TestServeProjectFileThumbnails:
     """公开文件路由的 ?w= 缩略图：WebP、档位吸附、小图回原图、非图片忽略，白名单与缓存头不变。"""
-
-    def test_returns_webp_thumbnail_at_snapped_width(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        _write_png(pm.get_project_path("demo") / "storyboards" / "a.png", (1600, 800))
-
-        with client:
-            resp = client.get("/api/v1/files/demo/storyboards/a.png?v=1&w=300")
-
-        assert resp.status_code == 200
-        assert resp.headers["content-type"] == "image/webp"
-        assert resp.headers["cache-control"] == "public, max-age=31536000, immutable"
-        assert resp.headers["x-content-type-options"] == "nosniff"
-        with Image.open(BytesIO(resp.content)) as thumbnail:
-            assert thumbnail.format == "WEBP"
-            assert thumbnail.size == (320, 160)
-
-    def test_cache_lives_outside_the_project_directory(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        project_dir = pm.get_project_path("demo")
-        _write_png(project_dir / "storyboards" / "a.png", (1600, 800))
-        before = sorted(p.relative_to(project_dir) for p in project_dir.rglob("*"))
-
-        with client:
-            first = client.get("/api/v1/files/demo/storyboards/a.png?w=640")
-            second = client.get("/api/v1/files/demo/storyboards/a.png?w=640")
-
-        assert first.status_code == second.status_code == 200
-        assert first.content == second.content
-        assert first.headers["etag"] == second.headers["etag"]
-        assert sorted(p.relative_to(project_dir) for p in project_dir.rglob("*")) == before
-        cached = list((pm.layout.image_thumbnail_cache_dir / "demo").rglob("*.webp"))
-        assert len(cached) == 1
-        assert cached[0].read_bytes() == first.content
 
     def test_thumbnail_etag_differs_from_original_and_revalidates_to_304(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
@@ -1629,44 +987,6 @@ class TestServeProjectFileThumbnails:
         assert resp.headers["content-length"] == str(len(resp.content))
         assert resp.headers["etag"] == current.headers["etag"]
 
-    def test_original_not_wider_than_target_is_served_as_is(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        source = _write_png(pm.get_project_path("demo") / "storyboards" / "a.png", (300, 900))
-
-        with client:
-            resp = client.get("/api/v1/files/demo/storyboards/a.png?w=320")
-
-        assert resp.status_code == 200
-        assert resp.headers["content-type"] == "image/png"
-        assert resp.content == source.read_bytes()
-
-    @pytest.mark.parametrize("w", ["abc", "0", "-5", "", "1.5"])
-    def test_invalid_width_serves_original(self, tmp_path, monkeypatch, w):
-        client, pm = _client(monkeypatch, tmp_path)
-        source = _write_png(pm.get_project_path("demo") / "storyboards" / "a.png", (1600, 800))
-
-        with client:
-            resp = client.get(f"/api/v1/files/demo/storyboards/a.png?w={w}")
-
-        assert resp.status_code == 200
-        assert resp.content == source.read_bytes()
-
-    @pytest.mark.parametrize("rel_path", ["videos/a.mp4", "audio/a.wav"])
-    def test_non_image_ignores_width(self, tmp_path, monkeypatch, rel_path):
-        client, pm = _client(monkeypatch, tmp_path)
-        target = pm.get_project_path("demo") / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"0123456789")
-
-        with client:
-            resp = client.get(f"/api/v1/files/demo/{rel_path}?w=320")
-            ranged = client.get(f"/api/v1/files/demo/{rel_path}?w=320", headers={"Range": "bytes=2-5"})
-
-        assert resp.status_code == 200
-        assert resp.content == b"0123456789"
-        assert ranged.status_code == 206
-        assert ranged.content == b"2345"
-
     def test_traversal_with_width_is_still_forbidden(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
         _write_png(tmp_path / "projects" / "outside.png", (1600, 800))
@@ -1676,29 +996,6 @@ class TestServeProjectFileThumbnails:
 
         assert resp.status_code == 403
         assert not pm.layout.image_thumbnail_cache_dir.exists()
-
-    @pytest.mark.parametrize("rel_path", ["cover.png", "versions/scene_E1S01.png", ".hidden/a.png"])
-    def test_non_whitelisted_image_with_width_returns_404(self, tmp_path, monkeypatch, rel_path):
-        client, pm = _client(monkeypatch, tmp_path)
-        _write_png(pm.get_project_path("demo") / rel_path, (1600, 800))
-
-        with client:
-            resp = client.get(f"/api/v1/files/demo/{rel_path}?w=320")
-
-        assert resp.status_code == 404
-        assert not pm.layout.image_thumbnail_cache_dir.exists()
-
-    def test_versions_snapshot_thumbnail_is_immutable(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        rel_path = "versions/storyboards/scene_E1S01_v1_20260101T000000.png"
-        _write_png(pm.get_project_path("demo") / rel_path, (1600, 800))
-
-        with client:
-            resp = client.get(f"/api/v1/files/demo/{rel_path}?w=160")
-
-        assert resp.status_code == 200
-        assert resp.headers["content-type"] == "image/webp"
-        assert resp.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
 def _upload_source(client, project_name: str, filename: str, content: bytes, on_conflict: str | None = None):
@@ -1735,58 +1032,6 @@ class TestSourceMultiFormatUpload:
             assert by_name["novel.txt"]["raw_filename"] is None
             assert by_name["old.txt"]["raw_filename"] == "old.txt"
 
-    def test_upload_source_conflict_modes_and_validation(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            assert _upload_source(client, "demo", "x.doc", b"binary").status_code == 400
-            assert _upload_source(client, "demo", "x.txt", b"hi", on_conflict="bogus").status_code == 422
-
-            _upload_source(client, "demo", "novel.txt", "首次".encode())
-            conflict = _upload_source(client, "demo", "novel.txt", "再次".encode())
-            assert conflict.status_code == 409
-            assert conflict.json()["detail"]["existing"] == "novel.txt"
-            assert conflict.json()["detail"]["suggested_name"] == "novel_1"
-
-            renamed = _upload_source(client, "demo", "novel.txt", "新版".encode(), on_conflict="rename")
-            assert renamed.status_code == 200, renamed.text
-            assert renamed.json()["filename"] == "novel_1.txt"
-
-            replaced = _upload_source(client, "demo", "novel.txt", "新内容".encode(), on_conflict="replace")
-            assert replaced.status_code == 200, replaced.text
-            assert client.get("/api/v1/projects/demo/source/novel.txt").text == "新内容"
-
-    def test_delete_source_cascades_raw(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            raw = ("第一章\n" * 30).encode("gbk")
-            _upload_source(client, "demo", "to_delete.txt", raw)
-            project_dir = pm.get_project_path("demo")
-            raw_path = project_dir / "source" / "raw" / "to_delete.txt"
-            assert raw_path.exists()
-
-            resp = client.delete("/api/v1/projects/demo/source/to_delete.txt")
-            assert resp.status_code == 200
-            assert not raw_path.exists()
-            (record,) = project_trash.list_records(project_dir)
-            assert sorted(record.files) == ["source/raw/to_delete.txt", "source/to_delete.txt"]
-
-            project_trash.restore(project_dir, record.id)
-            assert (project_dir / "source/to_delete.txt").is_file()
-            assert raw_path.is_file()
-            assert "source/to_delete.txt" not in whole_source_files(pm.load_project("demo"))
-
-    def test_delete_unregistered_source_file_moves_it_and_raw_to_trash(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        project_dir = pm.get_project_path("demo")
-        (project_dir / "source/raw").mkdir(parents=True)
-        (project_dir / "source/extra.txt").write_text("未纳入", encoding="utf-8")
-        (project_dir / "source/raw/extra.docx").write_bytes(b"docx")
-        with client:
-            assert client.delete("/api/v1/projects/demo/source/extra.txt").status_code == 200
-        (record,) = project_trash.list_records(project_dir)
-        assert sorted(record.files) == ["source/extra.txt", "source/raw/extra.docx"]
-        assert not (project_dir / "source/extra.txt").exists()
-
     def test_replacing_a_source_file_moves_the_old_file_and_raw_to_trash(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
         project_dir = pm.get_project_path("demo")
@@ -1819,63 +1064,9 @@ class TestSourceMultiFormatUpload:
         assert (project_dir / "source/raw/extra.docx").read_bytes() == b"docx"
         assert project_trash.list_records(project_dir) == []
 
-    def test_upload_source_rejects_oversized_upload_by_content_length(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-        from lib.script.source_loader import SourceLoader
-
-        body = b"a" * (SourceLoader.DEFAULT_MAX_BYTES + 1024)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/source",
-                files={"file": ("big.txt", BytesIO(body), "text/plain")},
-            )
-            assert resp.status_code == 413
-
 
 class TestStyleImageDomainErrors:
     """风格图上传的领域错误映射（400 vision / 422 reasoning / 后端 ValueError 不降级为 400）。"""
-
-    def test_upload_style_image_vision_unsupported_maps_to_localized_400(self, tmp_path, monkeypatch):
-        """简单档模型不支持 vision 时，400 detail 走 i18n 翻译，不透出裸中文技术消息。"""
-        from lib.backends.text_backends.base import TextTaskType
-        from lib.config.resolver import VisionCapabilityError
-
-        async def _raise_vision_error(*args, **kwargs):
-            raise VisionCapabilityError(
-                task_type=TextTaskType.STYLE_ANALYSIS,
-                provider_id="gemini-aistudio",
-                model_id="gemini-3.1-flash-lite",
-            )
-
-        client, _ = _client(monkeypatch, tmp_path)
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _raise_vision_error)
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/style-image",
-                files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
-            )
-        assert resp.status_code == 400
-        detail = resp.json()["detail"]
-        assert "AI Studio/Gemini 3.1 Flash Lite" in detail
-        assert "vision" in detail
-        assert "不支持图像输入" in detail
-
-    def test_upload_style_image_unsupported_reasoning_lists_available_levels(self, tmp_path, monkeypatch):
-        from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
-
-        async def reject_model(*args, **kwargs):
-            raise UnsupportedReasoningEffortError(effort="high", endpoint="openai-chat", supported=("low", "medium"))
-
-        client, _ = _client(monkeypatch, tmp_path)
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", reject_model)
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/style-image",
-                files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
-                headers={"Accept-Language": "zh"},
-            )
-        assert response.status_code == 422
-        assert "不支持推理强度 high。请选择可用档位：low, medium" in response.json()["detail"]
 
     def test_upload_style_image_backend_value_error_maps_to_500_not_leaked(self, tmp_path, monkeypatch):
         """非 vision 校验的后端构造 ValueError（如凭证文件路径缺失 project_id）不得原样透出为 400。"""

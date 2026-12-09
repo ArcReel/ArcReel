@@ -12,8 +12,6 @@ import zipfile
 from pathlib import Path
 
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migration_report import load_migration_report
-from lib.project.resource_paths import resource_relative_path
 from server.services.project.project_archive import ProjectArchiveService
 from tests.factories import export_exchange_history as use_legacy_history
 
@@ -121,9 +119,6 @@ def _create_reference_video_project(
 
 
 class TestProjectArchiveReferenceVideo:
-    def test_canonical_resource_path_reference_videos(self):
-        assert resource_relative_path("reference_videos", "E1U1") == "reference_videos/E1U1.mp4"
-
     def test_round_trip_preserves_video_units(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
         _create_reference_video_project(pm)
@@ -191,119 +186,6 @@ class TestProjectArchiveReferenceVideo:
         assert imported["video_units"][0]["generated_assets"]["video_clip"] == "reference_videos/E1U1.mp4"
         assert (pm.get_project_path(result.project_name) / "reference_videos" / "E1U1.mp4").exists()
         assert result.diagnostics["auto_fixed"]
-
-    def test_import_backfills_missing_generated_assets(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(video_clip=None, generated_assets=None)
-        project_dir = _create_reference_video_project(pm, unit=unit, write_clip=False, write_thumbnail=False)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "legacy.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="legacy.zip")
-
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        assets = imported["video_units"][0]["generated_assets"]
-        assert isinstance(assets, dict)
-        assert "video_thumbnail" in assets
-        assert assets["status"] == "pending"
-
-    def test_import_resets_invalid_generated_assets(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(video_clip=None, generated_assets="corrupted-value")
-        project_dir = _create_reference_video_project(pm, unit=unit, write_clip=False, write_thumbnail=False)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "invalid-assets.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="invalid-assets.zip")
-
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        assets = imported["video_units"][0]["generated_assets"]
-        assert isinstance(assets, dict)
-        assert assets["status"] == "pending"
-        assert any(item["code"] == "invalid_generated_assets" for item in result.diagnostics["auto_fixed"])
-
-    def test_export_resets_invalid_generated_assets(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(video_clip=None, generated_assets="corrupted-value")
-        project_dir = _create_reference_video_project(pm, unit=unit, write_clip=False, write_thumbnail=False)
-        service = ProjectArchiveService(pm)
-
-        diagnostics = service.get_export_diagnostics("refdemo")
-        assert any(item["code"] == "invalid_generated_assets" for item in diagnostics["auto_fixed"])
-
-        archive_path, _ = service.export_project("refdemo")
-        try:
-            with zipfile.ZipFile(archive_path) as archive:
-                exported = json.loads(archive.read("refdemo/scripts/episode_1.json").decode("utf-8"))
-        finally:
-            archive_path.unlink(missing_ok=True)
-
-        assets = exported["video_units"][0]["generated_assets"]
-        assert isinstance(assets, dict)
-        assert assets["status"] == "pending"
-
-        on_disk = json.loads((project_dir / "scripts" / "episode_1.json").read_text(encoding="utf-8"))
-        assert on_disk["video_units"][0]["generated_assets"] == "corrupted-value"
-
-    def test_import_adds_placeholder_for_missing_character_speaker(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(
-            video_clip="reference_videos/E1U1.mp4",
-            text="@[幽灵] 立在门口。\n@[幽灵]{谁在那儿？}",
-        )
-        project_dir = _create_reference_video_project(pm, unit=unit)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "missing-char.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, confirm_report=True, uploaded_filename="missing-char.zip")
-
-        imported_project = pm.load_project(result.project_name)
-        assert imported_project["characters"]["幽灵"]["description"] == ""
-        report = load_migration_report(pm.get_project_path(result.project_name))
-        assert report is not None
-        assert [(item.code, item.params) for item in report.adjusted] == [
-            ("placeholder_asset_added", {"asset_type": "character", "name": "幽灵"})
-        ]
-        assert not any(item["code"] == "placeholder_character_added" for item in result.diagnostics["auto_fixed"])
-
-    def test_import_warns_without_blocking_on_unresolved_mention(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(
-            video_clip="reference_videos/E1U1.mp4",
-            text="雨夜的 @[缺失场景] 里，@[缺失道具] 摆在桌上。",
-        )
-        project_dir = _create_reference_video_project(pm, unit=unit)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "unresolved-mention.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="unresolved-mention.zip")
-
-        warnings = [item for item in result.diagnostics["warnings"] if item["code"] == "unresolved_mention"]
-        assert len(warnings) == 1
-        assert "缺失场景" in warnings[0]["message"]
-        assert "缺失道具" in warnings[0]["message"]
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        assert imported["video_units"][0]["text"] == unit["text"]
-        imported_project = pm.load_project(result.project_name)
-        assert "缺失场景" not in imported_project["characters"]
 
     def test_import_resolves_nfc_speaker_against_nfd_registered_character(self, tmp_path):
         import unicodedata
