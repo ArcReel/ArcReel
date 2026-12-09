@@ -27,4 +27,4 @@ defineRegionScenarios("登录页", [
       await page.getByRole("alert").waitFor();
     },
   },
-]);
+], { spec: "login.spec.ts" });

@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
@@ -249,7 +251,7 @@ defineRegionScenarios("参考视频工作台", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
     },
   },
-]);
+], { spec: "reference-workbench.spec.ts" });
 
 defineViewportContracts("参考视频工作台", [
   {
@@ -268,4 +270,4 @@ defineViewportContracts("参考视频工作台", [
     ready: workbenchReady,
     act: expectHeightFloors,
   },
-]);
+], { spec: "reference-workbench.spec.ts" });

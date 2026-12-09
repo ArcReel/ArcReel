@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { clearAgentOverlay } from "../support/region-helpers.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -181,7 +183,7 @@ defineRegionScenarios("新手引导", [
       await expect(tip).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "onboarding.spec.ts" });
 
 
 test("已有新建项目向导时启动引导：焦点只归气泡，结束后归还对话框", async ({ page, api }) => {

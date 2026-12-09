@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { recordedDemoEpisode, workspaceOverride } from "../support/workspace-override.ts";
 import type { Page } from "@playwright/test";
 import { clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
@@ -537,4 +539,4 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
       await expect(page.getByText(LONG_WAIT_HINT).first()).toBeVisible();
     },
   },
-]);
+], { spec: "long-text-progress.spec.ts" });

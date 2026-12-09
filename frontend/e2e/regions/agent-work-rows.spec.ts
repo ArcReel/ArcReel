@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
@@ -233,7 +235,7 @@ defineRegionScenarios("Agent 工序行", [
       await expect(transcript(page).getByText(/建议重新生成 E1S03/)).toBeVisible();
     },
   },
-]);
+], { spec: "agent-work-rows.spec.ts" });
 
 test("概览页旧聊天遇到冷索引，事件流重连后显示当前集内位置", async ({ page, api }) => {
   api.override(API);

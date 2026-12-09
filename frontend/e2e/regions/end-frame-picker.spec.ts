@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -112,4 +114,4 @@ defineRegionScenarios("尾帧选图器", [
       await waitForEntrance(dialog);
     },
   },
-]);
+], { spec: "end-frame-picker.spec.ts" });

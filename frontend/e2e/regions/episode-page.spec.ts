@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
@@ -377,7 +379,7 @@ defineRegionScenarios("集页页头", [
       await expect(page.getByRole("button", { name: /^补齐|已齐$/ })).toHaveCount(0);
     },
   },
-]);
+], { spec: "episode-page.spec.ts" });
 
 defineViewportContracts("集页页头", [
   {
@@ -440,7 +442,7 @@ defineViewportContracts("集页页头", [
       expect(rect.y + rect.height).toBeLessThanOrEqual(viewport(page).height);
     },
   },
-]);
+], { spec: "episode-page.spec.ts" });
 
 test("直达单集与写后同步仅请求活动脚本，单集变更只补取该集摘要", async ({ page }) => {
   const workspace = recordedDemoWorkspace();

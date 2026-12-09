@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { readFileSync } from "node:fs";
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
@@ -461,7 +463,7 @@ defineRegionScenarios("分镜详情", [
       await expect(items.nth(1).getByText("E1S01", { exact: true })).toBeVisible();
     },
   },
-]);
+], { spec: "shot-detail.spec.ts" });
 
 defineViewportContracts("分镜详情", [
   {
@@ -597,4 +599,4 @@ defineViewportContracts("分镜详情", [
       expect((await move).postDataJSON()).toEqual({ script_file: "episode_1.json", after_id: "E1S498" });
     },
   },
-]);
+], { spec: "shot-detail.spec.ts" });

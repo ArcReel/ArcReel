@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -168,4 +170,4 @@ defineRegionScenarios("多宫格分镜图", [
       await expect(second.getByRole("button", { name: "上传联合图" })).toBeEnabled();
     },
   },
-]);
+], { spec: "grid-canvas.spec.ts" });
