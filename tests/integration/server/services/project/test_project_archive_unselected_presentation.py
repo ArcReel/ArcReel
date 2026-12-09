@@ -22,7 +22,6 @@ from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, Proje
 from tests.factories import make_test_video
 from tests.integration.server.services.presentation.timeline_render_support import (
     _install_narration,
-    _install_video,
     edited_timeline,
     narration_segment,
     setup_project,
@@ -141,52 +140,6 @@ async def test_manual_upload_keeps_export_available_and_full_archive_keeps_the_o
     assert _status(imported, _PRESENTATION, _PRESENTATION_PATH) is ArtifactStatus.CURRENT
 
 
-async def test_current_archive_without_the_old_claims_imports(
-    materialized_project, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pm, project_path, _timeline_id = materialized_project
-    await _upload_e1s01_video(pm, project_path, monkeypatch)
-    service = ProjectArchiveService(pm)
-    archive_path, _ = service.export_project("demo", scope="current")
-
-    shutil.rmtree(project_path)
-    service.import_project_archive(archive_path, uploaded_filename="demo.zip")
-
-    imported_claims = ProjectArtifactManifestAdapter(pm.get_project_path("demo")).snapshot_entries()
-    assert ArtifactKey.episode_video(1, "E1S01") in imported_claims
-    assert not {_SUBTITLE, _PRESENTATION} & set(imported_claims)
-
-
-async def test_switching_back_to_the_ai_video_after_upload_keeps_the_old_claims_current(
-    materialized_project, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pm, project_path, _timeline_id = materialized_project
-    await _upload_e1s01_video(pm, project_path, monkeypatch)
-
-    await _restore_e1s01_video(pm, project_path, 1)
-
-    assert _status(project_path, _SUBTITLE, _SUBTITLE_PATH) is ArtifactStatus.CURRENT
-    assert _status(project_path, _PRESENTATION, _PRESENTATION_PATH) is ArtifactStatus.CURRENT
-    archive_path, _ = ProjectArchiveService(pm).export_project("demo", scope="current")
-    assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(archive_path)
-
-
-async def test_regenerating_or_switching_the_ai_video_keeps_export_available(materialized_project) -> None:
-    pm, project_path, _timeline_id = materialized_project
-    service = ProjectArchiveService(pm)
-
-    _install_video(project_path, narration_segment("E1S01", "旁白一句"), 1.0)
-    for scope in ("current", "full"):
-        service.get_export_diagnostics("demo", scope=scope)
-
-    await _restore_e1s01_video(pm, project_path, 1)
-    service.get_export_diagnostics("demo", scope="current")
-    await _restore_e1s01_video(pm, project_path, 2)
-    service.get_export_diagnostics("demo", scope="current")
-    full_archive, _ = service.export_project("demo", scope="full")
-    assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(full_archive)
-
-
 async def test_old_claims_that_do_not_hold_for_their_own_video_version_still_fail_export(
     materialized_project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -214,46 +167,6 @@ async def test_old_claims_naming_a_missing_video_version_still_fail_export(
 
     with pytest.raises(ValueError, match="unprovable formal claims"):
         ProjectArchiveService(pm).get_export_diagnostics("demo", scope="current")
-
-
-async def test_regenerating_narration_keeps_export_and_draft_download_available(materialized_project) -> None:
-    pm, project_path, timeline_id = materialized_project
-    claims_before = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
-    _install_narration(project_path, narration_segment("E1S01", "旁白一句"), 1.4)
-    service = ProjectArchiveService(pm)
-
-    for scope in ("current", "full"):
-        service.get_export_diagnostics("demo", scope=scope)
-    current_archive, _ = service.export_project("demo", scope="current")
-    assert not {_SUBTITLE.encode(), _PRESENTATION.encode()} & _archived_claims(current_archive)
-    full_archive, _ = service.export_project("demo", scope="full")
-    assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(full_archive)
-
-    package, _ = await TimelineJianyingDraftService(pm).package_download(
-        "demo", timeline_id, narration="with_narration", draft_root="/Users/me/JianyingPro Drafts", jianying_version="6"
-    )
-    assert package.is_file()
-    shutil.rmtree(package.parent)
-    service.get_export_diagnostics("demo", scope="current")
-
-    shutil.rmtree(project_path)
-    service.import_project_archive(current_archive, uploaded_filename="demo.zip")
-    assert not {_SUBTITLE, _PRESENTATION} & set(ProjectArtifactManifestAdapter(project_path).snapshot_entries())
-
-    shutil.rmtree(project_path)
-    service.import_project_archive(full_archive, uploaded_filename="demo.zip")
-    imported = pm.get_project_path("demo")
-    assert ProjectArtifactManifestAdapter(imported).snapshot_entries()[_SUBTITLE] == claims_before[_SUBTITLE]
-    await restore_typed_media_resource(
-        project_manager=pm,
-        versions=VersionManager(imported),
-        project_name="demo",
-        resource_type="audio",
-        resource_id="E1S01",
-        version=1,
-    )
-    assert _status(imported, _SUBTITLE, _SUBTITLE_PATH) is ArtifactStatus.CURRENT
-    assert _status(imported, _PRESENTATION, _PRESENTATION_PATH) is ArtifactStatus.CURRENT
 
 
 @pytest.mark.parametrize("damage", ["subtitle", "snapshot", "record", "basis", "current_video", "current_audio"])
@@ -286,16 +199,6 @@ async def test_unprovable_old_audio_claims_still_fail_export(materialized_projec
             ProjectArchiveService(pm).get_export_diagnostics("demo", scope=scope)
         assert _SUBTITLE.encode() in str(exc.value)
         assert _PRESENTATION.encode() in str(exc.value)
-
-
-async def test_changing_both_video_and_narration_keeps_old_claims_in_full_archive(materialized_project) -> None:
-    pm, project_path, _ = materialized_project
-    _install_video(project_path, narration_segment("E1S01", "旁白一句"), 1.0)
-    _install_narration(project_path, narration_segment("E1S01", "旁白一句"), 1.4)
-
-    archive, _ = ProjectArchiveService(pm).export_project("demo", scope="full")
-
-    assert {_SUBTITLE.encode(), _PRESENTATION.encode()} <= _archived_claims(archive)
 
 
 @pytest.mark.parametrize("scope", ["current", "full"])

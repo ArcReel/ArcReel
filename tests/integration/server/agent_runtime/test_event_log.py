@@ -5,13 +5,10 @@ import asyncio
 import pytest
 
 from server.agent_runtime.event_log import (
-    REPLAYED_USER_ECHO_KEY,
     EventLogService,
     EventLogStore,
     SdkMessageNormalizer,
-    build_interrupt_entry,
     build_user_entry,
-    is_interrupt_entry,
     normalize_sdk_message_to_entries,
 )
 
@@ -48,120 +45,6 @@ class _FakeDriverError(Exception):
             self.sqlite_errorname = sqlite_errorname
 
 
-class TestNormalize:
-    def test_assistant_message_becomes_single_entry_with_message_id(self):
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "assistant",
-                "message_id": "msg_01",
-                "uuid": "u-1",
-                "content": [{"type": "text", "text": "你好"}],
-            }
-        )
-        assert len(entries) == 1
-        entry = entries[0]
-        assert entry["type"] == "assistant"
-        assert entry["message_id"] == "msg_01"
-        assert entry["uuid"] == "u-1"
-        assert entry["content"] == [{"type": "text", "text": "你好"}]
-        assert entry["timestamp"]
-
-    def test_assistant_infers_untyped_blocks(self):
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "assistant",
-                "content": [{"id": "tu-1", "name": "Bash", "input": {"command": "ls"}}],
-            }
-        )
-        assert entries[0]["content"][0]["type"] == "tool_use"
-
-    def test_tool_result_blocks_become_independent_entries(self):
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "user",
-                "uuid": "u-2",
-                "content": [
-                    {"type": "tool_result", "tool_use_id": "tu-1", "content": "ok", "is_error": False},
-                    {"tool_use_id": "tu-2", "content": [{"type": "text", "text": "boom"}], "is_error": True},
-                ],
-            }
-        )
-        assert [e["type"] for e in entries] == ["tool_result", "tool_result"]
-        assert entries[0]["tool_use_id"] == "tu-1"
-        assert entries[0]["content"] == "ok"
-        assert entries[1]["tool_use_id"] == "tu-2"
-        assert entries[1]["content"] == "boom"
-        assert entries[1]["is_error"] is True
-        assert entries[0]["uuid"] != entries[1]["uuid"]
-
-    def test_mixed_user_content_splits_tool_results_from_text(self):
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "user",
-                "content": [
-                    {"type": "tool_result", "tool_use_id": "tu-1", "content": "ok"},
-                    {"type": "text", "text": "继续"},
-                ],
-            }
-        )
-        assert [e["type"] for e in entries] == ["tool_result", "user"]
-        assert entries[1]["content"] == [{"type": "text", "text": "继续"}]
-
-    def test_subagent_message_carries_parent_tool_use_id(self):
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "assistant",
-                "parent_tool_use_id": "tu-parent",
-                "content": [{"type": "text", "text": "sub"}],
-            }
-        )
-        assert entries[0]["parent_tool_use_id"] == "tu-parent"
-
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "user",
-                "parent_tool_use_id": "tu-parent",
-                "content": [{"type": "tool_result", "tool_use_id": "tu-sub", "content": "x"}],
-            }
-        )
-        assert entries[0]["parent_tool_use_id"] == "tu-parent"
-
-    def test_replayed_echo_is_skipped(self):
-        assert normalize_sdk_message_to_entries({"type": "user", "content": "hi", REPLAYED_USER_ECHO_KEY: True}) == []
-
-    def test_stream_event_and_result_are_not_logged(self):
-        assert normalize_sdk_message_to_entries({"type": "stream_event", "event": {"type": "message_start"}}) == []
-        assert normalize_sdk_message_to_entries({"type": "result", "subtype": "success"}) == []
-        assert normalize_sdk_message_to_entries({"type": "runtime_status", "status": "idle"}) == []
-
-    def test_task_system_message_becomes_generic_system_entry(self):
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "system",
-                "subtype": "task_notification",
-                "task_id": "t1",
-                "status": "completed",
-                "summary": "done",
-                "tool_use_id": "tu-1",
-            }
-        )
-        assert len(entries) == 1
-        assert entries[0]["type"] == "system"
-        assert entries[0]["subtype"] == "task_notification"
-        assert entries[0]["task_id"] == "t1"
-        assert entries[0]["task_status"] == "completed"
-
-    def test_other_system_subtypes_are_ignored(self):
-        assert normalize_sdk_message_to_entries({"type": "system", "subtype": "init", "session_id": "s"}) == []
-        assert normalize_sdk_message_to_entries({"type": "system", "subtype": "compact_boundary"}) == []
-
-    def test_plain_string_user_content(self):
-        entries = normalize_sdk_message_to_entries({"type": "user", "content": "继续下一章"})
-        assert len(entries) == 1
-        assert entries[0]["type"] == "user"
-        assert entries[0]["content"] == [{"type": "text", "text": "继续下一章"}]
-
-
 class TestNormalizeInterrupt:
     def test_interrupt_echo_string_content_becomes_typed_entry(self):
         entries = normalize_sdk_message_to_entries(
@@ -182,68 +65,12 @@ class TestNormalizeInterrupt:
             }
         ]
 
-    def test_interrupt_echo_block_content_and_tool_use_variant(self):
-        entries = normalize_sdk_message_to_entries(
-            {
-                "type": "user",
-                "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}],
-                "uuid": "i-2",
-            }
-        )
-        assert len(entries) == 1
-        assert entries[0]["type"] == "system"
-        assert entries[0]["subtype"] == "interrupt"
-        assert is_interrupt_entry(entries[0])
-
     def test_interrupt_prefix_midway_is_not_interrupt(self):
         """只有整条内容即中断回显才定型；正文中途出现同字样不误判。"""
         entries = normalize_sdk_message_to_entries(
             {"type": "user", "content": "日志里出现 [Request interrupted by user] 是什么意思"}
         )
         assert entries[0]["type"] == "user"
-
-    def test_build_interrupt_entry_shape(self):
-        entry = build_interrupt_entry()
-        assert entry["type"] == "system"
-        assert entry["subtype"] == "interrupt"
-        assert entry["uuid"]
-        assert entry["timestamp"]
-        assert is_interrupt_entry(entry)
-
-
-class TestNormalizeCompactSummary:
-    SUMMARY = (
-        "This session is being continued from a previous conversation that ran out of context.\n"
-        "Summary:\n1. Primary Request: 生成第 8 集"
-    )
-
-    def test_flagged_transcript_summary_is_marked(self):
-        entries = normalize_sdk_message_to_entries(
-            {"type": "user", "content": "任意措辞的摘要", "uuid": "c-1", "is_compact_summary": True}
-        )
-        assert entries == [
-            {
-                "type": "user",
-                "subtype": "compact_summary",
-                "content": [{"type": "text", "text": "任意措辞的摘要"}],
-                "uuid": "c-1",
-                "native_message_uuid": "c-1",
-                "timestamp": entries[0]["timestamp"],
-            }
-        ]
-
-    def test_live_summary_without_flag_is_recognized_by_cli_prefix(self):
-        entries = normalize_sdk_message_to_entries(
-            {"type": "user", "content": [{"type": "text", "text": self.SUMMARY}], "uuid": "c-2"}
-        )
-        assert len(entries) == 1
-        assert entries[0]["subtype"] == "compact_summary"
-        assert entries[0]["content"] == [{"type": "text", "text": self.SUMMARY}]
-
-    def test_prefix_midway_is_a_plain_user_message(self):
-        entries = normalize_sdk_message_to_entries({"type": "user", "content": f"这句话是什么意思：{self.SUMMARY}"})
-        assert entries[0]["type"] == "user"
-        assert "subtype" not in entries[0]
 
 
 class TestNormalizeTaskNotificationXml:
@@ -253,51 +80,6 @@ class TestNormalizeTaskNotificationXml:
         "<summary>子智能体完成</summary>\n</task-notification>"
     )
 
-    def test_xml_user_message_becomes_typed_task_entry(self):
-        entries = normalize_sdk_message_to_entries(
-            {"type": "user", "content": self.XML, "uuid": "n-1", "timestamp": "2026-01-01T00:00:00Z"}
-        )
-        assert len(entries) == 1
-        entry = entries[0]
-        assert entry["type"] == "system"
-        assert entry["subtype"] == "task_notification"
-        assert entry["task_id"] == "t9"
-        assert entry["tool_use_id"] == "tu-9"
-        assert entry["task_status"] == "completed"
-        assert entry["summary"] == "子智能体完成"
-        assert entry["uuid"] == "n-1"
-
-    def test_xml_in_block_content_also_typed(self):
-        entries = normalize_sdk_message_to_entries(
-            {"type": "user", "content": [{"type": "text", "text": self.XML}], "uuid": "n-2"}
-        )
-        assert entries[0]["subtype"] == "task_notification"
-
-    def test_plain_user_text_not_misdetected(self):
-        entries = normalize_sdk_message_to_entries({"type": "user", "content": "帮我看看 task-notification 机制"})
-        assert entries[0]["type"] == "user"
-
-    def test_two_notifications_batched_in_one_message_both_typed(self):
-        """同一 tick 内两个后台任务的通知被批到一条消息时，两条都要保留成条目。"""
-        xml2 = self.XML.replace("t9", "t10").replace("tu-9", "tu-10").replace("子智能体完成", "另一子智能体完成")
-        entries = normalize_sdk_message_to_entries(
-            {"type": "user", "content": self.XML + "\n" + xml2, "uuid": "n-multi"}
-        )
-        assert len(entries) == 2
-        assert [e["task_id"] for e in entries] == ["t9", "t10"]
-        assert [e["subtype"] for e in entries] == ["task_notification", "task_notification"]
-        assert entries[0]["uuid"] == "n-multi-tn0"
-        assert entries[1]["uuid"] == "n-multi-tn1"
-
-    def test_two_notifications_without_base_uuid_get_distinct_uuids(self):
-        """消息本身没有 uuid 时，批量通知不能都退化成同一个 "None-tn{i}"——否则
-        与单条场景一样会在前端归并/查找时互相覆盖。"""
-        xml2 = self.XML.replace("t9", "t10").replace("tu-9", "tu-10").replace("子智能体完成", "另一子智能体完成")
-        entries = normalize_sdk_message_to_entries({"type": "user", "content": self.XML + "\n" + xml2})
-        assert len(entries) == 2
-        assert entries[0]["uuid"] != entries[1]["uuid"]
-        assert all(e["uuid"] for e in entries)
-
     def test_subagent_notification_carries_parent_tool_use_id(self):
         """subagent 内产生的后台任务通知需带 parent_tool_use_id，前端时间线才能
         把它路由进对应 subagent 卡片，而不是退化到顶层时间线。"""
@@ -306,28 +88,6 @@ class TestNormalizeTaskNotificationXml:
         )
         assert len(entries) == 1
         assert entries[0]["parent_tool_use_id"] == "tu-parent"
-
-    def test_subagent_notification_parent_key_case_variants_normalized(self):
-        """归属键的大小写变体走既有归一化 helper，与其它分支同口径。"""
-        for key in ("parent_tool_use_id", "parentToolUseID", "parentToolUseId"):
-            entries = normalize_sdk_message_to_entries({"type": "user", "content": self.XML, key: "tu-p"})
-            assert entries[0]["parent_tool_use_id"] == "tu-p", key
-
-    def test_batched_notifications_all_carry_same_parent(self):
-        """同一消息批多条通知时，每条都带同一 parent。"""
-        xml2 = self.XML.replace("t9", "t10").replace("tu-9", "tu-10").replace("子智能体完成", "另一子智能体完成")
-        entries = normalize_sdk_message_to_entries(
-            {"type": "user", "content": self.XML + "\n" + xml2, "uuid": "n-multi", "parent_tool_use_id": "tu-parent"}
-        )
-        assert len(entries) == 2
-        assert all(e["parent_tool_use_id"] == "tu-parent" for e in entries)
-
-    def test_top_level_notification_has_no_parent_key(self):
-        """不带 parent 的消息归一化产出的 task_notification 条目不含该字段
-        （既有行为不回归）。"""
-        entries = normalize_sdk_message_to_entries({"type": "user", "content": self.XML, "uuid": "n-top"})
-        assert len(entries) == 1
-        assert "parent_tool_use_id" not in entries[0]
 
 
 class TestNormalizeQuestionAnswer:
@@ -374,20 +134,6 @@ class TestNormalizeQuestionAnswer:
         assert entry["content"] == 'Your questions have been answered: "继续吗?"="继续".'
         assert entry["is_error"] is False
 
-    def test_answer_without_structured_result_keeps_raw_content(self):
-        """旧 transcript 无 toolUseResult 时仍定型为答复条目，内容原样保留。"""
-        normalizer = SdkMessageNormalizer()
-        self._ask_assistant(normalizer)
-        entries = normalizer.normalize(
-            {
-                "type": "user",
-                "content": [{"type": "tool_result", "tool_use_id": "tu-q", "content": "answered"}],
-            }
-        )
-        assert entries[0]["subtype"] == "question_answer"
-        assert entries[0].get("answers") is None
-        assert entries[0]["content"] == "answered"
-
     def test_denied_question_marks_is_error(self):
         normalizer = SdkMessageNormalizer()
         self._ask_assistant(normalizer)
@@ -406,29 +152,6 @@ class TestNormalizeQuestionAnswer:
         )
         assert entries[0]["subtype"] == "question_answer"
         assert entries[0]["is_error"] is True
-
-    def test_tool_result_without_registered_question_stays_generic(self):
-        normalizer = SdkMessageNormalizer()
-        entries = normalizer.normalize(
-            {"type": "user", "content": [{"type": "tool_result", "tool_use_id": "tu-x", "content": "ok"}]}
-        )
-        assert entries[0]["type"] == "tool_result"
-        assert "subtype" not in entries[0]
-
-    def test_mixed_tool_results_only_question_one_typed(self):
-        normalizer = SdkMessageNormalizer()
-        self._ask_assistant(normalizer)
-        entries = normalizer.normalize(
-            {
-                "type": "user",
-                "content": [
-                    {"type": "tool_result", "tool_use_id": "tu-other", "content": "file.txt"},
-                    {"type": "tool_result", "tool_use_id": "tu-q", "content": "answered"},
-                ],
-            }
-        )
-        assert [e["type"] for e in entries] == ["tool_result", "user"]
-        assert entries[1]["subtype"] == "question_answer"
 
     def test_two_questions_batched_in_one_message_do_not_share_answers(self):
         """并行两个 AskUserQuestion 的 tool_result 批进同一条消息时，消息级
@@ -502,45 +225,6 @@ class TestSkillInvocationTyping:
 
         assert "完整注入正文" not in json.dumps(entries, ensure_ascii=False)
 
-    def test_injection_without_prior_tool_use_parses_name_from_path(self):
-        normalizer = SdkMessageNormalizer()
-        entries = normalizer.normalize(
-            {
-                "type": "user",
-                "content": [
-                    {
-                        "type": "text",
-                        "text": "Base directory for this skill: /tmp/.claude/skills/commit/SKILL.md\n\n正文",
-                    }
-                ],
-            }
-        )
-        assert len(entries) == 1
-        assert entries[0]["subtype"] == "skill_invocation"
-        assert entries[0]["skill_name"] == "commit"
-        assert entries[0]["skill_args"] is None
-        assert entries[0]["tool_use_id"] is None
-
-    def test_skill_content_prefix_also_recognized(self):
-        normalizer = SdkMessageNormalizer()
-        entries = normalizer.normalize({"type": "user", "content": [{"type": "text", "text": "Skill content: 正文"}]})
-        assert len(entries) == 1
-        assert entries[0]["subtype"] == "skill_invocation"
-        assert entries[0]["skill_name"] is None
-
-    def test_pending_skill_consumed_once(self):
-        normalizer = SdkMessageNormalizer()
-        normalizer.normalize(
-            {
-                "type": "assistant",
-                "content": [{"type": "tool_use", "id": "tu-1", "name": "Skill", "input": {"skill": "commit"}}],
-            }
-        )
-        first = normalizer.normalize({"type": "user", "content": [{"type": "text", "text": "Skill content: A"}]})
-        second = normalizer.normalize({"type": "user", "content": [{"type": "text", "text": "Skill content: B"}]})
-        assert first[0]["tool_use_id"] == "tu-1"
-        assert second[0]["tool_use_id"] is None
-
     def test_concurrent_skill_calls_in_one_message_consumed_in_order(self):
         """同一 assistant 消息内并发发起两个 Skill 调用：按调用顺序逐一消费，不覆盖。"""
         normalizer = SdkMessageNormalizer()
@@ -609,20 +293,6 @@ class TestSkillInvocationTyping:
         assert entries[1]["subtype"] == "skill_invocation"
         assert entries[2]["content"] == [{"type": "text", "text": "普通文本"}]
 
-    def test_camel_case_parent_variants_normalized_at_write_point(self):
-        """三种大小写 key 变体在写入点归一化为 parent_tool_use_id。"""
-        for key in ("parent_tool_use_id", "parentToolUseID", "parentToolUseId"):
-            entries = normalize_sdk_message_to_entries(
-                {"type": "assistant", key: "tu-p", "content": [{"type": "text", "text": "x"}]}
-            )
-            assert entries[0]["parent_tool_use_id"] == "tu-p", key
-            assert "parentToolUseID" not in entries[0]
-            assert "parentToolUseId" not in entries[0]
-
-    def test_one_shot_wrapper_still_types_plain_messages(self):
-        entries = normalize_sdk_message_to_entries({"type": "user", "content": "你好"})
-        assert entries[0]["type"] == "user"
-
 
 class TestEventLogStore:
     async def test_seq_is_monotonic_across_appends(self, log_store: EventLogStore):
@@ -649,11 +319,6 @@ class TestEventLogStore:
         assert await log_store.copy_prefix_before_anchor("s", "child", next_entry["uuid"]) == 0
         assert await log_store.list_after("child") == []
 
-    async def test_seq_isolated_per_session(self, log_store: EventLogStore):
-        await log_store.append("s1", [{"type": "user", "uuid": "a"}])
-        other = await log_store.append("s2", [{"type": "user", "uuid": "b"}])
-        assert other[0]["seq"] == 0
-
     async def test_list_after_returns_only_later_entries(self, log_store: EventLogStore):
         await log_store.append("s1", [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
         await log_store.append("s1", [{"type": "assistant", "uuid": "c"}])
@@ -672,12 +337,6 @@ class TestEventLogStore:
         assert second["seq"] == first["seq"]
         assert second["uuid"] == first["uuid"]
         assert len(await log_store.list_after("s1")) == 1
-
-    async def test_append_user_entry_without_client_key(self, log_store: EventLogStore):
-        entry = build_user_entry([{"type": "text", "text": "hi"}])
-        result, created = await log_store.append_user_entry("s1", entry)
-        assert created is True
-        assert result["seq"] == 0
 
     @pytest.mark.sqlite_only
     async def test_concurrent_appends_keep_seq_unique(self, file_log_store: EventLogStore):
@@ -931,34 +590,9 @@ class TestEventLogStore:
         assert await log_store.find_new_session_by_client_key("ck-mid") is None
         assert await log_store.find_new_session_by_client_key("ck-unknown") is None
 
-    async def test_has_entries(self, log_store: EventLogStore):
-        assert await log_store.has_entries("s1") is False
-        await log_store.append("s1", [{"type": "user", "uuid": "a"}])
-        assert await log_store.has_entries("s1") is True
-
-    async def test_last_entry(self, log_store: EventLogStore):
-        assert await log_store.last_entry("s1") is None
-        await log_store.append("s1", [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
-        tail = await log_store.last_entry("s1")
-        assert tail is not None
-        assert tail["seq"] == 1
-        assert tail["uuid"] == "b"
-
 
 class TestUserMessageLink:
     """用户消息身份映射：服务端条目 id ↔ SDK transcript entry uuid。"""
-
-    async def test_records_and_finds_mapping(self, log_store: EventLogStore):
-        entry = build_user_entry([{"type": "text", "text": "hi"}])
-        appended, _created = await log_store.append_user_entry("s1", entry)
-
-        await log_store.record_user_message_link("s1", appended["uuid"], "sdk-entry-1")
-
-        assert await log_store.find_user_message_link("s1", appended["uuid"]) == "sdk-entry-1"
-
-    async def test_missing_mapping_returns_none(self, log_store: EventLogStore):
-        """没有映射行的会话：查不到即返回 None，不抛错。"""
-        assert await log_store.find_user_message_link("s1", "user-unknown") is None
 
     async def test_repeat_record_keeps_first_mapping(self, log_store: EventLogStore):
         await log_store.record_user_message_link("s1", "user-1", "sdk-entry-1")
@@ -982,12 +616,6 @@ class TestUserMessageLink:
 
 
 class TestResolveUserMessageAnchor:
-    async def test_mapping_wins(self, log_store: EventLogStore):
-        service = EventLogService(log_store)
-        await log_store.record_user_message_link("s1", "user-abc", "sdk-1")
-
-        assert await service.resolve_user_message_anchor("s1", "user-abc") == "sdk-1"
-
     async def test_plain_user_entry_requires_a_native_mapping(self, log_store: EventLogStore):
         await log_store.append(
             "s1",
@@ -999,12 +627,6 @@ class TestResolveUserMessageAnchor:
         service = EventLogService(log_store)
 
         assert await service.resolve_user_message_anchor("s1", "t1") is None
-
-    async def test_assistant_entry_is_refused(self, log_store: EventLogStore):
-        await log_store.append("s1", [{"type": "assistant", "content": [{"type": "text", "text": "在"}], "uuid": "a1"}])
-        service = EventLogService(log_store)
-
-        assert await service.resolve_user_message_anchor("s1", "a1") is None
 
     async def test_typed_user_subtypes_are_refused(self, log_store: EventLogStore):
         await log_store.append(

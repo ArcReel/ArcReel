@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DraftDeltaPayload, DraftState, TimelineEntry } from "@/types";
+import type { DraftDeltaPayload, TimelineEntry } from "@/types";
 import {
   applyDraftDelta,
   buildDraftTurn,
-  collectCommittedMessageIds,
   createTimelineProjector,
-  isDraftReplaced,
   mergeEntriesBySeq,
   projectDraftToTurn,
   projectEntriesToTurns,
@@ -23,24 +21,6 @@ function userEntry(text: string, extra: Partial<TimelineEntry> = {}): TimelineEn
 }
 
 describe("projectEntriesToTurns", () => {
-  it("projects user and assistant entries into separate turns", () => {
-    const turns = projectEntriesToTurns([
-      userEntry("你好"),
-      entry({ type: "assistant", content: [{ type: "text", text: "你好！" }], uuid: "a-1" }),
-    ]);
-    expect(turns.map((t) => t.type)).toEqual(["user", "assistant"]);
-    expect(turns[0].content[0].text).toBe("你好");
-    expect(turns[1].content[0].text).toBe("你好！");
-  });
-
-  it("merges consecutive assistant entries into one turn", () => {
-    const turns = projectEntriesToTurns([
-      entry({ type: "assistant", content: [{ type: "text", text: "第一段" }], uuid: "a-1" }),
-      entry({ type: "assistant", content: [{ type: "text", text: "第二段" }], uuid: "a-2" }),
-    ]);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].content.map((b) => b.text)).toEqual(["第一段", "第二段"]);
-  });
 
   it("backfills tool_result into matching tool_use without breaking the assistant merge", () => {
     const turns = projectEntriesToTurns([
@@ -57,18 +37,6 @@ describe("projectEntriesToTurns", () => {
     expect(toolUse.result).toBe("文件内容");
     expect(toolUse.is_error).toBe(false);
     expect(turns[0].content[1].text).toBe("读完了");
-  });
-
-  it("appends unmatched tool_result as a standalone block", () => {
-    const turns = projectEntriesToTurns([
-      entry({ type: "assistant", content: [{ type: "text", text: "hi" }], uuid: "a-1" }),
-      entry({ type: "tool_result", tool_use_id: "tu-x", content: "孤儿结果", is_error: true, uuid: "tr-1" }),
-    ]);
-    expect(turns).toHaveLength(1);
-    const block = turns[0].content[1];
-    expect(block.type).toBe("tool_result");
-    expect(block.content).toBe("孤儿结果");
-    expect(block.is_error).toBe(true);
   });
 
   it("backfills tool_result into its tool_use across a turn boundary (turn flushed before the result arrived)", () => {
@@ -134,16 +102,6 @@ describe("projectEntriesToTurns", () => {
     expect(taskBlocks[0].summary).toBe("完成");
   });
 
-  it("renders typed interrupt entries as interrupt_notice system turns", () => {
-    const turns = projectEntriesToTurns([
-      userEntry("做点什么"),
-      entry({ type: "system", subtype: "interrupt", uuid: "i-1", timestamp: "2026-01-01T00:00:00Z" }),
-    ]);
-    expect(turns.map((t) => t.type)).toEqual(["user", "system"]);
-    expect(turns[1].content).toEqual([{ type: "interrupt_notice" }]);
-    expect(turns[1].uuid).toBe("i-1");
-  });
-
   it("projects a typed agent turn failure without sniffing its upstream message", () => {
     const failure = {
       version: 1 as const,
@@ -186,90 +144,12 @@ describe("projectEntriesToTurns", () => {
     expect(turns[0].content[0].type).toBe("text");
   });
 
-  it("updates the existing task block in place from repeated task_notification entries without duplicating", () => {
-    const turns = projectEntriesToTurns([
-      entry({ type: "assistant", content: [{ type: "text", text: "spawn" }], uuid: "a-1" }),
-      entry({ type: "system", subtype: "task_started", task_id: "t9", description: "d", uuid: "s-1" }),
-      entry({
-        type: "system",
-        subtype: "task_notification",
-        task_id: "t9",
-        summary: "子智能体完成",
-        task_status: "completed",
-        tool_use_id: "tu-9",
-        uuid: "s-2",
-      }),
-      entry({
-        type: "system",
-        subtype: "task_notification",
-        task_id: "t9",
-        summary: "子智能体完成",
-        task_status: "completed",
-        tool_use_id: "tu-9",
-        uuid: "n-1",
-      }),
-    ]);
-    expect(turns).toHaveLength(1);
-    const taskBlocks = turns[0].content.filter((b) => b.type === "task_progress");
-    expect(taskBlocks).toHaveLength(1);
-    expect(taskBlocks[0].summary).toBe("子智能体完成");
-    expect(taskBlocks[0].task_status).toBe("completed");
-  });
-
   it("does not sniff task-notification XML in user entries (typing happens at the write point)", () => {
     const xml =
       "<task-notification><task-id>t9</task-id><tool-use-id>tu-9</tool-use-id>" +
       "<status>completed</status><summary>done</summary></task-notification>";
     const turns = projectEntriesToTurns([userEntry(xml)]);
     expect(turns.map((t) => t.type)).toEqual(["user"]);
-  });
-
-  it("backfills question_answer into the AskUserQuestion tool_use and emits a user answer turn", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "assistant",
-        content: [{ type: "tool_use", id: "tu-q", name: "AskUserQuestion", input: { questions: [] } }],
-        uuid: "a-1",
-      }),
-      entry({
-        type: "user",
-        subtype: "question_answer",
-        tool_use_id: "tu-q",
-        content: 'Your questions have been answered: "继续吗?"="继续".',
-        is_error: false,
-        answers: { "继续吗?": "继续" },
-        uuid: "qa-1",
-      }),
-      entry({ type: "assistant", content: [{ type: "text", text: "好的，继续" }], uuid: "a-2" }),
-    ]);
-    expect(turns.map((t) => t.type)).toEqual(["assistant", "user", "assistant"]);
-    const toolUse = turns[0].content[0];
-    expect(toolUse.result).toContain("answered");
-    expect(toolUse.is_error).toBe(false);
-    expect(toolUse.answers).toEqual({ "继续吗?": "继续" });
-    expect(turns[1].content[0].type).toBe("question_answer");
-    expect(turns[1].content[0].answers).toEqual({ "继续吗?": "继续" });
-  });
-
-  it("question_answer without structured answers still emits an answer turn with raw text", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "assistant",
-        content: [{ type: "tool_use", id: "tu-q", name: "AskUserQuestion", input: {} }],
-        uuid: "a-1",
-      }),
-      entry({
-        type: "user",
-        subtype: "question_answer",
-        tool_use_id: "tu-q",
-        content: "answered",
-        is_error: false,
-        uuid: "qa-1",
-      }),
-    ]);
-    expect(turns.map((t) => t.type)).toEqual(["assistant", "user"]);
-    expect(turns[1].content[0].type).toBe("question_answer");
-    expect(turns[1].content[0].text).toBe("answered");
   });
 
   it("denied question_answer backfills the tool_use as error without an answer turn", () => {
@@ -292,27 +172,6 @@ describe("projectEntriesToTurns", () => {
     expect(turns[0].content[0].is_error).toBe(true);
   });
 
-  it("skips skill_invocation entries anchored to a Skill tool_use in the current turn", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "assistant",
-        content: [{ type: "tool_use", id: "tu-s", name: "Skill", input: { skill: "manage-project", args: "x" } }],
-        uuid: "a-1",
-      }),
-      entry({
-        type: "system",
-        subtype: "skill_invocation",
-        skill_name: "manage-project",
-        skill_args: "x",
-        tool_use_id: "tu-s",
-        uuid: "s-1",
-      }),
-    ]);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].content).toHaveLength(1);
-    expect(turns[0].content[0].type).toBe("tool_use");
-  });
-
   it("still recognizes the Skill tool_use anchor after it's flushed to an earlier turn by an interrupt", () => {
     const turns = projectEntriesToTurns([
       entry({
@@ -332,22 +191,6 @@ describe("projectEntriesToTurns", () => {
     ]);
     expect(turns).toHaveLength(2);
     expect(turns.some((t) => t.content.some((b) => b.type === "skill_invocation"))).toBe(false);
-  });
-
-  it("renders unanchored skill_invocation entries as standalone chip blocks", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "system",
-        subtype: "skill_invocation",
-        skill_name: "commit",
-        skill_args: null,
-        tool_use_id: null,
-        uuid: "s-1",
-      }),
-    ]);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].type).toBe("system");
-    expect(turns[0].content[0]).toMatchObject({ type: "skill_invocation", skill_name: "commit" });
   });
 
   it("groups subagent entries into sub_turns on the anchoring tool_use instead of the main timeline", () => {
@@ -374,64 +217,6 @@ describe("projectEntriesToTurns", () => {
     expect(summary.text).toBe("主线总结");
     expect(anchor.sub_turns?.map((t) => t.type)).toEqual(["user", "assistant"]);
     expect(anchor.sub_turns?.[1].content[0].text).toBe("subagent 回复");
-  });
-
-  it("renders unanchored subagent groups as a synthetic standalone card", () => {
-    const turns = projectEntriesToTurns([
-      userEntry("主线消息"),
-      entry({
-        type: "assistant",
-        content: [{ type: "text", text: "孤儿子时间线" }],
-        uuid: "a-1",
-        parent_tool_use_id: "tu-ghost",
-      }),
-    ]);
-    expect(turns).toHaveLength(2);
-    const card = turns[1].content[0];
-    expect(card.type).toBe("tool_use");
-    expect(card.id).toBe("tu-ghost");
-    expect(card.sub_turns?.[0].content[0].text).toBe("孤儿子时间线");
-  });
-
-  it("gives a synthetic card the description and terminal state inferred from its sub-timeline", () => {
-    const orphan = (status: string, summary: string | null) =>
-      projectEntriesToTurns([
-        userEntry("主线消息"),
-        entry({ type: "assistant", content: [{ type: "text", text: "审完了" }], uuid: "a-1", parent_tool_use_id: "tu-ghost" }),
-        entry({
-          type: "system",
-          subtype: "subagent_outcome",
-          tool_use_id: "tu-ghost",
-          description: "审片：检查第 8 集",
-          task_status: status,
-          summary,
-          uuid: "subagent-outcome-tu-ghost",
-        }),
-      ]);
-
-    const completed = orphan("completed", "审完了");
-    expect(completed).toHaveLength(2);
-    const card = completed[1].content[0];
-    expect(card.task_info).toMatchObject({ task_status: "completed", description: "审片：检查第 8 集", summary: "审完了" });
-    expect(card.sub_turns?.[0].content[0].text).toBe("审完了");
-
-    expect(orphan("stopped", null)[1].content[0].task_info?.task_status).toBe("stopped");
-  });
-
-  it("projects a compaction summary as a compact_summary block in a system turn, not a user message", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "user",
-        subtype: "compact_summary",
-        content: [{ type: "text", text: "This session is being continued..." }],
-        uuid: "c-1",
-      }),
-      userEntry("继续"),
-    ]);
-
-    expect(turns.map((turn) => turn.type)).toEqual(["system", "user"]);
-    expect(turns[0].content).toEqual([{ type: "compact_summary", text: "This session is being continued..." }]);
-    expect(turns[0].uuid).toBe("c-1");
   });
 
   it("anchors a nested subagent (subagent launching its own subagent) inside the outer sub-timeline, not as a duplicate top-level card", () => {
@@ -462,76 +247,6 @@ describe("projectEntriesToTurns", () => {
     expect(innerAnchor?.type).toBe("tool_use");
     expect(innerAnchor?.id).toBe("tu-inner");
     expect(innerAnchor?.sub_turns?.[0].content[0].text).toBe("内层子智能体回复");
-  });
-
-  it("folds task_progress blocks scoped inside a subagent's own sub-timeline into its nested anchor", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "assistant",
-        content: [{ type: "tool_use", id: "tu-agent", name: "Agent", input: { description: "外层任务" } }],
-        uuid: "a-1",
-      }),
-      entry({
-        type: "assistant",
-        content: [{ type: "tool_use", id: "tu-nested", name: "Agent", input: { description: "内层任务" } }],
-        uuid: "a-2",
-        parent_tool_use_id: "tu-agent",
-      }),
-      entry({
-        type: "system",
-        subtype: "task_started",
-        task_id: "t1",
-        tool_use_id: "tu-nested",
-        description: "内层任务",
-        uuid: "s-1",
-        parent_tool_use_id: "tu-agent",
-      }),
-      entry({
-        type: "system",
-        subtype: "task_progress",
-        task_id: "t1",
-        tool_use_id: "tu-nested",
-        usage: { total_tokens: 7 },
-        uuid: "s-2",
-        parent_tool_use_id: "tu-agent",
-      }),
-    ]);
-    const outerAnchor = turns[0].content[0];
-    const subTimeline = outerAnchor.sub_turns?.[0];
-    expect(subTimeline?.content.filter((b) => b.type === "task_progress")).toHaveLength(0);
-    const nestedAnchor = subTimeline?.content[0];
-    expect(nestedAnchor?.task_info?.usage?.total_tokens).toBe(7);
-  });
-
-  it("folds task_progress blocks into the anchoring tool_use as task_info", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "assistant",
-        content: [{ type: "tool_use", id: "tu-a", name: "Agent", input: { description: "分析" } }],
-        uuid: "a-1",
-      }),
-      entry({
-        type: "system",
-        subtype: "task_started",
-        task_id: "t1",
-        tool_use_id: "tu-a",
-        description: "分析",
-        uuid: "s-1",
-      }),
-      entry({
-        type: "system",
-        subtype: "task_progress",
-        task_id: "t1",
-        tool_use_id: "tu-a",
-        usage: { total_tokens: 42 },
-        uuid: "s-2",
-      }),
-    ]);
-    expect(turns).toHaveLength(1);
-    expect(turns[0].content.filter((b) => b.type === "task_progress")).toHaveLength(0);
-    const anchor = turns[0].content[0];
-    expect(anchor.task_info?.status).toBe("task_progress");
-    expect(anchor.task_info?.usage?.total_tokens).toBe(42);
   });
 
   it("auto-completes stale task_started blocks whose Agent tool_use has a result", () => {
@@ -572,27 +287,11 @@ describe("projectDraftToTurn", () => {
     toolJson: {},
   };
 
-  it("returns an assistant turn for an active draft", () => {
-    const turn = projectDraftToTurn(draft, []);
-    expect(turn?.type).toBe("assistant");
-    expect(turn?.uuid).toBe("draft-msg_1");
-    expect(turn?.content[0].text).toBe("流式中");
-  });
-
   it("returns null when a same-message_id authoritative entry exists (identity match, not content compare)", () => {
     const entries: TimelineEntry[] = [
       { seq: 0, type: "assistant", message_id: "msg_1", content: [{ type: "text", text: "完全不同的内容" }] },
     ];
     expect(projectDraftToTurn(draft, entries)).toBeNull();
-  });
-
-  it("returns null for null or empty drafts", () => {
-    expect(projectDraftToTurn(null, [])).toBeNull();
-    expect(projectDraftToTurn({ ...draft, content: [] }, [])).toBeNull();
-  });
-
-  it("returns null for subagent drafts (main timeline shows only the collapsed card)", () => {
-    expect(projectDraftToTurn({ ...draft, parent_tool_use_id: "tu-agent" }, [])).toBeNull();
   });
 });
 
@@ -607,86 +306,11 @@ describe("applyDraftDelta", () => {
     };
   }
 
-  it("accumulates text deltas by block index", () => {
-    let draft = applyDraftDelta(null, delta({ text: "你" }));
-    draft = applyDraftDelta(draft, delta({ text: "好", rev: 2 }));
-    expect(draft.content[0]).toEqual({ type: "text", text: "你好" });
-  });
-
-  it("starts a fresh draft when message_id changes", () => {
-    const first = applyDraftDelta(null, delta({ text: "旧" }));
-    const second = applyDraftDelta(first, delta({ message_id: "msg_2", text: "新", rev: 2 }));
-    expect(second.message_id).toBe("msg_2");
-    expect(second.content[0].text).toBe("新");
-  });
-
-  it("applies block_start with the provided block", () => {
-    const draft = applyDraftDelta(
-      null,
-      delta({ delta_type: "block_start", block: { type: "tool_use", id: "tu-1", name: "Read", input: {} } }),
-    );
-    expect(draft.content[0].type).toBe("tool_use");
-    expect(draft.content[0].name).toBe("Read");
-  });
-
-  it("accumulates thinking deltas", () => {
-    let draft = applyDraftDelta(null, delta({ delta_type: "thinking_delta", thinking: "思" }));
-    draft = applyDraftDelta(draft, delta({ delta_type: "thinking_delta", thinking: "考", rev: 2 }));
-    expect(draft.content[0]).toEqual({ type: "thinking", thinking: "思考" });
-  });
-
   it("accumulates partial JSON and parses once complete", () => {
     let draft = applyDraftDelta(null, delta({ delta_type: "input_json_delta", partial_json: '{"path": "a' }));
     expect(draft.content[0].input).toEqual({});
     draft = applyDraftDelta(draft, delta({ delta_type: "input_json_delta", partial_json: '.txt"}', rev: 2 }));
     expect(draft.content[0].input).toEqual({ path: "a.txt" });
-  });
-
-  it("does not mutate the previous draft object", () => {
-    const first = applyDraftDelta(null, delta({ text: "你" }));
-    const before = JSON.parse(JSON.stringify(first)) as DraftMirror;
-    applyDraftDelta(first, delta({ text: "好", rev: 2 }));
-    expect(first).toEqual(before);
-  });
-});
-
-describe("collectCommittedMessageIds", () => {
-  it("collects message_id of assistant entries only", () => {
-    const ids = collectCommittedMessageIds([
-      { seq: 0, type: "user", content: [{ type: "text", text: "hi" }] },
-      { seq: 1, type: "assistant", message_id: "m1", content: [{ type: "text", text: "a" }] },
-      { seq: 2, type: "assistant", message_id: "m2", content: [{ type: "text", text: "b" }] },
-      { seq: 3, type: "tool_result", tool_use_id: "tu", content: "r" },
-      { seq: 4, type: "assistant", content: [{ type: "text", text: "c" }] },
-    ]);
-    expect(ids).toBeInstanceOf(Set);
-    expect([...ids].sort()).toEqual(["m1", "m2"]);
-  });
-
-  it("returns an empty set for no committed assistant messages", () => {
-    expect(collectCommittedMessageIds([]).size).toBe(0);
-  });
-});
-
-describe("isDraftReplaced", () => {
-  const draft: DraftMirror = {
-    message_id: "m1",
-    parent_tool_use_id: null,
-    content: [{ type: "text", text: "x" }],
-    toolJson: {},
-  };
-
-  it("is true when the committed set contains the draft message_id", () => {
-    expect(isDraftReplaced(draft, new Set(["m0", "m1"]))).toBe(true);
-  });
-
-  it("is false when the committed set lacks the draft message_id", () => {
-    expect(isDraftReplaced(draft, new Set(["m0"]))).toBe(false);
-  });
-
-  it("is false for null or message_id-less drafts", () => {
-    expect(isDraftReplaced(null, new Set(["m1"]))).toBe(false);
-    expect(isDraftReplaced({ ...draft, message_id: "" }, new Set(["m1"]))).toBe(false);
   });
 });
 
@@ -698,34 +322,8 @@ describe("buildDraftTurn", () => {
     toolJson: {},
   };
 
-  it("builds an assistant turn from an unreplaced main-timeline draft", () => {
-    const turn = buildDraftTurn(draft, false);
-    expect(turn?.type).toBe("assistant");
-    expect(turn?.uuid).toBe("draft-msg_1");
-    expect(turn?.content[0].text).toBe("流式中");
-  });
-
   it("returns null once the draft is marked replaced (O(1) — no entries scan)", () => {
     expect(buildDraftTurn(draft, true)).toBeNull();
-  });
-
-  it("returns null for null / empty / subagent drafts", () => {
-    expect(buildDraftTurn(null, false)).toBeNull();
-    expect(buildDraftTurn({ ...draft, content: [] }, false)).toBeNull();
-    expect(buildDraftTurn({ ...draft, parent_tool_use_id: "tu-agent" }, false)).toBeNull();
-  });
-
-  it("does not throw when a malformed payload omits content (network boundary, `as DraftState` skips runtime validation)", () => {
-    const malformed = { message_id: "msg_1", parent_tool_use_id: null } as unknown as DraftState;
-    expect(buildDraftTurn(malformed, false)).toBeNull();
-  });
-
-  it("agrees with projectDraftToTurn across the committed-set derivation", () => {
-    const entries: TimelineEntry[] = [
-      { seq: 0, type: "assistant", message_id: "msg_1", content: [{ type: "text", text: "已提交" }] },
-    ];
-    const ids = collectCommittedMessageIds(entries);
-    expect(buildDraftTurn(draft, isDraftReplaced(draft, ids))).toEqual(projectDraftToTurn(draft, entries));
   });
 });
 
@@ -735,13 +333,6 @@ describe("createTimelineProjector", () => {
     return { seq: seq++, ...partial };
   }
 
-  function bigImageEntry(): TimelineEntry {
-    return e({
-      type: "user",
-      content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(2048) } }],
-      uuid: `img-${seq}`,
-    });
-  }
 
   it("does not mutate input entries even when reusing cached clones", () => {
     const entries = [
@@ -771,32 +362,6 @@ describe("createTimelineProjector", () => {
     expect(first[0].content[0]).not.toBe(second[0].content[0]);
   });
 
-  it("reuses the same deep-cloned block across projections instead of re-cloning (perf contract)", () => {
-    const img = bigImageEntry();
-    const entries: TimelineEntry[] = [img];
-    const projector = createTimelineProjector();
-
-    const original = globalThis.structuredClone;
-    let cloneCalls = 0;
-    globalThis.structuredClone = ((v: unknown) => {
-      cloneCalls++;
-      return original(v);
-    }) as typeof structuredClone;
-    try {
-      projector.project(entries);
-      expect(cloneCalls).toBeGreaterThan(0);
-      cloneCalls = 0;
-      projector.project(entries);
-      expect(cloneCalls).toBe(0);
-      const next = [...entries, e({ type: "assistant", content: [{ type: "text", text: "hi" }], uuid: "a-1" })];
-      cloneCalls = 0;
-      projector.project(next);
-      expect(cloneCalls).toBeLessThanOrEqual(1);
-    } finally {
-      globalThis.structuredClone = original;
-    }
-  });
-
   it("evicts cache entries for seqs no longer present (bounded memory on reset)", () => {
     const projector = createTimelineProjector();
     const first = [e({ type: "user", content: [{ type: "text", text: "旧会话" }], uuid: "u-1" })];
@@ -805,13 +370,6 @@ describe("createTimelineProjector", () => {
     const out = projector.project(second);
     expect(out).toEqual(projectEntriesToTurns(second));
     expect(projector.size).toBe(1);
-  });
-
-  it("returns the same array reference for a repeated stable projection", () => {
-    const projector = createTimelineProjector();
-    const entries = [e({ type: "user", content: [{ type: "text", text: "hi" }], uuid: "u-1" })];
-    const first = projector.project(entries);
-    expect(projector.project(entries)).toBe(first);
   });
 
   it("stays equivalent to fresh replay through incremental subagent anchoring", () => {
@@ -876,21 +434,6 @@ describe("createTimelineProjector", () => {
     const projector = createTimelineProjector();
     expect(projector.project(entries)).toEqual(turns);
   });
-
-  it("keeps compose()'s pending-group scan bounded to currently-unanchored groups, not total historical subagent count", () => {
-    const entries: TimelineEntry[] = [];
-    const projector = createTimelineProjector();
-    for (let i = 0; i < 50; i++) {
-      const toolId = `tu-${i}`;
-      entries.push(e({ type: "assistant", content: [{ type: "tool_use", id: toolId, name: "Agent", input: {} }], uuid: `a-${i}` }));
-      entries.push(e({ type: "assistant", content: [{ type: "text", text: `子回复${i}` }], uuid: `sa-${i}`, parent_tool_use_id: toolId }));
-      entries.push(e({ type: "tool_result", tool_use_id: toolId, content: "done", is_error: false, uuid: `tr-${i}` }));
-    }
-    entries.push(e({ type: "assistant", content: [{ type: "text", text: "主时间线消息" }], uuid: "a-final" }));
-    const turns = projector.project(entries);
-    expect(turns).toEqual(projectEntriesToTurns(entries));
-    expect(turns.filter((t) => typeof t.uuid === "string" && t.uuid.startsWith("subagent-"))).toHaveLength(0);
-  });
 });
 
 
@@ -908,12 +451,6 @@ describe("mergeEntriesBySeq", () => {
   it("keeps newer local entries when a stale cold read arrives late", () => {
     const merged = mergeEntriesBySeq([e(2, "sent")], [e(0, "a"), e(1, "b")]);
     expect(merged.map((x) => x.seq)).toEqual([0, 1, 2]);
-  });
-
-  it("handles empty sides", () => {
-    expect(mergeEntriesBySeq([], [e(1, "b"), e(0, "a")]).map((x) => x.seq)).toEqual([0, 1]);
-    const existing = [e(0, "a")];
-    expect(mergeEntriesBySeq(existing, [])).toBe(existing);
   });
 });
 

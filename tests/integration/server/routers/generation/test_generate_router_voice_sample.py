@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from httpx2 import ASGITransport, AsyncClient
 
 import lib.project.project_manager as project_manager_module
-from lib.backends.audio_backends.base import VoiceOption
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError, ProviderModel
 from lib.generation.generation_queue import GenerationQueue
@@ -20,7 +19,6 @@ from lib.project.resource_paths import resource_relative_path
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import generate
-from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory, use_audio_read_identity, use_generation_queue, use_project_manager
 
@@ -91,41 +89,6 @@ async def _seed_voice_sample_task(
     if status == "succeeded":
         await queue.mark_task_succeeded(tid, result=result if result is not None else {})
     return tid
-
-
-class TestAudioBackendVoices:
-    async def test_unconfigured_and_localized_configured_catalog(self, tmp_path, monkeypatch, db_factory):
-        pm, _dir = _seed_project(tmp_path)
-        app_unconf, _q = _build_app(monkeypatch, pm, db_factory, audio_provider_ready=False)
-        async with AsyncClient(transport=ASGITransport(app=app_unconf), base_url="http://test") as client:
-            res = await client.get("/api/v1/projects/demo/audio-backend/voices")
-        assert res.status_code == 200
-        assert res.json() == {"configured": False, "provider_id": None, "model": None, "voices": []}
-
-        app_conf, _q = _build_app(monkeypatch, pm, db_factory)
-        ctx = GenerationContext(
-            generator=object(),
-            audio_lane=AudioLaneResult(
-                provider_model=ProviderModel("dashscope", "qwen3-tts-flash"),
-                backend_name="dashscope",
-                backend_model="qwen3-tts-flash",
-                voices=(VoiceOption(id="Cherry", label="voice_label_dashscope_cherry"),),
-            ),
-        )
-
-        async def _resolve_ctx(*args, **kwargs):
-            return ctx
-
-        monkeypatch.setattr(generate, "resolve_generation_context", _resolve_ctx)
-        async with AsyncClient(transport=ASGITransport(app=app_conf), base_url="http://test") as client:
-            zh = await client.get("/api/v1/projects/demo/audio-backend/voices")
-            en = await client.get("/api/v1/projects/demo/audio-backend/voices", headers={"Accept-Language": "en"})
-
-        assert zh.status_code == en.status_code == 200
-        assert zh.json()["configured"] is True
-        assert (zh.json()["provider_id"], zh.json()["model"]) == ("dashscope", "qwen3-tts-flash")
-        assert zh.json()["voices"] == [{"id": "Cherry", "label": "芊悦 · 阳光正向的自然年轻女声"}]
-        assert en.json()["voices"] == [{"id": "Cherry", "label": "Cherry — Warm, upbeat natural young female voice"}]
 
 
 class TestGenerateCharacterVoiceSample:

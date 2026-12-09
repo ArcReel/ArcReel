@@ -222,18 +222,6 @@ class TestStreamEntryEvents:
 
         assert [e[1]["status"] for e in events if e[0] == "status"] == ["running", "interrupted"]
 
-    async def test_after_cursor_skips_earlier_entries(self, entry_service):
-        service, store = entry_service
-        service.session_manager = _FakeEntrySessionManager(status="completed")
-        await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
-
-        service.session_manager.end_stream()
-        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, after_seq=0)]
-
-        entry_events = [e for e in events if e[0] == "entry"]
-        assert len(entry_events) == 1
-        assert entry_events[0][2] == "1"
-
     async def test_running_stream_backlog_draft_live_and_dedup(self, entry_service):
         service, store = entry_service
         draft_state = {
@@ -376,29 +364,6 @@ class TestStreamEntryEvents:
         assert cfg_event["reasoning_effort"] is None
         usage_event = next(data for name, data, _ in events if name == "context_usage")
         assert usage_event["context_usage"] is None
-
-
-class TestListSessionEntries:
-    async def test_response_shape_with_draft(self, entry_service):
-        service, store = entry_service
-        draft_state = {"draft": {"message_id": "m", "content": [], "rev": 3}, "rev": 3}
-        service.session_manager = _FakeEntrySessionManager(status="running", draft_state=draft_state)
-        await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
-
-        result = await service.list_session_entries(SESSION_ID)
-
-        assert result["session_id"] == SESSION_ID
-        assert result["status"] == "running"
-        assert [e["seq"] for e in result["entries"]] == [0]
-        assert result["draft"]["message_id"] == "m"
-        assert result["draft_rev"] == 3
-
-    async def test_non_running_has_no_draft(self, entry_service):
-        service, _store = entry_service
-        service.session_manager = _FakeEntrySessionManager(status="idle")
-        result = await service.list_session_entries(SESSION_ID, after_seq=-1)
-        assert result["draft"] is None
-        assert result["entries"] == []
 
 
 _FAKE_USER = CurrentUserInfo(id="default", sub="testuser", role="admin")

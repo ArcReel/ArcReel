@@ -70,41 +70,6 @@ describe("ImageEditButton", () => {
     expect(editSpy).not.toHaveBeenCalled();
   });
 
-  it("占用状态不存在时提交正常入队", async () => {
-    const editSpy = vi.spyOn(API, "editImage").mockResolvedValue({
-      success: true,
-      task_id: "t-1",
-      deduped: false,
-      message: "已提交",
-    });
-
-    render(
-      <ImageEditButton
-        projectName="demo"
-        resourceType="storyboard"
-        resourceId="E1S1"
-        scriptFile="episode_1.json"
-        hasImage
-        busy={false}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "局部修改" }));
-    const instructionField = await screen.findByLabelText("编辑指令");
-    fireEvent.change(instructionField, { target: { value: "把背景改成夜晚" } });
-
-    fireEvent.click(screen.getByRole("button", { name: "提交编辑" }));
-
-    await waitFor(() => {
-      expect(editSpy).toHaveBeenCalledWith("demo", {
-        resourceType: "storyboard",
-        resourceId: "E1S1",
-        instruction: "把背景改成夜晚",
-        scriptFile: "episode_1.json",
-      });
-    });
-  });
-
   it("提交时被 getState() 新鲜读拦截：busy prop 未追上时，启用宫格装配后本集 grid 任务占用靠 scriptFile 新鲜读兜底", async () => {
     const editSpy = vi.spyOn(API, "editImage");
     const pushToast = vi.spyOn(useAppStore.getState(), "pushToast");

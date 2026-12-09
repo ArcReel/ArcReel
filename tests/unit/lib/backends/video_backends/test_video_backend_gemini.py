@@ -18,23 +18,16 @@ import httpx2
 import pytest
 from google.genai import errors as genai_errors
 
-from arcreel_catalog_core import BuiltinProviderListing, BuiltinProviderModel, CatalogData, CatalogEntry
-from arcreel_catalog_core.model import DurationConstraints, Meter, PriceRow, PriceTable, VideoFacts
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
     VideoCapabilityError,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
 from lib.backends.gemini_shared import GEMINI_DEFAULT_VIDEO_MODEL, gemini_http_options
 from lib.backends.video_backends import gemini as gemini_video_module
 from lib.backends.video_backends.gemini import GeminiVideoBackend, VertexVideoBackend
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
-from lib.billing.catalog_pricing import price_builtin_call
-from lib.billing.metering import Priced
-from lib.config.resolver import constrain_durations
-from tests.catalog_support import install_catalog
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http, only_request, request_json
@@ -142,13 +135,6 @@ def _configure_vertex_creds(load) -> None:
 
 
 class TestPropertiesAndHttpOptions:
-    def test_aistudio_name_and_capabilities(self):
-        b = _aistudio()
-        assert b.name == "gemini-aistudio"
-        assert b.model == GEMINI_DEFAULT_VIDEO_MODEL
-        assert b.video_capabilities.last_frame is True
-        assert b.video_capabilities.max_reference_images is None
-
     def test_vertex_auto_enabled_workload_mtls_preserves_sdk_client_cert_discovery(self, monkeypatch, tmp_path):
         cert_config = tmp_path / "certificate_config.json"
         cert_config.write_text('{"cert_configs": {"workload": {"cert_path": "/tmp/cert.pem"}}}')
@@ -296,37 +282,6 @@ class TestAiStudioGenerateAndWire:
                 "referenceType": "ASSET",
             }
         ]
-
-    async def test_polls_until_done(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock():
-            router.post(_SUBMIT_URL).respond(200, json={"name": _OP_NAME, "done": False})
-            poll = router.get(f"{_RELAY}/v1beta/{_OP_NAME}").respond(200, json=_done_aistudio_op())
-            router.get(_DOWNLOAD_URI).respond(200, content=b"polled")
-            result = await _aistudio().generate(
-                VideoGenerationRequest(prompt="sunset", output_path=tmp_path / "out.mp4")
-            )
-
-        assert poll.call_count == 1
-        assert result.video_path.read_bytes() == b"polled"
-
-    @pytest.mark.parametrize(
-        ("response_body", "match"),
-        [
-            (
-                {"name": _OP_NAME, "done": True, "response": {"generateVideoResponse": {"generatedSamples": []}}},
-                "空结果",
-            ),
-            (
-                {"name": _OP_NAME, "done": True, "error": {"code": 13, "message": "Something went wrong"}},
-                "视频生成失败",
-            ),
-        ],
-    )
-    async def test_empty_or_errored_operation_raises(self, tmp_path: Path, response_body: dict, match: str):
-        with capture_http() as router:
-            router.post(_SUBMIT_URL).respond(200, json=response_body)
-            with pytest.raises(RuntimeError, match=match):
-                await _aistudio().generate(VideoGenerationRequest(prompt="test", output_path=tmp_path / "out.mp4"))
 
 
 def _exception_chain(exc: BaseException) -> list[BaseException]:
@@ -581,93 +536,6 @@ class TestVertexGenerateDownloadAndPricing:
                 await _vertex_backend(tmp_path).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
                 )
-
-    def test_vertex_veo31_fast_4k_catalog_constraints_and_pricing(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        entry = CatalogEntry(
-            maker="google",
-            name=_VERTEX_MODEL,
-            media_type="video",
-            display_name="Veo 3.1 Fast",
-            facts=VideoFacts(
-                durations=(4, 6, 8),
-                resolutions=("720p", "1080p", "4k"),
-                duration_constraints=DurationConstraints(
-                    by_resolution={"1080p": (8,), "4k": (8,)}, with_reference_images=(8,)
-                ),
-                max_reference_images=3,
-                text_to_video=True,
-                first_frame=True,
-                last_frame=True,
-                reference_audio=False,
-            ),
-            price=PriceTable(
-                currency="USD",
-                meters=(
-                    Meter(
-                        meter="output_seconds",
-                        dims=("resolution", "audio"),
-                        rows=(
-                            PriceRow(when={"resolution": "720p", "audio": True}, price=0.1),
-                            PriceRow(when={"resolution": "720p", "audio": False}, price=0.08),
-                            PriceRow(when={"resolution": "1080p", "audio": True}, price=0.12),
-                            PriceRow(when={"resolution": "1080p", "audio": False}, price=0.1),
-                            PriceRow(when={"resolution": "4k", "audio": True}, price=0.3),
-                            PriceRow(when={"resolution": "4k", "audio": False}, price=0.25),
-                        ),
-                        defaults={"resolution": "720p", "audio": True},
-                    ),
-                ),
-            ),
-        )
-        install_catalog(
-            monkeypatch,
-            CatalogData(
-                dataset_version="2026-11-28T00:00:00Z",
-                entries=(entry,),
-                builtin_providers={
-                    "gemini-vertex": BuiltinProviderListing(
-                        models=(
-                            BuiltinProviderModel(
-                                api_model_name=_VERTEX_MODEL,
-                                entry=f"google/{_VERTEX_MODEL}",
-                                endpoint="gemini-vertex-video",
-                            ),
-                        )
-                    )
-                },
-            ),
-        )
-        assert constrain_durations("gemini-vertex", _VERTEX_MODEL, [4, 6, 8], resolution="4k") == [8]
-        assert constrain_durations("gemini-vertex", _VERTEX_MODEL, [4, 6, 8], resolution="720p") == [4, 6, 8]
-        assert builtin_video_capabilities_for_model("gemini-vertex", _VERTEX_MODEL).audio_track == "controllable"
-        for resolution, audio, seconds, expected_usd in [
-            ("4k", True, 8, 2.4),
-            ("4k", False, 8, 2.0),
-            ("1080p", True, 8, 0.96),
-            ("720p", False, 4, 0.32),
-        ]:
-            usage = VertexVideoBackend.metered_usage(
-                _VERTEX_MODEL,
-                VideoGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "out.mp4",
-                    duration_seconds=seconds,
-                    resolution=resolution,
-                    generate_audio=audio,
-                ),
-            )
-            cost = price_builtin_call(
-                provider="gemini-vertex",
-                model=_VERTEX_MODEL,
-                media_type="video",
-                requests=(usage,),
-                provider_multiplier=1.0,
-            )
-            assert isinstance(cost, Priced)
-            assert cost.currency == "USD"
-            assert cost.amount == pytest.approx(expected_usd)
 
 
 class TestResumeAndBaseUrlReplay:

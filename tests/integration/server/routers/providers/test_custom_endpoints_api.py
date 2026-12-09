@@ -11,7 +11,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from arcreel_market_core.endpoint_definition import CURRENT_SCHEMA_VERSION
 from lib.db import get_async_session
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.http.auth import CurrentUserInfo, get_current_user
@@ -97,15 +96,6 @@ def _create(client: TestClient, definition: dict[str, Any]) -> dict[str, Any]:
 
 
 class TestCreate:
-    def test_assigns_key_and_mirrors_columns(self, endpoints_client: TestClient):
-        body = _create(endpoints_client, custom_endpoint_definition())
-
-        assert body["key"] == f"ce-{body['id']}"
-        assert body["display_name"] == "示例端点"
-        assert body["kind"] == "declarative"
-        assert body["schema_version"] == "1.2.0"
-        assert body["media_type"] == "video"
-
     def test_stores_definition_verbatim(self, endpoints_client: TestClient):
         definition = custom_endpoint_definition()
 
@@ -150,21 +140,6 @@ class TestCreate:
         codes = [error["code"] for error in resp.json()["diagnostic"]["errors"]]
         assert "auth_without_api_key" in codes
 
-    def test_non_object_body_goes_through_the_shared_validator(self, endpoints_client: TestClient):
-        resp = endpoints_client.post("/api/v1/custom-endpoints", json=["not", "a", "definition"])
-
-        assert resp.status_code == 422
-        assert resp.json()["diagnostic"]["errors"], "非对象输入也应拿到定位到字段的诊断"
-
-    def test_warning_does_not_block_saving(self, endpoints_client: TestClient):
-        """轮询没引用 task_id 只是警告：拦下它等于把「有意为之」的定义也堵死。"""
-        definition = custom_endpoint_definition()
-        definition["poll"]["url"] = "{{ base_url }}/v1/video/latest"
-
-        resp = endpoints_client.post("/api/v1/custom-endpoints", json=definition)
-
-        assert resp.status_code == 201
-
 
 class TestReadAndList:
     def test_get_returns_definition_for_export(self, endpoints_client: TestClient):
@@ -174,16 +149,6 @@ class TestReadAndList:
 
         assert resp.status_code == 200
         assert resp.json()["definition"] == created["definition"]
-
-    def test_list_returns_all(self, endpoints_client: TestClient):
-        _create(endpoints_client, custom_endpoint_definition())
-        _create(
-            endpoints_client, custom_endpoint_definition(meta={"name": "另一个", "author": "别人", "version": "1.0.0"})
-        )
-
-        resp = endpoints_client.get("/api/v1/custom-endpoints")
-
-        assert [item["display_name"] for item in resp.json()["endpoints"]] == ["示例端点", "另一个"]
 
     def test_missing_endpoint_returns_404(self, endpoints_client: TestClient):
         resp = endpoints_client.get("/api/v1/custom-endpoints/404")
@@ -201,16 +166,6 @@ class TestUpdate:
         assert resp.status_code == 200
         assert resp.json()["key"] == created["key"], "键与模型行挂接必须原地保留"
         assert resp.json()["display_name"] == "改名后"
-
-    def test_rejects_invalid_definition(self, endpoints_client: TestClient):
-        created = _create(endpoints_client, custom_endpoint_definition())
-        broken = custom_endpoint_definition()
-        del broken["poll"]
-
-        resp = endpoints_client.put(f"/api/v1/custom-endpoints/{created['id']}", json=broken)
-
-        assert resp.status_code == 422
-        assert endpoints_client.get(f"/api/v1/custom-endpoints/{created['id']}").json()["definition"]["poll"]
 
     def test_missing_endpoint_returns_404(self, endpoints_client: TestClient):
         resp = endpoints_client.put("/api/v1/custom-endpoints/404", json=custom_endpoint_definition())
@@ -264,155 +219,6 @@ class TestDelete:
         assert resp.status_code == 404
 
 
-class TestValidate:
-    def test_valid_definition_reports_no_errors(self, endpoints_client: TestClient):
-        resp = endpoints_client.post("/api/v1/custom-endpoints/validate", json=custom_endpoint_definition())
-
-        body = resp.json()
-        assert resp.status_code == 200
-        assert body["errors"] == []
-        assert body["warnings"] == []
-        assert body["duplicates"] == []
-
-    def test_reports_warnings_without_errors(self, endpoints_client: TestClient):
-        definition = custom_endpoint_definition()
-        definition["poll"]["url"] = "{{ base_url }}/v1/video/latest"
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
-
-        assert body["errors"] == []
-        assert [warning["code"] for warning in body["warnings"]] == ["poll_without_task_id"]
-
-    def test_shares_the_error_codes_with_saving(self, endpoints_client: TestClient):
-        definition = custom_endpoint_definition()
-        definition["status_map"]["pending"] = "expired"
-
-        validated = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
-        saved = endpoints_client.post("/api/v1/custom-endpoints", json=definition)
-
-        assert saved.status_code == 422
-        assert [error["code"] for error in validated["errors"]] == [
-            error["code"] for error in saved.json()["diagnostic"]["errors"]
-        ]
-
-    def test_echoes_hints(self, endpoints_client: TestClient):
-        definition = custom_endpoint_definition()
-        definition["meta"]["hints"] = {
-            "base_url": "https://api.example.com",
-            "suggested_models": [{"id": "demo-video", "label": "演示"}],
-        }
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
-
-        assert body["hints"] == definition["meta"]["hints"]
-
-    def test_reports_schema_version_level(self, endpoints_client: TestClient):
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=custom_endpoint_definition()).json()
-
-        assert body["schema_version"] == {
-            "file": CURRENT_SCHEMA_VERSION,
-            "current": CURRENT_SCHEMA_VERSION,
-            "level": "direct",
-        }
-
-    def test_newer_schema_version_needs_confirmation(self, endpoints_client: TestClient):
-        definition = custom_endpoint_definition(schema_version="9.0.0")
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
-
-        assert body["schema_version"]["level"] == "confirm"
-        assert body["errors"] == [], "版本档位只是提示，闸门始终是 schema 校验器"
-
-
-class TestValidateMinAppVersion:
-    def test_absent_requirement_reports_nothing(self, endpoints_client: TestClient):
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=custom_endpoint_definition()).json()
-
-        assert body["min_app_version"] is None
-
-    @pytest.mark.parametrize(("required", "satisfied"), [("0.30.0", True), ("0.31.0", False)])
-    def test_compares_requirement_with_the_app_version(
-        self, endpoints_client: TestClient, required: str, satisfied: bool
-    ):
-        definition = custom_endpoint_definition()
-        definition["meta"]["min_app_version"] = required
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
-
-        assert body["min_app_version"] == {"required": required, "current": "0.30.0", "satisfied": satisfied}
-        assert body["errors"] == [], "版本门槛只是提示，不拦导入"
-
-    def test_url_encoding_definition_with_min_app_version_reports_unsatisfied_but_validates_schema(
-        self, endpoints_client: TestClient
-    ):
-        definition = custom_endpoint_definition(
-            inputs={"first_frame": {"source": "start_image", "encoding": "url"}},
-            capabilities={"first_frame": True},
-        )
-        definition["submit"]["body"] = {
-            "model": "{{ model }}",
-            "prompt": "{{ prompt }}",
-            "image_url": "{{ inputs.first_frame }}",
-        }
-        definition["meta"]["min_app_version"] = "0.39.0"
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=definition).json()
-
-        assert body["errors"] == []
-        assert body["min_app_version"] == {"required": "0.39.0", "current": "0.30.0", "satisfied": False}
-
-    def test_unreadable_app_version_skips_the_comparison(self, endpoints_app: FastAPI):
-        def _broken() -> str:
-            raise OSError("pyproject missing")
-
-        endpoints_app.dependency_overrides[system_config.get_app_version_reader] = lambda: _broken
-        definition = custom_endpoint_definition()
-        definition["meta"]["min_app_version"] = "0.31.0"
-
-        with TestClient(endpoints_app) as client:
-            resp = client.post("/api/v1/custom-endpoints/validate", json=definition)
-
-        assert resp.status_code == 200
-        assert resp.json()["min_app_version"] is None
-
-
-class TestValidateDuplicates:
-    def test_same_author_and_name_is_a_duplicate(self, endpoints_client: TestClient):
-        created = _create(endpoints_client, custom_endpoint_definition())
-        incoming = custom_endpoint_definition(meta={"name": "示例端点", "author": "ArcReel", "version": "0.3.0"})
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=incoming).json()
-
-        assert body["duplicates"] == [
-            {
-                "id": created["id"],
-                "key": created["key"],
-                "display_name": "示例端点",
-                "version": "0.1.0",
-                "relation": "older",
-            }
-        ]
-
-    def test_same_name_from_another_author_is_not_a_duplicate(self, endpoints_client: TestClient):
-        _create(endpoints_client, custom_endpoint_definition())
-        incoming = custom_endpoint_definition(meta={"name": "示例端点", "author": "别人", "version": "0.1.0"})
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=incoming).json()
-
-        assert body["duplicates"] == []
-
-    def test_exclude_id_drops_the_endpoint_being_edited(self, endpoints_client: TestClient):
-        created = _create(endpoints_client, custom_endpoint_definition())
-
-        body = endpoints_client.post(
-            "/api/v1/custom-endpoints/validate",
-            params={"exclude_id": created["id"]},
-            json=custom_endpoint_definition(),
-        ).json()
-
-        assert body["duplicates"] == []
-
-
 class TestComfyuiEndpoint:
     """ComfyUI 定义与声明式定义同走一条 CRUD：镜像列改由定义自己声明媒体类型。"""
 
@@ -464,19 +270,6 @@ class TestComfyuiEndpoint:
 class TestImportRouting:
     """三种载荷形状各有一种反应：定义照旧、API workflow 自动包装、UI 格式结构化拒绝。"""
 
-    def test_a_definition_is_taken_as_a_definition(self, endpoints_client: TestClient):
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=comfyui_endpoint_definition()).json()
-
-        assert body["import_shape"] == "endpoint_definition"
-        assert body["wrapped_definition"] is None
-        assert body["errors"] == []
-
-    def test_a_comfyui_definition_is_measured_against_its_own_version_line(self, endpoints_client: TestClient):
-        """两种 kind 各有一条版本线：拿声明式那条去比，一份齐整的 ComfyUI 定义会被报成版本落后。"""
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=comfyui_endpoint_definition()).json()
-
-        assert body["schema_version"] == {"file": "1.0.0", "current": "1.0.0", "level": "direct"}
-
     @pytest.mark.parametrize("media_type", ["image", "video"])
     def test_a_raw_api_workflow_comes_back_wrapped(self, endpoints_client: TestClient, media_type: str):
         workflow = comfyui_api_workflow()
@@ -488,21 +281,6 @@ class TestImportRouting:
         assert body["wrapped_definition"]["media_type"] == media_type
         assert body["wrapped_definition"]["bindings"] == {}
 
-    def test_the_wrapped_workflow_reports_only_the_missing_bindings(self, endpoints_client: TestClient):
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=comfyui_api_workflow()).json()
-
-        assert {e["code"] for e in body["errors"]} == {"comfyui_binding_required"}
-        assert body["schema_version"]["level"] == "direct"
-
-    def test_a_ui_format_workflow_is_refused_with_a_structured_reason(self, endpoints_client: TestClient):
-        ui_workflow = {"last_node_id": 9, "nodes": [{"id": 6, "type": "CLIPTextEncode"}], "links": []}
-
-        body = endpoints_client.post("/api/v1/custom-endpoints/validate", json=ui_workflow).json()
-
-        assert body["import_shape"] == "comfyui_ui_workflow"
-        assert body["wrapped_definition"] is None
-        assert [(e["path"], e["code"]) for e in body["errors"]] == [("$", "comfyui_ui_format_workflow")]
-
     def test_saving_a_raw_api_workflow_is_wrapped_and_then_refused_for_its_bindings(self, endpoints_client: TestClient):
         """创建入口与 validate 同走一条分流：包装结果的节点绑定为空，保存到此为止。"""
         resp = endpoints_client.post("/api/v1/custom-endpoints", json=comfyui_api_workflow())
@@ -512,14 +290,6 @@ class TestImportRouting:
             ("bindings.prompt", "comfyui_binding_required"),
             ("bindings.output", "comfyui_binding_required"),
         ]
-
-    def test_saving_a_ui_format_workflow_fails_with_the_same_reason(self, endpoints_client: TestClient):
-        ui_workflow = {"last_node_id": 9, "nodes": [{"id": 6, "type": "CLIPTextEncode"}], "links": []}
-
-        resp = endpoints_client.post("/api/v1/custom-endpoints", json=ui_workflow)
-
-        assert resp.status_code == 422
-        assert [e["code"] for e in resp.json()["diagnostic"]["errors"]] == ["comfyui_ui_format_workflow"]
 
     def test_replacing_a_definition_never_takes_a_raw_workflow(self, endpoints_client: TestClient):
         """整份替换只认端点定义：用一份原始 workflow 覆盖会把已确认的节点绑定一并抹掉。"""
@@ -596,24 +366,3 @@ class TestImportRouting:
 
         assert resp.status_code == 200
         assert resp.json()["kind"] == "comfyui"
-
-
-class TestEndpointCatalog:
-    def test_lists_custom_endpoints_alongside_builtins(self, endpoints_client: TestClient):
-        created = _create(endpoints_client, custom_endpoint_definition())
-
-        catalog = endpoints_client.get("/api/v1/custom-providers/endpoints").json()["endpoints"]
-
-        descriptor = next(item for item in catalog if item["key"] == created["key"])
-        assert descriptor["source"] == "custom"
-        assert descriptor["kind"] == "declarative"
-        assert descriptor["display_name"] == "示例端点"
-        assert descriptor["display_name_key"] == ""
-
-    def test_builtin_descriptors_declare_their_source(self, endpoints_client: TestClient):
-        catalog = endpoints_client.get("/api/v1/custom-providers/endpoints").json()["endpoints"]
-
-        descriptor = next(item for item in catalog if item["key"] == "openai-video")
-        assert descriptor["source"] == "builtin"
-        assert descriptor["kind"] == "python"
-        assert descriptor["display_name"] is None

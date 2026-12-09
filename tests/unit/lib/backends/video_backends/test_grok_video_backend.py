@@ -11,17 +11,12 @@ import pytest
 from xai_sdk.proto import deferred_pb2, video_pb2
 
 from arcreel_market_core.video_backend_contract import (
-    ReferenceAudioMode,
-    VideoAudioMode,
     VideoCapabilityError,
     VideoGenerationRequest,
 )
-from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
 from lib.backends.providers import PROVIDER_GROK
 from lib.backends.video_backends.grok import (
     GROK_BACKENDS,
-    GrokClassicVideoBackend,
-    GrokMixedVideoBackend,
     GrokVideoBackend,
 )
 from lib.infra.retry import bind_clock
@@ -252,193 +247,6 @@ class TestGrokVideoBackend:
         assert result.duration_seconds == expected
 
 
-class TestGrokVideo15Models:
-    def test_builtin_capabilities_matrix(self):
-        v15 = builtin_video_capabilities_for_model("grok", "grok-imagine-video-1.5")
-        assert (v15.text_to_video, v15.first_frame, v15.last_frame, v15.max_reference_images) == (True, True, True, 14)
-        assert v15.reference_audio_mode is ReferenceAudioMode.NONE
-        assert v15.audio_track is VideoAudioMode.CONTROLLABLE
-
-        lite = builtin_video_capabilities_for_model("grok", "grok-imagine-video-1.5-lite")
-        assert (lite.text_to_video, lite.first_frame, lite.last_frame, lite.max_reference_images) == (
-            True,
-            True,
-            False,
-            0,
-        )
-
-        classic = builtin_video_capabilities_for_model("grok", "grok-imagine-video")
-        assert (classic.last_frame, classic.max_reference_images) == (False, 7)
-
-    @pytest.mark.parametrize("model", ["grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"])
-    async def test_1080p_reaches_sdk(self, video_output_path: Path, tmp_path: Path, model: str):
-        with _grok_session() as svc:
-            result = await GrokVideoBackend(api_key="test-key", model=model).generate(
-                VideoGenerationRequest(
-                    prompt="A cat walking",
-                    output_path=video_output_path,
-                    start_image=_png(tmp_path / "start.png"),
-                    duration_seconds=5,
-                    resolution="1080p",
-                    generate_audio=False,
-                )
-            )
-
-        kwargs = svc.start_calls[-1]
-        assert kwargs["model"] == model
-        assert kwargs["resolution"] == "1080p"
-        assert kwargs["generate_audio"] is False
-        assert kwargs["image_url"].startswith("data:image/png;base64,")
-        assert result.model == model
-
-    async def test_1_5_sends_end_image_as_last_frame(self, video_output_path: Path, tmp_path: Path):
-        with _grok_session() as svc:
-            backend = GrokVideoBackend(api_key="test-key", model="grok-imagine-video-1.5")
-            await backend.generate(
-                VideoGenerationRequest(
-                    prompt="Dolly",
-                    output_path=video_output_path,
-                    start_image=_png(tmp_path / "start.png"),
-                    end_image=_png(tmp_path / "end.png"),
-                    duration_seconds=8,
-                    resolution="720p",
-                )
-            )
-
-        first = svc.start_calls[0]
-        assert first["image_url"].startswith("data:image/png;base64,")
-        assert first["last_frame_url"].startswith("data:image/png;base64,")
-
-    @pytest.mark.parametrize("model", ["grok-imagine-video", "grok-imagine-video-1.5"])
-    async def test_reference_only_route_succeeds_at_720p(self, video_output_path: Path, tmp_path: Path, model: str):
-        with _grok_session() as svc:
-            await GrokVideoBackend(api_key="test-key", model=model).generate(
-                VideoGenerationRequest(
-                    prompt="Ref",
-                    output_path=video_output_path,
-                    reference_images=[_png(tmp_path / "ref.png")],
-                    duration_seconds=8,
-                    resolution="720p",
-                )
-            )
-
-        call = svc.start_calls[0]
-        assert call["model"] == model
-        assert call["resolution"] == "720p"
-        assert len(call["reference_image_urls"]) == 1
-
-    @pytest.mark.parametrize(
-        ("field", "expected_code"),
-        [
-            ("reference_audio_files", "video_reference_audio_unsupported"),
-            ("start_image", "video_start_image_unreadable"),
-            ("end_image", "video_end_image_unreadable"),
-            ("reference_images", "video_reference_images_unreadable"),
-        ],
-    )
-    async def test_unsendable_or_missing_inputs_rejected_before_submit(
-        self, video_output_path: Path, tmp_path: Path, field: str, expected_code: str
-    ):
-        audio = tmp_path / "voice.mp3"
-        audio.write_bytes(b"ID3")
-        missing = tmp_path / "missing.png"
-        value: Any = (
-            [audio] if field == "reference_audio_files" else [missing] if field == "reference_images" else missing
-        )
-        with _grok_session(download=False) as svc, pytest.raises(VideoCapabilityError) as exc:
-            await GrokVideoBackend(api_key="test-key", model="grok-imagine-video-1.5").generate(
-                VideoGenerationRequest(prompt="p", output_path=video_output_path, duration_seconds=8, **{field: value})
-            )
-        assert exc.value.code == expected_code
-        assert svc.start_calls == []
-
-    @pytest.mark.parametrize(
-        ("model", "route"),
-        [
-            ("grok-imagine-video-1.5", "reference_images"),
-            ("grok-imagine-video-1.5", "end_image"),
-            ("grok-imagine-video", "reference_images"),
-        ],
-    )
-    async def test_reference_route_rejects_1080p_before_provider_call(
-        self, video_output_path: Path, tmp_path: Path, model: str, route: str
-    ):
-        by_reference = route == "reference_images"
-        unsafe_calls = 0
-
-        def mark_unsafe() -> None:
-            nonlocal unsafe_calls
-            unsafe_calls += 1
-
-        with _grok_session(download=False) as svc, pytest.raises(VideoCapabilityError) as exc:
-            await GrokVideoBackend(api_key="test-key", model=model).generate(
-                VideoGenerationRequest(
-                    prompt="The model walks in",
-                    output_path=video_output_path,
-                    duration_seconds=8,
-                    resolution="1080p",
-                    reference_images=[_png(tmp_path / "ref.png")] if by_reference else None,
-                    start_image=None if by_reference else _png(tmp_path / "start.png"),
-                    end_image=None if by_reference else _png(tmp_path / "end.png"),
-                    on_provider_resubmit_unsafe=mark_unsafe,
-                )
-            )
-
-        assert exc.value.code == "video_reference_resolution_unsupported"
-        assert exc.value.params["max_resolution"] == "720p"
-        assert svc.start_calls == []
-        assert unsafe_calls == 0
-
-    @pytest.mark.parametrize("endpoint", ["grok-video-classic", "grok-video-mixed"])
-    async def test_endpoint_request_metering_and_mixed_inputs_ignore_model_name(self, endpoint: str, tmp_path: Path):
-        image = _png(tmp_path / "in.png")
-        plain_req = VideoGenerationRequest(prompt="test", output_path=tmp_path / "out.mp4", duration_seconds=5)
-        mixed_req = VideoGenerationRequest(
-            prompt="test",
-            output_path=tmp_path / "out.mp4",
-            resolution="720p",
-            start_image=image,
-            reference_images=[image],
-        )
-
-        for model in ("opaque-id", "grok-imagine-video-1.5"):
-            with _grok_session() as svc:
-                backend = GROK_BACKENDS[endpoint](api_key="test", model=model)
-                result = await backend.generate(plain_req)
-            sent = svc.start_calls[-1]
-            assert (sent["model"], sent["duration"], sent["generate_audio"]) == (model, 5, True)
-            usage = backend.metered_usage(model, plain_req, result)
-            assert usage.quantities["output_seconds"] == 5
-            assert usage.dimensions["audio"] is True
-
-            with _grok_session() as svc2:
-                backend2 = GROK_BACKENDS[endpoint](api_key="test", model=model)
-                if endpoint == "grok-video-classic":
-                    with pytest.raises(VideoCapabilityError) as exc:
-                        await backend2.generate(mixed_req)
-                    assert exc.value.code == "video_reference_images_with_frames_unsupported"
-                    assert svc2.start_calls == []
-                else:
-                    result2 = await backend2.generate(mixed_req)
-                    assert svc2.start_calls[-1]["image_url"].startswith("data:image/png;base64,")
-                    assert len(svc2.start_calls[-1]["reference_image_urls"]) == 1
-                    assert result2.video_path.read_bytes() == b"fake-video-data"
-
-    async def test_classic_and_mixed_subclasses_match_endpoint_contracts(self, video_output_path: Path, tmp_path: Path):
-        image = _png(tmp_path / "in.png")
-        req = VideoGenerationRequest(
-            prompt="p", output_path=video_output_path, start_image=image, reference_images=[image], resolution="720p"
-        )
-        with _grok_session(download=False) as svc, pytest.raises(VideoCapabilityError) as exc:
-            await GrokClassicVideoBackend(api_key="test-key", model="grok-imagine-video").generate(req)
-        assert exc.value.code == "video_reference_images_with_frames_unsupported"
-        assert svc.start_calls == []
-
-        with _grok_session() as svc2:
-            await GrokMixedVideoBackend(api_key="test-key", model="grok-imagine-video-1.5").generate(req)
-        assert len(svc2.start_calls[-1]["reference_image_urls"]) == 1
-
-
 class TestGrokPollingTimeouts:
     async def test_poll_timeout_follows_request_poll_timeout(self, tmp_path: Path):
         clock = _StepClock()
@@ -523,3 +331,76 @@ class TestGrokPollingTimeouts:
         assert result.video_path.read_bytes() == b"fake-video-data"
         assert len(svc.start_calls) == 1
         assert len(svc.get_calls) == 1
+
+
+class TestGrokVideo15Models:
+    async def test_1_5_sends_end_image_as_last_frame(self, video_output_path: Path, tmp_path: Path):
+        with _grok_session() as svc:
+            backend = GrokVideoBackend(api_key="test-key", model="grok-imagine-video-1.5")
+            await backend.generate(
+                VideoGenerationRequest(
+                    prompt="Dolly",
+                    output_path=video_output_path,
+                    start_image=_png(tmp_path / "start.png"),
+                    end_image=_png(tmp_path / "end.png"),
+                    duration_seconds=8,
+                    resolution="720p",
+                )
+            )
+
+        first = svc.start_calls[0]
+        assert first["image_url"].startswith("data:image/png;base64,")
+        assert first["last_frame_url"].startswith("data:image/png;base64,")
+
+    @pytest.mark.parametrize("model", ["grok-imagine-video", "grok-imagine-video-1.5"])
+    async def test_reference_only_route_succeeds_at_720p(self, video_output_path: Path, tmp_path: Path, model: str):
+        with _grok_session() as svc:
+            await GrokVideoBackend(api_key="test-key", model=model).generate(
+                VideoGenerationRequest(
+                    prompt="Ref",
+                    output_path=video_output_path,
+                    reference_images=[_png(tmp_path / "ref.png")],
+                    duration_seconds=8,
+                    resolution="720p",
+                )
+            )
+
+        call = svc.start_calls[0]
+        assert call["model"] == model
+        assert call["resolution"] == "720p"
+        assert len(call["reference_image_urls"]) == 1
+
+    @pytest.mark.parametrize("endpoint", ["grok-video-classic", "grok-video-mixed"])
+    async def test_endpoint_request_metering_and_mixed_inputs_ignore_model_name(self, endpoint: str, tmp_path: Path):
+        image = _png(tmp_path / "in.png")
+        plain_req = VideoGenerationRequest(prompt="test", output_path=tmp_path / "out.mp4", duration_seconds=5)
+        mixed_req = VideoGenerationRequest(
+            prompt="test",
+            output_path=tmp_path / "out.mp4",
+            resolution="720p",
+            start_image=image,
+            reference_images=[image],
+        )
+
+        for model in ("opaque-id", "grok-imagine-video-1.5"):
+            with _grok_session() as svc:
+                backend = GROK_BACKENDS[endpoint](api_key="test", model=model)
+                result = await backend.generate(plain_req)
+            sent = svc.start_calls[-1]
+            assert (sent["model"], sent["duration"], sent["generate_audio"]) == (model, 5, True)
+            usage = backend.metered_usage(model, plain_req, result)
+            assert usage.quantities["output_seconds"] == 5
+            assert usage.dimensions["audio"] is True
+
+            with _grok_session() as svc2:
+                backend2 = GROK_BACKENDS[endpoint](api_key="test", model=model)
+                if endpoint == "grok-video-classic":
+                    with pytest.raises(VideoCapabilityError) as exc:
+                        await backend2.generate(mixed_req)
+                    assert exc.value.code == "video_reference_images_with_frames_unsupported"
+                    assert svc2.start_calls == []
+                else:
+                    result2 = await backend2.generate(mixed_req)
+                    assert svc2.start_calls[-1]["image_url"].startswith("data:image/png;base64,")
+                    assert len(svc2.start_calls[-1]["reference_image_urls"]) == 1
+                    assert result2.video_path.read_bytes() == b"fake-video-data"

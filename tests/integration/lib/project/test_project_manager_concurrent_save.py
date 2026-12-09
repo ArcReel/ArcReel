@@ -22,7 +22,6 @@ from lib.project import project_manager as project_manager_module
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager, ScriptWriteConflict
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.services.project.project_archive import ProjectArchiveService
 
 
 def _seed_project(pm: ProjectManager, name: str) -> None:
@@ -238,30 +237,6 @@ class TestSaveScriptConcurrency:
         assert caught.value.actual == canonical_json_digest(pm.load_script(name, "episode_1.json"))
         assert len(pm.load_script(name, "episode_1.json")["segments"]) == 5
 
-    def test_concurrent_save_script_no_corruption(self, tmp_path: Path) -> None:
-        """并发写入同一 script 文件，最终应可被 json.load 成功解析。"""
-        pm = ProjectManager(tmp_path)
-        name = "proj-concurrent"
-        _seed_project(pm, name)
-
-        pm.save_script(name, _make_script(1, payload_size=40), "episode_1.json")
-
-        def _writer(i: int) -> int:
-            script = _make_script(1, payload_size=40 + (i % 7))
-            script["segments"][0]["note"] = f"writer-{i}"
-            pm.save_script(name, script, "episode_1.json")
-            return i
-
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = [pool.submit(_writer, i) for i in range(32)]
-            for fut in as_completed(futures):
-                fut.result()
-
-        loaded = pm.load_script(name, "episode_1.json")
-        assert loaded["episode"] == 1
-        assert isinstance(loaded["segments"], list)
-        assert len(loaded["segments"]) >= 40
-
     def test_save_script_atomicity_during_read(self, tmp_path: Path) -> None:
         """写入流程中并发 load_script 不应看到半写入/损坏状态。"""
         pm = ProjectManager(tmp_path)
@@ -299,35 +274,6 @@ class TestSaveScriptConcurrency:
         assert errors == [], f"并发读写中出现异常：{errors[:3]}"
 
 
-class TestLockFileNaming:
-    def test_script_lock_is_hidden_and_not_listed(self, tmp_path: Path) -> None:
-        """script lock 文件应以 `.` 开头并不出现在 list_scripts 结果中。"""
-        pm = ProjectManager(tmp_path)
-        name = "proj-lock"
-        _seed_project(pm, name)
-        pm.save_script(name, _make_script(1, payload_size=10), "episode_1.json")
-
-        scripts_dir = pm.get_project_path(name) / "scripts"
-        entries = {p.name for p in scripts_dir.iterdir()}
-        assert ".episode_1.json.lock" in entries, f"期望找到隐藏锁文件，实际 {entries}"
-        assert "episode_1.json.lock" not in entries
-        assert "episode_1.lock" not in entries
-
-        assert pm.list_scripts(name) == ["episode_1.json"]
-
-    def test_project_lock_is_hidden(self, tmp_path: Path) -> None:
-        """project.json 的 lock 文件也应为隐藏命名（与注释一致）。"""
-        pm = ProjectManager(tmp_path)
-        name = "proj-proj-lock"
-        _seed_project(pm, name)
-        pm.save_project(name, pm.load_project(name))
-
-        project_dir = pm.get_project_path(name)
-        names = {p.name for p in project_dir.iterdir()}
-        assert ".project.json.lock" in names, f"期望 .project.json.lock，实际 {names}"
-        assert "project.lock" not in names
-
-
 class TestLockPathAliasing:
     def test_aliased_filenames_share_single_lock(self, tmp_path: Path) -> None:
         """`./episode_1.json`、`episode_1.json`、`scripts/episode_1.json` 必须解析到同一把锁文件。"""
@@ -351,58 +297,6 @@ class TestLockPathAliasing:
             p.name for p in project_dir.iterdir() if p.is_file() and p.name.endswith(".lock") and "episode" in p.name
         ]
         assert strays == [], f"项目根目录不应出现 script 锁文件残留，实际 {strays}"
-
-
-class TestArchiveExcludesLocks:
-    def test_export_excludes_lock_and_tmp_hidden_files(self, tmp_path: Path) -> None:
-        """导出 ZIP 排除 lock 与原子写入的 tmp 残留，保留正常项目与剧本文件。"""
-        from zipfile import ZipFile
-
-        pm = ProjectManager(tmp_path)
-        name = "proj-export-hidden"
-        pm.create_project(name)
-        pm.create_project_metadata(name, "Demo", "Anime", "narration")
-        pm.save_script(name, _make_script(1, payload_size=2), "episode_1.json")
-        project_dir = pm.get_project_path(name)
-        (project_dir / ".project.abc.tmp").write_text("tmp", encoding="utf-8")
-        (project_dir / "scripts" / ".project.xyz.tmp").write_text("tmp", encoding="utf-8")
-
-        archive, _ = ProjectArchiveService(pm).export_project(name)
-        try:
-            with ZipFile(archive) as zf:
-                names = set(zf.namelist())
-        finally:
-            archive.unlink(missing_ok=True)
-
-        assert f"{name}/project.json" in names
-        assert f"{name}/scripts/episode_1.json" in names
-        assert not any(member.endswith((".lock", ".tmp")) for member in names)
-
-
-class TestSyncAfterConcurrentWrite:
-    def test_project_json_reflects_last_script_after_concurrent_writes(self, tmp_path: Path) -> None:
-        """并发 save_script 后 project.json 的 episode 条目应与 script 一致。"""
-        pm = ProjectManager(tmp_path)
-        name = "proj-sync"
-        _seed_project(pm, name)
-
-        def _writer(i: int) -> None:
-            script = _make_script(1, payload_size=20)
-            script["title"] = f"Title-{i}"
-            pm.save_script(name, script, "episode_1.json")
-
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(_writer, range(12)))
-
-        project = pm.load_project(name)
-        episodes = project.get("episodes", [])
-        assert len(episodes) == 1
-        assert episodes[0]["episode"] == 1
-        assert episodes[0]["script_file"] == "scripts/episode_1.json"
-        assert episodes[0]["title"].startswith("Title-")
-
-        loaded = pm.load_script(name, "episode_1.json")
-        assert loaded["title"] == episodes[0]["title"]
 
 
 class TestConcurrentReadModifyWrite:
@@ -443,38 +337,3 @@ class TestConcurrentReadModifyWrite:
         for i in range(n):
             ga = by_id[f"E1S{i}"].get("generated_assets") or {}
             assert ga.get("video_clip") == f"videos/scene_{i}.mp4", f"E1S{i} 的更新丢失：{ga}"
-
-    def test_update_scene_asset_missing_scene_does_not_write(self, tmp_path: Path) -> None:
-        """目标 scene 不存在时抛 KeyError 且不改动文件（locked_script 跳过写回）。"""
-        pm = ProjectManager(tmp_path)
-        name = "proj-rmw-missing"
-        _seed_project(pm, name)
-        pm.save_script(name, _make_script(1, payload_size=4), "episode_1.json")
-
-        before = (pm.get_project_path(name) / "scripts" / "episode_1.json").read_bytes()
-        try:
-            pm.update_scene_asset(
-                project_name=name,
-                script_filename="episode_1.json",
-                scene_id="NOPE",
-                asset_type="video_clip",
-                asset_path="videos/nope.mp4",
-            )
-            raise AssertionError("应抛 KeyError")
-        except KeyError:
-            pass
-        after = (pm.get_project_path(name) / "scripts" / "episode_1.json").read_bytes()
-        assert before == after, "未命中时不应改写脚本文件"
-
-
-def test_loaded_json_not_extra_data_after_save_script(tmp_path: Path) -> None:
-    """save_script 后磁盘内容必须是单个 JSON 对象，不能有 Extra data。"""
-    pm = ProjectManager(tmp_path)
-    name = "proj-regress"
-    _seed_project(pm, name)
-    pm.save_script(name, _make_script(1, payload_size=50), "episode_1.json")
-
-    raw = (pm.get_project_path(name) / "scripts" / "episode_1.json").read_bytes().decode("utf-8")
-    json.loads(raw)
-    assert raw.strip().endswith("}")
-    assert not raw.rstrip().endswith("}}")

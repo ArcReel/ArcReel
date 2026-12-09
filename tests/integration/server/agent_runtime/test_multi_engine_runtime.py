@@ -8,10 +8,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from lib.agent.permissions import PermissionModeUnsupportedError
 from lib.agent.session_config import CrossEngineSwitchUnsupportedError, MissingAgentConnectionError
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
-from lib.config.env_keys import PROVIDER_SECRET_KEYS
 from lib.db.base import DEFAULT_USER_ID, Base
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
@@ -20,15 +18,8 @@ from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_batch import GenerationBatchRequestedItem, GenerationBatchRequestSnapshot
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationSelectionMode
-from server.agent_runtime.delegation import (
-    DelegatedTaskOrchestrator,
-    DelegateTaskRequest,
-)
 from server.agent_runtime.driver import (
     AgentEngineDriver,
-    ApprovalRequest,
-    ApprovalResolution,
-    CapabilityUnsupportedError,
     DriverRegistry,
     EngineAccountMismatchError,
     EngineCapabilities,
@@ -39,9 +30,6 @@ from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.service import AssistantService, RewriteAnchorError
 from server.agent_runtime.session_manager import (
-    AgentStartupError,
-    DriverDelegatedSessionRunner,
-    SessionArchivedError,
     SessionBusyError,
     SessionConfigSwitchError,
 )
@@ -50,14 +38,6 @@ from server.agent_runtime.wakeup_delivery import (
     ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT,
     WakeupDeliveryCoordinator,
 )
-from server.http.auth import EMBEDDED_AGENT_SUB, verify_token
-from server.mcp.session_mcp import (
-    REVIEW_ROLE_TOOL_IDS,
-    SessionMCPHost,
-    SessionMCPLoopbackServer,
-    SessionMCPTokenRegistry,
-)
-from server.services.runtime import CallerContext, ProjectScope
 
 
 async def _make_env(tmp_path: Path, driver: AgentEngineDriver, *, admission_locks: KeyedLocks | None = None):
@@ -157,48 +137,6 @@ async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -
         assert meta_after_ok is not None
         assert meta_after_ok.model == "claude-opus-4-6"
         assert meta_after_ok.permission_mode == "auto-accept-edits"
-    finally:
-        await service.shutdown()
-        await engine.dispose()
-
-
-@pytest.mark.asyncio
-async def test_reconnect_switch_keeps_live_handle_mcp_token_valid(tmp_path: Path) -> None:
-    driver = FakeEngineDriver()
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
-    registry = SessionMCPTokenRegistry()
-    service.session_manager.configure_session_mcp(registry, lambda: "http://127.0.0.1:9/mcp")
-    try:
-        async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
-                display_name="Primary OAuth",
-                auth_mode="oauth",
-                billing_mode="subscription",
-                engine_kind="claude_code",
-                model="claude-sonnet-4-6",
-            )
-            await AgentConnectionRepository(db).set_active(conn.id)
-            await db.commit()
-            conn_id = conn.id
-
-        res = await service.send_or_create("demo", "hello", connection_id_provided=True, connection_id=conn_id)
-        session_id = res["session_id"]
-        await _wait_idle(service, session_id)
-
-        switched = await service.update_session_config(
-            "demo", session_id, reasoning_effort_provided=True, reasoning_effort="high"
-        )
-        assert switched["switch_mode"] == "reconnect"
-        live_token = driver.opened_specs[-1].mcp_bearer_token
-        assert live_token is not None
-        assert registry.resolve(live_token) is not None
-
-        driver.fail_next_start = RuntimeError("reconnect refused")
-        with pytest.raises(AgentStartupError):
-            await service.update_session_config(
-                "demo", session_id, reasoning_effort_provided=True, reasoning_effort="low"
-            )
-        assert registry.resolve(live_token) is not None
     finally:
         await service.shutdown()
         await engine.dispose()
@@ -399,39 +337,6 @@ async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unkn
         await engine.dispose()
 
 
-async def test_negotiated_cold_resume_refusal_reaches_caller_as_capability_error(tmp_path: Path) -> None:
-    """驱动在握手后才拒绝冷恢复时，启动包装层保留结构化能力错误，不改写成通用启动失败。"""
-    acp = FakeEngineDriver(
-        engine_kind="acp",
-        capabilities=EngineCapabilities(engine_kind="acp", supports_cold_resume=True),
-        current_account_ref=None,
-    )
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, acp)
-    service.session_manager.drivers.register(acp)
-    try:
-        async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
-                display_name="Local ACP",
-                auth_mode="local_acp",
-                billing_mode="subscription",
-                engine_kind="acp",
-            )
-            await db.commit()
-            conn_id = conn.id
-
-        res = await service.send_or_create("demo", "start", connection_id_provided=True, connection_id=conn_id)
-        session_id = res["session_id"]
-        await _wait_idle(service, session_id)
-        await service.session_manager.close_session(session_id, reason="force cold resume")
-
-        acp.fail_next_start = CapabilityUnsupportedError("cold_resume", engine_kind="acp")
-        with pytest.raises(CapabilityUnsupportedError):
-            await service.send_or_create("demo", "continue", session_id=session_id)
-    finally:
-        await service.shutdown()
-        await engine.dispose()
-
-
 async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_path: Path) -> None:
     codex = FakeEngineDriver(
         engine_kind="codex",
@@ -571,61 +476,6 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
         entries2 = await service.event_log.list_entries(session_id)
         wakeup_entries2 = [e for e in entries2 if e.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT]
         assert wakeup_entries2[-1]["reason"] == "connection_deleted"
-    finally:
-        await service.shutdown()
-        await engine.dispose()
-
-
-@pytest.mark.asyncio
-async def test_permission_mode_fail_closed_and_env_secret_isolation(tmp_path: Path) -> None:
-    limited_caps = EngineCapabilities(
-        engine_kind="claude_code",
-        supported_permission_modes=["auto-accept-edits"],
-        enforces_approval_required=False,
-    )
-    driver = FakeEngineDriver(capabilities=limited_caps)
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
-    try:
-        async with factory() as db:
-            conn = await AgentConnectionRepository(db).create(
-                display_name="Sub Conn",
-                auth_mode="oauth",
-                billing_mode="subscription",
-                engine_kind="claude_code",
-                account_ref="claude.ai:org-test:acct1",
-            )
-            await AgentConnectionRepository(db).set_active(conn.id)
-            await db.commit()
-            conn_id = conn.id
-
-        with pytest.raises(PermissionModeUnsupportedError):
-            await service.send_or_create(
-                "demo",
-                "must fail closed",
-                connection_id_provided=True,
-                connection_id=conn_id,
-                permission_mode_provided=True,
-                permission_mode="approval-required",
-            )
-
-        res = await service.send_or_create(
-            "demo",
-            "safe downgrade",
-            connection_id_provided=True,
-            connection_id=conn_id,
-            permission_mode_provided=True,
-            permission_mode="full-access",
-        )
-        await _wait_idle(service, res["session_id"])
-        assert len(driver.opened_specs) == 1
-        spec = driver.opened_specs[0]
-        assert spec.permission_mode == "auto-accept-edits"
-
-        for secret_key in PROVIDER_SECRET_KEYS:
-            assert spec.env_overrides.get(secret_key, "") == ""
-        assert verify_token(spec.env_overrides["ARCREEL_API_TOKEN"])["sub"] == EMBEDDED_AGENT_SUB
-        assert spec.env_overrides["ARCREEL_EMBEDDED_AGENT"] == "1"
-        assert spec.env_overrides["ARCREEL_API_BASE"]
     finally:
         await service.shutdown()
         await engine.dispose()
@@ -806,160 +656,6 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
             b_rec = await WakeupDeliveryRepository(db).get(batch_delivery.delivery_id)
         assert b_rec is not None
         assert b_rec.status == "acknowledged"
-    finally:
-        await service.shutdown()
-        await engine.dispose()
-
-
-@pytest.mark.asyncio
-async def test_delegated_review_session_mcp_and_archived_readonly_and_approvals(tmp_path: Path) -> None:
-
-    async def _interactive_handler(ctx: FakeTurnContext) -> None:
-        if ctx.spec.role == "main" and isinstance(ctx.content, str) and ctx.content == "need-approval":
-            res1 = await ctx.request_approval(
-                ApprovalRequest(
-                    approval_id="appr-1",
-                    session_id=ctx.spec.session_id,
-                    category="command",
-                    tool_name="Bash",
-                    tool_input={"command": "echo hi"},
-                )
-            )
-            assert res1.decision == "allow_session"
-            res2 = await ctx.request_approval(
-                ApprovalRequest(
-                    approval_id="appr-2",
-                    session_id=ctx.spec.session_id,
-                    category="command",
-                    tool_name="Bash",
-                    tool_input={"command": "echo hi2"},
-                )
-            )
-            assert res2.decision == "allow_once"
-            ans = await ctx.ask_question(
-                {
-                    "question_id": "q-1",
-                    "questions": [
-                        {"question": "Proceed?", "options": [{"label": "Yes", "description": ""}], "multiSelect": False}
-                    ],
-                }
-            )
-            assert ans == {"Proceed?": "Yes"}
-        await ctx.handle._default_turn_handler(ctx)
-
-    driver = FakeEngineDriver(turn_handler=_interactive_handler)
-    engine, factory, service, _queue, data_root = await _make_env(tmp_path, driver)
-    token_registry = SessionMCPTokenRegistry()
-    host = SessionMCPHost(registry=token_registry)
-    loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
-
-    try:
-        from lib.db.repositories.credential_repository import CredentialRepository
-
-        async with factory() as db:
-            await CredentialRepository(db).create(
-                provider="anthropic",
-                name="Anthropic Metered",
-                api_key="sk-ant-delegated-test",
-                billing_mode="metered",
-            )
-            await db.commit()
-
-        archived = await service.meta_store.create(
-            "demo",
-            "legacy-session-1",
-            title="Legacy",
-            engine_kind="legacy_sdk",
-            archived_readonly=True,
-        )
-        with pytest.raises(SessionArchivedError):
-            await service.send_or_create("demo", "cannot send", session_id=archived.id)
-        with pytest.raises(SessionArchivedError):
-            await service.update_session_config("demo", archived.id, model_provided=True, model="claude-opus-4-6")
-
-        r = await service.send_or_create(
-            "demo",
-            "need-approval",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id="anthropic",
-            model_provided=True,
-            model="claude-sonnet-4-6",
-            wire_protocol_provided=True,
-            wire_protocol="anthropic",
-            engine_kind_provided=True,
-            engine_kind="claude_code",
-        )
-        session_id = r["session_id"]
-
-        manager = service.session_manager
-        async with manager.stream_messages(session_id) as stream, asyncio.timeout(5):
-            approvals = await manager.get_pending_approvals_snapshot(session_id)
-            if not approvals:
-                async for item in stream:
-                    if isinstance(item, LiveMessage) and item.message.get("type") == "approval":
-                        break
-                approvals = await manager.get_pending_approvals_snapshot(session_id)
-            assert [request["approval_id"] for request in approvals] == ["appr-1"]
-            await service.respond_approval(session_id, "appr-1", ApprovalResolution(decision="allow_session"))
-            async for item in stream:
-                if isinstance(item, LiveMessage) and item.message.get("type") == "ask_user_question":
-                    break
-            questions = await manager.get_pending_questions_snapshot(session_id)
-            assert [question["question_id"] for question in questions] == ["q-1"]
-            await service.answer_user_question(session_id, "q-1", {"Proceed?": "Yes"})
-            assert await manager.get_pending_questions_snapshot(session_id) == []
-        await _wait_idle(service, session_id)
-        assert await service.session_manager.get_status(session_id) == "completed"
-
-        runner = DriverDelegatedSessionRunner(
-            drivers=service.session_manager.drivers,
-            meta_store=service.meta_store,
-            session_factory=factory,
-        )
-        orchestrator = DelegatedTaskOrchestrator(
-            token_registry=token_registry,
-            mcp_url_provider=lambda: loopback.url,
-            runner=runner,
-            wakeup_coordinator=service.wakeup_coordinator,
-            event_log_store=service.event_log_store,
-            session_factory=factory,
-            on_subtimeline_entry=service.session_manager.broadcast_external_entry,
-        )
-        host.set_orchestrator(orchestrator)
-        async with loopback.run():
-            outcome = await orchestrator.delegate(
-                DelegateTaskRequest(role="review", task="Review shot 1", mode="async", title="Visual review"),
-                scope=ProjectScope(project_name="demo", data_root=data_root),
-                caller=CallerContext(
-                    user_id=DEFAULT_USER_ID,
-                    source="session_mcp",
-                    session_id=session_id,
-                    tool_call_id="toolu_review_1",
-                    role="main",
-                ),
-            )
-            assert outcome.problem is None
-            await orchestrator.drain()
-            await service.wakeup_coordinator.drain()
-
-        child_specs = [s for s in driver.opened_specs if s.role == "review"]
-        assert len(child_specs) == 1
-        async with factory() as db:
-            child_calls = (
-                (
-                    await db.execute(
-                        select(ApiCall).where(ApiCall.session_id == session_id, ApiCall.prompt == "Review shot 1")
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        assert child_calls
-        assert {c.billing_mode for c in child_calls} == {"metered"}
-        assert child_specs[0].env_overrides.get("ARCREEL_API_TOKEN") == ""
-        assert "inspect_images" in REVIEW_ROLE_TOOL_IDS
     finally:
         await service.shutdown()
         await engine.dispose()

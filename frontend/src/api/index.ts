@@ -35,7 +35,6 @@ export type {
   UsageSessionsQuery,
   UsageSummaryQuery,
   VersionInfo,
-  VideoCapabilitiesQuery,
 } from "./types";
 export { setApiReadOnly } from "./transport";
 export { CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "./assets";

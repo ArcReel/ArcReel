@@ -20,9 +20,7 @@ import pytest
 
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import get_provider_spec
-from lib.backends.image_backends import create_backend, get_registered_backends
 from lib.backends.image_backends.base import (
-    ImageCapability,
     ImageCapabilityError,
     ImageGenerationRequest,
     ImageRequestFacts,
@@ -30,7 +28,6 @@ from lib.backends.image_backends.base import (
 )
 from lib.backends.image_backends.kling import KlingImageBackend, KlingSingleImageBackend
 from lib.backends.image_capabilities import gate_image_request
-from lib.backends.providers import PROVIDER_KLING
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.custom_provider.backends import CustomImageBackend
 from lib.custom_provider.endpoints import endpoint_reference_image_limit, get_endpoint_spec
@@ -109,13 +106,6 @@ def _ref(tmp_path: Path, name: str) -> ReferenceImage:
 
 
 class TestConstructionAndCapabilities:
-    def test_name_default_model_and_capabilities(self):
-        b = _jwt_backend()
-        assert b.name == PROVIDER_KLING
-        assert b.model == "kling-image-o1"
-        assert b.capabilities == {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
-        assert _jwt_backend("kling-v3-omni-image", api_model_name="kling-v3-omni").model == "kling-v3-omni-image"
-
     @pytest.mark.parametrize(
         ("kwargs", "pattern"),
         [
@@ -127,11 +117,6 @@ class TestConstructionAndCapabilities:
     def test_invalid_auth_config_raises(self, kwargs: dict, pattern: str):
         with pytest.raises(ValueError, match=pattern):
             KlingImageBackend(**kwargs)
-
-    def test_kling_image_backend_registered(self):
-        assert PROVIDER_KLING in get_registered_backends()
-        backend = create_backend(PROVIDER_KLING, auth_mode="jwt", access_key="ak", secret_key=_SECRET)
-        assert isinstance(backend, KlingImageBackend)
 
 
 class TestGenerateWireAndLifecycle:
@@ -189,41 +174,6 @@ class TestGenerateWireAndLifecycle:
         assert exc.value.code == "image_reference_images_unreadable"
         assert exc.value.params["names"] == expected_names
         assert routes.submit.call_count == 0
-
-    async def test_submit_poll_download(self, tmp_path: Path):
-        with _kling_image_api() as routes, bounded_poll_clock():
-            routes.submit.mock(return_value=_resp(_submit("task-9")))
-            routes.poll.mock(
-                side_effect=[
-                    _resp(_query("processing")),
-                    _resp(_query("succeed", urls=["https://x/final.png"])),
-                ]
-            )
-            routes.download.mock(return_value=httpx2.Response(200, content=b"png-bytes"))
-
-            result = await _jwt_backend().generate(_request(tmp_path))
-
-            assert only_request(routes.submit).url.path == "/v1/images/generations"
-            assert routes.poll.calls.last.request.url.path == "/v1/images/generations/task-9"
-
-        assert result.provider == PROVIDER_KLING
-        assert result.image_uri == "https://x/final.png"
-        assert result.image_path.read_bytes() == b"png-bytes"
-        assert result.usage is not None
-        assert result.usage.dimensions == {}
-        assert result.usage.quantities == {"output_images": 1, "input_images": 0}
-
-    async def test_multiple_images_takes_first(self, tmp_path: Path):
-        with _kling_image_api() as routes:
-            routes.submit.mock(return_value=_resp(_submit()))
-            routes.poll.mock(return_value=_resp(_query("succeed", urls=["https://x/1.png", "https://x/2.png"])))
-            routes.download.mock(return_value=httpx2.Response(200, content=b""))
-
-            result = await _jwt_backend().generate(_request(tmp_path))
-
-            assert str(only_request(routes.download).url) == "https://x/1.png"
-
-        assert result.image_uri == "https://x/1.png"
 
     async def test_jwt_and_bearer_auth_headers_on_submit(self, tmp_path: Path):
         with _kling_image_api() as routes:

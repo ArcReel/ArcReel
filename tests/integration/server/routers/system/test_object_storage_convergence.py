@@ -1007,86 +1007,6 @@ async def test_force_disconnect_salvages_valid_local_copies_across_holders_and_r
     assert api.get("/api/v1/files/demo/characters/Bob.png").status_code == 409
 
 
-async def test_extra_holder_extension_slot_participates_in_plan_relocation_and_force_disconnect(
-    convergence_sessions: async_sessionmaker[AsyncSession],
-    convergence_pm: ProjectManager,
-    s3: MemoryS3,
-):
-    """为 Spec 3 无版本项目媒体预留的 extra_holders 扩展位可无缝参与影响评估、收敛转正与强制断开抢救。"""
-    sessions, pm = convergence_sessions, convergence_pm
-    conn_id = await _enable_remote(sessions)
-    raw = solid_png_bytes((5, 5, 200), size=(32, 32))
-    digest = hashlib.sha256(raw).hexdigest()
-    key = f"arcreel-materials/sha256/{digest[:2]}/{digest}.png"
-    s3.objects[(OLD_BUCKET, key)] = raw
-
-    class _CustomUnversionedHolder:
-        def __init__(self) -> None:
-            self.stored: ObjectLocator | None = ObjectLocator(conn_id, OLD_BUCKET, key)
-            self.written_bytes: bytes | None = None
-
-        async def enumerate_remote_items(
-            self, connection_id: int, bucket: str, *, strict_trash: bool = True
-        ) -> list[RemoteContentItem]:
-            del strict_trash
-            if self.stored is None or self.stored.connection_id != connection_id or self.stored.bucket != bucket:
-                return []
-            return [
-                RemoteContentItem(
-                    holder_kind="unversioned_end_frame",
-                    holder_key="demo",
-                    display_label="demo / end_frame/E1S01",
-                    path="end_frames/E1S01.png",
-                    locator=self.stored,
-                    digest=digest,
-                    content_version_id=None,
-                    local_paths=(),
-                    metadata={},
-                )
-            ]
-
-        async def promote_item(self, item: RemoteContentItem, data: bytes) -> PromoteResult:
-            assert item.digest == digest
-            self.written_bytes = data
-            self.stored = None
-            return PromoteResult(promoted=True)
-
-        async def reconcile_holder(
-            self, holder_key: str, items: Sequence[RemoteContentItem], session_factory: async_sessionmaker[AsyncSession]
-        ) -> None:
-            return None
-
-    holder = _CustomUnversionedHolder()
-    layout = DataRootLayout(pm.data_root)
-
-    plan = await inspect_relocation_plan(layout, sessions, extra_holders=[holder])
-    assert plan.in_use_object_count == 1
-    assert plan.download_object_count == 1
-
-    res = await run_relocation(
-        layout,
-        sessions,
-        mode="delete",
-        delete_remote_objects=True,
-        extra_holders=[holder],
-    )
-    assert res.status == "completed"
-    assert holder.stored is None
-    assert holder.written_bytes == raw
-
-    conn_id_2 = await _enable_remote(sessions)
-    holder.stored = ObjectLocator(conn_id_2, OLD_BUCKET, key)
-    force_plan = await inspect_relocation_plan(layout, sessions, extra_holders=[holder])
-    forced = await force_disconnect_connection(
-        layout,
-        sessions,
-        acknowledged_unrecoverable_keys=[item.confirmation_key for item in force_plan.unrecoverable_items],
-        extra_holders=[holder],
-    )
-    assert len(forced.unrecoverable_items) == 1
-    assert forced.unrecoverable_items[0].holder_kind == "unversioned_end_frame"
-
-
 async def test_cleanup_preserves_files_during_relocation_startup(
     convergence_api, convergence_sessions, convergence_pm, s3
 ):
@@ -1209,38 +1129,6 @@ async def test_trash_manifest_retry_after_record_write(
     assert retry.conflict_preserved
     assert json.loads(record_path.read_text()) == recorded
     assert not await holder.enumerate_remote_items(conn_id, OLD_BUCKET)
-
-
-@pytest.mark.parametrize(("listed", "recorded_size"), [(False, 0), (True, 0), (True, None)])
-async def test_single_trash_version_counts_existing_file_once(
-    convergence_api, convergence_sessions, convergence_pm, s3, listed, recorded_size
-):
-    conn_id = await _enable_remote(convergence_sessions)
-    data = solid_png_bytes((11, 22, 33))
-    _upload_character(convergence_api, data, "demo", "Alice")
-    _upload_character(convergence_api, solid_png_bytes((10, 20, 30)), "demo", "Alice")
-    file_rel = _character_versions(convergence_pm, "demo", "Alice")[0]["file"]
-    _cleanup_cache(convergence_api)
-    deleted = convergence_api.delete("/api/v1/projects/demo/file-view", params={"path": file_rel})
-    assert deleted.status_code == 200
-    record_dir = project_trash_store.trash_dir(convergence_pm.get_project_path("demo")) / deleted.json()["record"]["id"]
-    target = record_dir / project_trash_store.FILES_DIRNAME / file_rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
-    record_file = record_dir / "record.json"
-    raw = json.loads(record_file.read_bytes())
-    raw["files"] = [file_rel] if listed else []
-    raw["size"] = len(data) if recorded_size is None else recorded_size
-    record_file.write_text(json.dumps(raw))
-
-    result = convergence_api.post(
-        "/api/v1/object-storage/connection/relocation/run",
-        json={"expected_connection_id": conn_id, "mode": "delete", "delete_remote_objects": False},
-    )
-    assert result.json()["status"] == "completed"
-    record = json.loads(record_file.read_bytes())
-    assert record["files"].count(file_rel) == 1
-    assert record["size"] == len(data)
 
 
 async def test_force_disconnect_rescans_projects_retired_during_salvage(

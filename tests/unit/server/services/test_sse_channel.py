@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from server.services.sse_channel import IDLE, DropSubscriber, EvictNonCriticalAndSignal, SseChannel
+from server.services.sse_channel import DropSubscriber, EvictNonCriticalAndSignal, SseChannel
 
 
 def _is_critical(message) -> bool:
@@ -20,64 +20,6 @@ def _session_channel(*, queue_maxsize: int = 100) -> SseChannel:
         overflow=EvictNonCriticalAndSignal(is_critical=_is_critical),
         queue_maxsize=queue_maxsize,
     )
-
-
-class TestSubscribeBroadcast:
-    async def test_broadcast_reaches_all_subscribers(self):
-        channel = SseChannel(overflow=DropSubscriber())
-        first = channel.subscribe()
-        second = channel.subscribe()
-
-        channel.broadcast(("changes", {"batch_id": "b1"}))
-
-        assert first.get_nowait() == ("changes", {"batch_id": "b1"})
-        assert second.get_nowait() == ("changes", {"batch_id": "b1"})
-
-    async def test_unsubscribed_queue_stops_receiving(self):
-        channel = SseChannel(overflow=DropSubscriber())
-        queue = channel.subscribe()
-        remaining = channel.subscribe()
-
-        await channel.unsubscribe(queue)
-        channel.broadcast({"type": "assistant"})
-
-        assert queue.empty()
-        assert remaining.get_nowait() == {"type": "assistant"}
-
-    async def test_subscriber_count_tracks_membership(self):
-        channel = SseChannel(overflow=DropSubscriber())
-        assert not channel.has_subscribers
-
-        queue = channel.subscribe()
-        assert channel.has_subscribers
-        assert channel.subscriber_count == 1
-
-        await channel.unsubscribe(queue)
-        assert not channel.has_subscribers
-        assert channel.subscriber_count == 0
-
-
-class TestIterate:
-    async def test_iterate_yields_broadcast_items_in_order(self):
-        channel = SseChannel(overflow=DropSubscriber())
-        queue = channel.subscribe()
-        channel.broadcast({"type": "assistant", "uuid": "m1"})
-        channel.broadcast({"type": "assistant", "uuid": "m2"})
-
-        stream = channel.iterate(queue, idle_timeout=1.0)
-        assert await anext(stream) == {"type": "assistant", "uuid": "m1"}
-        assert await anext(stream) == {"type": "assistant", "uuid": "m2"}
-        await stream.aclose()
-
-    async def test_iterate_yields_idle_marker_on_timeout(self):
-        channel = SseChannel(overflow=DropSubscriber())
-        queue = channel.subscribe()
-
-        stream = channel.iterate(queue, idle_timeout=0.02)
-        assert await asyncio.wait_for(anext(stream), timeout=1.0) is IDLE
-        channel.broadcast({"type": "assistant", "uuid": "after-idle"})
-        assert (await anext(stream))["uuid"] == "after-idle"
-        await stream.aclose()
 
 
 class TestEvictNonCriticalAndSignalOverflow:

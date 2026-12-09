@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, vi } from "vitest";
+import { vi } from "vitest";
 import { Router, useSearch } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
@@ -14,7 +14,6 @@ import type {
   EndpointValidateResponse,
 } from "@/types";
 import { EndpointsSection } from "./EndpointsSection";
-
 
 export function makeDefinition(overrides?: Partial<EndpointDefinition>): EndpointDefinition {
   return {
@@ -47,26 +46,6 @@ export const MINE: CustomEndpointInfo = {
   schema_version: "1.0.0",
   media_type: "video",
   definition: makeDefinition(),
-  created_at: null,
-  updated_at: null,
-};
-
-export const COMFYUI_MINE: CustomEndpointInfo = {
-  installation: null,
-  id: 8,
-  key: "ce-8",
-  display_name: "我的 ComfyUI",
-  kind: "comfyui",
-  schema_version: "1.0.0",
-  media_type: "video",
-  definition: {
-    kind: "comfyui",
-    schema_version: "1.0.0",
-    meta: { name: "我的 ComfyUI", author: "Ada", version: "1.0.0" },
-    media_type: "video",
-    workflow: { "9": { class_type: "SaveVideo", inputs: {} } },
-    bindings: { prompt: [{ node: "6", input: "text", class_type: "CLIPTextEncode" }] },
-  },
   created_at: null,
   updated_at: null,
 };
@@ -153,54 +132,6 @@ export function renderSection(search = "section=endpoints", { guarded = false } 
 export async function clickRail(name: string | RegExp) {
   await userEvent.click((await screen.findAllByRole("link", { name }))[0]);
 }
-
-export async function chooseMenu(name: string) {
-  await userEvent.click(await screen.findByRole("button", { name: "更多操作" }));
-  await userEvent.click(await screen.findByRole("menuitem", { name }));
-}
-
-async function openImport() {
-  const validate = vi.spyOn(API, "validateCustomEndpoint");
-  await clickRail("新建端点");
-  await waitFor(() => expect(validate).toHaveBeenCalled());
-  validate.mockClear();
-  await userEvent.click(await screen.findByRole("button", { name: "导入定义" }));
-}
-
-function importFileInput(): HTMLInputElement {
-  const picker = screen.getByRole("dialog").querySelector<HTMLInputElement>('input[type="file"]');
-  if (picker === null) throw new Error("no file input");
-  return picker;
-}
-
-export async function pickFile(file: File) {
-  await openImport();
-  fireEvent.change(importFileInput(), { target: { files: [file] } });
-}
-
-export async function pasteSource(text: string) {
-  await openImport();
-  await userEvent.click(screen.getByLabelText("粘贴端点定义或 workflow"));
-  await userEvent.paste(text);
-  await userEvent.click(screen.getByRole("button", { name: "识别" }));
-}
-
-export function captureDownloads() {
-  const downloads: { name: string; blob: Blob }[] = [];
-  Object.defineProperty(URL, "createObjectURL", {
-    configurable: true,
-    value: vi.fn((blob: Blob) => {
-      downloads.push({ name: "", blob });
-      return "blob:definition";
-    }),
-  });
-  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
-  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
-    downloads[downloads.length - 1].name = this.download;
-  });
-  return downloads;
-}
-
 
 export function stubEndpointsSection() {
   useAppStore.setState(useAppStore.getInitialState(), true);

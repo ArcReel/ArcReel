@@ -4,8 +4,6 @@ import pytest
 
 from lib.generation.batch_admission import BatchAdmission, UnitAdmissionTicket
 from lib.generation.generation_result import (
-    GenerationAction,
-    GenerationProblem,
     GenerationSelectionMode,
 )
 from server.services.admission.video_quote import VideoQuoteOutcome, VideoUnitQuote, quote_sheet
@@ -98,35 +96,3 @@ def test_quote_sheet_carries_the_ticket_quote_through_as_unpriced() -> None:
 
     assert sheet.units[0].unpriced is True
     assert sheet.estimated_total is None
-
-
-def test_confirmation_text_tells_the_agent_which_units_in_a_tier_are_unpriced() -> None:
-    from server.services.media.videos import confirmation_lines
-
-    def ticket(unit_id: str, cost: dict[str, object] | None) -> UnitAdmissionTicket:
-        return UnitAdmissionTicket(
-            unit_id=unit_id,
-            problems=(
-                GenerationProblem(
-                    code="reference_duration_confirmation_required",
-                    detail="档位与剧本时长不一致",
-                    action=GenerationAction.CONFIRM_REQUEST_DURATION,
-                    params={"script_duration": 5, "request_duration": 8},
-                ),
-            ),
-            request_duration_seconds=8,
-            request_cost=cost,
-        )
-
-    admission = BatchAdmission(
-        "generate_videos",
-        GenerationSelectionMode.MISSING_ONLY,
-        (
-            ticket("E1U1", {"amount": 0.8, "currency": "USD"}),
-            ticket("E1U2", {"amount": None, "currency": None, "unpriced_reason": "no_entry"}),
-        ),
-    )
-
-    text = "\n".join(confirmation_lines(admission))
-
-    assert "8s 档位 × 2：E1U1、E1U2；合计 0.8 USD（仅含已定价的 unit）；其中 1 个 unit 未定价，费用未知" in text

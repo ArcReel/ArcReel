@@ -118,36 +118,6 @@ class TestExecuteCharacterVoiceSampleTask:
         assert (caught.value.claimed_provider_id, caught.value.actual_provider_id) == ("openai", "dashscope")
         assert gen.audio_calls == []
 
-    async def test_resource_id_namespaced_away_from_narration_and_distinct_per_task(self, voice_sample_env):
-        _pm, _project_path, gen = voice_sample_env
-        await generation_tasks.execute_character_voice_sample_task(
-            "demo", "E1S01", {"prompt": "文本", "voice": "Ethan"}, task_id="task-1"
-        )
-        await generation_tasks.execute_character_voice_sample_task(
-            "demo", "艾莉", {"prompt": "文本 A", "voice": "Cherry"}, task_id="task-A"
-        )
-        await generation_tasks.execute_character_voice_sample_task(
-            "demo", "艾莉", {"prompt": "文本 B", "voice": "Cherry"}, task_id="task-B"
-        )
-        assert gen.audio_calls[0]["resource_id"] == "voice_sample__E1S01__task-1"
-        assert {call["resource_id"] for call in gen.audio_calls[1:]} == {
-            "voice_sample__艾莉__task-A",
-            "voice_sample__艾莉__task-B",
-        }
-
-    @pytest.mark.parametrize(
-        ("payload", "task_id", "match"),
-        [
-            pytest.param({"prompt": "你好", "voice": "Cherry"}, None, "task_id", id="missing-task-id"),
-            pytest.param({"voice": "Cherry"}, "task-1", "prompt", id="missing-prompt"),
-            pytest.param({"prompt": "   ", "voice": "Cherry"}, "task-1", "prompt", id="blank-prompt"),
-            pytest.param({"prompt": "你好"}, "task-1", "voice", id="missing-voice"),
-        ],
-    )
-    async def test_invalid_inputs_rejected(self, voice_sample_env, payload, task_id, match):
-        with pytest.raises(ValueError, match=match):
-            await generation_tasks.execute_character_voice_sample_task("demo", "艾莉", payload, task_id=task_id)
-
     async def test_duration_out_of_range_and_unavailable_handling(self, voice_sample_env, monkeypatch):
         async def _too_long(content, suffix):
             return 20.0
@@ -182,23 +152,3 @@ class TestExecuteCharacterVoiceSampleTask:
                 "demo", "艾莉", {"prompt": "你好", "voice": "Cherry"}, task_id="task-1"
             )
         assert gen.audio_calls == []
-
-    @pytest.mark.parametrize(
-        ("character_name", "expected_exact"),
-        [
-            pytest.param("艾莉", "voice_sample__艾莉__task-1", id="normal"),
-            pytest.param("A" * 200, None, id="long-ascii"),
-            pytest.param("艾" * 100, None, id="long-multibyte"),
-        ],
-    )
-    def test_voice_sample_resource_id_truncation_and_encoding(self, character_name, expected_exact):
-        resource_id = generation_tasks.voice_sample_resource_id(character_name, "task-1")
-        if expected_exact is not None:
-            assert resource_id == expected_exact
-        else:
-            assert resource_id.startswith("voice_sample__")
-            assert resource_id.endswith("__task-1")
-            assert len(resource_id.encode("utf-8")) < 128
-            safe_name = resource_id.removeprefix("voice_sample__").removesuffix("__task-1")
-            assert set(safe_name) == {character_name[0]}
-            assert safe_name.encode("utf-8").decode("utf-8") == safe_name

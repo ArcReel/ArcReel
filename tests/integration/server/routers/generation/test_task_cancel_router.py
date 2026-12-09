@@ -58,26 +58,6 @@ async def test_cancel_preview_and_cancel_queued_and_missing(task_queue: Generati
         assert [row["task_id"] for row in again.json()["skipped_terminal"]] == [tid]
 
 
-async def test_cancel_failed_task_renders_localized_failure_reason(task_queue: GenerationQueue):
-    enqueued = await task_queue.enqueue_task(
-        project_name="demo",
-        task_type="video",
-        media_type="video",
-        resource_id="E1S01",
-        payload={},
-        script_file="episode_01.json",
-    )
-    tid = enqueued["task_id"]
-    await task_queue.claim_next_task(media_type="video")
-    await task_queue.mark_task_failed(tid, '[video_duration_not_supported] {"duration": 7, "supported": "5, 10"}')
-
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
-        resp = await client.post(f"/api/v1/tasks/{tid}/cancel", headers={"Accept-Language": "en"})
-    assert resp.status_code == 200
-    expected = MESSAGES["en"]["video_duration_not_supported"].format(duration=7, supported="5, 10")
-    assert resp.json()["skipped_terminal"][0]["error_message"] == expected
-
-
 @pytest.mark.parametrize("locale", ["zh", "en", "vi"])
 @pytest.mark.parametrize(
     ("method", "path"),

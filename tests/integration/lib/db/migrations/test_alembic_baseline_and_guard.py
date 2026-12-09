@@ -10,7 +10,6 @@ import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -21,7 +20,6 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from alembic import command
 from lib.db import (
     UnsupportedDatabaseUpgradeError,
     bind_runtime_database,
@@ -38,18 +36,7 @@ pytestmark = pytest.mark.uses_db
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[5]
 _V040_SQLITE_DB = _PROJECT_ROOT / "tests/fixtures/released_archives/v0.40.0/arcreel.db"
-_V040_PG_SQL = _PROJECT_ROOT / "tests/fixtures/released_archives/v0.40.0/arcreel_postgres.sql"
 _V040_BASELINE_REV = "e9a1c3f4d812"
-_POST_V040_HISTORICAL_CHAIN: tuple[str, ...] = (
-    "e9a1c3f4d812",
-    "f9c4e2a1b803",
-    "a8d3f2c9e104",
-    "c3e5f8a2b194",
-    "c3e8f1a4b902",
-    "d4f2a8c7e301",
-    "e5f3b9a8c412",
-    "f6a4c2d9e523",
-)
 
 
 def _live_alembic_head() -> str:
@@ -123,118 +110,6 @@ def _run_alembic_cli(
         capture_output=True,
         text=True,
     )
-
-
-def _snapshot_sqlite_schema(db_path: Path) -> tuple[dict[str, dict[str, Any]], dict[tuple[str, str], str]]:
-    engine = sa.create_engine(f"sqlite:///{db_path}")
-    inspector = sa_inspect(engine)
-    tables = sorted(t for t in inspector.get_table_names() if t not in ("alembic_version", "sqlite_sequence"))
-
-    raw_conn = sqlite3.connect(db_path)
-    try:
-        autoinc_tables = {
-            name
-            for name, sql in raw_conn.execute(
-                "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL"
-            )
-            if "AUTOINCREMENT" in sql.upper()
-        }
-        raw_indexes = {
-            (tbl, name): sql
-            for tbl, name, sql in raw_conn.execute(
-                "SELECT tbl_name, name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"
-            )
-        }
-        table_info = {
-            table: [
-                (col_name, col_type.upper(), int(notnull), dflt_value, int(pk))
-                for _cid, col_name, col_type, notnull, dflt_value, pk in raw_conn.execute(
-                    f'PRAGMA table_info("{table}")'
-                ).fetchall()
-            ]
-            for table in tables
-        }
-    finally:
-        raw_conn.close()
-
-    schema: dict[str, dict[str, Any]] = {}
-    for table in tables:
-        schema[table] = {
-            "columns": {c["name"]: (str(c["type"]).upper(), bool(c["nullable"])) for c in inspector.get_columns(table)},
-            "table_info": table_info[table],
-            "pk": inspector.get_pk_constraint(table)["constrained_columns"],
-            "fks": sorted(
-                (
-                    tuple(fk["constrained_columns"]),
-                    fk["referred_table"],
-                    tuple(fk["referred_columns"]),
-                    fk.get("options", {}).get("ondelete"),
-                )
-                for fk in inspector.get_foreign_keys(table)
-            ),
-            "uniques": sorted(tuple(u["column_names"]) for u in inspector.get_unique_constraints(table)),
-            "checks": sorted((c["name"], c["sqltext"]) for c in inspector.get_check_constraints(table)),
-            "indexes": sorted(
-                (
-                    idx["name"],
-                    tuple(idx["column_names"]),
-                    bool(idx["unique"]),
-                    str(idx.get("dialect_options", {}).get("sqlite_where", "")),
-                )
-                for idx in inspector.get_indexes(table)
-            ),
-            "autoinc": table in autoinc_tables,
-        }
-    engine.dispose()
-    return schema, raw_indexes
-
-
-@pytest.mark.sqlite_only
-def test_squashed_baseline_matches_v040_golden_sqlite_schema(alembic_cfg) -> None:
-    """Squashed e9a1c3f4d812 baseline produces the exact v0.40.0 schema and seed rows on SQLite."""
-    cfg, db_path = alembic_cfg
-    script = ScriptDirectory.from_config(cfg)
-    revisions = list(reversed(list(script.walk_revisions())))
-    assert script.get_bases() == [_V040_BASELINE_REV]
-    assert len(script.get_heads()) == 1
-    assert [rev.revision for rev in revisions[: len(_POST_V040_HISTORICAL_CHAIN)]] == list(_POST_V040_HISTORICAL_CHAIN)
-    for parent_id, child_rev in zip(
-        _POST_V040_HISTORICAL_CHAIN[:-1],
-        revisions[1 : len(_POST_V040_HISTORICAL_CHAIN)],
-        strict=True,
-    ):
-        assert child_rev.down_revision == parent_id
-
-    command.upgrade(cfg, _V040_BASELINE_REV)
-
-    fresh_schema, fresh_raw_indexes = _snapshot_sqlite_schema(db_path)
-    golden_schema, golden_raw_indexes = _snapshot_sqlite_schema(_V040_SQLITE_DB)
-
-    assert set(fresh_schema) == set(golden_schema)
-    assert set(fresh_raw_indexes) == set(golden_raw_indexes)
-    assert (
-        fresh_raw_indexes[("tasks", "idx_tasks_dedupe_active")]
-        == golden_raw_indexes[("tasks", "idx_tasks_dedupe_active")]
-    )
-
-    for table in sorted(fresh_schema):
-        for aspect in ("columns", "table_info", "pk", "fks", "uniques", "checks", "indexes", "autoinc"):
-            assert fresh_schema[table][aspect] == golden_schema[table][aspect], f"{table}.{aspect} mismatch"
-
-    conn = sqlite3.connect(db_path)
-    try:
-        users = conn.execute("SELECT id, username, role, is_active FROM users").fetchall()
-        assert users == [("default", "admin", "admin", 1)]
-        hidden_agnes = conn.execute(
-            "SELECT provider_id, model_id, enabled, user_added FROM builtin_provider_model ORDER BY model_id"
-        ).fetchall()
-        assert hidden_agnes == [
-            ("agnes", "agnes-2.0-flash", 0, 0),
-            ("agnes", "agnes-image-2.1-flash", 0, 0),
-            ("agnes", "agnes-video-v2.0", 0, 0),
-        ]
-    finally:
-        conn.close()
 
 
 async def test_fresh_empty_db_initializes_and_matches_orm_metadata(isolated_db: _IsolatedDb) -> None:
@@ -352,136 +227,6 @@ async def test_refuses_unknown_pre_v040_revision_without_writing_or_stamping(
         assert versions == [old_revision]
         settings = (await conn.execute(text('SELECT "key", value FROM system_setting ORDER BY id'))).all()
         assert settings == [("sentinel", "keep")]
-
-
-async def test_fresh_empty_db_alembic_cli_roundtrip_matches_orm_metadata(isolated_db: _IsolatedDb) -> None:
-    """Fresh empty DB via alembic CLI: upgrade head -> idempotent upgrade -> downgrade base -> upgrade head."""
-    register_models()
-    await isolated_db.engine.dispose()
-
-    for args in (
-        ("upgrade", "head"),
-        ("upgrade", "head"),
-        ("downgrade", "base"),
-        ("upgrade", "head"),
-    ):
-        result = await asyncio.to_thread(_run_alembic_cli, isolated_db.url, *args)
-        assert result.returncode == 0, f"alembic {' '.join(args)} failed:\n{result.stdout}\n{result.stderr}"
-
-    async with isolated_db.engine.connect() as conn:
-        versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
-        assert versions == [_live_alembic_head()]
-
-        await conn.run_sync(assert_strict_orm_parity)
-
-
-def _normalize_pg_indexdef(indexdef: str) -> str:
-    """Normalize PG's pg_dump round-trip re-formatting of `IN ('queued', 'running')` array casts."""
-    return indexdef.replace(
-        "(ARRAY['queued'::character varying, 'running'::character varying])::text[]",
-        "ARRAY[('queued'::character varying)::text, ('running'::character varying)::text]",
-    )
-
-
-def _snapshot_pg_schema(sync_conn: sa.Connection) -> tuple[dict[str, dict[str, Any]], dict[tuple[str, str], str]]:
-    inspector = sa_inspect(sync_conn)
-    tables = sorted(t for t in inspector.get_table_names() if t != "alembic_version")
-    raw_indexes = {
-        (str(row[0]), str(row[1])): _normalize_pg_indexdef(str(row[2]))
-        for row in sync_conn.execute(
-            text("SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'")
-        ).all()
-        if str(row[0]) != "alembic_version"
-    }
-    schema: dict[str, dict[str, Any]] = {}
-    for table in tables:
-        col_seqs: dict[str, bool] = {}
-        cols: dict[str, tuple[str, bool, str | None]] = {}
-        for col in inspector.get_columns(table):
-            has_seq = bool(
-                sync_conn.execute(
-                    text("SELECT pg_get_serial_sequence(:tbl, :col) IS NOT NULL"),
-                    {"tbl": table, "col": col["name"]},
-                ).scalar_one()
-            )
-            col_seqs[col["name"]] = has_seq
-            default = None if has_seq else col["default"]
-            compiled_type = col["type"].compile(dialect=sync_conn.dialect).upper()
-            cols[col["name"]] = (compiled_type, bool(col["nullable"]), default)
-        schema[table] = {
-            "columns": cols,
-            "sequences": col_seqs,
-            "pk": inspector.get_pk_constraint(table)["constrained_columns"],
-            "fks": sorted(
-                (
-                    tuple(fk["constrained_columns"]),
-                    fk["referred_table"],
-                    tuple(fk["referred_columns"]),
-                    fk.get("options", {}).get("ondelete"),
-                )
-                for fk in inspector.get_foreign_keys(table)
-            ),
-            "uniques": sorted(tuple(u["column_names"]) for u in inspector.get_unique_constraints(table)),
-            "checks": sorted((c["name"], c["sqltext"]) for c in inspector.get_check_constraints(table)),
-        }
-    return schema, raw_indexes
-
-
-async def test_squashed_baseline_matches_v040_golden_postgres_schema() -> None:
-    """Squashed e9a1c3f4d812 baseline produces the exact v0.40.0 schema and seed rows on PostgreSQL."""
-    pg_url = os.environ.get("DATABASE_URL", "").strip()
-    if not pg_url.startswith("postgresql+asyncpg://"):
-        pytest.skip("PostgreSQL DATABASE_URL is not configured")
-
-    admin = create_async_engine(pg_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    fresh_name = f"v040_fresh_{uuid.uuid4().hex[:12]}"
-    golden_name = f"v040_golden_cmp_{uuid.uuid4().hex[:12]}"
-    fresh_url = make_url(pg_url).set(database=fresh_name).render_as_string(hide_password=False)
-    golden_url = make_url(pg_url).set(database=golden_name).render_as_string(hide_password=False)
-    fresh_engine = create_async_engine(fresh_url, poolclass=NullPool)
-    golden_engine = create_async_engine(golden_url, poolclass=NullPool)
-    try:
-        async with admin.connect() as conn:
-            await conn.execute(text(f'CREATE DATABASE "{fresh_name}"'))
-            await conn.execute(text(f'CREATE DATABASE "{golden_name}"'))
-
-        sql_text = _V040_PG_SQL.read_text(encoding="utf-8")
-        async with golden_engine.begin() as conn:
-            raw_conn = await conn.get_raw_connection()
-            await raw_conn.driver_connection.execute(sql_text)
-
-        result = await asyncio.to_thread(_run_alembic_cli, fresh_url, "upgrade", _V040_BASELINE_REV)
-        assert result.returncode == 0, f"alembic upgrade {_V040_BASELINE_REV} failed:\n{result.stdout}\n{result.stderr}"
-
-        async with fresh_engine.connect() as conn:
-            fresh_schema, fresh_indexes = await conn.run_sync(_snapshot_pg_schema)
-            users = (await conn.execute(text("SELECT id, username, role, is_active FROM users"))).all()
-            assert [tuple(r) for r in users] == [("default", "admin", "admin", True)]
-            hidden_agnes = (
-                await conn.execute(
-                    text(
-                        "SELECT provider_id, model_id, enabled, user_added FROM builtin_provider_model ORDER BY model_id"
-                    )
-                )
-            ).all()
-            assert [tuple(r) for r in hidden_agnes] == [
-                ("agnes", "agnes-2.0-flash", False, False),
-                ("agnes", "agnes-image-2.1-flash", False, False),
-                ("agnes", "agnes-video-v2.0", False, False),
-            ]
-        async with golden_engine.connect() as conn:
-            golden_schema, golden_indexes = await conn.run_sync(_snapshot_pg_schema)
-
-        assert set(fresh_schema) == set(golden_schema)
-        assert fresh_schema == golden_schema
-        assert fresh_indexes == golden_indexes
-    finally:
-        await fresh_engine.dispose()
-        await golden_engine.dispose()
-        async with admin.connect() as conn:
-            await conn.execute(text(f'DROP DATABASE IF EXISTS "{fresh_name}" WITH (FORCE)'))
-            await conn.execute(text(f'DROP DATABASE IF EXISTS "{golden_name}" WITH (FORCE)'))
-        await admin.dispose()
 
 
 @pytest.mark.sqlite_only

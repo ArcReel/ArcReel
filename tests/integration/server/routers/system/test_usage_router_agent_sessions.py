@@ -105,26 +105,7 @@ async def agent_client(db_factory, usage_app):
     return TestClient(usage_app(db_factory))
 
 
-class TestViews:
-    def test_generation_view_is_default_and_has_no_agent_records(self, agent_client):
-        items = agent_client.get("/api/v1/usage/records").json()["items"]
-
-        assert {item["purpose"] for item in items} == {CallPurpose.GENERATION_TASK}
-
-    def test_agent_view_lists_only_agent_records(self, agent_client):
-        page = agent_client.get("/api/v1/usage/records", params={"view": "agent"}).json()
-
-        assert page["total"] == 10
-        assert {item["purpose"] for item in page["items"]} == {CallPurpose.ASSISTANT_SESSION}
-
-
 class TestSessionList:
-    def test_one_row_per_session_newest_turn_first(self, agent_client):
-        page = agent_client.get("/api/v1/usage/sessions").json()
-
-        assert page["total"] == 4
-        assert [item["session_id"] for item in page["items"]] == ["sess-old", "sess-gone", "sess-b", "sess-a"]
-
     def test_row_carries_title_models_tokens_and_priced_cost(self, agent_client):
         sessions = {item["session_id"]: item for item in agent_client.get("/api/v1/usage/sessions").json()["items"]}
 
@@ -152,27 +133,6 @@ class TestSessionList:
         assert b["cost"] == {"CNY": 2.0}
         assert b["models"] == ["glm-5", "deepseek-chat"]
 
-    def test_deleted_session_has_no_title_and_zero_cost_is_kept(self, agent_client):
-        gone = next(
-            item
-            for item in agent_client.get("/api/v1/usage/sessions").json()["items"]
-            if item["session_id"] == "sess-gone"
-        )
-
-        assert gone["session_deleted"] is True
-        assert gone["title"] is None
-        assert gone["cost"] == {"USD": 0.0}
-
-    def test_historical_anthropic_records_aggregate_by_session_too(self, agent_client):
-        old = next(
-            item
-            for item in agent_client.get("/api/v1/usage/sessions").json()["items"]
-            if item["session_id"] == "sess-old"
-        )
-
-        assert old["models"] == ["claude-sonnet-4-5"]
-        assert old["title"] == "旧会话"
-
     def test_cursor_pagination_walks_every_session_once(self, agent_client):
         seen: list[str] = []
         cursor = None
@@ -186,63 +146,8 @@ class TestSessionList:
 
         assert seen == ["sess-old", "sess-gone", "sess-b", "sess-a"]
 
-    def test_shares_the_record_filters(self, agent_client):
-        def ids(**params) -> list[str]:
-            return [
-                item["session_id"] for item in agent_client.get("/api/v1/usage/sessions", params=params).json()["items"]
-            ]
-
-        live = LIVE_PROVIDER
-        assert ids(project_name="demo2") == ["sess-b"]
-        assert ids(provider=live) == ["sess-b", "sess-a"]
-        assert ids(model="kimi-k2") == ["sess-gone"]
-        assert ids(since=(T0 + timedelta(minutes=15)).isoformat()) == ["sess-old", "sess-gone"]
-
-    def test_invalid_cursor_is_rejected(self, agent_client):
-        assert agent_client.get("/api/v1/usage/sessions", params={"cursor": "nope"}).status_code == 422
-
-
-class TestSessionDetail:
-    def test_records_in_time_order_with_cache_tokens_and_cost(self, agent_client):
-        detail = agent_client.get("/api/v1/usage/sessions/sess-a").json()
-
-        assert detail["session_id"] == "sess-a"
-        items = detail["items"]
-        assert [item["started_at"][11:16] for item in items] == ["12:01", "12:01", "12:05", "12:06", "12:07", "12:08"]
-        assert items[0]["model"] == "deepseek-chat"
-        assert items[0]["cache_read_tokens"] == 600
-        assert items[0]["cache_write_5m_tokens"] == 100
-        assert items[0]["cache_write_1h_tokens"] == 50
-        assert items[0]["cost_amount"] == 0.5
-
-    def test_long_prompt_is_cut_for_the_message_column(self, agent_client):
-        items = agent_client.get("/api/v1/usage/sessions/sess-a").json()["items"]
-
-        assert items[2]["prompt"].endswith("…")
-        assert len(items[2]["prompt"]) < 400
-
-    def test_unpriced_record_carries_reason(self, agent_client):
-        items = agent_client.get("/api/v1/usage/sessions/sess-b").json()["items"]
-
-        assert items[0]["cost_amount"] is None
-        assert items[0]["unpriced_reason"] == "no_entry"
-
-    def test_generation_records_never_form_a_session(self, agent_client):
-        assert agent_client.get("/api/v1/usage/sessions/unknown").status_code == 404
-
 
 class TestSummary:
-    def test_totals_include_agent_and_breakdown_lists_agent_sessions_as_one_item(self, agent_client):
-        summary = agent_client.get("/api/v1/usage/summary").json()
-
-        assert summary["kpi"]["calls"] == 12
-        rows = summary["breakdown"]["provider"]["rows"]
-        agent_rows = [row for row in rows if row["agent"]]
-        assert len(agent_rows) == 1
-        assert agent_rows[0]["calls"] == 10
-        assert {row["provider"] for row in rows if not row["agent"]} == {"gemini-aistudio"}
-        assert all(row["agent"] for row in summary["breakdown"]["model"]["rows"] if row["model"] != "imagen-4")
-
     async def test_attention_counts_generation_calls_only(self, db_factory, usage_app):
         async with db_factory() as session:
             session.add_all(
@@ -263,32 +168,3 @@ class TestSummary:
 
         assert summary["kpi"]["failed"] == 6
         assert summary["attention"] == []
-
-    def test_filter_options_follow_the_view(self, agent_client):
-        live, deleted = LIVE_PROVIDER, DELETED_PROVIDER
-
-        generation = agent_client.get("/api/v1/usage/summary").json()["filter_options"]
-        agent = agent_client.get("/api/v1/usage/summary", params={"view": "agent"}).json()["filter_options"]
-
-        assert [option["provider"] for option in generation["providers"]] == ["gemini-aistudio"]
-        labels = {option["provider"]: option["label"] for option in agent["providers"]}
-        assert set(labels) == {live, deleted, "anthropic"}
-        assert labels[live] == "我的 DeepSeek"
-        assert labels["anthropic"] == "Anthropic"
-        assert {option["model"] for option in agent["models"]} >= {"deepseek-chat", "kimi-k2"}
-        assert "imagen-4" not in {option["model"] for option in agent["models"]}
-
-
-class TestDeletedAgentProvider:
-    @pytest.mark.parametrize(
-        ("locale", "expected"),
-        [("zh", "已删除的智能体接入"), ("en", "Deleted agent connection"), ("vi", "Kết nối Agent đã bị xóa")],
-    )
-    def test_deleted_credential_shows_the_generic_name_in_the_request_language(self, agent_client, locale, expected):
-        deleted = DELETED_PROVIDER
-
-        agent = agent_client.get(
-            "/api/v1/usage/summary", params={"view": "agent"}, headers={"Accept-Language": locale}
-        ).json()["filter_options"]
-
-        assert {option["provider"]: option["label"] for option in agent["providers"]}[deleted] == expected

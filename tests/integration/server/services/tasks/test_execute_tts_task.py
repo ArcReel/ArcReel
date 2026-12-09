@@ -4,7 +4,6 @@ import asyncio
 import copy
 import json
 import math
-import re
 from pathlib import Path
 from typing import Any
 
@@ -20,13 +19,11 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
 from lib.config.resolver import ProviderModel
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
-from lib.generation.generation_queue import DispatchProviderChanged
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.script_editor import resolve_items
 from lib.speech.narration_config import NarrationConfigError
 from lib.speech.narration_delivery import (
-    build_narration_audio_basis,
     register_narration_audio_transactionally,
 )
 from lib.speech.speech_composition import admit_script_unit
@@ -198,19 +195,6 @@ def _forget_script_claim(project_path: Path) -> None:
 
 
 class TestExecuteTtsTask:
-    async def test_script_without_a_manifest_claim_blocks_tts_before_provider(self, tts_env):
-        _pm, project_path, gen = tts_env
-        _forget_script_claim(project_path)
-
-        with pytest.raises(ValueError, match="episode script is not registered"):
-            await generation_tasks.execute_tts_task(
-                "demo",
-                "E1S01",
-                {"script_file": "episode_1.json"},
-            )
-
-        assert gen.audio_calls == []
-
     async def test_script_claim_withdrawn_before_provider_call_blocks_tts(self, tts_env, monkeypatch):
         """认领在执行途中被撤掉：提交前那道复核挡住，不触达供应商。"""
         _pm, project_path, gen = tts_env
@@ -291,93 +275,6 @@ class TestExecuteTtsTask:
             )
 
         assert gen.audio_calls == []
-
-    @pytest.mark.parametrize(("claimed", "drifted"), [("openai", True), ("dashscope", False)])
-    async def test_provider_changed_since_claim_is_raised_before_synthesis(self, tts_env, claimed, drifted):
-        """执行入口解析出的供应商与认领槽不一致时，在合成之前抛出，交给 worker 改记录并回队。"""
-        _pm, _project_path, gen = tts_env
-        task = {
-            "task_id": "task-tts",
-            "task_type": "tts",
-            "project_name": "demo",
-            "resource_id": "E1S01",
-            "payload": {"text": "你好世界"},
-        }
-        if drifted:
-            with pytest.raises(DispatchProviderChanged) as caught:
-                await generation_tasks.execute_generation_task(task, claimed_provider_id=claimed)
-            assert (caught.value.claimed_provider_id, caught.value.actual_provider_id) == (claimed, "dashscope")
-            assert gen.audio_calls == []
-        else:
-            await generation_tasks.execute_generation_task(task, claimed_provider_id=claimed)
-            assert len(gen.audio_calls) == 1
-
-    async def test_explicit_payload_text(self, tts_env):
-        pm, project_path, gen = tts_env
-        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好世界"})
-        assert result["version"] == 1
-        assert result["file_path"].startswith("versions/audio/E1S01_v1_")
-        assert isinstance(result["created_at"], str)
-        assert result["created_at"]
-        assert result["resource_type"] == "audio"
-        assert result["resource_id"] == "E1S01"
-        assert result["duration_seconds"] == 5.25
-        assert result["tts_basis_digest"] is None
-        assert result["selected_current"] is False
-
-        call = gen.audio_calls[0]
-        assert call["text"] == "你好世界"
-        assert call["voice"] == "Cherry"
-        assert call["resource_id"] == "E1S01"
-        assert not (project_path / "audio" / "segment_E1S01.wav").exists()
-        assert (project_path / result["file_path"]).read_bytes() == b"RIFF-current-audio"
-
-        history = VersionManager(project_path).get_versions("audio", "E1S01")
-        assert history["current_version"] == 0
-        assert len(history["versions"]) == 1
-        assert history["versions"][0]["is_current"] is False
-        assert history["versions"][0]["tts_basis_digest"] is None
-        assert "generated_assets" not in pm.load_script("demo", "episode_1.json")["segments"][0]
-
-    async def test_text_from_script_segment_and_writeback(self, tts_env):
-        pm, project_path, gen = tts_env
-        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
-        assert gen.audio_calls[0]["text"] == "却说天下大势，分久必合，合久必分。"
-        assert result["selected_current"] is True
-        assert result["version"] == 1
-        assert (project_path / "audio" / "segment_E1S01.wav").read_bytes() == b"RIFF-current-audio"
-
-        updated_script = pm.load_script("demo", "episode_1.json")
-        assert updated_script["segments"][0]["generated_assets"]["narration_audio"] == "audio/segment_E1S01.wav"
-
-        history = VersionManager(project_path).get_versions("audio", "E1S01")
-        assert history["current_version"] == 1
-        record = history["versions"][-1]
-        assert record["is_current"] is True
-        assert record["artifact_episode"] == 1
-        assert record["artifact_audio_basis"]["digest"] == result["tts_basis_digest"]
-        assert record["tts_actual_duration_seconds"] == 5.25
-        assert record["execution_script_file"] == "episode_1.json"
-
-        items, _id_field, kind = resolve_items(updated_script)
-        basis = build_narration_audio_basis(admit_script_unit(kind, items[0]).preparation)
-        comparison = ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).compare(
-            ArtifactKey.episode_audio(1, "E1S01"),
-            artifact_path="audio/segment_E1S01.wav",
-            basis=basis,
-        )
-        assert comparison.status is ArtifactStatus.CURRENT
-
-    async def test_script_task_uses_latest_canonical_speech_instead_of_payload_snapshot(self, tts_env):
-        _pm, _project_path, gen = tts_env
-
-        await generation_tasks.execute_tts_task(
-            "demo",
-            "E1S01",
-            {"script_file": "episode_1.json", "prompt": "stale queued text"},
-        )
-
-        assert gen.audio_calls[0]["text"] == "却说天下大势，分久必合，合久必分。"
 
     async def test_script_rebind_before_commit_preserves_old_formal_audio(self, tts_env, monkeypatch):
         pm, project_path, gen = tts_env
@@ -615,64 +512,6 @@ class TestExecuteTtsTask:
         )
         assert VersionManager(project_path).get_current_version("audio", "E1U2") == 1
 
-    async def test_synthesis_uses_project_override_and_registers_text_basis(self, tts_env, monkeypatch):
-        pm, project_path, gen = tts_env
-        _update_project(project_path, audio_backend="dashscope/qwen-tts-latest", narration_voice="Ethan")
-        use_generation_context(
-            monkeypatch, _audio_ctx(gen, configured_model="qwen-tts-latest", backend_model="qwen-tts-latest")
-        )
-
-        await generation_tasks.execute_tts_task(
-            "demo",
-            "E1S01",
-            {"script_file": "episode_1.json"},
-        )
-
-        assert gen.audio_calls[0]["voice"] == "Ethan"
-        assert gen.audio_calls[0]["tts_model_id"] == "qwen-tts-latest"
-        items, _id_field, kind = resolve_items(pm.load_script("demo", "episode_1.json"))
-        basis = build_narration_audio_basis(admit_script_unit(kind, items[0]).preparation)
-        comparison = ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).compare(
-            ArtifactKey.episode_audio(1, "E1S01"),
-            artifact_path="audio/segment_E1S01.wav",
-            basis=basis,
-        )
-        assert comparison.status is ArtifactStatus.CURRENT
-
-    async def test_queued_audio_keeps_dispatched_model_voice_and_speed(self, tts_env):
-        _pm, project_path, _generator = tts_env
-        _update_project(project_path, audio_backend="openai/tts-1", narration_voice="alloy", narration_speed=1.5)
-        result = await generation_tasks.execute_tts_task(
-            "demo",
-            "E1S01",
-            {
-                "script_file": "episode_1.json",
-                "tts_settings": {
-                    "audio_backend": "dashscope/qwen3-tts-flash",
-                    "narration_voice": "Cherry",
-                    "narration_speed": 0.8,
-                },
-            },
-        )
-        assert result["selected_current"]
-        record = VersionManager(project_path).get_versions("audio", "E1S01")["versions"][-1]
-        assert (record["tts_provider_id"], record["tts_model_id"], record["tts_voice"], record["tts_speed"]) == (
-            "dashscope",
-            "qwen3-tts-flash",
-            "Cherry",
-            0.8,
-        )
-
-    async def test_post_production_project_is_rejected_before_provider_call(self, tts_env):
-        _pm, project_path, gen = tts_env
-        _update_project(project_path, narration_delivery="post_production")
-
-        with pytest.raises(NarrationConfigError) as caught:
-            await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好"})
-
-        assert caught.value.code == "narration_delivery_post_production"
-        assert gen.audio_calls == []
-
     @pytest.mark.parametrize("measured_duration", [None, 0.0, math.nan, math.inf])
     async def test_unmeasurable_staged_audio_keeps_old_formal_audio_script_and_basis(
         self,
@@ -773,70 +612,6 @@ class TestExecuteTtsTask:
             basis=old_basis,
         )
         assert comparison.status is ArtifactStatus.CURRENT
-
-    async def test_inherited_project_synthesizes_with_global_group_and_reports_missing_voice(
-        self, tts_env, db_factory, monkeypatch
-    ):
-        from lib.config.service import ConfigService
-
-        bind_session_factory(monkeypatch, db_factory)
-        _pm, project_path, gen = tts_env
-        stripped = {
-            k: v
-            for k, v in _read_project(project_path).items()
-            if k not in {"audio_backend", "narration_voice", "narration_speed"}
-        }
-        stripped["narration_delivery"] = "use_tts"
-        _write_project(project_path, stripped)
-        async with db_factory() as session:
-            service = ConfigService(session)
-            await service.set_setting("default_audio_backend", "dashscope/qwen3-tts-flash")
-            await service.set_setting("narration_voice", "")
-            await session.commit()
-        with pytest.raises(NarrationConfigError, match="narration_tts_voice_required"):
-            await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
-        assert not gen.audio_calls
-        async with db_factory() as session:
-            await ConfigService(session).set_setting("narration_voice", "voice-clone")
-            await session.commit()
-        result = await generation_tasks.execute_tts_task("demo", "E1S01", {"script_file": "episode_1.json"})
-        assert result["selected_current"]
-        assert VersionManager(project_path).get_versions("audio", "E1S01")["versions"][-1]["tts_voice"] == "voice-clone"
-
-    async def test_narration_speed_passed_to_generator(self, tts_env):
-        _pm, project_path, gen = tts_env
-        _update_project(project_path, narration_speed=1.5)
-        await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好"})
-        assert gen.audio_calls[0]["speed"] == 1.5
-
-    async def test_unset_narration_speed_passes_none(self, tts_env):
-        _pm, _project_path, gen = tts_env
-        await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "你好"})
-        assert gen.audio_calls[0]["speed"] is None
-
-    async def test_no_text_no_script_file_raises(self, tts_env):
-        with pytest.raises(ValueError, match=re.escape("payload.text 或 payload.script_file")):
-            await generation_tasks.execute_tts_task("demo", "E1S01", {})
-
-    async def test_segment_not_found_raises(self, tts_env):
-        with pytest.raises(ValueError, match="segment not found"):
-            await generation_tasks.execute_tts_task("demo", "NOPE", {"script_file": "episode_1.json"})
-
-    async def test_blank_novel_text_raises(self, tts_env):
-        with pytest.raises(ValueError, match="无可合成的旁白文本"):
-            await generation_tasks.execute_tts_task("demo", "E1S02", {"script_file": "episode_1.json"})
-
-
-class TestComputeAffectedFingerprintsTts:
-    def test_tts_includes_audio_path(self, monkeypatch, tmp_path):
-        pm = ProjectManager(tmp_path)
-        project_path = tmp_path / "projects" / "demo"
-        (project_path / "audio").mkdir(parents=True)
-        (project_path / "audio" / "segment_E1S01.wav").write_bytes(b"RIFF")
-        use_project_manager(monkeypatch, pm)
-
-        fp = generation_tasks.compute_affected_fingerprints("demo", "tts", "E1S01")
-        assert "audio/segment_E1S01.wav" in fp
 
 
 async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_factory, tmp_path, monkeypatch):

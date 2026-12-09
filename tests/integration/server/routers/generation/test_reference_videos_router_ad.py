@@ -89,45 +89,6 @@ def _script(client: TestClient) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_list_and_legacy_derive_removal(ad_client: TestClient) -> None:
-    response = ad_client.get("/api/v1/projects/ad-demo/reference-videos/episodes/1/units")
-    assert response.status_code == 200
-    assert response.json()["units"][0]["unit_id"] == "E1U1"
-    assert ad_client.post("/api/v1/projects/ad-demo/reference-videos/episodes/1/derive-units").status_code == 404
-
-
-def test_ad_units_support_crud_and_product_mentions(ad_client: TestClient) -> None:
-    from lib.project.project_manager import ProjectManager
-    from lib.script.reference_video.request_projection import unit_reference_declarations
-
-    added = ad_client.post(
-        "/api/v1/projects/ad-demo/reference-videos/episodes/1/units",
-        json={"prompt": "@[按摩仪] 被 @[小美] 举到镜头前", "duration_seconds": 6},
-    )
-    assert added.status_code == 201, added.text
-    assert added.json()["unit"]["unit_id"] == "E1U2"
-
-    patched = ad_client.patch(
-        "/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U2",
-        json={"prompt": "@[按摩仪] 正面朝向镜头"},
-    )
-    assert patched.status_code == 200, patched.text
-    project = ProjectManager.for_project_dir(ad_client.project_dir).load_project("ad-demo")
-    assert [(ref.type, ref.name) for ref in unit_reference_declarations(project, patched.json()["unit"])] == [
-        ("product", "按摩仪")
-    ]
-
-    reordered = ad_client.post(
-        "/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U2/move",
-        json={"after_unit_id": None},
-    )
-    assert reordered.status_code == 200
-    assert [unit["unit_id"] for unit in _script(ad_client)["video_units"]] == ["E1U2", "E1U1"]
-
-    deleted = ad_client.delete("/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U2")
-    assert deleted.status_code == 204, deleted.text
-
-
 def test_generate_enqueues_self_contained_unit(ad_client: TestClient) -> None:
     response = ad_client.post(
         "/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U1/generate",

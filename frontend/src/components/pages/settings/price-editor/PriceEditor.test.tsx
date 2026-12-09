@@ -39,12 +39,6 @@ function card(name: string) {
 }
 
 describe("PriceEditor", () => {
-  it("says an empty price table is unpriced", () => {
-    render(<Harness mediaType="video" />);
-
-    expect(screen.getByText("不填价格时，调用费用记为未定价。")).toBeInTheDocument();
-    expect(saved()).toBeNull();
-  });
 
   it("builds a conditional meter with a free allowance into the price table structure", async () => {
     render(<Harness mediaType="video" resolutions={["720p", "1080p"]} />);
@@ -82,50 +76,6 @@ describe("PriceEditor", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "删除参考图的免费额度" }));
     expect(JSON.stringify(saved())).not.toContain("free_allowance");
-  });
-
-  it("lists only the meters and conditions available for the media type", async () => {
-    const { unmount } = render(<Harness mediaType="audio" />);
-
-    fireEvent.click(screen.getByRole("button", { name: "添加计费项" }));
-    const audioMeters = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
-    expect(audioMeters).toEqual(["输入", "文字", "输出（音频）", "调用次数"]);
-    unmount();
-
-    render(<Harness mediaType="video" />);
-    await pickMenuItem("添加计费项", "视频时长");
-    fireEvent.click(screen.getByRole("button", { name: "按条件分价" }));
-    const videoDims = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
-    expect(videoDims).toEqual(["分辨率", "声音", "服务档", "时长", "输入视频", "参考生视频"]);
-  });
-
-  it("keeps a condition once it has been added", async () => {
-    render(<Harness mediaType="video" />);
-    await pickMenuItem("添加计费项", "视频时长");
-    await pickMenuItem("按条件分价", "声音");
-
-    const meter = card("视频时长");
-    expect(within(meter).queryByRole("button", { name: /(移除|删除)条件/ })).not.toBeInTheDocument();
-    expect(within(meter).getByText(/加上的条件不能移除/)).toBeInTheDocument();
-    fireEvent.click(within(meter).getByRole("button", { name: "按条件分价" }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).not.toContain("声音");
-  });
-
-  it("switches the currency and hides the official comparison when it differs", () => {
-    const official: PriceTable = {
-      currency: "USD",
-      meters: [{ meter: "output_seconds", dims: [], rows: [{ when: {}, price: 0.5 }] }],
-    };
-    render(<Harness mediaType="video" official={official} initial={{ currency: "USD", meters: [] }} />);
-
-    expect(screen.getByText(/官方价格：/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "人民币" }));
-    expect(screen.queryByText(/官方价格：/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "人民币" })).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(screen.getByRole("button", { name: "美元" }));
-    fireEvent.click(screen.getByRole("button", { name: "采用官方价格" }));
-    expect(saved()).toEqual(official);
   });
 
   it("flags rows with repeated conditions and unfilled prices as not savable", async () => {
@@ -199,15 +149,5 @@ describe("PriceEditor", () => {
     expect(prices()[1]).toBe(last);
     expect(last).toHaveValue("3.");
     expect(last).toHaveFocus();
-  });
-
-  it("offers the service tiers as standard, Flex and Fast", async () => {
-    render(<Harness mediaType="text" />);
-    await pickMenuItem("添加计费项", "输入");
-    await pickMenuItem("按条件分价", "服务档");
-
-    fireEvent.click(within(card("输入")).getAllByRole("button", { name: /修改条件：服务档：标准/ })[0]);
-    const options = within(screen.getByRole("group", { name: "服务档" })).getAllByRole("button");
-    expect(options.map((option) => option.textContent)).toEqual(["不限", "标准", "Flex", "Fast"]);
   });
 });

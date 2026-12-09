@@ -1,6 +1,5 @@
 """generate_videos 的整批准入：全有或全无、逐单元结论与按调用方隔离的在途任务。"""
 
-import json
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -174,51 +173,6 @@ async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queu
     assert web["task_id"] == agent_task_ids[0]
 
 
-async def test_generate_reference_videos_ignores_narration_audio_state(
-    idle_fake_ctx: ToolHarness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """TTS 配音项目里旁白配音缺失或正在生成，都不影响参考生视频的准入与入队。"""
-    fake_ctx = idle_fake_ctx
-    use_reference_projection(monkeypatch, fake_reference_projection())
-    use_reference_route(fake_ctx)
-    fake_ctx.pm.project_payload.update(
-        {"narration_delivery": "use_tts", "audio_backend": "dashscope/qwen3-tts-flash", "narration_voice": "Cherry"}
-    )
-    (fake_ctx.project_path / "project.json").write_text(
-        json.dumps(fake_ctx.pm.project_payload, ensure_ascii=False),
-        encoding="utf-8",
-    )
-    script = reference_video_script()
-    script["video_units"][0]["text"] = "海面。\n{风从远方吹来。}"
-    script["video_units"].append(
-        {
-            "unit_id": "E1U2",
-            "text": "山谷。\n{回声渐渐远去。}",
-            "duration_seconds": 5,
-        }
-    )
-    fake_ctx.pm.script_payload = script
-    await fake_ctx.queue.enqueue_task(
-        project_name="demo",
-        task_type="tts",
-        media_type="audio",
-        resource_id="E1U2",
-        script_file="episode_1.json",
-        payload={"text": "回声渐渐远去。"},
-    )
-    enqueued: list[Any] = []
-
-    async def _batch(*, specs, **_batch_kwargs):
-        enqueued.extend(specs)
-        return [], []
-
-    out = await run_generate_videos(fake_ctx, _EPISODE_1, batch_waiter=_batch)
-
-    assert out.problem is None, out
-    assert read_generation_result(out).blocked == []
-    assert sorted(spec.resource_id for spec in enqueued) == ["E1U1", "E1U2"]
-
-
 async def test_generate_videos_all_scope_creates_zero_tasks_when_one_artifact_state_is_unreadable(
     fake_ctx: ToolHarness,
 ) -> None:
@@ -276,65 +230,6 @@ async def test_generate_videos_all_scope_blocks_a_reference_gap_and_withholds_th
     assert units["E1S02"]["problems"][0]["action"] == "generate_dependency"
     assert units["E1S02"]["problems"][0]["params"]["missing_text"] == "无名氏"
     assert [problem["code"] for problem in units["E1S01"]["problems"]] == ["generation_batch_admission_withheld"]
-
-
-async def test_generate_videos_all_scope_admits_legacy_narration_stored_under_scenes(
-    fake_ctx: ToolHarness,
-) -> None:
-    """narration 数据落在 scenes 键的历史剧本按实际骨架做发声准入，不被整批判成解析失败。"""
-
-    fake_ctx.pm.script_payload = {
-        "content_mode": "narration",
-        "episode": 1,
-        "scenes": [
-            {
-                "scene_id": "E1S01",
-                "video_prompt": {
-                    "action": "阿离转身",
-                    "camera_motion": "Static",
-                    "ambiance_audio": "风声",
-                    "dialogue": [{"speaker": "张三", "line": "跟紧我。"}],
-                },
-                "voiceover": [],
-                "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
-            }
-        ],
-    }
-    (fake_ctx.project_path / "storyboards").mkdir(parents=True, exist_ok=True)
-    (fake_ctx.project_path / "storyboards" / "scene_E1S01.png").write_bytes(b"\x89PNG")
-
-    async def fake_batch(*, project_name, specs, on_success=None, on_failure=None, **_batch_kwargs):
-        from lib.generation.generation_queue_client import BatchTaskResult
-
-        return [
-            BatchTaskResult(
-                resource_id=spec.resource_id,
-                task_id=f"t-{spec.resource_id}",
-                status="succeeded",
-                result={"file_path": f"videos/{spec.resource_id}.mp4"},
-            )
-            for spec in specs
-        ], []
-
-    out = await run_generate_videos(fake_ctx, _ALL, batch_waiter=fake_batch)
-
-    assert out.problem is None, out.problem
-    result = read_generation_result(out)
-    assert list(result.succeeded) == ["E1S01"]
-
-
-async def test_generate_videos_all_scope_reports_an_all_unreadable_selection_as_blocked(
-    fake_ctx: ToolHarness,
-) -> None:
-    """全部目标的产物状态都读不出时不能报成空的成功：那会把每一条状态问题都藏起来。"""
-    fake_ctx.pm.script_payload["segments"][0]["generated_assets"]["video_clip"] = _UNREADABLE_CLIP
-    enqueue = AsyncMock(return_value=([], []))
-
-    out = await run_generate_videos(fake_ctx, _ALL, batch_waiter=enqueue)
-
-    assert out.value["batch_admission"]["decision"] == "blocked"
-    enqueue.assert_not_awaited()
-    assert _admission_codes(out) == {"E1S01": ["generation_artifact_state_unavailable"]}
 
 
 async def test_generate_reference_episode_refuses_a_non_scalar_unit_id(

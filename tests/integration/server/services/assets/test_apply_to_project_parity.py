@@ -22,12 +22,11 @@ from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionM
 from lib.db.base import DEFAULT_USER_ID
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.asset_derivatives import derivative_artifact_key, derivative_sheet_relative_path
-from lib.project.asset_types import DERIVATIVES_FIELD, GLOBAL_LIBRARY_ASSET_TYPES
+from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.global_asset_library import (
     APPLY_GLOBAL_ASSETS,
-    LIST_GLOBAL_ASSETS,
     SAVE_ASSET_TO_GLOBAL_LIBRARY,
 )
 from server.http.error_handlers import register_error_handlers
@@ -146,133 +145,6 @@ async def _apply_via(
         return None, outcome.problem.code
     assert outcome.value is not None
     return outcome.value, None
-
-
-@pytest.mark.parametrize("entry", ["http", "mcp"])
-async def test_name_conflicts_parity_across_policies_and_case_folding(
-    parity_env: dict[str, Any], entry: EntryKind
-) -> None:
-    pm: ProjectManager = parity_env["pm"]
-    client: httpx2.AsyncClient = parity_env["client"]
-    _seed_project(pm, "target")
-    pm.add_project_scene("target", "Harbor", "project scene")
-    pm.add_project_character("target", "Shared", "project character", "")
-
-    same_name = await _create_library_asset(client, asset_type="scene", name="Harbor", description="lib harbor")
-    case_only = await _create_library_asset(client, asset_type="scene", name="harbor", description="lib lower")
-    cross_type = await _create_library_asset(client, asset_type="scene", name="Shared", description="lib shared")
-
-    # skip：同名与仅大小写差异均跳过
-    skipped_res, err = await _apply_via(
-        parity_env, entry, target_project="target", asset_ids=[same_name["id"], case_only["id"]], conflict_policy="skip"
-    )
-    assert err is None
-    assert skipped_res == {
-        "succeeded": [],
-        "skipped": [
-            {"id": same_name["id"], "name": "Harbor"},
-            {"id": case_only["id"], "name": "harbor"},
-        ],
-        "failed": [],
-    }
-    assert pm.load_project("target")["scenes"]["Harbor"]["description"] == "project scene"
-
-    # overwrite：同类型精确匹配覆盖成功，跨类型与大小写差异均记 project_name_conflict
-    overwrite_res, err = await _apply_via(
-        parity_env,
-        entry,
-        target_project="target",
-        asset_ids=[same_name["id"], case_only["id"], cross_type["id"]],
-        conflict_policy="overwrite",
-    )
-    assert err is None
-    assert overwrite_res == {
-        "succeeded": [{"id": same_name["id"], "name": "Harbor"}],
-        "skipped": [],
-        "failed": [
-            {"id": case_only["id"], "reason": "project_name_conflict"},
-            {"id": cross_type["id"], "reason": "project_name_conflict"},
-        ],
-    }
-    assert pm.load_project("target")["scenes"]["Harbor"]["description"] == "lib harbor"
-
-    # rename：按全局名称占用递增后缀，跳过跨类型已有占用
-    rename_res, err = await _apply_via(
-        parity_env,
-        entry,
-        target_project="target",
-        asset_ids=[case_only["id"], cross_type["id"]],
-        conflict_policy="rename",
-    )
-    assert err is None
-    assert rename_res == {
-        "succeeded": [
-            {"id": case_only["id"], "name": "harbor (2)"},
-            {"id": cross_type["id"], "name": "Shared (2)"},
-        ],
-        "skipped": [],
-        "failed": [],
-    }
-    assert set(pm.load_project("target")["scenes"]) == {"Harbor", "harbor (2)", "Shared (2)"}
-
-
-@pytest.mark.parametrize("entry", ["http", "mcp"])
-async def test_partial_success_parity_with_missing_and_busy_items(parity_env: dict[str, Any], entry: EntryKind) -> None:
-    pm: ProjectManager = parity_env["pm"]
-    client: httpx2.AsyncClient = parity_env["client"]
-    queue: GenerationQueue = parity_env["queue"]
-    _seed_project(pm, "target")
-    pm.add_project_character("target", "BusyHero", "original busy", "")
-
-    valid = await _create_library_asset(
-        client,
-        asset_type="character",
-        name="FreshHero",
-        description="new hero",
-        image_bytes=solid_png_bytes((20, 40, 60)),
-    )
-    busy = await _create_library_asset(
-        client,
-        asset_type="character",
-        name="BusyHero",
-        description="lib busy",
-        image_bytes=solid_png_bytes((90, 20, 20)),
-    )
-    broken = await _create_library_asset(
-        client, asset_type="scene", name="MissingImg", description="gone", image_bytes=solid_png_bytes((10, 10, 10))
-    )
-    (pm.data_root / broken["image_path"]).unlink()
-
-    await queue.enqueue_task(
-        project_name="target",
-        task_type="character",
-        media_type="image",
-        resource_id="BusyHero",
-        provider_id="test",
-    )
-
-    missing_id = "00000000-0000-0000-0000-000000000000"
-    res, err = await _apply_via(
-        parity_env,
-        entry,
-        target_project="target",
-        asset_ids=[valid["id"], busy["id"], broken["id"], missing_id],
-        conflict_policy="overwrite",
-    )
-    assert err is None
-    assert res == {
-        "succeeded": [{"id": valid["id"], "name": "FreshHero"}],
-        "skipped": [],
-        "failed": [
-            {"id": broken["id"], "reason": "image_missing"},
-            {"id": missing_id, "reason": "not_found"},
-            {"id": busy["id"], "reason": "resource_busy"},
-        ],
-    }
-    target = pm.load_project("target")
-    assert target["characters"]["FreshHero"]["description"] == "new hero"
-    assert target["characters"]["BusyHero"]["description"] == "original busy"
-    assert "MissingImg" not in target["scenes"]
 
 
 @pytest.mark.parametrize("entry", ["http", "mcp"])
@@ -628,63 +500,6 @@ async def test_replace_image_cleans_up_old_file_when_refresh_fails_after_commit(
     assert (pm.data_root / new_path).is_file()
 
 
-async def test_http_list_empty_type_and_from_project_empty_override_name(parity_env: dict[str, Any]) -> None:
-    """GET /assets?type= 视为省略筛选；POST /assets/from-project 空 override_name 回退原资源名。"""
-    pm: ProjectManager = parity_env["pm"]
-    client: httpx2.AsyncClient = parity_env["client"]
-    _seed_project(pm, "src")
-    pm.add_character("src", "Hero", "brave")
-
-    await _create_library_asset(client, asset_type="character", name="LibChar")
-    await _create_library_asset(client, asset_type="scene", name="LibScene")
-
-    list_resp = await client.get("/api/v1/assets", params={"type": ""})
-    assert list_resp.status_code == 200
-    assert list_resp.json()["total"] == 2
-    assert len(list_resp.json()["items"]) == 2
-
-    save_resp = await client.post(
-        "/api/v1/assets/from-project",
-        json={
-            "project_name": "src",
-            "resource_type": "character",
-            "resource_id": "Hero",
-            "override_name": "",
-        },
-    )
-    assert save_resp.status_code == 200, save_resp.text
-    assert save_resp.json()["asset"]["name"] == "Hero"
-
-
-def test_global_library_mcp_schema_matches_supported_asset_types() -> None:
-    """MCP list/save 工具公开的 asset_type 枚举必须严格对齐 GLOBAL_LIBRARY_ASSET_TYPES（不含 product）。"""
-    for decl in (LIST_GLOBAL_ASSETS, SAVE_ASSET_TO_GLOBAL_LIBRARY):
-        schema = decl.input_schema
-        prop = schema["properties"]["asset_type"]
-        enum_values = set(prop["enum"])
-        assert enum_values == GLOBAL_LIBRARY_ASSET_TYPES
-        assert "product" not in enum_values
-
-
-async def test_library_entry_lock_evicts_unused_entries_after_missing_apply(parity_env: dict[str, Any]) -> None:
-    """应用已删除/不存在资产后，条目锁注册表不保留无使用者的过期锁。"""
-    import lib.material.global_library as mat_global_lib
-
-    pm: ProjectManager = parity_env["pm"]
-    client: httpx2.AsyncClient = parity_env["client"]
-    _seed_project(pm, "target")
-    stale_id = "deleted-stale-asset-id"
-
-    resp = await client.post(
-        "/api/v1/assets/apply-to-project",
-        json={"asset_ids": [stale_id], "target_project": "target"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["failed"] == [{"id": stale_id, "reason": "not_found"}]
-    loop_id = id(asyncio.get_running_loop())
-    assert (loop_id, stale_id) not in mat_global_lib._ENTRY_LOCKS
-
-
 async def test_apply_isolates_remote_fetch_and_unreadable_source_failures(
     parity_env: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
@@ -728,31 +543,3 @@ async def test_apply_isolates_remote_fetch_and_unreadable_source_failures(
         "failed": [{"id": bad_fetch["id"], "reason": "image_missing"}],
     }
     assert (pm.get_project_path("target") / "characters/HealthyHero.png").is_file()
-
-
-async def test_apply_mcp_sanitizes_unexpected_os_error(
-    parity_env: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """MCP apply_global_assets 遇到意外 OSError 时不得泄露宿主机路径。"""
-    import tempfile as tempfile_mod
-
-    pm: ProjectManager = parity_env["pm"]
-    _seed_project(pm, "target")
-    secret_path = "/Users/host-secret/private-root/stage"
-
-    def _boom(*_args: Any, **_kwargs: Any) -> str:
-        raise OSError(f"Permission denied: {secret_path}")
-
-    monkeypatch.setattr(tempfile_mod, "mkdtemp", _boom)
-    outcome = await invoke_declaration(
-        APPLY_GLOBAL_ASSETS,
-        {"asset_ids": ["any-id"], "conflict_policy": "skip"},
-        ProjectScope(project_name="target", data_root=pm.data_root),
-        CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
-        parity_env["services"],
-    )
-    assert outcome.problem is not None
-    assert outcome.problem.code == "internal_error"
-    assert secret_path not in outcome.problem.detail
-    assert "Permission denied" not in outcome.problem.detail

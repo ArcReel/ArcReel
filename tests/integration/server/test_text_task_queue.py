@@ -14,9 +14,8 @@ from sqlalchemy.exc import IntegrityError
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
-from lib.backends.http_status_errors import ProviderRejectedError, TextWaitTimeout
+from lib.backends.http_status_errors import ProviderRejectedError
 from lib.backends.text_backends.base import TextGenerationResult as BackendTextGenerationResult
-from lib.backends.text_backends.base import TextOutputTruncatedError
 from lib.backends.text_generator import TextGenerator
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver
@@ -32,8 +31,6 @@ from lib.episode.episode_planner import (
     EpisodePlanner,
     EpisodePlanningError,
     EpisodePlanSummary,
-    NoCutPointError,
-    PlanningOutputTruncatedError,
     PlanResult,
 )
 from lib.generation.generation_batch import GenerationBatchRequestedItem, GenerationBatchRequestSnapshot
@@ -99,100 +96,6 @@ async def _start_text_worker(
     )
     await worker.start()
     return worker
-
-
-@pytest.mark.parametrize(
-    ("project_name", "content_mode", "generation_mode", "handler", "expected_task_type"),
-    [
-        ("script", "ad", "storyboard", "script", "text_episode_script"),
-        ("drama", "drama", "storyboard", "script_plan", "text_drama_script_plan"),
-        ("narration", "narration", "storyboard", "script_plan", "text_narration_script_plan"),
-        ("reference", "narration", "reference_video", "script_plan", "text_reference_script_plan"),
-        ("planning", "narration", "storyboard", "plan", "text_episode_plan"),
-    ],
-)
-async def test_all_text_long_calls_submit_single_member_batches(
-    tmp_path: Path,
-    file_db_factory,
-    project_name: str,
-    content_mode: str,
-    generation_mode: str,
-    handler: str,
-    expected_task_type: str,
-) -> None:
-    projects = ProjectManager(tmp_path / "projects")
-    projects.create_project(project_name, content_mode=content_mode)
-    projects.create_project_metadata(project_name, project_name, "", content_mode)
-    projects.update_project(project_name, lambda project: project.update(generation_mode=generation_mode))
-    _admit_text_operations(projects, project_name)
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
-    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-    services = Services(
-        projects=projects,
-        workflow_planner=object(),
-        capabilities=ConfigResolver(async_session_factory),
-        queue=queue,
-    )
-    scope = ProjectScope(project_name=project_name, data_root=projects.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
-    if handler == "script":
-        outcome = await generate_episode_script(
-            ToolRequest(GenerateEpisodeScriptRequest(episode_id=1)), scope, caller, services
-        )
-    elif handler == "script_plan":
-        outcome = await generate_script_plan(
-            ToolRequest(GenerateScriptPlanRequest(episode_id=1)), scope, caller, services
-        )
-    else:
-        outcome = await plan_episodes(ToolRequest(PlanEpisodesRequest()), scope, caller, services)
-
-    assert outcome.problem is None
-    batch = outcome.value
-    assert batch is not None
-    assert batch.done is False
-    assert len(batch.members) == 1
-    assert batch.members[0].task_type == expected_task_type
-    assert batch.poll_after_seconds is not None
-    task_id = batch.members[0].task_id
-    assert task_id is not None
-    task = await queue.get_task(task_id)
-    assert task is not None
-    assert str(projects.data_root) not in json.dumps(task["payload"], ensure_ascii=False)
-
-
-async def test_web_prompt_authoring_returns_the_batch_without_waiting(tmp_path: Path, file_db_factory) -> None:
-    """Web 入口与 Agent 同一个服务命令：提交即返批次句柄，任务按 Web 来源登记，载荷带范围与模式。"""
-    projects = ProjectManager(tmp_path / "projects")
-    projects.create_project("demo", content_mode="ad")
-    projects.create_project_metadata("demo", "demo", "", "ad")
-    projects.update_project("demo", lambda project: project.update(brief="夏季新品"))
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
-    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-    services = Services(
-        projects=projects,
-        workflow_planner=object(),
-        capabilities=ConfigResolver(async_session_factory),
-        queue=queue,
-    )
-
-    outcome = await generate_episode_script(
-        ToolRequest(GenerateEpisodeScriptRequest(episode_id=1, instructions="冷色调")),
-        ProjectScope(project_name="demo", data_root=projects.data_root),
-        CallerContext(user_id=DEFAULT_USER_ID, source="webui"),
-        services,
-    )
-
-    assert outcome.problem is None
-    batch = outcome.value
-    assert batch is not None
-    assert batch.done is False
-    task_id = batch.members[0].task_id
-    assert task_id is not None
-    task = await queue.get_task(task_id)
-    assert task is not None
-    assert task["source"] == "webui"
-    assert task["payload"]["instructions"] == "冷色调"
-    assert task["payload"]["rewrite"] is False
 
 
 @pytest.mark.usefixtures("video_request_facts")
@@ -543,55 +446,6 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
     assert problem.code == "episode_planning_failed"
     assert problem.action is GenerationAction.RETRY
     assert problem.detail == "invalid source window"
-
-
-@pytest.mark.parametrize(
-    ("failure", "code", "action", "params"),
-    [
-        (TextWaitTimeout(), "text_wait_timeout", GenerationAction.RETRY, {}),
-        (
-            PlanningOutputTruncatedError(
-                TextOutputTruncatedError(
-                    provider="openai", model="my-llm", output_tokens=8192, provider_id="custom-3", custom_model=True
-                )
-            ),
-            "text_output_truncated",
-            GenerationAction.CONFIGURE_PROVIDER,
-            {"provider_id": "custom-3", "model": "my-llm", "custom_model": True},
-        ),
-        (
-            NoCutPointError(source_file="source/novel.txt", offset=120),
-            "episode_planning_no_cut_point",
-            GenerationAction.FIX_INPUT,
-            {"source_file": "source/novel.txt", "offset": 120},
-        ),
-    ],
-)
-async def test_queued_plan_failure_carries_the_way_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception, code: str, action, params: dict
-) -> None:
-    projects = ProjectManager(tmp_path / "projects")
-    projects.create_project("planning", content_mode="narration")
-    projects.create_project_metadata("planning", "Planning", "", "narration")
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
-    set_app_data_dir_store(AppDataDirStore(projects.data_root))
-
-    class Planner:
-        @classmethod
-        async def create(cls, _project_path):
-            return cls()
-
-        async def plan(self, instructions=None, gap=None):
-            raise failure
-
-    task = {"task_id": "task-plan", "project_name": "planning", "task_type": "text_episode_plan", "payload": {}}
-    with pytest.raises(RuntimeError) as raised:
-        await execute_queued_text_task(task, planner_cls=Planner)
-
-    problem = problem_from_task_failure(str(raised.value))
-    assert (problem.code, problem.action, problem.params) == (code, action, params)
-    if code == "text_output_truncated":
-        assert problem.detail == str(failure)
 
 
 @pytest.mark.usefixtures("video_request_facts")

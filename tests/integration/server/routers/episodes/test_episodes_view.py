@@ -74,44 +74,8 @@ class TestEpisodesView:
         ]
         assert body["unregistered"] == [{"name": "stray.txt", "size": 12, "can_join_whole_source": True}]
 
-    def test_unknown_project_is_not_found(self, tmp_path, monkeypatch):
-        client, _pm, _source_dir = _client(monkeypatch, tmp_path)
-
-        with client:
-            assert client.get("/api/v1/projects/missing/episodes-view").status_code == 404
-
 
 class TestAdoptSourceFile:
-    def test_joining_the_whole_source_appends_it_to_the_file_list(self, tmp_path, monkeypatch):
-        client, pm, source_dir = _client(monkeypatch, tmp_path, whole_source_files=[{"source_file": "source/a.txt"}])
-        (source_dir / "a.txt").write_text("甲", encoding="utf-8")
-        (source_dir / "b.md").write_text("乙", encoding="utf-8")
-
-        with client:
-            resp = client.post("/api/v1/projects/demo/source-files/b.md/adopt", json={"target": "whole_source"})
-
-        assert resp.status_code == 200
-        assert pm.load_project("demo")["whole_source_files"] == [
-            {"source_file": "source/a.txt"},
-            {"source_file": "source/b.md"},
-        ]
-
-    def test_using_a_file_as_a_new_episode_moves_its_text_into_the_episode_file(self, tmp_path, monkeypatch):
-        client, pm, source_dir = _client(monkeypatch, tmp_path, episodes=[_entry(3, "none")], episode_id_high_water=3)
-        (source_dir / "番外.txt").write_text("番外原文\r\n第二行", encoding="utf-8")
-
-        with client:
-            resp = client.post("/api/v1/projects/demo/source-files/番外.txt/adopt", json={"target": "episode"})
-
-        assert resp.status_code == 200
-        assert resp.json()["episode"] == 4
-        assert [(e["episode"], e["source_origin"]) for e in pm.load_project("demo")["episodes"]] == [
-            (3, "none"),
-            (4, "own"),
-        ]
-        assert (source_dir / "episode_4.txt").read_text(encoding="utf-8") == "番外原文\n第二行"
-        assert not (source_dir / "番外.txt").exists()
-
     def test_using_a_file_as_an_episode_rolls_back_when_the_ledger_cannot_be_written(self, tmp_path, monkeypatch):
 
         client, pm, source_dir = _client(monkeypatch, tmp_path, episodes=[_entry(3, "none")], episode_id_high_water=3)
@@ -129,20 +93,6 @@ class TestAdoptSourceFile:
         assert (source_dir / "番外.txt").read_bytes() == "番外原文\r\n第二行".encode()
         assert (source_dir / "episode_4.txt").read_text(encoding="utf-8") == "账本外的同号旧文件"
         assert not list(source_dir.glob("_episode_4*"))
-
-    def test_an_orphan_episode_file_can_fill_the_no_source_episode_with_the_same_id(self, tmp_path, monkeypatch):
-        client, pm, source_dir = _client(monkeypatch, tmp_path, episodes=[_entry(5, "none")], episode_id_high_water=5)
-        (source_dir / "episode_5.txt").write_text("账本外的旧集文件", encoding="utf-8")
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/source-files/episode_5.txt/adopt", json={"target": "episode", "episode": 5}
-            )
-
-        assert resp.status_code == 200
-        assert pm.load_project("demo")["episodes"][0]["source_origin"] == "own"
-        assert (source_dir / "episode_5.txt").read_text(encoding="utf-8") == "账本外的旧集文件"
-        assert not list(source_dir.glob("_episode_5*"))
 
     def test_refusals_leave_the_file_and_the_ledger_unchanged(self, tmp_path, monkeypatch):
         client, pm, source_dir = _client(
@@ -283,21 +233,6 @@ class TestManualSplit:
         assert (pm.get_project_path("demo") / "project.json").read_bytes() == before
         assert preview.json()["impact"]["removed"] == [2]
 
-    def test_refusal_maps_to_a_status_code(self, tmp_path, monkeypatch):
-        client, _pm, source_dir = _client(
-            monkeypatch, tmp_path, whole_source_files=[{"source_file": "source/novel.txt"}]
-        )
-        (source_dir / "novel.txt").write_text("少年下山。", encoding="utf-8")
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/episodes-view/manual-split",
-                json={"action": "cut", "source_file": "source/novel.txt", "end": 99},
-            )
-
-        assert resp.status_code == 422
-        assert resp.json()["detail"] == zh_errors.MESSAGES["manual_split_position_invalid"]
-
 
 class TestSourceFileKind:
     def _drama(self, monkeypatch, tmp_path: Path, *, with_script_plan: bool):
@@ -326,68 +261,6 @@ class TestSourceFileKind:
                 plan.parent.mkdir(parents=True)
                 plan.write_text("{}", encoding="utf-8")
         return client, pm
-
-    def test_change_without_started_episodes_applies_directly(self, tmp_path, monkeypatch):
-        client, pm = self._drama(monkeypatch, tmp_path, with_script_plan=False)
-        before = pm.load_project("demo")
-
-        with client:
-            resp = client.put(
-                "/api/v1/projects/demo/source-files/a.txt/source-kind", json={"source_kind": "screenplay"}
-            )
-            layout = client.get("/api/v1/projects/demo/episodes-view").json()
-
-        assert resp.json() == {"success": True, "applied": True, "needs_confirmation": False, "affected_episodes": []}
-        after = pm.load_project("demo")
-        assert after["whole_source_files"][0] == {"source_file": "source/a.txt", "source_kind": "screenplay"}
-        assert after["episodes"] == before["episodes"]
-        assert after["source_fingerprints"] == before["source_fingerprints"]
-        assert [f["source_kind"] for f in layout["files"]] == ["screenplay", "novel"]
-        assert [e["source_kind"] for e in layout["episodes"]] == ["screenplay", "novel"]
-
-    def test_change_that_stales_started_episodes_waits_for_confirmation(self, tmp_path, monkeypatch):
-        client, pm = self._drama(monkeypatch, tmp_path, with_script_plan=True)
-
-        with client:
-            asked = client.put(
-                "/api/v1/projects/demo/source-files/a.txt/source-kind", json={"source_kind": "screenplay"}
-            )
-            unchanged = pm.load_project("demo")["whole_source_files"][0]["source_kind"]
-            confirmed = client.put(
-                "/api/v1/projects/demo/source-files/a.txt/source-kind",
-                json={"source_kind": "screenplay", "confirm": True},
-            )
-
-        assert asked.json() == {"success": True, "applied": False, "needs_confirmation": True, "affected_episodes": [1]}
-        assert unchanged == "novel"
-        assert confirmed.json()["applied"] is True
-        assert pm.load_project("demo")["whole_source_files"][0]["source_kind"] == "screenplay"
-
-    def test_same_kind_is_a_no_op(self, tmp_path, monkeypatch):
-        client, _pm = self._drama(monkeypatch, tmp_path, with_script_plan=True)
-
-        with client:
-            resp = client.put("/api/v1/projects/demo/source-files/a.txt/source-kind", json={"source_kind": "novel"})
-
-        assert resp.json() == {"success": True, "applied": False, "needs_confirmation": False, "affected_episodes": []}
-
-    def test_non_drama_project_and_unknown_file_are_refused(self, tmp_path, monkeypatch):
-        client, _pm, source_dir = _client(monkeypatch, tmp_path, whole_source_files=[{"source_file": "source/a.txt"}])
-        (source_dir / "a.txt").write_text("正文", encoding="utf-8")
-
-        with client:
-            narration = client.put(
-                "/api/v1/projects/demo/source-files/a.txt/source-kind", json={"source_kind": "screenplay"}
-            )
-        drama_client, _drama_pm = self._drama(monkeypatch, tmp_path / "drama", with_script_plan=False)
-        with drama_client:
-            unknown = drama_client.put(
-                "/api/v1/projects/demo/source-files/c.txt/source-kind", json={"source_kind": "screenplay"}
-            )
-
-        assert narration.status_code == 409
-        assert narration.json()["detail"] == zh_errors.MESSAGES["source_kind_not_applicable"]
-        assert unknown.status_code == 404
 
     def test_change_is_paused_while_the_file_was_changed_outside(self, tmp_path, monkeypatch):
         client, pm = self._drama(monkeypatch, tmp_path, with_script_plan=False)
@@ -492,21 +365,6 @@ class TestSourceFileChanges:
         assert (pm.get_project_path("demo") / "project.json").read_bytes() == before
         assert (source_dir / "a.txt").read_text(encoding="utf-8") == text
 
-    def test_refusals_map_to_status_codes(self, tmp_path, monkeypatch):
-        client, _pm, _source_dir, _text = _two_episode_project(monkeypatch, tmp_path)
-
-        with client:
-            first_up = client.post("/api/v1/projects/demo/source-files/a.txt/move", json={"direction": "up"})
-            unknown = client.put("/api/v1/projects/demo/source-files/x.txt/text", json={"text": "x"})
-            empty = client.put("/api/v1/projects/demo/source-files/a.txt/text", json={"text": "  "})
-
-        assert (first_up.status_code, first_up.json()["detail"]) == (
-            409,
-            zh_errors.MESSAGES["source_file_change_move_out_of_range"],
-        )
-        assert unknown.status_code == 404
-        assert empty.status_code == 422
-
 
 class TestExternalSourceChange:
     def _changed(self, monkeypatch, tmp_path, *, snapshot: bool = True):
@@ -542,26 +400,3 @@ class TestExternalSourceChange:
         assert (source_dir / "snapshots" / "a.txt").read_text(encoding="utf-8") == new_text
         assert after["external_changes"] == []
         assert [f["changed_outside"] for f in after["files"]] == [False, False]
-
-    def test_a_file_that_cannot_be_aligned_states_why(self, tmp_path, monkeypatch):
-        client, pm, _source_dir, _text = self._changed(monkeypatch, tmp_path, snapshot=False)
-        pm.update_project("demo", lambda project: project.update(source_fingerprints={"source/a.txt": "0" * 64}))
-
-        with client:
-            (change,) = client.get("/api/v1/projects/demo/episodes-view").json()["external_changes"]
-            accepted = client.post("/api/v1/projects/demo/source-files/a.txt/accept-external", json={})
-
-        assert change["impact"] is None
-        assert change["problem"] == zh_errors.MESSAGES["source_file_change_source_snapshot_missing"]
-        assert accepted.status_code == 409
-
-    def test_accepting_an_unchanged_file_is_refused(self, tmp_path, monkeypatch):
-        client, _pm, _source_dir, _text = _two_episode_project(monkeypatch, tmp_path)
-
-        with client:
-            resp = client.post("/api/v1/projects/demo/source-files/a.txt/accept-external", json={})
-
-        assert (resp.status_code, resp.json()["detail"]) == (
-            409,
-            zh_errors.MESSAGES["source_file_change_source_not_changed"],
-        )

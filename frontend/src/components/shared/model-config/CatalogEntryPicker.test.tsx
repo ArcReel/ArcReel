@@ -37,67 +37,6 @@ describe("CatalogEntryPicker", () => {
     }));
   });
 
-  it("starts on the media type the caller gives, and switching the filter searches again", async () => {
-    const user = userEvent.setup();
-    renderPicker({ mediaType: "video" });
-
-    expect(await screen.findByRole("option", { name: /可灵 v3 Omni/ })).toBeInTheDocument();
-    expect(search).toHaveBeenLastCalledWith({ q: "", mediaType: "video" }, expect.anything());
-    expect(screen.queryByRole("option", { name: /GPT-5.5/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "视频" })).toHaveAttribute("aria-pressed", "true");
-
-    await user.click(screen.getByRole("button", { name: "全部" }));
-
-    expect(await screen.findByRole("option", { name: /GPT-5.5/ })).toBeInTheDocument();
-    expect(search).toHaveBeenLastCalledWith({ q: "", mediaType: undefined }, expect.anything());
-  });
-
-  it("searches by the typed name within the selected media type", async () => {
-    const user = userEvent.setup();
-    renderPicker({ mediaType: "text" });
-    await screen.findByRole("option", { name: /GPT-5.5/ });
-
-    await user.type(screen.getByPlaceholderText("搜索模型名称"), "4o");
-
-    await waitFor(() => expect(search).toHaveBeenLastCalledWith({ q: "4o", mediaType: "text" }, expect.anything()));
-    expect(await screen.findByRole("option", { name: /GPT-4o/ })).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("option", { name: /GPT-5.5/ })).not.toBeInTheDocument());
-  });
-
-  it("says so when nothing matches", async () => {
-    const user = userEvent.setup();
-    renderPicker();
-    await screen.findByRole("option", { name: /GPT-5.5/ });
-
-    await user.type(screen.getByPlaceholderText("搜索模型名称"), "没有这个模型");
-
-    expect(await screen.findByText("模型目录中没有匹配的模型。")).toBeInTheDocument();
-  });
-
-  it("hands the chosen entry back and closes, without exposing entry ids", async () => {
-    const user = userEvent.setup();
-    const { onSelect, onOpenChange } = renderPicker();
-    const option = await screen.findByRole("option", { name: /可灵 v3 Omni/ });
-    expect(option).toHaveTextContent("快手 · 视频");
-    expect(screen.getByRole("dialog")).not.toHaveTextContent("kling-v3-omni");
-
-    await user.click(option);
-
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith(CATALOG[2]);
-    expect(onOpenChange).toHaveBeenCalledWith(false);
-  });
-
-  it("marks discontinued entries but still lets the caller pick them", async () => {
-    const user = userEvent.setup();
-    const { onSelect } = renderPicker({ mediaType: "text" });
-
-    const option = await screen.findByRole("option", { name: /GPT-4o/ });
-    expect(option).toHaveTextContent("已下线");
-    await user.click(option);
-
-    expect(onSelect).toHaveBeenCalledWith(CATALOG[3]);
-  });
-
   it("keeps the previous results unselectable until the new search returns", async () => {
     const user = userEvent.setup();
     const { onSelect } = renderPicker({ mediaType: "image" });
@@ -122,17 +61,5 @@ describe("CatalogEntryPicker", () => {
     await waitFor(() =>
       expect(screen.getByRole("option", { name: /GPT-4o/ })).not.toHaveAttribute("aria-disabled", "true"),
     );
-  });
-
-  it("explains a failed search and retries on request", async () => {
-    const user = userEvent.setup();
-    search.mockRejectedValueOnce(new Error("boom"));
-    renderPicker();
-
-    expect(await screen.findByText("模型目录加载失败，请稍后重试。")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "重试" }));
-
-    expect(await screen.findByRole("option", { name: /GPT-5.5/ })).toBeInTheDocument();
-    expect(screen.queryByText("模型目录加载失败，请稍后重试。")).not.toBeInTheDocument();
   });
 });

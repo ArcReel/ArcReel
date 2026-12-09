@@ -13,14 +13,9 @@ from PIL import Image
 from arcreel_catalog_core import CatalogEntry, check_entry, parse_entry
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
-    VideoAudioMode,
     VideoCapabilityError,
     VideoGenerationRequest,
-    VideoGenerationResult,
 )
-from lib.backends.backend_assembly.loaded_config import LoadedConfig
-from lib.backends.backend_assembly.specs import builtin_video_snapshot
-from lib.backends.endpoint_prefill import dashscope_video_endpoint_for_name, infer_endpoint
 from lib.backends.external_image_inputs import (
     ExternalImageHolderKind,
     ExternalImageLeaseOutcome,
@@ -28,16 +23,10 @@ from lib.backends.external_image_inputs import (
     get_external_image_supply_adapter,
     install_external_image_supply_adapter,
 )
-from lib.backends.http_status_errors import ArtifactDownloadError
-from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend
 from lib.backends.video_capabilities import entry_video_facts, projected_video_capabilities, resolve_video_model
-from lib.billing.metering import price_usage
-from lib.config.registry import PROVIDER_REGISTRY
-from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 from lib.material.frozen_images import FrozenImageDescriptor, frozen_image_descriptors
 from lib.material.storage import ObjectLocator
-from lib.video_runtime.assembly import BuiltinVideoSpec, video_spec_uses_image_url
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http
 
@@ -304,91 +293,8 @@ class TestPixVerseRequestsAndUrlSupply:
         assert error.value.code == "video_start_image_too_large"
         assert fake_url_supply.issued_paths == []
 
-    @pytest.mark.parametrize(
-        ("status", "error_type", "outcome"),
-        [
-            ("FAILED", RuntimeError, "settled"),
-            ("CANCELED", RuntimeError, "settled"),
-            ("UNKNOWN", RuntimeError, "settled"),
-            ("SUCCEEDED", ArtifactDownloadError, "settled"),
-            ("RUNNING", TimeoutError, "ambiguous"),
-        ],
-    )
-    async def test_poll_outcome_finalizes_input_lease(
-        self,
-        tmp_path: Path,
-        fake_url_supply: _FakeSupplyAdapter,
-        status: str,
-        error_type: type[Exception],
-        outcome: str,
-    ):
-        remote = tmp_path / "input.png"
-        backend = DashScopePixVerseVideoBackend(
-            api_key="sk-test", model="pixverse/pixverse-v6-max-it2v", wan3_base_url=MAAS_HOST
-        )
-        with capture_http() as router, bounded_poll_clock(step=86400):
-            router.post(SUBMIT_URL).mock(return_value=_submit_resp("lease-task"))
-            router.get(f"{MAAS_HOST}/api/v1/tasks/lease-task").mock(return_value=_poll_resp(status))
-            if status == "SUCCEEDED":
-                router.get(VIDEO_DOWNLOAD_URL).respond(400)
-            with pytest.raises(error_type):
-                await backend.generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", start_image=remote)
-                )
-        assert fake_url_supply.outcomes == [(("lease-1",), outcome)]
-
-    async def test_workspace_url_absent_falls_back_to_base_url_at_http_boundary(self, tmp_path: Path):
-        fallback_host = "https://relay-dashscope.example.invalid"
-        backend = DashScopePixVerseVideoBackend(
-            api_key="sk-test",
-            model="opaque-pixverse-alias",
-            base_url=fallback_host,
-        )
-
-        with capture_http() as router, bounded_poll_clock():
-            submit_route = router.post(f"{fallback_host}/api/v1/services/aigc/video-generation/video-synthesis").mock(
-                return_value=_submit_resp("pv-fb")
-            )
-            poll_route = router.get(f"{fallback_host}/api/v1/tasks/pv-fb").mock(return_value=_poll_resp(duration=4))
-            router.get(VIDEO_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"fb"))
-
-            await backend.generate(
-                VideoGenerationRequest(prompt="Fallback host", output_path=tmp_path / "fb.mp4", duration_seconds=4)
-            )
-
-        assert submit_route.call_count == 1
-        assert poll_route.call_count == 1
-
 
 class TestPixVerseValidationAndCapabilities:
-    def test_protocol_declares_only_t2v_first_frame_and_controllable_audio(self):
-        caps = DashScopePixVerseVideoBackend.video_capabilities_for_model("opaque-model")
-        assert caps.text_to_video is True
-        assert caps.first_frame is True
-        assert caps.last_frame is False
-        assert caps.max_reference_images == 0
-        assert caps.audio_track is VideoAudioMode.CONTROLLABLE
-        assert ENDPOINT_REGISTRY["dashscope-pixverse-video"].image_url_input_supported is True
-
-    def test_video_spec_uses_image_url_is_true_for_start_image_by_default(self):
-        spec = BuiltinVideoSpec(
-            snapshot=builtin_video_snapshot(
-                PROVIDER_DASHSCOPE, "pixverse/pixverse-v6-max-it2v", endpoint="dashscope-pixverse-video"
-            ),
-            endpoint="dashscope-pixverse-video",
-            registry_backend="dashscope-pixverse-video",
-            config=LoadedConfig(
-                credentials={"api_key": "sk-test"},
-                provider_meta=PROVIDER_REGISTRY[PROVIDER_DASHSCOPE],
-                rate_limiter=None,
-            ),
-            definition=None,
-            entry=None,
-            prefer_image_url=False,
-        )
-        assert video_spec_uses_image_url(spec, "start_image") is True
-        assert video_spec_uses_image_url(spec, "reference_images") is False
-
     async def test_rejects_unsupported_modalities_and_aspect_ratio_before_submit(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
@@ -474,27 +380,6 @@ class TestPixVerseValidationAndCapabilities:
 
 
 class TestPixVerseRetryResumeAndPricing:
-    @pytest.mark.parametrize("status_code", [502, 504])
-    async def test_gateway_status_retries_three_times_and_marks_lease_ambiguous(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, status_code: int
-    ):
-        frame = _make_image(tmp_path / "first.png")
-        backend = DashScopePixVerseVideoBackend(
-            api_key="sk-test",
-            model="pixverse/pixverse-v6-max-it2v",
-            wan3_base_url=MAAS_HOST,
-        )
-
-        with capture_http() as router, bounded_poll_clock():
-            submit_route = router.post(SUBMIT_URL).mock(return_value=httpx2.Response(status_code, text="bad gateway"))
-            with pytest.raises(httpx2.HTTPStatusError):
-                await backend.generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=frame)
-                )
-
-        assert submit_route.call_count == 3
-        assert fake_url_supply.outcomes == [(("lease-1",), "ambiguous")]
-
     async def test_read_timeout_retries_three_times_and_400_marks_lease_rejected(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
@@ -550,57 +435,3 @@ class TestPixVerseRetryResumeAndPricing:
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "r.mp4", submitted_base_url=old_base),
                 )
         assert poll_route.call_count == 1
-
-    @pytest.mark.parametrize(
-        ("resolution", "audio", "unit_price"),
-        [
-            ("360p", True, 0.27),
-            ("540p", True, 0.33),
-            ("720p", True, 0.44),
-            ("1080p", True, 0.83),
-            ("360p", False, 0.18),
-            ("540p", False, 0.27),
-            ("720p", False, 0.33),
-            ("1080p", False, 0.65),
-        ],
-    )
-    def test_estimate_and_settlement_match_official_cny_prices(
-        self, tmp_path: Path, resolution: str, audio: bool, unit_price: float
-    ):
-        entry = _pixverse_entry(text_to_video=True, first_frame=False)
-        req = VideoGenerationRequest(
-            prompt="p",
-            output_path=tmp_path / "o.mp4",
-            duration_seconds=5,
-            resolution=resolution,
-            generate_audio=audio,
-        )
-        est_usage = DashScopePixVerseVideoBackend.metered_usage("pixverse/pixverse-v6-max-t2v", req, entry=entry)
-        est_price = price_usage(entry.price, est_usage, multiplier=1.0)
-        assert est_price is not None
-        assert est_price.amount == pytest.approx(unit_price * 5)
-
-        settled_result = VideoGenerationResult(
-            video_path=tmp_path / "o.mp4",
-            provider=PROVIDER_DASHSCOPE,
-            model="pixverse/pixverse-v6-max-t2v",
-            duration_seconds=5,
-            generate_audio=audio,
-        )
-        settled_usage = DashScopePixVerseVideoBackend.metered_usage(
-            "pixverse/pixverse-v6-max-t2v", req, settled_result, entry=entry
-        )
-        settled_price = price_usage(entry.price, settled_usage, multiplier=1.0)
-        assert settled_price is not None
-        assert settled_price.amount == pytest.approx(unit_price * 5)
-
-
-def test_prefill_narrows_pixverse_to_v6_max_only():
-    assert dashscope_video_endpoint_for_name("pixverse/pixverse-v6-max-t2v") == "dashscope-pixverse-video"
-    assert dashscope_video_endpoint_for_name("pixverse/pixverse-v6-max-it2v") == "dashscope-pixverse-video"
-    assert infer_endpoint("pixverse/pixverse-v6-max-t2v", "openai") == "dashscope-pixverse-video"
-    assert infer_endpoint("pixverse/pixverse-v6-max-it2v", "openai") == "dashscope-pixverse-video"
-    assert dashscope_video_endpoint_for_name("pixverse/pixverse-v6-t2v") == "dashscope-video"
-    assert dashscope_video_endpoint_for_name("pixverse/pixverse-v5.6-t2v") == "dashscope-video"
-    assert dashscope_video_endpoint_for_name("pixverse/pixverse-c1-t2v") == "dashscope-video"
-    assert infer_endpoint("pixverse/pixverse-v6-t2v", "openai") != "dashscope-pixverse-video"

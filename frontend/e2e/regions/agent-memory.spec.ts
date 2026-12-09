@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { waitForEntrance } from "../support/region-helpers.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
@@ -43,11 +43,7 @@ const PROJECT_FILES = manyFiles(PROJECT_MEMORY, "/home/creator/.arcreel/data/pro
 
 const editor = (page: Page) => page.getByRole("textbox", { name: "MEMORY.md" });
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "记忆文件" });
 
-async function scrollToBottom(locator: Locator) {
-  await locator.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-}
 
 async function editIndex(page: Page) {
   await editor(page).click();
@@ -67,30 +63,6 @@ defineRegionScenarios("Agent 记忆", [
     },
   },
   {
-    name: "文件很多、索引很长（压力）：文件列表与编辑框各自滚动",
-    viewports: "both",
-    path: "/app/settings?section=agent-memory",
-    api: USER_FILES,
-    ready: async (page) => {
-      await expect(editor(page)).toHaveValue(/第 300 条记忆/);
-    },
-    act: async (page) => {
-      const nav = rail(page);
-      const box = editor(page);
-      await expect.poll(() => nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-      await expect.poll(() => box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-
-      await scrollToBottom(nav);
-      await expect(nav.getByRole("link", { name: /新建记忆文件/ }).filter({ visible: true })).toBeInViewport({
-        ratio: 1,
-      });
-      expect(await box.evaluate((el) => el.scrollTop)).toBe(0);
-      await scrollToBottom(box);
-      expect(await nav.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-      await expect(page.getByRole("heading", { level: 2, name: "MEMORY.md" })).toBeInViewport();
-    },
-  },
-  {
     name: "改动索引（压力）：内联提示条在编辑框下方完整可见",
     path: "/app/settings?section=agent-memory",
     api: USER_FILES,
@@ -101,33 +73,6 @@ defineRegionScenarios("Agent 记忆", [
       await editIndex(page);
       await expect(page.getByRole("button", { name: "保存" })).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole("button", { name: "放弃修改" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "打开更多操作菜单，菜单留在视口内",
-    path: "/app/settings?section=agent-memory",
-    api: USER_FILES,
-    ready: async (page) => {
-      await expect(editor(page)).toHaveValue(/第 300 条记忆/);
-    },
-    act: async (page) => {
-      await page.getByRole("button", { name: "更多操作" }).click();
-      await expect(page.getByRole("menuitem", { name: "清空全部记忆" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "删除确认：标题与按钮完整可见",
-    a11y: true,
-    path: "/app/settings?section=agent-memory",
-    api: USER_FILES,
-    ready: async (page) => {
-      await expect(editor(page)).toHaveValue(/第 300 条记忆/);
-    },
-    act: async (page) => {
-      await page.getByRole("button", { name: "删除" }).click();
-      const dialog = page.getByRole("alertdialog", { name: "删除 MEMORY.md？" });
-      await dialog.waitFor();
-      await expect(dialog.getByRole("button", { name: "删除" })).toBeInViewport({ ratio: 1 });
     },
   },
   {

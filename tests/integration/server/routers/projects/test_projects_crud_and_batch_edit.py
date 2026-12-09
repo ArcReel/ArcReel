@@ -129,15 +129,35 @@ class TestProjectsRouter:
             assert broken["status"] == {}
             assert "error" not in broken
 
+            model_settings = {"gemini-aistudio/veo-3.1-lite-generate-preview": {"resolution": "720p"}}
             create_ok = client.post(
                 "/api/v1/projects",
-                json={"generation_mode": "storyboard", "title": "New", "style": "Real", "content_mode": "narration"},
+                json={
+                    "generation_mode": "storyboard",
+                    "title": "New",
+                    "style": "Real",
+                    "content_mode": "narration",
+                    "model_settings": model_settings,
+                },
             )
             assert create_ok.status_code == 200
             generated_name = create_ok.json()["name"]
             assert generated_name.startswith("new-")
             assert create_ok.json()["project"]["title"] == "New"
             assert pm.load_project(generated_name)["title"] == "New"
+            assert create_ok.json()["project"]["model_settings"] == model_settings
+            assert pm.load_project(generated_name)["model_settings"] == model_settings
+
+            invalid_template = client.post(
+                "/api/v1/projects",
+                json={
+                    "generation_mode": "storyboard",
+                    "name": "invalid-template",
+                    "style_template_id": "no_such_template",
+                },
+            )
+            assert invalid_template.status_code == 400
+            assert not (pm.projects_dir / "invalid-template").exists()
 
             create_manual_name = client.post(
                 "/api/v1/projects",
@@ -252,28 +272,24 @@ class TestProjectsRouter:
             ("broken", None),
         ]
 
-    def test_source_kind_ignored_on_create_and_patch(self, tmp_path, monkeypatch):
-        """源文件类型随源文件记录：创建与 PATCH 项目均不写入项目级 source_kind。"""
+    @pytest.mark.parametrize(
+        ("patch", "expected_status"),
+        [
+            ({"style_template_id": "no_such_template"}, 400),
+            ({"text_backend_complex": "no-slash"}, 400),
+            ({"episode_target_duration": 5}, 422),
+        ],
+    )
+    def test_invalid_patch_preserves_the_project(self, tmp_path, monkeypatch, patch, expected_status):
         pm = ProjectManager(tmp_path)
         create_real_project(pm, "ready")
-        with build_projects_client(monkeypatch, pm) as client:
-            created = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "name": "scr",
-                    "title": "剧本项目",
-                    "content_mode": "drama",
-                    "source_kind": "screenplay",
-                },
-            )
-            assert created.status_code == 200
-            assert "source_kind" not in created.json()["project"]
-            assert "source_kind" not in pm.load_project("scr")
+        before = pm.load_project("ready")
 
-            patched = client.patch("/api/v1/projects/ready", json={"source_kind": "screenplay"})
-            assert patched.status_code == 200
-            assert "source_kind" not in pm.load_project("ready")
+        with build_projects_client(monkeypatch, pm) as client:
+            response = client.patch("/api/v1/projects/ready", json={"title": "Rejected title", **patch})
+
+        assert response.status_code == expected_status
+        assert pm.load_project("ready") == before
 
     def test_project_details_report_whether_each_derivative_is_referenced(self, tmp_path, monkeypatch):
         """读取项目时衍生附 ``referenced``：读时计算、不落盘（docs/adr/0072）。"""

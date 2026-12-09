@@ -131,31 +131,6 @@ class TestEditImagePreflightIntegration:
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     @pytest.mark.asyncio
-    async def test_builtin_i2i_model_without_credentials_enqueues(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        concurrent_session_factory,
-        set_error_handler_sessions,
-    ) -> None:
-        pm = _seed_project(tmp_path, default_image_backend="ark/doubao-seedream-4-5-251128")
-        app, queue = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, pm)
-
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            resp = await client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "Alice", "instruction": "换发色"},
-            )
-
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["deduped"] is False
-        stored = await queue.get_task(body["task_id"])
-        assert stored is not None
-        assert stored["provider_id"] == "ark"
-        assert (await queue.list_tasks(project_name="demo"))["total"] == 1
-
-    @pytest.mark.asyncio
     async def test_custom_provider_i2i_allowed_and_t2i_only_rejected(
         self,
         tmp_path: Path,

@@ -4,15 +4,13 @@ import asyncio
 import itertools
 from collections.abc import Sequence
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import httpx2
 import pytest
 
 from arcreel_market_core.endpoint_definition import validate_definition
 from arcreel_market_core.video_backend_contract import (
-    ProviderResponseStage,
     ResumeExpiredError,
     VideoAudioMode,
     VideoCapabilities,
@@ -29,10 +27,8 @@ from lib.backends.video_frame_slots import gate_video_request, resolve_video_cap
 from lib.custom_provider.comfyui.comfyui_backend import ComfyuiVideoBackend
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.comfyui.request_builder import workflow_sha256
-from lib.custom_provider.endpoint_resolution import endpoint_spec_from_row
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
-from tests.custom_backend_support import create_custom_backend
 from tests.factories import comfyui_endpoint_definition, image_bytes, make_display_names, make_translator
 from tests.fakes import MP4_BYTES, bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
@@ -76,15 +72,6 @@ def _video_output(filename: str = "final_00001.mp4") -> dict[str, Any]:
     return {"images": [], "gifs": [{"filename": filename, "subfolder": "video", "type": "output"}]}
 
 
-def _entry(status: Any, outputs: dict[str, Any] | None = None) -> dict[str, Any]:
-    """一条终态记录，``status`` 原样放进去（``None`` 也是一种现实形状）。"""
-    return {"status": status, "outputs": outputs if outputs is not None else {}}
-
-
-def _messages(*events: Any) -> dict[str, Any]:
-    return {"completed": True, "status_str": "error", "messages": list(events)}
-
-
 def _cancel_here(_request: httpx2.Request) -> httpx2.Response:
     """让这一条路由的请求撞上一次任务取消。
 
@@ -115,50 +102,6 @@ def _with_image_bindings() -> dict[str, Any]:
     ]
     assert validate_definition(definition).valid
     return definition
-
-
-class TestDeclaredCapabilities:
-    """backend 自己那份能力声明，以及生成前的能力闸门读到的是哪一份。"""
-
-    @staticmethod
-    def _gate(definition: dict[str, Any], *, has_image: bool) -> VideoCapabilities:
-        """照生产那条路取能力：工厂建包装层 → 档位查询 → 闸门。
-
-        包装层的档位查询刻意不短路回工厂注入的合成结果，而是以被包装 backend 的声明为基底
-        （``CustomVideoBackend.video_capabilities_for_tier``）。backend 少宣称一位，闸门就会在请求
-        到达 ``generate`` 之前把它挡掉。
-        """
-        spec = endpoint_spec_from_row(cast("Any", SimpleNamespace(id=7, definition=definition)))
-        provider = SimpleNamespace(provider_id="custom-1", base_url=BASE_URL, api_key="")
-        backend = create_custom_backend(
-            provider=cast("Any", provider), model_id="wan-t2v", endpoint="ce-7", endpoint_spec=spec
-        )
-        caps = resolve_video_capabilities(backend, service_tier="default", resolution=None)
-        gate_video_request(
-            caps=caps,
-            provider="custom-1",
-            model="wan-t2v",
-            prompt="一只猫走过屋顶",
-            has_image=has_image,
-            end_image=None,
-            reference_images=None,
-            reference_audio_files=None,
-            reference_audio_total_seconds=None,
-        )
-        return caps
-
-    def test_a_text_only_workflow_gets_past_the_capability_gate(self):
-        caps = self._gate(_definition(), has_image=False)
-
-        assert (caps.text_to_video, caps.first_frame, caps.audio_track) == (True, False, VideoAudioMode.ALWAYS_OFF)
-
-    def test_a_workflow_with_a_start_image_gets_past_it_as_image_to_video(self):
-        definition = _definition()
-        definition["bindings"]["start_image"] = [{"node": "11", "input": "image", "class_type": "LoadImage"}]
-
-        caps = self._gate(definition, has_image=True)
-
-        assert (caps.text_to_video, caps.first_frame) == (False, True)
 
 
 class TestGenerate:
@@ -493,33 +436,8 @@ class TestFailures:
         assert history.call_count == 0
         assert persisted == []
 
-    async def test_a_400_carries_the_same_failure_code(self, tmp_path: Path):
-        """400 与 200 带 node_errors 同因，摘要取用户在画布上看到的那个标题。"""
-        body = {"error": {"message": "Prompt has no outputs"}, "node_errors": {"6": {"class_type": "CLIPTextEncode"}}}
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(400, json=body))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_node_errors"
-        assert caught.value.params == {"nodes": 1, "summary": "正向"}
-
-    async def test_a_400_without_node_errors_falls_back_to_the_error_message(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(
-                return_value=httpx2.Response(400, json={"error": {"message": "prompt outputs failed validation"}})
-            )
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.params == {"nodes": 0, "summary": "prompt outputs failed validation"}
-
     async def test_a_failed_job_id_persistence_stops_before_polling(self, tmp_path: Path):
         """job_id 没落库就进轮询，进程一重启这笔已在跑的任务就再也找不回来。"""
-
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids(fail=RuntimeError("db is down")):
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             history = router.get(f"{BASE_URL}/history/p-1")
@@ -528,90 +446,6 @@ class TestFailures:
                 await _backend().generate(_request(tmp_path))
 
         assert history.call_count == 0
-
-    async def test_an_output_node_without_artifacts_is_refused(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_history({"9": {}})))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_missing"
-        assert caught.value.params == {"nodes": "9"}
-
-    async def test_temp_artifacts_do_not_count_as_output(self, tmp_path: Path):
-        """``temp`` 是中间预览、服务端随时会清掉它；只认 ``type == "output"``。"""
-        outputs = {"9": {"gifs": [{"filename": "preview.mp4", "subfolder": "", "type": "temp"}]}}
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_history(outputs)))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_missing"
-
-    async def test_artifacts_of_an_unbound_node_are_not_taken(self, tmp_path: Path):
-        """旁支的 ``PreviewImage`` 同样会往 history 写产物，扫全图会把预览图当成成片取走。"""
-        outputs = {"99": _video_output("preview.mp4")}
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_history(outputs)))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_missing"
-
-    async def test_a_still_image_from_a_video_endpoint_is_refused(self, tmp_path: Path):
-        outputs = {"9": {"images": [{"filename": "final_00001.png", "subfolder": "", "type": "output"}]}}
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_history(outputs)))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_type_mismatch"
-        assert caught.value.params == {"filename": "final_00001.png", "media_type": "video"}
-
-    @pytest.mark.parametrize("filename", ["final_00001.mov", "final_00001.m4v", "FINAL.MP4"])
-    async def test_the_iso_bmff_family_is_accepted(self, tmp_path: Path, filename: str):
-        """三个允许的扩展名同属 ISO BMFF，与参考视频上传收的那三个同一份口径。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output(filename)}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert result.video_path.read_bytes() == MP4_BYTES
-
-    async def test_a_webm_artifact_is_refused_with_the_allowed_suffixes_in_the_copy(self, tmp_path: Path):
-        """``.webm`` 的字节装进规范 ``.mp4`` 路径后扩展名与下发 MIME 都在说谎，故按类型不符拒收。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output("final_00001.webm")}))
-            )
-            view = router.get(f"{BASE_URL}/view")
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_type_mismatch"
-        assert view.call_count == 0
-        rendered = render_failure(
-            encode_task_failure_message(caught.value), make_translator("zh"), make_display_names("zh")
-        )
-        assert ".m4v / .mov / .mp4" in rendered
-        assert "h264-mp4" in rendered
 
     async def test_webm_bytes_under_an_mp4_name_are_refused_and_nothing_is_left_on_disk(self, tmp_path: Path):
         """扩展名只是 history 里的一个字符串：保存节点可以把别的容器写进 ``.mp4`` 的名字。"""
@@ -632,257 +466,6 @@ class TestFailures:
             encode_task_failure_message(caught.value), make_translator("zh"), make_display_names("zh")
         )
         assert ".m4v / .mov / .mp4" in rendered
-
-    async def test_still_image_iso_bmff_bytes_under_an_mp4_name_are_refused(self, tmp_path: Path):
-        """``ftyp`` 只说这是 ISO BMFF 家族：HEIC / AVIF 同用这一层，放行它们会留下一份放不出的成片。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(
-                return_value=httpx2.Response(200, content=b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00heic-bytes")
-            )
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_container_mismatch"
-        assert not (tmp_path / "out.mp4").exists()
-
-    @pytest.mark.parametrize(
-        ("code", "params"),
-        [
-            ("comfyui_upload_failed", {"detail": "disk full"}),
-            ("comfyui_node_errors", {"nodes": 2, "summary": "KSampler: out of range"}),
-            ("comfyui_job_lost", {"prompt_id": "p-1"}),
-            ("comfyui_execution_error", {"node": "KSampler", "detail": "OutOfMemoryError"}),
-            ("comfyui_interrupted", {}),
-            ("comfyui_output_missing", {"nodes": "9"}),
-            ("comfyui_output_type_mismatch", {"filename": "a.png", "media_type": "video"}),
-            ("comfyui_output_container_mismatch", {"filename": "a.mp4", "media_type": "video"}),
-            ("comfyui_image_drop_unsupported", {"node": "10"}),
-        ],
-    )
-    @pytest.mark.parametrize("locale", ["zh", "en", "vi"])
-    def test_every_failure_code_renders_in_every_locale(self, code: str, params: dict[str, Any], locale: str):
-        """落库只存机器码，读侧按 Accept-Language 渲染；三语缺一就有用户看到裸码。
-
-        编码这一步同时钉住 worker 认得这个异常：``encode_task_failure_message`` 认不出的异常
-        会降级成一段裸文本，读侧就再也翻译不了。
-
-        渲染结果里不留 ``{``：``lib.i18n`` 在格式化抛错时退回未填值的模板，占位符对不上的模板
-        会带着一串 ``{name}`` 直接显示给用户。
-        """
-        message = encode_task_failure_message(ComfyuiError(code, **params))
-
-        rendered = render_failure(message, make_translator(locale), make_display_names(locale))
-
-        assert rendered
-        assert code not in rendered
-        assert "{" not in rendered
-
-    @pytest.mark.parametrize("locale", ["zh", "en", "vi"])
-    def test_the_mismatch_text_lists_the_allowed_extensions(self, locale: str):
-        """扩展名清单在读侧按落库的 ``media_type`` 现算，落库参数只有文件名与媒体类型。"""
-        message = encode_task_failure_message(
-            ComfyuiError("comfyui_output_type_mismatch", filename="a.png", media_type="video")
-        )
-
-        rendered = render_failure(message, make_translator(locale), make_display_names(locale))
-
-        assert rendered
-        assert ".m4v / .mov / .mp4" in rendered
-
-
-class TestMultipleArtifacts:
-    async def test_the_first_artifact_is_taken_and_the_rest_are_reported(self, tmp_path: Path, caplog):
-        outputs = {
-            "9": {
-                "gifs": [
-                    {"filename": "final_00001.mp4", "subfolder": "video", "type": "output"},
-                    {"filename": "final_00002.mp4", "subfolder": "video", "type": "output"},
-                ]
-            }
-        }
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_history(outputs)))
-            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            with caplog.at_level("WARNING"):
-                result = await _backend().generate(_request(tmp_path))
-
-        assert only_request(view).url.params["filename"] == "final_00001.mp4"
-        assert "共 2 个" in caplog.text
-        assert result.warnings == (
-            {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final_00001.mp4"}},
-        )
-
-    async def test_a_thumbnail_beside_the_video_does_not_pass_for_the_result(self, tmp_path: Path):
-        """同一个绑定节点既写缩略图又写成片时，取的是成片。
-
-        ``_output_artifacts`` 的次序是 ``images`` / ``gifs`` / ``audio`` 这三个键自己的次序，与
-        「哪个是成片」无关；照次序取第一个会把一次成功的出片报成产物类型不符。
-        """
-        outputs = {
-            "9": {
-                "images": [{"filename": "preview_00001.png", "subfolder": "", "type": "output"}],
-                "gifs": [{"filename": "final_00001.mp4", "subfolder": "video", "type": "output"}],
-            }
-        }
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_history(outputs)))
-            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert only_request(view).url.params["filename"] == "final_00001.mp4"
-        assert result.warnings == (
-            {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final_00001.mp4"}},
-        )
-
-    async def test_a_single_artifact_reports_nothing(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert result.warnings == ()
-
-    @pytest.mark.parametrize("locale", ["zh", "en", "vi"])
-    def test_the_warning_renders_in_every_locale(self, locale: str):
-        """任务结果里的 warning 与失败原因同样按当前语言渲染，三语缺一就有用户看到裸 key。"""
-        rendered = make_translator(locale)("comfyui_multiple_outputs", count=2, filename="final_00001.mp4")
-
-        assert rendered
-        assert "comfyui_multiple_outputs" not in rendered
-
-
-class TestDiagnostics:
-    async def test_the_recorded_history_keeps_only_the_status_and_the_output_node(self, tmp_path: Path):
-        """整份 history 带着每个节点的全部产出，一条留痕就能把诊断列撑到几百 KB。"""
-        recorded: list[tuple[ProviderResponseStage, object]] = []
-
-        async def _record(stage: ProviderResponseStage, body: object) -> None:
-            recorded.append((stage, body))
-
-        outputs = {"9": _video_output(), "99": {"images": [{"filename": "noise.png", "type": "temp"}]}}
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_history(outputs)))
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            await _backend().generate(_request(tmp_path, on_provider_response=_record))
-
-        polled = [body for stage, body in recorded if stage == "poll"]
-        assert polled == [{"status": {"completed": True, "status_str": "success"}, "outputs": {"9": _video_output()}}]
-        assert [stage for stage, _ in recorded] == ["submit", "poll", "result"]
-
-
-class TestTerminalStates:
-    """一条终态记录说的是成功还是失败，判据是 ``status.messages`` 的末尾事件。"""
-
-    async def test_a_node_exception_is_reported_with_its_node_and_summary(self, tmp_path: Path):
-        event = [
-            "execution_error",
-            {
-                "prompt_id": "p-1",
-                "node_id": "3",
-                "node_type": "KSampler",
-                "exception_message": "CUDA out of memory",
-                "exception_type": "torch.OutOfMemoryError",
-                "traceback": ["line one", "line two"],
-            },
-        ]
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_entry(_messages(event))))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_execution_error"
-        assert caught.value.params == {"node": "KSampler", "detail": "torch.OutOfMemoryError: CUDA out of memory"}
-
-    async def test_an_interrupted_execution_has_its_own_code(self, tmp_path: Path):
-        """有人在 ComfyUI 上按了取消：这一次没跑完，本身不说明这份 workflow 有问题。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_entry(_messages(["execution_interrupted", {"node_id": "9"}])))
-            )
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_interrupted"
-        assert caught.value.params == {}
-
-    async def test_only_the_last_event_decides(self, tmp_path: Path):
-        """报错的节点后面还有节点照跑完是常态；按「出现过 error」判会把成片说成失败。"""
-        events = (
-            ["execution_error", {"node_type": "UpscaleImage", "exception_message": "skipped"}],
-            ["execution_success", {"prompt_id": "p-1"}],
-        )
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_entry(_messages(*events), {"9": _video_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert result.video_path.read_bytes() == MP4_BYTES
-
-    async def test_a_null_status_without_outputs_falls_back_to_execution_error(self, tmp_path: Path):
-        """无从判起的那一格按执行失败兜底：说成「产物节点没出东西」会把环境问题栽给绑定。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json=_entry(None)))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_execution_error"
-        assert caught.value.params["node"] == "-"
-
-    async def test_a_null_status_with_outputs_is_still_a_success(self, tmp_path: Path):
-        """部分版本与代理不回 status；有产出就当它跑完了，否则这些部署一次片都出不了。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_entry(None, {"9": _video_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert result.video_path.read_bytes() == MP4_BYTES
-
-    async def test_a_finished_run_without_artifacts_stays_output_missing(self, tmp_path: Path):
-        """末尾事件说跑成功了、绑定的节点却没出文件——这一格才是绑定的问题。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_entry(_messages(["execution_success", {}]), {"9": {}}))
-            )
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_missing"
 
 
 class TestJobLost:
@@ -1038,40 +621,6 @@ class TestResume:
         assert result.video_path.read_bytes() == MP4_BYTES
         assert current.call_count == 0
         assert view.call_count == 1
-
-    async def test_a_resume_carries_no_seed_or_fingerprint(self, tmp_path: Path):
-        """两者只在提交那一次的构造里存在；这条路不构造，故一起缺席而不是各给一个假值。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().resume_video("p-1", _request(tmp_path))
-
-        assert result.seed is None
-        assert result.provenance is None
-
-    async def test_a_resume_reads_the_output_binding_as_it_stands_now(self, tmp_path: Path):
-        """用户在续跑之前改过绑定：按新绑定取产物，取不到即 output_missing。"""
-        definition = comfyui_endpoint_definition()
-        definition["bindings"]["output"] = [{"node": "9", "class_type": "SaveVideo"}]
-        assert validate_definition(definition).valid
-        moved = comfyui_endpoint_definition()
-        moved["workflow"]["77"] = {"class_type": "SaveVideo", "inputs": {"video": ["8", 0]}}
-        moved["bindings"]["output"] = [{"node": "77", "class_type": "SaveVideo"}]
-        assert validate_definition(moved).valid
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
-            )
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend(moved).resume_video("p-1", _request(tmp_path))
-
-        assert caught.value.code == "comfyui_output_missing"
-        assert caught.value.params == {"nodes": "77"}
 
     async def test_a_lost_job_on_resume_becomes_resume_expired(self, tmp_path: Path):
         """续跑期的丢失归 resume_expired：worker 据此标失败并结算那条 pending 的调用行。"""

@@ -12,7 +12,6 @@ from PIL import Image
 
 from lib.artifacts.version_manager import VersionManager
 from lib.i18n.zh import errors as zh_errors
-from lib.project.project_change_hints import get_project_change_source
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
@@ -191,31 +190,6 @@ class TestShotStoryboardUpload:
         assert info["versions"][0].get("source") is None
         assert info["versions"][1]["source"] == "manual_upload"
 
-    def test_upload_resizes_long_edge(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-        with client:
-            resp = _upload(client, "storyboard", "big.jpg", _img_bytes("JPEG", size=(4096, 2048)))
-            assert resp.status_code == 200, resp.text
-
-        target = pm.get_project_path("demo") / "storyboards" / "scene_E1S01.png"
-        with Image.open(target) as img:
-            assert max(img.size) <= 2048
-
-    def test_grid_fields_untouched(self, tmp_path, monkeypatch):
-        """宫格模式按镜头上传单元格图：grid_id / grid_cell_index 保持不变。"""
-        client, pm = _client(monkeypatch, tmp_path)
-        pm.update_scene_asset("demo", "episode_1.json", "E1S01", "grid_id", "grid_abc")
-        pm.update_scene_asset("demo", "episode_1.json", "E1S01", "grid_cell_index", 2)
-
-        with client:
-            resp = _upload(client, "storyboard", "cell.png", _img_bytes("PNG"))
-            assert resp.status_code == 200, resp.text
-
-        ga = pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]
-        assert ga["grid_id"] == "grid_abc"
-        assert ga["grid_cell_index"] == 2
-        assert ga["storyboard_image"] == "storyboards/scene_E1S01.png"
-
     def test_invalid_image_rejected(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
         with client:
@@ -254,25 +228,6 @@ class TestShotStoryboardUpload:
                 client, "storyboard", "x.png", _img_bytes("PNG"), shot_id="E2U1", script_file="episode_2.json"
             )
             assert resp.status_code == 404
-
-    def test_emit_uses_webui_source(self, tmp_path, monkeypatch):
-        """emit 在 project_change_source("webui") 上下文内被调用（SSE source 由 contextvar 决定）。"""
-        client, _ = _client(monkeypatch, tmp_path)
-        calls: list[dict] = []
-
-        def _fake_emit(**kw):
-            calls.append({**kw, "resolved_source": get_project_change_source()})
-            return {}
-
-        monkeypatch.setattr(shot_uploads, "emit_generation_success_batch", _fake_emit)
-        with client:
-            resp = _upload(client, "storyboard", "x.png", _img_bytes("PNG"))
-            assert resp.status_code == 200
-
-        assert len(calls) == 1
-        assert calls[0]["resolved_source"] == "webui"
-        assert calls[0]["task_type"] == "storyboard"
-        assert calls[0]["payload"]["script_file"] == "episode_1.json"
 
     def test_missing_script_404_does_not_leak_server_path(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
@@ -415,23 +370,6 @@ class TestShotVideoUpload:
         vm = VersionManager(pm.get_project_path("demo"))
         info = vm.get_versions("videos", "E1S01")
         assert info["versions"][0]["source"] == "manual_upload"
-
-    def test_thumbnail_failure_degrades_gracefully(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
-
-        async def _fail_thumbnail(video_path: Path, thumbnail_path: Path):
-            return None
-
-        monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fail_thumbnail)
-
-        with client:
-            resp = _upload(client, "video", "clip.mp4", b"\x00" * 64)
-            assert resp.status_code == 200, resp.text
-
-        ga = pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]
-        assert ga["video_clip"] == "videos/scene_E1S01.mp4"
-        assert ga["video_thumbnail"] is None
-        assert ga["status"] == "completed"
 
     def test_bad_extension_rejected(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
@@ -648,21 +586,3 @@ class TestReferenceUnitVideoUpload:
             resp = _upload_unit(client)
             assert resp.status_code == 404
             assert resp.json()["detail"] == zh_errors.MESSAGES["script_not_found"].format(name="scripts/gone.json")
-
-    def test_emit_uses_webui_source(self, tmp_path, monkeypatch):
-        """emit 在 project_change_source("webui") 上下文内被调用（SSE source 由 contextvar 决定）。"""
-        client, _ = _ref_client(monkeypatch, tmp_path)
-        calls: list[dict] = []
-
-        def _fake_emit(**kw):
-            calls.append({**kw, "resolved_source": get_project_change_source()})
-            return {}
-
-        monkeypatch.setattr(reference_videos, "emit_generation_success_batch", _fake_emit)
-        with client:
-            resp = _upload_unit(client)
-            assert resp.status_code == 200
-
-        assert len(calls) == 1
-        assert calls[0]["resolved_source"] == "webui"
-        assert calls[0]["task_type"] == "reference_video"

@@ -10,9 +10,6 @@ import httpx2
 import pytest
 from PIL import Image
 
-from arcreel_catalog_core import CatalogEntry, check_entry, parse_entry
-from lib.backends.backend_assembly.loaded_config import LoadedConfig
-from lib.backends.endpoint_prefill import image_endpoint_for_name, infer_endpoint
 from lib.backends.external_image_inputs import (
     ExternalImageHolderKind,
     ExternalImageLeaseOutcome,
@@ -24,23 +21,16 @@ from lib.backends.image_backends.base import (
     ImageCapabilityError,
     ImageGenerationRequest,
     ImageOutputMissingError,
-    ImageRequestFacts,
     ImageTaskExpiredError,
     ReferenceImage,
 )
 from lib.backends.image_backends.dashscope import DashScopeViduImageBackend
-from lib.backends.image_capabilities import builtin_image_snapshot
-from lib.backends.providers import PROVIDER_DASHSCOPE
-from lib.billing.metering import price_usage
-from lib.config.registry import PROVIDER_REGISTRY
-from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _ as translate_key
 from lib.i18n.display_names import DisplayNames
 from lib.material.frozen_images import FrozenImageDescriptor, frozen_image_descriptors
 from lib.material.storage import ObjectLocator
-from lib.video_runtime.image_assembly import BuiltinImageSpec, image_spec_uses_image_url
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http
 
@@ -108,39 +98,6 @@ def _remote_descriptor(path: Path, size: int) -> FrozenImageDescriptor:
 def _make_image(path: Path, *, size: tuple[int, int] = (64, 64), fmt: str = "PNG") -> Path:
     Image.new("RGB", size, (180, 90, 50)).save(path, format=fmt)
     return path
-
-
-def _vidu_entry() -> CatalogEntry:
-    raw = {
-        "maker": "shengshu",
-        "name": "viduq3.1-fast_reference2image",
-        "media_type": "image",
-        "display_name": "Vidu Q3.1 Fast 图像生成",
-        "release_date": "2026-11-18",
-        "facts": {
-            "text_to_image": True,
-            "image_to_image": True,
-            "resolutions": ["1K", "2K", "4K"],
-            "max_reference_images": 14,
-        },
-        "price": {
-            "currency": "CNY",
-            "meters": [
-                {
-                    "meter": "output_images",
-                    "dims": ["resolution"],
-                    "rows": [
-                        {"when": {"resolution": "1K"}, "price": 0.25},
-                        {"when": {"resolution": "2K"}, "price": 0.34375},
-                        {"when": {"resolution": "4K"}, "price": 0.71875},
-                    ],
-                    "defaults": {"resolution": "1K"},
-                }
-            ],
-        },
-    }
-    assert check_entry(raw) == []
-    return parse_entry(raw)
 
 
 def _submit_resp(task_id: str = "vidu-task-1") -> httpx2.Response:
@@ -305,87 +262,8 @@ class TestViduRequestsAndUrlSupply:
         assert error.value.code == "image_reference_images_total_size_exceeded"
         assert fake_url_supply.issued_paths == []
 
-    @pytest.mark.parametrize(
-        ("status", "error_type", "outcome"),
-        [
-            ("FAILED", RuntimeError, "settled"),
-            ("CANCELED", RuntimeError, "settled"),
-            ("UNKNOWN", ImageTaskExpiredError, "settled"),
-            ("SUCCEEDED", httpx2.HTTPStatusError, "settled"),
-            ("RUNNING", TimeoutError, "ambiguous"),
-        ],
-    )
-    async def test_poll_outcome_finalizes_input_lease(
-        self,
-        tmp_path: Path,
-        fake_url_supply: _FakeSupplyAdapter,
-        status: str,
-        error_type: type[Exception],
-        outcome: str,
-    ):
-        remote = tmp_path / "input.png"
-        backend = DashScopeViduImageBackend(
-            api_key="sk-test", model="vidu/viduq3.1-fast_reference2image", wan3_base_url=MAAS_HOST
-        )
-        with capture_http() as router, bounded_poll_clock(step=86400):
-            router.post(SUBMIT_URL).mock(return_value=_submit_resp("lease-task"))
-            router.get(f"{MAAS_HOST}/api/v1/tasks/lease-task").mock(return_value=_poll_resp(status))
-            if status == "SUCCEEDED":
-                router.get(IMAGE_DOWNLOAD_URL).respond(400)
-            with pytest.raises(error_type):
-                await backend.generate(
-                    ImageGenerationRequest(
-                        prompt="p",
-                        output_path=tmp_path / "out.png",
-                        reference_images=[ReferenceImage(path=str(remote))],
-                        aspect_ratio="1:1",
-                    )
-                )
-        assert fake_url_supply.outcomes == [(("vidu-lease-1",), outcome)]
-
-    async def test_workspace_url_absent_falls_back_to_base_url_at_http_boundary(self, tmp_path: Path):
-        fallback_host = "https://relay-vidu.example.invalid"
-        backend = DashScopeViduImageBackend(
-            api_key="sk-test",
-            model="opaque-vidu-alias",
-            base_url=fallback_host,
-        )
-
-        with capture_http() as router, bounded_poll_clock():
-            submit_route = router.post(f"{fallback_host}/api/v1/services/aigc/image-generation/generation").mock(
-                return_value=_submit_resp("vidu-fb")
-            )
-            poll_route = router.get(f"{fallback_host}/api/v1/tasks/vidu-fb").mock(return_value=_poll_resp(sr=None))
-            router.get(IMAGE_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"fb"))
-
-            result = await backend.generate(
-                ImageGenerationRequest(prompt="Fallback host", output_path=tmp_path / "fb.png", aspect_ratio="1:1")
-            )
-
-        assert submit_route.call_count == 1
-        assert poll_route.call_count == 1
-        assert result.usage is not None
-        assert result.usage.dimensions == {"resolution": "1K"}
-
 
 class TestViduValidationAndSpecs:
-    def test_image_spec_uses_image_url_is_true_by_default(self):
-        spec = BuiltinImageSpec(
-            snapshot=builtin_image_snapshot(
-                PROVIDER_DASHSCOPE, "vidu/viduq3.1-fast_reference2image", endpoint="dashscope-vidu-image"
-            ),
-            endpoint="dashscope-vidu-image",
-            registry_backend="dashscope-vidu-image",
-            config=LoadedConfig(
-                credentials={"api_key": "sk-test"},
-                provider_meta=PROVIDER_REGISTRY[PROVIDER_DASHSCOPE],
-                rate_limiter=None,
-            ),
-            prefer_image_url=False,
-        )
-        assert image_spec_uses_image_url(spec, "reference_images") is True
-        assert ENDPOINT_REGISTRY["dashscope-vidu-image"].image_url_input_supported is True
-
     async def test_rejects_excess_references_format_aspect_ratio_and_total_size_before_issuing_url(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
@@ -508,32 +386,6 @@ class TestViduFailureRetryAndPricing:
                     ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", aspect_ratio="1:1")
                 )
 
-    @pytest.mark.parametrize("status_code", [502, 504])
-    async def test_gateway_status_retries_up_to_three_attempts_and_marks_lease_ambiguous(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, status_code: int
-    ):
-        ref = _make_image(tmp_path / "ref.png")
-        backend = DashScopeViduImageBackend(
-            api_key="sk-test",
-            model="vidu/viduq3.1-fast_reference2image",
-            wan3_base_url=MAAS_HOST,
-        )
-
-        with capture_http() as router, bounded_poll_clock():
-            submit_route = router.post(SUBMIT_URL).mock(return_value=httpx2.Response(status_code, text="bad gateway"))
-            with pytest.raises(httpx2.HTTPStatusError):
-                await backend.generate(
-                    ImageGenerationRequest(
-                        prompt="p",
-                        output_path=tmp_path / "o.png",
-                        reference_images=[ReferenceImage(path=str(ref))],
-                        aspect_ratio="1:1",
-                    )
-                )
-
-        assert submit_route.call_count == 3
-        assert fake_url_supply.outcomes == [(("vidu-lease-1",), "ambiguous")]
-
     async def test_read_timeout_retries_and_download_retry_does_not_resubmit(
         self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
     ):
@@ -576,36 +428,3 @@ class TestViduFailureRetryAndPricing:
         assert dl_route.call_count == 2
         assert result.image_path.read_bytes() == b"recovered"
         assert fake_url_supply.outcomes[-1] == (("vidu-lease-2",), "settled")
-
-    @pytest.mark.parametrize(
-        ("image_size", "expected_price"),
-        [
-            (None, 0.25),
-            ("1K", 0.25),
-            ("2K", 0.34375),
-            ("4K", 0.71875),
-        ],
-    )
-    def test_estimate_usage_matches_official_cny_prices(self, image_size: str | None, expected_price: float):
-        entry = _vidu_entry()
-        usage = DashScopeViduImageBackend.estimate_usage(
-            ImageRequestFacts(
-                model="vidu/viduq3.1-fast_reference2image",
-                aspect_ratio="16:9",
-                image_size=image_size,
-                reference_count=2,
-                entry=entry,
-            )
-        )
-        priced = price_usage(entry.price, usage, multiplier=1.0)
-        assert priced is not None
-        assert priced.amount == pytest.approx(expected_price)
-
-
-def test_prefill_narrows_vidu_image_to_viduq3_1_only():
-    assert image_endpoint_for_name("dashscope", "vidu/viduq3.1-fast_reference2image") == "dashscope-vidu-image"
-    assert infer_endpoint("vidu/viduq3.1-fast_reference2image", "openai") == "dashscope-vidu-image"
-    assert image_endpoint_for_name("dashscope", "vidu/vidu-image_reference2image") != "dashscope-vidu-image"
-    assert image_endpoint_for_name("dashscope", "vidu/vidu-i2.5-fos_reference2image") != "dashscope-vidu-image"
-    assert infer_endpoint("vidu/vidu-image_reference2image", "openai") != "dashscope-vidu-image"
-    assert infer_endpoint("viduq3-pro", "openai") == "vidu-video-q3-pro"

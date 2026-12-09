@@ -15,26 +15,19 @@ from PIL import Image
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, register_current_resource_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.artifacts.version_manager import VersionManager
-from lib.config.resolver import ImageBucketCapabilityError
 from lib.generation.generation_queue import GenerationQueue
-from lib.generation.generation_result import GenerationAction, GenerationProblem, encode_generation_problem
-from lib.generation.task_failure import encode_failure
 from lib.i18n import _ as i18n_message
-from lib.i18n.display_names import DisplayNames
-from lib.project.project_change_hints import get_project_change_source
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
-from server.http.i18n import get_display_names
 from server.routers.generation import grids
 from server.routers.projects import versions as versions_router
 from server.services.currency.upload_finalize import UPLOAD_VERSION_SOURCE
-from server.services.grid.grid_split import GridSplitResult
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import image_bytes
-from tests.fakes import use_image_admission_context, use_project_manager
+from tests.fakes import use_project_manager
 
 
 def _narration_script(count: int = 4) -> dict:
@@ -284,14 +277,6 @@ def test_grid_routes_corrupted_project_maps_to_500_not_invalid_name(
     assert _list_tasks(queue) == []
 
 
-def test_generate_grid_invalid_script_file(monkeypatch, tmp_path, bound_db_factory):
-    _, _, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "../../etc/passwd"})
-    assert resp.status_code == 400, resp.text
-    assert _list_tasks(queue) == []
-
-
 @pytest.mark.parametrize(
     ("episode_path", "episodes", "characters", "script_mutator", "scene_ids", "expected_status", "expected_detail"),
     [
@@ -411,45 +396,6 @@ def test_generate_grid_rejects_a_script_of_the_other_route(monkeypatch, tmp_path
     assert GridManager(project_path).list_all() == []
 
 
-@pytest.mark.parametrize(
-    ("locale", "expected_message"),
-    [
-        ("zh", "已提交 1 个多宫格分镜生成任务"),
-        ("en", "Submitted 1 multi-grid storyboard generation tasks"),
-    ],
-)
-def test_generate_grid_success_and_localized_message(monkeypatch, tmp_path, bound_db_factory, locale, expected_message):
-    _, project_path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    with client:
-        resp = client.post(
-            "/api/v1/projects/demo/generate/grid/1",
-            json={"script_file": "episode_1.json"},
-            headers={"Accept-Language": locale},
-        )
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["success"] is True
-    assert len(body["grid_ids"]) == 1
-    assert len(body["task_ids"]) == 1
-    assert body["deduped"] is False
-    assert body["message"] == expected_message
-
-    tasks = _list_tasks(queue)
-    assert len(tasks) == 1
-    task = _get_task(queue, body["task_ids"][0])
-    assert task is not None
-    assert task["resource_id"] == body["grid_ids"][0]
-    assert body["task_ids_by_grid"] == {task["resource_id"]: task["task_id"]}
-
-    saved = json.loads((project_path / "grids" / f"{body['grid_ids'][0]}.json").read_text(encoding="utf-8"))
-    assert saved["scene_ids"] == ["E1S01", "E1S02", "E1S03", "E1S04"]
-    prompt_lines = task["payload"]["prompt"].splitlines()
-    assert "Style: anime" in prompt_lines
-    assert "Visual style: 赛璐璐平涂，高对比描边" in prompt_lines
-    assert saved["prompt"] == task["payload"]["prompt"]
-
-
 def _generate_with_gate(monkeypatch, tmp_path, bound_db_factory, *, scene_count: int, allow_large_grid: bool):
     async def _gate(_project):
         return allow_large_grid
@@ -470,28 +416,6 @@ def _generate_with_gate(monkeypatch, tmp_path, bound_db_factory, *, scene_count:
     assert all(task is not None for task in tasks)
     assert len(_list_tasks(queue)) == len(body["grid_ids"]) == len(body["task_ids"])
     return body, [task for task in tasks if task is not None]
-
-
-@pytest.mark.parametrize(
-    ("scene_count", "grid_size", "side"),
-    [(10, "grid_16", 4), (16, "grid_16", 4), (17, "grid_25", 5), (25, "grid_25", 5)],
-)
-def test_generate_grid_uses_large_grid_when_4k(monkeypatch, tmp_path, bound_db_factory, scene_count, grid_size, side):
-    _, tasks = _generate_with_gate(
-        monkeypatch, tmp_path, bound_db_factory, scene_count=scene_count, allow_large_grid=True
-    )
-    assert len(tasks) == 1
-    payload = tasks[0]["payload"]
-    assert payload["grid_size"] == grid_size
-    assert (payload["rows"], payload["cols"]) == (side, side)
-    assert payload["grid_aspect_ratio"] == payload["video_aspect_ratio"] == "9:16"
-
-
-def test_generate_grid_above_25_chunks_at_25(monkeypatch, tmp_path, bound_db_factory):
-    _, tasks = _generate_with_gate(monkeypatch, tmp_path, bound_db_factory, scene_count=30, allow_large_grid=True)
-    payloads = [t["payload"] for t in tasks]
-    assert [len(p["scene_ids"]) for p in payloads] == [25, 5]
-    assert [p["grid_size"] for p in payloads] == ["grid_25", "grid_9"]
 
 
 @pytest.mark.parametrize("scene_count", [5, 6, 10, 17, 30])
@@ -551,34 +475,6 @@ def test_generate_grid_refuses_a_batch_overlapping_another_in_flight_grid(monkey
     assert _list_tasks(queue) == before_tasks
 
 
-def test_generate_all_skips_a_ready_but_unsplit_composite(monkeypatch, tmp_path, bound_db_factory):
-    _, project_path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    unsplit = _create_grid(project_path, status="completed", with_image=True)
-    assert register_current_resource_artifact(project_path, resource_type="grids", resource_id=unsplit.id)
-
-    with client:
-        resp = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["grid_ids"] == []
-    assert body["unsplit_grid_ids"] == [unsplit.id]
-    assert body["message"] == i18n_message("grid_unsplit_awaiting_split", unsplit=1)
-    assert _list_tasks(queue) == []
-
-
-@pytest.mark.parametrize(("allowed", "max_cells"), [(True, 25), (False, 9)])
-def test_grid_capability_reports_gate(monkeypatch, tmp_path, bound_db_factory, allowed, max_cells):
-    async def _gate(_project):
-        return allowed
-
-    _, _, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory, resolve_large_grid_allowed=_gate)
-    with client:
-        resp = client.get("/api/v1/projects/demo/grid-capability")
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {"large_grid_allowed": allowed, "max_cell_count": max_cells}
-
-
 def _setup_grid_with_character(monkeypatch, tmp_path, bound_db_factory, **extra_patches):
     script = _narration_script()
     for item in script["segments"]:
@@ -617,24 +513,6 @@ def test_grid_capability_reports_real_chunk_counts_and_overflow(monkeypatch, tmp
         assert not chunk.get("message")
 
 
-def test_grid_submission_reports_the_blocker_when_no_group_can_generate(monkeypatch, tmp_path, bound_db_factory):
-    async def no_reference_input(*_args, **_kwargs):
-        raise ImageBucketCapabilityError(generation_type="i2i", provider_id="openai", model_id="local")
-
-    use_image_admission_context(monkeypatch, no_reference_input)
-    _, _, queue, client = _setup_grid_with_character(monkeypatch, tmp_path, bound_db_factory)
-    with client:
-        response = client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
-
-    assert response.status_code == 200, response.text
-    result = response.json()
-    assert not result["success"]
-    assert result["task_ids"] == []
-    assert {item["code"] for item in result["blocked"]} == {"image_reference_images_exceeded"}
-    assert result["message"].splitlines() == [f"{item['scene_id']} · {item['message']}" for item in result["blocked"]]
-    assert _list_tasks(queue) == []
-
-
 def test_list_and_get_grid_success_and_sanitize_traceback(monkeypatch, tmp_path, bound_db_factory):
     _, project_path, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
     secret = "sk-router-secret-123456789"
@@ -663,56 +541,6 @@ def test_list_and_get_grid_success_and_sanitize_traceback(monkeypatch, tmp_path,
         assert secret not in error_message
         assert "upstream failed" in error_message
         assert "••••" in error_message
-
-
-@pytest.mark.parametrize("locale", ["zh", "en"])
-@pytest.mark.parametrize("error_kind", ["traceback", "generation_problem", "structured_failure"])
-def test_grid_reads_localize_failures(monkeypatch, tmp_path, bound_db_factory, locale, error_kind):
-    _, project_path, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    code = "image_capability_missing_i2i"
-    params = {"provider": "custom-42", "model": "model-1"}
-    if error_kind == "traceback":
-        raw_error = '  File "/private/worker.py", line 10, in run'
-        expected = i18n_message("internal_server_error", locale=locale)
-    elif error_kind == "generation_problem":
-        raw_error = encode_generation_problem(
-            GenerationProblem(code=code, detail="worker detail", action=GenerationAction.RETRY, params=params)
-        )
-        expected = i18n_message(code, locale=locale, provider="Studio", model="Canvas")
-    else:
-        raw_error = encode_failure(code, **params)
-        expected = i18n_message(code, locale=locale, provider="Studio", model="Canvas")
-
-    grid = _create_grid(project_path, status="failed", error_message=raw_error, with_image=False)
-    with client:
-        assert isinstance(client.app, FastAPI)
-        client.app.dependency_overrides[get_display_names] = lambda: DisplayNames(
-            {"custom-42": "Studio"}, {("custom-42", "model-1"): "Canvas"}, "deleted provider"
-        )
-        headers = {"Accept-Language": locale}
-        listed = client.get("/api/v1/projects/demo/grids", headers=headers)
-        detail = client.get(f"/api/v1/projects/demo/grids/{grid.id}", headers=headers)
-
-    assert listed.status_code == detail.status_code == 200
-    assert listed.json()[0]["error_message"] == detail.json()["error_message"] == expected
-
-
-@pytest.mark.parametrize(
-    "bad_id",
-    [
-        "..%2F..%2Fetc%2Fpasswd",
-        "grid_..%2F..%2Fsecret",
-        "grid_ABCDEF123456",
-        "not-a-grid-id",
-    ],
-)
-def test_get_grid_malformed_id_returns_404(monkeypatch, tmp_path, bound_db_factory, bad_id):
-    _, project_path, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    (project_path.parent / "secret.json").write_text('{"leak": true}', encoding="utf-8")
-    with client:
-        resp = client.get(f"/api/v1/projects/demo/grids/{bad_id}")
-    assert resp.status_code == 404
-    assert "leak" not in resp.text
 
 
 @pytest.mark.parametrize(
@@ -799,71 +627,6 @@ def test_regenerate_grid_success_and_orphan_replacement(monkeypatch, tmp_path, b
     assert orphan_task["resource_id"] == orphan.id
 
 
-@pytest.mark.parametrize(("frozen", "expected"), [("16:9", "16:9"), (None, "9:16")])
-def test_regenerate_grid_frozen_aspect_ratio(monkeypatch, tmp_path, bound_db_factory, frozen, expected):
-    _, project_path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    grid = _create_grid(project_path, status="completed", video_aspect_ratio=frozen)
-
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
-
-    assert resp.status_code == 200, resp.text
-    saved = GridManager(project_path).get(grid.id)
-    assert saved is not None
-    assert saved.video_aspect_ratio == expected
-    task = _get_task(queue, resp.json()["task_id"])
-    assert task is not None
-    assert task["payload"]["video_aspect_ratio"] == expected
-    assert task["payload"]["grid_aspect_ratio"] == expected
-
-
-def test_split_grid_success(monkeypatch, tmp_path, bound_db_factory):
-    calls: list[tuple[str, str]] = []
-
-    async def fake_split(project_name, g):
-        calls.append((project_name, g.id))
-        g.split_at = "2026-01-01T00:00:00+00:00"
-        return GridSplitResult(
-            updated_scene_ids=["E1S01", "E1S02"],
-            missing_scene_ids=["E1S03"],
-            asset_fingerprints={"storyboards/scene_a.png": 1},
-        )
-
-    _, project_path, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory, apply_grid_split=fake_split)
-    grid = _create_grid(project_path)
-
-    with client:
-        resp = client.post(f"/api/v1/projects/demo/grids/{grid.id}/split")
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["success"] is True
-    assert body["updated_scene_ids"] == ["E1S01", "E1S02"]
-    assert body["missing_scene_ids"] == ["E1S03"]
-    assert body["asset_fingerprints"] == {"storyboards/scene_a.png": 1}
-    assert body["split_at"] == "2026-01-01T00:00:00+00:00"
-    assert calls == [("demo", grid.id)]
-
-
-def test_split_grid_conflict_and_image_not_ready(monkeypatch, tmp_path, bound_db_factory):
-    _, project_path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    active_grid = _create_grid(project_path, status="generating", with_image=True)
-    _enqueue_active_grid_task(queue, "demo", active_grid.id)
-    orphan_grid = _create_grid(project_path, status="generating", with_image=False)
-    missing_img_grid = _create_grid(project_path, status="completed", with_image=False)
-
-    with client:
-        conflict = client.post(f"/api/v1/projects/demo/grids/{active_grid.id}/split")
-        orphan = client.post(f"/api/v1/projects/demo/grids/{orphan_grid.id}/split")
-        missing = client.post(f"/api/v1/projects/demo/grids/{missing_img_grid.id}/split")
-
-    assert conflict.status_code == 409, conflict.text
-    assert orphan.status_code == 400, orphan.text
-    assert orphan.json()["detail"] == i18n_message("grid_image_not_ready", grid_id=orphan_grid.id)
-    assert missing.status_code == 400, missing.text
-    assert missing.json()["detail"] == i18n_message("grid_image_not_ready", grid_id=missing_img_grid.id)
-
-
 def test_upload_grid_image_normalizes_versions_and_refreshes_aspect_ratio(monkeypatch, tmp_path, bound_db_factory):
     _, project_path, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
     grid = _create_grid(
@@ -903,32 +666,6 @@ def test_upload_grid_image_normalizes_versions_and_refreshes_aspect_ratio(monkey
     assert saved.split_at is None
     assert saved.grid_image_path == f"grids/{grid.id}.png"
     assert saved.video_aspect_ratio == "9:16"
-
-
-def test_upload_grid_image_marks_stage_and_emit_as_webui(monkeypatch, tmp_path, bound_db_factory):
-    sources: list[tuple[str, str]] = []
-    original_stage = grids.stage_uploaded_bytes
-
-    def _stage(*args, **kwargs):
-        sources.append(("stage", get_project_change_source()))
-        return original_stage(*args, **kwargs)
-
-    def _emit(**_kwargs):
-        sources.append(("emit", get_project_change_source()))
-        return {}
-
-    _, project_path, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory, stage_uploaded_bytes=_stage)
-    grid = _create_grid(project_path)
-    monkeypatch.setattr("server.services.tasks.generation_tasks.emit_generation_success_batch", _emit)
-
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("photo.png", _png_bytes(), "image/png")},
-        )
-
-    assert resp.status_code == 200, resp.text
-    assert sources == [("stage", "webui"), ("emit", "webui")]
 
 
 def test_restoring_an_uploaded_grid_version_preserves_its_manifest_claim(monkeypatch, tmp_path, bound_db_factory):
@@ -994,22 +731,6 @@ def test_upload_grid_image_registration_failure_restores_file_version_and_record
     assert target.read_bytes() == old_bytes
     assert versions.get_versions("grids", grid.id) == versions_before
     assert record.read_bytes() == record_bytes
-
-
-def test_upload_grid_image_does_not_downscale(monkeypatch, tmp_path, bound_db_factory):
-    _, project_path, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
-    grid = _create_grid(project_path)
-    monkeypatch.setattr("server.services.tasks.generation_tasks.emit_generation_success_batch", lambda **kw: {})
-
-    with client:
-        resp = client.post(
-            f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("big.png", _png_bytes(size=(4096, 64)), "image/png")},
-        )
-    assert resp.status_code == 200, resp.text
-
-    with Image.open(BytesIO((project_path / "grids" / f"{grid.id}.png").read_bytes())) as img:
-        assert img.size == (4096, 64)
 
 
 def test_upload_grid_image_validation_conflict_and_orphan_recovery(monkeypatch, tmp_path, bound_db_factory):

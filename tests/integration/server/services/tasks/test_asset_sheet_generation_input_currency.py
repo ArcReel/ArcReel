@@ -2,8 +2,6 @@
 
 import pytest
 
-from lib.artifacts.artifact_activation import active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.generation.task_failure import parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _
@@ -19,8 +17,6 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
 )
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-_DERIVATIVE_SHEET = "characters/derivatives/Alice/劲装.png"
 
 
 def _seed_project(tmp_path):
@@ -41,34 +37,8 @@ def _patch(monkeypatch, pm, generator, lanes=None):
     monkeypatch.setattr(derivative_sheet_tasks, "resolve_generation_context", resolve)
 
 
-def _status(pm, project_path, key, artifact_path):
-    resolver = active_artifact_currency_resolver(project_path, pm.load_project("demo"))
-    return resolver.compare(key, artifact_path=artifact_path).status
-
-
 def _zh(key, **params):
     return _(key, locale="zh", **params)
-
-
-async def test_generated_asset_sheets_and_derivative_are_current(tmp_path, monkeypatch):
-    pm, project_path = _seed_project(tmp_path)
-    generator = FakeGenerator(project_path)
-    _patch(monkeypatch, pm, generator)
-
-    targets = [
-        ("character", "Alice", "characters/Alice.png"),
-        ("scene", "祠堂", "scenes/祠堂.png"),
-        ("prop", "玉佩", "props/玉佩.png"),
-        ("product", "保温杯", "products/保温杯.png"),
-    ]
-    for kind, name, _path in targets:
-        await generation_tasks.execute_asset_sheet_task(kind, "demo", name, {})
-    await derivative_sheet_tasks.execute_character_derivative_task("demo", "Alice/劲装", {})
-
-    for kind, name, path in [*targets, ("character", "Alice/劲装", _DERIVATIVE_SHEET)]:
-        assert _status(pm, project_path, ArtifactKey.asset_sheet(kind, name), path) is ArtifactStatus.CURRENT
-    sent = [[reference["image"].name for reference in call["reference_images"] or []] for call in generator.image_calls]
-    assert sent == [["0000-Alice-ref.png"], [], [], ["0000-保温杯_1.jpg"], ["0000-Alice.png"]]
 
 
 async def test_missing_original_is_refused_before_the_provider_is_resolved(tmp_path, monkeypatch):

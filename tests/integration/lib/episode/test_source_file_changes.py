@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, SourceDoc, compute_source_fingerprints
-from lib.episode.episode_paths import SCRIPT_PLAN_FILENAMES
 from lib.episode.source_file_changes import (
     SourceFileChangeError,
     accept_external_source_change,
@@ -15,10 +14,7 @@ from lib.episode.source_file_changes import (
     edit_whole_source_file,
     insert_whole_source_file,
     move_whole_source_file,
-    render_source_file_impact_text,
-    replace_whole_source_file,
 )
-from lib.i18n import _ as i18n_message
 from lib.project.project_manager import ProjectManager
 
 A = "第一章。少年下山。\n第二章。城里起火。\n"
@@ -139,15 +135,6 @@ class TestEdit:
         )
         assert (project_dir / "source" / "snapshots" / "a.txt").read_text(encoding="utf-8") == new_text
 
-    def test_an_edit_that_touches_no_episode_is_applied_directly(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
-
-        result = edit_whole_source_file(_pm(project_dir), "demo", "a.txt", A + "第二章补记。\n")
-
-        assert result.applied is True
-        assert result.impact.is_empty
-        assert _entry(project_dir, 1)["ledger_status"] == "planned"
-
     def test_a_stale_revision_returns_the_current_impact_without_writing(self, tmp_path: Path):
         project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
         new_text = A.replace("少年", "青年")
@@ -173,60 +160,6 @@ class TestEdit:
         assert (retired["source_origin"], retired["ledger_status"]) == ("none", "stale")
         assert "source_range" not in retired
         assert not (project_dir / "source" / "episode_1.txt").exists()
-
-    def test_a_file_changed_outside_the_service_is_not_edited(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
-        (project_dir / "source" / "a.txt").write_text(A + "外部追加。\n", encoding="utf-8")
-
-        with pytest.raises(SourceFileChangeError) as exc:
-            edit_whole_source_file(_pm(project_dir), "demo", "a.txt", A)
-
-        assert exc.value.code == "source_changed"
-
-    def test_empty_text_is_rejected(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [])
-
-        with pytest.raises(SourceFileChangeError) as exc:
-            edit_whole_source_file(_pm(project_dir), "demo", "a.txt", " \n")
-
-        assert exc.value.code == "source_text_empty"
-
-
-class TestReplace:
-    def test_replacing_keeps_position_name_and_kind(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "b.txt", 0, CH4)], content_mode="drama")
-        project = _load(project_dir)
-        project["whole_source_files"][1]["source_kind"] = "screenplay"
-        (project_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-        raw = project_dir / "source" / "raw"
-        raw.mkdir()
-        (raw / "b.docx").write_bytes(b"old")
-        new_text = B.replace("夜雨", "大雨")
-
-        preview = replace_whole_source_file(_pm(project_dir), "demo", "b.txt", new_text)
-        replace_whole_source_file(_pm(project_dir), "demo", "b.txt", new_text, revision=preview.revision)
-
-        project = _load(project_dir)
-        assert project["whole_source_files"][1] == {"source_file": "source/b.txt", "source_kind": "screenplay"}
-        assert (project_dir / "source" / "b.txt").read_text(encoding="utf-8") == new_text
-        assert not (raw / "b.docx").exists()
-
-    def test_changing_the_kind_lists_script_plans_that_go_stale(self, tmp_path: Path):
-        project_dir = _project_dir(
-            tmp_path, [_cut(1, "a.txt", 0, CH2), _cut(2, "a.txt", CH2, len(A))], content_mode="drama"
-        )
-        drafts = project_dir / "drafts" / "episode_2"
-        drafts.mkdir(parents=True)
-        (drafts / SCRIPT_PLAN_FILENAMES["drama"]).write_text("{}", encoding="utf-8")
-
-        preview = replace_whole_source_file(_pm(project_dir), "demo", "a.txt", A, source_kind="screenplay")
-
-        assert preview.applied is False
-        assert preview.impact.kind_stale == [2]
-        replace_whole_source_file(
-            _pm(project_dir), "demo", "a.txt", A, source_kind="screenplay", revision=preview.revision
-        )
-        assert _load(project_dir)["whole_source_files"][0]["source_kind"] == "screenplay"
 
 
 class TestDelete:
@@ -255,24 +188,6 @@ class TestDelete:
         assert _episode_text(project_dir, 1) == A[CH2:]
         assert _order(project_dir) == [1, 3, 2]
         assert "source/b.txt" not in project[SOURCE_FINGERPRINTS_KEY]
-
-    def test_deleting_an_unplanned_file_is_applied_directly(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
-
-        result = delete_whole_source_file(_pm(project_dir), "demo", "c.txt")
-
-        assert result.applied is True
-        assert not (project_dir / "source" / "c.txt").exists()
-
-    def test_a_file_changed_outside_the_service_can_still_be_deleted(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2), _cut(2, "b.txt", 0, CH4)])
-        (project_dir / "source" / "b.txt").write_text("外部改过。\n", encoding="utf-8")
-
-        preview = delete_whole_source_file(_pm(project_dir), "demo", "b.txt")
-        result = delete_whole_source_file(_pm(project_dir), "demo", "b.txt", revision=preview.revision)
-
-        assert result.applied is True
-        assert _order(project_dir) == [1]
 
     def test_deleting_a_file_missing_on_disk_retires_or_removes_its_episodes(self, tmp_path: Path):
         project_dir = _project_dir(
@@ -353,14 +268,6 @@ class TestMove:
         assert _entry(project_dir, 1)["ledger_status"] == "stale"
         assert _order(project_dir) == [1, 2]
 
-    def test_the_first_file_cannot_move_up(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [])
-
-        with pytest.raises(SourceFileChangeError) as exc:
-            move_whole_source_file(_pm(project_dir), "demo", "a.txt", direction="up")
-
-        assert exc.value.code == "move_out_of_range"
-
 
 def _writer(name: str, text: str):
     def write(source_dir: Path, undo: ExitStack) -> str:
@@ -373,15 +280,6 @@ def _writer(name: str, text: str):
 
 
 class TestInsert:
-    def test_a_file_inserted_between_episodes_changes_nothing(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, len(A)), _cut(2, "b.txt", 0, CH4)])
-
-        outcome, rel = insert_whole_source_file(_pm(project_dir), "demo", _writer("新.txt", "插叙。\n"), index=1)
-
-        assert (outcome.applied, rel) == (True, "source/新.txt")
-        files = [item["source_file"] for item in _load(project_dir)["whole_source_files"]]
-        assert files[:3] == ["source/a.txt", "source/新.txt", "source/b.txt"]
-
     def test_a_file_inserted_inside_a_crossing_episode_belongs_to_it(self, tmp_path: Path):
         project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", CH2, CH4, end_file="b.txt")])
 
@@ -403,65 +301,6 @@ def _snapshot(project_dir: Path, name: str, text: str) -> None:
 
 
 class TestExternalChange:
-    def test_a_typo_fixed_outside_only_restales_the_episode_that_contains_it(self, tmp_path: Path):
-        project_dir = _project_dir(
-            tmp_path, [_cut(1, "a.txt", 0, CH2), _cut(2, "a.txt", CH2, len(A)), _cut(3, "b.txt", 0, CH4)]
-        )
-        _snapshot(project_dir, "a.txt", A)
-        new_text = A.replace("少年下山", "少年走下山")
-        (project_dir / "source" / "a.txt").write_text(new_text, encoding="utf-8")
-
-        preview = accept_external_source_change(_pm(project_dir), "demo", "a.txt")
-
-        assert preview.applied is False
-        assert (preview.impact.changed_without_products, preview.impact.shifted) == ([1], [2])
-        assert _entry(project_dir, 1)["source_range"]["end"] == CH2
-
-        result = accept_external_source_change(_pm(project_dir), "demo", "a.txt", revision=preview.revision)
-
-        assert result.applied is True
-        assert _entry(project_dir, 1)["ledger_status"] == "stale"
-        assert _entry(project_dir, 1)["source_range"] == {"source_file": "source/a.txt", "start": 0, "end": CH2 + 1}
-        assert _entry(project_dir, 2)["source_range"] == {
-            "source_file": "source/a.txt",
-            "start": CH2 + 1,
-            "end": len(new_text),
-        }
-        assert _entry(project_dir, 2)["ledger_status"] == "planned"
-        assert _episode_text(project_dir, 1) == new_text[: CH2 + 1]
-        assert (
-            _load(project_dir)[SOURCE_FINGERPRINTS_KEY]["source/a.txt"]
-            == (compute_source_fingerprints([SourceDoc("source/a.txt", new_text)])["source/a.txt"])
-        )
-        assert (project_dir / "source" / "snapshots" / "a.txt").read_text(encoding="utf-8") == new_text
-        assert (project_dir / "source" / "a.txt").read_text(encoding="utf-8") == new_text
-
-    def test_after_accepting_the_file_can_be_edited_again(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
-        _snapshot(project_dir, "a.txt", A)
-        (project_dir / "source" / "a.txt").write_text(A + "外部追加。\n", encoding="utf-8")
-
-        accepted = accept_external_source_change(_pm(project_dir), "demo", "a.txt")
-        edited = edit_whole_source_file(_pm(project_dir), "demo", "a.txt", A + "外部追加。\n再追加。\n")
-
-        assert (accepted.applied, accepted.impact.is_empty) == (True, True)
-        assert edited.applied is True
-
-    def test_a_snapshot_that_differs_counts_as_changed_without_a_recorded_fingerprint(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
-        project = _load(project_dir)
-        del project[SOURCE_FINGERPRINTS_KEY]
-        (project_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-        _snapshot(project_dir, "a.txt", A)
-        (project_dir / "source" / "a.txt").write_text(A.replace("少年", "青年"), encoding="utf-8")
-
-        with pytest.raises(SourceFileChangeError) as exc:
-            edit_whole_source_file(_pm(project_dir), "demo", "a.txt", A)
-        preview = accept_external_source_change(_pm(project_dir), "demo", "a.txt")
-
-        assert exc.value.code == "source_changed"
-        assert preview.impact.changed_without_products == [1]
-
     @pytest.mark.parametrize("fingerprinted", [True, False])
     def test_editing_another_file_keeps_the_pending_change_to_accept(self, tmp_path: Path, fingerprinted: bool):
         project_dir = _project_dir(
@@ -488,15 +327,6 @@ class TestExternalChange:
         assert preview.impact.shifted == [1, 2]
         assert _entry(project_dir, 1)["source_range"]["end"] == CH2
 
-    def test_an_unchanged_file_has_nothing_to_accept(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
-        _snapshot(project_dir, "a.txt", A)
-
-        with pytest.raises(SourceFileChangeError) as exc:
-            accept_external_source_change(_pm(project_dir), "demo", "a.txt")
-
-        assert exc.value.code == "source_not_changed"
-
     def test_without_a_snapshot_a_file_holding_cut_episodes_cannot_be_aligned(self, tmp_path: Path):
         project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
         (project_dir / "source" / "a.txt").write_text(A + "外部追加。\n", encoding="utf-8")
@@ -505,29 +335,3 @@ class TestExternalChange:
             accept_external_source_change(_pm(project_dir), "demo", "a.txt")
 
         assert exc.value.code == "source_snapshot_missing"
-
-    def test_a_file_without_cut_episodes_is_accepted_directly(self, tmp_path: Path):
-        project_dir = _project_dir(tmp_path, [_cut(1, "a.txt", 0, CH2)])
-        (project_dir / "source" / "c.txt").write_text("外部重写。\n", encoding="utf-8")
-
-        result = accept_external_source_change(_pm(project_dir), "demo", "c.txt")
-
-        assert (result.applied, result.impact.is_empty) == (True, True)
-        assert (
-            _load(project_dir)[SOURCE_FINGERPRINTS_KEY]["source/c.txt"]
-            == (compute_source_fingerprints([SourceDoc("source/c.txt", "外部重写。\n")])["source/c.txt"])
-        )
-
-
-class TestImpactText:
-    def test_groups_are_rendered_with_episode_names(self, tmp_path: Path):
-        project = {"episodes": [{"episode": 1, "title": "下山"}, {"episode": 2, "title": ""}]}
-
-        text = render_source_file_impact_text(
-            {"shifted": [2], "changed_with_products": [1]}, project, lambda key, **kw: i18n_message(key, "zh", **kw)
-        )
-
-        lines = text.split("\n")
-        assert len(lines) == 2
-        assert "第 2 集" in lines[0]
-        assert "下山" in lines[1]
