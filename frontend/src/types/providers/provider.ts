@@ -1,13 +1,20 @@
 import type { ReasoningEffort } from "../system/system";
 import type { CapabilityOverrides, EndpointRequest, MatchedCatalogEntry, PathOverrides } from "./custom-provider";
+import type {
+  BillingMode,
+  ImageInputMode,
+  VideoAudioControl,
+  VideoRoute,
+  VoiceConsistencyTier,
+} from "./shared";
 
-export type VoiceConsistencyTier = "native" | "soft" | "none";
-
-export type VideoAudioControl = "controllable" | "always_on" | "always_off";
-
-export type VideoRoute = "i2v" | "r2v";
-
-export type BillingMode = "metered" | "subscription";
+export type {
+  BillingMode,
+  ImageInputMode,
+  VideoAudioControl,
+  VideoRoute,
+  VoiceConsistencyTier,
+};
 
 export interface SitePreset {
   id: string;
@@ -278,8 +285,6 @@ export interface NewCatalogEntry extends CatalogEntryKey {
   facts?: Record<string, unknown>;
   price?: CatalogPriceTable;
 }
-
-export type ImageInputMode = "default" | "url";
 
 export interface ProviderModelDetail {
   model: ProviderModelItem;

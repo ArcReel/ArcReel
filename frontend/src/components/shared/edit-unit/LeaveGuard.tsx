@@ -1,5 +1,4 @@
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -25,23 +24,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  LeaveGuardContext,
+  type ConfirmLeaveOptions,
+  type LeaveAction,
+  type LeaveGuardOptions,
+  type LeaveGuardRegistry,
+  type RegisteredLeaveGuardUnit as RegisteredUnit,
+} from "@/hooks/leave-guard-context";
 
-export interface LeaveGuardOptions {
-  scope?: string;
-  dirty: boolean;
-  saving?: boolean;
-  save: () => Promise<boolean>;
-  discard?: () => void;
-  title?: string;
-  allowNavigation?: (to: string) => boolean;
-}
-
-export type LeaveAction = () => void | Promise<boolean>;
-
-export interface ConfirmLeaveOptions {
-  scope?: string;
-  saveLabel?: string;
-}
+export type { ConfirmLeaveOptions, LeaveAction, LeaveGuardOptions };
 
 interface LeaveRequest extends ConfirmLeaveOptions {
   unitIds: string[];
@@ -60,21 +52,9 @@ interface PendingLeave {
   gen: number;
 }
 
-interface RegisteredUnit extends LeaveGuardOptions {
-  setDiscarding: (discarding: boolean) => void;
-}
-
-interface LeaveGuardRegistry {
-  register: (id: string, unit: RegisteredUnit) => () => void;
-  confirmLeave: (proceed: LeaveAction, options?: ConfirmLeaveOptions) => void;
-  hasUnsavedChanges: () => boolean;
-}
-
 function isPromise(value: unknown): value is Promise<boolean> {
   return typeof (value as Promise<boolean> | undefined)?.then === "function";
 }
-
-const LeaveGuardContext = createContext<LeaveGuardRegistry | null>(null);
 
 export function useLeaveGuard({ scope, dirty, saving, save, discard, title, allowNavigation }: LeaveGuardOptions): boolean {
   const registry = useContext(LeaveGuardContext);
@@ -96,11 +76,6 @@ export function useConfirmLeave(): (proceed: LeaveAction, options?: ConfirmLeave
     },
     [registry],
   );
-}
-
-export function useHasUnsavedChanges(): () => boolean {
-  const registry = useContext(LeaveGuardContext);
-  return useCallback(() => registry?.hasUnsavedChanges() ?? false, [registry]);
 }
 
 function currentUrl(): string {

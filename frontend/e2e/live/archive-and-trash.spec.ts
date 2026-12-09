@@ -243,10 +243,35 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await expect(page.getByRole("button", { name: characterName, exact: true })).toHaveCount(0);
 
   // 2. Open project trash tab, reload to verify persistence, restore the character, and verify reload readback.
-  await page.goto(`/app/projects/${projectName}/settings?tab=files`);
-  await page.reload();
   const fileSections = page.getByRole("tablist", { name: "文件视图分区" });
-  await fileSections.getByRole("tab", { name: "项目回收站" }).click();
+  const initialFileView = page.waitForResponse(
+    (resp) =>
+      resp.request().method() === "GET" &&
+      new URL(resp.url()).pathname === `${API}/projects/${projectName}/file-view` &&
+      resp.status() === 200,
+  );
+  await page.goto(`/app/projects/${projectName}/settings?tab=files`);
+  await initialFileView;
+  await expect(fileSections).toBeVisible();
+  const reloadedFileView = page.waitForResponse(
+    (resp) =>
+      resp.request().method() === "GET" &&
+      new URL(resp.url()).pathname === `${API}/projects/${projectName}/file-view` &&
+      resp.status() === 200,
+  );
+  await page.reload();
+  await reloadedFileView;
+  await expect(fileSections).toBeVisible();
+  const trashTab = fileSections.getByRole("tab", { name: "项目回收站" });
+  const trashListingReply = page.waitForResponse(
+    (resp) =>
+      resp.request().method() === "GET" &&
+      new URL(resp.url()).pathname === `${API}/projects/${projectName}/trash` &&
+      resp.status() === 200,
+  );
+  await trashTab.click();
+  await expect(trashTab).toHaveAttribute("aria-selected", "true");
+  await trashListingReply;
   await expect(page.getByText(characterName)).toBeVisible();
 
   const restoreAssetReply = page.waitForResponse(

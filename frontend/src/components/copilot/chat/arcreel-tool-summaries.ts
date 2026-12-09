@@ -1,4 +1,4 @@
-import type { SummaryFormat, ToolInput } from "./work-label";
+import type { SummaryFormat, ToolInput } from "./work-label-types";
 
 
 type Summarize = (input: ToolInput, f: SummaryFormat) => string;

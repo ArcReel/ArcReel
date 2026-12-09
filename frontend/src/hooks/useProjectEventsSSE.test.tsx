@@ -1088,6 +1088,54 @@ describe("useProjectEventsSSE", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it("干净的兄弟 LeaveGuardProvider 不会掩盖当前作用域内的未保存修改", async () => {
+    const stream = mockProjectEventStream();
+    const saveNothing = async () => true;
+    function DirtyUnit() {
+      useLeaveGuard({ dirty: true, save: saveNothing });
+      return null;
+    }
+    const { hook } = memoryLocation({ path: "/episodes/1" });
+    render(
+      <Router hook={hook}>
+        <LeaveGuardProvider>
+          <DirtyUnit />
+          <HookHarness projectName="demo" />
+        </LeaveGuardProvider>
+        <LeaveGuardProvider>
+          <div data-testid="clean-sibling" />
+        </LeaveGuardProvider>
+      </Router>,
+    );
+
+    act(() => {
+      stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-dirty-scoped",
+        fingerprint: "fp-dirty-scoped",
+        generated_at: "2026-03-01T00:00:00Z",
+        source: "filesystem",
+        changes: [
+          {
+            entity_type: "scene",
+            action: "updated",
+            entity_id: "酒馆",
+            label: "场景「酒馆」",
+            focus: { pane: "scenes", anchor_type: "scene", anchor_id: "酒馆" },
+            important: true,
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(useAppStore.getState().workspaceNotifications[0]?.target?.id).toBe("酒馆");
+    });
+    expect(screen.getByTestId("location")).toHaveTextContent("/episodes/1");
+    expect(useAppStore.getState().scrollTarget).toBeNull();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
   it("一次不带聚焦目标的刷新（如 onSnapshot）落定时，不应抢先消费更晚一批 onChanges 排队的目标", async () => {
     const stream = mockProjectEventStream();
 

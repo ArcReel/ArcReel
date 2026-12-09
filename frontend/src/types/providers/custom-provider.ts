@@ -1,5 +1,5 @@
 import type { ReasoningEffort } from "../system/system";
-import type { BillingMode, ImageInputMode, VoiceConsistencyTier } from "./provider";
+import type { BillingMode, ImageInputMode, VoiceConsistencyTier } from "./shared";
 
 export type EndpointKey = string;
 
@@ -8,6 +8,14 @@ export type MediaType = "text" | "image" | "video" | "audio";
 export type ImageCap = "text_to_image" | "image_to_image";
 
 export type DiscoveryFormat = "openai" | "google" | "anthropic" | "comfyui";
+
+export interface EndpointConstraints {
+  sizeFixed: boolean;
+  durationFixed: boolean;
+  durationFrameRateMissing: boolean;
+  durationTierEmpty: boolean;
+  nativeResolution: string | null;
+}
 
 export interface EndpointDescriptor {
   key: string;

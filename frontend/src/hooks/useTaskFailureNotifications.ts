@@ -11,7 +11,7 @@ import { episodeDisplayName } from "@/utils/episode-display";
 import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
 import {
   parseReferenceAuthoringPartial,
-} from "@/components/canvas/reference/prompt-authoring-partial";
+} from "@/utils/prompt-authoring-partial";
 import type { TaskItem, TaskStatus } from "@/types";
 
 export function useTaskFailureNotifications(projectName?: string | null): void {

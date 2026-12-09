@@ -667,11 +667,23 @@ class ProjectArtifactManifestAdapter:
     def put_entry(self, key: ArtifactKey, entry: ArtifactManifestEntry) -> bool:
         with self._locked() as root_fd:
             entries, original_bytes = self._load_unlocked(root_fd)
-            entries[key.encode()] = entry
+            encoded = key.encode()
+            current = entries.get(encoded)
+            cache = get_manifest_read_cache()
+            if (
+                current is not None
+                and original_bytes is not None
+                and cache.is_canonical_bytes(self._project_identity, original_bytes)
+                and same_entry_records({encoded: current}, {encoded: entry})
+            ):
+                return False
+            entries[encoded] = entry
             new_bytes = serialize_manifest(entries)
             if original_bytes == new_bytes:
+                cache.mark_canonical_bytes(self._project_identity, new_bytes)
                 return False
             self._atomic_replace(new_bytes, root_fd)
+            cache.mark_canonical_bytes(self._project_identity, new_bytes)
             return True
 
     def replace_unreadable_entries_atomically(

@@ -1064,3 +1064,139 @@ async def test_manual_reference_video_uses_admitted_speech_and_rejects_replan(tm
         await service.materialize_unit(
             project_name="demo", resource_type="reference_videos", resource_id="E1S01", variant=variant
         )
+
+
+async def test_materialize_unit_skips_disk_rewrite_when_presentation_and_subtitles_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server.services.presentation.presentation_read_model as read_model_mod
+    from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
+
+    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+
+    async def probe(path: Path) -> float | None:
+        return 4.5 if path.suffix == ".wav" else 6.25
+
+    service = PresentationReadModelService(pm, duration_probe=probe)
+    first = await service.materialize_unit(
+        project_name="demo",
+        resource_type="videos",
+        resource_id="E1S01",
+        variant="post_production",
+    )
+    assert first.subtitle_artifact_path is not None
+    assert first.presentation_artifact_path is not None
+
+    subtitle_file = project_path / first.subtitle_artifact_path
+    presentation_file = project_path / first.presentation_artifact_path
+    manifest_file = project_path / MANIFEST_FILENAME
+
+    from lib.infra.json_io import atomic_write_json
+
+    reference_subtitle = tmp_path / "reference_subtitle.json"
+    reference_presentation = tmp_path / "reference_presentation.json"
+    atomic_write_json(reference_subtitle, first.presentation.subtitle_artifact_dict())
+    atomic_write_json(reference_presentation, first.to_dict())
+    assert subtitle_file.read_bytes() == reference_subtitle.read_bytes()
+    assert presentation_file.read_bytes() == reference_presentation.read_bytes()
+
+    before_stats = {
+        path: (path.stat().st_ino, path.stat().st_mtime_ns)
+        for path in (subtitle_file, presentation_file, manifest_file)
+    }
+
+    written_paths: list[Path] = []
+    real_write_bytes = read_model_mod.atomic_write_bytes
+
+    def tracking_write_bytes(path: Path, data: bytes, *, journal: bool = True) -> None:
+        written_paths.append(path)
+        real_write_bytes(path, data, journal=journal)
+
+    monkeypatch.setattr(read_model_mod, "atomic_write_bytes", tracking_write_bytes)
+
+    second = await service.materialize_unit(
+        project_name="demo",
+        resource_type="videos",
+        resource_id="E1S01",
+        variant="post_production",
+    )
+    assert second == first
+    assert written_paths == []
+    for path, expected_stat in before_stats.items():
+        current = path.stat()
+        assert (current.st_ino, current.st_mtime_ns) == expected_stat
+
+    script_path = project_path / "scripts" / "episode_1.json"
+    script = json.loads(script_path.read_text(encoding="utf-8"))
+    script["segments"][0]["novel_text"] = "更新后的旁白字幕。"
+    _write_json(script_path, script)
+
+    third = await service.materialize_unit(
+        project_name="demo",
+        resource_type="videos",
+        resource_id="E1S01",
+        variant="post_production",
+    )
+    assert [cue.text for cue in third.presentation.subtitles] == ["更新后的旁白字幕。"]
+    assert set(written_paths) == {subtitle_file, presentation_file}
+    assert json.loads(subtitle_file.read_text(encoding="utf-8")) == third.presentation.subtitle_artifact_dict()
+    assert json.loads(presentation_file.read_text(encoding="utf-8")) == third.to_dict()
+
+
+async def test_materialize_unit_rolls_back_presentation_when_replace_succeeds_then_raises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    import lib.infra.json_io as json_io_mod
+
+    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+
+    async def probe(path: Path) -> float | None:
+        return 4.5 if path.suffix == ".wav" else 6.25
+
+    service = PresentationReadModelService(pm, duration_probe=probe)
+    first = await service.materialize_unit(
+        project_name="demo",
+        resource_type="videos",
+        resource_id="E1S01",
+        variant="post_production",
+    )
+    assert first.subtitle_artifact_path is not None
+    assert first.presentation_artifact_path is not None
+    subtitle_file = project_path / first.subtitle_artifact_path
+    presentation_file = project_path / first.presentation_artifact_path
+    original_subtitle = subtitle_file.read_bytes()
+    original_presentation = presentation_file.read_bytes()
+
+    # Keep subtitle content identical while changing presentation content (video duration).
+    async def changed_video_probe(path: Path) -> float | None:
+        return 4.5 if path.suffix == ".wav" else 9.0
+
+    service_updated = PresentationReadModelService(pm, duration_probe=changed_video_probe)
+
+    real_replace = os.replace
+    injected = False
+
+    def replace_then_fail(src: os.PathLike[str] | str, dst: os.PathLike[str] | str) -> None:
+        nonlocal injected
+        real_replace(src, dst)
+        if not injected and Path(dst) == presentation_file:
+            injected = True
+            raise OSError("post-replace failure after destination changed")
+
+    monkeypatch.setattr(json_io_mod.os, "replace", replace_then_fail)
+
+    with pytest.raises(OSError, match="post-replace failure"):
+        await service_updated.materialize_unit(
+            project_name="demo",
+            resource_type="videos",
+            resource_id="E1S01",
+            variant="post_production",
+        )
+
+    assert injected is True
+    assert subtitle_file.read_bytes() == original_subtitle
+    assert presentation_file.read_bytes() == original_presentation

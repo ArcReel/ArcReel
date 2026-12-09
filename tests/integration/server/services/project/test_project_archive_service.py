@@ -820,6 +820,8 @@ class TestProjectArchiveService:
         }
 
     def test_export_retries_when_formal_bytes_and_manifest_change_during_snapshot(self, tmp_path, monkeypatch):
+        import server.services.project.archive.export_pipeline as export_pipeline_module
+
         pm = ProjectManager(tmp_path / "projects")
         project_dir = _create_project(pm)
         project = pm.load_project("demo")
@@ -831,29 +833,29 @@ class TestProjectArchiveService:
         artifact_path = project_dir / "characters" / "Hero.png"
         adapter = ProjectArtifactManifestAdapter(project_dir)
         service = ProjectArchiveService(pm)
-        original_copy = service._copy_visible_tree
-        copy_count = 0
+        original_copystat = export_pipeline_module.shutil.copystat
+        hero_copy_count = 0
 
-        def _copy_then_commit(source_dir: Path, target_dir: Path) -> tuple[tuple[str, str], ...]:
-            nonlocal copy_count
-            copy_count += 1
-            copied = original_copy(source_dir, target_dir)
-            if copy_count == 1:
-                artifact_path.write_bytes(b"new-formal-bytes")
-                adapter.put_entry(
-                    key,
-                    ArtifactManifestEntry(
-                        artifact_path="characters/Hero.png",
-                        basis_digest=f"sha256-v1:{'f' * 64}",
-                    ),
-                )
-            return copied
+        def _copystat_then_commit(src, dst, *, follow_symlinks=True):
+            nonlocal hero_copy_count
+            original_copystat(src, dst, follow_symlinks=follow_symlinks)
+            if Path(src) == artifact_path:
+                hero_copy_count += 1
+                if hero_copy_count == 1:
+                    artifact_path.write_bytes(b"new-formal-bytes")
+                    adapter.put_entry(
+                        key,
+                        ArtifactManifestEntry(
+                            artifact_path="characters/Hero.png",
+                            basis_digest=f"sha256-v1:{'f' * 64}",
+                        ),
+                    )
 
-        monkeypatch.setattr(service, "_copy_visible_tree", _copy_then_commit)
+        monkeypatch.setattr(export_pipeline_module.shutil, "copystat", _copystat_then_commit)
 
         archive_path, _ = service.export_project("demo")
 
-        assert copy_count == 2
+        assert hero_copy_count == 2
         with zipfile.ZipFile(archive_path) as archive:
             assert archive.read("demo/characters/Hero.png") == b"new-formal-bytes"
             archive_manifest = json.loads(archive.read(f"demo/{ARCHIVE_MANIFEST_NAME}"))
@@ -864,6 +866,8 @@ class TestProjectArchiveService:
         }
 
     def test_export_waits_for_a_formal_commit_before_snapshotting(self, tmp_path, monkeypatch):
+        import server.services.project.archive.export_pipeline as export_pipeline_module
+
         pm = ProjectManager(tmp_path / "projects")
         project_dir = _create_project(pm)
         project = pm.load_project("demo")
@@ -882,12 +886,12 @@ class TestProjectArchiveService:
         failures: list[BaseException] = []
         archive_result: list[Path] = []
 
-        original_copy = service._copy_visible_tree
+        original_copystat = export_pipeline_module.shutil.copystat
 
-        def _observe_copy(source_dir: Path, target_dir: Path) -> tuple[tuple[str, str], ...]:
+        def _observe_copystat(src, dst, *, follow_symlinks=True):
             if formal_midpoint.is_set() and not release_formal_commit.is_set():
                 copied_while_formal_commit_was_open.set()
-            return original_copy(source_dir, target_dir)
+            return original_copystat(src, dst, follow_symlinks=follow_symlinks)
 
         def _formal_commit() -> None:
             try:
@@ -915,7 +919,7 @@ class TestProjectArchiveService:
             except BaseException as exc:  # pragma: no cover - asserted through the parent thread
                 failures.append(exc)
 
-        monkeypatch.setattr(service, "_copy_visible_tree", _observe_copy)
+        monkeypatch.setattr(export_pipeline_module.shutil, "copystat", _observe_copystat)
         writer = Thread(target=_formal_commit)
         exporter = Thread(target=_export)
         writer.start()
@@ -940,26 +944,29 @@ class TestProjectArchiveService:
         }
 
     def test_export_retries_when_a_visible_file_disappears_during_copy(self, tmp_path, monkeypatch):
+        import server.services.project.archive.export_pipeline as export_pipeline_module
+
         pm = ProjectManager(tmp_path / "projects")
-        _create_project(pm)
+        project_dir = _create_project(pm)
+        hero_path = project_dir / "characters" / "Hero.png"
         service = ProjectArchiveService(pm)
-        original_copy = service._copy_visible_tree
-        copy_count = 0
+        original_copystat = export_pipeline_module.shutil.copystat
+        hero_copy_count = 0
 
-        def _interrupt_first_copy(source_dir: Path, target_dir: Path) -> tuple[tuple[str, str], ...]:
-            nonlocal copy_count
-            copy_count += 1
-            if copy_count == 1:
-                target_dir.mkdir(parents=True)
-                (target_dir / "partial.txt").write_text("partial", encoding="utf-8")
-                raise FileNotFoundError("formal file changed during copy")
-            return original_copy(source_dir, target_dir)
+        def _interrupt_first_copy(src, dst, *, follow_symlinks=True):
+            nonlocal hero_copy_count
+            if Path(src) == hero_path:
+                hero_copy_count += 1
+                if hero_copy_count == 1:
+                    (Path(dst).parent.parent / "partial.txt").write_text("partial", encoding="utf-8")
+                    raise FileNotFoundError("formal file changed during copy")
+            return original_copystat(src, dst, follow_symlinks=follow_symlinks)
 
-        monkeypatch.setattr(service, "_copy_visible_tree", _interrupt_first_copy)
+        monkeypatch.setattr(export_pipeline_module.shutil, "copystat", _interrupt_first_copy)
 
         archive_path, _ = service.export_project("demo")
 
-        assert copy_count == 2
+        assert hero_copy_count == 2
         with zipfile.ZipFile(archive_path) as archive:
             assert "demo/partial.txt" not in archive.namelist()
 
@@ -1084,6 +1091,9 @@ class TestProjectArchiveService:
         assert ProjectArtifactManifestAdapter(imported_dir).get_entry(key) is None
 
     def test_asset_delete_manifest_failure_restores_exact_project_and_claim(self, tmp_path, monkeypatch):
+        import lib.artifacts.manifest_storage as manifest_storage_module
+        from lib.artifacts.artifact_manifest import ArtifactManifestError
+
         pm = ProjectManager(tmp_path / "projects")
         project_dir = _create_project(pm)
         project = pm.load_project("demo")
@@ -1095,19 +1105,22 @@ class TestProjectArchiveService:
         before_project = project_file.read_bytes()
         before_entry = ProjectArtifactManifestAdapter(project_dir).get_entry(key)
         assert before_entry is not None
-        original_delete = ProjectArtifactManifestAdapter.delete_entry
+        original_replace = manifest_storage_module.os.replace
+        failed_once = False
 
-        def _delete_then_fail(self, candidate):
-            changed = original_delete(self, candidate)
-            if candidate == key:
-                raise RuntimeError("manifest delete failed")
-            return changed
+        def _replace_manifest_then_fail(src, dst, **kwargs):
+            nonlocal failed_once
+            original_replace(src, dst, **kwargs)
+            if not failed_once and Path(dst).name == MANIFEST_FILENAME:
+                failed_once = True
+                raise OSError("manifest delete failed")
 
-        monkeypatch.setattr(ProjectArtifactManifestAdapter, "delete_entry", _delete_then_fail)
+        monkeypatch.setattr(manifest_storage_module.os, "replace", _replace_manifest_then_fail)
 
-        with pytest.raises(RuntimeError, match="manifest delete failed"):
+        with pytest.raises(ArtifactManifestError, match="manifest delete failed"):
             pm.delete_asset("demo", "characters", "Hero")
 
+        assert failed_once is True
         assert project_file.read_bytes() == before_project
         assert ProjectArtifactManifestAdapter(project_dir).get_entry(key) == before_entry
 
@@ -1774,6 +1787,8 @@ class TestProjectArchiveService:
 
     def test_import_overwrite_rolls_back_on_profile_sync_failure(self, tmp_path, monkeypatch):
         """sync_agent_profile 失败时现有项目原样保留，它的记录也不收尾。"""
+        from lib.agent.profile_manifest import ProfileMissingError
+
         pm = ProjectManager(tmp_path / "projects")
         _create_project(pm, style="Fresh")
         retire = _RetireRecorder()
@@ -1784,12 +1799,9 @@ class TestProjectArchiveService:
         project["style"] = "Stale"
         pm.save_project("demo", project)
 
-        def boom(self_pm, target_dir, **kwargs):
-            raise RuntimeError("profile sync failed")
+        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(tmp_path / "missing-profile"))
 
-        monkeypatch.setattr(ProjectManager, "sync_agent_profile", boom)
-
-        with pytest.raises(RuntimeError, match="profile sync failed"):
+        with pytest.raises(ProfileMissingError):
             service.import_project_archive(
                 archive_path,
                 uploaded_filename="demo.zip",
@@ -1829,14 +1841,12 @@ class TestProjectArchiveService:
         """create_project 内 sync_agent_profile 失败必须 rmtree 残缺 project_dir，
         否则同名重试撞 FileExistsError。
         """
+        from lib.agent.profile_manifest import ProfileMissingError
+
         pm = ProjectManager(tmp_path / "projects")
+        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(tmp_path / "missing-profile"))
 
-        def boom(self_pm, target_dir, **kwargs):
-            raise RuntimeError("profile sync failed")
-
-        monkeypatch.setattr(ProjectManager, "sync_agent_profile", boom)
-
-        with pytest.raises(RuntimeError, match="profile sync failed"):
+        with pytest.raises(ProfileMissingError):
             pm.create_project("ghost")
 
         monkeypatch.undo()
