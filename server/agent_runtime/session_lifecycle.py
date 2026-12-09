@@ -159,7 +159,7 @@ class SessionLifecycle:
             )
             if probe.logged_in and probe.account_ref:
                 return probe.account_ref
-        except EngineError, OSError, TimeoutError, RuntimeError, ValueError:
+        except EngineError, OSError, TimeoutError, RuntimeError, ValueError, OverflowError:
             logger.debug("探测订阅账号身份失败 engine=%s", driver.engine_kind, exc_info=True)
         return None
 

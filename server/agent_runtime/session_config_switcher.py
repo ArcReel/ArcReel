@@ -161,15 +161,6 @@ class SessionConfigSwitcher:
             ):
                 can_hot_switch = False
             if can_hot_switch:
-                await self._apply_hot_switch(
-                    session_id=session_id,
-                    managed=managed,
-                    meta=meta,
-                    same_model=same_model,
-                    same_permission=same_permission,
-                    target_model=target_model,
-                    effective_permission=effective_permission,
-                )
                 switch_mode = "hot"
             else:
                 new_managed = await self._apply_reconnect_switch(
@@ -222,6 +213,8 @@ class SessionConfigSwitcher:
             target_reasoning_effort=target_reasoning_effort,
             effective_permission=effective_permission,
             same_source=same_source,
+            same_model=same_model,
+            same_permission=same_permission,
             new_account_ref=new_managed.account_ref if new_managed is not None else target_account,
             clear_context=clear_context,
             defaults=defaults,
@@ -293,12 +286,10 @@ class SessionConfigSwitcher:
         except OSError as exc:
             raise SessionConfigSwitchError(f"Claude transcript copy failed: {exc}") from exc
 
-    async def _apply_hot_switch(
+    async def _apply_hot_switch_locked(
         self,
         *,
-        session_id: str,
         managed: ManagedSession,
-        meta: SessionMeta,
         same_model: bool,
         same_permission: bool,
         target_model: str | None,
@@ -309,7 +300,22 @@ class SessionConfigSwitcher:
                 await managed.handle.set_model(target_model)
             if not same_permission:
                 await managed.handle.set_permission_mode(effective_permission)
-        except BaseException as exc:
+        except Exception as exc:
+            raise SessionConfigSwitchError(f"hot config switch failed: {exc}") from exc
+
+    async def _rollback_hot_switch(
+        self,
+        *,
+        session_id: str,
+        managed: ManagedSession,
+        meta: SessionMeta,
+        same_model: bool,
+        same_permission: bool,
+    ) -> None:
+        rollback_failed = False
+        async with managed.send_lock:
+            if self._host.sessions.get(session_id) is not managed:
+                return
             try:
                 if not same_model:
                     await managed.handle.set_model(meta.model)
@@ -317,10 +323,9 @@ class SessionConfigSwitcher:
                     await managed.handle.set_permission_mode(meta.permission_mode)
             except BaseException:
                 logger.warning("hot config switch rollback failed session_id=%s", session_id, exc_info=True)
-                await self._host._lifecycle.close_session(session_id, reason="hot switch rollback failed")
-            if not isinstance(exc, Exception):
-                raise
-            raise SessionConfigSwitchError(f"hot config switch failed: {exc}") from exc
+                rollback_failed = True
+        if rollback_failed and self._host.sessions.get(session_id) is managed:
+            await self._host._lifecycle.close_session(session_id, reason="hot switch rollback failed")
 
     async def _apply_reconnect_switch(
         self,
@@ -457,23 +462,40 @@ class SessionConfigSwitcher:
         target_reasoning_effort: ReasoningEffort | None,
         effective_permission: PermissionMode,
         same_source: bool,
+        same_model: bool,
+        same_permission: bool,
         new_account_ref: str | None,
         clear_context: bool,
         defaults: AgentSessionConfig | None,
     ) -> int:
         api_binding = runtime_source.api_binding
         final_namespace = api_binding.state_namespace if api_binding is not None else None
+        hot_applied = False
+
+        def _ensure_switch_still_idle() -> None:
+            if managed is not None:
+                if (
+                    self._host.sessions.get(session_id) is not managed
+                    or managed._running_epoch != initial_epoch
+                    or not managed.can_evict()
+                ):
+                    raise SessionBusyError(f"session {session_id} became busy during config switch")
+            elif self._host.sessions.get(session_id) is not None:
+                raise SessionBusyError(f"session {session_id} became active during config switch")
+
         try:
             async with managed.send_lock if managed is not None else contextlib.nullcontext():
-                if managed is not None:
-                    if (
-                        self._host.sessions.get(session_id) is not managed
-                        or managed._running_epoch != initial_epoch
-                        or not managed.can_evict()
-                    ):
-                        raise SessionBusyError(f"session {session_id} became busy during config switch")
-                elif self._host.sessions.get(session_id) is not None:
-                    raise SessionBusyError(f"session {session_id} became active during config switch")
+                _ensure_switch_still_idle()
+                if managed is not None and switch_mode == "hot":
+                    hot_applied = True
+                    await self._apply_hot_switch_locked(
+                        managed=managed,
+                        same_model=same_model,
+                        same_permission=same_permission,
+                        target_model=target_model,
+                        effective_permission=effective_permission,
+                    )
+                    _ensure_switch_still_idle()
                 updated = await self._host.meta_store.update_config(
                     session_id,
                     source_kind=target_source_kind,
@@ -514,9 +536,15 @@ class SessionConfigSwitcher:
         except BaseException as exc:
             if new_managed is not None:
                 await self._host._lifecycle.teardown_managed(new_managed)
-            elif managed is not None and switch_mode == "hot" and not isinstance(exc, SessionBusyError):
-                await self._host._lifecycle.close_session(session_id, reason="config commit failed")
-            if isinstance(exc, SessionBusyError):
+            elif managed is not None and hot_applied:
+                await self._rollback_hot_switch(
+                    session_id=session_id,
+                    managed=managed,
+                    meta=meta,
+                    same_model=same_model,
+                    same_permission=same_permission,
+                )
+            if isinstance(exc, (SessionBusyError, SessionConfigSwitchError)):
                 raise
             if isinstance(exc, Exception):
                 raise make_agent_startup_error(

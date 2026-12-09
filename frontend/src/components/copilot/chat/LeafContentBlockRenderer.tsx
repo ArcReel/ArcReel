@@ -23,13 +23,82 @@ export interface LeafContentBlockRendererProps {
   renderSubagent?: (block: ContentBlock, index: number) => ReactNode;
 }
 
-export function LeafContentBlockRenderer({
-  block,
-  index,
-  streaming,
-  announce,
-  renderSubagent,
-}: LeafContentBlockRendererProps) {
+type BlockRenderer = (props: LeafContentBlockRendererProps, key: string) => ReactNode;
+
+function renderToolUseBlock(
+  { block, index, renderSubagent }: LeafContentBlockRendererProps,
+  key: string,
+): ReactNode {
+  if ((block.name === "Agent" || block.name === "Task" || block.sub_turns) && renderSubagent) {
+    return renderSubagent(block, index);
+  }
+  if (block.name === "Skill") {
+    return (
+      <SkillChip
+        key={key}
+        name={extractSkillName(block.input)}
+        args={extractSkillArgs(block.input)}
+        pending={block.result === undefined}
+        failed={block.is_error}
+        result={block.result}
+      />
+    );
+  }
+  return <ToolCallWithResult key={key} block={block} />;
+}
+
+function renderInlineImageBlock(
+  { block, index }: LeafContentBlockRendererProps,
+  key: string,
+): ReactNode {
+  if (!block.source?.data || !block.source?.media_type) {
+    return null;
+  }
+  return (
+    <ChatImage
+      key={key}
+      src={`data:${block.source.media_type};base64,${block.source.data}`}
+      index={index + 1}
+      variant="inline"
+    />
+  );
+}
+
+function renderFallbackBlock(
+  { block }: LeafContentBlockRendererProps,
+  key: string,
+): ReactNode {
+  const fallback = block.text
+    || (typeof block.content === "string" ? block.content : null)
+    || JSON.stringify(block);
+  return <TextBlock key={key} text={fallback} />;
+}
+
+const BLOCK_RENDERERS: Record<string, BlockRenderer> = {
+  text: ({ block }, key) => <TextBlock key={key} text={block.text} />,
+  tool_use: renderToolUseBlock,
+  tool_result: ({ block }, key) => <StandaloneToolResult key={key} block={block} />,
+  skill_invocation: ({ block }, key) => (
+    <SkillChip key={key} name={block.skill_name} args={block.skill_args} />
+  ),
+  thinking: ({ block, streaming }, key) => (
+    <ThinkingBlock key={key} thinking={block.thinking} streaming={streaming} />
+  ),
+  task_progress: ({ block }, key) => <TaskProgressBlock key={key} block={block} />,
+  interrupt_notice: (_props, key) => <InterruptNoticeBlock key={key} />,
+  question_answer: ({ block }, key) => <QuestionAnswerBlock key={key} block={block} />,
+  agent_failure: ({ block, announce }) => (
+    block.failure ? <AgentFailureCard failure={block.failure} announce={announce} /> : null
+  ),
+  compact_summary: ({ block }, key) => <CompactionMarker key={key} summary={block.text} />,
+  wakeup_terminal_result: ({ block, index }) => (
+    <WakeupTerminalResultCard key={block.id ?? block.delivery_id ?? `block-${index}`} block={block} />
+  ),
+  image: renderInlineImageBlock,
+};
+
+export function LeafContentBlockRenderer(props: LeafContentBlockRendererProps) {
+  const { block, index } = props;
   if (!block || typeof block !== "object") {
     return null;
   }
@@ -39,97 +108,11 @@ export function LeafContentBlockRenderer({
     console.warn("[ContentBlockRenderer] block missing type, falling back to text:", block);
   }
 
-  switch (blockType) {
-    case "text":
-      return <TextBlock key={block.id ?? `block-${index}`} text={block.text} />;
-
-    case "tool_use":
-      if ((block.name === "Agent" || block.name === "Task" || block.sub_turns) && renderSubagent) {
-        return renderSubagent(block, index);
-      }
-      if (block.name === "Skill") {
-        return (
-          <SkillChip
-            key={block.id ?? `block-${index}`}
-            name={extractSkillName(block.input)}
-            args={extractSkillArgs(block.input)}
-            pending={block.result === undefined}
-            failed={block.is_error}
-            result={block.result}
-          />
-        );
-      }
-      return (
-        <ToolCallWithResult
-          key={block.id ?? `block-${index}`}
-          block={block}
-        />
-      );
-
-    case "tool_result":
-      return <StandaloneToolResult key={block.id ?? `block-${index}`} block={block} />;
-
-    case "skill_invocation":
-      return (
-        <SkillChip
-          key={block.id ?? `block-${index}`}
-          name={block.skill_name}
-          args={block.skill_args}
-        />
-      );
-
-    case "thinking":
-      return (
-        <ThinkingBlock
-          key={block.id ?? `block-${index}`}
-          thinking={block.thinking}
-          streaming={streaming}
-        />
-      );
-
-    case "task_progress":
-      return (
-        <TaskProgressBlock
-          key={block.id ?? `block-${index}`}
-          block={block}
-        />
-      );
-
-    case "interrupt_notice":
-      return <InterruptNoticeBlock key={block.id ?? `block-${index}`} />;
-
-    case "question_answer":
-      return <QuestionAnswerBlock key={block.id ?? `block-${index}`} block={block} />;
-
-    case "agent_failure":
-      return block.failure ? <AgentFailureCard failure={block.failure} announce={announce} /> : null;
-
-    case "compact_summary":
-      return <CompactionMarker key={block.id ?? `block-${index}`} summary={block.text} />;
-
-    case "wakeup_terminal_result":
-      return <WakeupTerminalResultCard key={block.id ?? block.delivery_id ?? `block-${index}`} block={block} />;
-
-    case "image":
-      if (block.source?.data && block.source?.media_type) {
-        return (
-          <ChatImage
-            key={block.id ?? `block-${index}`}
-            src={`data:${block.source.media_type};base64,${block.source.data}`}
-            index={index + 1}
-            variant="inline"
-          />
-        );
-      }
-      return null;
-
-    default: {
-      const fallback = block.text
-        || (typeof block.content === "string" ? block.content : null)
-        || JSON.stringify(block);
-      return <TextBlock key={block.id ?? `block-${index}`} text={fallback} />;
-    }
-  }
+  const key = block.id ?? `block-${index}`;
+  const renderer = Object.hasOwn(BLOCK_RENDERERS, blockType)
+    ? BLOCK_RENDERERS[blockType]
+    : renderFallbackBlock;
+  return renderer(props, key);
 }
 
 function extractSkillName(input: Record<string, unknown> | undefined): string {
@@ -178,7 +161,7 @@ function QuestionAnswerBlock({ block }: Readonly<{ block: ContentBlock }>) {
       {Object.entries(answers).map(([question, label]) => (
         <div key={question} className="min-w-0">
           <dt className="text-muted-foreground">{question}</dt>
-          <dd className="font-medium">{label}</dd>
+          <dd className="whitespace-pre-wrap">{label}</dd>
         </div>
       ))}
     </dl>

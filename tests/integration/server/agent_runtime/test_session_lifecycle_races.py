@@ -1,9 +1,13 @@
 import asyncio
 import os
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from sqlalchemy.util import await_only
 
 from lib.config.repository import SystemSettingRepository
@@ -15,6 +19,7 @@ from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import SessionBusyError, SessionCapacityError
 from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
 from tests.integration.server.agent_runtime.test_session_delivery_consistency import wait_message
+from tests.invariant_profiles import io_property_settings
 from tests.unit.server.agent_runtime.cli_process_support import (
     CliProcess,
     database_event,
@@ -368,5 +373,261 @@ async def test_reconnect_config_switch_preserves_original_when_engine_starts_run
             assert original_handle not in closed_handles
     finally:
         release_candidate.set()
+        await service.shutdown()
+        await engine.dispose()
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(
+    completed_before_commit=st.booleans(),
+    extra_turns=st.integers(min_value=1, max_value=2),
+)
+def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
+    completed_before_commit: bool,
+    extra_turns: int,
+) -> None:
+    """并发重连期间只要原会话推进过 running epoch，即使提交前已回到 idle 也必须拒绝替换。"""
+
+    async def _run() -> None:
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_dir = Path(raw_tmp)
+            first_done = asyncio.Event()
+            candidate_opening = asyncio.Event()
+            release_candidate = asyncio.Event()
+            opened_handles: list[object] = []
+            closed_handles: list[object] = []
+
+            async def turn(ctx: FakeTurnContext):
+                ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+                ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+                first_done.set()
+
+            class _SlowReconnectDriver(FakeEngineDriver):
+                async def open_session(self, spec):
+                    if len(opened_handles) >= 1:
+                        candidate_opening.set()
+                        await release_candidate.wait()
+                    handle = await super().open_session(spec)
+                    orig_close = handle.close
+
+                    async def _tracked_close(*, interrupt_first: bool = False) -> None:
+                        closed_handles.append(handle)
+                        await orig_close(interrupt_first=interrupt_first)
+
+                    handle.close = _tracked_close
+                    opened_handles.append(handle)
+                    return handle
+
+            driver = _SlowReconnectDriver(turn_handler=turn)
+            engine, _factory, service, _, _ = await _make_env(tmp_dir, driver)
+            manager = service.session_manager
+            try:
+                async with asyncio.timeout(5), manager.stream_messages("epoch-inv") as stream:
+                    await service.meta_store.create("demo", "epoch-inv")
+                    await service.send_or_create("demo", "first", session_id="epoch-inv")
+                    await first_done.wait()
+                    await wait_message(stream, "runtime_status", status="completed")
+
+                    original_handle = driver.handles[0]
+                    initial_meta = await service.meta_store.get("epoch-inv")
+                    assert initial_meta is not None
+                    turn_started = asyncio.Event()
+                    manager.set_autonomous_turn_listener(lambda _project, _sid: turn_started.set())
+
+                    switch_task = asyncio.create_task(
+                        service.update_session_config(
+                            "demo",
+                            "epoch-inv",
+                            reasoning_effort_provided=True,
+                            reasoning_effort="high",
+                        )
+                    )
+                    await candidate_opening.wait()
+                    for idx in range(extra_turns):
+                        turn_started.clear()
+                        original_handle.push_event(
+                            {"type": "system", "subtype": "session_state_changed", "state": "running"}
+                        )
+                        await turn_started.wait()
+                        if completed_before_commit or idx < extra_turns - 1:
+                            original_handle.push_event(
+                                {"type": "system", "subtype": "session_state_changed", "state": "idle"}
+                            )
+                            await wait_message(stream, "runtime_status", status="completed")
+                    if completed_before_commit:
+                        assert manager.sessions["epoch-inv"].can_evict()
+                    release_candidate.set()
+
+                    with pytest.raises(SessionBusyError):
+                        await switch_task
+
+                    assert manager.sessions["epoch-inv"].handle is original_handle
+                    assert len(driver.handles) == 2
+                    assert driver.handles[1] in closed_handles
+                    assert original_handle not in closed_handles
+                    after_meta = await service.meta_store.get("epoch-inv")
+                    assert after_meta is not None
+                    assert after_meta.reasoning_effort == initial_meta.reasoning_effort
+            finally:
+                release_candidate.set()
+                await service.shutdown()
+                await engine.dispose()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(
+    scenario=st.sampled_from(["busy_before_lock", "commit_fails_rollback_ok", "commit_fails_rollback_error"]),
+)
+def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> None:
+    """热切换在加锁前遇并发忙碌不触碰句柄；提交失败时回滚句柄至旧配置（回滚失败则关闭会话）。"""
+
+    async def _run() -> None:
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            tmp_dir = Path(raw_tmp)
+            first_done = asyncio.Event()
+            pre_lock_entered = asyncio.Event()
+            release_pre_lock = asyncio.Event()
+
+            async def turn(ctx: FakeTurnContext):
+                ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+                ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+                first_done.set()
+
+            driver = FakeEngineDriver(turn_handler=turn)
+            engine, factory, service, _, _ = await _make_env(tmp_dir, driver)
+            manager = service.session_manager
+            try:
+                async with factory() as db:
+                    conn = await AgentConnectionRepository(db).create(
+                        display_name="Primary OAuth",
+                        auth_mode="oauth",
+                        billing_mode="subscription",
+                        engine_kind="claude_code",
+                        model="claude-sonnet-4-6",
+                    )
+                    await AgentConnectionRepository(db).set_active(conn.id)
+                    await db.commit()
+                    conn_id = conn.id
+
+                async with asyncio.timeout(5), manager.stream_messages("hot-race") as stream:
+                    await service.meta_store.create(
+                        "demo", "hot-race", connection_id=conn_id, model="claude-sonnet-4-6"
+                    )
+                    await service.send_or_create(
+                        "demo", "first", session_id="hot-race", connection_id_provided=True, connection_id=conn_id
+                    )
+                    await first_done.wait()
+                    await wait_message(stream, "runtime_status", status="completed")
+
+                    handle = driver.handles[0]
+                    orig_set_model = handle.set_model
+                    set_model_calls: list[str | None] = []
+
+                    async def _tracked_set_model(model: str | None) -> None:
+                        set_model_calls.append(model)
+                        if scenario == "commit_fails_rollback_error" and len(set_model_calls) == 2:
+                            raise RuntimeError("rollback boom")
+                        await orig_set_model(model)
+
+                    handle.set_model = _tracked_set_model
+
+                    if scenario == "busy_before_lock":
+                        orig_load = manager._lifecycle.load_runtime_source_and_settings
+
+                        async def _slow_load(*args, **kwargs):
+                            result = await orig_load(*args, **kwargs)
+                            pre_lock_entered.set()
+                            await release_pre_lock.wait()
+                            return result
+
+                        manager._lifecycle.load_runtime_source_and_settings = _slow_load
+                        turn_started = asyncio.Event()
+                        manager.set_autonomous_turn_listener(lambda _project, _sid: turn_started.set())
+
+                        switch_task = asyncio.create_task(
+                            service.update_session_config(
+                                "demo",
+                                "hot-race",
+                                model_provided=True,
+                                model="claude-opus-4-6",
+                            )
+                        )
+                        await pre_lock_entered.wait()
+                        handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
+                        await turn_started.wait()
+                        release_pre_lock.set()
+
+                        with pytest.raises(SessionBusyError):
+                            await switch_task
+
+                        assert set_model_calls == []
+                        assert handle.active_model == "claude-sonnet-4-6"
+                        assert manager.sessions["hot-race"].handle is handle
+                        assert manager.sessions["hot-race"].model == "claude-sonnet-4-6"
+                    else:
+                        from sqlalchemy.orm import sessionmaker
+
+                        transactions = sessionmaker()
+                        factory.configure(sync_session_class=transactions)
+
+                        def _fail_commit(_session):
+                            raise RuntimeError("hot config commit failed")
+
+                        with (
+                            database_event(transactions, "before_commit", _fail_commit),
+                            pytest.raises(RuntimeError, match="hot config commit failed"),
+                        ):
+                            await service.update_session_config(
+                                "demo",
+                                "hot-race",
+                                model_provided=True,
+                                model="claude-opus-4-6",
+                            )
+
+                        assert set_model_calls == ["claude-opus-4-6", "claude-sonnet-4-6"]
+                        if scenario == "commit_fails_rollback_error":
+                            assert "hot-race" not in manager.sessions
+                        else:
+                            assert manager.sessions["hot-race"].handle is handle
+                            assert handle.active_model == "claude-sonnet-4-6"
+                            assert manager.sessions["hot-race"].model == "claude-sonnet-4-6"
+
+                    after_meta = await service.meta_store.get("hot-race")
+                    assert after_meta is not None
+                    assert after_meta.model == "claude-sonnet-4-6"
+            finally:
+                release_pre_lock.set()
+                await service.shutdown()
+                await engine.dispose()
+
+    asyncio.run(_run())
+
+
+async def test_resolve_live_account_ref_falls_back_on_probe_overflow_error(tmp_path) -> None:
+    """probe_auth 遇到浮点溢出等异常时应回落返回 None，不中断后续 initialize 身份校验路径。"""
+
+    class _OverflowProbeDriver(FakeEngineDriver):
+        async def probe_auth(self, *, cli_path=None, state_dir=None):
+            raise OverflowError("int too large to convert to float")
+
+    driver = _OverflowProbeDriver()
+    engine, factory, service, _, _ = await _make_env(tmp_path, driver)
+    try:
+        async with factory() as db:
+            conn = await AgentConnectionRepository(db).create(
+                display_name="Codex OAuth",
+                auth_mode="oauth",
+                billing_mode="subscription",
+                engine_kind="claude_code",
+                account_ref="acct-1",
+            )
+            await db.commit()
+        ref = await service.session_manager._lifecycle.resolve_live_account_ref(driver, conn, None)
+        assert ref is None
+    finally:
         await service.shutdown()
         await engine.dispose()
