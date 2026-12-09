@@ -107,21 +107,6 @@ def test_effective_builtin_agent_protocols_respects_overrides_and_vertex_exclusi
     ) == (("anthropic", "openai_chat"), "openai_chat")
 
 
-def test_provider_meta_fields():
-    meta = PROVIDER_REGISTRY["gemini-aistudio"]
-    assert isinstance(meta, ProviderMeta)
-    assert meta.display_name == "AI Studio"
-    assert "api_key" in meta.required_keys
-    assert "api_key" in meta.secret_keys
-
-
-def test_required_keys_are_subset_of_all_keys():
-    for name, meta in PROVIDER_REGISTRY.items():
-        all_keys = set(meta.required_keys) | set(meta.optional_keys)
-        for rk in meta.required_keys:
-            assert rk in all_keys, f"{name}: required key {rk} not in all keys"
-
-
 def test_secret_keys_are_subset_of_required_or_optional():
     for name, meta in PROVIDER_REGISTRY.items():
         all_keys = set(meta.required_keys) | set(meta.optional_keys)

@@ -54,9 +54,10 @@ class TestSetupLogging:
 
     def test_httpx_request_log_drops_signed_query(self, caplog):
         setup_logging()
-        setup_logging()
         httpx_logger = logging.getLogger("httpx2")
-        assert len([f for f in httpx_logger.filters if type(f).__name__ == "_StripUrlQueryFilter"]) == 1
+        filter_count = len(httpx_logger.filters)
+        setup_logging()
+        assert len(httpx_logger.filters) == filter_count
         url = httpx2.URL("https://assets.example/a.png?X-Tos-Signature=TEST-SIGNATURE")
         with caplog.at_level(logging.INFO, logger="httpx2"):
             httpx_logger.info('HTTP Request: %s %s "%s %d %s"', "GET", url, "HTTP/1.1", 200, "OK")

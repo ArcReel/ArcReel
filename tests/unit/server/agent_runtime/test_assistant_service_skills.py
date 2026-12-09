@@ -1,161 +1,95 @@
 """Tests for AssistantService.list_available_skills with agent_runtime_profile."""
 
+import logging
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from lib.project.project_manager import ProjectManager
 from server.agent_runtime.service import AssistantService
+
+
+def _make_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile_root: Path) -> AssistantService:
+    monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
+    with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
+        service = AssistantService.__new__(AssistantService)
+        service.project_root = tmp_path
+        service.pm = ProjectManager(tmp_path / "projects")
+    return service
 
 
 class TestListAvailableSkills:
     def test_lists_skills_from_agent_runtime_profile(self, tmp_path, monkeypatch):
-        """Should scan agent_runtime_profile/.claude/skills/ instead of .claude/skills/."""
         profile_root = tmp_path / "agent_runtime_profile"
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
         skill_dir = profile_root / ".agents" / "skills" / "test-skill"
         skill_dir.mkdir(parents=True)
-        (skill_dir / "SKILL.md").write_text(
-            "---\nname: test-skill\ndescription: A test skill\n---\n",
-            encoding="utf-8",
-        )
+        (skill_dir / "SKILL.md").write_text("---\nname: test-skill\ndescription: A test skill\n---\n", encoding="utf-8")
 
         dev_skill = tmp_path / ".claude" / "skills" / "dev-tool"
         dev_skill.mkdir(parents=True)
-        (dev_skill / "SKILL.md").write_text(
-            "---\nname: dev-tool\ndescription: Dev only\n---\n",
-            encoding="utf-8",
-        )
+        (dev_skill / "SKILL.md").write_text("---\nname: dev-tool\ndescription: Dev only\n---\n", encoding="utf-8")
 
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            service.project_root = tmp_path
-            from lib.project.project_manager import ProjectManager
-
-            service.pm = ProjectManager(tmp_path / "projects")
-
-        skills = service.list_available_skills()
-        names = [s["name"] for s in skills]
+        names = [s["name"] for s in _make_service(tmp_path, monkeypatch, profile_root).list_available_skills()]
         assert "test-skill" in names
         assert "dev-tool" not in names
 
     def test_returns_empty_when_no_profile(self, tmp_path, monkeypatch):
-        """Should return empty list when agent_runtime_profile doesn't exist."""
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(tmp_path / "missing-profile"))
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            service.project_root = tmp_path
-            from lib.project.project_manager import ProjectManager
-
-            service.pm = ProjectManager(tmp_path / "projects")
-
-        skills = service.list_available_skills()
-        assert skills == []
+        assert _make_service(tmp_path, monkeypatch, tmp_path / "missing-profile").list_available_skills() == []
 
     def test_lists_skill_with_only_content_mode_variants(self, tmp_path, monkeypatch):
-        """Variant-only skills (SKILL.<mode>.md without a plain SKILL.md) must appear."""
         profile_root = tmp_path / "agent_runtime_profile"
         skill_dir = profile_root / ".agents" / "skills" / "video-workflow"
         skill_dir.mkdir(parents=True)
-        (skill_dir / "SKILL.narration.md").write_text(
-            "---\nname: video-workflow\ndescription: Narration variant\n---\n",
-            encoding="utf-8",
-        )
-        (skill_dir / "SKILL.drama.md").write_text(
-            "---\nname: video-workflow\ndescription: Drama variant\n---\n",
-            encoding="utf-8",
-        )
-        (skill_dir / "SKILL.ad.md").write_text(
-            "---\nname: video-workflow\ndescription: Ad variant\n---\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
+        for mode in ("narration", "drama", "ad"):
+            (skill_dir / f"SKILL.{mode}.md").write_text(
+                f"---\nname: video-workflow\ndescription: {mode} variant\n---\n", encoding="utf-8"
+            )
 
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            service.project_root = tmp_path
-            from lib.project.project_manager import ProjectManager
-
-            service.pm = ProjectManager(tmp_path / "projects")
-
-        skills = service.list_available_skills()
-        names = [s["name"] for s in skills]
+        names = [s["name"] for s in _make_service(tmp_path, monkeypatch, profile_root).list_available_skills()]
         assert "video-workflow" in names
 
     @pytest.mark.parametrize("include_common", [False, True])
     def test_skips_incomplete_or_conflicting_variants(self, tmp_path, monkeypatch, caplog, include_common):
-        import logging
-
         profile_root = tmp_path / "agent_runtime_profile"
         skill_dir = profile_root / ".agents" / "skills" / "broken-variants"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.narration.md").write_text(
-            "---\nname: broken-variants\ndescription: Narration\n---\n",
-            encoding="utf-8",
+            "---\nname: broken-variants\ndescription: Narration\n---\n", encoding="utf-8"
         )
         if include_common:
             (skill_dir / "SKILL.md").write_text(
-                "---\nname: broken-variants\ndescription: Common\n---\n",
-                encoding="utf-8",
+                "---\nname: broken-variants\ndescription: Common\n---\n", encoding="utf-8"
             )
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            from lib.project.project_manager import ProjectManager
 
-            service.pm = ProjectManager(tmp_path / "projects")
-
+        service = _make_service(tmp_path, monkeypatch, profile_root)
         with caplog.at_level(logging.WARNING, logger="server.agent_runtime.service"):
             assert service.list_available_skills() == []
         assert "跳过" in caplog.text
 
-    def test_accepts_crlf_frontmatter_and_rejects_malformed_closing_delimiter(self, tmp_path, monkeypatch, caplog):
-        import logging
-
+    @pytest.mark.parametrize(
+        ("valid_bytes", "invalid_text"),
+        [
+            (
+                b"---\r\nname: valid\r\ndescription: Valid on Windows\r\n---\r\nBody\r\n",
+                "---\nname: invalid\ndescription: Invalid delimiter\n---oops\nBody\n",
+            ),
+            (
+                b"\xef\xbb\xbf---\nname: valid\ndescription: Valid with BOM\n---\nBody\n",
+                "\n---\nname: invalid\ndescription: Shifted delimiter\n---\nBody\n",
+            ),
+        ],
+        ids=["crlf-and-bad-closing", "bom-and-shifted-opening"],
+    )
+    def test_frontmatter_delimiter_handling(self, tmp_path, monkeypatch, caplog, valid_bytes, invalid_text):
         profile_root = tmp_path / "agent_runtime_profile"
         skills_root = profile_root / ".agents" / "skills"
-        valid = skills_root / "valid"
-        invalid = skills_root / "invalid"
-        valid.mkdir(parents=True)
-        invalid.mkdir(parents=True)
-        (valid / "SKILL.md").write_bytes(b"---\r\nname: valid\r\ndescription: Valid on Windows\r\n---\r\nBody\r\n")
-        (invalid / "SKILL.md").write_text(
-            "---\nname: invalid\ndescription: Invalid delimiter\n---oops\nBody\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            from lib.project.project_manager import ProjectManager
+        (skills_root / "valid").mkdir(parents=True)
+        (skills_root / "invalid").mkdir(parents=True)
+        (skills_root / "valid" / "SKILL.md").write_bytes(valid_bytes)
+        (skills_root / "invalid" / "SKILL.md").write_text(invalid_text, encoding="utf-8")
 
-            service.pm = ProjectManager(tmp_path / "projects")
-
-        with caplog.at_level(logging.WARNING, logger="server.agent_runtime.service"):
-            skills = service.list_available_skills()
-
-        assert [skill["name"] for skill in skills] == ["valid"]
-        assert "invalid skill frontmatter" in caplog.text
-
-    def test_accepts_bom_frontmatter_and_rejects_shifted_opening_delimiter(self, tmp_path, monkeypatch, caplog):
-        import logging
-
-        profile_root = tmp_path / "agent_runtime_profile"
-        skills_root = profile_root / ".agents" / "skills"
-        valid = skills_root / "valid"
-        invalid = skills_root / "invalid"
-        valid.mkdir(parents=True)
-        invalid.mkdir(parents=True)
-        (valid / "SKILL.md").write_bytes(b"\xef\xbb\xbf---\nname: valid\ndescription: Valid with BOM\n---\nBody\n")
-        (invalid / "SKILL.md").write_text(
-            "\n---\nname: invalid\ndescription: Shifted delimiter\n---\nBody\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            from lib.project.project_manager import ProjectManager
-
-            service.pm = ProjectManager(tmp_path / "projects")
-
+        service = _make_service(tmp_path, monkeypatch, profile_root)
         with caplog.at_level(logging.WARNING, logger="server.agent_runtime.service"):
             skills = service.list_available_skills()
 
@@ -163,33 +97,16 @@ class TestListAvailableSkills:
         assert "invalid skill frontmatter" in caplog.text
 
     def test_skips_variant_skill_when_user_invocable_disagrees(self, tmp_path, monkeypatch, caplog):
-        """Variants with conflicting user-invocable frontmatter should be skipped with a warning."""
-        import logging
-
         profile_root = tmp_path / "agent_runtime_profile"
         skill_dir = profile_root / ".agents" / "skills" / "drifted-skill"
         skill_dir.mkdir(parents=True)
-        (skill_dir / "SKILL.narration.md").write_text(
-            "---\nname: drifted-skill\ndescription: Narration\nuser-invocable: true\n---\n",
-            encoding="utf-8",
-        )
-        (skill_dir / "SKILL.drama.md").write_text(
-            "---\nname: drifted-skill\ndescription: Drama\nuser-invocable: false\n---\n",
-            encoding="utf-8",
-        )
-        (skill_dir / "SKILL.ad.md").write_text(
-            "---\nname: drifted-skill\ndescription: Ad\nuser-invocable: true\n---\n",
-            encoding="utf-8",
-        )
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
+        for mode, invocable in (("narration", "true"), ("drama", "false"), ("ad", "true")):
+            (skill_dir / f"SKILL.{mode}.md").write_text(
+                f"---\nname: drifted-skill\ndescription: {mode}\nuser-invocable: {invocable}\n---\n",
+                encoding="utf-8",
+            )
 
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            service.project_root = tmp_path
-            from lib.project.project_manager import ProjectManager
-
-            service.pm = ProjectManager(tmp_path / "projects")
-
+        service = _make_service(tmp_path, monkeypatch, profile_root)
         with caplog.at_level(logging.WARNING, logger="server.agent_runtime.service"):
             skills = service.list_available_skills()
 
@@ -201,25 +118,12 @@ class TestListAvailableSkills:
         skill_dir = profile_root / ".agents" / "skills" / "yaml-skill"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(
-            """---
-name: "yaml: skill"
-description: >-
-  Read quoted values: safely
-  across multiple lines.
-user-invocable: true
----
-# Body
-""",
+            '---\nname: "yaml: skill"\ndescription: >-\n  Read quoted values: safely\n'
+            "  across multiple lines.\nuser-invocable: true\n---\n# Body\n",
             encoding="utf-8",
         )
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            from lib.project.project_manager import ProjectManager
 
-            service.pm = ProjectManager(tmp_path / "projects")
-
-        assert service.list_available_skills() == [
+        assert _make_service(tmp_path, monkeypatch, profile_root).list_available_skills() == [
             {
                 "name": "yaml: skill",
                 "description": "Read quoted values: safely across multiple lines.",
@@ -239,22 +143,14 @@ user-invocable: true
         ],
     )
     def test_invalid_yaml_metadata_is_warned_and_hidden(self, tmp_path, monkeypatch, caplog, frontmatter):
-        import logging
-
         profile_root = tmp_path / "agent_runtime_profile"
         skill_dir = profile_root / ".agents" / "skills" / "broken"
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(
-            f"---\n{frontmatter}\n---\nBody must not become a fallback description.\n",
-            encoding="utf-8",
+            f"---\n{frontmatter}\n---\nBody must not become a fallback description.\n", encoding="utf-8"
         )
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(profile_root))
-        with patch.object(AssistantService, "__init__", lambda self, *a, **kw: None):
-            service = AssistantService.__new__(AssistantService)
-            from lib.project.project_manager import ProjectManager
 
-            service.pm = ProjectManager(tmp_path / "projects")
-
+        service = _make_service(tmp_path, monkeypatch, profile_root)
         with caplog.at_level(logging.WARNING, logger="server.agent_runtime.service"):
             assert service.list_available_skills() == []
         assert "frontmatter" in caplog.text

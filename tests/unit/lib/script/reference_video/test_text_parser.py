@@ -429,3 +429,75 @@ def test_render_mentions_matches_across_unicode_forms():
 def test_render_mentions_without_mentions_returns_the_exact_text():
     nfd_text = unicodedata.normalize("NFD", "Hiếu 抬头看向窗外")
     assert render_mentions(nfd_text, lambda name: "图1") is nfd_text
+
+
+def test_render_mentions_matches_char_by_char_reference_across_edge_and_random_inputs():
+    """jump-scan 路径与逐字符参照实现在边界用例及随机输入上逐字节一致。"""
+    import random
+
+    from lib.project.asset_types import asset_name_comparison_key
+
+    def reference_render(text: str) -> str:
+        def ascii_word(ch: str) -> bool:
+            return ch == "_" or (ch.isascii() and ch.isalnum())
+
+        def legacy(ch: str) -> bool:
+            return ch == "_" or (ch.isascii() and ch.isalnum()) or ("\u4e00" <= ch <= "\u9fff")
+
+        parts: list[str] = []
+        i = 0
+        n = len(text)
+        while i < n:
+            if text[i] != "@" or (i > 0 and ascii_word(text[i - 1])) or i + 1 >= n:
+                parts.append(text[i])
+                i += 1
+                continue
+            if text[i + 1] == "[":
+                start = i + 2
+                close = text.find("]", start)
+                lf = text.find("\n", start)
+                cr = text.find("\r", start)
+                line_end = min(n if lf == -1 else lf, n if cr == -1 else cr)
+                if close != -1 and start < close < line_end:
+                    parts.append(f"<<{asset_name_comparison_key(text[start:close])}>>")
+                    i = close + 1
+                    continue
+                parts.append(text[i])
+                i += 1
+                continue
+            j = i + 1
+            while j < n and legacy(text[j]):
+                j += 1
+            if j > i + 1:
+                parts.append(f"<<{asset_name_comparison_key(text[i + 1 : j])}>>")
+                i = j
+                continue
+            parts.append(text[i])
+            i += 1
+        return "".join(parts)
+
+    cases = [
+        "",
+        "@",
+        "@[",
+        "@[]",
+        "@[]]",
+        "a@b",
+        "x @[角色/衍生] 说 @hero, @[场景 A]",
+        "@[跨\n行]",
+        "@[跨\r行] @[ok]",
+        "@@[a]@[b]@c_1@中文名 末尾@",
+        "email foo@bar.com and @[x]]",
+        "@[a@[b]] @[",
+        "@[x\n@[y] @[z\r]",
+        "@[" * 50 + "\n" + "]" + "@[" * 50 + "]",
+        "@[ @角色 @[ok]",
+    ]
+    for text in cases:
+        assert render_mentions(text, lambda name: f"<<{name}>>") == reference_render(text), repr(text)
+
+    rng = random.Random(20261208)
+    alphabet = ["@", "[", "]", "\n", "\r", " ", "a", "Z", "_", "1", "中", "：", "{", "}", "/", ".", "é"]
+    for _ in range(1000):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 40)))
+        assert render_mentions(text, lambda name: f"<<{name}>>") == reference_render(text), repr(text)

@@ -2,7 +2,6 @@ import pytest
 from pydantic import ValidationError
 
 from lib.script.script_models import (
-    _ITEM_FALLBACK_DURATIONS,
     AdEpisodeScript,
     AdShot,
     Composition,
@@ -446,14 +445,11 @@ class TestItemDurationCoercion:
     项目列表 API 5xx）。此处穷举脏值矩阵 × 四骨架，锁定单点化后的统一口径。
     """
 
-    def test_fallback_table_covers_four_skeletons(self):
-        assert _ITEM_FALLBACK_DURATIONS == {"segments": 4, "scenes": 8, "shots": 0, "video_units": 0}
-
     @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
     def test_valid_positive_int_passes_through(self, kind: str):
         assert item_duration(kind, {"duration_seconds": 7}) == 7
 
-    @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
+    @pytest.mark.parametrize(("kind", "expected"), [("segments", 4), ("scenes", 8), ("shots", 0), ("video_units", 0)])
     @pytest.mark.parametrize(
         "dirty",
         [
@@ -468,8 +464,8 @@ class TestItemDurationCoercion:
             {"duration_seconds": 4.5},
         ],
     )
-    def test_dirty_values_fall_back_by_kind(self, kind: str, dirty: dict):
-        assert item_duration(kind, dirty) == _ITEM_FALLBACK_DURATIONS[kind]
+    def test_dirty_values_fall_back_by_kind(self, kind: str, expected: int, dirty: dict):
+        assert item_duration(kind, dirty) == expected
 
     @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
     def test_non_dict_item_counts_zero(self, kind: str):

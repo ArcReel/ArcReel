@@ -19,7 +19,10 @@ def test_list_projects_only_lists_named_dirs_with_project_json(tmp_path):
 def test_list_projects_excludes_data_root_system_entries(tmp_path):
     pm = ProjectManager(tmp_path / "data")
     pm.create_project("demo")
-    pm.get_global_assets_root()
+    global_assets = pm.get_global_assets_root()
+    assert global_assets == tmp_path / "data" / "global_assets"
+    for sub in ("character", "scene", "prop"):
+        assert (global_assets / sub).is_dir()
     pm.layout.trial_runs_dir.mkdir(parents=True)
     pm.layout.user_memory_dir("default").mkdir(parents=True)
     pm.layout.generation_admission_locks_dir.mkdir(parents=True)

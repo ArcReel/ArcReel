@@ -290,3 +290,18 @@ async def test_no_units_do_not_touch_project_assets(tmp_path: Path) -> None:
 
     assert await evaluate_reference_unit_capabilities({}, tmp_path, [], request_facts=facts) == ()
     assert facts.calls == []
+
+
+def test_reference_video_bucket_and_find_reference_unit() -> None:
+    from lib.script.reference_video.units import find_reference_unit, reference_video_bucket
+
+    assert reference_video_bucket(with_references=True) == "r2v"
+    assert reference_video_bucket(with_references=False) == "i2v"
+
+    script = {
+        "video_units": ["oops", {"unit_id": "E1U1"}],
+        "reference_units": [{"unit_id": "E1U2"}],
+    }
+    assert find_reference_unit(script, "E1U1") == {"unit_id": "E1U1"}
+    assert find_reference_unit(script, "E1U2") is None
+    assert find_reference_unit(script, "E9U9") is None

@@ -3,34 +3,28 @@
 import pytest
 
 from lib.script.grid.prompt_builder import (
-    _compute_panel_aspect,
-    _extract_action,
-    _extract_image_desc,
     build_grid_prompt,
     pending_grid_prompt_ids,
     project_grid_image_prompt,
 )
 
 
-class TestExtractImageDesc:
-    def _scene_dict(self, scene_text, composition):
-        return {
-            "scene_id": "S1",
-            "image_prompt": {"scene": scene_text, "composition": composition},
-        }
-
-    def test_dict_prompt_joins_scene_and_composition(self):
-        scene = self._scene_dict("a hero stands", {"shot_type": "medium", "lighting": "natural"})
-        result = _extract_image_desc(scene)
-        assert "a hero stands" in result
-        assert "medium" in result
-        assert "natural" in result
-
+class TestProjectGridImagePrompt:
     def test_composition_key_order_is_a_semantic_noop(self):
-        first = self._scene_dict("a hero stands", {"shot_type": "medium", "lighting": "natural"})
-        reordered = self._scene_dict("a hero stands", {"lighting": "natural", "shot_type": "medium"})
-
-        assert _extract_image_desc(reordered) == _extract_image_desc(first)
+        s1 = {
+            "scene_id": "S1",
+            "image_prompt": {"scene": "a hero stands", "composition": {"shot_type": "medium", "lighting": "natural"}},
+        }
+        s2 = {
+            "scene_id": "S1",
+            "image_prompt": {"scene": "a hero stands", "composition": {"lighting": "natural", "shot_type": "medium"}},
+        }
+        p1 = build_grid_prompt(scenes=[s1], id_field="scene_id", rows=2, cols=2, style="x", style_description="")
+        p2 = build_grid_prompt(scenes=[s2], id_field="scene_id", rows=2, cols=2, style="x", style_description="")
+        assert p1 == p2
+        assert "a hero stands" in p1
+        assert "medium" in p1
+        assert "natural" in p1
 
     @pytest.mark.parametrize(("raw_value", "expected"), [(0, "0"), (False, "False")])
     def test_composition_preserves_falsy_scalar_values(self, raw_value, expected):
@@ -39,27 +33,33 @@ class TestExtractImageDesc:
             "composition": {"value": expected},
         }
 
-    def test_string_prompt_returns_as_is(self):
-        scene = {"scene_id": "S1", "image_prompt": "plain text prompt"}
-        result = _extract_image_desc(scene)
-        assert result == "plain text prompt"
-
-    def test_dict_prompt_missing_scene_key(self):
-        scene = {"scene_id": "S1", "image_prompt": {"composition": {"lighting": "bright"}}}
-        result = _extract_image_desc(scene)
-        assert "bright" in result
-
-    def test_empty_image_prompt(self):
-        scene = {"scene_id": "S1", "image_prompt": ""}
-        result = _extract_image_desc(scene)
-        assert result == ""
+    def test_dict_prompt_missing_scene_key_and_empty_prompt(self):
+        prompt = build_grid_prompt(
+            scenes=[
+                {"scene_id": "S1", "image_prompt": {"composition": {"lighting": "bright"}}},
+                {"scene_id": "S2", "image_prompt": ""},
+            ],
+            id_field="scene_id",
+            rows=2,
+            cols=2,
+            style="x",
+            style_description="",
+        )
+        assert "bright" in prompt
 
     def test_pending_image_prompt_refused(self):
         """机械转换后 image_prompt 为 None：不能渲染成字面量 "None"，投影拒绝。"""
         with pytest.raises(ValueError, match="pending"):
             project_grid_image_prompt(None)
         with pytest.raises(ValueError, match="pending"):
-            _extract_image_desc({"scene_id": "S1", "image_prompt": None})
+            build_grid_prompt(
+                scenes=[{"scene_id": "S1", "image_prompt": None}],
+                id_field="scene_id",
+                rows=2,
+                cols=2,
+                style="x",
+                style_description="",
+            )
 
 
 class TestPendingGridPromptIds:
@@ -73,45 +73,28 @@ class TestPendingGridPromptIds:
         assert pending_grid_prompt_ids(scenes, "scene_id") == ["S2", "S3", "S4"]
 
 
-class TestExtractAction:
-    def test_dict_video_prompt_returns_action(self):
-        scene = {"video_prompt": {"action": "walks away", "camera_motion": "pan"}}
-        result = _extract_action(scene)
-        assert result == "walks away"
-
-    def test_string_video_prompt_returns_as_is(self):
-        scene = {"video_prompt": "character runs fast"}
-        result = _extract_action(scene)
-        assert result == "character runs fast"
-
-    def test_dict_missing_action_returns_empty(self):
-        scene = {"video_prompt": {"camera_motion": "zoom"}}
-        result = _extract_action(scene)
-        assert result == ""
-
-    def test_pending_video_prompt_returns_empty(self):
-        assert _extract_action({"video_prompt": None}) == ""
-        assert _extract_action({}) == ""
-
-
-class TestComputePanelAspect:
-    def test_grid_16_9_2x2(self):
-        assert _compute_panel_aspect("16:9", 2, 2) == "16:9"
-
-    def test_grid_9_16_2x2(self):
-        assert _compute_panel_aspect("9:16", 2, 2) == "9:16"
-
-    def test_grid_4_3_3rows_2cols(self):
-        assert _compute_panel_aspect("4:3", 3, 2) == "2:1"
-
-    def test_grid_3_4_2rows_3cols(self):
-        assert _compute_panel_aspect("3:4", 2, 3) == "1:2"
-
-    def test_grid_16_9_3x3(self):
-        assert _compute_panel_aspect("16:9", 3, 3) == "16:9"
-
-    def test_grid_9_16_3x3(self):
-        assert _compute_panel_aspect("9:16", 3, 3) == "9:16"
+@pytest.mark.parametrize(
+    ("grid_aspect", "rows", "cols", "expected_panel_aspect"),
+    [
+        ("16:9", 2, 2, "16:9"),
+        ("9:16", 2, 2, "9:16"),
+        ("4:3", 3, 2, "2:1"),
+        ("3:4", 2, 3, "1:2"),
+        ("16:9", 3, 3, "16:9"),
+        ("9:16", 3, 3, "9:16"),
+    ],
+)
+def test_panel_aspect_ratio_rendered_in_grid_prompt(grid_aspect, rows, cols, expected_panel_aspect):
+    prompt = build_grid_prompt(
+        scenes=[{"scene_id": "S1", "image_prompt": "s1", "video_prompt": "a1"}],
+        id_field="scene_id",
+        rows=rows,
+        cols=cols,
+        style="realistic",
+        style_description="",
+        grid_aspect_ratio=grid_aspect,
+    )
+    assert f"每个画格比例：{expected_panel_aspect}" in prompt
 
 
 class TestBuildGridPrompt:
@@ -174,6 +157,34 @@ class TestBuildGridPrompt:
             scenes=scenes, id_field="scene_id", rows=2, cols=2, style="realistic", style_description=""
         )
         assert "text1" in prompt
+        assert "vid1，过渡到 text2" in prompt
+
+    def test_transition_actions_cover_dict_string_pending_and_missing(self):
+        scenes = [
+            {"scene_id": "S1", "image_prompt": "img1", "video_prompt": {"action": "英雄拔剑"}},
+            {"scene_id": "S2", "image_prompt": "img2", "video_prompt": "转身离开"},
+            {"scene_id": "S3", "image_prompt": "img3", "video_prompt": None},
+            {"scene_id": "S4", "image_prompt": "img4"},
+            {"scene_id": "S5", "image_prompt": "img5", "video_prompt": {"action": "unused"}},
+        ]
+        prompt = build_grid_prompt(
+            scenes=scenes, id_field="scene_id", rows=3, cols=2, style="realistic", style_description=""
+        )
+        cells = prompt.split("【各格内容】\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        assert cells == [
+            "格0（row1 col1）— S1开场：",
+            "  img1",
+            "格1（row1 col2）— S1→S2过渡：",
+            "  英雄拔剑，过渡到 img2",
+            "格2（row2 col1）— S2→S3过渡：",
+            "  转身离开，过渡到 img3",
+            "格3（row2 col2）— S3→S4过渡：",
+            "  ，过渡到 img4",
+            "格4（row3 col1）— S4→S5过渡：",
+            "  ，过渡到 img5",
+            "格5（row3 col2）— 空占位：纯灰色背景，无任何内容",
+        ]
+        assert "None" not in prompt
 
     def test_without_references_there_is_no_declaration_and_mentions_fall_back_to_names(self):
         scenes = [self._scene(f"S{i}", f"@[角色Z]在s{i}", f"a{i}") for i in range(1, 5)]
@@ -304,7 +315,7 @@ class TestBuildGridPrompt:
             grid_aspect_ratio="4:3",
         )
         assert "4:3" in prompt
-        assert _compute_panel_aspect("4:3", 3, 2) in prompt
+        assert "每个画格比例：2:1" in prompt
 
     @pytest.mark.parametrize(("side", "n_scenes"), [(4, 14), (5, 25)])
     def test_large_square_layout_describes_every_cell(self, side: int, n_scenes: int):

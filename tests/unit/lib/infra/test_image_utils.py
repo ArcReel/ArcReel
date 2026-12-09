@@ -77,10 +77,14 @@ class TestCompressImageBytes:
             compress_image_bytes(b"not an image")
 
     def test_output_smaller_than_input(self):
-        """压缩后体积应显著减小。"""
+        """压缩后体积应显著减小，且更小长边与更低 quality 产物更小。"""
         raw = self._make_png(3000, 2000)
-        result = compress_image_bytes(raw)
-        assert len(result) < len(raw)
+        first = compress_image_bytes(raw, max_long_edge=2048, quality=85)
+        assert len(first) < len(raw)
+        second = compress_image_bytes(raw, max_long_edge=1024, quality=70)
+        assert len(second) < len(first)
+        with Image.open(BytesIO(second)) as im:
+            assert max(im.size) <= 1024
 
     def _make_noise_png(self, width: int, height: int) -> bytes:
         img = Image.effect_noise((width, height), 80).convert("RGB")
@@ -133,17 +137,14 @@ class TestUploadPixelBudget:
         而判定读的是文件头声明的尺寸，与具体阈值无关。
         """
         monkeypatch.setattr(image_utils, "MAX_UPLOAD_PIXELS", 100 * 100 - 1)
-        with pytest.raises(image_utils.ImagePixelLimitError):
+        with pytest.raises(image_utils.ImagePixelLimitError) as exc_info:
             normalize_storyboard_upload(self._png(100, 100), max_long_edge=None)
+        assert isinstance(exc_info.value, ValueError)
 
     def test_accepts_image_at_budget(self, monkeypatch):
         """恰好等于上限的图片放行（边界不多拦一格）。"""
         monkeypatch.setattr(image_utils, "MAX_UPLOAD_PIXELS", 100 * 100)
         assert normalize_storyboard_upload(self._png(100, 100), max_long_edge=None)
-
-    def test_pixel_limit_is_a_value_error(self):
-        """继承 ValueError：未单独处理该类型的调用方仍收口为无效图片。"""
-        assert issubclass(image_utils.ImagePixelLimitError, ValueError)
 
     def test_grid_sized_composite_passes_default_budget(self):
         """4K 见方的联合图在默认上限内，不被误拦。"""

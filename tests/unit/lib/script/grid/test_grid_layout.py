@@ -12,7 +12,7 @@ from lib.script.grid.layout import (
     video_aspect_ratio_of,
 )
 from lib.script.grid.models import GridGeneration, build_frame_chain
-from lib.script.grid.prompt_builder import _compute_panel_aspect
+from lib.script.grid.prompt_builder import build_grid_prompt
 
 
 class TestCalculateGridLayout:
@@ -120,7 +120,17 @@ class TestCalculateGridLayout:
         assert layout is not None
         assert layout.rows == layout.cols
         assert layout.grid_aspect_ratio == aspect_ratio
-        assert _compute_panel_aspect(layout.grid_aspect_ratio, layout.rows, layout.cols) == aspect_ratio
+        scenes = [{"scene_id": "S1", "image_prompt": "s1", "video_prompt": "a1"}]
+        prompt = build_grid_prompt(
+            scenes=scenes,
+            id_field="scene_id",
+            rows=layout.rows,
+            cols=layout.cols,
+            style="realistic",
+            style_description="",
+            grid_aspect_ratio=layout.grid_aspect_ratio,
+        )
+        assert f"每个画格比例：{aspect_ratio}" in prompt
 
     def test_non_canonical_aspect_maps_to_orientation(self):
         layout = calculate_grid_layout(4, "4:3")
