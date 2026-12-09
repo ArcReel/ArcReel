@@ -413,6 +413,10 @@ class FakeConfigResolver:
         del snapshot_settings
         yield self
 
+    async def configured_video_identity(self, *args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise ValueError("FakeConfigResolver does not implement execution model resolution")
+
     def caps_for(self, generation_type: str | None = None) -> dict[str, Any]:
         """该桶的能力 dict（与生产返回同形），供用例直接对照期望。"""
         caps = dict(self._base)
@@ -840,8 +844,10 @@ def use_project_manager(monkeypatch, pm: Any) -> None:
 
     consumers = [(importlib.import_module(name), attr) for name, attr in _project_manager_consumers()]
     source = importlib.import_module("lib.project.project_manager")
+    store = importlib.import_module("lib.project.project_store")
     for module, attr in consumers:
         monkeypatch.setattr(module, attr, _for_pm)
+    monkeypatch.setattr(store, "get_project_manager", _for_pm)
     monkeypatch.setattr(source, "get_project_manager", _for_pm)
 
 
