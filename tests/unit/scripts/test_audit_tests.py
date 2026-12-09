@@ -668,6 +668,141 @@ def test_integration_cfg_walrus_lambda_class_helpers_sameline_and_nested_imports
     ]
 
 
+def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_and_nested_patch(
+    tmp_path: Path,
+) -> None:
+    """覆盖循环类型交换收敛、4 层倒序透传包装器、内联/求值序实参、无值注解、finally 异常态、可空参数、new_callable、nonlocal、import 私有模块与嵌套外层 patch 别名。"""
+    _write(
+        tmp_path,
+        "tests/integration/test_round4_regressions.py",
+        """
+        import server.routers._validators as priv_validators
+        from typing import Optional
+        from unittest.mock import MagicMock, patch
+        from lib.generation.generation_queue import GenerationQueue
+        from lib.project.project_manager import ProjectManager
+        from tests.fakes import use_project_manager
+
+        def wrap_a(monkeypatch, pm):
+            wrap_b(monkeypatch, pm)
+
+        def wrap_b(monkeypatch, pm):
+            wrap_c(monkeypatch, pm)
+
+        def wrap_c(monkeypatch, pm):
+            wrap_d(monkeypatch, pm)
+
+        def wrap_d(monkeypatch, pm):
+            use_project_manager(monkeypatch, pm)
+
+        def test_loop_core_type_swap_terminates(monkeypatch, tmp_path):
+            a = ProjectManager(tmp_path)
+            b = GenerationQueue()
+            for idx in range(3):
+                if idx % 2 == 0:
+                    tmp = a
+                    a = b
+                    b = tmp
+                else:
+                    a = ProjectManager(tmp_path)
+                    b = GenerationQueue()
+            monkeypatch.setattr(a, "load_project", lambda name: None)
+
+        def test_four_layer_wrapper_and_inline_and_arg_eval_order(monkeypatch, tmp_path):
+            real_pm = ProjectManager(tmp_path)
+            wrap_a(monkeypatch, MagicMock())
+            wrap_a(monkeypatch, real_pm)
+            use_project_manager(monkeypatch, MagicMock() if tmp_path else real_pm)
+            pm = MagicMock()
+            use_project_manager(pm=pm, monkeypatch=monkeypatch if (pm := real_pm) else monkeypatch)
+
+        def test_valueless_annotation_and_try_finally_exception_state(monkeypatch, tmp_path):
+            pm = MagicMock()
+            pm: ProjectManager
+            use_project_manager(monkeypatch, pm)
+
+            pm_fin = ProjectManager(tmp_path)
+            try:
+                pm_fin = MagicMock()
+                int("invalid")
+                pm_fin = ProjectManager(tmp_path)
+            finally:
+                use_project_manager(monkeypatch, pm_fin)
+            # 正常续接时 pm_fin 仍为真实实例，不误报
+            use_project_manager(monkeypatch, pm_fin)
+
+        def helper_nullable(monkeypatch, pm: ProjectManager | None = None, pm2: Optional[ProjectManager] = None):
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm2)
+
+        def helper_non_nullable(monkeypatch, pm: ProjectManager):
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
+
+        def test_new_callable_and_nonlocal_closure_proof(monkeypatch, tmp_path):
+            real_pm = ProjectManager(tmp_path)
+            with patch(
+                "server.routers.projects.projects.get_project_manager",
+                new_callable=lambda **kw: lambda: None,
+                return_value=real_pm,
+            ):
+                pass
+
+            pm_mut = ProjectManager(tmp_path)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm_mut)
+
+            def mutate():
+                nonlocal pm_mut
+                pm_mut = MagicMock()
+
+            mutate()
+
+            pm_safe = ProjectManager(tmp_path)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm_safe)
+
+            def shadow_only():
+                pm_safe = MagicMock()
+                return pm_safe
+
+            def mid_shadow():
+                pm_safe = None
+
+                def inner_mut():
+                    nonlocal pm_safe
+                    pm_safe = MagicMock()
+
+                inner_mut()
+                return pm_safe
+
+            shadow_only()
+            mid_shadow()
+
+        def test_nested_function_inherits_outer_patch_alias():
+            from unittest.mock import patch as p
+
+            def inner():
+                with p("lib.project.project_manager._PROJECT_MANAGER_STORE_SLOT"):
+                    pass
+
+            inner()
+        """,
+    )
+    violations = audit_tests.audit(tmp_path, [tmp_path / "tests"])
+    assert [(v.rule, v.target) for v in violations] == [
+        ("INTEG-CORE-MOCK", "GenerationQueue|ProjectManager.load_project"),
+        ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(expr)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm_fin)"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-PRIVATE-IMPORT", "server.routers._validators"),
+        ("PRIVATE-PATCH", "lib.project.project_manager._PROJECT_MANAGER_STORE_SLOT"),
+    ]
+
+
 def test_cli_check_exit_codes(tmp_path: Path) -> None:
     _write(tmp_path, "tests/unit/test_clean.py", "def test_ok():\n    assert 1 == 1\n")
     assert audit_tests.main(["--root", str(tmp_path), "--baseline", "", "--check"]) == 0
