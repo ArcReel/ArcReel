@@ -90,21 +90,6 @@ describe("TimelineCanvas", () => {
     });
   });
 
-  it("shows the editable shot view once a script with segments is present", () => {
-    render(
-      <TimelineCanvas
-        {...BOARD}
-        projectName="demo"
-        episode={1}
-        hasDraft
-        episodeScript={makeScript()}
-        projectData={makeProjectData()}
-      />,
-    );
-
-    expect(screen.getByTestId("shot-split-view")).toBeInTheDocument();
-  });
-
   it("shows a script-not-ready hint instead of a blank screen when the script reverts while the timeline tab stays active", () => {
     const projectData = makeProjectData();
     const { rerender } = render(

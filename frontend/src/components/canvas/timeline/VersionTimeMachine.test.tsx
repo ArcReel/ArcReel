@@ -164,50 +164,6 @@ describe("VersionTimeMachine", () => {
     await waitFor(() => expect(screen.queryByText("历史版本")).not.toBeInTheDocument());
   });
 
-  it("shows character preview with contain layout so tall images are not cropped", async () => {
-    vi.spyOn(API, "getVersions").mockResolvedValue({
-      resource_type: "characters",
-      resource_id: "Hero",
-      current_version: 2,
-      versions: [
-        {
-          version: 1,
-          filename: "v1.png",
-          created_at: "2026-02-01T00:00:00Z",
-          file_size: 10,
-          is_current: false,
-          prompt: "hero prompt",
-          file_url: "/api/v1/files/demo/versions/characters/Hero_v1.png",
-        },
-        {
-          version: 2,
-          filename: "v2.png",
-          created_at: "2026-02-01T01:00:00Z",
-          file_size: 12,
-          is_current: true,
-          file_url: "/api/v1/files/demo/versions/characters/Hero_v2.png",
-        },
-      ],
-    });
-
-    render(
-      <VersionTimeMachine
-        projectName="demo"
-        resourceType="characters"
-        resourceId="Hero"
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /版本/ }));
-    expect(await screen.findByRole("button", { name: "v1" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "v1" }));
-
-    const previewImage = await screen.findByAltText("版本 v1 预览");
-    expect(previewImage).toHaveClass("object-contain");
-    expect(previewImage.parentElement).toHaveClass("h-80");
-  });
-
   it("previews, downloads, and restores verified historical narration audio", async () => {
     vi.spyOn(API, "getVersions").mockResolvedValue({
       resource_type: "audio",

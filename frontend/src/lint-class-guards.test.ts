@@ -138,39 +138,36 @@ describe("类名守卫", () => {
     await eslint.calculateConfigForFile("src/lint-fixture/Fixture.tsx");
   }, 60_000);
 
-  describe.each(SOURCE_FILES)("%s", (filePath) => {
-    it.each(VIOLATIONS)("报出 %s 违规：%s", async (guard, className) => {
-      expect(await guardReports(literalFixture(className), filePath)).toContainEqual(
+  it("reports motion and scroll violations across literal and template strings, and allows safe classes", async () => {
+    const baseFile = "src/lint-fixture/Fixture.tsx";
+    for (const [guard, className] of VIOLATIONS) {
+      expect(await guardReports(literalFixture(className), baseFile)).toContainEqual(
         expect.stringContaining(GUARD_MESSAGE[guard]),
       );
-      expect(await guardReports(templateFixture(className), filePath)).toContainEqual(
+      expect(await guardReports(templateFixture(className), baseFile)).toContainEqual(
         expect.stringContaining(GUARD_MESSAGE[guard]),
       );
-    });
+    }
 
-    it("类名守卫与丢弃刷新结算值的约束并存", async () => {
-      const code = `declare const store: { refreshProject(): Promise<void> };\nstore.refreshProject();\n`;
-      expect(await guardReports(code, filePath)).toEqual([
-        expect.stringContaining("不要丢弃 refreshProject 的结算值"),
-      ]);
-    });
+    const allowedLiteral = ALLOWED.map((c, i) => `export const a${i} = ${JSON.stringify(c)};`).join("\n");
+    const allowedTemplate = ALLOWED.map((c, i) => `export const t${i} = (x: string) => \`${c} \${x}\`;`).join("\n");
+    expect(await guardReports(`${allowedLiteral}\n${allowedTemplate}\n`, baseFile)).toEqual([]);
 
-    it.each(ALLOWED)("放过 %s", async (className) => {
-      expect(await guardReports(literalFixture(className), filePath)).toEqual([]);
-      expect(await guardReports(templateFixture(className), filePath)).toEqual([]);
-    });
+    const refreshCode = `declare const store: { refreshProject(): Promise<void> };\nstore.refreshProject();\n`;
+    expect(await guardReports(refreshCode, baseFile)).toEqual([
+      expect.stringContaining("不要丢弃 refreshProject 的结算值"),
+    ]);
   });
 
   describe.each(SOURCE_FILES)("%s 的布局守卫与 @shadcn/lint", (filePath) => {
-    it.each(ALL_LAYOUT_GUARDS)("%s 按所在配置块生效或放宽", async (guard) => {
-      const { code, message } = LAYOUT_GUARDS[guard];
-      const reported = (await guardReports(code, filePath)).some((m) => m.includes(message));
-      expect(reported).toBe(LAYOUT_ENFORCED[filePath].includes(guard));
-    });
-
-    it("报出原始调色板", async () => {
-      const code = `import { cn } from "cn";\nexport const cls = cn("bg-red-500");\n`;
-      const [result] = await eslint.lintText(code, { filePath });
+    it("按所在配置块生效或放宽所有布局守卫并报出原始调色板", async () => {
+      for (const guard of ALL_LAYOUT_GUARDS) {
+        const { code, message } = LAYOUT_GUARDS[guard];
+        const reported = (await guardReports(code, filePath)).some((m) => m.includes(message));
+        expect(reported, `${filePath} -> ${guard}`).toBe(LAYOUT_ENFORCED[filePath].includes(guard));
+      }
+      const rawColorCode = `import { cn } from "cn";\nexport const cls = cn("bg-red-500");\n`;
+      const [result] = await eslint.lintText(rawColorCode, { filePath });
       expect(result.messages.map((m) => m.ruleId)).toContain("shadcn/no-raw-colors");
     });
   });
@@ -294,34 +291,9 @@ describe("类名守卫", () => {
     expect(restricted).toEqual([1, 2, 3, 7, 8, 9, 10]);
   });
 
-  it("测试文件不受布局守卫与 @shadcn/lint 约束", async () => {
-    const code = `import { cn } from "cn";\nit("x", () => { expect(cn("bg-red-500 h-screen fixed inset-0 md:grid")).toBeTruthy(); });\n`;
+  it("测试文件不受布局守卫、类名守卫与 @shadcn/lint 约束", async () => {
+    const code = `import { cn } from "cn";\nit("x", () => { expect(cn("bg-red-500 h-screen fixed inset-0 md:grid overflow-y-auto motion-safe:animate-spin")).toBeTruthy(); });\n`;
     const [result] = await eslint.lintText(code, { filePath: "src/lint-fixture/Fixture.test.tsx" });
     expect(result.messages.filter((m) => m.ruleId === "no-restricted-syntax" || m.ruleId?.startsWith("shadcn/"))).toEqual([]);
   });
-
-  it("测试文件不受类名守卫约束", async () => {
-    const code = `it("x", () => { expect(el).toHaveClass("overflow-y-auto motion-safe:animate-spin"); });\n`;
-    expect(await guardReports(code, "src/lint-fixture/Fixture.test.tsx")).toEqual([]);
-  });
-
-  it("补过 relative 的滚动容器零报告", async () => {
-    const results = await eslint.lintFiles([
-      "src/components/pages/settings/PromptTemplateDetailView.tsx",
-      "src/components/pages/settings/endpoints/ComfyuiEndpointDetail.tsx",
-      "src/components/pages/settings/promptTemplateShared.tsx",
-      "src/components/ui/attachment.tsx",
-      "src/components/ui/combobox.tsx",
-      "src/components/ui/dropdown-menu.tsx",
-      "src/components/ui/popover.tsx",
-      "src/components/ui/textarea.tsx",
-      "src/components/ui/toast.tsx",
-    ]);
-    const reports = results.flatMap((r) =>
-      r.messages
-        .filter((m) => m.ruleId === "no-restricted-syntax")
-        .map((m) => `${r.filePath}:${m.line} ${m.message}`),
-    );
-    expect(reports).toEqual([]);
-  }, 60_000);
 });

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import type { ComponentProps } from "react";
 import userEvent from "@testing-library/user-event";
@@ -882,37 +882,10 @@ describe("ModelConfigSection", () => {
     expect(screen.queryByRole("radio", { name: /^\d+ 秒$/ })).not.toBeInTheDocument();
   });
 
-  it("marks 'auto' radio as checked when defaultDuration is null", async () => {
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: null }}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    expect(await screen.findByRole("radio", { name: "auto" })).toBeChecked();
-  });
-
-  it("marks the selected duration radio as checked", async () => {
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 6 }}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    expect(await screen.findByRole("radio", { name: "6 秒" })).toBeChecked();
-    expect(screen.getByRole("radio", { name: "4 秒" })).not.toBeChecked();
-  });
-
-  it("calls onChange with updated defaultDuration when duration button clicked", async () => {
+  it("checks the active duration radio, emits updates on click, and stays quiet for supported durations", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
-    render(
+    const { rerender } = render(
       <ModelConfigSection
         value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: null }}
         onChange={onChange}
@@ -921,15 +894,32 @@ describe("ModelConfigSection", () => {
         globalDefaults={EMPTY_GLOBALS}
       />,
     );
-    await user.click(await screen.findByRole("radio", { name: "6 秒" }));
+    expect(await screen.findByRole("radio", { name: "auto" })).toBeChecked();
+    await user.click(screen.getByRole("radio", { name: "6 秒" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ defaultDuration: 6 }));
+
+    rerender(
+      <ModelConfigSection
+        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 6 }}
+        onChange={onChange}
+        providers={PROVIDERS}
+        options={OPTIONS}
+        globalDefaults={EMPTY_GLOBALS}
+      />,
+    );
+    expect(await screen.findByRole("radio", { name: "6 秒" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "4 秒" })).not.toBeChecked();
+    expect(screen.queryByText(/不再受当前模型支持/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "回退到 auto" })).not.toBeInTheDocument();
   });
 
-  it("shows an out-of-range notice with no duration radio checked when saved duration is unsupported", async () => {
+  it("shows an out-of-range notice with no duration radio checked and resets defaultDuration to null on click", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
     render(
       <ModelConfigSection
         value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 10 }}
-        onChange={() => {}}
+        onChange={onChange}
         providers={PROVIDERS}
         options={OPTIONS}
         globalDefaults={EMPTY_GLOBALS}
@@ -942,37 +932,9 @@ describe("ModelConfigSection", () => {
       expect(screen.getByRole("radio", { name: sec })).not.toBeChecked();
     }
     expect(screen.getByRole("radio", { name: "auto" })).toHaveAttribute("tabindex", "0");
-  });
 
-  it("resets defaultDuration to null when the out-of-range reset action is clicked", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 10 }}
-        onChange={onChange}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    await user.click(await screen.findByRole("button", { name: "回退到 auto" }));
+    await user.click(screen.getByRole("button", { name: "回退到 auto" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ defaultDuration: null }));
-  });
-
-  it("does not show the out-of-range notice when saved duration is supported", async () => {
-    render(
-      <ModelConfigSection
-        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 6 }}
-        onChange={() => {}}
-        providers={PROVIDERS}
-        options={OPTIONS}
-        globalDefaults={EMPTY_GLOBALS}
-      />,
-    );
-    await screen.findByRole("radio", { name: "6 秒" });
-    expect(screen.queryByText(/不再受当前模型支持/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "回退到 auto" })).not.toBeInTheDocument();
   });
 
   it("shows the out-of-range notice and reset action under the slider branch too", async () => {
@@ -1578,19 +1540,15 @@ describe("dimensions a ComfyUI workflow fixes", () => {
     expect(picker).toHaveAttribute("placeholder", "workflow 原生（720p）");
   });
 
-  it("says why the duration control is absent when the workflow fixes its duration", async () => {
-    renderWithConstraints({ duration_fixed: true, duration_tier_empty: true }, []);
+  it.each([true, false])(
+    "says why the duration control is absent when duration_tier_empty is true (duration_fixed=%s)",
+    async (duration_fixed) => {
+      renderWithConstraints({ duration_fixed, duration_tier_empty: true }, []);
 
-    expect(await screen.findByText(/时长由端点固定/)).toBeInTheDocument();
-    expect(screen.queryByRole("radiogroup", { name: "默认时长" })).not.toBeInTheDocument();
-  });
-
-  it("says why the duration control is absent when the frame rate cannot be read either", async () => {
-    renderWithConstraints({ duration_fixed: false, duration_tier_empty: true }, []);
-
-    expect(await screen.findByText(/时长由端点固定/)).toBeInTheDocument();
-    expect(screen.queryByRole("radiogroup", { name: "默认时长" })).not.toBeInTheDocument();
-  });
+      expect(await screen.findByText(/时长由端点固定/)).toBeInTheDocument();
+      expect(screen.queryByRole("radiogroup", { name: "默认时长" })).not.toBeInTheDocument();
+    },
+  );
 
   it("renders the duration control as usual when the tier is not empty", async () => {
     renderWithConstraints({}, [5]);
@@ -1693,7 +1651,7 @@ describe("图片画质与失效的已存值", () => {
     vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: [] });
   });
 
-  it("offers the executing model's qualities in API order after an auto entry, and writes the pick", async () => {
+  it("offers the executing model's qualities in API order after an auto entry, writes the pick, and resets to null on auto", async () => {
     const user = userEvent.setup();
     const onChange = renderImage({ imageBackendDefault: "openai/gpt-image-2" });
 
@@ -1704,15 +1662,12 @@ describe("图片画质与失效的已存值", () => {
     expect(options.map((o) => o.textContent)).toEqual(["自动（按分辨率档位）", "low", "medium", "high"]);
     await user.click(screen.getByRole("option", { name: "high" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ imageQuality: "high" }));
-  });
 
-  it("writes null when the auto entry is picked again", async () => {
-    const user = userEvent.setup();
-    const onChange = renderImage({ imageBackendDefault: "openai/gpt-image-2", imageQuality: "medium" });
-
+    cleanup();
+    const resetChange = renderImage({ imageBackendDefault: "openai/gpt-image-2", imageQuality: "medium" });
     await user.click(screen.getByRole("combobox", { name: "画质" }));
     await user.click(await screen.findByRole("option", { name: "自动（按分辨率档位）" }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ imageQuality: null }));
+    expect(resetChange).toHaveBeenCalledWith(expect.objectContaining({ imageQuality: null }));
   });
 
   it("does not render the quality field when the executing model has no qualities", () => {

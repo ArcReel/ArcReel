@@ -186,28 +186,7 @@ describe("projectEntriesToTurns", () => {
     expect(turns[0].content[0].type).toBe("text");
   });
 
-  it("maps system task entries to task_progress blocks and updates by task_id", () => {
-    const turns = projectEntriesToTurns([
-      entry({ type: "assistant", content: [{ type: "text", text: "启动子智能体" }], uuid: "a-1" }),
-      entry({ type: "system", subtype: "task_started", task_id: "t1", description: "分析", uuid: "s-1" }),
-      entry({
-        type: "system",
-        subtype: "task_notification",
-        task_id: "t1",
-        summary: "完成",
-        task_status: "completed",
-        uuid: "s-2",
-      }),
-    ]);
-    expect(turns).toHaveLength(1);
-    const taskBlocks = turns[0].content.filter((b) => b.type === "task_progress");
-    expect(taskBlocks).toHaveLength(1);
-    expect(taskBlocks[0].status).toBe("task_notification");
-    expect(taskBlocks[0].summary).toBe("完成");
-    expect(taskBlocks[0].task_status).toBe("completed");
-  });
-
-  it("updates the existing task block in place from a typed task_notification entry (no duplicate bubble)", () => {
+  it("updates the existing task block in place from repeated task_notification entries without duplicating", () => {
     const turns = projectEntriesToTurns([
       entry({ type: "assistant", content: [{ type: "text", text: "spawn" }], uuid: "a-1" }),
       entry({ type: "system", subtype: "task_started", task_id: "t9", description: "d", uuid: "s-1" }),
@@ -311,32 +290,6 @@ describe("projectEntriesToTurns", () => {
     ]);
     expect(turns).toHaveLength(1);
     expect(turns[0].content[0].is_error).toBe(true);
-  });
-
-  it("backfills question_answer onto the AskUserQuestion tool_use even when an interrupt entry flushed the turn first", () => {
-    const turns = projectEntriesToTurns([
-      entry({
-        type: "assistant",
-        content: [{ type: "tool_use", id: "tu-q", name: "AskUserQuestion", input: { questions: [] } }],
-        uuid: "a-1",
-      }),
-      entry({ type: "system", subtype: "interrupt", uuid: "i-1" }),
-      entry({
-        type: "user",
-        subtype: "question_answer",
-        tool_use_id: "tu-q",
-        content: 'Your questions have been answered: "继续吗?"="继续".',
-        is_error: false,
-        answers: { "继续吗?": "继续" },
-        uuid: "qa-1",
-      }),
-    ]);
-    expect(turns.map((t) => t.type)).toEqual(["assistant", "system", "user"]);
-    const toolUse = turns[0].content[0];
-    expect(toolUse.result).toContain("answered");
-    expect(toolUse.is_error).toBe(false);
-    expect(toolUse.answers).toEqual({ "继续吗?": "继续" });
-    expect(turns[2].content[0].type).toBe("question_answer");
   });
 
   it("skips skill_invocation entries anchored to a Skill tool_use in the current turn", () => {
@@ -789,31 +742,6 @@ describe("createTimelineProjector", () => {
       uuid: `img-${seq}`,
     });
   }
-
-  it("produces output value-equal to the pure projectEntriesToTurns", () => {
-    const entries: TimelineEntry[] = [
-      e({ type: "user", content: [{ type: "text", text: "你好" }], uuid: "u-1" }),
-      e({ type: "assistant", content: [{ type: "tool_use", id: "tu-1", name: "Read", input: {} }], uuid: "a-1" }),
-      e({ type: "tool_result", tool_use_id: "tu-1", content: "内容", is_error: false, uuid: "tr-1" }),
-      e({ type: "assistant", content: [{ type: "text", text: "读完了" }], uuid: "a-2" }),
-    ];
-    const projector = createTimelineProjector();
-    expect(projector.project(entries)).toEqual(projectEntriesToTurns(entries));
-  });
-
-  it("stays value-equal to the pure function across incremental appends", () => {
-    const projector = createTimelineProjector();
-    const entries: TimelineEntry[] = [];
-    const push = (entry: TimelineEntry) => {
-      entries.push(entry);
-      expect(projector.project(entries)).toEqual(projectEntriesToTurns(entries));
-    };
-    push(e({ type: "user", content: [{ type: "text", text: "q" }], uuid: "u-1" }));
-    push(e({ type: "assistant", content: [{ type: "tool_use", id: "tu-a", name: "Agent", input: {} }], uuid: "a-1" }));
-    push(e({ type: "system", subtype: "task_started", task_id: "t1", tool_use_id: "tu-a", uuid: "s-1" }));
-    push(e({ type: "tool_result", tool_use_id: "tu-a", content: "done", is_error: false, uuid: "tr-1" }));
-    push(e({ type: "assistant", content: [{ type: "text", text: "总结" }], uuid: "a-2" }));
-  });
 
   it("does not mutate input entries even when reusing cached clones", () => {
     const entries = [

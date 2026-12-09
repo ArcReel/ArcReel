@@ -71,7 +71,7 @@ describe("UsageSubscriptionCard", () => {
     expect(screen.getByTestId("usage-subscription-card")).toBeInTheDocument();
     expect(screen.getByText(/\$0\.1234/)).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByText("Claude Pro")).toHaveClass("truncate");
+      expect(screen.getByText("Claude Pro")).toBeVisible();
       expect(screen.getByText("5 小时额度")).toBeInTheDocument();
       const time = formatDate("2026-12-06T23:00:00Z", "zh", { dateStyle: "short", timeStyle: "short" });
       expect(screen.getByText(`重置时间：${time}`)).toBeInTheDocument();

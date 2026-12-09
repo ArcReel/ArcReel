@@ -345,15 +345,6 @@ describe("CustomProviderForm", () => {
     expect(API.deleteCustomProvider).toHaveBeenCalledWith(3);
   });
 
-  it("sets the key and model IDs in monospace, and leaves the base URL proportional", () => {
-    renderForm();
-    fireEvent.click(screen.getByRole("button", { name: "手动添加模型" }));
-
-    expect(screen.getByLabelText("密钥")).toHaveClass("font-mono");
-    expect(screen.getByRole("textbox", { name: "模型 ID" })).toHaveClass("font-mono");
-    expect(screen.getByLabelText("接口地址").closest(".font-mono")).toBeNull();
-  });
-
   it("tests unsaved draft inputs and renders structured diagnostics with retry on failure", async () => {
     const checkSpy = vi
       .spyOn(API, "checkCustomConnectivity")

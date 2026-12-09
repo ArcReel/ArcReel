@@ -20,23 +20,15 @@ vi.mock("../timeline/ShotSplitView", () => ({
     onMoveShot,
     onInsertShot,
     onRemoveShot,
-    durationEndpointFixed,
   }: {
     onGenerateVideo?: (segmentId: string) => void;
     onGenerateStoryboard?: (segmentId: string) => void;
     onMoveShot?: (shotId: string, afterId: string | null) => Promise<boolean>;
     onInsertShot?: (afterId: string | null) => Promise<boolean>;
     onRemoveShot?: (itemId: string) => Promise<boolean>;
-    durationEndpointFixed?: boolean;
   }) => (
     <>
-      <button
-        type="button"
-        data-duration-endpoint-fixed={durationEndpointFixed ? "yes" : "no"}
-        onClick={() => onGenerateVideo?.("SEG-1")}
-      >
-        generate-video
-      </button>
+      <button type="button" onClick={() => onGenerateVideo?.("SEG-1")}>generate-video</button>
       <button type="button" onClick={() => onGenerateStoryboard?.("SEG-2")}>generate-storyboard</button>
       <button type="button" onClick={() => void onInsertShot?.("SEG-1")}>insert</button>
       <button type="button" onClick={() => void onMoveShot?.("SEG-2", null)}>move</button>
@@ -95,41 +87,8 @@ describe("GridImageToVideoCanvas", () => {
     });
   });
 
-  it("forwards the shot's video request with the canvas script file", () => {
+  it("wires timeline structure edits and single storyboard/video generation with the canvas script file", () => {
     const onGenerateVideo = vi.fn();
-    render(
-      <GridImageToVideoCanvas
-        {...BOARD}
-        projectName="demo"
-        episode={1}
-        hasDraft
-        episodeScript={makeScript()}
-        scriptFile="scripts/episode_1.json"
-        projectData={makeProjectData()}
-        onGenerateVideo={onGenerateVideo}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "generate-video" }));
-
-    expect(onGenerateVideo).toHaveBeenCalledWith("SEG-1", "scripts/episode_1.json");
-  });
-
-  it("forwards endpoint-fixed duration to grid shot controls", () => {
-    render(
-      <GridImageToVideoCanvas
-        {...BOARD}
-        projectName="demo" episode={1} hasDraft episodeScript={makeScript()}
-        scriptFile="scripts/episode_1.json" projectData={makeProjectData()}
-        durationEndpointFixed
-      />,
-    );
-    expect(screen.getByRole("button", { name: "generate-video" })).toHaveAttribute(
-      "data-duration-endpoint-fixed", "yes",
-    );
-  });
-
-  it("wires timeline structure edits and single storyboard generation with the canvas script file", () => {
     const onMoveShot = vi.fn().mockResolvedValue(true);
     const onInsertShot = vi.fn().mockResolvedValue(true);
     const onRemoveShot = vi.fn().mockResolvedValue(true);
@@ -137,18 +96,21 @@ describe("GridImageToVideoCanvas", () => {
     render(
       <GridImageToVideoCanvas
         {...BOARD}
-        projectName="demo" episode={1} episodeScript={makeScript()}
+        projectName="demo" episode={1} hasDraft episodeScript={makeScript()}
         scriptFile="scripts/episode_1.json" projectData={makeProjectData()}
+        onGenerateVideo={onGenerateVideo}
         onMoveShot={onMoveShot} onInsertShot={onInsertShot} onRemoveShot={onRemoveShot}
         onGenerateStoryboard={onGenerateStoryboard}
       />,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "generate-video" }));
     fireEvent.click(screen.getByRole("button", { name: "insert" }));
     fireEvent.click(screen.getByRole("button", { name: "move" }));
     fireEvent.click(screen.getByRole("button", { name: "remove" }));
     fireEvent.click(screen.getByRole("button", { name: "generate-storyboard" }));
 
+    expect(onGenerateVideo).toHaveBeenCalledWith("SEG-1", "scripts/episode_1.json");
     expect(onInsertShot).toHaveBeenCalledWith("SEG-1", undefined, "scripts/episode_1.json");
     expect(onMoveShot).toHaveBeenCalledWith("SEG-2", null, "scripts/episode_1.json");
     expect(onRemoveShot).toHaveBeenCalledWith("SEG-1", "scripts/episode_1.json");

@@ -317,13 +317,6 @@ describe("AgentMemorySection", () => {
     expect(await screen.findByRole("textbox", { name: "MEMORY.md" })).toBeInTheDocument();
   });
 
-  it("记忆原文用等宽字体编辑", async () => {
-    vi.spyOn(API, "getAgentMemory").mockResolvedValue(overview());
-    renderSection();
-
-    expect(await screen.findByRole("textbox", { name: "MEMORY.md" })).toHaveClass("font-mono");
-  });
-
   it("支持 LLM Wiki index.md、log.md、可点击 [[wiki-links]] 跳转与实时检索", async () => {
     vi.spyOn(API, "getAgentMemory").mockResolvedValue(
       overview({

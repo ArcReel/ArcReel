@@ -63,13 +63,8 @@ describe("AppRoutes", () => {
     vi.useRealTimers();
   });
 
-  it("redirects root path to /app/projects", async () => {
-    renderAt("/");
-    expect(await screen.findByTestId("projects-page")).toBeInTheDocument();
-  });
-
-  it("redirects /app to /app/projects", async () => {
-    renderAt("/app");
+  it.each(["/", "/app"])("redirects %s to /app/projects", async (path) => {
+    renderAt(path);
     expect(await screen.findByTestId("projects-page")).toBeInTheDocument();
   });
 
@@ -547,12 +542,15 @@ describe("AppRoutes", () => {
     });
   });
 
-  it("redirects unauthenticated nested project URL to top-level /login", async () => {
-    useAuthStore.setState({ isAuthenticated: false, isLoading: false });
-    renderAt("/app/projects/demo");
-    expect(await screen.findByTestId("login-page")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "页面未找到" })).not.toBeInTheDocument();
-  });
+  it.each(["/app/projects", "/app/projects/demo"])(
+    "redirects unauthenticated route %s to top-level /login",
+    async (path) => {
+      useAuthStore.setState({ isAuthenticated: false, isLoading: false });
+      renderAt(path);
+      expect(await screen.findByTestId("login-page")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "页面未找到" })).not.toBeInTheDocument();
+    },
+  );
 
   it("redirects the demo project's settings deep link to global settings", async () => {
     renderAt(`/app/projects/${DEMO_PROJECT_NAME}/settings`);
@@ -585,12 +583,6 @@ describe("AppRoutes", () => {
   it("still renders project settings for a real project", async () => {
     renderAt("/app/projects/demo/settings");
     expect(await screen.findByTestId("project-settings-page")).toBeInTheDocument();
-  });
-
-  it("redirects unauthenticated non-nested protected route to /login", async () => {
-    useAuthStore.setState({ isAuthenticated: false, isLoading: false });
-    renderAt("/app/projects");
-    expect(await screen.findByTestId("login-page")).toBeInTheDocument();
   });
 
   it("ConfigStatusLoader 挂载后拉取配置状态,未初始化时按退避重试", async () => {
