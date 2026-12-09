@@ -1,52 +1,25 @@
-"""图片指令式编辑端点（POST /projects/{name}/edit/image）的请求校验与入队行为。"""
+"""图片指令式编辑端点（POST /projects/{name}/edit/image）的请求校验与真实入队契约。"""
 
 import json
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from httpx2 import ASGITransport, AsyncClient
 from PIL import Image
 
+from lib.artifacts.artifact_activation import forget_current_resource_artifact
 from lib.backends.image_capabilities import builtin_image_snapshot
 from lib.catalog.errors import ModelNotInCatalogError
+from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest
-from tests.fakes import use_generation_queue, use_project_manager
-
-pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-class _FakeQueue:
-    def __init__(self):
-        self.calls = []
-
-    async def enqueue_task(self, **kwargs):
-        self.calls.append(kwargs)
-        return {"task_id": f"task-{len(self.calls)}", "deduped": False}
-
-
-def _project_dict() -> dict:
-    return {
-        "name": "demo",
-        "title": "Demo",
-        "schema_version": 8,
-        "content_mode": "narration",
-        "generation_mode": "storyboard",
-        "style": "anime",
-        "style_description": "anime style",
-        "aspect_ratio": "9:16",
-        "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
-        "characters": {"Alice": {"description": "少女", "character_sheet": "characters/Alice.png"}},
-        "scenes": {"祠堂": {"description": "祠堂", "scene_sheet": "scenes/祠堂.png"}},
-        "props": {"玉佩": {"description": "玉佩", "prop_sheet": "props/玉佩.png"}},
-        "products": {"保温杯": {"description": "保温杯", "product_sheet": "products/保温杯.png"}},
-    }
+from tests.fakes import bind_session_factory, use_generation_queue, use_image_read_bucket, use_project_manager
 
 
 def _script_dict() -> dict:
@@ -54,9 +27,11 @@ def _script_dict() -> dict:
         return {
             "segment_id": resource_id,
             "episode": 1,
+            "duration_seconds": 4,
+            "novel_text": "风吹过旷野。",
             "image_prompt": {
                 "scene": f"scene {resource_id}",
-                "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
+                "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
             },
             "characters_in_segment": [],
             "scenes": [],
@@ -76,25 +51,19 @@ def _script_dict() -> dict:
     }
 
 
-class _FakePM:
-    def __init__(self, project_path: Path):
-        self.project_path = project_path
-        self.project = json.loads((project_path / "project.json").read_text(encoding="utf-8"))
-        self.script = json.loads((project_path / "scripts" / "episode_1.json").read_text(encoding="utf-8"))
-
-    def load_project(self, project_name):
-        return self.project
-
-    def get_project_path(self, project_name):
-        return self.project_path
-
-    def load_script(self, project_name, script_file):
-        return self.script
-
-
-def _prepare_files(tmp_path: Path) -> Path:
-    """按生产形态搭一个项目：schema 当前、剧本已绑定、已落盘的图都登记进产物清单。"""
-    project_path = tmp_path / "projects" / "demo"
+def _prepare_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
+    """按生产形态搭一个真实项目：schema 当前、剧本已绑定、已落盘的图都登记进产物清单。"""
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo", content_mode="narration")
+    pm.create_project_metadata(
+        "demo",
+        title="Demo",
+        style="anime",
+        content_mode="narration",
+        aspect_ratio="9:16",
+        extras={"generation_mode": "storyboard", "style_description": "anime style"},
+    )
+    project_path = pm.get_project_path("demo")
     for subdir in ("storyboards", "characters", "scenes", "props", "products", "scripts", "source", "drafts/episode_1"):
         (project_path / subdir).mkdir(parents=True, exist_ok=True)
     for relative in (
@@ -106,21 +75,37 @@ def _prepare_files(tmp_path: Path) -> Path:
         "products/保温杯.png",
     ):
         Image.new("RGB", (4, 4)).save(project_path / relative)
-    project = _project_dict()
-    project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
-    (project_path / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    pm.update_project(
+        "demo",
+        lambda p: p.update(
+            episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}],
+            characters={"Alice": {"description": "少女", "character_sheet": "characters/Alice.png"}},
+            scenes={"祠堂": {"description": "祠堂", "scene_sheet": "scenes/祠堂.png"}},
+            props={"玉佩": {"description": "玉佩", "prop_sheet": "props/玉佩.png"}},
+            products={"保温杯": {"description": "保温杯", "product_sheet": "products/保温杯.png"}},
+        ),
+    )
     (project_path / "scripts" / "episode_1.json").write_text(json.dumps(_script_dict()), encoding="utf-8")
     (project_path / "source" / "episode_1.txt").write_text("原文", encoding="utf-8")
     (project_path / "drafts" / "episode_1" / "script_plan_segments.json").write_text(
         json.dumps({"episode": 1, "segments": []}), encoding="utf-8"
     )
     activate_project_manifest(project_path)
-    return project_path
+    return pm, project_path
 
 
-def _client(monkeypatch, fake_pm, fake_queue, *, i2i_ready=True, resolve_error: Exception | None = None):
-    use_project_manager(monkeypatch, fake_pm)
-    use_generation_queue(monkeypatch, fake_queue)
+def _build_app(
+    monkeypatch,
+    pm: ProjectManager,
+    db_factory,
+    *,
+    i2i_ready: bool = True,
+    resolve_error: Exception | None = None,
+) -> tuple[FastAPI, GenerationQueue]:
+    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
+    bind_session_factory(monkeypatch, db_factory)
+    use_project_manager(monkeypatch, pm)
+    use_generation_queue(monkeypatch, queue)
 
     async def _resolve(self, project, bucket, *, payload=None):
         assert bucket == "i2i"
@@ -130,126 +115,86 @@ def _client(monkeypatch, fake_pm, fake_queue, *, i2i_ready=True, resolve_error: 
             raise ValueError("未找到可用的 image 供应商")
         return builtin_image_snapshot("gemini-aistudio", "gemini-3-pro-image")
 
-    from tests.fakes import use_image_read_bucket
-
     use_image_read_bucket(monkeypatch, _resolve)
 
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app, raise_server_exceptions=False)
+    return app, queue
 
 
 class TestEditImageEnqueue:
-    def test_asset_types_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
+    async def test_asset_types_and_storyboards_enqueue_real_sqlite_tasks(self, tmp_path, monkeypatch, db_factory):
+        pm, _project_path = _prepare_project(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        cases = [("character", "Alice"), ("scene", "祠堂"), ("prop", "玉佩"), ("product", "保温杯")]
-        with client:
-            for i, (resource_type, resource_id) in enumerate(cases):
-                resp = client.post(
+        asset_cases = [("character", "Alice"), ("scene", "祠堂"), ("prop", "玉佩"), ("product", "保温杯")]
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for resource_type, resource_id in asset_cases:
+                resp = await client.post(
                     "/api/v1/projects/demo/edit/image",
                     json={"resource_type": resource_type, "resource_id": resource_id, "instruction": "把头发改成红色"},
                 )
                 assert resp.status_code == 200, f"{resource_type}: {resp.text}"
                 body = resp.json()
                 assert body["success"] is True
-                assert body["task_id"] == f"task-{i + 1}"
+                assert body["deduped"] is False
+                stored = await queue.get_task(body["task_id"])
+                assert stored is not None
+                assert stored["task_type"] == "image_edit"
+                assert stored["media_type"] == "image"
+                assert stored["resource_id"] == resource_id
+                assert stored["source"] == "webui"
+                assert stored["provider_id"] == "gemini-aistudio"
+                assert stored["payload"]["resource_type"] == resource_type
+                assert stored["payload"]["prompt"] == "把头发改成红色"
 
-                call = fake_queue.calls[i]
-                assert call["task_type"] == "image_edit"
-                assert call["media_type"] == "image"
-                assert call["resource_id"] == resource_id
-                assert call["source"] == "webui"
-                assert call["resource_type"] == resource_type
-                assert call["payload"]["resource_type"] == resource_type
-                assert call["payload"]["prompt"] == "把头发改成红色"
-                assert call["provider_id"] == "gemini-aistudio"
+            for resource_id, instruction in (("E1S01", "去掉背景里的路人"), ("E1S02", "调亮光线")):
+                resp = await client.post(
+                    "/api/v1/projects/demo/edit/image",
+                    json={
+                        "resource_type": "storyboard",
+                        "resource_id": resource_id,
+                        "instruction": instruction,
+                        "script_file": "episode_1.json",
+                    },
+                )
+                assert resp.status_code == 200, resp.text
+                body = resp.json()
+                assert body["deduped"] is False
+                stored = await queue.get_task(body["task_id"])
+                assert stored is not None
+                assert stored["task_type"] == "image_edit"
+                assert stored["script_file"] == "episode_1.json"
+                assert stored["payload"]["script_file"] == "episode_1.json"
+                assert stored["payload"]["resource_type"] == "storyboard"
 
-    def test_storyboard_enqueue_success_carries_script_file(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={
-                    "resource_type": "storyboard",
-                    "resource_id": "E1S01",
-                    "instruction": "去掉背景里的路人",
-                    "script_file": "episode_1.json",
-                },
-            )
-            assert resp.status_code == 200, resp.text
-            call = fake_queue.calls[0]
-            assert call["task_type"] == "image_edit"
-            assert call["script_file"] == "episode_1.json"
-            assert call["payload"]["script_file"] == "episode_1.json"
-            assert call["payload"]["resource_type"] == "storyboard"
-
-    def test_storyboard_pointer_path_accepted(self, tmp_path, monkeypatch):
-        """generated_assets.storyboard_image 指向非 canonical 路径（旧宫格项目）也可编辑。"""
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={
-                    "resource_type": "storyboard",
-                    "resource_id": "E1S02",
-                    "instruction": "调亮光线",
-                    "script_file": "episode_1.json",
-                },
-            )
-            assert resp.status_code == 200, resp.text
+        assert (await queue.list_tasks(project_name="demo"))["total"] == 6
 
 
 class TestEditImageValidation:
-    def test_active_asset_without_a_manifest_claim_is_not_enqueued(self, tmp_path, monkeypatch):
-        from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
+    async def test_active_asset_without_a_manifest_claim_is_not_enqueued(self, tmp_path, monkeypatch, db_factory):
+        pm, project_path = _prepare_project(tmp_path)
+        forget_current_resource_artifact(project_path, resource_type="characters", resource_id="Alice")
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        comparisons = []
-
-        class _Currency:
-            def compare(self, key, *, artifact_path):
-                comparisons.append((key, artifact_path))
-                return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=artifact_path)
-
-            def resolve_usable_entry(self, key, *, artifact_path):
-                self.compare(key, artifact_path=artifact_path)
-                return
-
-        monkeypatch.setattr(generate, "active_artifact_currency_resolver", lambda *_args: _Currency())
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/edit/image",
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "换发色"},
             )
 
         assert response.status_code == 400, response.text
-        assert comparisons == [(ArtifactKey.asset_sheet("character", "Alice"), "characters/Alice.png")]
-        assert fake_queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_active_storyboard_rejects_an_unbound_script_before_enqueue(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["episodes"] = []
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    async def test_active_storyboard_rejects_an_unbound_script_before_enqueue(self, tmp_path, monkeypatch, db_factory):
+        pm, _project_path = _prepare_project(tmp_path)
+        pm.update_project("demo", lambda p: p.update(episodes=[]))
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/edit/image",
                 json={
                     "resource_type": "storyboard",
@@ -261,160 +206,91 @@ class TestEditImageValidation:
 
         assert response.status_code == 400, response.text
         assert response.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
-        assert fake_queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_resource_type_whitelist_400(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
+    @pytest.mark.parametrize(
+        ("body", "expected_status"),
+        [
+            ({"resource_type": "grid", "resource_id": "g1", "instruction": "x"}, 400),
+            ({"resource_type": "character", "resource_id": "Alice", "instruction": "   "}, 400),
+            ({"resource_type": "storyboard", "resource_id": "E1S01", "instruction": "x"}, 400),
+            ({"resource_type": "storyboard", "resource_id": "E1S01", "instruction": "x", "script_file": "   "}, 400),
+            (
+                {
+                    "resource_type": "storyboard",
+                    "resource_id": "E1S03",
+                    "instruction": "x",
+                    "script_file": "episode_1.json",
+                },
+                400,
+            ),
+            ({"resource_type": "character", "resource_id": "不存在", "instruction": "x"}, 404),
+            (
+                {
+                    "resource_type": "storyboard",
+                    "resource_id": "E9S99",
+                    "instruction": "x",
+                    "script_file": "episode_1.json",
+                },
+                404,
+            ),
+        ],
+    )
+    async def test_invalid_or_missing_targets_reject_with_zero_tasks(
+        self, tmp_path, monkeypatch, db_factory, body, expected_status
+    ):
+        pm, _project_path = _prepare_project(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            resp = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post("/api/v1/projects/demo/edit/image", json=body)
+
+        assert resp.status_code == expected_status, resp.text
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
+
+    async def test_missing_sheet_pointer_or_disk_file_rejects_with_zero_tasks(self, tmp_path, monkeypatch, db_factory):
+        pm, project_path = _prepare_project(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            (project_path / "characters" / "Alice.png").unlink()
+            missing_file = await client.post(
                 "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "grid", "resource_id": "g1", "instruction": "x"},
+                json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
             )
-            assert resp.status_code == 400
-            assert fake_queue.calls == []
+            assert missing_file.status_code == 400
 
-    def test_blank_instruction_400(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
-
-        with client:
-            resp = client.post(
+            pm.update_project("demo", lambda p: p["characters"]["Alice"].update(character_sheet=""))
+            empty_pointer = await client.post(
                 "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "Alice", "instruction": "   "},
+                json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
             )
-            assert resp.status_code == 400
-            assert fake_queue.calls == []
+            assert empty_pointer.status_code == 400
 
-    def test_storyboard_requires_script_file_400(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "storyboard", "resource_id": "E1S01", "instruction": "x"},
-            )
-            assert resp.status_code == 400
-            assert fake_queue.calls == []
+    async def test_i2i_unavailable_and_retired_catalog_model_reject_with_zero_tasks(
+        self, tmp_path, monkeypatch, db_factory
+    ):
+        pm, _project_path = _prepare_project(tmp_path)
+        app_unavail, queue = _build_app(monkeypatch, pm, db_factory, i2i_ready=False)
 
-    def test_storyboard_blank_script_file_400(self, tmp_path, monkeypatch):
-        """script_file 为纯空白字符串时应等同未提供，不能绕过必填校验。"""
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "storyboard", "resource_id": "E1S01", "instruction": "x", "script_file": "   "},
-            )
-            assert resp.status_code == 400
-            assert fake_queue.calls == []
-
-    def test_i2i_unavailable_400_no_task(self, tmp_path, monkeypatch):
-        """i2i 槽解析不出供应商：入队前 fail-fast，不创建任务。"""
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue, i2i_ready=False)
-
-        with client:
-            resp = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app_unavail), base_url="http://test") as client:
+            resp = await client.post(
                 "/api/v1/projects/demo/edit/image",
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
             )
             assert resp.status_code == 400, resp.text
-            assert fake_queue.calls == []
 
-    def test_model_not_in_catalog_asks_to_reselect(self, tmp_path, monkeypatch):
-        """项目引用的图片模型已不在供应商清单中：要求重新选择模型，不说成「i2i 不可用」，不创建任务。"""
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
         error = ModelNotInCatalogError(provider_id="openai", model_id="gpt-image-retired", media_type="image")
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue, resolve_error=error)
-
-        with client:
-            resp = client.post(
+        app_retired, queue = _build_app(monkeypatch, pm, db_factory, resolve_error=error)
+        async with AsyncClient(transport=ASGITransport(app=app_retired), base_url="http://test") as client:
+            resp = await client.post(
                 "/api/v1/projects/demo/edit/image",
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
                 headers={"Accept-Language": "en"},
             )
             assert resp.status_code == 400, resp.text
             assert "re-select a model" in resp.json()["detail"]
-            assert fake_queue.calls == []
 
-    def test_no_current_image_400(self, tmp_path, monkeypatch):
-        """目标资源无 current 图（sheet 未设置 / 分镜图文件不存在）时拒绝入队。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["characters"]["Alice"]["character_sheet"] = ""
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
-            )
-            assert resp.status_code == 400
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={
-                    "resource_type": "storyboard",
-                    "resource_id": "E1S03",
-                    "instruction": "x",
-                    "script_file": "episode_1.json",
-                },
-            )
-            assert resp.status_code == 400
-            assert fake_queue.calls == []
-
-    def test_sheet_file_missing_on_disk_400(self, tmp_path, monkeypatch):
-        """sheet 字段有值但文件不在磁盘上：同样按无 current 图拒绝。"""
-        project_path = _prepare_files(tmp_path)
-        (project_path / "characters" / "Alice.png").unlink()
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
-            )
-            assert resp.status_code == 400
-            assert fake_queue.calls == []
-
-    def test_asset_not_found_404(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "不存在", "instruction": "x"},
-            )
-            assert resp.status_code == 404
-            assert fake_queue.calls == []
-
-    def test_segment_not_found_404(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, _FakePM(project_path), fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={
-                    "resource_type": "storyboard",
-                    "resource_id": "E9S99",
-                    "instruction": "x",
-                    "script_file": "episode_1.json",
-                },
-            )
-            assert resp.status_code == 404
-            assert fake_queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []

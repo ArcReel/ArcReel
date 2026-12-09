@@ -6,10 +6,9 @@
 
 import json
 from collections.abc import Generator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -17,13 +16,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.service import ConfigService
-from lib.custom_provider.endpoints import (
-    ENDPOINT_REGISTRY,
-    EndpointSpec,
-    declarative_endpoint_spec,
-    get_endpoint_spec,
-)
-from tests.factories import custom_endpoint_definition
+from lib.custom_provider.endpoints import ENDPOINT_REGISTRY, declarative_endpoint_spec
+from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
+from lib.project.project_manager import ProjectManager
+from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.fakes import use_project_manager
 from tests.http_capture import capture_http, only_request
 
@@ -44,7 +40,7 @@ def custom_providers_client(custom_providers_app) -> Generator[TestClient]:
 
 
 class TestCreateProvider:
-    def test_returns_201(self, custom_providers_client: TestClient):
+    def test_create_returns_201_and_masked_structure(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
             "/api/v1/custom-providers",
             json={
@@ -62,6 +58,15 @@ class TestCreateProvider:
             },
         )
         assert resp.status_code == 201
+        body = resp.json()
+        assert body["display_name"] == "Test Provider"
+        assert body["discovery_format"] == "openai"
+        assert body["base_url"] == "https://api.example.com/v1"
+        assert "sk-test-key-12345678" not in body["api_key_masked"]
+        assert body["api_key_masked"].startswith("sk-t")
+        assert len(body["models"]) == 1
+        assert body["models"][0]["model_id"] == "gpt-4"
+        assert "created_at" in body
 
     @pytest.mark.parametrize("model_id", [".", "..", "a/../b", "a/./b"])
     def test_rejects_model_id_with_dot_segment(self, custom_providers_client: TestClient, model_id: str):
@@ -76,33 +81,7 @@ class TestCreateProvider:
             },
         )
         assert resp.status_code == 422
-
-    def test_response_structure(self, custom_providers_client: TestClient):
-        resp = custom_providers_client.post(
-            "/api/v1/custom-providers",
-            json={
-                "display_name": "Test Provider",
-                "discovery_format": "openai",
-                "base_url": "https://api.example.com/v1",
-                "api_key": "sk-test-key-12345678",
-                "models": [
-                    {
-                        "model_id": "gpt-4",
-                        "display_name": "GPT-4",
-                        "endpoint": "openai-chat",
-                    }
-                ],
-            },
-        )
-        body = resp.json()
-        assert body["display_name"] == "Test Provider"
-        assert body["discovery_format"] == "openai"
-        assert body["base_url"] == "https://api.example.com/v1"
-        assert "sk-test-key-12345678" not in body["api_key_masked"]
-        assert body["api_key_masked"].startswith("sk-t")
-        assert len(body["models"]) == 1
-        assert body["models"][0]["model_id"] == "gpt-4"
-        assert "created_at" in body
+        assert custom_providers_client.get("/api/v1/custom-providers").json() == {"providers": []}
 
     def test_create_without_models(self, custom_providers_client: TestClient):
         resp = custom_providers_client.post(
@@ -783,39 +762,37 @@ class TestDeleteProviderCleansGlobalSettings:
 class TestDeleteProviderCleansProjectRefs:
     """删除 provider 时应清理项目级 project.json 中的悬空引用。"""
 
-    def test_project_refs_cleaned_on_delete(self, custom_providers_client: TestClient, monkeypatch):
+    def test_project_refs_cleaned_on_delete(self, custom_providers_client: TestClient, monkeypatch, tmp_path: Path):
         resp = custom_providers_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD)
         pid = resp.json()["id"]
         prefix = f"custom-{pid}/"
 
-        mock_pm = MagicMock()
-        mock_pm.list_projects.return_value = ["project-a"]
-        project_data = {"text_backend_complex": f"{prefix}gpt-4o", "title": "Test"}
-        mock_pm.load_project.return_value = project_data
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("project-a")
+        pm.create_project_metadata("project-a", "Test")
+        meta = pm.load_project("project-a")
+        meta.update(
+            {
+                "text_backend_complex": f"{prefix}gpt-4o",
+                "default_text_backend": f"{prefix}gpt-4o-mini",
+                "video_backend": f"{prefix}sora-2",
+                "audio_backend": f"{prefix}tts-1",
+                "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image-preview",
+            }
+        )
+        pm.save_project("project-a", meta)
 
-        use_project_manager(monkeypatch, mock_pm)
+        use_project_manager(monkeypatch, pm)
         del_resp = custom_providers_client.delete(f"/api/v1/custom-providers/{pid}")
         assert del_resp.status_code == 204
 
-        mock_pm.update_project.assert_called_once()
-        call_args = mock_pm.update_project.call_args
-        assert call_args[0][0] == "project-a"
-        mutate_fn = call_args[0][1]
-        test_proj = {
-            "text_backend_complex": f"{prefix}gpt-4o",
-            "default_text_backend": f"{prefix}gpt-4o-mini",
-            "video_backend": f"{prefix}sora-2",
-            "audio_backend": f"{prefix}tts-1",
-            "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image-preview",
-            "title": "Test",
-        }
-        mutate_fn(test_proj)
-        assert "text_backend_complex" not in test_proj
-        assert "default_text_backend" not in test_proj
-        assert "video_backend" not in test_proj
-        assert "audio_backend" not in test_proj
-        assert test_proj["image_provider_t2i"].startswith("gemini-aistudio/")
-        assert test_proj["title"] == "Test"
+        reloaded = pm.load_project("project-a")
+        assert "text_backend_complex" not in reloaded
+        assert "default_text_backend" not in reloaded
+        assert "video_backend" not in reloaded
+        assert "audio_backend" not in reloaded
+        assert reloaded["image_provider_t2i"].startswith("gemini-aistudio/")
+        assert reloaded["title"] == "Test"
 
 
 class TestFullUpdateCleansStaleModelRefs:
@@ -915,6 +892,7 @@ class TestUnknownEndpointRejected:
         )
         assert resp.status_code == 422
         assert "unknown endpoint" in resp.text
+        assert custom_providers_client.get("/api/v1/custom-providers").json() == {"providers": []}
 
 
 class TestDuplicateModelIdRejected:
@@ -1116,37 +1094,7 @@ class TestValidateBackendValueCustomPrefix:
 
 
 class TestDuplicateDefaultRejected:
-    """同一 media_type 下最多只能有一个 is_default=True 的模型。"""
-
-    def test_create_with_duplicate_defaults(self, custom_providers_client: TestClient):
-        """创建供应商时同一 media_type 有两个 is_default=true 的模型，期望 422。"""
-        resp = custom_providers_client.post(
-            "/api/v1/custom-providers",
-            json={
-                "display_name": "Dup Default Provider",
-                "discovery_format": "openai",
-                "base_url": "https://api.example.com/v1",
-                "api_key": "sk-dup-default-1234",
-                "models": [
-                    {
-                        "model_id": "text-a",
-                        "display_name": "Text A",
-                        "endpoint": "openai-chat",
-                        "is_default": True,
-                        "is_enabled": True,
-                    },
-                    {
-                        "model_id": "text-b",
-                        "display_name": "Text B",
-                        "endpoint": "openai-chat",
-                        "is_default": True,
-                        "is_enabled": True,
-                    },
-                ],
-            },
-        )
-        assert resp.status_code == 422
-        assert "默认模型" in resp.json()["detail"]
+    """不同 media_type 各设一个默认允许；同 media_type 冲突由下方参数化契约统一覆盖。"""
 
     def test_single_default_per_type_allowed(self, custom_providers_client: TestClient):
         """不同 media_type 各一个 default，期望 201 成功。"""
@@ -1379,30 +1327,7 @@ class TestResolutionField:
         assert resp.json()["models"][0]["resolution"] is None
 
 
-@pytest.mark.asyncio
-async def test_create_provider_with_unknown_endpoint_returns_422(custom_providers_client):
-    payload = {
-        "display_name": "X",
-        "discovery_format": "openai",
-        "base_url": "https://x",
-        "api_key": "k",
-        "models": [
-            {
-                "model_id": "claude-4",
-                "display_name": "Claude 4",
-                "endpoint": "acme-unknown",
-                "is_default": False,
-                "is_enabled": True,
-            }
-        ],
-    }
-    resp = custom_providers_client.post("/api/v1/custom-providers", json=payload)
-    assert resp.status_code == 422
-    assert "unknown_endpoint" in resp.text or "acme-unknown" in resp.text
-
-
-@pytest.mark.asyncio
-async def test_create_provider_unknown_discovery_format_returns_422(custom_providers_client):
+def test_create_provider_unknown_discovery_format_returns_422(custom_providers_client):
     payload = {
         "display_name": "X",
         "discovery_format": "newapi",
@@ -1412,39 +1337,10 @@ async def test_create_provider_unknown_discovery_format_returns_422(custom_provi
     }
     resp = custom_providers_client.post("/api/v1/custom-providers", json=payload)
     assert resp.status_code == 422
+    assert custom_providers_client.get("/api/v1/custom-providers").json() == {"providers": []}
 
 
-@pytest.mark.asyncio
-async def test_default_conflict_grouped_by_endpoint_media(custom_providers_client):
-    """两条 endpoint 不同但推算 media_type 相同的模型不能同时 is_default。"""
-    payload = {
-        "display_name": "X",
-        "discovery_format": "openai",
-        "base_url": "https://x",
-        "api_key": "k",
-        "models": [
-            {
-                "model_id": "gpt-4o",
-                "display_name": "a",
-                "endpoint": "openai-chat",
-                "is_default": True,
-                "is_enabled": True,
-            },
-            {
-                "model_id": "gemini-2.5",
-                "display_name": "b",
-                "endpoint": "gemini-generate",
-                "is_default": True,
-                "is_enabled": True,
-            },
-        ],
-    }
-    resp = custom_providers_client.post("/api/v1/custom-providers", json=payload)
-    assert resp.status_code == 422
-
-
-@pytest.mark.asyncio
-async def test_split_image_endpoints_may_both_be_default(custom_providers_client):
+def test_split_image_endpoints_may_both_be_default(custom_providers_client):
     """同 provider 内 -generations 与 -edits 两条都设默认 → 允许（capability 不交叠）。"""
     payload = {
         "display_name": "X",
@@ -1474,177 +1370,135 @@ async def test_split_image_endpoints_may_both_be_default(custom_providers_client
     assert defaults == {"m1": True, "m2": True}
 
 
-def _builtin_specs(models) -> dict[str, EndpointSpec]:
-    """内置端点的 spec 表，形状与 `_resolve_model_endpoint_specs` 的产出一致。"""
-    return {m.endpoint: get_endpoint_spec(m.endpoint) for m in models}
+async def _store_custom_endpoint(session_factory, definition: dict[str, Any], *, media_type: str) -> str:
+    defn = {**definition, "media_type": media_type}
+    async with session_factory() as session:
+        row = await CustomEndpointRepository(session).create(
+            definition=defn,
+            kind=str(defn["kind"]),
+            schema_version=str(defn["schema_version"]),
+            media_type=media_type,
+            display_name=str(defn["meta"]["name"]),
+        )
+        await session.commit()
+        return f"ce-{row.id}"
 
 
-def _custom_endpoint_spec(key: str, media_type: str) -> EndpointSpec:
-    """一条 ce- 端点的 spec，媒体类型按需改写——键前缀推不出媒体类型，只能由 spec 带过来。"""
-    spec = declarative_endpoint_spec(key, custom_endpoint_definition(), source="custom")
-    return replace(spec, media_type=media_type)
-
-
-def test_check_unique_defaults_reads_the_media_type_from_the_resolved_spec():
-    """两条 ce- 默认模型冲不冲突，取决于 spec 的媒体类型，而不是键前缀。"""
-    from fastapi import HTTPException
-
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
-
-    models = [
-        ModelInput(model_id="m1", display_name="m1", endpoint="ce-7", is_default=True),
-        ModelInput(model_id="m2", display_name="m2", endpoint="ce-8", is_default=True),
-    ]
-
-    def t(key, **params):
-        return f"{key}:{params}"
-
-    same_lane = {"ce-7": _custom_endpoint_spec("ce-7", "audio"), "ce-8": _custom_endpoint_spec("ce-8", "audio")}
-    with pytest.raises(HTTPException) as excinfo:
-        _check_unique_defaults(models, same_lane, t)
-    assert excinfo.value.status_code == 422
-
-    split_lanes = {"ce-7": _custom_endpoint_spec("ce-7", "audio"), "ce-8": _custom_endpoint_spec("ce-8", "video")}
-    _check_unique_defaults(models, split_lanes, t)
-
-
-def test_check_unique_defaults_refuses_two_image_defaults_that_declare_no_capabilities():
-    """能力集为空的图像端点分不开彼此：两条这样的默认放过去，取默认模型时会一次查出两行。
-
-    ``ce-`` 端点的能力位内置查表查不到，此前整条被跳过，于是这类默认从不参与互斥校验。
-    """
-    from fastapi import HTTPException
-
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
-
-    models = [
-        ModelInput(model_id="m1", display_name="m1", endpoint="ce-7", is_default=True),
-        ModelInput(model_id="m2", display_name="m2", endpoint="ce-8", is_default=True),
-    ]
-    specs = {"ce-7": _custom_endpoint_spec("ce-7", "image"), "ce-8": _custom_endpoint_spec("ce-8", "image")}
-
-    def t(key, **params):
-        return f"{key}:{params}"
-
-    with pytest.raises(HTTPException) as excinfo:
-        _check_unique_defaults(models, specs, t)
-
-    assert excinfo.value.status_code == 422
-
-
-def _comfyui_image_spec(key: str, *, reference_slots: int) -> EndpointSpec:
-    """一条 ComfyUI 图像端点的 spec：参考图格子决定它落在 t2i 还是 i2i 那一格。"""
-    from lib.custom_provider.endpoints import comfyui_endpoint_spec
-    from tests.factories import comfyui_endpoint_definition
-
+def _comfyui_image_definition(*, reference_slots: int) -> dict[str, Any]:
     definition = comfyui_endpoint_definition(media_type="image")
     if reference_slots:
         definition["workflow"]["20"] = {"class_type": "LoadImage", "inputs": {"image": "draft.png"}}
         definition["bindings"]["reference_images"] = [
             {"node": "20", "input": "image", "class_type": "LoadImage"}
         ] * reference_slots
-    return comfyui_endpoint_spec(key, definition)
+    return definition
 
 
-def test_check_unique_defaults_separates_two_comfyui_image_endpoints_by_capability():
-    """一份文生图 workflow 与一份图生图 workflow 各设默认：能力集不相交，互不冲突。"""
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
-
-    models = [
-        ModelInput(model_id="t2i", display_name="t2i", endpoint="ce-7", is_default=True),
-        ModelInput(model_id="i2i", display_name="i2i", endpoint="ce-8", is_default=True),
-    ]
-    specs = {
-        "ce-7": _comfyui_image_spec("ce-7", reference_slots=0),
-        "ce-8": _comfyui_image_spec("ce-8", reference_slots=1),
+def _post_default_models(client: TestClient, endpoints: list[str], *, discovery_format: str = "openai"):
+    payload = {
+        "display_name": "Defaults Provider",
+        "discovery_format": discovery_format,
+        "base_url": "https://relay.example.com/v1",
+        "api_key": "sk-test",
+        "models": [
+            {
+                "model_id": f"m{i}",
+                "display_name": f"m{i}",
+                "endpoint": ep,
+                "is_default": True,
+                "is_enabled": True,
+            }
+            for i, ep in enumerate(endpoints, start=1)
+        ],
     }
-
-    _check_unique_defaults(models, specs, lambda key, **params: key)
-
-
-def test_check_unique_defaults_rejects_two_comfyui_text_to_image_defaults():
-    """两份都只会文生图：同一格里两个默认，取默认模型时会一次查出两行。"""
-    from fastapi import HTTPException
-
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
-
-    models = [
-        ModelInput(model_id="m1", display_name="m1", endpoint="ce-7", is_default=True),
-        ModelInput(model_id="m2", display_name="m2", endpoint="ce-8", is_default=True),
-    ]
-    specs = {
-        "ce-7": _comfyui_image_spec("ce-7", reference_slots=0),
-        "ce-8": _comfyui_image_spec("ce-8", reference_slots=0),
-    }
-
-    with pytest.raises(HTTPException) as excinfo:
-        _check_unique_defaults(models, specs, lambda key, **params: f"{key}:{params}")
-
-    assert excinfo.value.status_code == 422
+    return client.post("/api/v1/custom-providers", json=payload)
 
 
-def test_check_unique_defaults_allows_one_image_default_without_capabilities():
-    """一条这样的默认没有分不开的对象，照常放行。"""
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
-
-    models = [ModelInput(model_id="m1", display_name="m1", endpoint="ce-7", is_default=True)]
-
-    _check_unique_defaults(models, {"ce-7": _custom_endpoint_spec("ce-7", "image")}, lambda key, **params: key)
-
-
-def test_check_unique_defaults_rejects_two_generations_defaults():
-    """同 provider 内两条 -generations 都设默认 → 422。"""
-    from fastapi import HTTPException
-
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
-
-    models = [
-        ModelInput(model_id="m1", display_name="m1", endpoint="openai-images-generations", is_default=True),
-        ModelInput(model_id="m2", display_name="m2", endpoint="openai-images-generations", is_default=True),
-    ]
-
-    def t(key, **params):
-        return f"{key}:{params}"
-
-    with pytest.raises(HTTPException) as excinfo:
-        _check_unique_defaults(models, _builtin_specs(models), t)
-    assert excinfo.value.status_code == 422
+@pytest.mark.parametrize(
+    "endpoints",
+    [
+        ["openai-chat", "openai-chat"],
+        ["openai-chat", "gemini-generate"],
+        ["openai-images-generations", "openai-images-generations"],
+        ["openai-images", "openai-images-generations"],
+    ],
+    ids=[
+        "two-same-text-defaults",
+        "two-cross-endpoint-text-defaults",
+        "two-generations-defaults",
+        "wildcard-and-split-defaults",
+    ],
+)
+def test_builtin_endpoint_conflicting_defaults_return_422_and_persist_nothing(
+    custom_providers_client: TestClient, endpoints: list[str]
+):
+    resp = _post_default_models(custom_providers_client, endpoints)
+    assert resp.status_code == 422, resp.text
+    assert "默认模型" in resp.json()["detail"]
+    assert custom_providers_client.get("/api/v1/custom-providers").json() == {"providers": []}
 
 
-def test_check_unique_defaults_rejects_wildcard_with_split():
-    """通配 + -generations 同时默认 → 不允许（通配占 T2I 槽与 -generations 冲突）。"""
-    from fastapi import HTTPException
+async def test_custom_endpoint_default_uniqueness_uses_resolved_media_type(
+    custom_providers_client: TestClient, custom_providers_app_session_factory
+):
+    audio_a = await _store_custom_endpoint(
+        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="audio"
+    )
+    audio_b = await _store_custom_endpoint(
+        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="audio"
+    )
+    video_c = await _store_custom_endpoint(
+        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="video"
+    )
 
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
+    same_lane = _post_default_models(custom_providers_client, [audio_a, audio_b])
+    assert same_lane.status_code == 422, same_lane.text
+    assert custom_providers_client.get("/api/v1/custom-providers").json() == {"providers": []}
 
-    models = [
-        ModelInput(model_id="m1", display_name="m1", endpoint="openai-images", is_default=True),
-        ModelInput(model_id="m2", display_name="m2", endpoint="openai-images-generations", is_default=True),
-    ]
-
-    def t(key, **params):
-        return f"{key}:{params}"
-
-    with pytest.raises(HTTPException):
-        _check_unique_defaults(models, _builtin_specs(models), t)
+    split_lanes = _post_default_models(custom_providers_client, [audio_a, video_c])
+    assert split_lanes.status_code == 201, split_lanes.text
+    assert {m["model_id"]: m["is_default"] for m in split_lanes.json()["models"]} == {"m1": True, "m2": True}
 
 
-def test_check_unique_defaults_text_still_media_type_exclusive():
-    """text/video 维持旧规则：同一 media_type 只能有一个默认。"""
-    from fastapi import HTTPException
+async def test_custom_image_endpoint_without_capabilities_allows_one_default_but_rejects_two(
+    custom_providers_client: TestClient, custom_providers_app_session_factory
+):
+    img_a = await _store_custom_endpoint(
+        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="image"
+    )
+    img_b = await _store_custom_endpoint(
+        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="image"
+    )
 
-    from server.routers.providers.custom_providers import ModelInput, _check_unique_defaults
+    two = _post_default_models(custom_providers_client, [img_a, img_b])
+    assert two.status_code == 422, two.text
+    assert custom_providers_client.get("/api/v1/custom-providers").json() == {"providers": []}
 
-    models = [
-        ModelInput(model_id="m1", display_name="m1", endpoint="openai-chat", is_default=True),
-        ModelInput(model_id="m2", display_name="m2", endpoint="gemini-generate", is_default=True),
-    ]
+    one = _post_default_models(custom_providers_client, [img_a])
+    assert one.status_code == 201, one.text
+    assert [m["is_default"] for m in one.json()["models"]] == [True]
 
-    def t(key, **params):
-        return f"{key}:{params}"
 
-    with pytest.raises(HTTPException):
-        _check_unique_defaults(models, _builtin_specs(models), t)
+async def test_comfyui_image_endpoint_defaults_separate_by_t2i_and_i2i_capabilities(
+    custom_providers_client: TestClient, custom_providers_app_session_factory
+):
+    t2i_a = await _store_custom_endpoint(
+        custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=0), media_type="image"
+    )
+    t2i_b = await _store_custom_endpoint(
+        custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=0), media_type="image"
+    )
+    i2i = await _store_custom_endpoint(
+        custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=1), media_type="image"
+    )
+
+    both_t2i = _post_default_models(custom_providers_client, [t2i_a, t2i_b], discovery_format="comfyui")
+    assert both_t2i.status_code == 422, both_t2i.text
+    assert custom_providers_client.get("/api/v1/custom-providers").json() == {"providers": []}
+
+    split_caps = _post_default_models(custom_providers_client, [t2i_a, i2i], discovery_format="comfyui")
+    assert split_caps.status_code == 201, split_caps.text
+    assert {m["model_id"]: m["is_default"] for m in split_caps.json()["models"]} == {"m1": True, "m2": True}
 
 
 class TestProviderSecretReadback:

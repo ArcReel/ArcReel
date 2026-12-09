@@ -5,21 +5,22 @@ import asyncio
 import pytest
 
 from lib.config.service import ConfigService
+from lib.project.project_manager import ProjectManager
 from tests.integration.server.routers.projects_router_support import (
-    _FakePM,
     build_projects_client,
+    create_real_project,
 )
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 class TestProjectsRouter:
-    def test_create_project_with_style_template_id_expands_prompt(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
+    def test_create_project_persists_style_models_durations_and_ignores_legacy_fields(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path)
+        client = build_projects_client(monkeypatch, pm)
 
         with client:
-            resp = client.post(
+            tpl = client.post(
                 "/api/v1/projects",
                 json={
                     "generation_mode": "storyboard",
@@ -28,35 +29,25 @@ class TestProjectsRouter:
                     "style_template_id": "live_premium_drama",
                     "content_mode": "drama",
                     "aspect_ratio": "9:16",
+                    "episode_target_duration": 120,
+                    "speech_rate_units_per_second": 6.5,
+                    "grid_storyboard": True,
+                    "model_settings": {"gemini-aistudio/veo-3.1-lite-generate-preview": {"resolution": "720p"}},
                 },
             )
-            assert resp.status_code == 200
-            data = fake_pm.project_data["tpl-1"]
+            assert tpl.status_code == 200
+            assert tpl.json()["project"]["model_settings"] == {
+                "gemini-aistudio/veo-3.1-lite-generate-preview": {"resolution": "720p"}
+            }
+            data = pm.load_project("tpl-1")
             assert data["style_template_id"] == "live_premium_drama"
             assert "真人电视剧" in data["style"] or "精品短剧" in data["style"]
+            assert data["episode_target_duration"] == 120
+            assert data["speech_rate_units_per_second"] == 6.5
+            assert data["grid_storyboard"] is True
+            assert data["model_settings"]["gemini-aistudio/veo-3.1-lite-generate-preview"]["resolution"] == "720p"
 
-    def test_create_project_with_unknown_template_id_returns_400(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "坏模版",
-                    "name": "bad-1",
-                    "style_template_id": "no_such",
-                },
-            )
-            assert resp.status_code == 400
-
-    def test_create_project_with_model_fields_persists(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
+            models = client.post(
                 "/api/v1/projects",
                 json={
                     "generation_mode": "storyboard",
@@ -68,262 +59,86 @@ class TestProjectsRouter:
                     "text_backend_complex": "gemini-aistudio/gemini-2.5-pro",
                     "default_text_backend": "gemini-aistudio/gemini-2.5",
                     "default_duration": 8,
-                },
-            )
-            assert resp.status_code == 200
-            data = fake_pm.project_data["m-1"]
-            assert data["video_backend"] == "gemini-aistudio/veo-3"
-            assert data["image_provider_t2i"] == "gemini-aistudio/nano-banana"
-            assert data["text_backend_simple"] == "gemini-aistudio/gemini-2.5"
-            assert data["text_backend_complex"] == "gemini-aistudio/gemini-2.5-pro"
-            assert data["default_text_backend"] == "gemini-aistudio/gemini-2.5"
-            assert data["default_duration"] == 8
-
-    def test_create_project_persists_episode_target_duration(self, tmp_path, monkeypatch):
-        """单集目标时长在创建向导写入；越界值 422 且不留下半成品项目。"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "name": "etd-ok",
-                    "title": "目标时长",
-                    "episode_target_duration": 120,
-                },
-            )
-            assert resp.status_code == 200
-            assert fake_pm.project_data["etd-ok"]["episode_target_duration"] == 120
-
-            rejected = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "name": "etd-bad",
-                    "title": "越界",
-                    "episode_target_duration": 5,
-                },
-            )
-            assert rejected.status_code == 422
-            assert "etd-bad" not in fake_pm.project_data
-
-    def test_create_project_with_image_default_layer(self, tmp_path, monkeypatch):
-        """项目默认图片模型（default_image_backend）可在创建时写入，不必配桶。"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "只配默认",
-                    "name": "img-default",
-                    "default_image_backend": "gemini-aistudio/nano-banana",
-                },
-            )
-            assert resp.status_code == 200
-            data = fake_pm.project_data["img-default"]
-            assert data["default_image_backend"] == "gemini-aistudio/nano-banana"
-            assert "image_provider_t2i" not in data
-            assert "image_provider_i2i" not in data
-
-    def test_video_bucket_fields_create_patch_and_clear(self, tmp_path, monkeypatch):
-        """项目级视频桶键（video_provider_i2v/r2v）可创建时写入、PATCH 设置；空值 = 清除、回退默认层。"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            created = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "视频桶项目",
-                    "name": "vb-1",
                     "video_provider_i2v": "minimax/MiniMax-Hailuo-2.3",
                     "video_provider_r2v": "minimax/S2V-01",
                 },
             )
-            assert created.status_code == 200
-            data = fake_pm.project_data["vb-1"]
-            assert data["video_provider_i2v"] == "minimax/MiniMax-Hailuo-2.3"
-            assert data["video_provider_r2v"] == "minimax/S2V-01"
+            assert models.status_code == 200
+            m_data = pm.load_project("m-1")
+            assert m_data["video_backend"] == "gemini-aistudio/veo-3"
+            assert m_data["image_provider_t2i"] == "gemini-aistudio/nano-banana"
+            assert m_data["text_backend_simple"] == "gemini-aistudio/gemini-2.5"
+            assert m_data["text_backend_complex"] == "gemini-aistudio/gemini-2.5-pro"
+            assert m_data["default_text_backend"] == "gemini-aistudio/gemini-2.5"
+            assert m_data["default_duration"] == 8
+            assert m_data["video_provider_i2v"] == "minimax/MiniMax-Hailuo-2.3"
+            assert m_data["video_provider_r2v"] == "minimax/S2V-01"
+            assert m_data["grid_storyboard"] is False
+            assert "speech_rate_units_per_second" not in m_data
 
-            updated = client.patch(
-                "/api/v1/projects/ready",
-                json={"video_provider_r2v": "openai/sora-2"},
-            )
-            assert updated.status_code == 200
-            assert fake_pm.project_data["ready"]["video_provider_r2v"] == "openai/sora-2"
-
-            cleared = client.patch(
-                "/api/v1/projects/ready",
-                json={"video_provider_r2v": ""},
-            )
-            assert cleared.status_code == 200
-            assert "video_provider_r2v" not in fake_pm.project_data["ready"]
-
-    def test_create_project_ignores_legacy_image_backend(self, tmp_path, monkeypatch):
-        """退役的 image_backend 字段已从写模型移除，传入时被静默忽略。"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
+            img_default = client.post(
                 "/api/v1/projects",
                 json={
-                    "generation_mode": "storyboard",
-                    "title": "旧字段项目",
-                    "name": "legacy-1",
+                    "generation_mode": "reference_video",
+                    "title": "只配默认",
+                    "name": "img-default",
+                    "default_image_backend": "gemini-aistudio/nano-banana",
+                    "video_backend": "",
                     "image_backend": "gemini-aistudio/nano-banana",
                 },
             )
-            assert resp.status_code == 200
-            assert "image_backend" not in fake_pm.project_data["legacy-1"]
+            assert img_default.status_code == 200
+            img_data = pm.load_project("img-default")
+            assert img_data["generation_mode"] == "reference_video"
+            assert img_data["default_image_backend"] == "gemini-aistudio/nano-banana"
+            assert "image_provider_t2i" not in img_data
+            assert "image_provider_i2i" not in img_data
+            assert "video_backend" not in img_data
+            assert "image_backend" not in img_data
 
-    def test_create_project_empty_model_fields_not_written(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "空字段项目",
-                    "name": "e-1",
-                    "video_backend": "",
-                    "image_backend": None,
-                },
-            )
-            assert resp.status_code == 200
-            data = fake_pm.project_data["e-1"]
-            assert "video_backend" not in data
-            assert "image_backend" not in data
-
-    def test_create_project_persists_speech_rate(self, tmp_path, monkeypatch):
-        """创建时可选填口播语速估算：区间内落盘，未填不落盘（回退语言默认）。"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
+    def test_video_bucket_fields_patch_and_clear(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "ready")
+        client = build_projects_client(monkeypatch, pm)
 
         with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "语速项目",
-                    "name": "sr-1",
-                    "speech_rate_units_per_second": 6.5,
-                },
-            )
-            assert resp.status_code == 200
-            assert fake_pm.project_data["sr-1"]["speech_rate_units_per_second"] == 6.5
+            updated = client.patch("/api/v1/projects/ready", json={"video_provider_r2v": "openai/sora-2"})
+            assert updated.status_code == 200
+            assert pm.load_project("ready")["video_provider_r2v"] == "openai/sora-2"
 
-            resp = client.post(
-                "/api/v1/projects",
-                json={"generation_mode": "storyboard", "title": "默认语速", "name": "sr-2"},
-            )
-            assert resp.status_code == 200
-            assert "speech_rate_units_per_second" not in fake_pm.project_data["sr-2"]
+            cleared = client.patch("/api/v1/projects/ready", json={"video_provider_r2v": ""})
+            assert cleared.status_code == 200
+            assert "video_provider_r2v" not in pm.load_project("ready")
 
-    @pytest.mark.parametrize("bad", [0, -1, 20.5])
-    def test_create_project_rejects_out_of_range_speech_rate(self, tmp_path, monkeypatch, bad):
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "越界语速",
-                    "name": "sr-bad",
-                    "speech_rate_units_per_second": bad,
-                },
-            )
-            assert resp.status_code == 422
-
-    @pytest.mark.parametrize("value", [True, False])
-    def test_create_project_rejects_boolean_speech_rate(self, tmp_path, monkeypatch, value):
-        """JSON 布尔不得被 Pydantic 折成 1.0 / 0.0 混进语速覆盖，两个取值都应 422 且不建目录。"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
+    @pytest.mark.parametrize(
+        ("payload", "expected_status"),
+        [
+            ({"generation_mode": "storyboard", "name": "bad-tpl", "style_template_id": "no_such"}, 400),
+            ({"generation_mode": "storyboard", "name": "bad-bk", "video_backend": "garbage"}, 400),
+            ({"generation_mode": "storyboard", "name": "etd-bad", "episode_target_duration": 5}, 422),
+            ({"generation_mode": "storyboard", "name": "sr-zero", "speech_rate_units_per_second": 0}, 422),
+            ({"generation_mode": "storyboard", "name": "sr-neg", "speech_rate_units_per_second": -1}, 422),
+            ({"generation_mode": "storyboard", "name": "sr-hi", "speech_rate_units_per_second": 20.5}, 422),
+            ({"generation_mode": "storyboard", "name": "sr-true", "speech_rate_units_per_second": True}, 422),
+            ({"generation_mode": "storyboard", "name": "sr-false", "speech_rate_units_per_second": False}, 422),
+            ({"name": "no-mode", "content_mode": "narration"}, 422),
+            ({"name": "old-grid", "content_mode": "narration", "generation_mode": "grid"}, 422),
+        ],
+    )
+    def test_create_project_rejects_invalid_fields_without_creating_project(
+        self, tmp_path, monkeypatch, payload, expected_status
+    ):
+        pm = ProjectManager(tmp_path)
+        client = build_projects_client(monkeypatch, pm)
 
         with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "布尔语速",
-                    "name": "sr-bool",
-                    "speech_rate_units_per_second": value,
-                },
-            )
-            assert resp.status_code == 422
-            assert "sr-bool" not in fake_pm.project_data
-
-    def test_create_project_with_invalid_backend_returns_400(self, tmp_path, monkeypatch):
-        """非法 backend 字符串应被校验器拒绝。"""
-        fake_pm = _FakePM(tmp_path)
-        client = build_projects_client(monkeypatch, fake_pm)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects",
-                json={
-                    "generation_mode": "storyboard",
-                    "title": "Bad Backend",
-                    "name": "bad-bk",
-                    "video_backend": "garbage",
-                },
-            )
-            assert resp.status_code == 400
-
-    def test_create_requires_binary_generation_mode(self, tmp_path, monkeypatch):
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
-            missing = client.post(
-                "/api/v1/projects",
-                json={"name": "no-mode", "title": "X", "content_mode": "narration"},
-            )
-            assert missing.status_code == 422
-
-            legacy_grid = client.post(
-                "/api/v1/projects",
-                json={"name": "old-grid", "title": "X", "content_mode": "narration", "generation_mode": "grid"},
-            )
-            assert legacy_grid.status_code == 422
-
-            for mode in ("storyboard", "reference_video"):
-                created = client.post(
-                    "/api/v1/projects",
-                    json={"name": f"m-{mode.replace('_', '-')}", "title": "X", "generation_mode": mode},
-                )
-                assert created.status_code == 200, created.text
-                assert created.json()["project"]["generation_mode"] == mode
-
-    def test_create_persists_grid_storyboard(self, tmp_path, monkeypatch):
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
-            default_off = client.post(
-                "/api/v1/projects",
-                json={"name": "grid-off", "title": "X", "generation_mode": "storyboard"},
-            )
-            assert default_off.status_code == 200
-            assert default_off.json()["project"]["grid_storyboard"] is False
-
-            enabled = client.post(
-                "/api/v1/projects",
-                json={"name": "grid-on", "title": "X", "generation_mode": "storyboard", "grid_storyboard": True},
-            )
-            assert enabled.status_code == 200
-            assert enabled.json()["project"]["grid_storyboard"] is True
+            resp = client.post("/api/v1/projects", json={"title": "Invalid", **payload})
+            assert resp.status_code == expected_status
+            assert not pm.project_exists(payload["name"])
 
 
 class TestProjectCreationNarrationDelivery:
-    """旁白交付方式是必填的项目配置：缺省后期配音，TTS 配音以全局默认预填快照。"""
+    """旁白交付方式是必填的项目配置：缺省后期配音，TTS 配音继承全局默认或校验必填项。"""
 
     def _create(self, client, **fields):
         return client.post(
@@ -332,10 +147,10 @@ class TestProjectCreationNarrationDelivery:
         )
 
     def test_defaults_to_post_production(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path)
-        with build_projects_client(monkeypatch, fake_pm) as client:
+        pm = ProjectManager(tmp_path)
+        with build_projects_client(monkeypatch, pm) as client:
             assert self._create(client).status_code == 200
-        data = fake_pm.project_data["n-1"]
+        data = pm.load_project("n-1")
         assert data["narration_delivery"] == "post_production"
         assert "audio_backend" not in data
 
@@ -349,17 +164,17 @@ class TestProjectCreationNarrationDelivery:
                 await session.commit()
 
         asyncio.run(_seed())
-        fake_pm = _FakePM(tmp_path)
-        with build_projects_client(monkeypatch, fake_pm, session_factory=db_factory) as client:
+        pm = ProjectManager(tmp_path)
+        with build_projects_client(monkeypatch, pm, session_factory=db_factory) as client:
             resp = self._create(client, narration_delivery="use_tts")
             assert resp.status_code == 200
-        data = fake_pm.project_data["n-1"]
+        data = pm.load_project("n-1")
         assert data["narration_delivery"] == "use_tts"
         assert {"audio_backend", "narration_voice", "narration_speed"}.isdisjoint(data)
 
     def test_tts_without_model_is_rejected(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path)
-        with build_projects_client(monkeypatch, fake_pm) as client:
+        pm = ProjectManager(tmp_path)
+        with build_projects_client(monkeypatch, pm) as client:
             resp = self._create(
                 client,
                 narration_delivery="use_tts",
@@ -368,4 +183,4 @@ class TestProjectCreationNarrationDelivery:
                 narration_speed=None,
             )
             assert resp.status_code == 422
-        assert "n-1" not in fake_pm.project_data
+        assert not pm.project_exists("n-1")

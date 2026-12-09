@@ -21,6 +21,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import Client, types
+from mcp.client.streamable_http import streamable_http_client
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -41,7 +42,7 @@ from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.logging_config import _install_httpx_url_redaction
+from lib.infra.logging_config import setup_logging
 from lib.material.formal_objects import MATERIAL_STORAGE_TARGET_SETTING, formal_object_key
 from lib.material.work_files import cleanup_work_cache
 from lib.project.asset_types import DERIVATIVES_FIELD
@@ -51,7 +52,7 @@ from server.agent_toolset.remote import remote_tool
 from server.agent_toolset.toolset import AGENT_TOOLSET
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
-from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
+from server.mcp.session_mcp import SessionMCPHost
 from server.routers.assets import asset_library, characters, derivative_uploads, provider_asset_links
 from server.routers.projects import files, project_trash, versions
 from server.routers.system import object_storage
@@ -952,7 +953,12 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     """导入闭环：取回素材原图保存为成品新版本，关联属于这个版本且可用；切回旧版本不继承关联。"""
     httpx_logger = logging.getLogger("httpx2")
     monkeypatch.setattr(httpx_logger, "filters", httpx_logger.filters.copy())
-    _install_httpx_url_redaction()
+    root_logger = logging.getLogger()
+    saved_handlers = root_logger.handlers.copy()
+    saved_level = root_logger.level
+    setup_logging(file=False)
+    root_logger.handlers[:] = saved_handlers
+    root_logger.setLevel(saved_level)
     caplog.set_level(logging.INFO)
     account_id = await _configure(sessions, object_storage=False)
     image_a = solid_png_bytes((200, 10, 10), size=(400, 400))
@@ -1371,24 +1377,27 @@ def _agent_tool(name: str) -> ToolDeclaration[Any, Any]:
 
 
 async def _embedded(services: Services, name: str, arguments: dict[str, Any]) -> tuple[types.CallToolResult, Any]:
-    server = build_session_mcp_server(
+    host = SessionMCPHost(
         declarations=[_agent_tool(name)],
         services_factory=lambda _grant: services,
     )
-    grant = SessionMCPTokenGrant(
-        token_hash="test",
+    bearer = host.registry.issue(
         session_id="sess-test",
         project_name="demo",
         data_root=services.projects.data_root,
         user_id="default",
         role="main",
-    )
-    token = _CURRENT_SESSION_GRANT.set(grant)
-    try:
-        async with Client(server) as client:
-            result = await client.call_tool(name, arguments)
-    finally:
-        _CURRENT_SESSION_GRANT.reset(token)
+    ).token
+    async with (
+        host.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host, client=("127.0.0.1", 50000)),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": f"Bearer {bearer}"},
+        ) as http_client,
+        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http_client)) as client,
+    ):
+        result = await client.call_tool(name, arguments)
     assert isinstance(result, types.CallToolResult)
     texts = [block.text for block in result.content if isinstance(block, types.TextContent)]
     return result, json.loads(texts[-1])

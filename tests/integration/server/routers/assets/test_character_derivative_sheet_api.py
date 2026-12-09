@@ -4,6 +4,7 @@
 条目上，替身替掉任何一层，断言就不再是「这条路真的成立」。
 """
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
 from lib.backends.image_capabilities import builtin_image_snapshot
+from lib.generation.generation_queue import GenerationQueue
 from lib.project.asset_derivatives import (
     derivative_artifact_key,
     derivative_sheet_dir,
@@ -25,7 +27,7 @@ from server.routers.assets import characters
 from server.routers.generation import generate
 from server.routers.projects import versions
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_generation_queue
+from tests.fakes import use_generation_queue, use_image_read_bucket
 from tests.integration.server.derivative_sheet_support import (
     RESULT_IMAGE_RGB,
     read_project_json,
@@ -35,62 +37,57 @@ from tests.integration.server.derivative_sheet_support import (
     write_two_tone_png,
 )
 
-pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
 _SHEET_PATH = derivative_sheet_relative_path("阿岚", "战斗装")
 _ARTIFACT_KEY = derivative_artifact_key("阿岚", "战斗装")
 _VERSION_DIR = derivative_version_dir("阿岚")
 
 
-class _FakeQueue:
-    def __init__(self) -> None:
-        self.calls: list[dict[str, Any]] = []
-
-    async def enqueue_task(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls.append(kwargs)
-        return {"task_id": f"task-{len(self.calls)}", "deduped": False}
-
-
-def _client(monkeypatch, pm, *, queue: _FakeQueue | None = None) -> TestClient:
-    from tests.fakes import use_image_read_bucket
-
+def _client(monkeypatch, pm, bound_db_factory) -> tuple[TestClient, GenerationQueue]:
     async def _read_bucket(self, project, bucket, *, payload=None):
         del self, project, bucket, payload
         return builtin_image_snapshot("dashscope", "qwen-image-2.0")
 
+    queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
     for module in (characters, generate, versions):
         monkeypatch.setattr(module, "get_project_manager", lambda: pm)
     use_image_read_bucket(monkeypatch, _read_bucket)
-    use_generation_queue(monkeypatch, queue or _FakeQueue())
+    use_generation_queue(monkeypatch, queue)
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     for module in (characters, generate, versions):
         app.include_router(module.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app)
+    return TestClient(app), queue
 
 
 class TestDerivativeGenerationEnqueue:
-    def test_enqueues_a_derivative_task_addressed_by_the_compound_id(self, tmp_path, monkeypatch):
+    def test_enqueues_a_derivative_task_addressed_by_the_compound_id(self, tmp_path, monkeypatch, bound_db_factory):
         pm, _project_path = seed_derivative_project(tmp_path)
-        queue = _FakeQueue()
-        with _client(monkeypatch, pm, queue=queue) as client:
+        client, queue = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.post("/api/v1/projects/demo/generate/character/阿岚/derivatives/战斗装")
 
         assert response.status_code == 200, response.text
-        assert response.json()["task_id"] == "task-1"
-        assert queue.calls[0]["task_type"] == "character_derivative"
-        assert queue.calls[0]["resource_id"] == "阿岚/战斗装"
-        assert queue.calls[0]["media_type"] == "image"
+        body = response.json()
+        assert body["deduped"] is False
+        tasks = asyncio.run(queue.list_tasks(project_name="demo"))["items"]
+        assert len(tasks) == 1
+        task = asyncio.run(queue.get_task(body["task_id"]))
+        assert task is not None
+        assert task["task_type"] == "character_derivative"
+        assert task["resource_id"] == "阿岚/战斗装"
+        assert task["media_type"] == "image"
 
     @pytest.mark.parametrize(
         ("locale", "fragment"),
         [("zh", "资产图"), ("en", "asset sheet"), ("vi", "hình tài sản")],
     )
-    def test_ontology_without_a_sheet_is_refused_in_every_locale(self, tmp_path, monkeypatch, locale, fragment):
+    def test_ontology_without_a_sheet_is_refused_in_every_locale(
+        self, tmp_path, monkeypatch, bound_db_factory, locale, fragment
+    ):
         pm, _project_path = seed_derivative_project(tmp_path, with_owner_sheet=False)
-        queue = _FakeQueue()
-        with _client(monkeypatch, pm, queue=queue) as client:
+        client, queue = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.post(
                 "/api/v1/projects/demo/generate/character/阿岚/derivatives/战斗装",
                 headers={"Accept-Language": locale},
@@ -98,21 +95,26 @@ class TestDerivativeGenerationEnqueue:
 
         assert response.status_code == 400, response.text
         assert fragment in response.json()["detail"]
-        assert queue.calls == []
+        assert asyncio.run(queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_unknown_derivative_is_404(self, tmp_path, monkeypatch):
+    def test_unknown_derivative_is_404(self, tmp_path, monkeypatch, bound_db_factory):
         pm, _project_path = seed_derivative_project(tmp_path)
-        with _client(monkeypatch, pm) as client:
+        client, queue = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.post("/api/v1/projects/demo/generate/character/阿岚/derivatives/无此衍生")
         assert response.status_code == 404
+        assert asyncio.run(queue.list_tasks(project_name="demo"))["items"] == []
 
 
 class TestDerivativeStatusEndpoint:
-    def test_reports_the_sheet_and_flips_to_stale_when_the_ontology_changes(self, tmp_path, monkeypatch):
+    def test_reports_the_sheet_and_flips_to_stale_when_the_ontology_changes(
+        self, tmp_path, monkeypatch, bound_db_factory
+    ):
         pm, project_path = seed_derivative_project(tmp_path)
         run_derivative_generation(pm, project_path, monkeypatch)
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             fresh = client.get("/api/v1/projects/demo/characters/阿岚/derivatives")
             write_two_tone_png(project_path / "characters/阿岚.png", left=(10, 10, 10), right=(240, 240, 240))
             stale = client.get("/api/v1/projects/demo/characters/阿岚/derivatives")
@@ -129,9 +131,10 @@ class TestDerivativeStatusEndpoint:
         assert stale.json()["derivatives"]["战斗装"]["stale"] is True
         assert missing.json()["derivatives"]["战斗装"]["artifact_status"] == "missing"
 
-    def test_an_ungenerated_derivative_has_no_sheet_and_is_not_stale(self, tmp_path, monkeypatch):
+    def test_an_ungenerated_derivative_has_no_sheet_and_is_not_stale(self, tmp_path, monkeypatch, bound_db_factory):
         pm, _project_path = seed_derivative_project(tmp_path)
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.get("/api/v1/projects/demo/characters/阿岚/derivatives")
         assert response.json()["derivatives"]["战斗装"] == {
             "description": "换上黑色重甲",
@@ -142,13 +145,16 @@ class TestDerivativeStatusEndpoint:
 
 
 class TestDerivativeVersionEndpoints:
-    def test_two_generations_list_two_versions_and_restore_brings_the_first_back(self, tmp_path, monkeypatch):
+    def test_two_generations_list_two_versions_and_restore_brings_the_first_back(
+        self, tmp_path, monkeypatch, bound_db_factory
+    ):
         pm, project_path = seed_derivative_project(tmp_path)
         first = run_derivative_generation(pm, project_path, monkeypatch)
         second = run_derivative_generation(pm, project_path, monkeypatch, result_rgb=(200, 20, 180))
         assert (project_path / _SHEET_PATH).read_bytes() == second
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             listed = client.get("/api/v1/projects/demo/versions/character-derivative/阿岚/战斗装")
             restored = client.post("/api/v1/projects/demo/versions/character-derivative/阿岚/战斗装/restore/1")
 
@@ -169,23 +175,25 @@ class TestDerivativeDeleteCascade:
         assert not (project_path / _VERSION_DIR).exists()
         assert ProjectArtifactManifestAdapter(project_path).get_entry(_ARTIFACT_KEY) is None
 
-    def test_deleting_the_derivative_purges_its_image_versions_and_claim(self, tmp_path, monkeypatch):
+    def test_deleting_the_derivative_purges_its_image_versions_and_claim(self, tmp_path, monkeypatch, bound_db_factory):
         pm, project_path = seed_derivative_project(tmp_path)
         run_derivative_generation(pm, project_path, monkeypatch)
         assert (project_path / _VERSION_DIR).is_dir()
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.delete("/api/v1/projects/demo/characters/阿岚/derivatives/战斗装")
 
         assert response.status_code == 200, response.text
         self._assert_purged(project_path)
         assert read_project_json(project_path)["characters"]["阿岚"]["derivatives"] == {}
 
-    def test_deleting_the_character_purges_every_derivative_it_owned(self, tmp_path, monkeypatch):
+    def test_deleting_the_character_purges_every_derivative_it_owned(self, tmp_path, monkeypatch, bound_db_factory):
         pm, project_path = seed_derivative_project(tmp_path)
         run_derivative_generation(pm, project_path, monkeypatch)
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.delete("/api/v1/projects/demo/characters/阿岚")
 
         assert response.status_code == 200, response.text
@@ -193,7 +201,7 @@ class TestDerivativeDeleteCascade:
         assert read_project_json(project_path)["characters"] == {}
         assert not (project_path / "characters/阿岚.png").exists()
 
-    def test_purging_one_derivative_leaves_its_sibling_untouched(self, tmp_path, monkeypatch):
+    def test_purging_one_derivative_leaves_its_sibling_untouched(self, tmp_path, monkeypatch, bound_db_factory):
         pm, project_path = seed_derivative_project(tmp_path)
         run_derivative_generation(pm, project_path, monkeypatch)
 
@@ -204,7 +212,8 @@ class TestDerivativeDeleteCascade:
         sibling_sheet = project_path / derivative_sheet_relative_path("阿岚", "便装")
         sibling_sheet.write_bytes(solid_png_bytes(RESULT_IMAGE_RGB))
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.delete("/api/v1/projects/demo/characters/阿岚/derivatives/战斗装")
 
         assert response.status_code == 200, response.text
@@ -213,11 +222,7 @@ class TestDerivativeDeleteCascade:
 
 
 class TestDerivativeRenameCascade:
-    """衍生图的三样坐标都含名字：改名后图、版本历史与清单键必须一起落到新坐标。
-
-    判据不止「文件在新路径」——还要状态端点仍报 ``stale: False``：只有图、清单条目与
-    规范状态三者在新 id 下重新对齐，过期判定才可能给出这个答案。
-    """
+    """衍生图的三样坐标都含名字：改名后图、版本历史与清单键必须一起落到新坐标。"""
 
     def _assert_relocated(self, project_path: Path, digest: str, *, owner: str, derivative: str, sheet: bytes) -> None:
         new_sheet = project_path / derivative_sheet_relative_path(owner, derivative)
@@ -234,12 +239,13 @@ class TestDerivativeRenameCascade:
         assert entry is not None
         return entry.basis_digest
 
-    def test_renaming_the_derivative_moves_its_image_versions_and_claim(self, tmp_path, monkeypatch):
+    def test_renaming_the_derivative_moves_its_image_versions_and_claim(self, tmp_path, monkeypatch, bound_db_factory):
         pm, project_path = seed_derivative_project(tmp_path)
         sheet = run_derivative_generation(pm, project_path, monkeypatch)
         digest = self._digest(project_path)
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             renamed = client.post(
                 "/api/v1/projects/demo/characters/阿岚/derivatives/战斗装/rename",
                 json={"new_name": "夜行装"},
@@ -258,12 +264,13 @@ class TestDerivativeRenameCascade:
             "artifact_status": "stale",
         }
 
-    def test_renaming_the_character_carries_its_derivatives_along(self, tmp_path, monkeypatch):
+    def test_renaming_the_character_carries_its_derivatives_along(self, tmp_path, monkeypatch, bound_db_factory):
         pm, project_path = seed_derivative_project(tmp_path)
         sheet = run_derivative_generation(pm, project_path, monkeypatch)
         digest = self._digest(project_path)
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             renamed = client.post("/api/v1/projects/demo/characters/阿岚/rename", json={"new_name": "阿柳"})
             listed = client.get("/api/v1/projects/demo/versions/character-derivative/阿柳/战斗装")
             status = client.get("/api/v1/projects/demo/characters/阿柳/derivatives")
@@ -278,16 +285,12 @@ class TestDerivativeRenameCascade:
             "阿柳", "战斗装"
         )
 
-    def test_regenerating_after_a_rename_continues_the_moved_history(self, tmp_path, monkeypatch):
-        """改名后再生成一次：版本涨到 2 而不是从 1 重来，过期标记随之消解。
-
-        这是「三样确实都搬到了新坐标」最直接的证据——历史续得上、新图落在新路径、
-        新 key 下的登记与规范状态重新对齐。
-        """
+    def test_regenerating_after_a_rename_continues_the_moved_history(self, tmp_path, monkeypatch, bound_db_factory):
         pm, project_path = seed_derivative_project(tmp_path)
         run_derivative_generation(pm, project_path, monkeypatch)
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             renamed = client.post(
                 "/api/v1/projects/demo/characters/阿岚/derivatives/战斗装/rename",
                 json={"new_name": "夜行装"},
@@ -296,7 +299,8 @@ class TestDerivativeRenameCascade:
 
         again = run_derivative_generation(pm, project_path, monkeypatch, derivative="夜行装", result_rgb=(5, 150, 250))
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             listed = client.get("/api/v1/projects/demo/versions/character-derivative/阿岚/夜行装")
             status = client.get("/api/v1/projects/demo/characters/阿岚/derivatives")
 
@@ -304,12 +308,15 @@ class TestDerivativeRenameCascade:
         assert (project_path / derivative_sheet_relative_path("阿岚", "夜行装")).read_bytes() == again
         assert status.json()["derivatives"]["夜行装"]["stale"] is False
 
-    def test_a_renamed_derivative_can_still_be_restored_to_its_earlier_version(self, tmp_path, monkeypatch):
+    def test_a_renamed_derivative_can_still_be_restored_to_its_earlier_version(
+        self, tmp_path, monkeypatch, bound_db_factory
+    ):
         pm, project_path = seed_derivative_project(tmp_path)
         first = run_derivative_generation(pm, project_path, monkeypatch)
         run_derivative_generation(pm, project_path, monkeypatch, result_rgb=(200, 20, 180))
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             renamed = client.post(
                 "/api/v1/projects/demo/characters/阿岚/derivatives/战斗装/rename",
                 json={"new_name": "夜行装"},
@@ -320,13 +327,16 @@ class TestDerivativeRenameCascade:
         assert restored.status_code == 200, restored.text
         assert (project_path / derivative_sheet_relative_path("阿岚", "夜行装")).read_bytes() == first
 
-    def test_renaming_onto_an_occupied_image_is_refused_and_changes_nothing(self, tmp_path, monkeypatch):
+    def test_renaming_onto_an_occupied_image_is_refused_and_changes_nothing(
+        self, tmp_path, monkeypatch, bound_db_factory
+    ):
         pm, project_path = seed_derivative_project(tmp_path)
         sheet = run_derivative_generation(pm, project_path, monkeypatch)
         orphan = project_path / derivative_sheet_relative_path("阿岚", "夜行装")
         orphan.write_bytes(solid_png_bytes((1, 2, 3)))
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             response = client.post(
                 "/api/v1/projects/demo/characters/阿岚/derivatives/战斗装/rename",
                 json={"new_name": "夜行装"},
@@ -338,7 +348,9 @@ class TestDerivativeRenameCascade:
         assert "战斗装" in read_project_json(project_path)["characters"]["阿岚"]["derivatives"]
         assert ProjectArtifactManifestAdapter(project_path).get_entry(_ARTIFACT_KEY) is not None
 
-    def test_renaming_the_character_leaves_a_sibling_derivative_addressable(self, tmp_path, monkeypatch):
+    def test_renaming_the_character_leaves_a_sibling_derivative_addressable(
+        self, tmp_path, monkeypatch, bound_db_factory
+    ):
         pm, project_path = seed_derivative_project(tmp_path)
         run_derivative_generation(pm, project_path, monkeypatch)
 
@@ -348,7 +360,8 @@ class TestDerivativeRenameCascade:
         pm.update_asset_entry("character", "demo", "阿岚", _add_sibling)
         (project_path / derivative_sheet_relative_path("阿岚", "便装")).write_bytes(solid_png_bytes((9, 9, 9)))
 
-        with _client(monkeypatch, pm) as client:
+        client, _ = _client(monkeypatch, pm, bound_db_factory)
+        with client:
             renamed = client.post("/api/v1/projects/demo/characters/阿岚/rename", json={"new_name": "阿柳"})
 
         assert renamed.status_code == 200, renamed.text

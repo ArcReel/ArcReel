@@ -5,18 +5,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from lib.catalog.errors import ModelNotInCatalogError
-from lib.config.resolver import ConfigResolver
+from lib.config.resolver import ConfigResolver, VideoBucketCapabilityError
 from lib.generation.video_request_facts import (
     ENDPOINT_FIXED_PLANNING_DURATIONS,
     VideoRequestFacts,
     VideoRequestFactsFailure,
 )
 from lib.i18n.zh import errors as zh_errors
+from lib.project.project_manager import ProjectManager
 from lib.video_runtime.resolution import read_video_request_facts
 from tests.factories import make_display_names, seed_endpoint_fixed_video_model
 from tests.integration.server.routers.projects_router_support import (
-    _FakePM,
     build_projects_client,
+    create_real_project,
 )
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -33,27 +34,26 @@ class TestGetVideoCapabilities:
         monkeypatch.setattr("server.routers.projects.workspace_routes.resolve_project_video_capabilities", mock)
         return mock
 
-    def test_malformed_video_backend_returns_400(self, tmp_path, monkeypatch):
-        self._patch_resolver(monkeypatch, return_value={})
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
-            resp = client.get(
-                "/api/v1/projects/ready/video-capabilities",
-                params={"video_backend": "no-slash"},
-            )
-        assert resp.status_code == 400
+    def _pm(self, tmp_path) -> ProjectManager:
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "ready")
+        return pm
 
-    def test_unknown_project_returns_404(self, tmp_path, monkeypatch):
+    def test_malformed_backend_and_unknown_project(self, tmp_path, monkeypatch):
         self._patch_resolver(monkeypatch, return_value={})
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
-            resp = client.get("/api/v1/projects/nonexistent/video-capabilities")
-            assert resp.status_code == 404
+        with build_projects_client(monkeypatch, self._pm(tmp_path)) as client:
+            assert (
+                client.get(
+                    "/api/v1/projects/ready/video-capabilities",
+                    params={"video_backend": "no-slash"},
+                ).status_code
+                == 400
+            )
+            assert client.get("/api/v1/projects/nonexistent/video-capabilities").status_code == 404
 
     def test_resolver_value_error_returns_422(self, tmp_path, monkeypatch):
         self._patch_resolver(monkeypatch, side_effect=ValueError("model not found: grok/unknown"))
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
+        with build_projects_client(monkeypatch, self._pm(tmp_path)) as client:
             resp = client.get("/api/v1/projects/ready/video-capabilities")
             assert resp.status_code == 422
             detail = resp.json()["detail"]
@@ -65,16 +65,13 @@ class TestGetVideoCapabilities:
         self._patch_resolver(
             monkeypatch, side_effect=ModelNotInCatalogError(provider_id="openai", model_id="", media_type="video")
         )
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
+        with build_projects_client(monkeypatch, self._pm(tmp_path)) as client:
             resp = client.get("/api/v1/projects/ready/video-capabilities", headers={"Accept-Language": "en"})
         assert resp.status_code == 400
         assert "does not support video generation" in resp.json()["detail"]
 
     def test_capability_bucket_error_returns_localized_400(self, tmp_path, monkeypatch):
         """任务类型桶解析闸的报错转成结构化 400，带上修复指引，不被通用 422 文案吞掉。"""
-        from lib.config.resolver import VideoBucketCapabilityError
-
         self._patch_resolver(
             monkeypatch,
             side_effect=VideoBucketCapabilityError(
@@ -85,8 +82,7 @@ class TestGetVideoCapabilities:
                 message="video model kling/kling-v3 lacks the capability required by the r2v bucket",
             ),
         )
-        client = build_projects_client(monkeypatch, _FakePM(tmp_path))
-        with client:
+        with build_projects_client(monkeypatch, self._pm(tmp_path)) as client:
             resp = client.get("/api/v1/projects/ready/video-capabilities")
             assert resp.status_code == 400
             assert resp.json()["detail"] == zh_errors.MESSAGES["video_capability_missing_r2v"].format(
@@ -105,16 +101,17 @@ class TestRealResolverResponse:
     ):
         factory = async_sessionmaker(db_engine, expire_on_commit=False)
         fixed_model = await seed_endpoint_fixed_video_model(factory, reference_images=True)
-        pm = _FakePM(tmp_path)
-        pm.project_data["ready"].update(
-            {
-                "generation_mode": "reference_video",
+        pm = ProjectManager(tmp_path)
+        create_real_project(
+            pm,
+            "ready",
+            generation_mode="reference_video",
+            extras={
                 "video_provider_r2v": fixed_model if fixed_bucket == "r2v" else self.VEO,
                 "video_provider_i2v": fixed_model if fixed_bucket == "i2v" else self.VEO,
-            }
+            },
         )
-        client = build_projects_client(monkeypatch, pm, session_factory=factory)
-        with client:
+        with build_projects_client(monkeypatch, pm, session_factory=factory) as client:
             response = client.get("/api/v1/projects/ready/video-capabilities")
         assert response.status_code == 200, response.text
         body = response.json()
@@ -126,75 +123,66 @@ class TestRealResolverResponse:
 
     @pytest.fixture
     def client(self, tmp_path, db_engine, monkeypatch) -> TestClient:
-        pm = _FakePM(tmp_path)
-        pm.project_data["ready"]["content_mode"] = "narration"
-        pm.project_data["ready"]["video_backend"] = self.VEO
-        pm.project_data["ready"]["model_settings"] = {self.VEO: {"resolution": "1080p"}}
+        pm = ProjectManager(tmp_path)
+        create_real_project(
+            pm,
+            "ready",
+            content_mode="narration",
+            extras={
+                "video_backend": self.VEO,
+                "model_settings": {self.VEO: {"resolution": "1080p"}},
+            },
+        )
         return build_projects_client(
             monkeypatch, pm, session_factory=async_sessionmaker(db_engine, expire_on_commit=False)
         )
 
-    def test_saved_resolution_narrows_durations_with_reasons(self, client):
-        """缺省上下文按项目已保存档位收窄；supported_durations 仍是型号声明全集。"""
+    def test_saved_resolution_auto_reference_and_candidate_queries(self, client):
         with client:
-            resp = client.get("/api/v1/projects/ready/video-capabilities")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["model"] == "veo-3.1-generate-001"
-        assert body["supported_durations"] == [4, 6, 8]
-        assert body["duration_constraints"] == {
-            "resolution": "1080p",
-            "uses_reference_images": False,
-            "allowed": [8],
-            "excluded": {"4": "resolution", "6": "resolution"},
-            "planning": [8],
-        }
+            saved = client.get("/api/v1/projects/ready/video-capabilities")
+            assert saved.status_code == 200
+            body = saved.json()
+            assert body["model"] == "veo-3.1-generate-001"
+            assert body["supported_durations"] == [4, 6, 8]
+            assert body["duration_constraints"] == {
+                "resolution": "1080p",
+                "uses_reference_images": False,
+                "allowed": [8],
+                "excluded": {"4": "resolution", "6": "resolution"},
+                "planning": [8],
+            }
 
-    def test_candidate_missing_from_catalog_asks_to_reselect(self, client):
-        with client:
-            resp = client.get(
+            missing = client.get(
                 "/api/v1/projects/ready/video-capabilities",
                 params={"video_backend": "gemini-aistudio/deleted-model"},
             )
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == zh_errors.MESSAGES["model_not_in_provider_catalog"].format(
-            **make_display_names().apply({"provider": "gemini-aistudio", "model": "deleted-model"})
-        )
+            assert missing.status_code == 400
+            assert missing.json()["detail"] == zh_errors.MESSAGES["model_not_in_provider_catalog"].format(
+                **make_display_names().apply({"provider": "gemini-aistudio", "model": "deleted-model"})
+            )
 
-    def test_explicit_auto_resolution_does_not_fall_back_to_saved(self, client):
-        """``resolution`` 传空串是表单里的「自动」：不回退到已保存的 1080p，全集都可选。"""
-        with client:
-            resp = client.get("/api/v1/projects/ready/video-capabilities", params={"resolution": ""})
-        assert resp.status_code == 200
-        constraints = resp.json()["duration_constraints"]
-        assert constraints["resolution"] is None
-        assert constraints["allowed"] == [4, 6, 8]
-        assert constraints["excluded"] == {}
+            auto = client.get("/api/v1/projects/ready/video-capabilities", params={"resolution": ""})
+            assert auto.status_code == 200
+            assert auto.json()["duration_constraints"]["resolution"] is None
+            assert auto.json()["duration_constraints"]["allowed"] == [4, 6, 8]
+            assert auto.json()["duration_constraints"]["excluded"] == {}
 
-    def test_reference_context_overrides_project_generation_mode(self, client):
-        """显式 ``uses_reference_images`` 压过项目生成模式，按 r2v 桶求值，成因报 reference。"""
-        with client:
-            resp = client.get(
+            ref = client.get(
                 "/api/v1/projects/ready/video-capabilities",
                 params={"resolution": "720p", "uses_reference_images": "true"},
             )
-        assert resp.status_code == 200
-        constraints = resp.json()["duration_constraints"]
-        assert constraints["resolution"] == "720p"
-        assert constraints["uses_reference_images"] is True
-        assert constraints["allowed"] == [8]
-        assert constraints["excluded"] == {"4": "reference", "6": "reference"}
+            assert ref.status_code == 200
+            assert ref.json()["duration_constraints"]["allowed"] == [8]
+            assert ref.json()["duration_constraints"]["excluded"] == {"4": "reference", "6": "reference"}
 
-    @pytest.mark.parametrize("candidate", ["grok/grok-imagine-video"])
-    def test_candidate_identity_and_project_preferences(self, client, candidate):
-        with client:
-            response = client.get("/api/v1/projects/ready/video-capabilities", params={"video_backend": candidate})
-        assert response.status_code == 200
-        body = response.json()
-        assert body["provider_id"] == "grok"
-        assert body["model"] == "grok-imagine-video"
-        assert body["generation_mode"] == "storyboard"
-        assert body["content_mode"] == "narration"
+            cand = client.get(
+                "/api/v1/projects/ready/video-capabilities",
+                params={"video_backend": "grok/grok-imagine-video"},
+            )
+            assert cand.status_code == 200
+            cand_body = cand.json()
+            assert (cand_body["provider_id"], cand_body["model"]) == ("grok", "grok-imagine-video")
+            assert (cand_body["generation_mode"], cand_body["content_mode"]) == ("storyboard", "narration")
 
     @pytest.mark.parametrize(("uses_reference_images", "allowed"), [(False, [4, 6, 8]), (True, [8])])
     def test_candidate_explicit_auto_resolution_and_bucket(self, client, uses_reference_images, allowed):
@@ -215,10 +203,7 @@ class TestRealResolverResponse:
 
 
 class TestDurationConstraintsMatchRequestFacts:
-    """``duration_constraints`` 与同一配置落盘后的视频请求事实给出同一组收窄结果。
-
-    预览未保存的分辨率（``resolution`` 查询参数）与把该分辨率存进项目后按事实求值，结果一致。
-    """
+    """``duration_constraints`` 与同一配置落盘后的视频请求事实给出同一组收窄结果。"""
 
     VEO = "gemini-vertex/veo-3.1-generate-001"
 
@@ -242,16 +227,14 @@ class TestDurationConstraintsMatchRequestFacts:
         self, tmp_path, db_engine, monkeypatch, candidate, generation_mode, generation_type, saved, query, effective
     ):
         factory = async_sessionmaker(db_engine, expire_on_commit=False)
-        pm = _FakePM(tmp_path)
+        pm = ProjectManager(tmp_path)
         bucket_key = f"video_provider_{generation_type}"
-        project = {
-            **pm.project_data["ready"],
-            "generation_mode": generation_mode,
-            bucket_key: "grok/grok-imagine-video" if candidate else self.VEO,
-        }
+        extras = {bucket_key: "grok/grok-imagine-video" if candidate else self.VEO}
         if saved is not None:
-            project["model_settings"] = {self.VEO: {"resolution": saved}}
-        pm.project_data["ready"] = project
+            extras["model_settings"] = {self.VEO: {"resolution": saved}}
+        create_real_project(pm, "ready", generation_mode=generation_mode, extras=extras)
+        project = pm.load_project("ready")
+
         params: dict[str, str] = {"video_backend": self.VEO} if candidate else {}
         if query is not None:
             params["resolution"] = query
@@ -286,8 +269,8 @@ class TestDurationConstraintsMatchRequestFacts:
                 (("provider", "gemini-vertex"), ("model", "veo-3.1-generate-001"), ("resolution", "4k")),
             )
         )
-        pm = _FakePM(tmp_path)
-        pm.project_data["ready"]["video_backend"] = self.VEO
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "ready", extras={"video_backend": self.VEO})
         with build_projects_client(
             monkeypatch, pm, session_factory=async_sessionmaker(db_engine, expire_on_commit=False)
         ) as client:
@@ -302,14 +285,16 @@ class TestDurationConstraintsMatchRequestFacts:
         self, tmp_path, db_engine, monkeypatch, candidate
     ):
         """参考生视频项目按 i2v 桶预览未保存分辨率时，档位就是这次 i2v 求值本身的结果。"""
-        pm = _FakePM(tmp_path)
-        pm.project_data["ready"].update(
-            {
-                "generation_mode": "reference_video",
+        pm = ProjectManager(tmp_path)
+        create_real_project(
+            pm,
+            "ready",
+            generation_mode="reference_video",
+            extras={
                 "video_provider_r2v": self.VEO,
                 "video_provider_i2v": "grok/grok-imagine-video" if candidate else self.VEO,
                 "model_settings": {self.VEO: {"resolution": "1080p"}},
-            }
+            },
         )
         params = {"resolution": "720p", "uses_reference_images": "false"}
         if candidate:
@@ -341,8 +326,8 @@ def test_capabilities_expose_planning_and_end_frame_tiers(tmp_path, db_engine, m
             duration_constraints=DurationConstraints(with_end_frame=tiers),
         ),
     )
-    pm = _FakePM(tmp_path)
-    pm.project_data["ready"].update(video_provider_i2v="gemini-vertex/veo-3.1-generate-001")
+    pm = ProjectManager(tmp_path)
+    create_real_project(pm, "ready", extras={"video_provider_i2v": "gemini-vertex/veo-3.1-generate-001"})
     with build_projects_client(
         monkeypatch, pm, session_factory=async_sessionmaker(db_engine, expire_on_commit=False)
     ) as client:

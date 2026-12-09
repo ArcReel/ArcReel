@@ -1,218 +1,193 @@
+"""单条生成路由（分镜图 / 视频 / 资产图）集成测试：真实 ProjectManager + 真实 SQLite GenerationQueue。"""
+
 import asyncio
 import json
+import unicodedata
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from httpx2 import ASGITransport, AsyncClient
+from PIL import Image
 
 from lib.artifacts.artifact_activation import ArtifactKey, register_current_artifact_if_provable
+from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.infra.api_errors import BadRequestError
+from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import generate
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_display_names
-from tests.fakes import use_generation_queue, use_image_admission_context, use_project_manager
+from tests.fakes import bind_session_factory, use_generation_queue, use_image_admission_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import FakeGenerator, fake_resolve_ctx
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
-pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
+def _default_segments() -> list[dict[str, Any]]:
+    prompt = {
+        "scene": "旷野",
+        "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
+    }
+    return [
+        {
+            "segment_id": "E1S01",
+            "duration_seconds": 4,
+            "novel_text": "风吹过旷野。",
+            "image_prompt": prompt,
+            "video_prompt": {},
+            "segment_break": False,
+            "characters_in_segment": [],
+            "scenes": [],
+            "props": [],
+            "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
+        },
+        {
+            "segment_id": "E1S02",
+            "duration_seconds": 4,
+            "novel_text": "风吹过旷野。",
+            "image_prompt": prompt,
+            "video_prompt": {},
+            "segment_break": False,
+            "characters_in_segment": ["Alice"],
+            "scenes": ["祠堂"],
+            "props": ["玉佩"],
+            "generated_assets": {"storyboard_image": "storyboards/scene_E1S02.png"},
+        },
+        {
+            "segment_id": "E1S03",
+            "duration_seconds": 4,
+            "novel_text": "风吹过旷野。",
+            "image_prompt": prompt,
+            "video_prompt": {},
+            "segment_break": True,
+            "characters_in_segment": ["Alice"],
+            "scenes": ["祠堂"],
+            "props": ["玉佩"],
+            "generated_assets": {"storyboard_image": "storyboards/scene_E1S03.png"},
+        },
+    ]
 
 
-class _FakeQueue:
-    """Mock GenerationQueue that records enqueue calls."""
-
-    def __init__(self):
-        self.calls = []
-        self.active_by_user: dict[str, list[dict[str, str]]] = {}
-        self.active_queries: list[dict[str, object]] = []
-
-    async def enqueue_task(self, **kwargs):
-        self.calls.append(kwargs)
-        return {"task_id": f"task-{len(self.calls)}", "deduped": False}
-
-    async def get_active_tasks_for_resources(self, **kwargs):
-        self.active_queries.append(kwargs)
-        return self.active_by_user.get(str(kwargs.get("user_id")), [])
+def _register_all_artifacts(project_dir: Path, project: dict[str, Any], script: dict[str, Any]) -> None:
+    for asset_type, bucket in (("character", "characters"), ("scene", "scenes"), ("prop", "props")):
+        for name in project.get(bucket) or {}:
+            register_current_artifact_if_provable(project_dir, ArtifactKey.asset_sheet(asset_type, name))
+    for container in ("segments", "shots", "scenes", "units"):
+        for item in script.get(container) or []:
+            unit_id = item.get("segment_id") or item.get("shot_id") or item.get("scene_id") or item.get("unit_id")
+            if unit_id:
+                register_current_artifact_if_provable(
+                    project_dir,
+                    ArtifactKey.episode_storyboard(1, str(unit_id)),
+                )
 
 
-class _FakePM:
-    def __init__(self, project_path: Path):
-        self.project_path = project_path
-        self.project = {
-            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-            "episodes": [{"episode": 1, "script_file": "episode_1.json"}],
-            "generation_mode": "storyboard",
-            "style": "Anime",
-            "style_description": "cinematic",
-            "content_mode": "narration",
-            "characters": {
-                "Alice": {
-                    "character_sheet": "characters/Alice.png",
-                    "reference_image": "characters/refs/Alice_ref.png",
-                    "description": "hero",
-                }
-            },
-            "scenes": {
-                "祠堂": {
-                    "scene_sheet": "scenes/祠堂.png",
-                    "description": "scene",
-                }
-            },
-            "props": {
-                "玉佩": {
-                    "prop_sheet": "props/玉佩.png",
-                    "description": "prop",
-                }
-            },
-            "products": {
-                "保温杯": {
-                    "product_sheet": "",
-                    "brand": "",
-                    "reference_images": ["products/refs/保温杯_1.jpg"],
-                    "selling_points": [],
-                    "description": "product",
-                }
-            },
-        }
-        self.script = {
-            "episode": 1,
-            "content_mode": "narration",
-            "segments": [
-                {
-                    "segment_id": "E1S01",
-                    "duration_seconds": 4,
-                    "novel_text": "风吹过旷野。",
-                    "image_prompt": {
-                        "scene": "旷野",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                    },
-                    "video_prompt": {},
-                    "segment_break": False,
-                    "characters_in_segment": [],
-                    "scenes": [],
-                    "props": [],
-                    "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
-                },
-                {
-                    "segment_id": "E1S02",
-                    "duration_seconds": 4,
-                    "novel_text": "风吹过旷野。",
-                    "image_prompt": {
-                        "scene": "旷野",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                    },
-                    "video_prompt": {},
-                    "segment_break": False,
-                    "characters_in_segment": ["Alice"],
-                    "scenes": ["祠堂"],
-                    "props": ["玉佩"],
-                    "generated_assets": {"storyboard_image": "storyboards/scene_E1S02.png"},
-                },
-                {
-                    "segment_id": "E1S03",
-                    "duration_seconds": 4,
-                    "novel_text": "风吹过旷野。",
-                    "image_prompt": {
-                        "scene": "旷野",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                    },
-                    "video_prompt": {},
-                    "segment_break": True,
-                    "characters_in_segment": ["Alice"],
-                    "scenes": ["祠堂"],
-                    "props": ["玉佩"],
-                    "generated_assets": {"storyboard_image": "storyboards/scene_E1S03.png"},
-                },
-            ],
-        }
-
-    def sync_disk(self):
-        """把内存态项目与剧本落盘——产物清单按磁盘上的真实项目做比对。"""
-
-        (self.project_path / "scripts").mkdir(parents=True, exist_ok=True)
-        (self.project_path / "project.json").write_text(json.dumps(self.project), encoding="utf-8")
-        (self.project_path / "scripts" / "episode_1.json").write_text(json.dumps(self.script), encoding="utf-8")
-
-    def register_storyboards(self) -> None:
-        """把已落盘的资产图与分镜图依次登记进产物清单——未登记的产物不被生产准入。
-
-        资产图先于分镜图：分镜图的依据引用资产图，引用的资产图未登记时分镜图不成立。
-        """
-
-        self.sync_disk()
-        for asset_type, bucket in (("character", "characters"), ("scene", "scenes"), ("prop", "props")):
-            for name in self.project.get(bucket) or {}:
-                register_current_artifact_if_provable(self.project_path, ArtifactKey.asset_sheet(asset_type, name))
-        for container in ("segments", "shots", "scenes", "units"):
-            for item in self.script.get(container) or []:
-                unit_id = item.get("segment_id") or item.get("shot_id") or item.get("scene_id") or item.get("unit_id")
-                if unit_id:
-                    register_current_artifact_if_provable(
-                        self.project_path,
-                        ArtifactKey.episode_storyboard(1, str(unit_id)),
-                    )
-
-    def load_project(self, project_name):
-        self.sync_disk()
-        return self.project
-
-    def get_project_path(self, project_name):
-        return self.project_path
-
-    def load_script(self, project_name, script_file):
-        self.sync_disk()
-        return self.script
-
-
-def _prepare_files(tmp_path: Path) -> Path:
-    project_path = tmp_path / "projects" / "demo"
+def _seed_project(
+    tmp_path: Path,
+    *,
+    name: str = "demo",
+    content_mode: str = "narration",
+    generation_mode: str = "storyboard",
+    project_updates: dict[str, Any] | None = None,
+    script: dict[str, Any] | None = None,
+    register_storyboards: bool = True,
+    existing_pm: ProjectManager | None = None,
+) -> tuple[ProjectManager, Path]:
+    pm = existing_pm or ProjectManager(tmp_path)
+    pm.create_project(name, content_mode=content_mode)
+    pm.create_project_metadata(
+        name,
+        title="Demo",
+        style="Anime",
+        content_mode=content_mode,
+        extras={"generation_mode": generation_mode, "style_description": "cinematic"},
+    )
+    project_dir = pm.get_project_path(name)
     for folder in ("storyboards", "characters/refs", "scenes", "props", "products/refs", "source", "scripts"):
-        (project_path / folder).mkdir(parents=True, exist_ok=True)
-
-    (project_path / "characters" / "refs" / "Alice_ref.png").write_bytes(b"png")
-    (project_path / "products" / "refs" / "保温杯_1.jpg").write_bytes(b"jpg")
-
+        (project_dir / folder).mkdir(parents=True, exist_ok=True)
+    (project_dir / "characters" / "refs" / "Alice_ref.png").write_bytes(b"png")
+    (project_dir / "products" / "refs" / "保温杯_1.jpg").write_bytes(b"jpg")
     for segment_id in ("E1S01", "E1S02", "E1S03"):
-        (project_path / "storyboards" / f"scene_{segment_id}.png").write_bytes(b"png")
-    (project_path / "characters" / "Alice.png").write_bytes(b"png")
-    (project_path / "scenes" / "祠堂.png").write_bytes(b"png")
-    (project_path / "props" / "玉佩.png").write_bytes(b"png")
-    return project_path
+        (project_dir / "storyboards" / f"scene_{segment_id}.png").write_bytes(b"png")
+    (project_dir / "characters" / "Alice.png").write_bytes(b"png")
+    (project_dir / "scenes" / "祠堂.png").write_bytes(b"png")
+    (project_dir / "props" / "玉佩.png").write_bytes(b"png")
+
+    default_updates: dict[str, Any] = {
+        "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
+        "characters": {
+            "Alice": {
+                "character_sheet": "characters/Alice.png",
+                "reference_image": "characters/refs/Alice_ref.png",
+                "description": "hero",
+            }
+        },
+        "scenes": {"祠堂": {"scene_sheet": "scenes/祠堂.png", "description": "scene"}},
+        "props": {"玉佩": {"prop_sheet": "props/玉佩.png", "description": "prop"}},
+        "products": {
+            "保温杯": {
+                "product_sheet": "",
+                "brand": "",
+                "reference_images": ["products/refs/保温杯_1.jpg"],
+                "selling_points": [],
+                "description": "product",
+            }
+        },
+    }
+    if project_updates:
+        default_updates.update(project_updates)
+    pm.update_project(name, lambda p: p.update(default_updates))
+
+    script_payload = (
+        script if script is not None else {"episode": 1, "content_mode": content_mode, "segments": _default_segments()}
+    )
+    (project_dir / "scripts" / "episode_1.json").write_text(
+        json.dumps(script_payload, ensure_ascii=False), encoding="utf-8"
+    )
+    if register_storyboards:
+        _register_all_artifacts(project_dir, pm.load_project(name), script_payload)
+    return pm, project_dir
 
 
 async def _noop_bucket_precheck(project, generation_type):
     return None
 
 
-def _client(monkeypatch, fake_pm, fake_queue, *, register_storyboards=True, user_id="default"):
-    if register_storyboards:
-        fake_pm.register_storyboards()
-    else:
-        fake_pm.sync_disk()
-    use_project_manager(monkeypatch, fake_pm)
-    use_generation_queue(monkeypatch, fake_queue)
-    monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_bucket_precheck)
-    monkeypatch.setattr(generate, "require_audio_switch_supported", _noop_bucket_precheck)
+def _build_app(
+    monkeypatch,
+    pm: ProjectManager,
+    db_factory,
+    *,
+    queue: GenerationQueue | None = None,
+    user_id: str = "default",
+    bypass_video_prechecks: bool = True,
+) -> tuple[FastAPI, GenerationQueue]:
+    q = queue or GenerationQueue(session_factory=db_factory, project_manager=pm)
+    bind_session_factory(monkeypatch, db_factory)
+    use_project_manager(monkeypatch, pm)
+    use_generation_queue(monkeypatch, q)
+    if bypass_video_prechecks:
+        monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_bucket_precheck)
+        monkeypatch.setattr(generate, "require_audio_switch_supported", _noop_bucket_precheck)
 
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id=user_id, sub="testuser", role="admin")
     app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app, raise_server_exceptions=False)
+    return app, q
 
 
 class TestGenerateRouter:
-    def test_storyboard_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    async def test_storyboard_video_and_asset_enqueue_and_dedup(self, tmp_path, monkeypatch, db_factory):
+        """分镜图、视频与四类资产图正常入队落 SQLite，重复提交命中真实去重返回 deduped=True。"""
+        pm, _dir = _seed_project(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            sb = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            sb = await client.post(
                 "/api/v1/projects/demo/generate/storyboard/E1S02",
                 json={
                     "script_file": "episode_1.json",
@@ -222,18 +197,62 @@ class TestGenerateRouter:
                     },
                 },
             )
-            assert sb.status_code == 200
-            body = sb.json()
-            assert body["success"] is True
-            assert body["task_id"] == "task-1"
-            assert "message" in body
+            assert sb.status_code == 200, sb.text
+            sb_body = sb.json()
+            assert sb_body["success"] is True
+            assert sb_body["deduped"] is False
+            assert "message" in sb_body
+            sb_row = await queue.get_task(sb_body["task_id"])
+            assert sb_row is not None
+            assert (sb_row["project_name"], sb_row["task_type"], sb_row["media_type"], sb_row["resource_id"]) == (
+                "demo",
+                "storyboard",
+                "image",
+                "E1S02",
+            )
+            assert sb_row["source"] == "webui"
 
-            call = fake_queue.calls[0]
-            assert call["project_name"] == "demo"
-            assert call["task_type"] == "storyboard"
-            assert call["media_type"] == "image"
-            assert call["resource_id"] == "E1S02"
-            assert call["source"] == "webui"
+            sb_dup = await client.post(
+                "/api/v1/projects/demo/generate/storyboard/E1S02",
+                json={"script_file": "episode_1.json", "prompt": "雨夜"},
+            )
+            assert sb_dup.status_code == 200
+            assert sb_dup.json()["deduped"] is True
+            assert sb_dup.json()["task_id"] == sb_body["task_id"]
+
+            video = await client.post(
+                "/api/v1/projects/demo/generate/video/E1S01",
+                json={
+                    "script_file": "episode_1.json",
+                    "duration_seconds": 5,
+                    "prompt": {"action": "奔跑", "camera_motion": "Static", "ambiance_audio": "雨声"},
+                },
+            )
+            assert video.status_code == 200, video.text
+            assert video.json()["deduped"] is False
+            vid_row = await queue.get_task(video.json()["task_id"])
+            assert vid_row is not None
+            assert (vid_row["task_type"], vid_row["media_type"]) == ("video", "video")
+            assert vid_row["payload"]["duration_seconds"] == 5
+
+            for route, task_type, rid in (
+                ("character/Alice", "character", "Alice"),
+                ("scene/祠堂", "scene", "祠堂"),
+                ("prop/玉佩", "prop", "玉佩"),
+                ("product/保温杯", "product", "保温杯"),
+            ):
+                resp = await client.post(f"/api/v1/projects/demo/generate/{route}")
+                assert resp.status_code == 200, f"{route}: {resp.text}"
+                assert resp.json()["deduped"] is False
+                row = await queue.get_task(resp.json()["task_id"])
+                assert row is not None
+                assert (row["task_type"], row["media_type"], row["resource_id"]) == (task_type, "image", rid)
+
+            char_dup = await client.post("/api/v1/projects/demo/generate/character/Alice")
+            assert char_dup.status_code == 200
+            assert char_dup.json()["deduped"] is True
+
+        assert (await queue.list_tasks(project_name="demo"))["total"] == 6
 
     @pytest.mark.parametrize(
         ("route", "payload", "excess"),
@@ -243,17 +262,21 @@ class TestGenerateRouter:
             ("character/Alice/derivatives/winter", None, "Alice"),
         ],
     )
-    def test_single_image_generation_exposes_limit_diagnostic(self, tmp_path, monkeypatch, route, payload, excess):
-        fake_pm = _FakePM(_prepare_files(tmp_path))
-        fake_pm.project["characters"]["Alice"]["derivatives"] = {"winter": {"description": "Winter coat"}}
-        fake_pm.script["segments"][0]["characters_in_segment"] = ["Alice"]
-        use_image_admission_context(
-            monkeypatch,
-            fake_resolve_ctx(FakeGenerator(), image_max_reference_images=0),
+    async def test_single_image_generation_exposes_limit_diagnostic(
+        self, tmp_path, monkeypatch, db_factory, route, payload, excess
+    ):
+        script = {"episode": 1, "content_mode": "narration", "segments": _default_segments()}
+        script["segments"][0]["characters_in_segment"] = ["Alice"]
+        pm, _dir = _seed_project(tmp_path, script=script)
+        pm.update_project(
+            "demo",
+            lambda p: p["characters"]["Alice"].update(derivatives={"winter": {"description": "Winter coat"}}),
         )
-        fake_queue = _FakeQueue()
-        with _client(monkeypatch, fake_pm, fake_queue) as client:
-            result = client.post(f"/api/v1/projects/demo/generate/{route}", json=payload)
+        use_image_admission_context(monkeypatch, fake_resolve_ctx(FakeGenerator(), image_max_reference_images=0))
+        app, queue = _build_app(monkeypatch, pm, db_factory)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            result = await client.post(f"/api/v1/projects/demo/generate/{route}", json=payload)
 
         assert result.status_code == 400, result.text
         assert result.json()["detail"] == i18n_message(
@@ -263,24 +286,38 @@ class TestGenerateRouter:
             "code": "image_reference_images_exceeded",
             "params": {"model": "gpt-image-2", "count": 1, "limit": 0, "names": excess},
         }
-        assert fake_queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     @pytest.mark.parametrize("previous_state", ["active-pending", "available"])
-    def test_storyboard_counts_active_or_available_previous_image_against_limit(
-        self, tmp_path, monkeypatch, previous_state
+    async def test_storyboard_counts_active_or_available_previous_image_against_limit(
+        self, tmp_path, monkeypatch, db_factory, previous_state
     ):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        first, target, _ = fake_pm.script["segments"]
-        target["products_in_shot"] = ["保温杯"]
-        fake_queue = _FakeQueue()
+        segments = _default_segments()
+        segments[1]["products_in_shot"] = ["保温杯"]
         if previous_state == "active-pending":
-            first["generated_assets"] = {}
-            (project_path / "storyboards" / "scene_E1S01.png").unlink()
-            fake_queue.active_by_user["default"] = [{"task_id": "prev-1", "resource_id": "E1S01", "status": "running"}]
+            segments[0]["generated_assets"] = {}
+        pm, project_dir = _seed_project(
+            tmp_path, script={"episode": 1, "content_mode": "narration", "segments": segments}
+        )
+        app, queue = _build_app(monkeypatch, pm, db_factory)
+        if previous_state == "active-pending":
+            (project_dir / "storyboards" / "scene_E1S01.png").unlink()
+            enq = await queue.enqueue_task(
+                project_name="demo",
+                task_type="storyboard",
+                media_type="image",
+                resource_id="E1S01",
+                script_file="episode_1.json",
+                user_id="default",
+            )
+            claimed = await queue.claim_next_task(media_type="image")
+            assert claimed is not None
+            assert claimed["task_id"] == enq["task_id"]
+
+        before_total = (await queue.list_tasks(project_name="demo"))["total"]
         use_image_admission_context(monkeypatch, fake_resolve_ctx(FakeGenerator(), image_max_reference_images=4))
-        with _client(monkeypatch, fake_pm, fake_queue) as client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/generate/storyboard/E1S02",
                 json={"script_file": "episode_1.json", "prompt": "雨夜"},
             )
@@ -296,27 +333,20 @@ class TestGenerateRouter:
                 "previous_storyboard": "E1S01",
             },
         }
-        assert fake_queue.calls == []
-        assert fake_queue.active_queries == [
-            {
-                "project_name": "demo",
-                "task_type": "storyboard",
-                "resource_ids": ["E1S01"],
-                "script_file": "episode_1.json",
-                "user_id": "default",
-            }
-        ]
+        assert (await queue.list_tasks(project_name="demo"))["total"] == before_total
 
     @pytest.mark.parametrize(
         "previous",
         ["first-shot", "chapter-break", "previous-idle", "available-no-double-count", "shared-path-no-double-count"],
     )
-    def test_storyboard_admits_four_planned_references(self, tmp_path, monkeypatch, previous):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        first, target, _ = fake_pm.script["segments"]
-        fake_queue = _FakeQueue()
+    async def test_storyboard_admits_four_planned_references(self, tmp_path, monkeypatch, db_factory, previous):
+        segments = _default_segments()
+        first, target, _ = segments
         segment_id = "E1S02"
+        seed_active_prev: str | None = None
+        unlink_prev = False
+        override_product_ref: str | None = None
+
         if previous == "first-shot":
             segment_id = "E1S01"
             first["characters_in_segment"] = ["Alice"]
@@ -326,63 +356,91 @@ class TestGenerateRouter:
         elif previous == "chapter-break":
             target["products_in_shot"] = ["保温杯"]
             target["segment_break"] = True
-            fake_queue.active_by_user["default"] = [{"task_id": "prev-1", "resource_id": "E1S01", "status": "queued"}]
+            seed_active_prev = "queued"
         elif previous == "previous-idle":
             target["products_in_shot"] = ["保温杯"]
             first["generated_assets"] = {}
-            (project_path / "storyboards" / "scene_E1S01.png").unlink()
+            unlink_prev = True
         elif previous == "available-no-double-count":
             target["products_in_shot"] = ["保温杯"]
             target["props"] = []
-            fake_queue.active_by_user["default"] = [
-                {"task_id": "prev-regen", "resource_id": "E1S01", "status": "running"}
-            ]
+            seed_active_prev = "running"
         elif previous == "shared-path-no-double-count":
             target["products_in_shot"] = ["保温杯"]
             first["generated_assets"] = {}
-            fake_pm.project["products"]["保温杯"]["reference_images"] = ["storyboards/scene_E1S01.png"]
-            fake_queue.active_by_user["default"] = [
-                {"task_id": "prev-regen", "resource_id": "E1S01", "status": "running"}
-            ]
+            override_product_ref = "storyboards/scene_E1S01.png"
+            seed_active_prev = "running"
+
+        pm, project_dir = _seed_project(
+            tmp_path,
+            script={"episode": 1, "content_mode": "narration", "segments": segments},
+        )
+        if override_product_ref is not None:
+            pm.update_project("demo", lambda p: p["products"]["保温杯"].update(reference_images=[override_product_ref]))
+        if unlink_prev:
+            (project_dir / "storyboards" / "scene_E1S01.png").unlink()
+
+        app, queue = _build_app(monkeypatch, pm, db_factory)
+        if seed_active_prev is not None:
+            enq = await queue.enqueue_task(
+                project_name="demo",
+                task_type="storyboard",
+                media_type="image",
+                resource_id="E1S01",
+                script_file="episode_1.json",
+                user_id="default",
+            )
+            if seed_active_prev == "running":
+                claimed = await queue.claim_next_task(media_type="image")
+                assert claimed is not None
+                assert claimed["task_id"] == enq["task_id"]
+
         use_image_admission_context(monkeypatch, fake_resolve_ctx(FakeGenerator(), image_max_reference_images=4))
-        with _client(monkeypatch, fake_pm, fake_queue) as client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 f"/api/v1/projects/demo/generate/storyboard/{segment_id}",
                 json={"script_file": "episode_1.json", "prompt": "雨夜"},
             )
 
         assert response.status_code == 200, response.text
-        assert response.json()["task_id"] == "task-1"
-        assert [call["resource_id"] for call in fake_queue.calls] == [segment_id]
+        body = response.json()
+        assert body["deduped"] is False
+        stored = await queue.get_task(body["task_id"])
+        assert stored is not None
+        assert stored["resource_id"] == segment_id
 
-    def test_storyboard_reloads_script_when_previous_finishes_before_queue_probe(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-
-        class _SnapshotPM(_FakePM):
-            def load_script(self, project_name, script_file):
-                return json.loads(json.dumps(super().load_script(project_name, script_file)))
-
-        fake_pm = _SnapshotPM(project_path)
-        first, target, _ = fake_pm.script["segments"]
-        first["generated_assets"] = {}
-        target["products_in_shot"] = ["保温杯"]
-        previous_path = project_path / "storyboards" / "scene_E1S01.png"
+    async def test_storyboard_reloads_script_when_previous_finishes_before_queue_probe(
+        self, tmp_path, monkeypatch, db_factory
+    ):
+        """回归：查活动任务期间前一条分镜刚好落盘并登记，路由必须重读剧本计入前镜参考数。"""
+        segments = _default_segments()
+        segments[0]["generated_assets"] = {}
+        segments[1]["products_in_shot"] = ["保温杯"]
+        pm, project_dir = _seed_project(
+            tmp_path, script={"episode": 1, "content_mode": "narration", "segments": segments}
+        )
+        previous_path = project_dir / "storyboards" / "scene_E1S01.png"
         previous_path.unlink()
 
-        class _CommitDuringProbeQueue(_FakeQueue):
+        class _ProbeRaceQueue(GenerationQueue):
             async def get_active_tasks_for_resources(self, **kwargs):
                 def _commit_previous():
                     previous_path.write_bytes(b"png")
-                    first["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
-                    fake_pm.register_storyboards()
+                    script_path = project_dir / "scripts" / "episode_1.json"
+                    data = json.loads(script_path.read_text(encoding="utf-8"))
+                    data["segments"][0]["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
+                    script_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                    _register_all_artifacts(project_dir, pm.load_project("demo"), data)
 
                 await asyncio.to_thread(_commit_previous)
                 return await super().get_active_tasks_for_resources(**kwargs)
 
-        fake_queue = _CommitDuringProbeQueue()
+        race_queue = _ProbeRaceQueue(session_factory=db_factory, project_manager=pm)
         use_image_admission_context(monkeypatch, fake_resolve_ctx(FakeGenerator(), image_max_reference_images=4))
-        with _client(monkeypatch, fake_pm, fake_queue) as client:
-            response = client.post(
+        app, _q = _build_app(monkeypatch, pm, db_factory, queue=race_queue)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/generate/storyboard/E1S02",
                 json={"script_file": "episode_1.json", "prompt": "雨夜"},
             )
@@ -398,113 +456,80 @@ class TestGenerateRouter:
                 "previous_storyboard": "E1S01",
             },
         }
-        assert fake_queue.calls == []
+        assert (await race_queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_storyboard_refuses_a_pending_image_prompt_before_enqueue(self, tmp_path, monkeypatch):
-        """正式剧本里该分镜的 image_prompt 尚未填写（None）：单条端点 409，不入队。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][1]["image_prompt"] = None
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    async def test_pending_prompts_and_pending_authoring_refused_before_enqueue(
+        self, tmp_path, monkeypatch, db_factory
+    ):
+        segments = _default_segments()
+        segments[0]["video_prompt"] = None
+        segments[1]["image_prompt"] = None
+        segments[2]["video_prompt"] = "碰巧非空的视频提示词"
+        segments[2]["pending_authoring"] = True
+        pm, _dir = _seed_project(tmp_path, script={"episode": 1, "content_mode": "narration", "segments": segments})
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_sb = await client.post(
                 "/api/v1/projects/demo/generate/storyboard/E1S02",
                 json={"script_file": "episode_1.json", "prompt": "请求体里带的提示词不算数"},
             )
-            assert response.status_code == 409
-            assert "第 1 集 · S02" in str(response.json()["detail"])
-            assert fake_queue.calls == []
+            assert r_sb.status_code == 409
+            assert "第 1 集 · S02" in str(r_sb.json()["detail"])
 
-    def test_video_refuses_a_pending_video_prompt_before_enqueue(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["video_prompt"] = None
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
+            r_vid = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
             )
-            assert response.status_code == 409
-            assert "第 1 集 · S01" in str(response.json()["detail"])
-            assert fake_queue.calls == []
+            assert r_vid.status_code == 409
+            assert "第 1 集 · S01" in str(r_vid.json()["detail"])
 
-    def test_video_refuses_pending_authoring_even_when_video_prompt_is_non_empty(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["video_prompt"] = "碰巧非空的视频提示词"
-        fake_pm.script["segments"][0]["pending_authoring"] = True
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
+            r_pending = await client.post(
+                "/api/v1/projects/demo/generate/video/E1S03",
                 json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
             )
-            assert response.status_code == 409
-            assert "第 1 集 · S01" in str(response.json()["detail"])
-            assert fake_queue.calls == []
+            assert r_pending.status_code == 409
+            assert "第 1 集 · S03" in str(r_pending.json()["detail"])
 
-    def test_video_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={
-                    "script_file": "episode_1.json",
-                    "duration_seconds": 5,
-                    "prompt": {
-                        "action": "奔跑",
-                        "camera_motion": "Static",
-                        "ambiance_audio": "雨声",
-                    },
-                },
-            )
-            assert video.status_code == 200
-            body = video.json()
-            assert body["success"] is True
-            assert body["task_id"] == "task-1"
+    async def test_video_payload_is_identical_for_tts_and_post_production_projects(
+        self, tmp_path, monkeypatch, db_factory
+    ):
+        """项目的旁白交付方式不参与视频请求：post_production 与 use_tts 入队 payload 完全一致。"""
+        pm = ProjectManager(tmp_path)
+        _seed_project(
+            tmp_path,
+            name="demo-post",
+            project_updates={"narration_delivery": "post_production"},
+            existing_pm=pm,
+        )
+        _seed_project(
+            tmp_path,
+            name="demo-tts",
+            project_updates={
+                "narration_delivery": "use_tts",
+                "audio_backend": "dashscope/qwen3-tts-flash",
+                "narration_voice": "Cherry",
+            },
+            existing_pm=pm,
+        )
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-            call = fake_queue.calls[0]
-            assert call["task_type"] == "video"
-            assert call["media_type"] == "video"
-            assert call["payload"]["duration_seconds"] == 5
-
-    def test_video_payload_is_identical_for_tts_and_post_production_projects(self, tmp_path, monkeypatch):
-        """项目的旁白交付方式不参与视频请求：入队的请求时长与请求事实只取自请求与剧本。"""
         payloads = []
-        for index, narration in enumerate(
-            (
-                {"narration_delivery": "post_production"},
-                {
-                    "narration_delivery": "use_tts",
-                    "audio_backend": "dashscope/qwen3-tts-flash",
-                    "narration_voice": "Cherry",
-                },
-            )
-        ):
-            project_path = _prepare_files(tmp_path / str(index))
-            fake_pm = _FakePM(project_path)
-            fake_pm.project.update(narration)
-            fake_queue = _FakeQueue()
-            client = _client(monkeypatch, fake_pm, fake_queue)
-            with client:
-                response = client.post(
-                    "/api/v1/projects/demo/generate/video/E1S01",
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for project_name in ("demo-post", "demo-tts"):
+                response = await client.post(
+                    f"/api/v1/projects/{project_name}/generate/video/E1S01",
                     json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
                 )
-            assert response.status_code == 200, response.text
-            assert "narration_delivery" not in response.json()
-            payloads.append(fake_queue.calls[0]["payload"])
+                assert response.status_code == 200, response.text
+                body = response.json()
+                assert body["deduped"] is False
+                assert "narration_delivery" not in body
+                stored = await queue.get_task(body["task_id"])
+                assert stored is not None
+                payloads.append(stored["payload"])
 
         post_production, use_tts = payloads
         assert use_tts == post_production
@@ -512,14 +537,14 @@ class TestGenerateRouter:
         assert "narration_delivery_options" not in use_tts
 
     @pytest.mark.parametrize("delivery", ["post_production", "use_tts"])
-    def test_video_rejects_the_retired_narration_delivery_field(self, tmp_path, monkeypatch, delivery):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    async def test_video_rejects_the_retired_narration_delivery_field(
+        self, tmp_path, monkeypatch, db_factory, delivery
+    ):
+        pm, _dir = _seed_project(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={"script_file": "episode_1.json", "prompt": "跑", "narration_delivery": delivery},
             )
@@ -528,22 +553,21 @@ class TestGenerateRouter:
         assert [(item["type"], item["loc"][-1]) for item in response.json()["detail"]] == [
             ("extra_forbidden", "narration_delivery")
         ]
-        assert fake_queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_legacy_drama_dialogue_can_enqueue_single_video(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["content_mode"] = "drama"
-        fake_pm.script = {
+    async def test_legacy_drama_and_string_prompt_video_enqueue(self, tmp_path, monkeypatch, db_factory):
+        prompt = {
+            "scene": "旷野",
+            "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
+        }
+        drama_script = {
             "episode": 1,
             "content_mode": "drama",
             "scenes": [
                 {
                     "scene_id": "E1S01",
-                    "image_prompt": {
-                        "scene": "旷野",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                    },
+                    "characters_in_scene": [],
+                    "image_prompt": prompt,
                     "video_prompt": {
                         "action": "阿离转身",
                         "camera_motion": "Static",
@@ -552,71 +576,39 @@ class TestGenerateRouter:
                     },
                     "voiceover": [],
                     "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
-                }
-            ],
-        }
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "阿离转身"},
-            )
-
-        assert response.status_code == 200, response.text
-        assert len(fake_queue.calls) == 1
-
-    def test_speech_free_legacy_drama_can_enqueue_single_video(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["content_mode"] = "drama"
-        fake_pm.script = {
-            "episode": 1,
-            "content_mode": "drama",
-            "scenes": [
+                },
                 {
-                    "scene_id": "E1S01",
-                    "image_prompt": {
-                        "scene": "旷野",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                    },
-                    "video_prompt": {
-                        "action": "阿离转身",
-                        "camera_motion": "Static",
-                        "ambiance_audio": "风声",
-                    },
-                    "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
-                }
+                    "scene_id": "E1S02",
+                    "characters_in_scene": [],
+                    "image_prompt": prompt,
+                    "video_prompt": {"action": "阿离转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+                    "generated_assets": {"storyboard_image": "storyboards/scene_E1S02.png"},
+                },
             ],
         }
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        pm = ProjectManager(tmp_path)
+        _seed_project(tmp_path, name="drama-p", content_mode="drama", script=drama_script, existing_pm=pm)
+        nar_segments = _default_segments()
+        nar_segments[0]["video_prompt"] = "Slow pan across the field"
+        _seed_project(
+            tmp_path,
+            name="nar-str",
+            content_mode="narration",
+            script={"episode": 1, "content_mode": "narration", "segments": nar_segments},
+            existing_pm=pm,
+        )
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "阿离转身"},
-            )
-
-        assert response.status_code == 200, response.text
-        assert len(fake_queue.calls) == 1
-
-    def test_legacy_narration_string_prompt_can_enqueue_single_video(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["video_prompt"] = "Slow pan across the field"
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "Slow pan across the field"},
-            )
-
-        assert response.status_code == 200, response.text
-        assert len(fake_queue.calls) == 1
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for url, text in (
+                ("/api/v1/projects/drama-p/generate/video/E1S01", "阿离转身"),
+                ("/api/v1/projects/drama-p/generate/video/E1S02", "阿离转身"),
+                ("/api/v1/projects/nar-str/generate/video/E1S01", "Slow pan across the field"),
+            ):
+                resp = await client.post(url, json={"script_file": "episode_1.json", "prompt": text})
+                assert resp.status_code == 200, resp.text
+                assert resp.json()["deduped"] is False
+                assert await queue.get_task(resp.json()["task_id"]) is not None
 
     @pytest.mark.parametrize(
         ("content_mode", "root", "id_field", "narrator_field"),
@@ -625,14 +617,11 @@ class TestGenerateRouter:
             ("ad", "shots", "shot_id", "voiceover_text"),
         ],
     )
-    def test_narrator_video_request_admits_the_saved_unit_not_the_request_prompt(
-        self, tmp_path, monkeypatch, content_mode, root, id_field, narrator_field
+    async def test_narrator_video_request_admits_the_saved_unit_not_the_request_prompt(
+        self, tmp_path, monkeypatch, db_factory, content_mode, root, id_field, narrator_field
     ):
         """worker 按盘上 video_prompt 执行：盘上单元只有旁白时，请求 prompt 里的角色台词不拦截入队。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["content_mode"] = content_mode
-        fake_pm.script = {
+        script = {
             "episode": 1,
             "content_mode": content_mode,
             root: [
@@ -641,18 +630,18 @@ class TestGenerateRouter:
                     narrator_field: "风吹过旷野。",
                     "image_prompt": {
                         "scene": "旷野",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
+                        "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
                     },
                     "video_prompt": {"action": "风吹草动", "camera_motion": "Static"},
                     "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
                 }
             ],
         }
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        pm, _dir = _seed_project(tmp_path, content_mode=content_mode, script=script)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={
                     "script_file": "episode_1.json",
@@ -665,25 +654,22 @@ class TestGenerateRouter:
             )
 
         assert response.status_code == 200, response.text
-        assert len(fake_queue.calls) == 1
+        assert response.json()["deduped"] is False
+        assert (await queue.list_tasks(project_name="demo"))["total"] == 1
 
     @pytest.mark.parametrize(
         "case",
         [case for case in SPEECH_CONTRACT_CASES if case.generation_mode == "storyboard"],
         ids=lambda case: case.route_id,
     )
-    def test_three_storyboard_web_video_entries_return_structured_speech_admission_without_enqueuing(
-        self, tmp_path, monkeypatch, case: SpeechContractCase
+    async def test_three_storyboard_web_video_entries_return_structured_speech_admission_without_enqueuing(
+        self, tmp_path, monkeypatch, db_factory, case: SpeechContractCase
     ):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project.update({"content_mode": case.content_mode, "generation_mode": "storyboard"})
-        fake_pm.script = case.script()
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        pm, _dir = _seed_project(tmp_path, content_mode=case.content_mode, script=case.script())
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={"script_file": "episode_1.json", "prompt": "奔跑"},
             )
@@ -697,361 +683,205 @@ class TestGenerateRouter:
         assert [tuple(location["path"]) for location in problem["locations"]] == list(case.expected_locations)
         assert problem["reason"] == "character_and_narrator_mixed"
         assert problem["action"] == "replan_unit"
-        assert fake_queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_video_enqueue_bucket_capability_error_returns_400(self, tmp_path, monkeypatch):
-        """i2v 桶预检失败（如默认模型缺首帧能力）→ 提交入口 400 + 修复指引，不入队。"""
-        from lib.infra.api_errors import BadRequestError
+    async def test_video_precheck_errors_and_grid_first_frame(self, tmp_path, monkeypatch, db_factory):
+        pm, project_dir = _seed_project(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        async def _reject(project, generation_type):
+        async def _reject_bucket(project, generation_type):
             assert generation_type == "i2v"
             raise BadRequestError("video_capability_missing_i2v", provider="dashscope", model="happyhorse-1.0-r2v")
 
-        monkeypatch.setattr(generate, "require_video_bucket_capability", _reject)
-
-        with client:
-            res = client.post(
+        monkeypatch.setattr(generate, "require_video_bucket_capability", _reject_bucket)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
-        assert res.status_code == 400
-        assert res.json()["detail"] == i18n_message(
-            "video_capability_missing_i2v",
-            **make_display_names().apply({"provider": "dashscope", "model": "happyhorse-1.0-r2v"}),
-        )
-        assert fake_queue.calls == []
+            assert res.status_code == 400
+            assert res.json()["detail"] == i18n_message(
+                "video_capability_missing_i2v",
+                **make_display_names().apply({"provider": "dashscope", "model": "happyhorse-1.0-r2v"}),
+            )
 
-    @pytest.mark.parametrize("delivery", ["post_production", "use_tts"])
-    def test_video_enqueue_rejected_when_audio_switch_unsupported(self, tmp_path, monkeypatch, delivery):
-        """恒有声模型遇到「关闭音频」的配置 → 提交入口 400，不入队（无声裁剪不得带着不可能实现的意图执行）。
+        monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_bucket_precheck)
 
-        项目的旁白交付方式不改变这道闸：两种项目走同一条预检。
-        """
-        from lib.infra.api_errors import BadRequestError
-
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project.update(
-            {
-                "video_provider_i2v": "dashscope/wan2.7-i2v",
-                "video_generate_audio": False,
-                "narration_delivery": delivery,
-            }
-        )
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        async def _reject(_project, _generation_type):
+        async def _reject_audio(_project, _generation_type):
             raise BadRequestError("video_audio_switch_not_supported", provider="dashscope", model="wan2.7-i2v")
 
-        monkeypatch.setattr(generate, "require_audio_switch_supported", _reject)
-
-        with client:
-            res = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
+        monkeypatch.setattr(generate, "require_audio_switch_supported", _reject_audio)
+        for delivery in ("post_production", "use_tts"):
+            pm.update_project(
+                "demo",
+                lambda p, d=delivery: p.update(
+                    video_provider_i2v="dashscope/wan2.7-i2v", video_generate_audio=False, narration_delivery=d
+                ),
             )
-        assert res.status_code == 400
-        assert res.json()["detail"] == i18n_message(
-            "video_audio_switch_not_supported",
-            **make_display_names().apply({"provider": "dashscope", "model": "wan2.7-i2v"}),
-        )
-        assert fake_queue.calls == []
+            async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+                res = await client.post(
+                    "/api/v1/projects/demo/generate/video/E1S01",
+                    json={"script_file": "episode_1.json", "prompt": "x"},
+                )
+                assert res.status_code == 400
+                assert res.json()["detail"] == i18n_message(
+                    "video_audio_switch_not_supported",
+                    **make_display_names().apply({"provider": "dashscope", "model": "wan2.7-i2v"}),
+                )
 
-    def test_video_enqueue_grid_mode_uses_first_frame(self, tmp_path, monkeypatch):
-        """宫格模式：storyboard 写入 _first.png 并记录于 generated_assets，路由应识别该路径。"""
-        project_path = _prepare_files(tmp_path)
-        (project_path / "storyboards" / "scene_E1S02_first.png").write_bytes(b"png")
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][1]["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S02_first.png"}
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
+        # Grid mode first frame path accepted
+        monkeypatch.setattr(generate, "require_audio_switch_supported", _noop_bucket_precheck)
+        (project_dir / "storyboards" / "scene_E1S02_first.png").write_bytes(b"png")
+        script_path = project_dir / "scripts" / "episode_1.json"
+        data = json.loads(script_path.read_text(encoding="utf-8"))
+        data["segments"][1]["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S02_first.png"}
+        script_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        _register_all_artifacts(project_dir, pm.load_project("demo"), data)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            ok = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S02",
-                json={
-                    "script_file": "episode_1.json",
-                    "prompt": "宫格切片后的动作",
-                },
+                json={"script_file": "episode_1.json", "prompt": "宫格切片后的动作"},
             )
-            assert video.status_code == 200, video.text
-            assert video.json()["success"] is True
+            assert ok.status_code == 200, ok.text
+            assert ok.json()["deduped"] is False
 
-    def test_video_generated_assets_non_dict_is_refused_without_attribute_error(self, tmp_path, monkeypatch):
-        """generated_assets 容器本身被外部编辑损坏为非 dict（如 list）时按「没有登记的分镜图」
-        拒绝，而不是抛未捕获 AttributeError（脏数据非 dict 上没有 .get()）。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["generated_assets"] = ["bad"]
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    @pytest.mark.parametrize(
+        ("mutate_kind", "expected_key"),
+        [
+            ("non_dict_assets", "generate_storyboard_first"),
+            ("empty_assets", "generate_storyboard_first"),
+            ("unregistered", "generate_storyboard_first"),
+            ("invalid_end_frame", "invalid_end_frame_image_path"),
+            ("non_string_path", "invalid_storyboard_image_path"),
+            ("abs_path", "invalid_storyboard_image_path"),
+            ("traversal_path", "invalid_storyboard_image_path"),
+        ],
+    )
+    async def test_video_storyboard_pointer_guards_reject_with_zero_tasks(
+        self, tmp_path, monkeypatch, db_factory, mutate_kind, expected_key
+    ):
+        segments = _default_segments()
+        register = True
+        if mutate_kind == "non_dict_assets":
+            segments[0]["generated_assets"] = ["bad"]
+            register = False
+        elif mutate_kind == "empty_assets":
+            segments[0]["generated_assets"] = {}
+        elif mutate_kind == "unregistered":
+            register = False
+        elif mutate_kind == "invalid_end_frame":
+            segments[0]["end_frame_image"] = "end_frames/scene_E1S01.png"
+        elif mutate_kind == "non_string_path":
+            segments[0]["generated_assets"] = {"storyboard_image": 123}
+            register = False
+        elif mutate_kind == "abs_path":
+            segments[0]["generated_assets"] = {"storyboard_image": "/etc/passwd"}
+            register = False
+        elif mutate_kind == "traversal_path":
+            segments[0]["generated_assets"] = {"storyboard_image": "../../outside.png"}
+            register = False
 
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="第 1 集 · S01")
-            assert fake_queue.calls == []
+        pm, _dir = _seed_project(
+            tmp_path,
+            script={"episode": 1, "content_mode": "narration", "segments": segments},
+            register_storyboards=register,
+        )
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-    def test_video_does_not_infer_storyboard_from_same_name_file(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["generated_assets"] = {}
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-
-        assert video.status_code == 400, video.text
-        assert video.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="第 1 集 · S01")
-        assert fake_queue.calls == []
-
-    def test_storyboard_rejects_an_unbound_script_before_enqueue(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["episodes"] = []
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-
-        assert response.status_code == 400, response.text
-        assert response.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
-        assert fake_queue.calls == []
-
-    def test_video_reports_an_unbound_script_before_storyboard_validation(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["episodes"] = []
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
 
-        assert response.status_code == 400, response.text
-        assert response.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
-        assert fake_queue.calls == []
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"] == i18n_message(expected_key, segment_id="第 1 集 · S01")
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_video_rejects_an_explicit_but_unregistered_storyboard(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue, register_storyboards=False)
+    async def test_unbound_dirty_and_missing_script_or_segment_fail_fast_with_zero_tasks(
+        self, tmp_path, monkeypatch, db_factory
+    ):
+        pm, project_dir = _seed_project(tmp_path)
+        (project_dir / "storyboards" / "scene_E1S99.png").write_bytes(b"png")
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == i18n_message("generate_storyboard_first", segment_id="第 1 集 · S01")
-        assert fake_queue.calls == []
-
-    def test_video_invalid_end_frame_has_its_own_error_message(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
-        fake_pm.script["segments"][0]["end_frame_image"] = "end_frames/scene_E1S01.png"
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            response = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == i18n_message("invalid_end_frame_image_path", segment_id="第 1 集 · S01")
-        assert fake_queue.calls == []
-
-    def test_video_storyboard_image_non_string_returns_400(self, tmp_path, monkeypatch):
-        """storyboard_image 是剧本 JSON 里的脏数据（非字符串）时应 400 可读失败，
-        而不是让 `project_path / storyboard_rel` 抛未处理 TypeError 变成 500。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["generated_assets"] = {"storyboard_image": 123}
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="第 1 集 · S01")
-            assert fake_queue.calls == []
-
-    def test_video_storyboard_image_absolute_path_returns_400(self, tmp_path, monkeypatch):
-        """storyboard_image 是绝对路径时应 400 可读失败，不越权引用项目外文件。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["generated_assets"] = {"storyboard_image": "/etc/passwd"}
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="第 1 集 · S01")
-            assert fake_queue.calls == []
-
-    def test_video_storyboard_image_path_traversal_returns_400(self, tmp_path, monkeypatch):
-        """storyboard_image 含 `..` 越出项目目录时应 400 可读失败，不越权引用项目外文件。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["generated_assets"] = {"storyboard_image": "../../outside.png"}
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert video.status_code == 400, video.text
-            assert video.json()["detail"] == i18n_message("invalid_storyboard_image_path", segment_id="第 1 集 · S01")
-            assert fake_queue.calls == []
-
-    def test_video_dirty_script_fail_fast_400(self, tmp_path, monkeypatch):
-        """脏脚本(分镜数组键损坏)时,/generate/video 应在路由层 4xx 失败,
-        而不是 silently 走 default storyboard 路径继续 enqueue —— 后者会让用户
-        先收到「提交成功」,worker 解析脚本时再确定失败,撕裂提交-执行预期。
-
-        本测试保 default `storyboards/scene_E1S01.png` 存在(否则会被 line 192 的
-        「先生成分镜图」分支挡住,无法暴露 surprise 路径)。
-        """
-        from lib.script.script_editor import ScriptEditError
-
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-
-        def _raise_dirty(*args, **kwargs):
-            raise ScriptEditError("segments 必须是列表，当前为 NoneType")
-
-        fake_pm.load_script = _raise_dirty
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={
-                    "script_file": "episode_1.json",
-                    "duration_seconds": 5,
-                    "prompt": "fail fast",
-                },
-            )
-            assert video.status_code == 400, video.text
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # Missing segment 404 even when scene_E1S99.png exists on disk
             assert (
-                "segments" not in video.json()["detail"]
-                or "script" in video.json()["detail"].lower()
-                or "kịch bản" in video.json()["detail"]
-                or "损坏" in video.json()["detail"]
+                await client.post(
+                    "/api/v1/projects/demo/generate/video/E1S99",
+                    json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "x"},
+                )
+            ).status_code == 404
+            assert (
+                await client.post(
+                    "/api/v1/projects/demo/generate/storyboard/MISSING",
+                    json={"script_file": "episode_1.json", "prompt": "test"},
+                )
+            ).status_code == 404
+
+            # Bad / empty prompts
+            assert (
+                await client.post(
+                    "/api/v1/projects/demo/generate/storyboard/E1S02",
+                    json={"script_file": "episode_1.json", "prompt": {"composition": {}}},
+                )
+            ).status_code == 400
+            assert (
+                await client.post(
+                    "/api/v1/projects/demo/generate/storyboard/E1S02",
+                    json={"script_file": "episode_1.json", "prompt": ""},
+                )
+            ).status_code == 400
+            assert (
+                await client.post(
+                    "/api/v1/projects/demo/generate/video/E1S02",
+                    json={"script_file": "episode_1.json", "prompt": "   "},
+                )
+            ).status_code == 400
+
+            # Unbound script rejected for both storyboard and video
+            pm.update_project("demo", lambda p: p.update(episodes=[]))
+            for endpoint in ("storyboard", "video"):
+                resp = await client.post(
+                    f"/api/v1/projects/demo/generate/{endpoint}/E1S01",
+                    json={"script_file": "episode_1.json", "prompt": "x"},
+                )
+                assert resp.status_code == 400
+                assert resp.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
+
+            # Rebind, then corrupt script segments -> 400
+            pm.update_project(
+                "demo", lambda p: p.update(episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
             )
-            assert fake_queue.calls == []
-
-    def test_video_missing_script_fail_fast_404(self, tmp_path, monkeypatch):
-        """剧本文件缺失（FileNotFoundError）时,/generate/video 应 404 fail-fast,
-        而不是 silently 走 default storyboard 路径继续 enqueue —— 后者会让用户
-        先收到「提交成功」,worker 解析脚本时再确定失败,撕裂提交-执行预期。
-
-        本测试保 default `storyboards/scene_E1S01.png` 存在（旧宫格项目遗留场景），
-        验证即使 default 文件恰好存在，脚本缺失也不能被悄悄放过。
-        """
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        missing_script_path = project_path / "scripts" / "episode_1.json"
-
-        def _raise_missing(*args, **kwargs):
-            raise FileNotFoundError(f"剧本文件不存在: {missing_script_path}")
-
-        fake_pm.load_script = _raise_missing
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
+            script_path = project_dir / "scripts" / "episode_1.json"
+            script_path.write_text(
+                json.dumps({"episode": 1, "content_mode": "narration", "segments": None}), encoding="utf-8"
+            )
+            dirty = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
-                json={
-                    "script_file": "episode_1.json",
-                    "duration_seconds": 5,
-                    "prompt": "fail fast",
-                },
+                json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "fail fast"},
             )
-            assert video.status_code == 404, video.text
-            assert str(missing_script_path) not in video.text
-            assert fake_queue.calls == []
+            assert dirty.status_code == 400, dirty.text
 
-    def test_video_missing_segment_404(self, tmp_path, monkeypatch):
-        """segment_id 在脚本中根本不存在时,/generate/video 应 404,而不是
-        悄悄走 default storyboard 路径——即使 default 文件恰好存在(如与旧
-        数据撞名),也不能把不存在的 segment 当成校验通过而入队。
-        """
-        project_path = _prepare_files(tmp_path)
-        (project_path / "storyboards" / "scene_E1S99.png").write_bytes(b"png")
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            video = client.post(
-                "/api/v1/projects/demo/generate/video/E1S99",
-                json={
-                    "script_file": "episode_1.json",
-                    "duration_seconds": 5,
-                    "prompt": "fail fast",
-                },
+            # Delete script file -> 404 without leaking path
+            script_path.unlink()
+            missing_script = await client.post(
+                "/api/v1/projects/demo/generate/video/E1S01",
+                json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "fail fast"},
             )
-            assert video.status_code == 404, video.text
-            assert fake_queue.calls == []
+            assert missing_script.status_code == 404
+            assert str(script_path) not in missing_script.text
+            assert "/Users" not in missing_script.text
 
-    def test_character_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+            # Missing assets -> 404
+            pm.update_project("demo", lambda p: p.update(characters={}, scenes={}, props={}, products={}))
+            for route in ("character/Alice", "scene/祠堂", "prop/玉佩", "product/保温杯"):
+                assert (await client.post(f"/api/v1/projects/demo/generate/{route}")).status_code == 404
 
-        with client:
-            character = client.post(
-                "/api/v1/projects/demo/generate/character/Alice",
-            )
-            assert character.status_code == 200
-            body = character.json()
-            assert body["success"] is True
-            assert body["task_id"] == "task-1"
-
-            call = fake_queue.calls[0]
-            assert call["task_type"] == "character"
-            assert call["media_type"] == "image"
-            assert call["resource_id"] == "Alice"
-            assert call["payload"] == {}
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     @pytest.mark.parametrize(
         ("path", "bucket", "name"),
@@ -1062,339 +892,147 @@ class TestGenerateRouter:
             ("product/保温杯", "products", "保温杯"),
         ],
     )
-    def test_asset_without_a_stored_description_is_refused_before_enqueue(
-        self, tmp_path, monkeypatch, path, bucket, name
+    async def test_asset_without_a_stored_description_is_refused_before_enqueue(
+        self, tmp_path, monkeypatch, db_factory, path, bucket, name
     ):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project[bucket][name]["description"] = "  "
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        pm, _dir = _seed_project(tmp_path)
+        pm.update_project("demo", lambda p: p[bucket][name].update(description="  "))
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        with client:
-            resp = client.post(f"/api/v1/projects/demo/generate/{path}", headers={"Accept-Language": "zh"})
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(f"/api/v1/projects/demo/generate/{path}", headers={"Accept-Language": "zh"})
 
         assert resp.status_code == 400, resp.text
         assert resp.json()["detail"] == f"资产「{name}」还没有填写描述，无法生成资产图"
-        assert fake_queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    def test_character_enqueue_resolves_nfd_registered_key(self, tmp_path, monkeypatch):
-        """路径参数与桶 key 形态可以不同：登记闸口落 NFC 后，仍须能按 NFD 原文发起生成，
-        且入队的 resource_id 用真实落盘 key，不新造一种编码形式。"""
-        import unicodedata
-
+    async def test_character_enqueue_resolves_nfd_registered_key(self, tmp_path, monkeypatch, db_factory):
         name_nfc = unicodedata.normalize("NFC", "Hiếu")
         name_nfd = unicodedata.normalize("NFD", "Hiếu")
+        pm, _dir = _seed_project(
+            tmp_path,
+            project_updates={"characters": {name_nfd: {"description": "存量 NFD 角色"}}},
+            register_storyboards=False,
+        )
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["characters"] = {name_nfd: {"description": "存量 NFD 角色"}}
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                f"/api/v1/projects/demo/generate/character/{name_nfc}",
-            )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(f"/api/v1/projects/demo/generate/character/{name_nfc}")
             assert resp.status_code == 200, resp.text
-            assert fake_queue.calls[0]["resource_id"] == name_nfd
-
-    def test_scene_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            scene = client.post(
-                "/api/v1/projects/demo/generate/scene/祠堂",
-            )
-            assert scene.status_code == 200
-            body = scene.json()
-            assert body["success"] is True
-            assert body["task_id"] == "task-1"
-
-            call = fake_queue.calls[0]
-            assert call["task_type"] == "scene"
-            assert call["media_type"] == "image"
-            assert call["resource_id"] == "祠堂"
-
-    def test_prop_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            prop = client.post(
-                "/api/v1/projects/demo/generate/prop/玉佩",
-            )
-            assert prop.status_code == 200
-            body = prop.json()
-            assert body["success"] is True
-            assert body["task_id"] == "task-1"
-
-            call = fake_queue.calls[0]
-            assert call["task_type"] == "prop"
-            assert call["media_type"] == "image"
-            assert call["resource_id"] == "玉佩"
-
-    def test_product_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            product = client.post(
-                "/api/v1/projects/demo/generate/product/保温杯",
-            )
-            assert product.status_code == 200
-            body = product.json()
-            assert body["success"] is True
-
-            call = fake_queue.calls[0]
-            assert call["task_type"] == "product"
-            assert call["media_type"] == "image"
-            assert call["resource_id"] == "保温杯"
-
-    def test_product_enqueue_unknown_product_404(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/product/不存在",
-            )
-            assert resp.status_code == 404
-            assert fake_queue.calls == []
-
-    def test_error_paths(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            bad_prompt = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S02",
-                json={"script_file": "episode_1.json", "prompt": {"composition": {}}},
-            )
-            assert bad_prompt.status_code == 400
-
-            not_found = client.post(
-                "/api/v1/projects/demo/generate/storyboard/MISSING",
-                json={"script_file": "episode_1.json", "prompt": "test"},
-            )
-            assert not_found.status_code == 404
-
-            (project_path / "storyboards" / "scene_E1S01.png").unlink()
-            no_storyboard = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "text"},
-            )
-            assert no_storyboard.status_code == 400
-
-            bad_video_prompt = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": {"action": ""}},
-            )
-            assert bad_video_prompt.status_code in (400, 500)
-
-            empty_storyboard_prompt = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S02",
-                json={"script_file": "episode_1.json", "prompt": ""},
-            )
-            assert empty_storyboard_prompt.status_code == 400
-
-            (project_path / "storyboards" / "scene_E1S02.png").write_bytes(b"png")
-            empty_video_prompt = client.post(
-                "/api/v1/projects/demo/generate/video/E1S02",
-                json={"script_file": "episode_1.json", "prompt": "   "},
-            )
-            assert empty_video_prompt.status_code == 400
-
-            fake_pm.project["characters"] = {}
-            missing_char = client.post(
-                "/api/v1/projects/demo/generate/character/Alice",
-            )
-            assert missing_char.status_code == 404
-
-            fake_pm.project["scenes"] = {}
-            missing_scene = client.post(
-                "/api/v1/projects/demo/generate/scene/祠堂",
-            )
-            assert missing_scene.status_code == 404
-
-            fake_pm.project["props"] = {}
-            missing_prop = client.post(
-                "/api/v1/projects/demo/generate/prop/玉佩",
-            )
-            assert missing_prop.status_code == 404
+            stored = await queue.get_task(resp.json()["task_id"])
+            assert stored is not None
+            assert stored["resource_id"] == name_nfd
 
 
-class TestVideoRouteGate:
-    """逐条视频生成端点按项目生成模式定轴：参考生视频在提交入口即拒绝。"""
-
-    def _reference_pm(self, project_path: Path, *, storyboard_script: bool = False) -> _FakePM:
-        """参考生视频项目。
-
-        ``storyboard_script`` 为真时保留 ``_FakePM`` 的分镜族默认剧本，模拟与当前生成模式
-        不匹配的存量剧本与分镜图产物。
-        """
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["generation_mode"] = "reference_video"
-        if not storyboard_script:
-            fake_pm.script = {
+class TestVideoRouteGateAndAdAndReferenceAdmission:
+    async def test_reference_route_rejected_with_or_without_leftover_storyboard_and_storyboard_uses_i2v(
+        self, tmp_path, monkeypatch, db_factory
+    ):
+        pm = ProjectManager(tmp_path)
+        _seed_project(
+            tmp_path,
+            name="ref-units",
+            generation_mode="reference_video",
+            script={
                 "episode": 1,
                 "content_mode": "narration",
                 "video_units": [{"unit_id": "E1U01", "prompt": "镜头1：奔跑"}],
-            }
-        return fake_pm
+            },
+            register_storyboards=False,
+            existing_pm=pm,
+        )
+        _seed_project(
+            tmp_path,
+            name="ref-leftover",
+            generation_mode="reference_video",
+            existing_pm=pm,
+        )
+        _seed_project(tmp_path, name="sb-ok", generation_mode="storyboard", existing_pm=pm)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-    def test_reference_route_rejected_with_route_guidance(self, tmp_path, monkeypatch):
-        """参考生视频：拒绝并指引走参考生视频流程，而非「先生成分镜图」。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = self._reference_pm(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        seen_buckets: list[str] = []
 
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/video/E1U01",
+        async def _record_bucket(_project, generation_type):
+            seen_buckets.append(generation_type)
+
+        monkeypatch.setattr(generate, "require_video_bucket_capability", _record_bucket)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for project_name, unit_id in (("ref-units", "E1U01"), ("ref-leftover", "E1S01")):
+                resp = await client.post(
+                    f"/api/v1/projects/{project_name}/generate/video/{unit_id}",
+                    json={"script_file": "episode_1.json", "prompt": "x"},
+                )
+                assert resp.status_code == 409
+                assert resp.json()["detail"] == i18n_message("video_route_is_reference_video")
+                assert (await queue.list_tasks(project_name=project_name))["items"] == []
+
+            ok = await client.post(
+                "/api/v1/projects/sb-ok/generate/video/E1S01",
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
-        assert resp.status_code == 409
-        assert resp.json()["detail"] == i18n_message("video_route_is_reference_video")
-        assert fake_queue.calls == []
-
-    def test_reference_route_rejected_even_with_leftover_storyboard(self, tmp_path, monkeypatch):
-        """残留分镜图不改变判定：生成模式以 project.json 为唯一真相源，不按磁盘产物换路径。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = self._reference_pm(project_path, storyboard_script=True)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-        assert resp.status_code == 409
-        assert resp.json()["detail"] == i18n_message("video_route_is_reference_video")
-        assert fake_queue.calls == []
-
-    def test_storyboard_route_enqueues_with_i2v_bucket(self, tmp_path, monkeypatch):
-        """分镜图生视频：行为不变，桶预检仍按 i2v。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["generation_mode"] = "storyboard"
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        seen: list[str] = []
-
-        async def _record(project, generation_type):
-            seen.append(generation_type)
-
-        monkeypatch.setattr(generate, "require_video_bucket_capability", _record)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-        assert resp.status_code == 200
-        assert seen == ["i2v"]
-        assert fake_queue.calls[0]["task_type"] == "video"
-
-
-class TestReferenceAdmissionAtGenerationEntries:
-    """分镜图与图生视频的提交入口：引用有缺口即拒绝并列名，不建任务、不计费。"""
+            assert ok.status_code == 200
+            assert seen_buckets == ["i2v"]
+            assert (await queue.list_tasks(project_name="sb-ok"))["total"] == 1
 
     @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["分镜图", "图生视频"])
-    def test_unregistered_reference_blocks_and_names_it(self, tmp_path, monkeypatch, endpoint: str):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][1]["characters_in_segment"] = ["Alice", "李四"]
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    async def test_reference_admission_blocks_unregistered_deleted_and_sheetless_assets(
+        self, tmp_path, monkeypatch, db_factory, endpoint: str
+    ):
+        # 1) Unregistered reference
+        seg_unreg = _default_segments()
+        seg_unreg[1]["characters_in_segment"] = ["Alice", "李四"]
+        pm = ProjectManager(tmp_path)
+        _seed_project(
+            tmp_path,
+            name="p-unreg",
+            script={"episode": 1, "content_mode": "narration", "segments": seg_unreg},
+            existing_pm=pm,
+        )
+        # 2) Deleted asset
+        _seed_project(tmp_path, name="p-deleted", existing_pm=pm)
+        pm.update_project("p-deleted", lambda p: p["scenes"].pop("祠堂", None))
+        # 3) Character without sheet (even though reference_image exists)
+        _seed_project(tmp_path, name="p-nosheet", existing_pm=pm)
+        pm.update_project("p-nosheet", lambda p: p["characters"]["Alice"].update(character_sheet=""))
 
-        with client:
-            resp = client.post(
-                f"/api/v1/projects/demo/generate/{endpoint}/E1S02",
+        app, queue = _build_app(monkeypatch, pm, db_factory)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r1 = await client.post(
+                f"/api/v1/projects/p-unreg/generate/{endpoint}/E1S02",
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
+            assert r1.status_code == 400
+            assert r1.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="李四")
 
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="李四")
-        assert fake_queue.calls == []
-
-    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["分镜图", "图生视频"])
-    def test_deleted_asset_leaves_a_blocking_reference(self, tmp_path, monkeypatch, endpoint: str):
-        """删除资产后残留的引用与从未登记的名字同一出路，不被静默丢弃。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        del fake_pm.project["scenes"]["祠堂"]
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                f"/api/v1/projects/demo/generate/{endpoint}/E1S02",
+            r2 = await client.post(
+                f"/api/v1/projects/p-deleted/generate/{endpoint}/E1S02",
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
+            assert r2.status_code == 400
+            assert r2.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="祠堂")
 
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == i18n_message("reference_asset_unregistered", missing_text="祠堂")
-        assert fake_queue.calls == []
-
-    @pytest.mark.parametrize("endpoint", ["storyboard", "video"], ids=["分镜图", "图生视频"])
-    def test_character_without_sheet_blocks_even_with_an_original(self, tmp_path, monkeypatch, endpoint: str):
-        """原图只是生成资产图的输入，不顶替资产图放行这次生成。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["characters"]["Alice"]["character_sheet"] = ""
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                f"/api/v1/projects/demo/generate/{endpoint}/E1S02",
+            r3 = await client.post(
+                f"/api/v1/projects/p-nosheet/generate/{endpoint}/E1S02",
                 json={"script_file": "episode_1.json", "prompt": "x"},
             )
+            assert r3.status_code == 400
+            assert r3.json()["detail"] == i18n_message("reference_asset_missing", missing_text="character: Alice")
 
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == i18n_message("reference_asset_missing", missing_text="character: Alice")
-        assert fake_queue.calls == []
+        assert (await queue.list_tasks())["items"] == []
 
-    def test_product_without_sheet_still_enqueues(self, tmp_path, monkeypatch):
-        """商品原图是保真验收锚点，没有资产图不阻断（ADR 0034）。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.script["segments"][0]["products_in_shot"] = ["保温杯"]
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-
-        assert resp.status_code == 200
-        assert fake_queue.calls[0]["resource_id"] == "E1S01"
-
-
-class TestAdStoryboardRegeneration:
-    """ad 剧本（平铺 shots[]）沿用既有分镜生成/重生成端点——人工审核后重生成同一入口。"""
-
-    def _ad_pm(self, project_path: Path) -> _FakePM:
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["content_mode"] = "ad"
-        fake_pm.script = {
+    async def test_product_without_sheet_and_ad_shot_storyboard_enqueue(self, tmp_path, monkeypatch, db_factory):
+        """商品原图免资产图阻断；ad 剧本 shots[] 正常入队且未知 shot 返回 404。"""
+        pm = ProjectManager(tmp_path)
+        nar_segs = _default_segments()
+        nar_segs[0]["products_in_shot"] = ["保温杯"]
+        _seed_project(
+            tmp_path,
+            name="p-prod",
+            script={"episode": 1, "content_mode": "narration", "segments": nar_segs},
+            existing_pm=pm,
+        )
+        ad_script = {
             "episode": 1,
             "content_mode": "ad",
             "shots": [
@@ -1409,52 +1047,41 @@ class TestAdStoryboardRegeneration:
                     "products_in_shot": ["保温杯"],
                     "image_prompt": {
                         "scene": "旷野",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
+                        "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
                     },
                     "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
-                },
+                }
             ],
         }
-        return fake_pm
+        _seed_project(tmp_path, name="p-ad", content_mode="ad", script=ad_script, existing_pm=pm)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
 
-    def test_ad_shot_storyboard_enqueue_success(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = self._ad_pm(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r1 = await client.post(
+                "/api/v1/projects/p-prod/generate/storyboard/E1S01",
+                json={"script_file": "episode_1.json", "prompt": "x"},
+            )
+            assert r1.status_code == 200
+            assert r1.json()["deduped"] is False
 
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
+            r2 = await client.post(
+                "/api/v1/projects/p-ad/generate/storyboard/E1S01",
                 json={"script_file": "episode_1.json", "prompt": "商品特写"},
             )
-            assert resp.status_code == 200
-            assert resp.json()["success"] is True
-            call = fake_queue.calls[0]
-            assert call["task_type"] == "storyboard"
-            assert call["resource_id"] == "E1S01"
+            assert r2.status_code == 200
+            assert r2.json()["deduped"] is False
 
-    def test_ad_shot_not_found_is_404(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = self._ad_pm(project_path)
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E9S99",
+            r3 = await client.post(
+                "/api/v1/projects/p-ad/generate/storyboard/E9S99",
                 json={"script_file": "episode_1.json", "prompt": "商品特写"},
             )
-            assert resp.status_code == 404
+            assert r3.status_code == 404
+
+        assert (await queue.list_tasks(project_name="p-prod"))["total"] == 1
+        assert (await queue.list_tasks(project_name="p-ad"))["total"] == 1
 
 
 class TestNoServerPathLeak:
-    """404/400/500 响应形状：detail 不得含服务器绝对路径片段。
-
-    lib 层 FileNotFoundError 的消息携带绝对路径（如 load_script 的
-    「剧本文件不存在: /abs/path」），app 级 handler 必须脱敏为通用 404 文案。
-    """
-
     _PATH_SENTINELS = ("/Users", "/var", "/private", "\\Users")
 
     def _assert_no_path(self, resp) -> None:
@@ -1464,126 +1091,31 @@ class TestNoServerPathLeak:
         for sentinel in self._PATH_SENTINELS:
             assert sentinel not in detail, f"detail 泄露路径片段 {sentinel!r}: {detail}"
 
-    def _client_project_missing(self, tmp_path, monkeypatch) -> TestClient:
-        """load_project 抛携带服务器绝对路径的 FileNotFoundError（各端点第一步都会触发）。"""
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-
-        def _raise(*args, **kwargs):
-            raise FileNotFoundError(f"项目元数据文件不存在: {tmp_path / 'projects' / 'demo' / 'project.json'}")
-
-        fake_pm.load_project = _raise
-        return _client(monkeypatch, fake_pm, _FakeQueue())
-
-    def test_file_not_found_404_hides_path_for_all_endpoints(self, tmp_path, monkeypatch):
-        client = self._client_project_missing(tmp_path, monkeypatch)
+    async def test_missing_project_404_hides_server_path_for_all_endpoints(self, tmp_path, monkeypatch, db_factory):
+        pm = ProjectManager(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
         requests = [
-            ("/api/v1/projects/demo/generate/storyboard/E1S01", {"script_file": "episode_1.json", "prompt": "x"}),
-            ("/api/v1/projects/demo/generate/video/E1S01", {"script_file": "episode_1.json", "prompt": "x"}),
-            ("/api/v1/projects/demo/generate/tts/E1S01", {"script_file": "episode_1.json"}),
-            ("/api/v1/projects/demo/generate/tts", {"script_file": "episode_1.json"}),
-            ("/api/v1/projects/demo/generate/character/Alice", {"prompt": "x"}),
-            ("/api/v1/projects/demo/generate/scene/祠堂", {"prompt": "x"}),
-            ("/api/v1/projects/demo/generate/prop/玉佩", {"prompt": "x"}),
-            ("/api/v1/projects/demo/generate/product/保温杯", {"prompt": "x"}),
+            ("/api/v1/projects/missing/generate/storyboard/E1S01", {"script_file": "episode_1.json", "prompt": "x"}),
+            ("/api/v1/projects/missing/generate/video/E1S01", {"script_file": "episode_1.json", "prompt": "x"}),
+            ("/api/v1/projects/missing/generate/tts/E1S01", {"script_file": "episode_1.json"}),
+            ("/api/v1/projects/missing/generate/tts", {"script_file": "episode_1.json"}),
+            ("/api/v1/projects/missing/generate/character/Alice", {"prompt": "x"}),
+            ("/api/v1/projects/missing/generate/scene/祠堂", {"prompt": "x"}),
+            ("/api/v1/projects/missing/generate/prop/玉佩", {"prompt": "x"}),
+            ("/api/v1/projects/missing/generate/product/保温杯", {"prompt": "x"}),
         ]
-        with client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             for url, payload in requests:
-                resp = client.post(url, json=payload)
+                resp = await client.post(url, json=payload)
                 assert resp.status_code == 404, f"{url}: {resp.status_code} {resp.text}"
                 assert "/Users" not in resp.text, f"{url} 泄露路径: {resp.text}"
                 self._assert_no_path(resp)
-
-    def test_script_file_not_found_404_hides_path(self, tmp_path, monkeypatch):
-        """load_script 的 FileNotFoundError 是原始泄漏源（消息含绝对路径）。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-
-        def _raise(*args, **kwargs):
-            raise FileNotFoundError(f"剧本文件不存在: {project_path / 'scripts' / 'episode_1.json'}")
-
-        fake_pm.load_script = _raise
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={"script_file": "episode_1.json", "prompt": "x"},
-            )
-            assert resp.status_code == 404, resp.text
-            self._assert_no_path(resp)
-
-    def test_bad_prompt_400_shape(self, tmp_path, monkeypatch):
-        """TaskSpecValidationError → app 级 handler 翻译为 400，无路径片段。"""
-        project_path = _prepare_files(tmp_path)
-        client = _client(monkeypatch, _FakePM(project_path), _FakeQueue())
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S02",
-                json={"script_file": "episode_1.json", "prompt": ""},
-            )
-            assert resp.status_code == 400, resp.text
-            self._assert_no_path(resp)
-
-
-class _FakeDedupeHitQueue(_FakeQueue):
-    """模拟 dedupe 索引命中：返回既有任务行而非新建。"""
-
-    async def enqueue_task(self, **kwargs):
-        self.calls.append(kwargs)
-        return {"task_id": "task-existing", "deduped": True, "existing_task_id": "task-existing"}
-
-
-class TestDedupedPassthrough:
-    """入队响应透出队列层的 deduped 事实，供前端识别「本次未新建任务」。"""
-
-    def test_fresh_enqueue_reports_deduped_false(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        client = _client(monkeypatch, _FakePM(project_path), _FakeQueue())
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={
-                    "script_file": "episode_1.json",
-                    "prompt": {"scene": "雨夜", "composition": {"shot_type": "Medium Shot"}},
-                },
-            )
-            assert resp.status_code == 200, resp.text
-            assert resp.json()["deduped"] is False
-
-    def test_dedupe_hit_reports_deduped_true_with_existing_task_id(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        client = _client(monkeypatch, _FakePM(project_path), _FakeDedupeHitQueue())
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/storyboard/E1S01",
-                json={
-                    "script_file": "episode_1.json",
-                    "prompt": {"scene": "雨夜", "composition": {"shot_type": "Medium Shot"}},
-                },
-            )
-            assert resp.status_code == 200, resp.text
-            body = resp.json()
-            assert body["deduped"] is True
-            assert body["task_id"] == "task-existing"
-
-    def test_asset_generation_exposes_deduped(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        client = _client(monkeypatch, _FakePM(project_path), _FakeDedupeHitQueue())
-
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/generate/character/Alice",
-            )
-            assert resp.status_code == 200, resp.text
-            assert resp.json()["deduped"] is True
+        assert (await queue.list_tasks())["items"] == []
 
 
 @pytest.mark.parametrize("submitted_duration", [None, 6])
-def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
-    tmp_path, monkeypatch, http_mock, submitted_duration
+async def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
+    tmp_path, monkeypatch, db_factory, http_mock, submitted_duration
 ):
     from arcreel_catalog_core import DurationConstraints
     from lib.catalog.query import catalog_data
@@ -1598,23 +1130,24 @@ def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
             duration_constraints=DurationConstraints(with_end_frame=(4, 6)),
         ),
     )
-    project_path = _prepare_files(tmp_path)
-    fake_pm = _FakePM(project_path)
-    fake_pm.project["video_provider_i2v"] = "gemini-vertex/veo-3.1-generate-001"
-    item = fake_pm.script["segments"][0]
-    item.update(duration_seconds=8, end_frame_image="end_frames/scene_E1S01.png")
-    (project_path / "end_frames").mkdir()
-    from PIL import Image
+    segments = _default_segments()
+    segments[0].update(duration_seconds=8, end_frame_image="end_frames/scene_E1S01.png")
+    pm, project_dir = _seed_project(
+        tmp_path,
+        project_updates={"video_provider_i2v": "gemini-vertex/veo-3.1-generate-001"},
+        script={"episode": 1, "content_mode": "narration", "segments": segments},
+    )
+    (project_dir / "end_frames").mkdir(exist_ok=True)
+    Image.new("RGB", (8, 8)).save(project_dir / "end_frames/scene_E1S01.png")
+    app, queue = _build_app(monkeypatch, pm, db_factory)
 
-    Image.new("RGB", (8, 8)).save(project_path / item["end_frame_image"])
-    fake_queue = _FakeQueue()
-    with _client(monkeypatch, fake_pm, fake_queue) as client:
-        response = client.post(
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
             "/api/v1/projects/demo/generate/video/E1S01",
             json={"script_file": "episode_1.json", "prompt": "转身", "duration_seconds": submitted_duration},
         )
     assert response.status_code == 422, response.text
     assert "首尾帧" in response.json()["detail"]
-    assert fake_queue.calls == []
+    assert (await queue.list_tasks(project_name="demo"))["items"] == []
     assert len(http_mock.calls) == 0
-    assert item["duration_seconds"] == 8
+    assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == 8

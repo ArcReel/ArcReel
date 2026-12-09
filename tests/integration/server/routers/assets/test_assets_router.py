@@ -388,23 +388,7 @@ class TestFromProject:
         )
         assert r.status_code == 404
 
-    def test_from_project_missing_resource_returns_404(self, assets_env):
-        client = assets_env["client"]
-        pm = assets_env["pm"]
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo")
-
-        r = client.post(
-            "/api/v1/assets/from-project",
-            json={
-                "project_name": "demo",
-                "resource_type": "character",
-                "resource_id": "ghost",
-            },
-        )
-        assert r.status_code == 404
-
-    def test_from_project_missing_resource_error_localizes_kind(self, assets_env):
+    def test_from_project_missing_resource_returns_404_and_localizes_kind(self, assets_env):
         client = assets_env["client"]
         pm = assets_env["pm"]
         pm.create_project("demo")
@@ -426,6 +410,7 @@ class TestFromProject:
             headers={"Accept-Language": "vi"},
         )
 
+        assert zh.status_code == en.status_code == vi.status_code == 404
         assert "角色" in zh.json()["detail"]
         assert "character" not in zh.json()["detail"]
         assert en.json()["detail"] == translate_message(
@@ -525,7 +510,7 @@ class TestFromProject:
         assert r.status_code == 200, r.text
         assert r.json()["asset"]["audio_path"] is None
 
-    def test_from_project_without_audio_has_null_audio_path(self, assets_env):
+    def test_from_project_without_media_has_null_image_and_audio_paths(self, assets_env):
         client = assets_env["client"]
         pm = assets_env["pm"]
         pm.create_project("demo")
@@ -541,6 +526,7 @@ class TestFromProject:
             },
         )
         assert r.status_code == 200
+        assert r.json()["asset"]["image_path"] is None
         assert r.json()["asset"]["audio_path"] is None
 
     def test_from_project_missing_audio_file_degrades_quietly(self, assets_env):
@@ -562,24 +548,6 @@ class TestFromProject:
         )
         assert r.status_code == 200, r.text
         assert r.json()["asset"]["audio_path"] is None
-
-    def test_from_project_without_sheet_has_null_image_path(self, assets_env):
-        client = assets_env["client"]
-        pm = assets_env["pm"]
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo")
-        pm.add_project_character("demo", "王", "d", "")
-
-        r = client.post(
-            "/api/v1/assets/from-project",
-            json={
-                "project_name": "demo",
-                "resource_type": "character",
-                "resource_id": "王",
-            },
-        )
-        assert r.status_code == 200
-        assert r.json()["asset"]["image_path"] is None
 
 
 class TestApplyToProject:

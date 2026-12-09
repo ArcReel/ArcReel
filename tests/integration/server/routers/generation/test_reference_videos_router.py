@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unicodedata
 from dataclasses import replace
@@ -9,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
@@ -24,15 +26,35 @@ from tests.fakes import (
 )
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
-pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
 _ADD_UNIT_CONTRACT = (
     Path(__file__).resolve().parents[5] / "frontend" / "src" / "test" / "contracts" / "reference-unit-add-requests.json"
 )
 
 
+def _list_tasks(client: TestClient) -> list[dict[str, Any]]:
+    return asyncio.run(client.queue.list_tasks(project_name="demo"))["items"]
+
+
+def _get_task(client: TestClient, task_id: str) -> dict[str, Any] | None:
+    return asyncio.run(client.queue.get_task(task_id))
+
+
+def _enqueue_active_unit_task(client: TestClient, unit_id: str) -> dict[str, Any]:
+    return asyncio.run(
+        client.queue.enqueue_task(
+            project_name="demo",
+            task_type="reference_video",
+            media_type="video",
+            resource_id=unit_id,
+            script_file="scripts/episode_1.json",
+            payload={"script_file": "scripts/episode_1.json", "reference_request_options": {}},
+            user_id="u1",
+        )
+    )
+
+
 @pytest.fixture
-def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound_db_factory) -> TestClient:
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
     proj_dir = projects_root / "demo"
@@ -82,14 +104,20 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     from server.routers.generation import reference_videos as router_mod
 
     custom_pm = ProjectManager(tmp_path)
+    queue = GenerationQueue(session_factory=bound_db_factory, project_manager=custom_pm)
+    asyncio.run(queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60.0))
     use_project_manager(monkeypatch, custom_pm)
+    use_generation_queue(monkeypatch, queue)
+    monkeypatch.setattr("lib.generation.generation_queue_client.get_generation_queue", lambda: queue)
     use_reference_projection(monkeypatch, _projection_with_durations([3, 6, 9]))
 
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(router_mod.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="u1", sub="test", role="admin")
-    return TestClient(app)
+    client = TestClient(app)
+    client.queue = queue
+    return client
 
 
 def test_list_units_empty(reference_videos_client: TestClient):
@@ -98,12 +126,29 @@ def test_list_units_empty(reference_videos_client: TestClient):
     assert resp.json() == {"units": [], "unit_capabilities": {}}
 
 
-def test_list_units_404_for_unknown_project(reference_videos_client: TestClient):
-    resp = reference_videos_client.get("/api/v1/projects/missing/reference-videos/episodes/1/units")
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/api/v1/projects/missing/reference-videos/episodes/1/units", None),
+        ("POST", "/api/v1/projects/missing/reference-videos/episodes/1/units", {"prompt": "镜头1：@张三 出现"}),
+        ("POST", "/api/v1/projects/demo/reference-videos/episodes/99/units", {"prompt": "镜头1：空镜"}),
+        ("PATCH", "/api/v1/projects/demo/reference-videos/episodes/1/units/E9U9", {"note": "hi"}),
+        ("DELETE", "/api/v1/projects/demo/reference-videos/episodes/1/units/E9U9", None),
+        ("POST", "/api/v1/projects/demo/reference-videos/episodes/1/units/E9U9/generate", None),
+        ("GET", "/api/v1/projects/demo/reference-videos/episodes/1/units/E9U9/duration-precheck", None),
+        ("POST", "/api/v1/projects/demo/reference-videos/episodes/9/script-preview", {"prompt": "镜头1：开场。"}),
+    ],
+)
+def test_unknown_project_episode_or_unit_returns_404(
+    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch, method: str, path: str, body: dict | None
+):
+    _patch_video_caps(monkeypatch, {})
+    resp = reference_videos_client.request(method, path, json=body)
     assert resp.status_code == 404
+    assert _list_tasks(reference_videos_client) == []
 
 
-def test_add_unit_creates_minimal_entry(reference_videos_client: TestClient):
+def test_add_unit_creates_minimal_entry_not_pending_authoring(reference_videos_client: TestClient):
     resp = reference_videos_client.post(
         "/api/v1/projects/demo/reference-videos/episodes/1/units",
         json={"prompt": "镜头1：@张三 推门", "duration_seconds": 3},
@@ -113,6 +158,8 @@ def test_add_unit_creates_minimal_entry(reference_videos_client: TestClient):
     assert payload["unit"]["unit_id"].startswith("E1U")
     assert payload["unit"]["duration_seconds"] == 3
     assert payload["unit"]["text"] == "镜头1：@张三 推门"
+    units = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json()["units"]
+    assert [unit.get("pending_authoring", False) for unit in units] == [False]
 
 
 def test_unit_added_after_deleting_the_last_one_gets_a_new_id(reference_videos_client: TestClient):
@@ -128,17 +175,6 @@ def test_unit_added_after_deleting_the_last_one_gets_a_new_id(reference_videos_c
     assert [first.json()["unit"]["unit_id"], removed_id, added.json()["unit"]["unit_id"]] == ["E1U1", "E1U2", "E1U3"]
     units = reference_videos_client.get(url).json()["units"]
     assert [unit["unit_id"] for unit in units] == ["E1U1", "E1U3"]
-
-
-def test_added_unit_written_by_the_user_is_not_pending_authoring(reference_videos_client: TestClient):
-    resp = reference_videos_client.post(
-        "/api/v1/projects/demo/reference-videos/episodes/1/units",
-        json={"prompt": "镜头1：@张三 推门", "duration_seconds": 3},
-    )
-    assert resp.status_code == 201, resp.text
-
-    units = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json()["units"]
-    assert [unit.get("pending_authoring", False) for unit in units] == [False]
 
 
 def test_add_unit_refuses_a_blank_body(reference_videos_client: TestClient):
@@ -175,43 +211,35 @@ def test_add_unit_accepts_the_request_bodies_the_web_canvas_sends(reference_vide
     assert [unit["text"] for unit in units] == [contract["append"]["prompt"], contract["insert_after"]["prompt"]]
 
 
-def test_add_unit_rejects_a_stored_reference_list(reference_videos_client: TestClient):
-    """正文是参考图的唯一来源；仍带 ``references`` 的旧客户端须拿到 422 而非被静默忽略。"""
-    resp = reference_videos_client.post(
-        "/api/v1/projects/demo/reference-videos/episodes/1/units",
-        json={
-            "prompt": "镜头1：@张三 推门",
-            "duration_seconds": 3,
-            "references": [{"type": "character", "name": "张三"}],
-        },
-    )
-    assert resp.status_code == 422, resp.text
-
-
-def test_patch_unit_rejects_a_stored_reference_list(reference_videos_client: TestClient):
-    uid = _seed_unit(reference_videos_client)
-    resp = reference_videos_client.patch(
-        f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
-        json={"references": [{"type": "scene", "name": "酒馆"}]},
-    )
-    assert resp.status_code == 422, resp.text
-
-
-def test_unit_writes_reject_transition_and_leave_the_script_unchanged(reference_videos_client: TestClient):
-    """转场不再是单元字段：带它的新增与修改按未知字段拒绝，不写回剧本。"""
+def test_unit_writes_reject_forbidden_fields_and_leave_script_unchanged(reference_videos_client: TestClient):
+    """references 与 transition_to_next 不接受外部写入：422 拒绝且剧本不变。"""
     uid = _seed_unit(reference_videos_client)
     before = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json()
 
-    added = reference_videos_client.post(
-        "/api/v1/projects/demo/reference-videos/episodes/1/units",
-        json={"prompt": "@张三 推门", "transition_to_next": "fade"},
-    )
-    patched = reference_videos_client.patch(
-        f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
-        json={"note": "hi", "transition_to_next": "fade"},
-    )
+    responses = [
+        reference_videos_client.post(
+            "/api/v1/projects/demo/reference-videos/episodes/1/units",
+            json={
+                "prompt": "镜头1：@张三 推门",
+                "duration_seconds": 3,
+                "references": [{"type": "character", "name": "张三"}],
+            },
+        ),
+        reference_videos_client.patch(
+            f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
+            json={"references": [{"type": "scene", "name": "酒馆"}]},
+        ),
+        reference_videos_client.post(
+            "/api/v1/projects/demo/reference-videos/episodes/1/units",
+            json={"prompt": "@张三 推门", "transition_to_next": "fade"},
+        ),
+        reference_videos_client.patch(
+            f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}",
+            json={"note": "hi", "transition_to_next": "fade"},
+        ),
+    ]
 
-    assert (added.status_code, patched.status_code) == (422, 422)
+    assert [r.status_code for r in responses] == [422, 422, 422, 422]
     assert reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units").json() == before
 
 
@@ -480,25 +508,12 @@ def test_patch_unit_rejects_source_text(reference_videos_client: TestClient):
     assert listed.json()["units"][0]["source_text"] == "张三推开了门。"
 
 
-def test_patch_unknown_unit_404(reference_videos_client: TestClient):
-    resp = reference_videos_client.patch(
-        "/api/v1/projects/demo/reference-videos/episodes/1/units/E9U9",
-        json={"note": "hi"},
-    )
-    assert resp.status_code == 404
-
-
 def test_delete_unit_removes_entry(reference_videos_client: TestClient):
     uid = _seed_unit(reference_videos_client)
     resp = reference_videos_client.delete(f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}")
     assert resp.status_code == 204
     resp = reference_videos_client.get("/api/v1/projects/demo/reference-videos/episodes/1/units")
     assert resp.json()["units"] == []
-
-
-def test_delete_unknown_unit_404(reference_videos_client: TestClient):
-    resp = reference_videos_client.delete("/api/v1/projects/demo/reference-videos/episodes/1/units/E9U9")
-    assert resp.status_code == 404
 
 
 def test_move_unit_applies_new_order(reference_videos_client: TestClient):
@@ -525,26 +540,22 @@ def test_move_unit_with_unknown_id_404(reference_videos_client: TestClient, targ
     assert resp.status_code == 404
 
 
-def test_generate_unit_enqueues_task(reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_generate_unit_enqueues_task(reference_videos_client: TestClient):
     uid = _seed_unit(reference_videos_client)
-
-    enqueued: list[dict] = []
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            enqueued.append(kwargs)
-            return {"task_id": "task-xyz", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
 
     resp = reference_videos_client.post(f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate")
     assert resp.status_code == 202, resp.text
-    assert resp.json()["task_id"] == "task-xyz"
-    assert enqueued[0]["task_type"] == "reference_video"
-    assert enqueued[0]["media_type"] == "video"
-    assert enqueued[0]["resource_id"] == uid
-    assert "prompt" not in enqueued[0]["payload"]
-    assert enqueued[0]["payload"]["reference_request_options"] == {}
+    body = resp.json()
+    assert body["deduped"] is False
+    tasks = _list_tasks(reference_videos_client)
+    assert len(tasks) == 1
+    task = _get_task(reference_videos_client, body["task_id"])
+    assert task is not None
+    assert task["task_type"] == "reference_video"
+    assert task["media_type"] == "video"
+    assert task["resource_id"] == uid
+    assert "prompt" not in task["payload"]
+    assert task["payload"]["reference_request_options"] == {}
 
 
 def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
@@ -552,31 +563,27 @@ def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
 ) -> None:
     uid = _seed_unit(reference_videos_client)
     _patch_supported_durations(monkeypatch, [4, 8])
-    enqueued: list[dict[str, object]] = []
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            enqueued.append(kwargs)
-            return {"task_id": "task-confirmed", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
 
     unconfirmed = reference_videos_client.post(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate"
     )
     assert unconfirmed.status_code == 400
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
 
     confirmed = reference_videos_client.post(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate",
         json={"confirmed_request_duration_seconds": 4},
     )
     assert confirmed.status_code == 202, confirmed.text
-    assert confirmed.json()["projection"]["request_duration"] == 4
-    payload = enqueued[0]["payload"]
-    assert isinstance(payload, dict)
-    assert payload == {
-        "script_file": "scripts/episode_1.json",
+    body = confirmed.json()
+    assert body["deduped"] is False
+    assert body["projection"]["request_duration"] == 4
+    tasks = _list_tasks(reference_videos_client)
+    assert len(tasks) == 1
+    task = _get_task(reference_videos_client, body["task_id"])
+    assert task is not None
+    assert task["payload"] == {
+        "script_file": "episode_1.json",
         "reference_request_options": {"confirmed_request_duration_seconds": 4},
     }
 
@@ -589,7 +596,6 @@ def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
 def test_three_reference_route_web_video_entries_share_structured_speech_admission(
     reference_videos_client: TestClient,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     case: SpeechContractCase,
 ):
     project_path = tmp_path / "projects" / "demo"
@@ -601,15 +607,6 @@ def test_three_reference_route_web_video_entries_share_structured_speech_admissi
     script = json.loads(script_file.read_text(encoding="utf-8"))
     script.update(case.script())
     script_file.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    from server.routers.generation import reference_videos as router_mod
-
-    enqueue = AsyncMock()
-
-    def get_generation_queue():
-        return type("Queue", (), {"enqueue_task": enqueue})()
-
-    monkeypatch.setattr(router_mod, "get_generation_queue", get_generation_queue)
 
     response = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/generate")
 
@@ -623,17 +620,14 @@ def test_three_reference_route_web_video_entries_share_structured_speech_admissi
     assert [location["line"] for location in problem["locations"]] == [0, 1]
     assert problem["reason"] == "character_and_narrator_mixed"
     assert problem["action"] == "replan_unit"
-    enqueue.assert_not_awaited()
+    assert _list_tasks(reference_videos_client) == []
 
 
 @pytest.mark.parametrize("delivery", ["post_production", "use_tts"])
 def test_generate_unit_rejects_the_retired_narration_delivery_field(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch, delivery: str
+    reference_videos_client: TestClient, delivery: str
 ) -> None:
     uid = _seed_unit(reference_videos_client)
-    enqueue = AsyncMock()
-
-    use_generation_queue(monkeypatch, type("Queue", (), {"enqueue_task": enqueue})())
 
     response = reference_videos_client.post(
         f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/generate",
@@ -644,7 +638,7 @@ def test_generate_unit_rejects_the_retired_narration_delivery_field(
     assert [(item["type"], item["loc"][-1]) for item in response.json()["detail"]] == [
         ("extra_forbidden", "narration_delivery")
     ]
-    enqueue.assert_not_awaited()
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_generate_unit_bucket_capability_error_returns_400(
@@ -655,15 +649,6 @@ def test_generate_unit_bucket_capability_error_returns_400(
     from lib.script.reference_video.request_projection import ProjectionProblem
 
     uid = _seed_unit(reference_videos_client)
-    enqueued: list[dict] = []
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            enqueued.append(kwargs)
-            return {"task_id": "task-xyz", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
-
     base_project = _projection_with_durations([3, 6, 9])
 
     async def _reject(**kwargs):
@@ -720,7 +705,7 @@ def test_generate_unit_bucket_capability_error_returns_400(
             }
         ],
     }
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
@@ -731,12 +716,6 @@ def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["video_units"] = [{"unit_id": "E1U1", "text": "空镜头", "duration_seconds": 3}]
     script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    class _FakeQueue:
-        async def enqueue_task(self, **kwargs):
-            return {"task_id": "task-xyz", "deduped": False}
-
-    use_generation_queue(monkeypatch, _FakeQueue())
 
     checked: list[str] = []
     base_project = _projection_with_durations([3, 6, 9])
@@ -750,16 +729,16 @@ def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
 
     resp = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/generate")
     assert resp.status_code == 202, resp.text
+    assert resp.json()["deduped"] is False
     assert checked == ["i2v"]
+    tasks = _list_tasks(reference_videos_client)
+    assert len(tasks) == 1
+    assert tasks[0]["resource_id"] == "E1U1"
 
 
 def test_generate_unit_rejects_text_only_request_for_image_only_model(
-    reference_videos_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db_factory
+    reference_videos_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import asyncio
-
-    from lib.generation.generation_queue import GenerationQueue
-
     script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     script["video_units"] = [{"unit_id": "E1U1", "text": "空镜头", "duration_seconds": 3}]
@@ -771,7 +750,7 @@ def test_generate_unit_rejects_text_only_request_for_image_only_model(
 
     assert response.status_code == 400
     assert response.json()["detail"]["problems"][0]["code"] == "video_capability_missing_t2v"
-    assert asyncio.run(GenerationQueue(session_factory=db_factory).list_tasks(project_name="demo"))["items"] == []
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_generate_unit_rejects_blank_prompt(reference_videos_client: TestClient, tmp_path: Path):
@@ -783,11 +762,7 @@ def test_generate_unit_rejects_blank_prompt(reference_videos_client: TestClient,
 
     resp = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/generate")
     assert resp.status_code == 400, resp.text
-
-
-def test_generate_unit_missing_returns_404(reference_videos_client: TestClient):
-    resp = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E9U9/generate")
-    assert resp.status_code == 404
+    assert _list_tasks(reference_videos_client) == []
 
 
 def _projection_with_durations(durations: list[int]):
@@ -961,10 +936,6 @@ def test_precheck_formats_missing_asset_message_for_people(reference_videos_clie
     assert missing["message"] == i18n_message("reference_asset_missing", missing_text="character: 张三")
 
 
-def test_precheck_missing_unit_returns_404(reference_videos_client: TestClient):
-    assert _precheck(reference_videos_client, "E9U9").status_code == 404
-
-
 def test_add_unit_stale_script_file_returns_404(reference_videos_client: TestClient, tmp_path: Path):
     """project.json 残留指向已删除文件的 script_file 时，写端点应返回 404 而非 500。"""
     (tmp_path / "projects" / "demo" / "scripts" / "episode_1.json").unlink()
@@ -973,22 +944,6 @@ def test_add_unit_stale_script_file_returns_404(reference_videos_client: TestCli
         json={"prompt": "镜头1：@张三 出现"},
     )
     assert resp.status_code == 404, resp.text
-
-
-def test_add_unit_unknown_project_returns_404(reference_videos_client: TestClient):
-    resp = reference_videos_client.post(
-        "/api/v1/projects/missing/reference-videos/episodes/1/units",
-        json={"prompt": "镜头1：@张三 出现"},
-    )
-    assert resp.status_code == 404
-
-
-def test_add_unit_unknown_episode_returns_404(reference_videos_client: TestClient):
-    resp = reference_videos_client.post(
-        "/api/v1/projects/demo/reference-videos/episodes/99/units",
-        json={"prompt": "镜头1：空镜"},
-    )
-    assert resp.status_code == 404
 
 
 def test_write_endpoint_rejects_non_reference_video_mode(reference_videos_client: TestClient, tmp_path: Path):
@@ -1141,15 +1096,6 @@ def test_script_preview_warns_when_episode_is_silent(
     assert [u["text"] for u in body["utterances"]] == ["我来了"]
 
 
-def test_script_preview_404_for_unknown_episode(reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch):
-    _patch_video_caps(monkeypatch, {})
-    resp = reference_videos_client.post(
-        "/api/v1/projects/demo/reference-videos/episodes/9/script-preview",
-        json={"prompt": "镜头1：开场。"},
-    )
-    assert resp.status_code == 404
-
-
 BATCH_ENDPOINT = "/api/v1/projects/demo/reference-videos/episodes/1/units/generate-batch"
 
 
@@ -1208,22 +1154,15 @@ def _patch_batch_admission(
     monkeypatch: pytest.MonkeyPatch,
     *,
     durations: list[int],
-    active_tasks: list[dict[str, object]] | None = None,
     quote_amount: float | None = None,
     fail_enqueue_after: int | None = None,
-) -> list[dict[str, object]]:
-    """把整批准入判定的当前状态查询接到进程内替身，返回入队记录。
+    ignore_active_tasks: bool = False,
+) -> None:
+    """配置参考生视频批量的投影与报价边界；入队与在途任务默认走真实 SQLite 队列。"""
 
-    准入要读任务库与报价；路由测试不带这些依赖，逐个注入替身。
-
-    ``fail_enqueue_after`` 让第 N 次之后的入队抛错，用来复现顺序入队中途中断。
-    """
-
+    from lib.generation import generation_queue_client as queue_client_mod
     from server.services.admission import video_batch_admission as admission_mod
     from server.services.admission.cost_estimation import VideoRequestQuote
-
-    async def _no_active(**_kwargs):
-        return list(active_tasks or [])
 
     async def _quote(facts, _session_factory):
         if quote_amount is None:
@@ -1237,19 +1176,26 @@ def _patch_batch_admission(
         )
 
     use_reference_projection(monkeypatch, _projection_with_durations(durations))
-    use_active_tasks_lookup(monkeypatch, _no_active)
     monkeypatch.setattr(admission_mod, "quote_video_request", _quote)
+    if ignore_active_tasks:
 
-    enqueued: list[dict[str, object]] = []
+        async def _empty_active(**_kwargs):
+            return []
 
-    async def _enqueue_task_only(**kwargs):
-        if fail_enqueue_after is not None and len(enqueued) >= fail_enqueue_after:
-            raise RuntimeError("queue unavailable")
-        enqueued.append(kwargs)
-        return {"task_id": f"task-{len(enqueued)}", "deduped": False}
+        use_active_tasks_lookup(monkeypatch, _empty_active)
 
-    monkeypatch.setattr("lib.generation.generation_queue_client.enqueue_task_only", _enqueue_task_only)
-    return enqueued
+    if fail_enqueue_after is not None:
+        real_enqueue = queue_client_mod.enqueue_task_only
+        calls = 0
+
+        async def _interrupting_enqueue(**kwargs):
+            nonlocal calls
+            if calls >= fail_enqueue_after:
+                raise RuntimeError("queue unavailable")
+            calls += 1
+            return await real_enqueue(**kwargs)
+
+        monkeypatch.setattr(queue_client_mod, "enqueue_task_only", _interrupting_enqueue)
 
 
 def test_generate_batch_creates_the_whole_task_set_in_one_admission(
@@ -1257,49 +1203,51 @@ def test_generate_batch_creates_the_whole_task_set_in_one_admission(
 ) -> None:
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "admitted"
+    assert body["deduped"] is False
     assert len(body["task_ids"]) == 2
-    assert sorted(body["task_ids_by_unit"]) == sorted([first, second])
-    assert sorted(body["task_ids_by_unit"].values()) == sorted(body["task_ids"])
     assert [item["unit_id"] for item in body["units"]] == [first, second]
     assert all(item["admitted"] for item in body["units"])
-    assert [call["resource_id"] for call in enqueued] == [first, second]
-    assert [call["advisory_provider_id"] for call in enqueued] == [
-        unit["projection"]["provider_id"] for unit in body["units"]
-    ]
-    assert enqueued[0]["payload"] == {
-        "script_file": "scripts/episode_1.json",
+
+    tasks = [_get_task(reference_videos_client, tid) for tid in body["task_ids"]]
+    assert all(task is not None for task in tasks)
+    persisted = [task for task in tasks if task is not None]
+    assert len(_list_tasks(reference_videos_client)) == 2
+    assert body["task_ids_by_unit"] == {task["resource_id"]: task["task_id"] for task in persisted}
+    assert [task["resource_id"] for task in persisted] == [first, second]
+    assert [task["provider_id"] for task in persisted] == [unit["projection"]["provider_id"] for unit in body["units"]]
+    assert persisted[0]["payload"] == {
+        "script_file": "episode_1.json",
         "reference_request_options": {},
     }
-    assert enqueued[0]["source"] == "webui"
+    assert persisted[0]["source"] == "webui"
 
 
 def test_generate_batch_keeps_created_tasks_when_the_enqueue_is_interrupted(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """入队中断不撤销已创建的任务：它们是准入通过的完整付费单元，照常执行。
-
-    没轮到的 unit 逐 ID 报出来，界面据此只释放它自己的占用标记。
-    """
+    """入队中断不撤销已创建的任务：它们是准入通过的完整付费单元，照常执行。"""
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9], fail_enqueue_after=1)
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], fail_enqueue_after=1)
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "admitted"
-    assert [call["resource_id"] for call in enqueued] == [first]
-    assert body["task_ids"] == ["task-1"]
-    assert body["task_ids_by_unit"] == {first: "task-1"}
+    tasks = _list_tasks(reference_videos_client)
+    assert len(tasks) == 1
+    assert tasks[0]["resource_id"] == first
+    assert body["task_ids"] == [tasks[0]["task_id"]]
+    assert body["task_ids_by_unit"] == {first: tasks[0]["task_id"]}
     assert [entry["unit_id"] for entry in body["enqueue_failures"]] == [second]
     problem = body["enqueue_failures"][0]["problem"]
     assert problem["code"] == "generation_enqueue_interrupted"
@@ -1314,21 +1262,26 @@ def test_generate_batch_after_an_interruption_only_queues_what_never_reached_the
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], fail_enqueue_after=1)
-
-    interrupted = reference_videos_client.post(BATCH_ENDPOINT, json={}).json()
+    with monkeypatch.context() as mp:
+        _patch_batch_admission(mp, durations=[3, 6, 9], fail_enqueue_after=1)
+        interrupted = reference_videos_client.post(BATCH_ENDPOINT, json={}).json()
     assert [entry["unit_id"] for entry in interrupted["enqueue_failures"]] == [second]
-
+    first_task_id = interrupted["task_ids"][0]
+    asyncio.run(reference_videos_client.queue.mark_task_succeeded(first_task_id, result={"ok": True}))
     _record_finished_clip(first)
 
-    retried = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "admitted"
     assert [item["unit_id"] for item in body["units"]] == [second]
-    assert [call["resource_id"] for call in retried] == [second]
+    assert len(body["task_ids"]) == 1
+    second_task = _get_task(reference_videos_client, body["task_ids"][0])
+    assert second_task is not None
+    assert second_task["resource_id"] == second
     assert body["enqueue_failures"] == []
 
 
@@ -1339,11 +1292,9 @@ def test_generate_batch_creates_zero_tasks_when_one_unit_is_blocked(
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(
-        monkeypatch,
-        durations=[3, 6, 9],
-        active_tasks=[{"resource_id": second, "id": "task-running", "status": "running"}],
-    )
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _enqueue_active_unit_task(reference_videos_client, second)
+    before = _list_tasks(reference_videos_client)
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
 
@@ -1351,7 +1302,7 @@ def test_generate_batch_creates_zero_tasks_when_one_unit_is_blocked(
     body = resp.json()
     assert body["decision"] == "blocked"
     assert body["task_ids"] == []
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == before
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
     assert codes[second] == ["generation_active_task_conflict"]
     assert codes[first] == ["generation_batch_admission_withheld"]
@@ -1364,17 +1315,15 @@ def test_generate_batch_reports_every_gap_not_only_the_first(
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(
-        monkeypatch,
-        durations=[3, 6, 9],
-        active_tasks=[{"resource_id": second, "id": "task-running", "status": "running"}],
-    )
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _enqueue_active_unit_task(reference_videos_client, second)
+    before = _list_tasks(reference_videos_client)
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={"unit_ids": [first, second, "E9U9"]})
 
     body = resp.json()
     assert body["decision"] == "blocked"
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == before
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
     assert codes["E9U9"] == ["generation_unit_not_found"]
     assert codes[second] == ["generation_active_task_conflict"]
@@ -1387,7 +1336,7 @@ def test_generate_batch_aggregates_the_confirmation_by_tier_then_enqueues_on_con
 ) -> None:
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[4, 8], quote_amount=0.8)
+    _patch_batch_admission(monkeypatch, durations=[4, 8], quote_amount=0.8)
 
     pending = reference_videos_client.post(BATCH_ENDPOINT, json={})
 
@@ -1395,7 +1344,7 @@ def test_generate_batch_aggregates_the_confirmation_by_tier_then_enqueues_on_con
     body = pending.json()
     assert body["decision"] == "confirmation_required"
     assert body["task_ids"] == []
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     tiers = body["confirmation"]["tiers"]
     assert len(tiers) == 1
     assert tiers[0]["request_duration_seconds"] == 4
@@ -1410,9 +1359,13 @@ def test_generate_batch_aggregates_the_confirmation_by_tier_then_enqueues_on_con
     )
 
     assert accepted.status_code == 200, accepted.text
-    assert accepted.json()["decision"] == "admitted"
-    assert [call["resource_id"] for call in enqueued] == [first, second]
-    options = cast(dict[str, Any], enqueued[0]["payload"])["reference_request_options"]
+    accepted_body = accepted.json()
+    assert accepted_body["decision"] == "admitted"
+    assert accepted_body["deduped"] is False
+    tasks = [_get_task(reference_videos_client, tid) for tid in accepted_body["task_ids"]]
+    persisted = [task for task in tasks if task is not None]
+    assert [task["resource_id"] for task in persisted] == [first, second]
+    options = cast(dict[str, Any], persisted[0]["payload"])["reference_request_options"]
     assert options == {"confirmed_request_duration_seconds": 4}
 
 
@@ -1424,7 +1377,7 @@ def test_over_limit_reference_unit_is_excluded_from_quote_and_submission(referen
     second = _seed_second_unit(reference_videos_client)
     refused_url = f"/api/v1/projects/demo/reference-videos/episodes/1/units/{first}"
     assert reference_videos_client.patch(refused_url, json={"prompt": "@[酒馆] @[张三]"}).is_success
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9], quote_amount=0.8)
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], quote_amount=0.8)
     use_reference_projection(monkeypatch, fake_reference_request_projector(durations=(3, 6, 9), max_reference_images=1))
     preview = reference_videos_client.post(PREVIEW_ENDPOINT, json={}).json()
     assert preview["decision"] == "admitted"
@@ -1432,9 +1385,12 @@ def test_over_limit_reference_unit_is_excluded_from_quote_and_submission(referen
     assert refused["problems"][0]["code"] == "video_reference_images_exceeded"
     assert "张三" in refused["problems"][0]["message"]
     assert preview["estimated_cost"]["USD"] == pytest.approx(0.8)
+    assert _list_tasks(reference_videos_client) == []
+
     submitted = reference_videos_client.post(BATCH_ENDPOINT, json={})
     assert submitted.status_code == 200
-    assert [call["resource_id"] for call in enqueued] == [second]
+    tasks = _list_tasks(reference_videos_client)
+    assert [task["resource_id"] for task in tasks] == [second]
 
 
 def test_preview_batch_lists_the_targets_and_totals_their_quotes_without_creating_tasks(
@@ -1444,7 +1400,7 @@ def test_preview_batch_lists_the_targets_and_totals_their_quotes_without_creatin
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9], quote_amount=0.8)
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], quote_amount=0.8)
 
     from server.routers.generation import reference_videos
 
@@ -1465,7 +1421,7 @@ def test_preview_batch_lists_the_targets_and_totals_their_quotes_without_creatin
     assert body["estimated_cost"] == {"USD": pytest.approx(1.6)}
     assert body["unpriced_count"] == 0
     assert "task_ids" not in body
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     assert {
         path.relative_to(project_path): path.read_bytes() for path in project_path.rglob("*") if path.is_file()
     } == before
@@ -1478,7 +1434,7 @@ def test_preview_batch_awaiting_consent_totals_the_cost_at_the_tiers_to_accept(
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[4, 8], quote_amount=0.8)
+    _patch_batch_admission(monkeypatch, durations=[4, 8], quote_amount=0.8)
 
     body = reference_videos_client.post(PREVIEW_ENDPOINT, json={}).json()
 
@@ -1487,7 +1443,7 @@ def test_preview_batch_awaiting_consent_totals_the_cost_at_the_tiers_to_accept(
     assert [tier["request_duration_seconds"] for tier in tiers] == [4]
     assert sorted(tiers[0]["unit_ids"]) == sorted([first, second])
     assert body["estimated_cost"] == {"USD": pytest.approx(1.6)}
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_preview_batch_counts_units_without_a_quote_instead_of_guessing(
@@ -1502,6 +1458,7 @@ def test_preview_batch_counts_units_without_a_quote_instead_of_guessing(
     assert body["decision"] == "admitted"
     assert body["estimated_cost"] is None
     assert body["unpriced_count"] == 2
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_preview_batch_reports_a_blocked_batch_and_skipped_clips(
@@ -1512,11 +1469,9 @@ def test_preview_batch_reports_a_blocked_batch_and_skipped_clips(
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
     third = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(
-        monkeypatch,
-        durations=[3, 6, 9],
-        active_tasks=[{"resource_id": third, "id": "task-running", "status": "running"}],
-    )
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _enqueue_active_unit_task(reference_videos_client, third)
+    before = _list_tasks(reference_videos_client)
     _record_finished_clip(first)
 
     body = reference_videos_client.post(PREVIEW_ENDPOINT, json={}).json()
@@ -1526,13 +1481,15 @@ def test_preview_batch_reports_a_blocked_batch_and_skipped_clips(
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
     assert codes == {second: ["generation_batch_admission_withheld"], third: ["generation_active_task_conflict"]}
     assert all(problem["message"] for item in body["units"] for problem in item["problems"])
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == before
 
 
-def test_preview_batch_rejects_an_empty_selection(reference_videos_client: TestClient) -> None:
-    resp = reference_videos_client.post(PREVIEW_ENDPOINT, json={"unit_ids": []})
-
+@pytest.mark.parametrize("endpoint", [PREVIEW_ENDPOINT, BATCH_ENDPOINT])
+def test_batch_endpoints_reject_an_empty_selection(reference_videos_client: TestClient, endpoint: str) -> None:
+    resp = reference_videos_client.post(endpoint, json={"unit_ids": []})
     assert resp.status_code == 400
+    assert resp.json()["detail"]
+    assert _list_tasks(reference_videos_client) == []
 
 
 @pytest.mark.parametrize("invalid", [0, -4, 4.5])
@@ -1546,6 +1503,7 @@ def test_generate_batch_rejects_non_positive_confirmed_duration(
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={"confirmed_request_durations": {first: invalid}})
 
     assert resp.status_code == 422, resp.text
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_generate_batch_partial_consent_still_creates_nothing(
@@ -1555,47 +1513,31 @@ def test_generate_batch_partial_consent_still_creates_nothing(
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[4, 8], quote_amount=0.8)
+    _patch_batch_admission(monkeypatch, durations=[4, 8], quote_amount=0.8)
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={"confirmed_request_durations": {first: 4}})
 
     body = resp.json()
     assert body["decision"] == "confirmation_required"
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     assert body["confirmation"]["tiers"][0]["unit_ids"] == [second]
 
 
 def test_generate_batch_repeating_an_admitted_request_reports_dedup(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """重复提交不产生第二批任务：队列去重命中即如实报告。"""
+    """重复提交不产生第二批任务：真实 SQLite 队列去重命中即如实报告。"""
 
     _seed_unit(reference_videos_client)
-    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-    created: list[str] = []
-
-    async def _enqueue_task_only(**kwargs):
-        deduped = bool(created)
-        created.append(str(kwargs["resource_id"]))
-        return {"task_id": "task-1", "deduped": deduped}
-
-    monkeypatch.setattr("lib.generation.generation_queue_client.enqueue_task_only", _enqueue_task_only)
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], ignore_active_tasks=True)
 
     first = reference_videos_client.post(BATCH_ENDPOINT, json={})
     second = reference_videos_client.post(BATCH_ENDPOINT, json={})
 
     assert first.json()["deduped"] is False
     assert second.json()["deduped"] is True
-    assert first.json()["task_ids"] == second.json()["task_ids"] == ["task-1"]
-
-
-def test_generate_batch_rejects_an_empty_selection(reference_videos_client: TestClient) -> None:
-    """空数组不是「全部」：它是一次没有目标的请求，静默按全集处理会超出用户本意。"""
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={"unit_ids": []})
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"]
+    assert first.json()["task_ids"] == second.json()["task_ids"]
+    assert len(_list_tasks(reference_videos_client)) == 1
 
 
 def test_generate_batch_skips_units_that_already_have_a_clip(
@@ -1605,7 +1547,7 @@ def test_generate_batch_skips_units_that_already_have_a_clip(
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     _record_finished_clip(first)
 
@@ -1614,21 +1556,17 @@ def test_generate_batch_skips_units_that_already_have_a_clip(
     body = resp.json()
     assert body["decision"] == "admitted"
     assert [item["unit_id"] for item in body["units"]] == [second]
-    assert [call["resource_id"] for call in enqueued] == [second]
+    assert [task["resource_id"] for task in _list_tasks(reference_videos_client)] == [second]
 
 
 def test_generate_batch_regenerates_a_unit_whose_recorded_clip_is_gone(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """旧 schema 项目里剧本仍登记着成片路径、文件却已被删：该 unit 判为缺失重新入队。
-
-    这条腿上「另一条可复用的判定」（手动上传/登记路径可用）同样要过存在性核实：
-    登记路径指向的文件已删时该 unit 不算可复用，否则整批永远补不回它。
-    """
+    """旧 schema 项目里剧本仍登记着成片路径、文件却已被删：该 unit 判为缺失重新入队。"""
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     from lib.project.project_manager import ProjectManager
     from server.routers.generation import reference_videos as router_mod
@@ -1646,7 +1584,7 @@ def test_generate_batch_regenerates_a_unit_whose_recorded_clip_is_gone(
     body = resp.json()
     assert body["decision"] == "admitted"
     assert sorted(item["unit_id"] for item in body["units"]) == sorted([first, second])
-    assert sorted(call["resource_id"] for call in enqueued) == sorted([first, second])
+    assert sorted(task["resource_id"] for task in _list_tasks(reference_videos_client)) == sorted([first, second])
 
 
 def test_generate_batch_creates_zero_tasks_when_one_artifact_state_is_unreadable(
@@ -1660,7 +1598,7 @@ def test_generate_batch_creates_zero_tasks_when_one_artifact_state_is_unreadable
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     resolve_targets = router_mod.resolve_reference_batch_targets
 
@@ -1685,7 +1623,7 @@ def test_generate_batch_creates_zero_tasks_when_one_artifact_state_is_unreadable
     body = resp.json()
     assert body["decision"] == "blocked"
     assert body["task_ids"] == []
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
     assert codes[second] == ["generation_artifact_state_unavailable"]
     assert codes[first] == ["generation_batch_admission_withheld"]
@@ -1709,7 +1647,7 @@ def test_generate_batch_reports_malformed_units_instead_of_shrinking_the_batch(
     from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     pm: ProjectManager = router_mod.get_project_manager()
     script = pm.load_script("demo", "scripts/episode_1.json")
@@ -1729,7 +1667,7 @@ def test_generate_batch_reports_malformed_units_instead_of_shrinking_the_batch(
     body = resp.json()
     assert body["decision"] == "blocked"
     assert body["task_ids"] == []
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
     invalid = [
         unit_id for unit_id, problem_codes in codes.items() if problem_codes == ["generation_unit_request_invalid"]
@@ -1747,7 +1685,7 @@ def test_generate_batch_explicit_ids_ignore_unrelated_malformed_units(
     from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     pm: ProjectManager = router_mod.get_project_manager()
     script = pm.load_script("demo", "scripts/episode_1.json")
@@ -1761,24 +1699,47 @@ def test_generate_batch_explicit_ids_ignore_unrelated_malformed_units(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "admitted"
-    assert [call["resource_id"] for call in enqueued] == [first]
+    assert [task["resource_id"] for task in _list_tasks(reference_videos_client)] == [first]
 
 
-def test_generate_batch_reports_non_object_units_instead_of_dropping_them(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("mutator", "expected_bad_key", "expect_first_withheld"),
+    [
+        (lambda h: [42, h], "video_units[0]", True),
+        (lambda h: [{**h, "unit_id": {"id": "U9"}}, h], "video_units[0]", True),
+        (lambda h: [{**h, "unit_id": 0}, h], "video_units[0]", True),
+        (lambda h: [h, {**h}], "E1U1#1", False),
+        (lambda h: [h, {**h, "unit_id": "../bad"}], "../bad", False),
+        (lambda _h: 42, "video_units", False),
+        (lambda _h: False, "video_units", False),
+    ],
+    ids=[
+        "non-object-unit",
+        "non-scalar-id",
+        "numeric-id",
+        "duplicated-id",
+        "path-like-id",
+        "non-list-container",
+        "falsy-container",
+    ],
+)
+def test_generate_batch_reports_malformed_script_units_without_enqueueing(
+    reference_videos_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    mutator,
+    expected_bad_key: str,
+    expect_first_withheld: bool,
 ) -> None:
-    """非对象条目同样成不了目标：它被记名报告，健康的 unit 不会独自入队计费。"""
-
     from lib.project.project_manager import ProjectManager
     from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     pm: ProjectManager = router_mod.get_project_manager()
     script = pm.load_script("demo", "scripts/episode_1.json")
     healthy = next(unit for unit in script["video_units"] if unit["unit_id"] == first)
-    script["video_units"] = [42, healthy]
+    script["video_units"] = mutator(healthy)
     script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
     script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
 
@@ -1787,68 +1748,11 @@ def test_generate_batch_reports_non_object_units_instead_of_dropping_them(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "blocked"
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes["video_units[0]"] == ["generation_unit_request_invalid"]
-    assert codes[first] == ["generation_batch_admission_withheld"]
-
-
-def test_generate_batch_reports_a_non_scalar_unit_id(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """unit_id 是对象/数组时在入队前拒收：它能混过字符串化进队列，执行期比对原值才找不到 unit。"""
-
-    from lib.project.project_manager import ProjectManager
-    from server.routers.generation import reference_videos as router_mod
-
-    first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-
-    pm: ProjectManager = router_mod.get_project_manager()
-    script = pm.load_script("demo", "scripts/episode_1.json")
-    healthy = next(unit for unit in script["video_units"] if unit["unit_id"] == first)
-    broken = {**healthy, "unit_id": {"id": "U9"}}
-    script["video_units"] = [broken, healthy]
-    script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["decision"] == "blocked"
-    assert enqueued == []
-    codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes["video_units[0]"] == ["generation_unit_request_invalid"]
-    assert codes[first] == ["generation_batch_admission_withheld"]
-
-
-def test_generate_batch_reports_a_duplicated_unit_id(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """同一个 unit_id 出现两次时无从判定要做哪一条：整批拒收，不默认拿第一份去计费。"""
-
-    from lib.project.project_manager import ProjectManager
-    from server.routers.generation import reference_videos as router_mod
-
-    first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-
-    pm: ProjectManager = router_mod.get_project_manager()
-    script = pm.load_script("demo", "scripts/episode_1.json")
-    healthy = next(unit for unit in script["video_units"] if unit["unit_id"] == first)
-    script["video_units"] = [healthy, {**healthy}]
-    script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["decision"] == "blocked"
-    assert enqueued == []
-    codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes[f"{first}#1"] == ["generation_unit_request_invalid"]
+    assert codes[expected_bad_key] == ["generation_unit_request_invalid"]
+    if expect_first_withheld:
+        assert codes[first] == ["generation_batch_admission_withheld"]
 
 
 @pytest.mark.parametrize("delivery", ["post_production", "use_tts"])
@@ -1858,7 +1762,7 @@ def test_generate_batch_rejects_the_retired_narration_delivery_field(
     """旁白交付方式不再是视频请求的一部分：旧客户端带着它提交时整批拒收，不入队。"""
 
     _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     resp = reference_videos_client.post(BATCH_ENDPOINT, json={"narration_delivery": delivery})
 
@@ -1866,36 +1770,7 @@ def test_generate_batch_rejects_the_retired_narration_delivery_field(
     assert [(item["type"], item["loc"][-1]) for item in resp.json()["detail"]] == [
         ("extra_forbidden", "narration_delivery")
     ]
-    assert enqueued == []
-
-
-def test_generate_batch_reports_a_numeric_unit_id(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """数字 unit_id 同样在入队前拒收：字符串化后执行期按原值比对找不到 unit。"""
-
-    from lib.project.project_manager import ProjectManager
-    from server.routers.generation import reference_videos as router_mod
-
-    first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-
-    pm: ProjectManager = router_mod.get_project_manager()
-    script = pm.load_script("demo", "scripts/episode_1.json")
-    healthy = next(unit for unit in script["video_units"] if unit["unit_id"] == first)
-    script["video_units"] = [{**healthy, "unit_id": 0}, healthy]
-    script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["decision"] == "blocked"
-    assert enqueued == []
-    codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes["video_units[0]"] == ["generation_unit_request_invalid"]
-    assert codes[first] == ["generation_batch_admission_withheld"]
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_a_duplicate_marker_never_shadows_a_requested_id(
@@ -1907,7 +1782,7 @@ def test_a_duplicate_marker_never_shadows_a_requested_id(
     from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     pm: ProjectManager = router_mod.get_project_manager()
     script = pm.load_script("demo", "scripts/episode_1.json")
@@ -1924,7 +1799,7 @@ def test_a_duplicate_marker_never_shadows_a_requested_id(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "blocked"
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
     assert codes[f"{first}#1"] == ["generation_unit_not_found"]
     assert codes[f"{first}#1*"] == ["generation_unit_request_invalid"]
@@ -1939,7 +1814,7 @@ def test_a_duplicate_marker_never_shadows_a_real_unit_id(
     from server.routers.generation import reference_videos as router_mod
 
     first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
 
     pm: ProjectManager = router_mod.get_project_manager()
     script = pm.load_script("demo", "scripts/episode_1.json")
@@ -1953,67 +1828,12 @@ def test_a_duplicate_marker_never_shadows_a_real_unit_id(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "blocked"
-    assert enqueued == []
+    assert _list_tasks(reference_videos_client) == []
     unit_ids = [item["unit_id"] for item in body["units"]]
     assert len(unit_ids) == len(set(unit_ids)), unit_ids
     assert set(unit_ids) == {first, f"{first}#1", f"{first}#1*"}
     codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
     assert codes[first] == ["generation_batch_admission_withheld"]
-
-
-def test_generate_batch_refuses_a_path_like_unit_id_before_enqueue(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """unit_id 带路径片段的条目在建任务之前拒收：交给 worker 拼路径时才拒，健康的兄弟已经在跑并计费。"""
-
-    from lib.project.project_manager import ProjectManager
-    from server.routers.generation import reference_videos as router_mod
-
-    first = _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-
-    pm: ProjectManager = router_mod.get_project_manager()
-    script = pm.load_script("demo", "scripts/episode_1.json")
-    healthy = next(unit for unit in script["video_units"] if unit["unit_id"] == first)
-    script["video_units"] = [healthy, {**healthy, "unit_id": "../bad"}]
-    script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["decision"] == "blocked"
-    assert enqueued == []
-    codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes["../bad"] == ["generation_unit_request_invalid"]
-
-
-def test_generate_batch_reports_a_non_list_video_units_container(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """video_units 不是数组时报成结构问题：遍历它会把请求打成 500，假值又会被当作空批次报成通过。"""
-
-    from lib.project.project_manager import ProjectManager
-    from server.routers.generation import reference_videos as router_mod
-
-    _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-
-    pm: ProjectManager = router_mod.get_project_manager()
-    script = pm.load_script("demo", "scripts/episode_1.json")
-    script["video_units"] = 42
-    script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["decision"] == "blocked"
-    assert enqueued == []
-    codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes["video_units"] == ["generation_unit_request_invalid"]
 
 
 def test_generate_unit_rejects_a_path_like_unit_id(reference_videos_client: TestClient, tmp_path: Path):
@@ -2025,33 +1845,7 @@ def test_generate_unit_rejects_a_path_like_unit_id(reference_videos_client: Test
 
     resp = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/a%5Cb/generate")
     assert resp.status_code == 400, resp.text
-
-
-def test_generate_batch_reports_a_falsy_video_units_container(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """video_units 是假值（如 false）时同样报成结构问题，不被当作空批次报成通过。"""
-
-    from lib.project.project_manager import ProjectManager
-    from server.routers.generation import reference_videos as router_mod
-
-    _seed_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-
-    pm: ProjectManager = router_mod.get_project_manager()
-    script = pm.load_script("demo", "scripts/episode_1.json")
-    script["video_units"] = False
-    script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["decision"] == "blocked"
-    assert enqueued == []
-    codes = {item["unit_id"]: [problem["code"] for problem in item["problems"]] for item in body["units"]}
-    assert codes["video_units"] == ["generation_unit_request_invalid"]
+    assert _list_tasks(reference_videos_client) == []
 
 
 def test_prompt_preview_renders_draft_with_projected_references_without_saving(
@@ -2272,11 +2066,7 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
     ]
     pm.save_script("demo", script, "scripts/episode_1.json")
 
-    import asyncio
-
-    from lib.generation.generation_queue import GenerationQueue
-
-    batch_enqueued = _patch_batch_admission(monkeypatch, durations=[4])
+    _patch_batch_admission(monkeypatch, durations=[4])
 
     preview = reference_videos_client.post(f"{BATCH_ENDPOINT}/preview", json={})
     assert preview.status_code == 200, preview.text
@@ -2292,7 +2082,7 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
     submit_body = submit.json()
     assert submit_body["decision"] == "blocked"
     assert submit_body["task_ids"] == []
-    assert batch_enqueued == []
+    assert _list_tasks(reference_videos_client) == []
 
     precheck = reference_videos_client.get(
         "/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/duration-precheck"
@@ -2303,7 +2093,7 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
         json={},
     )
     assert single.status_code == 409, single.text
-    assert asyncio.run(GenerationQueue().list_tasks(project_name="demo"))["items"] == []
+    assert _list_tasks(reference_videos_client) == []
 
     unrelated = reference_videos_client.patch(
         "/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1",
@@ -2335,6 +2125,6 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
         json={},
     )
     assert single_after.status_code == 202, single_after.text
-    queued_items = asyncio.run(GenerationQueue().list_tasks(project_name="demo"))["items"]
+    queued_items = _list_tasks(reference_videos_client)
     assert len(queued_items) == 1
     assert queued_items[0]["resource_id"] == "E1U1"
