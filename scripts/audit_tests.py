@@ -103,9 +103,9 @@ def call_name(node: ast.Call) -> str | None:
 
 
 def alias_map_from(node: ast.AST) -> dict[str, str]:
-    """收集节点子树内的 import 别名映射（局部名 → 完整模块/符号路径）。"""
+    """仅按当前词法作用域收集 import 别名映射，不跨入嵌套函数/类/lambda 体（防无关子作用域 import 污染）。"""
     aliases: dict[str, str] = {}
-    for sub in ast.walk(node):
+    for sub in _walk_current_scope(node):
         if isinstance(sub, ast.Import):
             for alias in sub.names:
                 aliases[alias.asname or alias.name] = alias.name
@@ -117,31 +117,8 @@ def alias_map_from(node: ast.AST) -> dict[str, str]:
 
 
 def _top_level_aliases(tree: ast.Module) -> dict[str, str]:
-    """仅按模块词法作用域收集导入别名，不跨入函数或类体（避免无关函数内局部 import 污染模块绑定）。"""
-    aliases: dict[str, str] = {}
-
-    def _visit(stmts: Sequence[ast.stmt]) -> None:
-        for stmt in stmts:
-            if isinstance(stmt, ast.Import):
-                for alias in stmt.names:
-                    aliases[alias.asname or alias.name] = alias.name
-            elif isinstance(stmt, ast.ImportFrom) and stmt.module:
-                for alias in stmt.names:
-                    if alias.name != "*":
-                        aliases[alias.asname or alias.name] = f"{stmt.module}.{alias.name}"
-            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            else:
-                for attr in ("body", "orelse", "finalbody"):
-                    sub = getattr(stmt, attr, None)
-                    if isinstance(sub, list):
-                        _visit(sub)
-                if isinstance(stmt, ast.Try):
-                    for handler in stmt.handlers:
-                        _visit(handler.body)
-
-    _visit(tree.body)
-    return aliases
+    """仅按模块词法作用域收集导入别名，不跨入函数或类体。"""
+    return alias_map_from(tree)
 
 
 def _resolve_target(target: str, module_aliases: dict[str, str], local_aliases: dict[str, str]) -> str:
@@ -359,7 +336,14 @@ def _patch_replacement_expr(node: ast.Call, *, is_unittest_patch: bool, is_patch
     return node.args[2] if len(node.args) >= 3 else None
 
 
+def _unwrap_named_expr(expr: ast.expr) -> ast.expr:
+    while isinstance(expr, ast.NamedExpr):
+        expr = expr.value
+    return expr
+
+
 def _is_mock_factory_expr(expr: ast.expr, module_aliases: dict[str, str], local_aliases: dict[str, str]) -> bool:
+    expr = _unwrap_named_expr(expr)
     if isinstance(expr, ast.Call):
         callee = dotted(expr.func) or ""
         leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
@@ -393,59 +377,34 @@ def _target_names(target: ast.expr) -> list[str]:
     return []
 
 
-def _assignment_order_mock_history(
-    node: ast.AST,
-    module_aliases: dict[str, str],
-    local_aliases: dict[str, str],
-) -> dict[str, list[tuple[int, bool]]]:
-    """按词法行序记录当前作用域局部变量的每次赋值是否为 mock/fake（支持变量转交与重赋真实实例清零）。"""
-    history: dict[str, list[tuple[int, bool]]] = defaultdict(list)
-    raw_assignments: list[tuple[int, int, str, ast.expr | None]] = []
-    for sub in _walk_current_scope(node):
-        if isinstance(sub, ast.Assign):
-            for target in sub.targets:
-                if isinstance(target, ast.Name):
-                    raw_assignments.append((sub.lineno, sub.col_offset, target.id, sub.value))
-                else:
-                    raw_assignments.extend((sub.lineno, sub.col_offset, name, None) for name in _target_names(target))
-        elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name) and sub.value is not None:
-            raw_assignments.append((sub.lineno, sub.col_offset, sub.target.id, sub.value))
-        elif isinstance(sub, (ast.For, ast.AsyncFor)):
-            raw_assignments.extend((sub.lineno, sub.col_offset, name, None) for name in _target_names(sub.target))
-        elif isinstance(sub, (ast.With, ast.AsyncWith)):
-            for item in sub.items:
-                if item.optional_vars is not None:
-                    raw_assignments.extend(
-                        (sub.lineno, sub.col_offset, name, None) for name in _target_names(item.optional_vars)
-                    )
-        elif isinstance(sub, ast.ExceptHandler) and sub.name:
-            raw_assignments.append((sub.lineno, sub.col_offset, sub.name, None))
-    current_is_mock: dict[str, bool] = {}
-    for lineno, _col, name, value in sorted(raw_assignments, key=lambda item: (item[0], item[1])):
-        if value is None:
-            is_mock = False
-        elif _is_mock_factory_expr(value, module_aliases, local_aliases):
-            is_mock = True
-        elif isinstance(value, ast.Name):
-            is_mock = current_is_mock.get(value.id, False)
-        else:
-            is_mock = False
-        current_is_mock[name] = is_mock
-        history[name].append((lineno, is_mock))
-    return history
+def _pattern_names(pattern: ast.pattern) -> list[str]:
+    names: list[str] = []
+    for sub in ast.walk(pattern):
+        if isinstance(sub, (ast.MatchAs, ast.MatchStar)) and sub.name:
+            names.append(sub.name)
+        elif isinstance(sub, ast.MatchMapping) and sub.rest:
+            names.append(sub.rest)
+    return names
 
 
-def _var_is_mock_at_line(history: dict[str, list[tuple[int, bool]]], name: str, lineno: int) -> bool:
-    entries = history.get(name)
-    if not entries:
-        return False
-    latest: bool | None = None
-    for assign_line, is_mock in entries:
-        if assign_line < lineno:
-            latest = is_mock
-        else:
-            break
-    return bool(latest)
+@dataclass(frozen=True, slots=True)
+class _VarState:
+    may_be_mock: bool = False
+    core_cls: str | None = None
+    provably_real_cls: str | None = None
+
+
+def _join_var(a: _VarState, b: _VarState) -> _VarState:
+    return _VarState(
+        may_be_mock=a.may_be_mock or b.may_be_mock,
+        core_cls=a.core_cls or b.core_cls,
+        provably_real_cls=a.provably_real_cls if a.provably_real_cls == b.provably_real_cls else None,
+    )
+
+
+def _join_env(env1: dict[str, _VarState], env2: dict[str, _VarState]) -> dict[str, _VarState]:
+    keys = set(env1) | set(env2)
+    return {k: _join_var(env1.get(k, _VarState()), env2.get(k, _VarState())) for k in keys}
 
 
 def _extract_binder_target_expr(
@@ -461,54 +420,107 @@ def _extract_binder_target_expr(
     return None
 
 
+def _is_staticmethod(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any((dotted(dec) or "").split(".")[-1] == "staticmethod" for dec in fn.decorator_list)
+
+
+def _lookup_binder_entries(
+    call: ast.Call,
+    enclosing_cls: str | None,
+    module_aliases: dict[str, str],
+    local_aliases: dict[str, str],
+    specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]],
+) -> list[tuple[int, tuple[str, ...], str]]:
+    callee = call_name(call)
+    if callee is None:
+        return []
+    if "." in callee:
+        recv, _, method = callee.rpartition(".")
+        if (
+            enclosing_cls is not None
+            and recv in ("self", "cls")
+            and (entries := specs.get((enclosing_cls, method))) is not None
+        ):
+            return entries
+        recv_leaf = _resolve_target(recv, module_aliases, local_aliases).split(".")[-1]
+        if (entries := specs.get((recv_leaf, method))) is not None:
+            return entries
+    leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
+    return specs.get((None, leaf), [])
+
+
 def _collect_helper_binder_specs(
     tree: ast.Module,
     module_aliases: dict[str, str],
-) -> dict[str, list[tuple[int, tuple[str, ...], str]]]:
-    """收集同文件内把参数直接透传给核心范围绑定器的辅助函数（防通过 `_client(monkeypatch, fake_pm)` 绕过）。"""
-    funcs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+) -> dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]]:
+    """收集同文件内（含模块函数与类方法/@staticmethod）把参数直接透传给核心范围绑定器的辅助函数。"""
+    helpers: list[tuple[str | None, str, ast.FunctionDef | ast.AsyncFunctionDef, bool]] = []
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            funcs[stmt.name] = stmt
+            helpers.append((None, stmt.name, stmt, True))
+        elif isinstance(stmt, ast.ClassDef):
+            helpers.extend(
+                (stmt.name, member.name, member, _is_staticmethod(member))
+                for member in stmt.body
+                if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
+            )
 
-    specs: dict[str, list[tuple[int, tuple[str, ...], str]]] = {
-        name: [(pos, kws, name)] for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()
+    specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]] = {
+        (None, name): [(pos, kws, name)] for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()
     }
     for _ in range(3):
         changed = False
-        for fn_name, fn in funcs.items():
+        for owner_cls, fn_name, fn, is_static in helpers:
             local_aliases = alias_map_from(fn)
-            pos_params = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]
+            all_pos = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]
+            if owner_cls is not None and not is_static:
+                bound_receiver = all_pos[0] if all_pos else None
+                pos_params = all_pos[1:]
+            else:
+                bound_receiver = None
+                pos_params = all_pos
             kwonly_params = {a.arg for a in fn.args.kwonlyargs}
             scope_nodes = _walk_current_scope(fn)
-            reassigned_lines: dict[str, list[int]] = defaultdict(list)
+            reassigned_positions: dict[str, list[tuple[int, int]]] = defaultdict(list)
             for sub in scope_nodes:
                 if isinstance(sub, ast.Assign):
                     for target in sub.targets:
-                        if isinstance(target, ast.Name) and not (
-                            isinstance(sub.value, ast.Name) and sub.value.id == target.id
-                        ):
-                            reassigned_lines[target.id].append(sub.lineno)
-                elif (
-                    isinstance(sub, ast.AnnAssign)
-                    and isinstance(sub.target, ast.Name)
-                    and sub.value is not None
-                    and not (isinstance(sub.value, ast.Name) and sub.value.id == sub.target.id)
-                ):
-                    reassigned_lines[sub.target.id].append(sub.lineno)
+                        if isinstance(target, ast.Name):
+                            if not (isinstance(sub.value, ast.Name) and sub.value.id == target.id):
+                                reassigned_positions[target.id].append((sub.lineno, sub.col_offset))
+                        else:
+                            for name in _target_names(target):
+                                reassigned_positions[name].append((sub.lineno, sub.col_offset))
+                elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and isinstance(sub.target, ast.Name):
+                    if isinstance(sub, ast.NamedExpr) or (
+                        sub.value is not None
+                        and not (isinstance(sub.value, ast.Name) and sub.value.id == sub.target.id)
+                    ):
+                        reassigned_positions[sub.target.id].append((sub.lineno, sub.col_offset))
+                elif isinstance(sub, (ast.For, ast.AsyncFor)):
+                    for name in _target_names(sub.target):
+                        reassigned_positions[name].append((sub.lineno, sub.col_offset))
+                elif isinstance(sub, (ast.With, ast.AsyncWith)):
+                    for item in sub.items:
+                        if item.optional_vars is not None:
+                            for name in _target_names(item.optional_vars):
+                                reassigned_positions[name].append((sub.lineno, sub.col_offset))
+                elif isinstance(sub, ast.ExceptHandler) and sub.name:
+                    reassigned_positions[sub.name].append((sub.lineno, sub.col_offset))
             for sub in scope_nodes:
                 if not isinstance(sub, ast.Call):
                     continue
-                callee = call_name(sub)
-                if callee is None:
-                    continue
-                leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
-                for pos_index, kw_names, binder_leaf in specs.get(leaf, ()):
+                call_pos = (sub.lineno, sub.col_offset)
+                for pos_index, kw_names, binder_leaf in _lookup_binder_entries(
+                    sub, owner_cls, module_aliases, local_aliases, specs
+                ):
                     expr = _extract_binder_target_expr(sub, pos_index, kw_names)
                     if not isinstance(expr, ast.Name):
                         continue
                     param_name = expr.id
-                    if any(assign_line < sub.lineno for assign_line in reassigned_lines.get(param_name, ())):
+                    if param_name == bound_receiver:
+                        continue
+                    if any(pos < call_pos for pos in reassigned_positions.get(param_name, ())):
                         continue
                     if param_name in pos_params:
                         entry = (pos_params.index(param_name), (param_name,), binder_leaf)
@@ -516,7 +528,7 @@ def _collect_helper_binder_specs(
                         entry = (-1, (param_name,), binder_leaf)
                     else:
                         continue
-                    bucket = specs.setdefault(fn_name, [])
+                    bucket = specs.setdefault((owner_cls, fn_name), [])
                     if entry not in bucket:
                         bucket.append(entry)
                         changed = True
@@ -527,35 +539,32 @@ def _collect_helper_binder_specs(
 
 def _mock_scope_binder_target(
     node: ast.Call,
-    mock_var_history: dict[str, list[tuple[int, bool]]],
+    env: dict[str, _VarState],
+    enclosing_cls: str | None,
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
-    binder_specs: dict[str, list[tuple[int, tuple[str, ...], str]]] | None = None,
+    binder_specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]] | None = None,
 ) -> list[str]:
-    """拦截向 `use_project_manager` / `use_generation_queue` / `bind_project_manager`（含同文件透传 helper）传入 mock 或自定义 Fake 替身。"""
-    raw_name = call_name(node)
-    if raw_name is None:
-        return []
-    resolved = _resolve_target(raw_name, module_aliases, local_aliases)
-    leaf = resolved.split(".")[-1]
-    effective_specs = (
+    """拦截向 `use_project_manager` / `use_generation_queue` / `bind_project_manager`（含函数/类方法 helper）传入 mock 或自定义 Fake 替身。"""
+    effective_specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]] = (
         binder_specs
         if binder_specs is not None
-        else {name: [(pos, kws, name)] for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()}
+        else {(None, name): [(pos, kws, name)] for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()}
     )
-    entries = effective_specs.get(leaf)
+    entries = _lookup_binder_entries(node, enclosing_cls, module_aliases, local_aliases, effective_specs)
     if not entries:
         return []
     hits: list[str] = []
     for pos_index, kw_names, binder_leaf in entries:
-        target_expr = _extract_binder_target_expr(node, pos_index, kw_names)
-        if target_expr is None:
+        raw_expr = _extract_binder_target_expr(node, pos_index, kw_names)
+        if raw_expr is None:
             continue
+        target_expr = _unwrap_named_expr(raw_expr)
         if _is_mock_factory_expr(target_expr, module_aliases, local_aliases):
             callee = dotted(target_expr.func) if isinstance(target_expr, ast.Call) else ""
             mock_leaf = _resolve_target(callee or "", module_aliases, local_aliases).split(".")[-1]
             hits.append(f"{binder_leaf}({mock_leaf})")
-        elif isinstance(target_expr, ast.Name) and _var_is_mock_at_line(mock_var_history, target_expr.id, node.lineno):
+        elif isinstance(target_expr, ast.Name) and env.get(target_expr.id, _VarState()).may_be_mock:
             hits.append(f"{binder_leaf}({target_expr.id})")
     return hits
 
@@ -749,92 +758,213 @@ def _annotation_core_class(
     return None
 
 
-def _assignment_order_core_history(
-    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+def _eval_value_state(
+    value: ast.expr | None,
+    env: dict[str, _VarState],
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
-) -> dict[str, list[tuple[int, str | None, bool]]]:
-    """按词法行序记录当前作用域局部变量的核心协作者类型及是否可静态证明为真实实例。
-
-    每条记录为 `(lineno, cls_name, provably_real)`：
-    - 带类型注解的参数或直接构造器赋值（`pm = ProjectManager(...)`）记为 `provably_real=True`；
-    - 带类型注解但由未知调用赋值的局部变量（`pm: ProjectManager = helper()`）保留 `cls_name` 以继续拦住
-      `monkeypatch.setattr(pm, ...)`，但 `provably_real=False`，不可用于 getter 白名单放行；
-    - 拆包、循环、with-as、except-as 或 mock 重赋均清零，且不跨入嵌套函数/类/lambda 作用域。
-    """
-    history: dict[str, list[tuple[int, str | None, bool]]] = defaultdict(list)
-    current_state: dict[str, tuple[str | None, bool]] = {}
-    for arg in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs):
-        cls_name = _annotation_core_class(arg.annotation, module_aliases, local_aliases)
-        if cls_name is not None:
-            current_state[arg.arg] = (cls_name, True)
-            history[arg.arg].append((0, cls_name, True))
-
-    raw_assignments: list[tuple[int, int, str, ast.expr | None, ast.expr | None, bool]] = []
-    for sub in _walk_current_scope(fn):
-        if isinstance(sub, ast.Assign):
-            for target in sub.targets:
-                if isinstance(target, ast.Name):
-                    raw_assignments.append((sub.lineno, sub.col_offset, target.id, None, sub.value, False))
-                else:
-                    raw_assignments.extend(
-                        (sub.lineno, sub.col_offset, name, None, None, True) for name in _target_names(target)
-                    )
-        elif isinstance(sub, ast.AnnAssign) and isinstance(sub.target, ast.Name):
-            raw_assignments.append((sub.lineno, sub.col_offset, sub.target.id, sub.annotation, sub.value, False))
-        elif isinstance(sub, (ast.For, ast.AsyncFor)):
-            raw_assignments.extend(
-                (sub.lineno, sub.col_offset, name, None, None, True) for name in _target_names(sub.target)
+    *,
+    annotation: ast.expr | None = None,
+) -> _VarState:
+    ann_cls = _annotation_core_class(annotation, module_aliases, local_aliases)
+    if value is None:
+        return _VarState(core_cls=ann_cls)
+    unwrapped = _unwrap_named_expr(value)
+    if _is_mock_factory_expr(unwrapped, module_aliases, local_aliases):
+        return _VarState(may_be_mock=True)
+    if (direct := _direct_core_class_call(unwrapped, module_aliases, local_aliases)) is not None:
+        return _VarState(core_cls=direct, provably_real_cls=direct)
+    if isinstance(unwrapped, ast.Name):
+        inherited = env.get(unwrapped.id, _VarState())
+        if inherited.core_cls is None and ann_cls is not None:
+            return _VarState(
+                may_be_mock=inherited.may_be_mock,
+                core_cls=ann_cls,
+                provably_real_cls=inherited.provably_real_cls,
             )
-        elif isinstance(sub, (ast.With, ast.AsyncWith)):
-            for item in sub.items:
-                if item.optional_vars is not None:
-                    raw_assignments.extend(
-                        (sub.lineno, sub.col_offset, name, None, None, True)
-                        for name in _target_names(item.optional_vars)
+        return inherited
+    return _VarState(core_cls=ann_cls)
+
+
+def _analyze_scope_bindings(
+    scope_node: ast.Module | ast.FunctionDef | ast.AsyncFunctionDef,
+    module_aliases: dict[str, str],
+    local_aliases: dict[str, str],
+) -> tuple[dict[int, dict[str, _VarState]], dict[str, _VarState]]:
+    """按精确求值顺序与保守分支合并追踪当前作用域内的变量状态（支持控制流合流、海象运算符与同行多语句）。"""
+    call_envs: dict[int, dict[str, _VarState]] = {}
+    overall: dict[str, _VarState] = {}
+
+    def _record_overall(name: str, state: _VarState) -> None:
+        prev = overall.get(name)
+        overall[name] = state if prev is None else _join_var(prev, state)
+
+    def _bind(env: dict[str, _VarState], name: str, state: _VarState) -> None:
+        env[name] = state
+        _record_overall(name, state)
+
+    def _bind_opaque(env: dict[str, _VarState], names: Sequence[str]) -> None:
+        for name in names:
+            _bind(env, name, _VarState())
+
+    def _visit_expr(expr: ast.expr | None, env: dict[str, _VarState]) -> dict[str, _VarState]:
+        if expr is None:
+            return env
+        if isinstance(expr, ast.NamedExpr):
+            env = _visit_expr(expr.value, env)
+            state = _eval_value_state(expr.value, env, module_aliases, local_aliases)
+            _bind(env, expr.target.id, state)
+            return env
+        if isinstance(expr, ast.Call):
+            env = _visit_expr(expr.func, env)
+            for arg in expr.args:
+                env = _visit_expr(arg, env)
+            for kw in expr.keywords:
+                env = _visit_expr(kw.value, env)
+            call_envs[id(expr)] = dict(env)
+            return env
+        if isinstance(expr, ast.Lambda):
+            # lambda 默认参数在定义点立即求值，体部延迟求值且为独立词法作用域
+            for default in expr.args.defaults:
+                env = _visit_expr(default, env)
+            for default in expr.args.kw_defaults:
+                if default is not None:
+                    env = _visit_expr(default, env)
+            return env
+        if isinstance(expr, ast.IfExp):
+            env = _visit_expr(expr.test, env)
+            body_env = _visit_expr(expr.body, dict(env))
+            else_env = _visit_expr(expr.orelse, dict(env))
+            return _join_env(body_env, else_env)
+        if isinstance(expr, ast.BoolOp):
+            if not expr.values:
+                return env
+            env = _visit_expr(expr.values[0], env)
+            for val in expr.values[1:]:
+                branch_env = _visit_expr(val, dict(env))
+                env = _join_env(env, branch_env)
+            return env
+        for child in ast.iter_child_nodes(expr):
+            if isinstance(child, ast.expr):
+                env = _visit_expr(child, env)
+        return env
+
+    def _visit_stmts(stmts: Sequence[ast.stmt], env: dict[str, _VarState]) -> dict[str, _VarState]:
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in stmt.decorator_list:
+                    env = _visit_expr(dec, env)
+                for default in stmt.args.defaults:
+                    env = _visit_expr(default, env)
+                for default in stmt.args.kw_defaults:
+                    if default is not None:
+                        env = _visit_expr(default, env)
+                continue
+            if isinstance(stmt, ast.ClassDef):
+                for dec in stmt.decorator_list:
+                    env = _visit_expr(dec, env)
+                for base in stmt.bases:
+                    env = _visit_expr(base, env)
+                for kw in stmt.keywords:
+                    env = _visit_expr(kw.value, env)
+                continue
+            if isinstance(stmt, ast.Assign):
+                env = _visit_expr(stmt.value, env)
+                val_state = _eval_value_state(stmt.value, env, module_aliases, local_aliases)
+                for target in stmt.targets:
+                    if isinstance(target, ast.Name):
+                        _bind(env, target.id, val_state)
+                    else:
+                        _bind_opaque(env, _target_names(target))
+            elif isinstance(stmt, ast.AnnAssign):
+                if stmt.value is not None:
+                    env = _visit_expr(stmt.value, env)
+                if isinstance(stmt.target, ast.Name):
+                    val_state = _eval_value_state(
+                        stmt.value, env, module_aliases, local_aliases, annotation=stmt.annotation
                     )
-        elif isinstance(sub, ast.ExceptHandler) and sub.name:
-            raw_assignments.append((sub.lineno, sub.col_offset, sub.name, None, None, True))
+                    _bind(env, stmt.target.id, val_state)
+            elif isinstance(stmt, ast.AugAssign):
+                env = _visit_expr(stmt.value, env)
+                if isinstance(stmt.target, ast.Name):
+                    _bind(env, stmt.target.id, _VarState())
+            elif isinstance(stmt, ast.If):
+                env = _visit_expr(stmt.test, env)
+                then_env = _visit_stmts(stmt.body, dict(env))
+                else_env = _visit_stmts(stmt.orelse, dict(env))
+                env = _join_env(then_env, else_env)
+            elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+                env = _visit_expr(stmt.iter, env)
+                pre = dict(env)
+                loop_env = dict(pre)
+                for _ in range(2):
+                    _bind_opaque(loop_env, _target_names(stmt.target))
+                    loop_env = _visit_stmts(stmt.body, loop_env)
+                    loop_env = _join_env(pre, loop_env)
+                if stmt.orelse:
+                    loop_env = _join_env(loop_env, _visit_stmts(stmt.orelse, dict(loop_env)))
+                env = loop_env
+            elif isinstance(stmt, ast.While):
+                env = _visit_expr(stmt.test, env)
+                pre = dict(env)
+                loop_env = dict(pre)
+                for _ in range(2):
+                    loop_env = _visit_stmts(stmt.body, loop_env)
+                    loop_env = _visit_expr(stmt.test, loop_env)
+                    loop_env = _join_env(pre, loop_env)
+                if stmt.orelse:
+                    loop_env = _join_env(loop_env, _visit_stmts(stmt.orelse, dict(loop_env)))
+                env = loop_env
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                for item in stmt.items:
+                    env = _visit_expr(item.context_expr, env)
+                    if item.optional_vars is not None:
+                        _bind_opaque(env, _target_names(item.optional_vars))
+                env = _visit_stmts(stmt.body, env)
+            elif isinstance(stmt, (ast.Try, ast.TryStar)):
+                pre = dict(env)
+                after_body = _visit_stmts(stmt.body, dict(pre))
+                handler_in = _join_env(pre, after_body)
+                normal_out = _visit_stmts(stmt.orelse, dict(after_body)) if stmt.orelse else after_body
+                merged = normal_out
+                for handler in stmt.handlers:
+                    h_env = dict(handler_in)
+                    if handler.name:
+                        _bind(h_env, handler.name, _VarState())
+                    h_out = _visit_stmts(handler.body, h_env)
+                    merged = _join_env(merged, h_out)
+                env = _visit_stmts(stmt.finalbody, merged) if stmt.finalbody else merged
+            elif isinstance(stmt, ast.Match):
+                env = _visit_expr(stmt.subject, env)
+                pre = dict(env)
+                has_wildcard = any(
+                    isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None and case.guard is None
+                    for case in stmt.cases
+                )
+                merged = None if has_wildcard else dict(pre)
+                for case in stmt.cases:
+                    c_env = dict(pre)
+                    _bind_opaque(c_env, _pattern_names(case.pattern))
+                    if case.guard is not None:
+                        c_env = _visit_expr(case.guard, c_env)
+                    c_out = _visit_stmts(case.body, c_env)
+                    merged = c_out if merged is None else _join_env(merged, c_out)
+                env = merged if merged is not None else pre
+            else:
+                for child in ast.iter_child_nodes(stmt):
+                    if isinstance(child, ast.expr):
+                        env = _visit_expr(child, env)
+        return env
 
-    for lineno, _col, name, annotation, value, is_opaque_binding in sorted(
-        raw_assignments, key=lambda item: (item[0], item[1])
-    ):
-        cls_name: str | None = None
-        provably_real = False
-        if is_opaque_binding:
-            cls_name, provably_real = None, False
-        elif value is None:
-            cls_name = _annotation_core_class(annotation, module_aliases, local_aliases)
-            provably_real = False
-        elif _is_mock_factory_expr(value, module_aliases, local_aliases):
-            cls_name, provably_real = None, False
-        elif (direct := _direct_core_class_call(value, module_aliases, local_aliases)) is not None:
-            cls_name, provably_real = direct, True
-        elif isinstance(value, ast.Name):
-            cls_name, provably_real = current_state.get(value.id, (None, False))
-            if cls_name is None:
-                cls_name = _annotation_core_class(annotation, module_aliases, local_aliases)
-        else:
-            cls_name = _annotation_core_class(annotation, module_aliases, local_aliases)
-            provably_real = False
-        current_state[name] = (cls_name, provably_real)
-        history[name].append((lineno, cls_name, provably_real))
-    return history
+    init_env: dict[str, _VarState] = {}
+    if isinstance(scope_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for arg in (*scope_node.args.posonlyargs, *scope_node.args.args, *scope_node.args.kwonlyargs):
+            cls_name = _annotation_core_class(arg.annotation, module_aliases, local_aliases)
+            if cls_name is not None:
+                _bind(init_env, arg.arg, _VarState(core_cls=cls_name, provably_real_cls=cls_name))
 
-
-def _var_core_state_at_line(
-    history: dict[str, list[tuple[int, str | None, bool]]], name: str, lineno: int
-) -> tuple[str | None, bool]:
-    entries = history.get(name)
-    if not entries:
-        return None, False
-    latest: tuple[str | None, bool] = (None, False)
-    for assign_line, cls_name, provably_real in entries:
-        if assign_line < lineno:
-            latest = (cls_name, provably_real)
-        else:
-            break
-    return latest
+    _visit_stmts(scope_node.body, init_env)
+    return call_envs, overall
 
 
 def _is_zero_arg_lambda(node: ast.expr) -> bool:
@@ -846,46 +976,103 @@ def _is_zero_arg_lambda(node: ast.expr) -> bool:
     return positional_required == 0 and kwonly_required == 0
 
 
+def _lambda_param_defaults(node: ast.Lambda) -> tuple[set[str], dict[str, ast.expr]]:
+    args = node.args
+    pos = [*args.posonlyargs, *args.args]
+    param_names = {a.arg for a in (*pos, *args.kwonlyargs)}
+    if args.vararg:
+        param_names.add(args.vararg.arg)
+    if args.kwarg:
+        param_names.add(args.kwarg.arg)
+    defaults: dict[str, ast.expr] = {}
+    if args.defaults:
+        for param, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
+            defaults[param.arg] = default
+    for param, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        if default is not None:
+            defaults[param.arg] = default
+    return param_names, defaults
+
+
+def _is_eager_provably_real_expr(
+    expr: ast.expr,
+    *,
+    expected_cls: str,
+    env: dict[str, _VarState],
+    module_aliases: dict[str, str],
+    local_aliases: dict[str, str],
+) -> bool:
+    expr = _unwrap_named_expr(expr)
+    if _direct_core_class_call(expr, module_aliases, local_aliases) == expected_cls:
+        return True
+    if isinstance(expr, ast.Name):
+        st = env.get(expr.id, _VarState())
+        return st.provably_real_cls == expected_cls and not st.may_be_mock
+    return False
+
+
 def _is_provably_real_core_getter_replacement(
     node: ast.Call,
     *,
     expected_cls: str,
     is_unittest_patch: bool,
     is_patch_object: bool,
-    core_history: dict[str, list[tuple[int, str | None, bool]]],
-    mock_history: dict[str, list[tuple[int, bool]]],
+    env: dict[str, _VarState],
+    overall_env: dict[str, _VarState],
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
 ) -> bool:
     """严格白名单：仅当核心单例 getter 替换可静态证明返回目标真实核心实例（`ProjectManager` / `GenerationQueue`）时放行。"""
+    repl_lambda: ast.Lambda | None = None
     if is_unittest_patch:
         if _kw_arg(node, "side_effect") is not None:
             return False
         rv = _kw_arg(node, "return_value")
         new_arg = _kw_arg(node, "new")
         if rv is not None and new_arg is None:
-            target_expr: ast.expr | None = rv
-        else:
-            repl = _patch_replacement_expr(node, is_unittest_patch=True, is_patch_object=is_patch_object)
-            if repl is None or not _is_zero_arg_lambda(repl):
-                return False
-            assert isinstance(repl, ast.Lambda)
-            target_expr = repl.body
+            return _is_eager_provably_real_expr(
+                rv,
+                expected_cls=expected_cls,
+                env=env,
+                module_aliases=module_aliases,
+                local_aliases=local_aliases,
+            )
+        repl = _patch_replacement_expr(node, is_unittest_patch=True, is_patch_object=is_patch_object)
+        if repl is None or not _is_zero_arg_lambda(repl):
+            return False
+        assert isinstance(repl, ast.Lambda)
+        repl_lambda = repl
     else:
         repl = _patch_replacement_expr(node, is_unittest_patch=False, is_patch_object=False)
         if repl is None or not _is_zero_arg_lambda(repl):
             return False
         assert isinstance(repl, ast.Lambda)
-        target_expr = repl.body
+        repl_lambda = repl
 
+    target_expr = repl_lambda.body
     if _direct_core_class_call(target_expr, module_aliases, local_aliases) == expected_cls:
         return True
     if isinstance(target_expr, ast.Name):
-        cls_name, provably_real = _var_core_state_at_line(core_history, target_expr.id, node.lineno)
+        lambda_params, lambda_defaults = _lambda_param_defaults(repl_lambda)
+        if target_expr.id in lambda_params:
+            default_expr = lambda_defaults.get(target_expr.id)
+            if default_expr is None:
+                return False
+            return _is_eager_provably_real_expr(
+                default_expr,
+                expected_cls=expected_cls,
+                env=env,
+                module_aliases=module_aliases,
+                local_aliases=local_aliases,
+            )
+        # 闭包延迟读取外层变量：须同时满足调用点与整个外层作用域均无非真实/mock 重赋
+        st_now = env.get(target_expr.id, _VarState())
+        st_all = overall_env.get(target_expr.id, _VarState())
         return (
-            provably_real
-            and cls_name == expected_cls
-            and not _var_is_mock_at_line(mock_history, target_expr.id, node.lineno)
+            st_now.provably_real_cls == expected_cls
+            and not st_now.may_be_mock
+            and st_all.provably_real_cls == expected_cls
+            and not st_all.may_be_mock
         )
     return False
 
@@ -910,6 +1097,21 @@ def _scan_integration_private_imports(rel: str, tree: ast.Module) -> list[Violat
     return findings
 
 
+def _collect_scoped_functions(
+    node: ast.AST, enclosing_cls: str | None = None
+) -> list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, str | None]]:
+    out: list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, str | None]] = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.ClassDef):
+            out.extend(_collect_scoped_functions(child, enclosing_cls=child.name))
+        elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out.append((child, enclosing_cls))
+            out.extend(_collect_scoped_functions(child, enclosing_cls=enclosing_cls))
+        else:
+            out.extend(_collect_scoped_functions(child, enclosing_cls=enclosing_cls))
+    return out
+
+
 def _scan_patches(
     rel: str,
     tree: ast.Module,
@@ -925,28 +1127,17 @@ def _scan_patches(
     raising_funcs = _raising_func_names(tree) if is_integration else frozenset()
     alias_cache = module_alias_cache if module_alias_cache is not None else {}
     binder_specs = _collect_helper_binder_specs(tree, module_aliases) if is_integration else {}
-    enclosing_aliases: dict[int, dict[str, str]] = {}
-    enclosing_core_history: dict[int, dict[str, list[tuple[int, str | None, bool]]]] = {}
-    enclosing_mock_history: dict[int, dict[str, list[tuple[int, bool]]]] = {}
 
-    func_nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    # 按作用域行跨度从大到小覆写，确保嵌套内层函数在自身行段覆盖外层函数映射
-    func_nodes.sort(
-        key=lambda fn: (
-            (fn.end_lineno or fn.lineno) - min([fn.lineno, *(d.lineno for d in fn.decorator_list)]),
-            -fn.lineno,
-        ),
-        reverse=True,
-    )
-    for node in func_nodes:
-        local_aliases = alias_map_from(node)
-        core_history = _assignment_order_core_history(node, module_aliases, local_aliases)
-        mock_history = _assignment_order_mock_history(node, module_aliases, local_aliases)
-        start = min([node.lineno, *(d.lineno for d in node.decorator_list)])
-        for ln in range(start, (node.end_lineno or node.lineno) + 1):
-            enclosing_aliases[ln] = local_aliases
-            enclosing_core_history[ln] = core_history
-            enclosing_mock_history[ln] = mock_history
+    call_contexts: dict[int, tuple[dict[str, str], dict[str, _VarState], dict[str, _VarState], str | None]] = {}
+    mod_call_envs, mod_overall = _analyze_scope_bindings(tree, module_aliases, {})
+    for cid, cenv in mod_call_envs.items():
+        call_contexts[cid] = ({}, cenv, mod_overall, None)
+
+    for fn, owner_cls in _collect_scoped_functions(tree):
+        local_aliases = alias_map_from(fn)
+        fn_call_envs, fn_overall = _analyze_scope_bindings(fn, module_aliases, local_aliases)
+        for cid, cenv in fn_call_envs.items():
+            call_contexts[cid] = (local_aliases, cenv, fn_overall, owner_cls)
 
     findings: list[Violation] = []
     if is_integration:
@@ -955,8 +1146,7 @@ def _scan_patches(
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        local_aliases = enclosing_aliases.get(node.lineno, {})
-        mock_history = enclosing_mock_history.get(node.lineno, {})
+        local_aliases, env, overall_env, owner_cls = call_contexts.get(id(node), ({}, {}, {}, None))
         extracted = _extract_patch_call(node, mp_aliases, module_aliases, local_aliases)
         if extracted is None:
             if is_integration and (factory_target := _mock_factory_core_target(node, module_aliases, local_aliases)):
@@ -971,7 +1161,7 @@ def _scan_patches(
                 )
             elif is_integration and (
                 binder_targets := _mock_scope_binder_target(
-                    node, mock_history, module_aliases, local_aliases, binder_specs=binder_specs
+                    node, env, owner_cls, module_aliases, local_aliases, binder_specs=binder_specs
                 )
             ):
                 findings.extend(
@@ -1009,11 +1199,8 @@ def _scan_patches(
 
         segments = resolved.split(".")
         canonical_segments = canonical_resolved.split(".")
-        core_history = enclosing_core_history.get(node.lineno, {})
         receiver_root = (dotted(receiver_expr) or "").split(".")[0] if receiver_expr is not None else ""
-        receiver_core_cls = (
-            _var_core_state_at_line(core_history, receiver_root, node.lineno)[0] if receiver_root else None
-        )
+        receiver_core_cls = env.get(receiver_root, _VarState()).core_cls if receiver_root else None
         if _has_valid_io_fault_exemption(
             comment_lines,
             node,
@@ -1040,8 +1227,8 @@ def _scan_patches(
             expected_cls=CORE_SINGLETON_GETTER_CLASSES[getter_name],
             is_unittest_patch=is_unittest_patch,
             is_patch_object=is_patch_object,
-            core_history=core_history,
-            mock_history=mock_history,
+            env=env,
+            overall_env=overall_env,
             module_aliases=module_aliases,
             local_aliases=local_aliases,
         )

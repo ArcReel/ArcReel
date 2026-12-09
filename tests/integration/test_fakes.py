@@ -144,3 +144,38 @@ def test_use_generation_queue_teardown_does_not_clobber_external_reset() -> None
     finally:
         mp.undo()
         queue_module._QUEUE_INSTANCE = previous
+
+
+def test_use_generation_queue_external_reset_then_rebind_does_not_resurrect_stale_queues() -> None:
+    """外部重置后启动新覆盖，两次退场都必须恢复为外部重置值，不得复活重置前的旧队列。"""
+    import pytest
+
+    from lib.generation import generation_queue as queue_module
+    from lib.generation.generation_queue import GenerationQueue
+    from tests.fakes import use_generation_queue
+
+    previous = queue_module._QUEUE_INSTANCE
+    base_queue = GenerationQueue()
+    q_a = GenerationQueue()
+    q_b = GenerationQueue()
+    mp_a = pytest.MonkeyPatch()
+    mp_b = pytest.MonkeyPatch()
+    try:
+        queue_module._QUEUE_INSTANCE = base_queue
+        use_generation_queue(mp_a, q_a)
+        assert queue_module.get_generation_queue() is q_a
+
+        # External reset invalidates generation A; rebinding B must root at None.
+        queue_module._QUEUE_INSTANCE = None
+        use_generation_queue(mp_b, q_b)
+        assert queue_module.get_generation_queue() is q_b
+
+        mp_b.undo()
+        assert queue_module._QUEUE_INSTANCE is None
+
+        mp_a.undo()
+        assert queue_module._QUEUE_INSTANCE is None
+    finally:
+        mp_a.undo()
+        mp_b.undo()
+        queue_module._QUEUE_INSTANCE = previous

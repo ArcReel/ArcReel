@@ -515,6 +515,87 @@ def test_baseline_ratchet_allows_frozen_blocks_new_and_flags_stale(tmp_path: Pat
     assert _rules(tmp_path, baseline_path=default_baseline) == [("BASELINE-STALE", audit_tests.DEFAULT_BASELINE_FILE)]
 
 
+def test_integration_cfg_walrus_lambda_class_helpers_sameline_and_nested_imports(tmp_path: Path) -> None:
+    """覆盖控制流分支保守合流、海象赋值、lambda 默认值与晚绑定闭包、类/静态方法 helper、同行多语句与嵌套 import 隔离。"""
+    _write(
+        tmp_path,
+        "tests/integration/test_cfg_and_edges.py",
+        """
+        from unittest.mock import MagicMock
+        from unittest.mock import patch as replace
+        from lib.project.project_manager import ProjectManager
+        from tests.fakes import use_project_manager
+
+        TARGET = "server.routers.projects.projects.get_project_manager"
+
+        def test_conditional_branch_cannot_prove_real(monkeypatch, tmp_path):
+            pm = MagicMock()
+            if False:
+                pm = ProjectManager(tmp_path)
+            use_project_manager(monkeypatch, pm)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
+
+        def test_walrus_updates_state_and_direct_binder_arg(monkeypatch, tmp_path):
+            pm = ProjectManager(tmp_path)
+            (pm := MagicMock())
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
+            use_project_manager(monkeypatch, (bound := MagicMock()))
+            use_project_manager(monkeypatch, bound)
+
+        def test_lambda_default_and_late_closure_reassignment(monkeypatch, tmp_path):
+            pm = ProjectManager(tmp_path)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda pm=MagicMock(): pm)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
+            pm = MagicMock()
+
+        def test_lambda_eager_default_capture_of_real_instance_allowed(monkeypatch, tmp_path):
+            pm = ProjectManager(tmp_path)
+            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda pm=pm: pm)
+            pm = MagicMock()
+
+        class TestHelperMethods:
+            def _client(self, monkeypatch, pm):
+                use_project_manager(monkeypatch, pm)
+
+            @staticmethod
+            def _static_client(monkeypatch, pm):
+                use_project_manager(monkeypatch, pm)
+
+            def test_method_helpers(self, monkeypatch, tmp_path):
+                self._client(monkeypatch, MagicMock())
+                self._static_client(monkeypatch, MagicMock())
+                self._client(monkeypatch, ProjectManager(tmp_path))
+                self._static_client(monkeypatch, ProjectManager(tmp_path))
+
+        def test_nested_import_does_not_shadow_outer_patch_alias():
+            def unused():
+                from dataclasses import replace
+                return replace
+
+            with replace("server.routers.projects.projects.get_project_manager", return_value=MagicMock()):
+                pass
+
+        def test_same_line_statement_order(monkeypatch, tmp_path):
+            pm = MagicMock(); use_project_manager(monkeypatch, pm)
+            real = ProjectManager(tmp_path); monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: real)
+        """,
+    )
+    violations = audit_tests.audit(tmp_path, [tmp_path / "tests"])
+    assert [(v.rule, v.target) for v in violations] == [
+        ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(bound)"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
+    ]
+
+
 def test_cli_check_exit_codes(tmp_path: Path) -> None:
     _write(tmp_path, "tests/unit/test_clean.py", "def test_ok():\n    assert 1 == 1\n")
     assert audit_tests.main(["--root", str(tmp_path), "--baseline", "", "--check"]) == 0
