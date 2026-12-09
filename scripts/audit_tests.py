@@ -420,8 +420,23 @@ def _extract_binder_target_expr(
     return None
 
 
-def _is_staticmethod(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    return any((dotted(dec) or "").split(".")[-1] == "staticmethod" for dec in fn.decorator_list)
+def _method_kind(owner_cls: str | None, fn: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    if owner_cls is None:
+        return "function"
+    decs = {(dotted(dec) or "").split(".")[-1] for dec in fn.decorator_list}
+    if "staticmethod" in decs:
+        return "staticmethod"
+    if "classmethod" in decs:
+        return "classmethod"
+    return "instance"
+
+
+def _effective_pos_index(raw_pos: int, method_kind: str, *, bound_receiver: bool) -> int | None:
+    if raw_pos < 0:
+        return -1
+    if method_kind == "classmethod" or (method_kind == "instance" and bound_receiver):
+        return None if raw_pos == 0 else raw_pos - 1
+    return raw_pos
 
 
 def _lookup_binder_entries(
@@ -429,56 +444,64 @@ def _lookup_binder_entries(
     enclosing_cls: str | None,
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
-    specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]],
+    specs: dict[tuple[str | None, str], tuple[str, list[tuple[int, tuple[str, ...], str]]]],
 ) -> list[tuple[int, tuple[str, ...], str]]:
     callee = call_name(call)
     if callee is None:
         return []
+    found: tuple[str, list[tuple[int, tuple[str, ...], str]]] | None = None
+    bound_receiver = False
     if "." in callee:
         recv, _, method = callee.rpartition(".")
         if (
             enclosing_cls is not None
             and recv in ("self", "cls")
-            and (entries := specs.get((enclosing_cls, method))) is not None
+            and (found := specs.get((enclosing_cls, method))) is not None
         ):
-            return entries
-        recv_leaf = _resolve_target(recv, module_aliases, local_aliases).split(".")[-1]
-        if (entries := specs.get((recv_leaf, method))) is not None:
-            return entries
-    leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
-    return specs.get((None, leaf), [])
+            bound_receiver = recv == "self" or found[0] == "classmethod"
+        else:
+            recv_leaf = _resolve_target(recv, module_aliases, local_aliases).split(".")[-1]
+            if (found := specs.get((recv_leaf, method))) is not None:
+                bound_receiver = found[0] == "classmethod"
+    if found is None:
+        leaf = _resolve_target(callee, module_aliases, local_aliases).split(".")[-1]
+        found = specs.get((None, leaf))
+    if found is None:
+        return []
+    method_kind, raw_entries = found
+    resolved_entries: list[tuple[int, tuple[str, ...], str]] = []
+    for raw_pos, kw_names, binder_leaf in raw_entries:
+        eff_pos = _effective_pos_index(raw_pos, method_kind, bound_receiver=bound_receiver)
+        if eff_pos is not None:
+            resolved_entries.append((eff_pos, kw_names, binder_leaf))
+    return resolved_entries
 
 
 def _collect_helper_binder_specs(
     tree: ast.Module,
     module_aliases: dict[str, str],
-) -> dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]]:
-    """收集同文件内（含模块函数与类方法/@staticmethod）把参数直接透传给核心范围绑定器的辅助函数。"""
-    helpers: list[tuple[str | None, str, ast.FunctionDef | ast.AsyncFunctionDef, bool]] = []
+) -> dict[tuple[str | None, str], tuple[str, list[tuple[int, tuple[str, ...], str]]]]:
+    """收集同文件内（含模块函数与类方法/@classmethod/@staticmethod）把参数直接透传给核心范围绑定器的辅助函数。"""
+    helpers: list[tuple[str | None, str, ast.FunctionDef | ast.AsyncFunctionDef, str]] = []
     for stmt in tree.body:
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            helpers.append((None, stmt.name, stmt, True))
+            helpers.append((None, stmt.name, stmt, "function"))
         elif isinstance(stmt, ast.ClassDef):
             helpers.extend(
-                (stmt.name, member.name, member, _is_staticmethod(member))
+                (stmt.name, member.name, member, _method_kind(stmt.name, member))
                 for member in stmt.body
                 if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef))
             )
 
-    specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]] = {
-        (None, name): [(pos, kws, name)] for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()
+    specs: dict[tuple[str | None, str], tuple[str, list[tuple[int, tuple[str, ...], str]]]] = {
+        (None, name): ("function", [(pos, kws, name)]) for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()
     }
     for _ in range(3):
         changed = False
-        for owner_cls, fn_name, fn, is_static in helpers:
+        for owner_cls, fn_name, fn, method_kind in helpers:
             local_aliases = alias_map_from(fn)
             all_pos = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]
-            if owner_cls is not None and not is_static:
-                bound_receiver = all_pos[0] if all_pos else None
-                pos_params = all_pos[1:]
-            else:
-                bound_receiver = None
-                pos_params = all_pos
+            implicit_receiver = all_pos[0] if method_kind in ("instance", "classmethod") and all_pos else None
             kwonly_params = {a.arg for a in fn.args.kwonlyargs}
             scope_nodes = _walk_current_scope(fn)
             reassigned_positions: dict[str, list[tuple[int, int]]] = defaultdict(list)
@@ -518,17 +541,17 @@ def _collect_helper_binder_specs(
                     if not isinstance(expr, ast.Name):
                         continue
                     param_name = expr.id
-                    if param_name == bound_receiver:
+                    if param_name == implicit_receiver:
                         continue
                     if any(pos < call_pos for pos in reassigned_positions.get(param_name, ())):
                         continue
-                    if param_name in pos_params:
-                        entry = (pos_params.index(param_name), (param_name,), binder_leaf)
+                    if param_name in all_pos:
+                        entry = (all_pos.index(param_name), (param_name,), binder_leaf)
                     elif param_name in kwonly_params:
                         entry = (-1, (param_name,), binder_leaf)
                     else:
                         continue
-                    bucket = specs.setdefault((owner_cls, fn_name), [])
+                    _, bucket = specs.setdefault((owner_cls, fn_name), (method_kind, []))
                     if entry not in bucket:
                         bucket.append(entry)
                         changed = True
@@ -543,13 +566,13 @@ def _mock_scope_binder_target(
     enclosing_cls: str | None,
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
-    binder_specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]] | None = None,
+    binder_specs: dict[tuple[str | None, str], tuple[str, list[tuple[int, tuple[str, ...], str]]]] | None = None,
 ) -> list[str]:
     """拦截向 `use_project_manager` / `use_generation_queue` / `bind_project_manager`（含函数/类方法 helper）传入 mock 或自定义 Fake 替身。"""
-    effective_specs: dict[tuple[str | None, str], list[tuple[int, tuple[str, ...], str]]] = (
+    effective_specs: dict[tuple[str | None, str], tuple[str, list[tuple[int, tuple[str, ...], str]]]] = (
         binder_specs
         if binder_specs is not None
-        else {(None, name): [(pos, kws, name)] for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()}
+        else {(None, name): ("function", [(pos, kws, name)]) for name, (pos, kws) in CORE_SCOPE_BINDER_SPECS.items()}
     )
     entries = _lookup_binder_entries(node, enclosing_cls, module_aliases, local_aliases, effective_specs)
     if not entries:
@@ -770,6 +793,25 @@ def _eval_value_state(
     if value is None:
         return _VarState(core_cls=ann_cls)
     unwrapped = _unwrap_named_expr(value)
+    if isinstance(unwrapped, ast.IfExp):
+        joined = _join_var(
+            _eval_value_state(unwrapped.body, env, module_aliases, local_aliases),
+            _eval_value_state(unwrapped.orelse, env, module_aliases, local_aliases),
+        )
+        if joined.core_cls is None and ann_cls is not None:
+            return _VarState(
+                may_be_mock=joined.may_be_mock, core_cls=ann_cls, provably_real_cls=joined.provably_real_cls
+            )
+        return joined
+    if isinstance(unwrapped, ast.BoolOp) and unwrapped.values:
+        joined = _eval_value_state(unwrapped.values[0], env, module_aliases, local_aliases)
+        for val in unwrapped.values[1:]:
+            joined = _join_var(joined, _eval_value_state(val, env, module_aliases, local_aliases))
+        if joined.core_cls is None and ann_cls is not None:
+            return _VarState(
+                may_be_mock=joined.may_be_mock, core_cls=ann_cls, provably_real_cls=joined.provably_real_cls
+            )
+        return joined
     if _is_mock_factory_expr(unwrapped, module_aliases, local_aliases):
         return _VarState(may_be_mock=True)
     if (direct := _direct_core_class_call(unwrapped, module_aliases, local_aliases)) is not None:
@@ -786,22 +828,51 @@ def _eval_value_state(
     return _VarState(core_cls=ann_cls)
 
 
+def _lambda_param_defaults(node: ast.Lambda) -> tuple[set[str], dict[str, ast.expr]]:
+    args = node.args
+    pos = [*args.posonlyargs, *args.args]
+    param_names = {a.arg for a in (*pos, *args.kwonlyargs)}
+    if args.vararg:
+        param_names.add(args.vararg.arg)
+    if args.kwarg:
+        param_names.add(args.kwarg.arg)
+    defaults: dict[str, ast.expr] = {}
+    if args.defaults:
+        for param, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
+            defaults[param.arg] = default
+    for param, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        if default is not None:
+            defaults[param.arg] = default
+    return param_names, defaults
+
+
 def _analyze_scope_bindings(
     scope_node: ast.Module | ast.FunctionDef | ast.AsyncFunctionDef,
     module_aliases: dict[str, str],
     local_aliases: dict[str, str],
 ) -> tuple[dict[int, dict[str, _VarState]], dict[str, _VarState]]:
-    """按精确求值顺序与保守分支合并追踪当前作用域内的变量状态（支持控制流合流、海象运算符与同行多语句）。"""
+    """按精确求值顺序与单调不动点分支合并追踪当前作用域内的变量状态（含异常中间态、match 守卫、短路比较与 lambda 体）。"""
     call_envs: dict[int, dict[str, _VarState]] = {}
     overall: dict[str, _VarState] = {}
+    deferred_lambdas: list[tuple[ast.Lambda, dict[str, _VarState]]] = []
+    exc_accumulators: list[dict[str, _VarState]] = []
+
+    def _record_call_env(call: ast.Call, env: dict[str, _VarState]) -> None:
+        prev = call_envs.get(id(call))
+        call_envs[id(call)] = dict(env) if prev is None else _join_env(prev, env)
 
     def _record_overall(name: str, state: _VarState) -> None:
         prev = overall.get(name)
         overall[name] = state if prev is None else _join_var(prev, state)
 
+    def _snapshot_exc(env: dict[str, _VarState]) -> None:
+        for idx, acc in enumerate(exc_accumulators):
+            exc_accumulators[idx] = _join_env(acc, env)
+
     def _bind(env: dict[str, _VarState], name: str, state: _VarState) -> None:
         env[name] = state
         _record_overall(name, state)
+        _snapshot_exc(env)
 
     def _bind_opaque(env: dict[str, _VarState], names: Sequence[str]) -> None:
         for name in names:
@@ -821,15 +892,24 @@ def _analyze_scope_bindings(
                 env = _visit_expr(arg, env)
             for kw in expr.keywords:
                 env = _visit_expr(kw.value, env)
-            call_envs[id(expr)] = dict(env)
+            _record_call_env(expr, env)
             return env
         if isinstance(expr, ast.Lambda):
-            # lambda 默认参数在定义点立即求值，体部延迟求值且为独立词法作用域
-            for default in expr.args.defaults:
-                env = _visit_expr(default, env)
-            for default in expr.args.kw_defaults:
+            # lambda 默认参数在定义点按顺序求值；体部留到作用域汇总后结合闭包状态与参数默认值一并分析
+            param_names, defaults = _lambda_param_defaults(expr)
+            param_default_states: dict[str, _VarState] = {}
+            pos = [*expr.args.posonlyargs, *expr.args.args]
+            if expr.args.defaults:
+                for param, default in zip(pos[-len(expr.args.defaults) :], expr.args.defaults, strict=True):
+                    env = _visit_expr(default, env)
+                    param_default_states[param.arg] = _eval_value_state(default, env, module_aliases, local_aliases)
+            for param, default in zip(expr.args.kwonlyargs, expr.args.kw_defaults, strict=True):
                 if default is not None:
                     env = _visit_expr(default, env)
+                    param_default_states[param.arg] = _eval_value_state(default, env, module_aliases, local_aliases)
+            for name in param_names - set(defaults):
+                param_default_states[name] = _VarState()
+            deferred_lambdas.append((expr, param_default_states))
             return env
         if isinstance(expr, ast.IfExp):
             env = _visit_expr(expr.test, env)
@@ -844,6 +924,28 @@ def _analyze_scope_bindings(
                 branch_env = _visit_expr(val, dict(env))
                 env = _join_env(env, branch_env)
             return env
+        if isinstance(expr, ast.Compare):
+            env = _visit_expr(expr.left, env)
+            if expr.comparators:
+                env = _visit_expr(expr.comparators[0], env)
+                for comp in expr.comparators[1:]:
+                    branch_env = _visit_expr(comp, dict(env))
+                    env = _join_env(env, branch_env)
+            return env
+        if isinstance(expr, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            if expr.generators:
+                env = _visit_expr(expr.generators[0].iter, env)
+                comp_env = dict(env)
+                for idx, gen in enumerate(expr.generators):
+                    if idx > 0:
+                        comp_env = _visit_expr(gen.iter, comp_env)
+                    for cond in gen.ifs:
+                        comp_env = _visit_expr(cond, comp_env)
+                for child in ast.iter_child_nodes(expr):
+                    if isinstance(child, ast.expr):
+                        comp_env = _visit_expr(child, comp_env)
+                env = _join_env(env, comp_env)
+            return env
         for child in ast.iter_child_nodes(expr):
             if isinstance(child, ast.expr):
                 env = _visit_expr(child, env)
@@ -851,6 +953,7 @@ def _analyze_scope_bindings(
 
     def _visit_stmts(stmts: Sequence[ast.stmt], env: dict[str, _VarState]) -> dict[str, _VarState]:
         for stmt in stmts:
+            _snapshot_exc(env)
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for dec in stmt.decorator_list:
                     env = _visit_expr(dec, env)
@@ -897,10 +1000,14 @@ def _analyze_scope_bindings(
                 env = _visit_expr(stmt.iter, env)
                 pre = dict(env)
                 loop_env = dict(pre)
-                for _ in range(2):
-                    _bind_opaque(loop_env, _target_names(stmt.target))
-                    loop_env = _visit_stmts(stmt.body, loop_env)
-                    loop_env = _join_env(pre, loop_env)
+                while True:
+                    prev_env = dict(loop_env)
+                    iter_env = dict(loop_env)
+                    _bind_opaque(iter_env, _target_names(stmt.target))
+                    body_out = _visit_stmts(stmt.body, iter_env)
+                    loop_env = _join_env(pre, body_out)
+                    if loop_env == prev_env:
+                        break
                 if stmt.orelse:
                     loop_env = _join_env(loop_env, _visit_stmts(stmt.orelse, dict(loop_env)))
                 env = loop_env
@@ -908,10 +1015,13 @@ def _analyze_scope_bindings(
                 env = _visit_expr(stmt.test, env)
                 pre = dict(env)
                 loop_env = dict(pre)
-                for _ in range(2):
-                    loop_env = _visit_stmts(stmt.body, loop_env)
-                    loop_env = _visit_expr(stmt.test, loop_env)
-                    loop_env = _join_env(pre, loop_env)
+                while True:
+                    prev_env = dict(loop_env)
+                    body_out = _visit_stmts(stmt.body, dict(loop_env))
+                    body_out = _visit_expr(stmt.test, body_out)
+                    loop_env = _join_env(pre, body_out)
+                    if loop_env == prev_env:
+                        break
                 if stmt.orelse:
                     loop_env = _join_env(loop_env, _visit_stmts(stmt.orelse, dict(loop_env)))
                 env = loop_env
@@ -923,8 +1033,12 @@ def _analyze_scope_bindings(
                 env = _visit_stmts(stmt.body, env)
             elif isinstance(stmt, (ast.Try, ast.TryStar)):
                 pre = dict(env)
-                after_body = _visit_stmts(stmt.body, dict(pre))
-                handler_in = _join_env(pre, after_body)
+                exc_accumulators.append(dict(pre))
+                try:
+                    after_body = _visit_stmts(stmt.body, dict(pre))
+                    _snapshot_exc(after_body)
+                finally:
+                    handler_in = exc_accumulators.pop()
                 normal_out = _visit_stmts(stmt.orelse, dict(after_body)) if stmt.orelse else after_body
                 merged = normal_out
                 for handler in stmt.handlers:
@@ -936,20 +1050,23 @@ def _analyze_scope_bindings(
                 env = _visit_stmts(stmt.finalbody, merged) if stmt.finalbody else merged
             elif isinstance(stmt, ast.Match):
                 env = _visit_expr(stmt.subject, env)
-                pre = dict(env)
+                fallthrough = dict(env)
                 has_wildcard = any(
                     isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None and case.guard is None
                     for case in stmt.cases
                 )
-                merged = None if has_wildcard else dict(pre)
+                merged: dict[str, _VarState] | None = None
                 for case in stmt.cases:
-                    c_env = dict(pre)
+                    c_env = dict(fallthrough)
                     _bind_opaque(c_env, _pattern_names(case.pattern))
                     if case.guard is not None:
                         c_env = _visit_expr(case.guard, c_env)
+                        fallthrough = _join_env(fallthrough, c_env)
                     c_out = _visit_stmts(case.body, c_env)
                     merged = c_out if merged is None else _join_env(merged, c_out)
-                env = merged if merged is not None else pre
+                if not has_wildcard:
+                    merged = fallthrough if merged is None else _join_env(merged, fallthrough)
+                env = merged if merged is not None else fallthrough
             else:
                 for child in ast.iter_child_nodes(stmt):
                     if isinstance(child, ast.expr):
@@ -964,34 +1081,24 @@ def _analyze_scope_bindings(
                 _bind(init_env, arg.arg, _VarState(core_cls=cls_name, provably_real_cls=cls_name))
 
     _visit_stmts(scope_node.body, init_env)
+
+    # 分析当前作用域内直接定义的 lambda 体（支持嵌套 lambda），继承保守闭包环境与自身参数默认值状态
+    idx = 0
+    while idx < len(deferred_lambdas):
+        lam, param_states = deferred_lambdas[idx]
+        idx += 1
+        lam_env = dict(overall)
+        lam_env.update(param_states)
+        _visit_expr(lam.body, lam_env)
+
     return call_envs, overall
 
 
-def _is_zero_arg_lambda(node: ast.expr) -> bool:
+def _is_parameterless_lambda(node: ast.expr) -> bool:
     if not isinstance(node, ast.Lambda):
         return False
     args = node.args
-    positional_required = len(args.posonlyargs) + len(args.args) - len(args.defaults)
-    kwonly_required = sum(1 for default in args.kw_defaults if default is None)
-    return positional_required == 0 and kwonly_required == 0
-
-
-def _lambda_param_defaults(node: ast.Lambda) -> tuple[set[str], dict[str, ast.expr]]:
-    args = node.args
-    pos = [*args.posonlyargs, *args.args]
-    param_names = {a.arg for a in (*pos, *args.kwonlyargs)}
-    if args.vararg:
-        param_names.add(args.vararg.arg)
-    if args.kwarg:
-        param_names.add(args.kwarg.arg)
-    defaults: dict[str, ast.expr] = {}
-    if args.defaults:
-        for param, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
-            defaults[param.arg] = default
-    for param, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
-        if default is not None:
-            defaults[param.arg] = default
-    return param_names, defaults
+    return not (args.posonlyargs or args.args or args.kwonlyargs or args.vararg or args.kwarg)
 
 
 def _is_eager_provably_real_expr(
@@ -1038,13 +1145,13 @@ def _is_provably_real_core_getter_replacement(
                 local_aliases=local_aliases,
             )
         repl = _patch_replacement_expr(node, is_unittest_patch=True, is_patch_object=is_patch_object)
-        if repl is None or not _is_zero_arg_lambda(repl):
+        if repl is None or not _is_parameterless_lambda(repl):
             return False
         assert isinstance(repl, ast.Lambda)
         repl_lambda = repl
     else:
         repl = _patch_replacement_expr(node, is_unittest_patch=False, is_patch_object=False)
-        if repl is None or not _is_zero_arg_lambda(repl):
+        if repl is None or not _is_parameterless_lambda(repl):
             return False
         assert isinstance(repl, ast.Lambda)
         repl_lambda = repl
@@ -1053,19 +1160,7 @@ def _is_provably_real_core_getter_replacement(
     if _direct_core_class_call(target_expr, module_aliases, local_aliases) == expected_cls:
         return True
     if isinstance(target_expr, ast.Name):
-        lambda_params, lambda_defaults = _lambda_param_defaults(repl_lambda)
-        if target_expr.id in lambda_params:
-            default_expr = lambda_defaults.get(target_expr.id)
-            if default_expr is None:
-                return False
-            return _is_eager_provably_real_expr(
-                default_expr,
-                expected_cls=expected_cls,
-                env=env,
-                module_aliases=module_aliases,
-                local_aliases=local_aliases,
-            )
-        # 闭包延迟读取外层变量：须同时满足调用点与整个外层作用域均无非真实/mock 重赋
+        # 无参闭包延迟读取外层变量：须同时满足调用点与整个外层作用域均无非真实/mock 重赋
         st_now = env.get(target_expr.id, _VarState())
         st_all = overall_env.get(target_expr.id, _VarState())
         return (

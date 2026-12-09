@@ -548,10 +548,68 @@ def test_integration_cfg_walrus_lambda_class_helpers_sameline_and_nested_imports
             monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm)
             pm = MagicMock()
 
-        def test_lambda_eager_default_capture_of_real_instance_allowed(monkeypatch, tmp_path):
-            pm = ProjectManager(tmp_path)
-            monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda pm=pm: pm)
+        def test_parameterized_lambda_default_timing_and_constructor_shadow(monkeypatch, tmp_path):
             pm = MagicMock()
+            monkeypatch.setattr(
+                "server.routers.projects.projects.get_project_manager",
+                lambda pm=pm, later=(pm := ProjectManager(tmp_path)): pm,
+            )
+            monkeypatch.setattr(
+                "server.routers.projects.projects.get_project_manager",
+                lambda ProjectManager=MagicMock: ProjectManager(),
+            )
+
+        def test_lambda_body_retains_closure_and_local_patch_aliases(monkeypatch):
+            from unittest.mock import patch as local_patch
+
+            pm = MagicMock()
+            bind = lambda: use_project_manager(monkeypatch, pm)
+            bind()
+            create_patch = lambda: local_patch("lib.billing.ledger._compute_raw")
+            with create_patch():
+                pass
+
+        def test_ifexp_boolop_compare_and_comp_preserve_mock_taint(monkeypatch, tmp_path):
+            pm1 = MagicMock()
+            pm1 = ProjectManager(tmp_path) if False else pm1
+            use_project_manager(monkeypatch, pm1)
+
+            pm2 = MagicMock()
+            pm2 = pm2 or ProjectManager(tmp_path)
+            use_project_manager(monkeypatch, pm2)
+
+            pm3 = MagicMock()
+            2 < 1 < (pm3 := ProjectManager(tmp_path))
+            use_project_manager(monkeypatch, pm3)
+
+            pm4 = MagicMock()
+            _ = [(pm4 := ProjectManager(tmp_path)) for _ in []]
+            use_project_manager(monkeypatch, pm4)
+
+        def test_loop_fixed_point_try_intermediate_and_match_guard_fallthrough(monkeypatch, tmp_path):
+            a = ProjectManager(tmp_path)
+            b = ProjectManager(tmp_path)
+            c = ProjectManager(tmp_path)
+            for _ in range(3):
+                a = b
+                b = c
+                c = MagicMock()
+                use_project_manager(monkeypatch, a)
+
+            pm_try = ProjectManager(tmp_path)
+            try:
+                pm_try = MagicMock()
+                int("invalid")
+                pm_try = ProjectManager(tmp_path)
+            except ValueError:
+                use_project_manager(monkeypatch, pm_try)
+
+            pm_match = ProjectManager(tmp_path)
+            match 0:
+                case _ if (pm_match := MagicMock()) and False:
+                    pass
+                case _:
+                    use_project_manager(monkeypatch, pm_match)
 
         class TestHelperMethods:
             def _client(self, monkeypatch, pm):
@@ -564,8 +622,10 @@ def test_integration_cfg_walrus_lambda_class_helpers_sameline_and_nested_imports
             def test_method_helpers(self, monkeypatch, tmp_path):
                 self._client(monkeypatch, MagicMock())
                 self._static_client(monkeypatch, MagicMock())
+                TestHelperMethods._client(self, monkeypatch, MagicMock())
                 self._client(monkeypatch, ProjectManager(tmp_path))
                 self._static_client(monkeypatch, ProjectManager(tmp_path))
+                TestHelperMethods._client(self, monkeypatch, ProjectManager(tmp_path))
 
         def test_nested_import_does_not_shadow_outer_patch_alias():
             def unused():
@@ -589,10 +649,22 @@ def test_integration_cfg_walrus_lambda_class_helpers_sameline_and_nested_imports
         ("INTEG-CORE-MOCK", "use_project_manager(bound)"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm1)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm2)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm3)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm4)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(a)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm_try)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm_match)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
         ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
         ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
+        ("PRIVATE-PATCH", "lib.billing.ledger._compute_raw"),
     ]
 
 
