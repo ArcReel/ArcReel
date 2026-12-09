@@ -190,7 +190,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     isDraftSession: false,
     sessionResumeSignals: [],
 
-    setSessions: (sessions) => set({ sessions, sessionListError: null }),
+    setSessions: (sessions) => set({ sessions }),
     setCurrentSessionId: (id) => set({ currentSessionId: id }),
     setSessionsLoading: (loading) => set({ sessionsLoading: loading }),
 

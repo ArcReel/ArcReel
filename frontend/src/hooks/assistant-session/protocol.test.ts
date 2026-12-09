@@ -206,7 +206,26 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
         },
       ],
     });
+    expect(
+      getPendingQuestionFromEvent({
+        question_id: "q-free",
+        questions: [{ question: "What should the title be?", header: "Title" }],
+      }),
+    ).toEqual({
+      question_id: "q-free",
+      questions: [
+        {
+          header: "Title",
+          question: "What should the title be?",
+          options: [],
+          multiSelect: false,
+        },
+      ],
+    });
     expect(getPendingQuestionFromEvent({ question_id: "q1", questions: [{ question: 123, options: [] }] })).toBeNull();
+    expect(
+      getPendingQuestionFromEvent({ question_id: "q1", questions: [{ question: "Bad options", options: "yes" }] }),
+    ).toBeNull();
     expect(
       getPendingQuestionFromEvent({
         question_id: "q1",

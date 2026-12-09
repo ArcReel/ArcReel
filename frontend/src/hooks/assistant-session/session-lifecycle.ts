@@ -117,6 +117,7 @@ export function createAssistantSessionLifecycle(deps: {
         if (projectAbortOwner !== projectName) return;
         if (sessionsWriteVersion !== writeVersion) return;
         const fresh = res.sessions ?? [];
+        store.getState().setSessionListError(null);
         if (fresh.length > 0) store.getState().setSessions(fresh);
       })
       .catch((err: unknown) => {
@@ -195,12 +196,17 @@ export function createAssistantSessionLifecycle(deps: {
     projectName: string,
     currentProjectAbort: AbortController,
     getT: () => TFunction<"dashboard">,
+    options: { isRetry?: boolean } = {},
   ) => {
-    let loadSignal = beginSessionLoad(projectName);
-    store.getState().setMessagesLoading(true);
-    store.getState().resetTimeline();
+    const isRetry = options.isRetry === true;
+    let loadSignal = isRetry ? currentProjectAbort.signal : beginSessionLoad(projectName);
+    let ownsLoadingIndicator = !isRetry;
+    if (!isRetry) {
+      store.getState().setMessagesLoading(true);
+      store.getState().resetTimeline();
+      store.getState().setError(null);
+    }
     store.getState().setSessionListError(null);
-    store.getState().setError(null);
     const writeVersion = sessionsWriteVersion;
     let sessions: SessionMeta[];
     try {
@@ -212,13 +218,27 @@ export function createAssistantSessionLifecycle(deps: {
         reportNonAbortError("assistant-session:list-sessions", err, loadSignal);
         store.getState().setSessionListError(getT()("session_list_load_failed"));
       }
-      if (!loadSignal.aborted) store.getState().setMessagesLoading(false);
+      if (ownsLoadingIndicator && !loadSignal.aborted) store.getState().setMessagesLoading(false);
       return;
     }
 
     try {
-      if (sessionsWriteVersion !== writeVersion) return;
-      store.getState().setSessions(sessions);
+      if (projectAbortOwner !== projectName || currentProjectAbort.signal.aborted) return;
+      if (sessionsWriteVersion !== writeVersion) {
+        if (!isRetry) return;
+        const localSessions = store.getState().sessions.filter((s) => s.project_name === projectName);
+        const serverIds = new Set(sessions.map((s) => s.id));
+        const localOnly = localSessions.filter((s) => !serverIds.has(s.id));
+        store.getState().setSessions([...localOnly, ...sessions]);
+      } else {
+        store.getState().setSessions(sessions);
+      }
+      store.getState().setSessionListError(null);
+
+      // Keep an active session or an in-flight draft send undisturbed when retrying the list.
+      if (isRetry && (store.getState().sending || store.getState().currentSessionId !== null)) {
+        return;
+      }
       if (loadSignal.aborted) return;
 
       const lastId = getLastSessionId(projectName);
@@ -226,16 +246,25 @@ export function createAssistantSessionLifecycle(deps: {
       if ((sessionId ?? null) !== store.getState().currentSessionId) {
         invalidateSession();
         loadSignal = beginSessionLoad(projectName);
+      } else if (isRetry) {
+        loadSignal = beginSessionLoad(projectName);
       }
       if (!sessionId) {
         store.getState().setCurrentSessionId(null);
         stream.clearPendingInteractions();
         loadSessionDefaults(projectName, currentProjectAbort.signal);
-        store.getState().setMessagesLoading(false);
+        if (ownsLoadingIndicator) store.getState().setMessagesLoading(false);
         return;
       }
 
+      if (isRetry) {
+        ownsLoadingIndicator = true;
+        store.getState().resetTimeline();
+        store.getState().setError(null);
+        store.getState().setMessagesLoading(true);
+      }
       store.getState().setCurrentSessionId(sessionId);
+      store.getState().setIsDraftSession(false);
       await loadSession(projectName, sessionId, { signal: loadSignal });
       if (!loadSignal.aborted) loadedSessionId = sessionId;
     } catch (err) {
@@ -244,7 +273,7 @@ export function createAssistantSessionLifecycle(deps: {
         store.getState().setError(getT()("session_load_failed"));
       }
     } finally {
-      if (!loadSignal.aborted) store.getState().setMessagesLoading(false);
+      if (ownsLoadingIndicator && !loadSignal.aborted) store.getState().setMessagesLoading(false);
     }
   };
 
@@ -280,7 +309,7 @@ export function createAssistantSessionLifecycle(deps: {
 
   const retrySessionList = async (projectName: string | null, t: TFunction<"dashboard">) => {
     if (!projectName || projectAbortOwner !== projectName || !projectAbort || projectAbort.signal.aborted) return;
-    await loadProjectSessions(projectName, projectAbort, () => t);
+    await loadProjectSessions(projectName, projectAbort, () => t, { isRetry: true });
   };
 
   const handleResumeSignals = (projectName: string | null) => {

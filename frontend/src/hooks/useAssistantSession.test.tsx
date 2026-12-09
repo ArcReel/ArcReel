@@ -143,6 +143,7 @@ describe("useAssistantSession", () => {
 
       // Clicking "New Session" clears transient error, NOT the failed session list retry banner
       act(() => result.current.createNewSession());
+      expect(useAssistantStore.getState().isDraftSession).toBe(true);
       expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试");
 
       await act(async () => {
@@ -152,7 +153,76 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().sessionListError).toBeNull();
       expect(useAssistantStore.getState().error).toBeNull();
       expect(useAssistantStore.getState().currentSessionId).toBe("session-1");
+      expect(useAssistantStore.getState().isDraftSession).toBe(false);
       expect(useAssistantStore.getState().turns).toHaveLength(1);
+    });
+
+    it("keeps an in-flight draft send alive across retrySessionList and preserves sessionListError across local list writes", async () => {
+      const listSpy = vi
+        .spyOn(API, "listAssistantSessions")
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValueOnce({ sessions: [makeSession("session-old", "idle")] });
+
+      let resolveSend!: (value: {
+        session_id: string;
+        status: string;
+        entry: ReturnType<typeof userEntry>;
+        queued_message: null;
+      }) => void;
+      vi.spyOn(API, "sendAssistantMessage").mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveSend = resolve;
+          }),
+      );
+
+      const { result } = renderHook(() => useAssistantSession("demo"));
+
+      await waitFor(() =>
+        expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试"),
+      );
+
+      // Start sending from a draft session while the session list banner is still shown
+      act(() => result.current.createNewSession());
+      let sendPromise!: Promise<boolean>;
+      act(() => {
+        sendPromise = result.current.sendMessage("草稿里的第一条消息");
+      });
+      await waitFor(() => expect(useAssistantStore.getState().sending).toBe(true));
+
+      // Retry session list while the draft send is still in flight
+      await act(async () => {
+        await result.current.retrySessionList();
+      });
+      expect(listSpy).toHaveBeenCalledTimes(2);
+      expect(useAssistantStore.getState().sessionListError).toBeNull();
+      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-old"]);
+      // Must NOT auto-switch to session-old or invalidate the in-flight draft send
+      expect(useAssistantStore.getState().currentSessionId).toBeNull();
+
+      // Now complete the draft send: result must be applied rather than dropped
+      let sent = false;
+      await act(async () => {
+        resolveSend({
+          session_id: "session-new",
+          status: "running",
+          entry: userEntry(0, "草稿里的第一条消息"),
+          queued_message: null,
+        });
+        sent = await sendPromise;
+      });
+      expect(sent).toBe(true);
+      expect(useAssistantStore.getState().currentSessionId).toBe("session-new");
+      expect(useAssistantStore.getState().isDraftSession).toBe(false);
+      expect(useAssistantStore.getState().turns).toHaveLength(1);
+      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-new", "session-old"]);
+      expect(FakeSseStream.instances).toHaveLength(1);
+      expect(streamOptions(0)).toMatchObject({ sessionId: "session-new" });
+
+      // Partial local list writes (e.g. send succeeding before list retry) must not clear sessionListError
+      act(() => useAssistantStore.getState().setSessionListError("会话列表加载失败，请重试"));
+      act(() => useAssistantStore.getState().setSessions([makeSession("session-new", "running")]));
+      expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试");
     });
 
     it("streams entries in seq order, applies rev-gated draft deltas, and replaces draft on authoritative entry", async () => {

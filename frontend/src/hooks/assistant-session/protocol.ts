@@ -301,12 +301,15 @@ function parseQuestionOption(raw: unknown): { label: string; description: string
 function parsePendingQuestionItem(raw: unknown): PendingQuestion["questions"][number] | null {
   if (typeof raw !== "object" || raw === null) return null;
   const item = raw as Record<string, unknown>;
-  if (typeof item.question !== "string" || !Array.isArray(item.options)) return null;
+  if (typeof item.question !== "string") return null;
   const options: Array<{ label: string; description: string }> = [];
-  for (const rawOption of item.options) {
-    const parsedOption = parseQuestionOption(rawOption);
-    if (!parsedOption) return null;
-    options.push(parsedOption);
+  if (item.options !== undefined && item.options !== null) {
+    if (!Array.isArray(item.options)) return null;
+    for (const rawOption of item.options) {
+      const parsedOption = parseQuestionOption(rawOption);
+      if (!parsedOption) return null;
+      options.push(parsedOption);
+    }
   }
   return {
     header: typeof item.header === "string" ? item.header : undefined,
