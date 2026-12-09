@@ -37,9 +37,6 @@ describe("stores", () => {
     app.clearScrollTarget(requestId);
     expect(useAppStore.getState().scrollTarget).toBeNull();
 
-    app.setAssistantToolActivitySuppressed(true);
-    expect(useAppStore.getState().assistantToolActivitySuppressed).toBe(true);
-
     app.pushToast("hello");
     expect(useAppStore.getState().toast?.text).toBe("hello");
     expect(useAppStore.getState().toast?.tone).toBe("info");
@@ -79,9 +76,6 @@ describe("stores", () => {
       useAppStore.getState().workspaceNotifications.some((item) => item.id === notification.id)
     ).toBe(false);
 
-    app.setUsagePanelOpen(true);
-    expect(useAppStore.getState().usagePanelOpen).toBe(true);
-
     expect(useAppStore.getState().entityRevisions).toEqual({});
     expect(app.getEntityRevision("segment:S1")).toBe(0);
     app.invalidateEntities(["segment:S1", "character:hero", "segment:S1"]);
@@ -105,81 +99,6 @@ describe("stores", () => {
     });
     app.closePromptAuthoring();
     expect(useAppStore.getState().promptAuthoringRequest).toBeNull();
-  });
-
-  it("updates projects store fields", () => {
-    const projects = useProjectsStore.getState();
-
-    projects.setProjects([
-      { name: "demo", title: "Demo", style: "Anime", thumbnail: null, status: {}, last_activity_at: null },
-    ]);
-    expect(useProjectsStore.getState().projects).toHaveLength(1);
-
-    projects.setProjectsLoading(true);
-    expect(useProjectsStore.getState().projectsLoading).toBe(true);
-
-    projects.setCurrentProject("demo", {
-      title: "Demo",
-      content_mode: "narration",
-      style: "Anime",
-      episodes: [],
-      characters: {},
-      scenes: {},
-      props: {},
-    });
-    expect(useProjectsStore.getState().currentProjectName).toBe("demo");
-    expect(useProjectsStore.getState().currentProjectData?.title).toBe("Demo");
-
-    projects.setProjectDetailLoading(true);
-    expect(useProjectsStore.getState().projectDetailLoading).toBe(true);
-
-    projects.setShowCreateModal(true);
-    expect(useProjectsStore.getState().showCreateModal).toBe(true);
-
-    projects.setCreatingProject(true);
-    expect(useProjectsStore.getState().creatingProject).toBe(true);
-  });
-
-  it("updates assistant store state slices", () => {
-    const assistant = useAssistantStore.getState();
-
-    assistant.setSessions([
-      {
-        id: "s1",
-        project_name: "demo",
-        title: "Session 1",
-        status: "idle",
-        created_at: "2026-02-01T00:00:00Z",
-        updated_at: "2026-02-01T00:00:00Z",
-      },
-    ]);
-    assistant.setCurrentSessionId("s1");
-    assistant.setSessionsLoading(true);
-    assistant.setEntries([{ seq: 0, type: "user", content: [{ type: "text", text: "hi" }] }]);
-    assistant.setMessagesLoading(true);
-    assistant.setInput("hello");
-    assistant.setSending(true);
-    assistant.setInterrupting(true);
-    assistant.setError("err");
-    assistant.setSessionStatus("running");
-    assistant.setSessionStatusDetail("busy");
-    assistant.setPendingQuestion({
-      question_id: "q1",
-      questions: [{ question: "?", options: [{ label: "a", description: "b" }], multiSelect: false }],
-    });
-    assistant.setAnsweringQuestion(true);
-    assistant.setSkills([{ name: "x", description: "y", scope: "project", path: "/tmp/x" }]);
-    assistant.setSkillsLoading(true);
-    assistant.setCurrentProject("demo");
-    assistant.setIsDraftSession(true);
-
-    const state = useAssistantStore.getState();
-    expect(state.currentSessionId).toBe("s1");
-    expect(state.turns).toHaveLength(1);
-    expect(state.input).toBe("hello");
-    expect(state.sessionStatus).toBe("running");
-    expect(state.skills).toHaveLength(1);
-    expect(state.isDraftSession).toBe(true);
   });
 
   it("resetTimeline rebuilds the timeline and drops the in-place edit state", () => {

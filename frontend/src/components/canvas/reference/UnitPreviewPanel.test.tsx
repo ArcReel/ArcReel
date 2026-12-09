@@ -156,26 +156,15 @@ describe("UnitPreviewPanel", () => {
   });
 
   describe("版本恢复的占用接线", () => {
-    it("空闲时不置 busy", () => {
-      render(<UnitPreviewPanel unit={mkUnit()} projectName="proj" />);
-      expect(versionMachineBusy()).toBe(false);
-    });
-
-    it("生成中置 busy", () => {
-      render(<UnitPreviewPanel unit={mkUnit()} projectName="proj" status="running" />);
-      expect(versionMachineBusy()).toBe(true);
-    });
-
-    it("占用命中而 status 仍是旧失败行时置 busy", () => {
-      render(<UnitPreviewPanel unit={mkUnit()} projectName="proj" status="failed" busy />);
-      expect(versionMachineBusy()).toBe(true);
-    });
-
-    it("成片上传在途置 busy", () => {
-      render(
-        <UnitPreviewPanel unit={mkUnit()} projectName="proj" onUploadVideo={vi.fn()} uploadingVideo />,
-      );
-      expect(versionMachineBusy()).toBe(true);
+    it.each([
+      ["空闲时不置 busy", {}, false],
+      ["生成中置 busy", { status: "running" as const }, true],
+      ["占用命中而 status 仍是旧失败行时置 busy", { status: "failed" as const, busy: true }, true],
+      ["成片上传在途置 busy", { onUploadVideo: vi.fn(), uploadingVideo: true }, true],
+      ["外部恢复态同样置 busy——重挂载后不放行第二次恢复", { restoring: true }, true],
+    ])("%s", (_label, props, expectedBusy) => {
+      render(<UnitPreviewPanel unit={mkUnit()} projectName="proj" {...props} />);
+      expect(versionMachineBusy()).toBe(expectedBusy);
     });
 
     it("恢复在途反向禁用同一 unit 的生成与上传", () => {
@@ -195,11 +184,6 @@ describe("UnitPreviewPanel", () => {
 
       expect(uploadButton).toBeDisabled();
       expect(generateButton).toBeDisabled();
-    });
-
-    it("外部恢复态同样置 busy——重挂载后不放行第二次恢复", () => {
-      render(<UnitPreviewPanel unit={mkUnit()} projectName="proj" restoring />);
-      expect(versionMachineBusy()).toBe(true);
     });
 
     it("恢复态上报带 unitId，供画布层按 unit 记录", () => {

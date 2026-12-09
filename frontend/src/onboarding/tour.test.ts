@@ -255,31 +255,15 @@ describe("startTour", () => {
     handle.dispose();
   });
 
-  it("reports the exit once when the tour is skipped", () => {
+  it.each([
+    ["skipped", [".arc-tour-skip-btn"]],
+    ["closed", [".driver-popover-close-btn"]],
+    ["played to the end", [".driver-popover-next-btn", ".driver-popover-next-btn"]],
+  ])("reports the exit once when the tour is %s", (_label, clicks) => {
     const onExit = vi.fn();
     startTour(TWO_STEPS, LABELS, { onExit });
 
-    click(".arc-tour-skip-btn");
-
-    expect(onExit).toHaveBeenCalledTimes(1);
-    expect(document.querySelector(".driver-popover")).toBeNull();
-  });
-
-  it("reports the exit once when the tour is closed", () => {
-    const onExit = vi.fn();
-    startTour(TWO_STEPS, LABELS, { onExit });
-
-    click(".driver-popover-close-btn");
-
-    expect(onExit).toHaveBeenCalledTimes(1);
-  });
-
-  it("reports the exit once when the tour is played to the end", () => {
-    const onExit = vi.fn();
-    startTour(TWO_STEPS, LABELS, { onExit });
-
-    click(".driver-popover-next-btn");
-    click(".driver-popover-next-btn");
+    for (const selector of clicks) click(selector);
 
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(document.querySelector(".driver-popover")).toBeNull();

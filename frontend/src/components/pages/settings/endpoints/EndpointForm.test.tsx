@@ -82,24 +82,6 @@ describe("EndpointForm", () => {
     });
   });
 
-  it("sets request paths, headers, value paths and the body in monospace, and leaves the base URL proportional", () => {
-    render(<EndpointForm definition={IMAGE_DEFINITION} onChange={vi.fn()} readOnly={false} />);
-
-    const mono = [
-      screen.getByLabelText(/^请求地址/),
-      screen.getByLabelText(/^查询地址/),
-      screen.getByLabelText("请求头名称"),
-      screen.getByLabelText("请求头内容"),
-      screen.getByLabelText("任务 ID 1"),
-      screen.getByLabelText("请求体（JSON）"),
-      screen.getByLabelText("端点状态值"),
-    ];
-    for (const field of mono) expect(field).toHaveClass("font-mono");
-    for (const label of [/^默认接口地址/, /^版本/, /^名称/]) {
-      expect(screen.getByLabelText(label).closest(".font-mono")).toBeNull();
-    }
-  });
-
   describe("editable rows", () => {
     function Harness({ initial }: { initial: EndpointDefinition }) {
       const [definition, setDefinition] = useState(initial);

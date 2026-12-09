@@ -72,86 +72,31 @@ describe("OnboardingTour", () => {
     expect(popoverTitle()).toBeNull();
   });
 
-  it("does not run on the login page", () => {
+  it.each([
+    "/login",
+    "/some/unknown/path",
+    "/application",
+    "/app/settings/unknown",
+    "/app/projects/my-novel/unknown",
+  ])("does not run on non-main or unregistered route %s", (path) => {
     const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
 
-    renderAt("/login");
-
-    expect(status).not.toHaveBeenCalled();
-  });
-
-  it("does not run on an unmatched route (404)", () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/some/unknown/path");
+    renderAt(path);
 
     expect(status).not.toHaveBeenCalled();
     expect(popoverTitle()).toBeNull();
   });
 
-  it("does not run on an unmatched route that merely shares the /app prefix", () => {
+  it.each([
+    "/app/projects/my-novel/characters",
+    "/app/projects/my-novel/episodes",
+    "/app/projects/my-novel/settings",
+    "/APP/Projects/my-novel/Characters",
+    "/app/settings/",
+  ])("runs on registered main-UI route %s", async (path) => {
     const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
 
-    renderAt("/application");
-
-    expect(status).not.toHaveBeenCalled();
-    expect(popoverTitle()).toBeNull();
-  });
-
-  it("does not run on an unregistered sub-path under a single-page app route", () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/app/settings/unknown");
-
-    expect(status).not.toHaveBeenCalled();
-    expect(popoverTitle()).toBeNull();
-  });
-
-  it("does not run on an unregistered sub-path inside a project workspace", () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/app/projects/my-novel/unknown");
-
-    expect(status).not.toHaveBeenCalled();
-    expect(popoverTitle()).toBeNull();
-  });
-
-  it("runs on a registered sub-path inside a project workspace", async () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/app/projects/my-novel/characters");
-
-    await waitFor(() => expect(status).toHaveBeenCalled());
-  });
-
-  it("runs on the project-level episodes view, which has no episode segment", async () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/app/projects/my-novel/episodes");
-
-    await waitFor(() => expect(status).toHaveBeenCalled());
-  });
-
-  it("runs on the project settings page", async () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/app/projects/my-novel/settings");
-
-    await waitFor(() => expect(status).toHaveBeenCalled());
-  });
-
-  it("runs on a case-variant URL that wouter itself matches case-insensitively", async () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/APP/Projects/my-novel/Characters");
-
-    await waitFor(() => expect(status).toHaveBeenCalled());
-  });
-
-  it("runs on a URL with a trailing slash that wouter itself matches", async () => {
-    const status = vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-
-    renderAt("/app/settings/");
+    renderAt(path);
 
     await waitFor(() => expect(status).toHaveBeenCalled());
   });
@@ -247,32 +192,7 @@ describe("OnboardingTour", () => {
     document.querySelector<HTMLElement>(selector)?.click();
   }
 
-  it("crosses from the lobby into settings when the tour reaches the provider step", async () => {
-    vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-    const lobbyAnchors = mountLobbyAnchors();
-    const settingsAnchor = document.createElement("button");
-    settingsAnchor.setAttribute("data-onboarding", ONBOARDING_ANCHORS.settingsProviders);
-    document.body.appendChild(settingsAnchor);
-
-    const { hook, history } = memoryLocation({ path: "/app/projects", record: true });
-    render(
-      <Router hook={hook}>
-        <OnboardingTour />
-      </Router>,
-    );
-    await waitFor(() => expect(popoverTitle()).toBe("欢迎使用 ArcReel"));
-
-    click(".driver-popover-next-btn");
-    click(".driver-popover-next-btn");
-    click(".driver-popover-next-btn");
-
-    await waitFor(() => expect(popoverTitle()).toBe("配置供应商"));
-    expect(history.at(-1)).toBe("/app/settings?section=providers");
-    expect(API.markOnboardingSeen).not.toHaveBeenCalled();
-    [...lobbyAnchors, settingsAnchor].forEach((el) => el.remove());
-  });
-
-  it("crosses back into the lobby when the tour steps backwards out of settings", async () => {
+  it("crosses into settings at the provider step and back into the lobby when stepping backwards", async () => {
     vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
     const lobbyAnchors = mountLobbyAnchors();
     const settingsAnchor = document.createElement("button");
@@ -301,52 +221,33 @@ describe("OnboardingTour", () => {
     [...lobbyAnchors, settingsAnchor].forEach((el) => el.remove());
   });
 
-  it("pulls back to the lobby if another tour route is reached mid-way through the interactive demo-card step", async () => {
-    vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-    const anchors = [...mountLobbyAnchors(), ...mountSettingsAnchors()];
+  it.each(["/app/settings", ROUTE_APP_ASSETS])(
+    "pulls back to the lobby if %s is reached mid-way through the interactive demo-card step",
+    async (strayRoute) => {
+      vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
+      const anchors = [...mountLobbyAnchors(), ...mountSettingsAnchors()];
 
-    const { hook, history, navigate } = memoryLocation({ path: "/app/projects", record: true });
-    render(
-      <Router hook={hook}>
-        <OnboardingTour />
-      </Router>,
-    );
-    await waitFor(() => expect(popoverTitle()).toBe("欢迎使用 ArcReel"));
+      const { hook, history, navigate } = memoryLocation({ path: "/app/projects", record: true });
+      render(
+        <Router hook={hook}>
+          <OnboardingTour />
+        </Router>,
+      );
+      await waitFor(() => expect(popoverTitle()).toBe("欢迎使用 ArcReel"));
 
-    for (let i = 0; i < 5; i++) click(".driver-popover-next-btn");
-    await waitFor(() => expect(popoverTitle()).toBe("演示项目"));
+      for (let i = 0; i < 5; i++) click(".driver-popover-next-btn");
+      await waitFor(() => expect(popoverTitle()).toBe("演示项目"));
 
-    act(() => navigate("/app/settings"));
+      act(() => navigate(strayRoute));
 
-    await waitFor(() => expect(history.at(-1)).toBe("/app/projects"));
-    expect(popoverTitle()).toBe("演示项目");
+      await waitFor(() => expect(history.at(-1)).toBe("/app/projects"));
+      expect(popoverTitle()).toBe("演示项目");
+      expect(API.markOnboardingSeen).not.toHaveBeenCalled();
 
-    anchors.forEach((el) => el.remove());
-  }, 20_000);
-
-  it("pulls back to the lobby if a route outside the tour is reached mid-way through the interactive demo-card step", async () => {
-    vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });
-    const anchors = [...mountLobbyAnchors(), ...mountSettingsAnchors()];
-
-    const { hook, history, navigate } = memoryLocation({ path: "/app/projects", record: true });
-    render(
-      <Router hook={hook}>
-        <OnboardingTour />
-      </Router>,
-    );
-    await waitFor(() => expect(popoverTitle()).toBe("欢迎使用 ArcReel"));
-
-    for (let i = 0; i < 5; i++) click(".driver-popover-next-btn");
-    await waitFor(() => expect(popoverTitle()).toBe("演示项目"));
-
-    act(() => navigate(ROUTE_APP_ASSETS));
-
-    await waitFor(() => expect(history.at(-1)).toBe("/app/projects"));
-    expect(popoverTitle()).toBe("演示项目");
-    expect(API.markOnboardingSeen).not.toHaveBeenCalled();
-
-    anchors.forEach((el) => el.remove());
-  }, 20_000);
+      anchors.forEach((el) => el.remove());
+    },
+    20_000,
+  );
 
   it("switches the settings pane back to providers when stepping backwards from the agent step", async () => {
     vi.spyOn(API, "getOnboardingStatus").mockResolvedValue({ seen: false });

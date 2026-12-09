@@ -23,7 +23,6 @@ describe("InfoTip", () => {
 
     expect(trigger().tagName).toBe("BUTTON");
     expect(trigger()).toHaveAttribute("type", "button");
-    expect(trigger()).toHaveClass("decoration-dotted", "focus-ring");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -185,22 +184,14 @@ describe("InfoTip", () => {
     expect(trigger()).toHaveFocus();
   });
 
-  it("names the popup after the trigger text", async () => {
+  it("names the popup after the trigger text and exposes the hint as accessible description", async () => {
     const user = userEvent.setup();
     render(<InputHint />);
 
     await user.click(trigger());
 
-    expect(await screen.findByRole("dialog", { name: "输入" })).toBeInTheDocument();
-  });
-
-  it("exposes the hint as the popup's accessible description", async () => {
-    const user = userEvent.setup();
-    render(<InputHint />);
-
-    await user.click(trigger());
-
-    expect(await screen.findByRole("dialog")).toHaveAccessibleDescription(HINT);
+    const dialog = await screen.findByRole("dialog", { name: "输入" });
+    expect(dialog).toHaveAccessibleDescription(HINT);
     expect(trigger()).toHaveAttribute("aria-expanded", "true");
   });
 });

@@ -142,4 +142,16 @@ describe("ShotList 稳定 ID 展示与搜索", () => {
     );
     expect(screen.getByRole("button", { name: "分镜 2 · 章节切分点" })).toBeInTheDocument();
   });
+
+  it("仅在 pending_authoring 为真时标「待编写」，历史空提示词条目不误标", () => {
+    renderList([
+      makeNarrationSegment({ segment_id: "E1S01", image_prompt: null, video_prompt: null }),
+      makeNarrationSegment({ segment_id: "E1S02", pending_authoring: true }),
+      makeNarrationSegment({ segment_id: "E1S03", pending_authoring: false }),
+    ]);
+    const items = screen.getAllByRole("listitem");
+    expect(within(items[0]).queryByText("待编写")).not.toBeInTheDocument();
+    expect(within(items[1]).getByText("待编写")).toBeInTheDocument();
+    expect(within(items[2]).queryByText("待编写")).not.toBeInTheDocument();
+  });
 });
