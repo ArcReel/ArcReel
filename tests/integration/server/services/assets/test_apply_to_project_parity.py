@@ -664,3 +664,95 @@ def test_global_library_mcp_schema_matches_supported_asset_types() -> None:
         enum_values = set(prop["enum"])
         assert enum_values == GLOBAL_LIBRARY_ASSET_TYPES
         assert "product" not in enum_values
+
+
+async def test_library_entry_lock_evicts_unused_entries_after_missing_apply(parity_env: dict[str, Any]) -> None:
+    """应用已删除/不存在资产后，条目锁注册表不保留无使用者的过期锁。"""
+    import lib.material.global_library as mat_global_lib
+
+    pm: ProjectManager = parity_env["pm"]
+    client: httpx2.AsyncClient = parity_env["client"]
+    _seed_project(pm, "target")
+    stale_id = "deleted-stale-asset-id"
+
+    resp = await client.post(
+        "/api/v1/assets/apply-to-project",
+        json={"asset_ids": [stale_id], "target_project": "target"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["failed"] == [{"id": stale_id, "reason": "not_found"}]
+    loop_id = id(asyncio.get_running_loop())
+    assert (loop_id, stale_id) not in mat_global_lib._ENTRY_LOCKS
+
+
+async def test_apply_isolates_remote_fetch_and_unreadable_source_failures(
+    parity_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """单条资产远端取回失败或源文件不可读时，仅该条报 image_missing，同批其余正常资产照常提交。"""
+    from lib.material.work_files import MaterialFetchFailedError
+
+    pm: ProjectManager = parity_env["pm"]
+    client: httpx2.AsyncClient = parity_env["client"]
+    _seed_project(pm, "target")
+
+    bad_fetch = await _create_library_asset(
+        client,
+        asset_type="character",
+        name="RemoteFail",
+        image_bytes=solid_png_bytes((220, 40, 40)),
+    )
+    good_asset = await _create_library_asset(
+        client,
+        asset_type="character",
+        name="HealthyHero",
+        image_bytes=solid_png_bytes((40, 220, 40)),
+    )
+
+    orig_ensure = global_library.ensure_global_image
+
+    async def _fail_remote_for_one(data_root: Path, rel_path: str, *, session_factory: Any = None) -> Any:
+        if rel_path == bad_fetch["image_path"]:
+            raise MaterialFetchFailedError("s3_read_error")
+        return await orig_ensure(data_root, rel_path, session_factory=session_factory)
+
+    monkeypatch.setattr(global_library, "ensure_global_image", _fail_remote_for_one)
+    resp = await client.post(
+        "/api/v1/assets/apply-to-project",
+        json={"asset_ids": [bad_fetch["id"], good_asset["id"]], "target_project": "target"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "succeeded": [{"id": good_asset["id"], "name": "HealthyHero"}],
+        "skipped": [],
+        "failed": [{"id": bad_fetch["id"], "reason": "image_missing"}],
+    }
+    assert (pm.get_project_path("target") / "characters/HealthyHero.png").is_file()
+
+
+async def test_apply_mcp_sanitizes_unexpected_os_error(
+    parity_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MCP apply_global_assets 遇到意外 OSError 时不得泄露宿主机路径。"""
+    import tempfile as tempfile_mod
+
+    pm: ProjectManager = parity_env["pm"]
+    _seed_project(pm, "target")
+    secret_path = "/Users/host-secret/private-root/stage"
+
+    def _boom(*_args: Any, **_kwargs: Any) -> str:
+        raise OSError(f"Permission denied: {secret_path}")
+
+    monkeypatch.setattr(tempfile_mod, "mkdtemp", _boom)
+    outcome = await invoke_declaration(
+        APPLY_GLOBAL_ASSETS,
+        {"asset_ids": ["any-id"], "conflict_policy": "skip"},
+        ProjectScope(project_name="target", data_root=pm.data_root),
+        CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
+        parity_env["services"],
+    )
+    assert outcome.problem is not None
+    assert outcome.problem.code == "internal_error"
+    assert secret_path not in outcome.problem.detail
+    assert "Permission denied" not in outcome.problem.detail

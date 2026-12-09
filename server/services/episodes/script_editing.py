@@ -1,6 +1,5 @@
 """单集剧本批量原子编辑、脚本规划局部编辑与重建收尾服务。"""
 
-import asyncio
 import copy
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
@@ -455,7 +454,7 @@ async def complete_script_plan_rebuild(
     _caller: CallerContext,
     services: Services,
     *,
-    run_sync: Callable[..., Awaitable[Any]] = asyncio.to_thread,
+    run_sync: Callable[..., Awaitable[Any]] = run_sync_transaction,
     complete: Callable[..., Any] = complete_stale_script_plan_rebuild,
 ) -> ToolOutcome[CompleteScriptPlanRebuildResult]:
     if problem := await migration_gate(scope, services):

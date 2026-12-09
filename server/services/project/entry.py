@@ -20,7 +20,7 @@ from lib.episode.episode_source_commands import (
     add_own_source_episode,
     set_episode_source_text,
 )
-from lib.episode.episode_sources import whole_source_files
+from lib.episode.episode_sources import is_whole_source_file_path, whole_source_files
 from lib.episode.source_file_changes import (
     SourceFileChangeError,
     SourceFileChangeOutcome,
@@ -335,11 +335,17 @@ async def upload_source(
             raise UnsupportedFormatError(ext=suffix)
         if not services.projects.project_exists(scope.project_name):
             raise FileNotFoundError(f"项目 '{scope.project_name}' 缺少 project.json")
-        if value.role == "whole_source" and is_derived_episode_name(f"{Path(value.filename).stem}.txt"):
-            raise ValueError(
-                f"文件名 {value.filename} 与集文件 episode_N.txt 同名，整本源文的文件须改名后上传；"
-                "逐集原文用 role=episode 上传"
-            )
+        if value.role == "whole_source":
+            normalized_name = f"{Path(value.filename).stem}.txt"
+            if is_derived_episode_name(normalized_name):
+                raise ValueError(
+                    f"文件名 {value.filename} 与集文件 episode_N.txt 同名，整本源文的文件须改名后上传；"
+                    "逐集原文用 role=episode 上传"
+                )
+            if not is_whole_source_file_path(f"source/{normalized_name}"):
+                raise ValueError(
+                    f"文件名 {value.filename} 不能作为整本源文登记（不能以 '.' 或 '_' 开头），请改名后重新上传"
+                )
 
     @contextlib.contextmanager
     def _temporary_source() -> Generator[Path]:

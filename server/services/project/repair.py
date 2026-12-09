@@ -252,6 +252,8 @@ def _patch_project_sync(
         return ToolOutcome(problem=model_not_in_catalog_problem(exc)), False, None
     except ApiError as exc:
         return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params))), False, None
+    except ValueError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc))), False, None
     except Exception as exc:
         return ToolOutcome(problem=unexpected_problem("patch_project", exc)), False, None
 
@@ -273,6 +275,19 @@ async def patch_project(
     return outcome
 
 
+async def run_project_migration_retry(project_dir: Path) -> ToolProblem | None:
+    """Run the project migration chain only; separate from Agent workflow-plan readback."""
+    try:
+        failure = await run_sync_transaction(migrate_project_with_verdict, project_dir)
+    except Exception as exc:
+        try:
+            residual = await asyncio.to_thread(load_migration_failure, project_dir)
+        except FileNotFoundError, ValueError, OSError:
+            residual = None
+        return migration_tool_problem(residual) if residual else unexpected_problem("retry_project_migration", exc)
+    return migration_tool_problem(failure) if failure is not None else None
+
+
 async def retry_project_migration(
     _request: ToolRequest[NoArguments],
     scope: ProjectScope,
@@ -280,10 +295,9 @@ async def retry_project_migration(
     services: Services,
 ) -> ToolOutcome[RetryProjectMigrationResult]:
     project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
+    if problem := await run_project_migration_retry(project_dir):
+        return ToolOutcome(problem=problem)
     try:
-        failure = await run_sync_transaction(migrate_project_with_verdict, project_dir)
-        if failure is not None:
-            return ToolOutcome(problem=migration_tool_problem(failure))
         plan = await services.workflow_planner.get_plan(
             scope.project_name,
             WorkflowPlanRequest(),
@@ -292,13 +306,7 @@ async def retry_project_migration(
             config_resolver=services.capabilities,
         )
     except Exception as exc:
-        try:
-            residual = await asyncio.to_thread(load_migration_failure, project_dir)
-        except FileNotFoundError, ValueError, OSError:
-            residual = None
-        return ToolOutcome(
-            problem=migration_tool_problem(residual) if residual else unexpected_problem("retry_project_migration", exc)
-        )
+        return ToolOutcome(problem=unexpected_problem("retry_project_migration", exc))
     return ToolOutcome(
         value=RetryProjectMigrationResult(
             message="✅ 数据升级已完成，项目解除阻断。当前制作计划：\n" + plan.model_dump_json(),
@@ -316,4 +324,5 @@ __all__ = [
     "RetryProjectMigrationResult",
     "patch_project",
     "retry_project_migration",
+    "run_project_migration_retry",
 ]

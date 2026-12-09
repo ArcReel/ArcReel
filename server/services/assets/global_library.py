@@ -50,7 +50,7 @@ from lib.material.global_library import (
     library_holder,
 )
 from lib.material.storage import CONTENT_DIGEST, CONTENT_VERSION_ID
-from lib.material.work_files import ensure_work_file, hold_work_file
+from lib.material.work_files import MaterialFetchFailedError, ensure_work_file, hold_work_file
 from lib.project.asset_derivatives import (
     derivative_artifact_id,
     derivative_artifact_key,
@@ -703,8 +703,15 @@ async def apply_global_assets_to_project_service(
             occupied[spec.bucket_key] = dict.fromkeys(name for name in bucket if isinstance(name, str))
 
     data_root = project_manager.data_root
-    staging_root = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="arcreel_apply_stage_"))
+    created_staging_roots: list[Path] = []
+
+    def _create_staging_root() -> Path:
+        root = Path(tempfile.mkdtemp(prefix="arcreel_apply_stage_"))
+        created_staging_roots.append(root)
+        return root
+
     try:
+        staging_root = await run_sync_transaction(_create_staging_root)
         plans: list[dict[str, Any]] = []
         for idx, asset_id in enumerate(deduped_ids):
             async with library_entry_lock(asset_id):
@@ -742,10 +749,21 @@ async def apply_global_assets_to_project_service(
 
                 entry_stage_dir = staging_root / str(idx)
                 with contextlib.ExitStack() as holds:
+                    fetch_failed = False
                     for image in _row_images(a, derivatives):
                         if image is not None:
                             holds.enter_context(hold_work_file(data_root / image.path))
-                            await ensure_global_image(data_root, image.path, session_factory=session_factory)
+                            try:
+                                await ensure_global_image(data_root, image.path, session_factory=session_factory)
+                            except MaterialFetchFailedError as exc:
+                                logger.warning(
+                                    "apply_to_project: asset %s remote image fetch failed: %s (%s)",
+                                    a.id,
+                                    image.path,
+                                    exc,
+                                )
+                                fetch_failed = True
+                                break
 
                     def _stage_entry_files(
                         asset_row: Asset = a,
@@ -779,13 +797,27 @@ async def apply_global_assets_to_project_service(
                                 return {}, missing_reason
                             if rel_path in staged:
                                 continue
+                            try:
+                                content = src.read_bytes()
+                            except OSError as exc:
+                                logger.warning(
+                                    "apply_to_project: asset %s file unreadable (%s): %s (%s)",
+                                    asset_row.id,
+                                    missing_reason,
+                                    rel_path,
+                                    exc,
+                                )
+                                return {}, missing_reason
                             ext = src.suffix.lower() or (".wav" if missing_reason == "audio_missing" else ".png")
                             dst = stage_dir / f"{file_idx}{ext}"
-                            shutil.copy2(src, dst)
+                            dst.write_bytes(content)
                             staged[rel_path] = dst
                         return staged, None
 
-                    staged_files, missing_reason = await asyncio.to_thread(_stage_entry_files)
+                    if fetch_failed:
+                        staged_files, missing_reason = {}, "image_missing"
+                    else:
+                        staged_files, missing_reason = await run_sync_transaction(_stage_entry_files)
 
             if missing_reason is not None:
                 failed.append({"id": a.id, "reason": missing_reason})
@@ -1073,8 +1105,9 @@ async def apply_global_assets_to_project_service(
         succeeded.extend({"id": plan["asset"].id, "name": plan["desired_name"]} for plan in plans)
         return {"succeeded": succeeded, "skipped": skipped, "failed": failed}
     finally:
-        # hard-delete: temp -- 清理 apply_to_project 临时暂存快照目录
-        await run_noninterruptible_async(asyncio.to_thread(shutil.rmtree, staging_root, True))
+        for root in created_staging_roots:
+            # hard-delete: temp -- 清理 apply_to_project 临时暂存快照目录
+            await run_noninterruptible_async(asyncio.to_thread(shutil.rmtree, root, True))
 
 
 __all__ = [

@@ -559,7 +559,7 @@ async def _submit_replan_window(
         caller=caller,
         services=services,
         conflict_resource_ids=EPISODE_PLANNING_SLOTS,
-        result_adapter=PlanEpisodesResult.model_validate,
+        result_adapter=ReplanWindowResult.model_validate,
     )
 
 

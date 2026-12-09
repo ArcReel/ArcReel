@@ -616,3 +616,76 @@ async def test_retry_project_migration_settles_real_clear_before_propagating_can
 
     assert isinstance(results[0], asyncio.CancelledError)
     assert load_migration_failure(project_dir) is None
+
+
+async def test_upload_source_rejects_underscore_whole_source_before_writing(tmp_path: Path) -> None:
+    """整本源文上传前须按 is_whole_source_file_path 校验，拒绝下划线前缀且不写盘。"""
+    from server.services.project.entry import UploadSourceRequest, upload_source
+
+    services = _services(tmp_path)
+    services.projects.create_project("demo")
+    services.projects.create_project_metadata("demo", "Demo")
+    scope = ProjectScope(project_name="demo", data_root=services.projects.data_root)
+    caller = CallerContext(user_id="test", source="mcp")
+
+    bad = await upload_source(
+        ToolRequest(UploadSourceRequest(filename="_novel.txt", content="正文内容", role="whole_source")),
+        scope,
+        caller,
+        services,
+    )
+    assert bad.problem is not None
+    assert bad.problem.code == "invalid_request"
+    assert not (services.projects.get_project_path("demo") / "source" / "_novel.txt").exists()
+
+    ok = await upload_source(
+        ToolRequest(UploadSourceRequest(filename="novel.txt", content="正文内容", role="whole_source")),
+        scope,
+        caller,
+        services,
+    )
+    assert ok.problem is None
+    assert (services.projects.get_project_path("demo") / "source" / "novel.txt").is_file()
+
+
+async def test_get_episode_script_missing_file_omits_host_path(tmp_path: Path) -> None:
+    """缺失正式剧本时返回 file_not_found 与纯文件名指引，不得暴露宿主机绝对路径。"""
+    from server.services.project.content_read import EpisodeScriptRequest, get_episode_script
+
+    services = _services(tmp_path)
+    services.projects.create_project("demo")
+    services.projects.create_project_metadata("demo", "Demo")
+    scope = ProjectScope(project_name="demo", data_root=services.projects.data_root)
+    caller = CallerContext(user_id="test", source="mcp")
+
+    outcome = await get_episode_script(
+        ToolRequest(EpisodeScriptRequest(script="episode_99.json")),
+        scope,
+        caller,
+        services,
+    )
+    assert outcome.problem is not None
+    assert outcome.problem.code == "file_not_found"
+    assert "episode_99.json" in outcome.problem.detail
+    assert str(tmp_path) not in outcome.problem.detail
+
+
+async def test_patch_project_invalid_overview_field_type_returns_invalid_request(tmp_path: Path) -> None:
+    """overview 字段类型校验失败须返回 invalid_request 与字段提示，而非内部错误。"""
+    from server.services.project.repair import PatchProjectRequest, patch_project
+
+    services = _services(tmp_path)
+    services.projects.create_project("demo")
+    services.projects.create_project_metadata("demo", "Demo")
+    scope = ProjectScope(project_name="demo", data_root=services.projects.data_root)
+    caller = CallerContext(user_id="test", source="mcp")
+
+    outcome = await patch_project(
+        ToolRequest(PatchProjectRequest(overview={"synopsis": 1})),
+        scope,
+        caller,
+        services,
+    )
+    assert outcome.problem is not None
+    assert outcome.problem.code == "invalid_request"
+    assert "synopsis" in outcome.problem.detail

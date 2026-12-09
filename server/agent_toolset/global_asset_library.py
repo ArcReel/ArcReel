@@ -25,6 +25,7 @@ from server.services.runtime import (
     ToolRequest,
     tool_error,
     tool_problem,
+    unexpected_problem,
 )
 
 GlobalAssetType = Literal["character", "scene", "prop"]
@@ -123,7 +124,7 @@ async def apply_global_assets(
     except ProjectAssetNameConflictError as exc:
         return tool_problem(str(exc), code="asset_name_conflict")
     except Exception as exc:
-        return tool_error("apply_global_assets", exc)
+        return ToolOutcome(problem=unexpected_problem("apply_global_assets", exc))
     return ToolOutcome(value=result)
 
 

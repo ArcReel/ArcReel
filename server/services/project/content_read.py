@@ -284,8 +284,13 @@ async def get_episode_script(
         if failure is not None:
             return ToolOutcome(problem=migration_tool_problem(failure))
         script = await asyncio.to_thread(services.projects.load_script_readonly, scope.project_name, filename)
-    except FileNotFoundError as exc:
-        return ToolOutcome(problem=ToolProblem("file_not_found", str(exc)))
+    except FileNotFoundError:
+        return ToolOutcome(
+            problem=ToolProblem(
+                "file_not_found",
+                f"剧本文件 {filename!r} 不存在；请先调用 get_workflow_plan 或完成脚本规划并转为正式剧本后再读取。",
+            )
+        )
     except (TypeError, ValueError) as exc:
         return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
     except Exception as exc:
