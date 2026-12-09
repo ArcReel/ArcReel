@@ -321,6 +321,20 @@ async def rename_asset(
         )
     except AssetResourceBusy as exc:
         return ToolOutcome(problem=ToolProblem(exc.key, i18n_message(exc.key)))
+    except AssetRenameNotFoundError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
+    except AssetRenameConflictError as exc:
+        return ToolOutcome(
+            problem=ToolProblem("invalid_request", f"目标名称 {exc.conflict_name!r} 与 {value.table} 中既有资产冲突")
+        )
+    except ProjectAssetNameConflictError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
+    except AssetRenameFileCollisionError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", f"关联文件迁移目标冲突: {exc.destination.name}"))
+    except AssetRenameHistoryCollisionError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", f"目标名称版本历史冲突: {exc.resource_id}"))
+    except ValueError as exc:
+        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
     except Exception as exc:
         return ToolOutcome(problem=unexpected_problem("rename_asset", exc))
     message = (

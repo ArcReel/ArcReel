@@ -283,11 +283,11 @@ async def test_apply_rechecks_new_overwrite_after_concurrent_creation_and_admiss
     contended = observe_file_lock_contention(monkeypatch)
     ensure_global_image = global_library.ensure_global_image
 
-    async def hold_library_image(data_root, path):
+    async def hold_library_image(data_root, path, *, session_factory=None):
         if path == archer["image_path"]:
             reading_inputs.set()
             await asyncio.wait_for(release_apply.wait(), 10)
-        return await ensure_global_image(data_root, path)
+        return await ensure_global_image(data_root, path, session_factory=session_factory)
 
     monkeypatch.setattr(global_library, "ensure_global_image", hold_library_image)
 
