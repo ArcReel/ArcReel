@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -33,8 +34,6 @@ class TestVersionManager:
 
     def test_two_managers_serialize_concurrent_legacy_json_writes(self, tmp_path, monkeypatch):
         project = tmp_path / "demo"
-        vm1 = VersionManager(project)
-        vm2 = VersionManager(project)
         src_a = tmp_path / "a.png"
         src_b = tmp_path / "b.png"
         src_a.write_bytes(b"png-a")
@@ -42,8 +41,9 @@ class TestVersionManager:
 
         t1_copying = threading.Event()
         t1_finished_copy = threading.Event()
-        t2_copying = threading.Event()
         release_t1 = threading.Event()
+        t2_lock_checked = threading.Event()
+        t2_contended = False
         overlap_detected = False
         real_copy2 = shutil.copy2
 
@@ -59,9 +59,29 @@ class TestVersionManager:
                     t1_finished_copy.set()
             if src_path == src_b and t1_copying.is_set() and not t1_finished_copy.is_set():
                 overlap_detected = True
-                t2_copying.set()
             return real_copy2(src, dst, *args, **kwargs)
 
+        @contextmanager
+        def _probe_lock(real_lock):
+            nonlocal t2_contended
+            if real_lock.acquire(blocking=False):
+                t2_lock_checked.set()
+            else:
+                t2_contended = True
+                t2_lock_checked.set()
+                real_lock.acquire()
+            try:
+                yield
+            finally:
+                real_lock.release()
+
+        class _ProbingVersionManager(VersionManager):
+            @property
+            def _lock(self):
+                return _probe_lock(super()._lock)
+
+        vm1 = VersionManager(project)
+        vm2 = _ProbingVersionManager(project)
         monkeypatch.setattr(shutil, "copy2", _coordinated_copy2)
 
         returned: list[int] = []
@@ -77,11 +97,12 @@ class TestVersionManager:
         t2 = threading.Thread(target=_write, args=(vm2, "prompt-b", src_b))
         try:
             t1.start()
-            assert t1_copying.wait(timeout=2.0)
+            assert t1_copying.wait(timeout=5.0)
             t2.start()
-            if t2_copying.wait(timeout=0.05):
+            assert t2_lock_checked.wait(timeout=5.0)
+            if not t2_contended:
                 # If locks were not shared, let t2 finish first so t1 deterministically overwrites it.
-                t2.join(timeout=2.0)
+                t2.join(timeout=5.0)
         finally:
             release_t1.set()
             if t1.is_alive():
@@ -90,6 +111,7 @@ class TestVersionManager:
                 t2.join(timeout=5.0)
 
         assert not errors
+        assert t2_contended
         assert not overlap_detected
         assert sorted(returned) == [1, 2]
         versions = vm1.get_versions("characters", "Alice")["versions"]
