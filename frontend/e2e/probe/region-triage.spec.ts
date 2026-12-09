@@ -41,6 +41,7 @@ function collectRegionTests(): CollectedRegionTest[] {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.E2E_LIVE;
   delete env.E2E_PREBUILT;
+  delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
   delete env.PLAYWRIGHT_JSON_OUTPUT_NAME;
   delete env.TEST_WORKER_INDEX;
 

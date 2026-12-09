@@ -47,66 +47,72 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
   expect((await saveReply).ok()).toBe(true);
   await expect(dialog).toBeHidden();
 
-  // 2. Full reload readback: bucket persists, raw secret is never exposed, and object storage target unlocks.
-  await page.reload();
-  await expect(page.getByText(bucketName)).toBeVisible();
-  await expect(page.getByText(secretKey)).toHaveCount(0);
-  await expect(targets.getByRole("radio", { name: /^本地/ })).toBeChecked();
-  await expect(targets.getByRole("radio", { name: /^对象存储/ })).not.toHaveAttribute("aria-disabled", "true");
+  try {
+    // 2. Full reload readback: bucket persists, raw secret is never exposed, and object storage target unlocks.
+    await page.reload();
+    await expect(page.getByText(bucketName)).toBeVisible();
+    await expect(page.getByText(secretKey)).toHaveCount(0);
+    await expect(targets.getByRole("radio", { name: /^本地/ })).toBeChecked();
+    await expect(targets.getByRole("radio", { name: /^对象存储/ })).not.toHaveAttribute("aria-disabled", "true");
 
-  // 3. Run the real 5-step boto3 + presigned GET probe against /__playwright/s3.
-  const probeReply = page.waitForResponse(
-    (resp) =>
-      resp.request().method() === "POST" && new URL(resp.url()).pathname === `${API}/object-storage/connection/test`,
-  );
-  await page.getByRole("button", { name: "测试连接" }).click();
-  const probeResp = await probeReply;
-  expect(probeResp.ok()).toBe(true);
-  expect(await probeResp.json()).toMatchObject({
-    success: true,
-    steps: [
-      { step: "head_bucket", status: "passed" },
-      { step: "put_object", status: "passed" },
-      { step: "head_object", status: "passed" },
-      { step: "presigned_get", status: "passed" },
-      { step: "delete_object", status: "passed" },
-    ],
-  });
-  await expect(page.getByText("ArcReel 实例侧存储测试通过")).toBeVisible();
+    // 3. Run the real 5-step boto3 + presigned GET probe against /__playwright/s3.
+    const probeReply = page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "POST" && new URL(resp.url()).pathname === `${API}/object-storage/connection/test`,
+    );
+    await page.getByRole("button", { name: "测试连接" }).click();
+    const probeResp = await probeReply;
+    expect(probeResp.ok()).toBe(true);
+    expect(await probeResp.json()).toMatchObject({
+      success: true,
+      steps: [
+        { step: "head_bucket", status: "passed" },
+        { step: "put_object", status: "passed" },
+        { step: "head_object", status: "passed" },
+        { step: "presigned_get", status: "passed" },
+        { step: "delete_object", status: "passed" },
+      ],
+    });
+    await expect(page.getByText("ArcReel 实例侧存储测试通过")).toBeVisible();
 
-  // 4. Switch new-image target to object storage and verify persistence across full page reload.
-  const targetReply = page.waitForResponse(
-    (resp) =>
-      resp.request().method() === "PUT" &&
-      new URL(resp.url()).pathname === `${API}/object-storage/new-image-target`,
-  );
-  await targets.getByRole("radio", { name: /^对象存储/ }).click();
-  expect((await targetReply).ok()).toBe(true);
-  await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
+    // 4. Switch new-image target to object storage and verify persistence across full page reload.
+    const targetReply = page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "PUT" &&
+        new URL(resp.url()).pathname === `${API}/object-storage/new-image-target`,
+    );
+    await targets.getByRole("radio", { name: /^对象存储/ }).click();
+    expect((await targetReply).ok()).toBe(true);
+    await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
 
-  await page.reload();
-  await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
+    await page.reload();
+    await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
 
-  // 5. Switch back to local, delete the object storage connection, and verify reload shows clean unconfigured state.
-  const resetTargetReply = page.waitForResponse(
-    (resp) =>
-      resp.request().method() === "PUT" &&
-      new URL(resp.url()).pathname === `${API}/object-storage/new-image-target`,
-  );
-  await targets.getByRole("radio", { name: /^本地/ }).click();
-  expect((await resetTargetReply).ok()).toBe(true);
+    // 5. Switch back to local, delete the object storage connection, and verify reload shows clean unconfigured state.
+    const resetTargetReply = page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "PUT" &&
+        new URL(resp.url()).pathname === `${API}/object-storage/new-image-target`,
+    );
+    await targets.getByRole("radio", { name: /^本地/ }).click();
+    expect((await resetTargetReply).ok()).toBe(true);
 
-  await page.getByRole("button", { name: "删除对象存储连接" }).click();
-  const deleteDialog = page.getByRole("alertdialog");
-  await expect(deleteDialog).toBeVisible();
-  const deleteReply = page.waitForResponse(
-    (resp) =>
-      resp.request().method() === "DELETE" && new URL(resp.url()).pathname === `${API}/object-storage/connection`,
-  );
-  await deleteDialog.getByRole("button", { name: "删除", exact: true }).click();
-  expect((await deleteReply).ok()).toBe(true);
+    await page.getByRole("button", { name: "删除对象存储连接" }).click();
+    const deleteDialog = page.getByRole("alertdialog");
+    await expect(deleteDialog).toBeVisible();
+    const deleteReply = page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "DELETE" && new URL(resp.url()).pathname === `${API}/object-storage/connection`,
+    );
+    await deleteDialog.getByRole("button", { name: "删除", exact: true }).click();
+    expect((await deleteReply).ok()).toBe(true);
 
-  await page.reload();
-  await expect(page.getByText(bucketName)).toHaveCount(0);
-  await expect(targets.getByRole("radio", { name: /^对象存储/ })).toHaveAttribute("aria-disabled", "true");
+    await page.reload();
+    await expect(page.getByText(bucketName)).toHaveCount(0);
+    await expect(targets.getByRole("radio", { name: /^对象存储/ })).toHaveAttribute("aria-disabled", "true");
+  } finally {
+    // Guarantee shared live backend returns to local storage target with no lingering connection on mid-test failure.
+    await request.put(`${API}/object-storage/new-image-target`, { data: { target: "local" } }).catch(() => {});
+    await request.delete(`${API}/object-storage/connection`).catch(() => {});
+  }
 });

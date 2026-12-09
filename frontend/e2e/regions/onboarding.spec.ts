@@ -1,5 +1,6 @@
-// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
-// Keep passing until B-line replaces this surface; do not add new coverage here.
+// FROZEN (B-line retirement): workbench tour scenarios in this file are bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep frozen workbench scenarios passing until B-line replaces them; do not add new workbench coverage here.
+// Lobby-only welcome, empty-lobby, and wizard keyboard-focus scenarios remain @non-workbench (`protected`) and actively maintained.
 import type { Page } from "@playwright/test";
 import { clearAgentOverlay } from "../support/region-helpers.ts";
 import { PROTECTED_CONTRACT_TAG } from "../support/region-triage.ts";

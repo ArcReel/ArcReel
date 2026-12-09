@@ -71,12 +71,11 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
   expect(archivePath).toBeTruthy();
   expect(statSync(archivePath).size).toBeGreaterThan(100);
 
-  // Dismiss export diagnostics dialog if shown (episode has no generated script yet).
+  // Dismiss export diagnostics dialog (this seeded episode intentionally has no generated script yet).
   const diagnosticsDialog = page.getByRole("dialog", { name: "导出诊断" });
-  if (await diagnosticsDialog.isVisible()) {
-    await diagnosticsDialog.getByRole("button", { name: "关闭" }).click();
-    await expect(diagnosticsDialog).toBeHidden();
-  }
+  await expect(diagnosticsDialog).toBeVisible();
+  await diagnosticsDialog.getByRole("button", { name: "关闭" }).click();
+  await expect(diagnosticsDialog).toBeHidden();
 
   // 2. Re-import the downloaded ZIP via the lobby import button, resolving the duplicate project ID conflict.
   const fileChooserPromise = page.waitForEvent("filechooser");
@@ -168,14 +167,52 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
     description: "通过独立客户端删除以验证 SSE 实时同步的角色。",
   });
 
-  // 1. Open characters page with real SSE connected; verify an out-of-band delete from an
-  // independent API client updates the already-open page purely via the server SSE push, then
-  // delete a second character via UI and verify its project trash record.
+  // 1. Open characters page with real SSE connected; wait until the browser actually receives
+  // the initial `event: snapshot` frame (guaranteeing server queue registration & baseline read),
+  // then verify an out-of-band delete from an independent API client updates the open page purely via SSE.
+  await page.addInitScript(
+    ({ streamPath }) => {
+      const win = window as unknown as { __e2eSseSnapshotReceived?: boolean };
+      win.__e2eSseSnapshotReceived = false;
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (...args: Parameters<typeof fetch>) => {
+        const res = await origFetch(...args);
+        const input = args[0];
+        const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (res.ok && new URL(rawUrl, window.location.origin).pathname === streamPath && res.body) {
+          const reader = res.clone().body?.getReader();
+          if (reader) {
+            const decoder = new TextDecoder();
+            void (async () => {
+              let buffer = "";
+              try {
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  buffer += decoder.decode(value, { stream: true });
+                  if (buffer.includes("event: snapshot") || buffer.includes("event:snapshot")) {
+                    win.__e2eSseSnapshotReceived = true;
+                    await reader.cancel();
+                    break;
+                  }
+                }
+              } catch {
+                // Stream closed on navigation or teardown.
+              }
+            })();
+          }
+        }
+        return res;
+      };
+    },
+    { streamPath: `${API}/projects/${projectName}/events/stream` },
+  );
   const eventStreamReady = page.waitForResponse(
     (resp) => new URL(resp.url()).pathname === `${API}/projects/${projectName}/events/stream` && resp.status() === 200,
   );
   await page.goto(`/app/projects/${projectName}/characters`);
   await eventStreamReady;
+  await page.waitForFunction(() => Boolean((window as unknown as { __e2eSseSnapshotReceived?: boolean }).__e2eSseSnapshotReceived));
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: sseCharacterName, exact: true })).toBeVisible();
 
@@ -229,7 +266,15 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await deleteProjectDialog.getByRole("button", { name: "删除项目" }).click();
   expect((await deleteProjectReply).ok()).toBe(true);
 
+  const projectsAfterDeleteReload = page.waitForResponse(
+    (resp) => resp.request().method() === "GET" && new URL(resp.url()).pathname === `${API}/projects` && resp.status() === 200,
+  );
   await page.reload();
+  const projectsAfterDeleteBody = (await (await projectsAfterDeleteReload).json()) as {
+    projects: Array<{ name: string }>;
+  };
+  expect(projectsAfterDeleteBody.projects.some((p) => p.name === projectName)).toBe(false);
+  await expect(page.getByRole("button", { name: "已删除项目" })).toBeVisible();
   await expect(page.getByRole("link", { name: new RegExp(projectTitle) })).toHaveCount(0);
 
   await page.getByRole("button", { name: "已删除项目" }).click();

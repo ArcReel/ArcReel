@@ -70,13 +70,19 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
   await expect(verifyResp).toBeOK();
   expect(await verifyResp.json()).toEqual({ valid: true, username: authServer.username });
 
+  const createdBeforeMs = Date.now();
   const createKeyResp = await request.post(`${authServer.baseURL}/api/v1/api-keys`, {
     headers: { Authorization: `Bearer ${token}` },
-    data: { name: "Auth Live Key", expires_in_days: 7 },
+    data: { name: "Auth Live Key", expires_days: 7 },
   });
   await expect(createKeyResp).toBeOK();
-  const createdKey = (await createKeyResp.json()) as { id: number; key: string };
+  const createdKey = (await createKeyResp.json()) as { id: number; key: string; expires_at: string | null };
   expect(createdKey.key.startsWith("arc-")).toBe(true);
+  expect(createdKey.expires_at).toBeTruthy();
+  const expiresMs = Date.parse(createdKey.expires_at ?? "");
+  const deltaDays = (expiresMs - createdBeforeMs) / (24 * 60 * 60 * 1000);
+  expect(deltaDays).toBeGreaterThan(6.5);
+  expect(deltaDays).toBeLessThan(7.5);
 
   const keyAuthResp = await request.get(`${authServer.baseURL}/api/v1/projects`, {
     headers: { Authorization: `Bearer ${createdKey.key}` },

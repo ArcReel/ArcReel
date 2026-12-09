@@ -522,6 +522,7 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
   },
   {
     name: "全局使用记录页从跨项目活跃快照展示多项目长文本进展与超 15 秒提示",
+    contract: "protected",
     path: USAGE_PATH,
     api: GLOBAL_ACTIVE_TEXT_TASKS,
     ready: async (page) => {
