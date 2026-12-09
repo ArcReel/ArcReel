@@ -662,7 +662,9 @@ class TaskRepository(BaseRepository):
         rows=0 表示任务已不在 running（已由别的路径落终态），该写入不生效，调用方只记录。
         级联失败（依赖 task）走独立路径。
         """
-        affected = await self._mark_failed_running(task_id=task_id, error_message=error_message)
+        affected = await self._mark_failed_from_status(
+            task_id=task_id, error_message=error_message, expected_status="running"
+        )
         if affected == 0:
             return 0
 
@@ -733,21 +735,10 @@ class TaskRepository(BaseRepository):
         refreshed = await self.session.execute(select(Task).where(Task.task_id == task_id))
         return _task_to_dict(refreshed.scalar_one())
 
-    async def _mark_failed_running(self, *, task_id: str, error_message: str) -> int:
-        """单点：将 running task 标 failed；返回受影响行数。不 commit。"""
-        return await self._mark_failed_from_status(
-            task_id=task_id, error_message=error_message, expected_status="running"
-        )
-
-    async def _mark_failed_queued_dep(self, *, task_id: str, error_message: str) -> int:
-        """级联专用：将 queued 依赖 task 标 failed；返回受影响行数。不 commit。"""
-        return await self._mark_failed_from_status(
-            task_id=task_id, error_message=error_message, expected_status="queued"
-        )
-
     async def _mark_failed_from_status(
         self, *, task_id: str, error_message: str, expected_status: Literal["running", "queued"]
     ) -> int:
+        """按预期前态把 task 标 failed 并记终态事件；返回受影响行数，不 commit。"""
         now = utc_now()
         update_result = await self.session.execute(
             update(Task)
@@ -793,7 +784,9 @@ class TaskRepository(BaseRepository):
         cascaded = 0
         for dep_id in dependent_ids:
             blocked_message = _encode_bounded_cascade_failure(dependency_task_id=task_id, reason=error_message)
-            affected = await self._mark_failed_queued_dep(task_id=dep_id, error_message=blocked_message)
+            affected = await self._mark_failed_from_status(
+                task_id=dep_id, error_message=blocked_message, expected_status="queued"
+            )
             if affected == 0:
                 continue
             cascaded += affected
