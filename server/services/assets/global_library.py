@@ -11,6 +11,7 @@ import contextlib
 import logging
 import os
 import shutil
+import tempfile
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -182,9 +183,14 @@ def _row_images(asset: Asset, derivatives: Iterable[AssetDerivative]) -> list[Gl
     return [GlobalImage.of(asset), *(GlobalImage.of(d) for d in derivatives)]
 
 
-async def _forget_after_commit(holder: str, images: Iterable[GlobalImage | None]) -> None:
+async def _forget_after_commit(
+    holder: str,
+    images: Iterable[GlobalImage | None],
+    *,
+    session_factory: AsyncSessionFactory | None = None,
+) -> None:
     try:
-        await forget_global_images(holder, images)
+        await forget_global_images(holder, images, session_factory=session_factory)
     except Exception:
         logger.warning("撤下全局资产库条目的对象引用失败 holder=%s", holder, exc_info=True)
 
@@ -427,7 +433,7 @@ async def save_project_asset_to_global_library_service(
             for rel in source_rels:
                 if isinstance(rel, str) and rel:
                     holds.enter_context(hold_work_file(source_project_dir / rel))
-                    await ensure_work_file(source_project_dir, rel)
+                    await ensure_work_file(source_project_dir, rel, session_factory=session_factory)
             located = await asyncio.to_thread(
                 _locate_sources, source_project_dir, resource_type, resource_key, resource
             )
@@ -517,7 +523,9 @@ async def _write_from_project(
 
     stale_images = _row_images(existing, stale_derivatives) if existing is not None else []
     committed = False
-    async with global_image_commit(data_root, holder, saves_images=has_images) as writer:
+    async with global_image_commit(
+        data_root, holder, saves_images=has_images, session_factory=session_factory
+    ) as writer:
         try:
             sheet_image = (
                 await run_sync_transaction(writer.save, sheet_source.path, resource_type, ".png")
@@ -630,7 +638,7 @@ async def _write_from_project(
             if not committed:
                 await _discard(writer)
             elif existing is not None:
-                await _forget_after_commit(holder, stale_images)
+                await _forget_after_commit(holder, stale_images, session_factory=session_factory)
                 await delete_global_asset_files(
                     project_manager,
                     [path for path in (existing.image_path, existing.audio_path) if path]
@@ -648,18 +656,6 @@ def _applied_sheet_version(resource_type: str, resource_id: str, sheet_file: Pat
         current_file=sheet_file,
         metadata={"source": MANUAL_UPLOAD_VERSION_SOURCE},
     )
-
-
-def _rejected_by_existing_name(project: dict[str, Any], asset: Asset, conflict_policy: str) -> bool:
-    """条目按目标项目原有的资产名就会被跳过或判为失败（名字非法、skip 遇到同名、overwrite 遇到不可覆盖的同名）。"""
-    try:
-        name = validate_asset_name(asset.name)
-    except ValueError:
-        return True
-    existing = find_project_asset_name(project, name)
-    if existing is None:
-        return False
-    return conflict_policy == "skip" or (conflict_policy == "overwrite" and not existing.is_entry(asset.type, name))
 
 
 async def _discard_copied_links(session_factory: AsyncSessionFactory, link_ids: list[int]) -> None:
@@ -699,138 +695,138 @@ async def apply_global_assets_to_project_service(
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
 
-    async with session_factory() as session:
-        repo = AssetRepository(session)
-        assets = await repo.get_by_ids(deduped_ids)
-        derivatives_by_asset = await repo.list_derivatives_by_asset_ids([a.id for a in assets])
-    assets_by_id = {a.id: a for a in assets}
-    failed.extend({"id": asset_id, "reason": "not_found"} for asset_id in deduped_ids if asset_id not in assets_by_id)
+    project_dir = await asyncio.to_thread(project_manager.get_project_path, target_project)
+    occupied: dict[str, dict[str, None]] = {}
+    for spec in ASSET_SPECS.values():
+        bucket = project.get(spec.bucket_key)
+        if isinstance(bucket, dict):
+            occupied[spec.bucket_key] = dict.fromkeys(name for name in bucket if isinstance(name, str))
 
     data_root = project_manager.data_root
-    library_images = [
-        image
-        for a in assets
-        if not _rejected_by_existing_name(project, a, conflict_policy)
-        for image in _row_images(a, derivatives_by_asset.get(a.id, ()))
-        if image is not None
-    ]
-    with contextlib.ExitStack() as holds:
-        for image in library_images:
-            holds.enter_context(hold_work_file(data_root / image.path))
-            await ensure_global_image(data_root, image.path)
-
-        def _probe_planning_inputs() -> tuple[Path, set[str]]:
-            target_dir = project_manager.get_project_path(target_project)
-            stored = {
-                path
-                for a in assets
-                for path in (
-                    a.image_path,
-                    a.audio_path,
-                    *(d.image_path for d in derivatives_by_asset.get(a.id, ())),
-                )
-                if path
-            }
-            return target_dir, {path for path in stored if (project_manager.data_root / path).is_file()}
-
-        project_dir, present_files = await asyncio.to_thread(_probe_planning_inputs)
-        occupied: dict[str, dict[str, None]] = {}
-        for spec in ASSET_SPECS.values():
-            bucket = project.get(spec.bucket_key)
-            if isinstance(bucket, dict):
-                occupied[spec.bucket_key] = dict.fromkeys(name for name in bucket if isinstance(name, str))
-
+    staging_root = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="arcreel_apply_stage_"))
+    try:
         plans: list[dict[str, Any]] = []
-        for asset_id in deduped_ids:
-            a = assets_by_id.get(asset_id)
-            if a is None:
-                continue
-            bucket_key = BUCKET_KEY[a.type]
-            sheet_key = SHEET_KEY[a.type]
-            try:
-                requested_name = desired_name = validate_asset_name(a.name)
-            except ValueError:
-                failed.append({"id": a.id, "reason": "invalid_name"})
-                continue
+        for idx, asset_id in enumerate(deduped_ids):
+            async with library_entry_lock(asset_id):
+                async with session_factory() as session:
+                    repo = AssetRepository(session)
+                    a = await repo.get_by_id(asset_id)
+                    derivatives = await repo.list_derivatives(asset_id) if a is not None else []
+                if a is None:
+                    failed.append({"id": asset_id, "reason": "not_found"})
+                    continue
 
-            existing = find_project_asset_name(occupied, desired_name)
-            if existing is not None:
-                same_entry = existing.is_entry(a.type, desired_name)
-                if conflict_policy == "skip":
-                    skipped.append({"id": a.id, "name": a.name})
+                bucket_key = BUCKET_KEY[a.type]
+                sheet_key = SHEET_KEY[a.type]
+                try:
+                    requested_name = desired_name = validate_asset_name(a.name)
+                except ValueError:
+                    failed.append({"id": a.id, "reason": "invalid_name"})
                     continue
-                if conflict_policy == "rename":
-                    base_name = desired_name
-                    i = 2
-                    while find_project_asset_name(occupied, f"{base_name} ({i})") is not None:
-                        i += 1
-                    desired_name = f"{base_name} ({i})"
-                elif not same_entry:
-                    failed.append({"id": a.id, "reason": "project_name_conflict"})
-                    continue
+
+                existing = find_project_asset_name(occupied, desired_name)
+                if existing is not None:
+                    same_entry = existing.is_entry(a.type, desired_name)
+                    if conflict_policy == "skip":
+                        skipped.append({"id": a.id, "name": a.name})
+                        continue
+                    if conflict_policy == "rename":
+                        base_name = desired_name
+                        i = 2
+                        while find_project_asset_name(occupied, f"{base_name} ({i})") is not None:
+                            i += 1
+                        desired_name = f"{base_name} ({i})"
+                    elif not same_entry:
+                        failed.append({"id": a.id, "reason": "project_name_conflict"})
+                        continue
+
+                entry_stage_dir = staging_root / str(idx)
+                with contextlib.ExitStack() as holds:
+                    for image in _row_images(a, derivatives):
+                        if image is not None:
+                            holds.enter_context(hold_work_file(data_root / image.path))
+                            await ensure_global_image(data_root, image.path, session_factory=session_factory)
+
+                    def _stage_entry_files(
+                        asset_row: Asset = a,
+                        asset_derivatives: Sequence[AssetDerivative] = derivatives,
+                        stage_dir: Path = entry_stage_dir,
+                    ) -> tuple[dict[str, Path], str | None]:
+                        required_paths: list[tuple[str, str]] = []
+                        if asset_row.image_path:
+                            required_paths.append((asset_row.image_path, "image_missing"))
+                        if asset_row.type == "character" and asset_row.audio_path:
+                            required_paths.append((asset_row.audio_path, "audio_missing"))
+                        if ASSET_SPECS[asset_row.type].supports_derivatives:
+                            required_paths.extend(
+                                (derivative.image_path, "image_missing")
+                                for derivative in asset_derivatives
+                                if derivative.image_path
+                            )
+                        if not required_paths:
+                            return {}, None
+                        staged: dict[str, Path] = {}
+                        stage_dir.mkdir(parents=True, exist_ok=True)
+                        for file_idx, (rel_path, missing_reason) in enumerate(required_paths):
+                            src = data_root / rel_path
+                            if not src.is_file():
+                                logger.warning(
+                                    "apply_to_project: asset %s file missing on disk (%s): %s",
+                                    asset_row.id,
+                                    missing_reason,
+                                    rel_path,
+                                )
+                                return {}, missing_reason
+                            if rel_path in staged:
+                                continue
+                            ext = src.suffix.lower() or (".wav" if missing_reason == "audio_missing" else ".png")
+                            dst = stage_dir / f"{file_idx}{ext}"
+                            shutil.copy2(src, dst)
+                            staged[rel_path] = dst
+                        return staged, None
+
+                    staged_files, missing_reason = await asyncio.to_thread(_stage_entry_files)
+
+            if missing_reason is not None:
+                failed.append({"id": a.id, "reason": missing_reason})
+                continue
 
             target_sheet: str | None = None
             copy_src: Path | None = None
             copy_dst: Path | None = None
             if a.image_path:
-                src = project_manager.data_root / a.image_path
-                if a.image_path in present_files:
-                    ext = src.suffix.lower() or ".png"
-                    rel_sheet = f"{bucket_key}/{desired_name}{ext}"
-                    try:
-                        ProjectManager._safe_subpath(project_dir, rel_sheet)
-                    except ValueError:
-                        failed.append({"id": a.id, "reason": "invalid_name"})
-                        continue
-                    target_sheet = rel_sheet
-                    copy_src = src
-                    copy_dst = project_dir / rel_sheet
-                else:
-                    logger.warning("apply_to_project: asset %s image file missing on disk: %s", a.id, a.image_path)
-                    failed.append({"id": a.id, "reason": "image_missing"})
+                staged_src = staged_files[a.image_path]
+                ext = staged_src.suffix.lower() or ".png"
+                rel_sheet = f"{bucket_key}/{desired_name}{ext}"
+                try:
+                    ProjectManager._safe_subpath(project_dir, rel_sheet)
+                except ValueError:
+                    failed.append({"id": a.id, "reason": "invalid_name"})
                     continue
+                target_sheet = rel_sheet
+                copy_src = staged_src
+                copy_dst = project_dir / rel_sheet
 
             target_audio: str | None = None
             copy_audio_src: Path | None = None
             copy_audio_dst: Path | None = None
             if a.type == "character" and a.audio_path:
-                audio_src = project_manager.data_root / a.audio_path
-                if a.audio_path in present_files:
-                    audio_ext = audio_src.suffix.lower() or ".wav"
-                    rel_audio = f"characters/refs_audio/{desired_name}{audio_ext}"
-                    try:
-                        ProjectManager._safe_subpath(project_dir, rel_audio)
-                    except ValueError:
-                        failed.append({"id": a.id, "reason": "invalid_name"})
-                        continue
-                    target_audio = rel_audio
-                    copy_audio_src = audio_src
-                    copy_audio_dst = project_dir / rel_audio
-                else:
-                    logger.warning("apply_to_project: asset %s audio file missing on disk: %s", a.id, a.audio_path)
-                    failed.append({"id": a.id, "reason": "audio_missing"})
+                staged_audio_src = staged_files[a.audio_path]
+                audio_ext = staged_audio_src.suffix.lower() or ".wav"
+                rel_audio = f"characters/refs_audio/{desired_name}{audio_ext}"
+                try:
+                    ProjectManager._safe_subpath(project_dir, rel_audio)
+                except ValueError:
+                    failed.append({"id": a.id, "reason": "invalid_name"})
                     continue
+                target_audio = rel_audio
+                copy_audio_src = staged_audio_src
+                copy_audio_dst = project_dir / rel_audio
 
             derivative_plans: list[dict[str, Any]] = []
             if ASSET_SPECS[a.type].supports_derivatives:
-                derivatives = derivatives_by_asset.get(a.id, ())
-                missing_derivative = next(
-                    (d for d in derivatives if d.image_path and d.image_path not in present_files),
-                    None,
-                )
-                if missing_derivative is not None:
-                    logger.warning(
-                        "apply_to_project: asset %s derivative %r image file missing on disk: %s",
-                        a.id,
-                        missing_derivative.name,
-                        missing_derivative.image_path,
-                    )
-                    failed.append({"id": a.id, "reason": "image_missing"})
-                    continue
                 for derivative in derivatives:
-                    derivative_src: Path | None = None
-                    if derivative.image_path:
-                        derivative_src = project_manager.data_root / derivative.image_path
+                    derivative_src = staged_files[derivative.image_path] if derivative.image_path else None
                     derivative_plans.append(
                         {
                             "name": derivative.name,
@@ -1051,7 +1047,7 @@ async def apply_global_assets_to_project_service(
 
             async def _commit_plans() -> None:
                 try:
-                    async with formal_commit(target_project):
+                    async with formal_commit(target_project, session_factory=session_factory):
                         with project_change_source(change_source):
                             await run_sync_transaction(
                                 project_manager.update_project_with_file_copies,
@@ -1076,6 +1072,9 @@ async def apply_global_assets_to_project_service(
 
         succeeded.extend({"id": plan["asset"].id, "name": plan["desired_name"]} for plan in plans)
         return {"succeeded": succeeded, "skipped": skipped, "failed": failed}
+    finally:
+        # hard-delete: temp -- 清理 apply_to_project 临时暂存快照目录
+        await run_noninterruptible_async(asyncio.to_thread(shutil.rmtree, staging_root, True))
 
 
 __all__ = [

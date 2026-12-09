@@ -27,7 +27,7 @@ from server.services.runtime import (
     tool_problem,
 )
 
-GlobalAssetType = Literal["character", "scene", "prop", "product"]
+GlobalAssetType = Literal["character", "scene", "prop"]
 ConflictPolicy = Literal["skip", "overwrite", "rename"]
 
 
@@ -36,7 +36,7 @@ class ListGlobalAssetsRequest(BaseModel):
 
     asset_type: GlobalAssetType | SkipJsonSchema[None] = Field(
         default=None,
-        description="按资产类型筛选：character / scene / prop / product；省略时返回全部类型",
+        description="按资产类型筛选：character / scene / prop；省略时返回全部类型",
     )
     query: str | SkipJsonSchema[None] = Field(
         default=None,
@@ -63,7 +63,7 @@ class ApplyGlobalAssetsRequest(BaseModel):
 class SaveAssetToGlobalLibraryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    asset_type: GlobalAssetType = Field(description="资产类型：character / scene / prop / product")
+    asset_type: GlobalAssetType = Field(description="资产类型：character / scene / prop")
     name: str = Field(min_length=1, description="当前项目内的资产名")
     override_name: str | SkipJsonSchema[None] = Field(
         default=None,
@@ -182,7 +182,7 @@ def save_asset_to_global_library_summary(value: dict[str, Any]) -> str:
 LIST_GLOBAL_ASSETS = UnscopedToolDeclaration(
     name="list_global_assets",
     description=(
-        "浏览本地全局资产库（character / scene / prop / product 及衍生），支持按类型与关键词分页检索。"
+        "浏览本地全局资产库（character / scene / prop 及衍生），支持按类型与关键词分页检索。"
         "仅限本地跨项目复用，不涉及供应商素材库。只读。"
     ),
     request_model=ListGlobalAssetsRequest,

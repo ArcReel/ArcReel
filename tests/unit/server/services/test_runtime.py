@@ -200,3 +200,22 @@ def test_source_language_accepts_russian() -> None:
     assert coerce_project_setting_value("source_language", "ru") == "ru"
     with pytest.raises(ValueError, match="source_language"):
         coerce_project_setting_value("source_language", "klingon")
+
+
+def test_unexpected_problem_hides_raw_exception_and_logs_sanitized_diagnostic(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from server.services.runtime import unexpected_problem
+
+    secret_url = "https://bucket.example.com/key.png?X-Amz-Signature=deadbeef123456&X-Amz-Credential=AKIASECRET"
+    with caplog.at_level(logging.WARNING, logger="server.services.runtime"):
+        problem = unexpected_problem("rename_asset", RuntimeError(f"/Users/host/secret failed {secret_url}"))
+
+    assert problem.code == "internal_error"
+    assert "/Users/host/secret" not in problem.detail
+    assert "deadbeef123456" not in problem.detail
+    assert "AKIASECRET" not in problem.detail
+    assert any("unexpected tool error in rename_asset" in rec.message for rec in caplog.records)
+    assert all("deadbeef123456" not in rec.message for rec in caplog.records)

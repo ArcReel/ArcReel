@@ -12,6 +12,8 @@ from typing import Any, Literal
 import httpx2
 import pytest
 from fastapi import FastAPI
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
@@ -20,11 +22,16 @@ from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionM
 from lib.db.base import DEFAULT_USER_ID
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.asset_derivatives import derivative_artifact_key, derivative_sheet_relative_path
-from lib.project.asset_types import DERIVATIVES_FIELD
+from lib.project.asset_types import DERIVATIVES_FIELD, GLOBAL_LIBRARY_ASSET_TYPES
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.declaration import invoke_declaration
-from server.agent_toolset.global_asset_library import APPLY_GLOBAL_ASSETS, SAVE_ASSET_TO_GLOBAL_LIBRARY
+from server.agent_toolset.global_asset_library import (
+    APPLY_GLOBAL_ASSETS,
+    LIST_GLOBAL_ASSETS,
+    SAVE_ASSET_TO_GLOBAL_LIBRARY,
+)
 from server.http.error_handlers import register_error_handlers
+from server.mcp.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp, remote_mcp_app
 from server.routers.assets import assets as assets_router
 from server.services.assets import global_library
 from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
@@ -61,8 +68,17 @@ async def parity_env(
         queue=queue,
         sessions=file_db_factory,
     )
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
-        yield {"client": client, "pm": pm, "services": services, "queue": queue, "sessions": file_db_factory}
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        yield {
+            "client": client,
+            "app": app,
+            "pm": pm,
+            "services": services,
+            "queue": queue,
+            "sessions": file_db_factory,
+        }
 
 
 def _seed_project(pm: ProjectManager, name: str) -> Path:
@@ -248,8 +264,8 @@ async def test_partial_success_parity_with_missing_and_busy_items(parity_env: di
         "succeeded": [{"id": valid["id"], "name": "FreshHero"}],
         "skipped": [],
         "failed": [
-            {"id": missing_id, "reason": "not_found"},
             {"id": broken["id"], "reason": "image_missing"},
+            {"id": missing_id, "reason": "not_found"},
             {"id": busy["id"], "reason": "resource_busy"},
         ],
     }
@@ -393,25 +409,15 @@ async def test_failure_rollback_parity(
 
         monkeypatch.setattr(global_library, "register_artifact_entries_atomically", _fail_claims)
 
-    if entry == "http":
-        with pytest.raises((OSError, RuntimeError)):
-            await _apply_via(
-                parity_env,
-                entry,
-                target_project="target",
-                asset_ids=[alice["id"], bea["id"]],
-                conflict_policy="overwrite",
-            )
-    else:
-        res, err = await _apply_via(
-            parity_env,
-            entry,
-            target_project="target",
-            asset_ids=[alice["id"], bea["id"]],
-            conflict_policy="overwrite",
-        )
-        assert res is None
-        assert err == "internal_error"
+    res, err = await _apply_via(
+        parity_env,
+        entry,
+        target_project="target",
+        asset_ids=[alice["id"], bea["id"]],
+        conflict_policy="overwrite",
+    )
+    assert res is None
+    assert err == ("http_500" if entry == "http" else "internal_error")
 
     assert pm.load_project("target") == before["project"]
     assert (target_dir / "characters/Alice.png").read_bytes() == before["sheet"]
@@ -419,3 +425,242 @@ async def test_failure_rollback_parity(
     assert read_version_history(target_dir) == before["versions"]
     assert adapter.get_entry(ArtifactKey.asset_sheet("character", "Alice")) == before["claim"]
     assert adapter.get_entry(ArtifactKey.asset_sheet("character", "Bea")) is None
+
+
+async def test_apply_to_project_mcp_wire_contract_success_and_failure(parity_env: dict[str, Any]) -> None:
+    """经由真实 Remote MCP Streamable HTTP 线协议验证 apply_global_assets 成功与失败编码。"""
+    pm: ProjectManager = parity_env["pm"]
+    client: httpx2.AsyncClient = parity_env["client"]
+    _seed_project(pm, "target")
+    hero = await _create_library_asset(
+        client,
+        asset_type="character",
+        name="WireHero",
+        description="via wire",
+        image_bytes=solid_png_bytes((30, 60, 90)),
+    )
+
+    async def verify_api_key(token: str) -> dict[str, str] | None:
+        return {"sub": DEFAULT_USER_ID, "via": "apikey"} if token == "arc-valid" else None
+
+    remote_server = build_remote_mcp_server(
+        projects=pm,
+        services=parity_env["services"],
+        token_verifier=ArcApiKeyVerifier(verify_api_key),
+    )
+    mcp_app = FastAPI()
+    mount_remote_mcp(mcp_app, remote_mcp_app(remote_server))
+
+    async with (
+        remote_server.session_manager.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=mcp_app),
+            base_url="http://localhost",
+            headers={"Authorization": "Bearer arc-valid"},
+            follow_redirects=True,
+        ) as mcp_http,
+        Client(streamable_http_client("http://localhost/mcp", http_client=mcp_http)) as session,
+    ):
+        ok_result = await session.call_tool(
+            "apply_global_assets",
+            {"project": "target", "asset_ids": [hero["id"]], "conflict_policy": "skip"},
+        )
+        missing_project_result = await session.call_tool(
+            "apply_global_assets",
+            {"project": "does_not_exist", "asset_ids": [hero["id"]], "conflict_policy": "skip"},
+        )
+
+    assert not ok_result.is_error
+    assert ok_result.structured_content is not None
+    payload = ok_result.structured_content["global_asset_apply"]
+    assert payload == {
+        "succeeded": [{"id": hero["id"], "name": "WireHero"}],
+        "skipped": [],
+        "failed": [],
+    }
+    assert (pm.get_project_path("target") / "characters/WireHero.png").is_file()
+
+    assert missing_project_result.is_error
+    assert missing_project_result.structured_content is not None
+    assert missing_project_result.structured_content["problem"]["code"] in {"project_not_found", "invalid_project"}
+
+
+@pytest.mark.parametrize("delete_timing", ["before_stage", "after_stage"])
+async def test_concurrent_library_delete_does_not_abort_unrelated_asset_in_batch(
+    parity_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    delete_timing: Literal["before_stage", "after_stage"],
+) -> None:
+    """并发删除批次中某条全局资产时，不得以 404 中断同批其他无关资产的应用。"""
+    pm: ProjectManager = parity_env["pm"]
+    client: httpx2.AsyncClient = parity_env["client"]
+    _seed_project(pm, "target")
+
+    first = await _create_library_asset(
+        client,
+        asset_type="character",
+        name="FirstChar",
+        description="first",
+        image_bytes=solid_png_bytes((200, 40, 40)),
+    )
+    second = await _create_library_asset(
+        client,
+        asset_type="character",
+        name="SecondChar",
+        description="second",
+        image_bytes=solid_png_bytes((40, 200, 40)),
+    )
+
+    if delete_timing == "before_stage":
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        orig_lock = global_library.library_entry_lock
+
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _pause_before_first(asset_id: str):
+            if asset_id == first["id"] and not entered.is_set():
+                entered.set()
+                await release.wait()
+            async with orig_lock(asset_id):
+                yield
+
+        monkeypatch.setattr(global_library, "library_entry_lock", _pause_before_first)
+        apply_task = asyncio.create_task(
+            client.post(
+                "/api/v1/assets/apply-to-project",
+                json={"asset_ids": [first["id"], second["id"]], "target_project": "target"},
+            )
+        )
+        await entered.wait()
+        del_resp = await client.delete(f"/api/v1/assets/{first['id']}")
+        assert del_resp.status_code == 204
+        release.set()
+        apply_resp = await apply_task
+        assert apply_resp.status_code == 200, apply_resp.text
+        assert apply_resp.json() == {
+            "succeeded": [{"id": second["id"], "name": "SecondChar"}],
+            "skipped": [],
+            "failed": [{"id": first["id"], "reason": "not_found"}],
+        }
+        assert (pm.get_project_path("target") / "characters/SecondChar.png").is_file()
+        return
+
+    # after_stage：在所有源快照暂存完毕后、进入目标项目事务前删除第一条资产，快照已冻结不受影响
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    orig_locks = global_library.asset_admission_locks
+
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _pause_before_commit(project_name: str, *targets: Any):
+        entered.set()
+        await release.wait()
+        async with orig_locks(project_name, *targets):
+            yield
+
+    monkeypatch.setattr(global_library, "asset_admission_locks", _pause_before_commit)
+    apply_task = asyncio.create_task(
+        client.post(
+            "/api/v1/assets/apply-to-project",
+            json={"asset_ids": [first["id"], second["id"]], "target_project": "target"},
+        )
+    )
+    await entered.wait()
+    del_resp = await client.delete(f"/api/v1/assets/{first['id']}")
+    assert del_resp.status_code == 204
+    assert not (pm.data_root / first["image_path"]).exists()
+    release.set()
+    apply_resp = await apply_task
+    assert apply_resp.status_code == 200, apply_resp.text
+    assert apply_resp.json() == {
+        "succeeded": [
+            {"id": first["id"], "name": "FirstChar"},
+            {"id": second["id"], "name": "SecondChar"},
+        ],
+        "skipped": [],
+        "failed": [],
+    }
+    assert (pm.get_project_path("target") / "characters/FirstChar.png").is_file()
+    assert (pm.get_project_path("target") / "characters/SecondChar.png").is_file()
+
+
+async def test_replace_image_cleans_up_old_file_when_refresh_fails_after_commit(
+    parity_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """换图已提交但随后的 refresh 失败时，旧本地图片文件仍须被清理。"""
+    pm: ProjectManager = parity_env["pm"]
+    client: httpx2.AsyncClient = parity_env["client"]
+    asset = await _create_library_asset(
+        client,
+        asset_type="character",
+        name="RefreshFail",
+        image_bytes=solid_png_bytes((10, 20, 30)),
+    )
+    old_file = pm.data_root / asset["image_path"]
+    assert old_file.is_file()
+
+    orig_refresh = AsyncSession.refresh
+    injected = False
+
+    async def _fail_once(self: AsyncSession, instance: Any, *args: Any, **kwargs: Any) -> None:
+        nonlocal injected
+        if not injected:
+            injected = True
+            raise RuntimeError("post-commit refresh failure")
+        await orig_refresh(self, instance, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "refresh", _fail_once)
+    replace_resp = await client.post(
+        f"/api/v1/assets/{asset['id']}/image",
+        files={"image": ("new.png", solid_png_bytes((200, 210, 220)), "image/png")},
+    )
+    assert replace_resp.status_code == 500
+    assert not old_file.exists()
+
+    get_resp = await client.get(f"/api/v1/assets/{asset['id']}")
+    assert get_resp.status_code == 200
+    new_path = get_resp.json()["asset"]["image_path"]
+    assert new_path != asset["image_path"]
+    assert (pm.data_root / new_path).is_file()
+
+
+async def test_http_list_empty_type_and_from_project_empty_override_name(parity_env: dict[str, Any]) -> None:
+    """GET /assets?type= 视为省略筛选；POST /assets/from-project 空 override_name 回退原资源名。"""
+    pm: ProjectManager = parity_env["pm"]
+    client: httpx2.AsyncClient = parity_env["client"]
+    _seed_project(pm, "src")
+    pm.add_character("src", "Hero", "brave")
+
+    await _create_library_asset(client, asset_type="character", name="LibChar")
+    await _create_library_asset(client, asset_type="scene", name="LibScene")
+
+    list_resp = await client.get("/api/v1/assets", params={"type": ""})
+    assert list_resp.status_code == 200
+    assert list_resp.json()["total"] == 2
+    assert len(list_resp.json()["items"]) == 2
+
+    save_resp = await client.post(
+        "/api/v1/assets/from-project",
+        json={
+            "project_name": "src",
+            "resource_type": "character",
+            "resource_id": "Hero",
+            "override_name": "",
+        },
+    )
+    assert save_resp.status_code == 200, save_resp.text
+    assert save_resp.json()["asset"]["name"] == "Hero"
+
+
+def test_global_library_mcp_schema_matches_supported_asset_types() -> None:
+    """MCP list/save 工具公开的 asset_type 枚举必须严格对齐 GLOBAL_LIBRARY_ASSET_TYPES（不含 product）。"""
+    for decl in (LIST_GLOBAL_ASSETS, SAVE_ASSET_TO_GLOBAL_LIBRARY):
+        schema = decl.input_schema
+        prop = schema["properties"]["asset_type"]
+        enum_values = set(prop["enum"])
+        assert enum_values == GLOBAL_LIBRARY_ASSET_TYPES
+        assert "product" not in enum_values

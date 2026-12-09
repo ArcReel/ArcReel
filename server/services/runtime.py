@@ -6,6 +6,7 @@ Pure contract definitions shared across ``server/services/``, ``server/routers/`
 
 import asyncio
 import functools
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from pathlib import Path
@@ -35,6 +36,7 @@ from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, Wo
 from server.services.tasks.worker_runtime import ArtifactDownloadRetrier, get_active_generation_worker
 
 PositiveEpisode = Annotated[int, Field(strict=True, ge=1)]
+logger = logging.getLogger(__name__)
 EPISODE_ID_DESCRIPTION = (
     "集 ID：一集的内部标识，取自项目详情 episodes[].episode 或制作计划的 episode_id，不是播出顺序中的第几集"
 )
@@ -199,7 +201,13 @@ def tool_error(name: str, exc: BaseException, log: list[str] | None = None) -> T
 
 
 def unexpected_problem(name: str, exc: BaseException) -> ToolProblem:
-    return ToolProblem("internal_error", f"{name} 失败: {exc}")
+    logger.warning(
+        "unexpected tool error in %s: %s",
+        name,
+        redact_diagnostic_text(str(exc)),
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return ToolProblem("internal_error", f"{name} 失败：发生内部错误，请查看服务端日志。")
 
 
 def migration_tool_problem(failure: MigrationFailureRecord) -> ToolProblem:

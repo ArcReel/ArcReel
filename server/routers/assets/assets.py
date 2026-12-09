@@ -100,7 +100,7 @@ def _content_ids(images: Iterable[GlobalImage | None]) -> list[str]:
 async def _forget_after_commit(holder: str, images: Iterable[GlobalImage | None]) -> None:
     """条目已不再使用这些图片：撤下条目的对象引用。条目改动已经提交，撤下失败只记日志，引用多留只会让对象多保留。"""
     try:
-        await forget_global_images(holder, images)
+        await forget_global_images(holder, images, session_factory=async_session_factory)
     except Exception:
         logger.warning("撤下全局资产库条目的对象引用失败 holder=%s", holder, exc_info=True)
 
@@ -108,7 +108,7 @@ async def _forget_after_commit(holder: str, images: Iterable[GlobalImage | None]
 async def _release_after_delete(holder: str) -> None:
     """条目已删除：撤下它名下的全部对象引用。删除已经提交，撤下失败只记日志，引用多留只会让对象多保留。"""
     try:
-        await release_library_entry(holder)
+        await release_library_entry(holder, session_factory=async_session_factory)
     except Exception:
         logger.warning("撤下已删除库条目的对象引用失败 holder=%s", holder, exc_info=True)
 
@@ -131,14 +131,15 @@ async def list_assets(
     ``total`` 是当前类型与搜索词下的匹配总数，用于判断是否还有下一页；``counts`` 只跟随搜索词、
     不跟随类型筛选，各类型标签据此显示当前搜索下的匹配数，没打开过的标签也不例外。
     """
-    if type is not None and type not in GLOBAL_LIBRARY_ASSET_TYPES:
+    normalized_type = type or None
+    if normalized_type is not None and normalized_type not in GLOBAL_LIBRARY_ASSET_TYPES:
         async with async_session_factory() as s:
             matched = await AssetRepository(s).count_by_type(q=q)
         counts = {asset_type: matched.get(asset_type, 0) for asset_type in sorted(GLOBAL_LIBRARY_ASSET_TYPES)}
         return {"items": [], "total": 0, "counts": counts}
     return await list_global_assets_service(
         async_session_factory,
-        asset_type=type,
+        asset_type=normalized_type,
         query=q,
         limit=limit,
         offset=offset,
@@ -185,7 +186,9 @@ async def create_asset(
     asset_id = str(uuid.uuid4())
     holder = library_holder(asset_id)
     data_root = get_project_manager().data_root
-    async with global_image_commit(data_root, holder, saves_images=upload is not None) as writer:
+    async with global_image_commit(
+        data_root, holder, saves_images=upload is not None, session_factory=async_session_factory
+    ) as writer:
         try:
             saved = await run_sync_transaction(writer.save_bytes, upload[0], type, upload[1]) if upload else None
             await writer.hold()
@@ -283,7 +286,10 @@ async def replace_image(
 
         holder = library_holder(asset_id)
         committed = False
-        async with global_image_commit(get_project_manager().data_root, holder) as writer:
+        new_image: GlobalImage | None = None
+        async with global_image_commit(
+            get_project_manager().data_root, holder, session_factory=async_session_factory
+        ) as writer:
             try:
                 new_image = await run_sync_transaction(writer.save_bytes, data, asset_type, ext)
                 await writer.hold()
@@ -298,10 +304,10 @@ async def replace_image(
             finally:
                 if not committed:
                     await _discard(writer)
-
-        await _forget_after_commit(holder, [old_image])
-        if old_image is not None and old_image.path != new_image.path:
-            await delete_global_asset_files(get_project_manager(), [old_image.path])
+                else:
+                    await _forget_after_commit(holder, [old_image])
+                    if old_image is not None and new_image is not None and old_image.path != new_image.path:
+                        await delete_global_asset_files(get_project_manager(), [old_image.path])
 
     return {"asset": payload}
 
@@ -327,7 +333,7 @@ async def from_project(
             project_name=req.project_name,
             resource_type=req.resource_type,
             resource_id=req.resource_id,
-            override_name=req.override_name,
+            override_name=req.override_name or None,
             overwrite=req.overwrite,
             overwrite_asset_id=req.overwrite_asset_id,
             include_source_title=True,
