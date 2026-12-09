@@ -43,7 +43,7 @@ from lib.workflow.workflow_state import WorkflowActionType, WorkflowRequestError
 from server.http.auth import CurrentUser, verify_download_token
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import Translator
-from server.media_tools.final_cuts import final_cut_download_url
+from server.services.presentation.final_cuts import final_cut_download_url
 from server.services.presentation.timeline_preview import TimelinePreviewMedia, TimelinePreviewService
 from server.services.tasks.render_tasks import (
     final_cut_task_request,

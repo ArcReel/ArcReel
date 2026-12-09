@@ -42,8 +42,8 @@ from server.agent_toolset.resource_versions import LIST_RESOURCE_VERSIONS, RESTO
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
 from server.services.project.workflow_planner import WorkflowPlanner
+from server.services.runtime import CallerContext, ProjectScope, Services
 from server.services.tasks.worker_runtime import get_active_generation_worker, register_active_generation_worker
-from server.tool_runtime import CallerContext, ProjectScope, Services
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 

@@ -2,7 +2,7 @@
 
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
 from server.agent_toolset.media_generation import generation_tool
-from server.media_tools.grid import (
+from server.services.grid.grid_operations import (
     GenerateGridRequest,
     ListGridsRequest,
     RegenerateGridRequest,

@@ -1,18 +1,24 @@
 """看素材工具的声明：为视频单元出联系表，以图片内容块交给 Agent 看。"""
 
 from lib.video_review.contact_sheet import MAX_FRAMES_PER_SHEET
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
-from server.media_tools.video_review import (
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolImage
+from server.services.media.video_review import (
     DEFAULT_UNITS_PER_PAGE,
     MAX_FRAMES_PER_CALL,
     MAX_FRAMES_PER_UNIT,
     MAX_UNITS_PER_PAGE,
     InspectVideoUnitsRequest,
+    InspectVideoUnitsResult,
     inspect_video_units,
-    inspect_video_units_images,
     inspect_video_units_projection,
     inspect_video_units_summary,
+    sheets_in_order,
 )
+
+
+def inspect_video_units_images(value: InspectVideoUnitsResult) -> list[ToolImage]:
+    return [ToolImage(data=sheet.jpeg, mime_type="image/jpeg") for sheet in sheets_in_order(value)]
+
 
 INSPECT_VIDEO_UNITS = ToolDeclaration(
     name="inspect_video_units",

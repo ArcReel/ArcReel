@@ -126,8 +126,8 @@ from server.services.project.project_archive import (
 )
 from server.services.project.project_cover import resolve_project_cover
 from server.services.project.project_retirement import restore_retired_project, retire_project_on, retiring_project
+from server.services.runtime import truncation_problem
 from server.services.tasks.video_caps import resolve_project_video_capabilities
-from server.tool_runtime import truncation_problem
 
 router = APIRouter()
 

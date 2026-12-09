@@ -14,20 +14,12 @@ from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import get_project_manager
 from lib.script.prompt_authoring_scope import prompt_overwrite_with_text
-from server.agent_toolset.envelope import json_value
 from server.http.auth import CurrentUser
 from server.http.i18n import Translator
+from server.services.episodes.script_authoring import GenerateEpisodeScriptRequest, generate_episode_script
 from server.services.project.episode_instructions import EpisodeInstructionKind, save_episode_instructions
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolProblem, ToolRequest, json_value
 from server.text_generation import MAX_INSTRUCTIONS_LEN
-from server.tool_runtime import (
-    CallerContext,
-    GenerateEpisodeScriptRequest,
-    ProjectScope,
-    Services,
-    ToolProblem,
-    ToolRequest,
-    generate_episode_script,
-)
 
 router = APIRouter()
 

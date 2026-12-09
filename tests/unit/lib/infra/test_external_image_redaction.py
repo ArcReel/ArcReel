@@ -9,8 +9,7 @@ from lib.infra.logging_config import _install_httpx_url_redaction
 from lib.infra.logging_utils import format_kwargs_for_log, redact_diagnostic_text, sanitize_diagnostic_payload
 from server.agent_toolset.declaration import Exempt, ToolDeclaration
 from server.agent_toolset.envelope import encode_outcome
-from server.media_tools.context import tool_error
-from server.tool_runtime import ToolOutcome
+from server.services.runtime import ToolOutcome, tool_error
 
 _SAMPLE_SIG = "sig-fixture-s3-987654321"
 _SAMPLE_RELAY_VAL = "val-fixture-relay-abcdef123456"

@@ -341,7 +341,7 @@ async def fake_ctx(
         return await wait_for_task(task_id, queue=queue)
 
     unregister = register_project_change_batch_listener(record_terminal_events)
-    monkeypatch.setattr("server.tool_runtime.wait_for_task", wait_for_worker_task)
+    monkeypatch.setattr("server.services.episodes.text_task_queue.wait_for_task", wait_for_worker_task)
     assert await queue.acquire_or_renew_worker_lease(
         name=worker.lease_name,
         owner_id=worker.owner_id,

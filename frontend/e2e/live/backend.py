@@ -73,7 +73,7 @@ def serve(port: int, data_dir: str) -> None:
     from lib.project.project_manager import get_project_manager
     from server import app as backend
     from server.services.tasks.generation_tasks import voice_sample_resource_id
-    from server.tool_runtime import execute_queued_text_task
+    from server.services.tasks.text_tasks import execute_queued_text_task
 
     if app_data_dir() != Path(data_dir).resolve():
         raise RuntimeError("Playwright backend data directory is not isolated")

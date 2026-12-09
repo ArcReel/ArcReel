@@ -13,7 +13,7 @@ from lib.project.project_manager import ProjectManager
 from server.mcp.remote_mcp import build_remote_mcp_server, remote_mcp_app
 from server.mcp.session_mcp import SESSION_MCP_PATH, SessionMCPHost, SessionMCPTokenRegistry
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import Services
+from server.services.runtime import Services
 from tests.fakes import FakeConfigResolver
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")

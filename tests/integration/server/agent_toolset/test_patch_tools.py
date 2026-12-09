@@ -19,7 +19,8 @@ from lib.script.script_batch_edit import script_revision
 from server.agent_toolset.repair_channel import MERGE_ASSET, PATCH_EPISODE_META, PATCH_PROJECT, RENAME_ASSET
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
-from server.tool_runtime import ScriptPatchResult, ToolMessage, ToolOutcome
+from server.services.episodes.script_editing import ScriptPatchResult
+from server.services.runtime import ToolMessage, ToolOutcome
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")

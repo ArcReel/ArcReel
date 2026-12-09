@@ -57,7 +57,7 @@ from server.mcp.session_mcp import (
     SessionMCPLoopbackServer,
     SessionMCPTokenRegistry,
 )
-from server.tool_runtime import CallerContext, ProjectScope
+from server.services.runtime import CallerContext, ProjectScope
 
 
 async def _make_env(tmp_path: Path, driver: AgentEngineDriver, *, admission_locks: KeyedLocks | None = None):

@@ -16,14 +16,8 @@ from lib.project.project_change_hints import emit_project_change_hint, project_c
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_report import acknowledge_migration_report
 from server.http.auth import CurrentUser
-from server.tool_runtime import (
-    CallerContext,
-    NoArguments,
-    ProjectScope,
-    Services,
-    ToolRequest,
-    retry_project_migration,
-)
+from server.services.project.repair import retry_project_migration
+from server.services.runtime import CallerContext, NoArguments, ProjectScope, Services, ToolRequest
 
 router = APIRouter()
 

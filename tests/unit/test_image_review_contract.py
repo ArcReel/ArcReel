@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from server.mcp.session_mcp import REVIEW_ROLE_TOOL_IDS
-from server.media_tools.image_review import InspectImagesResult, inspect_images_projection
+from server.services.media.image_review import InspectImagesResult, inspect_images_projection
 
 REPO = Path(__file__).resolve().parents[2]
 PROFILE = REPO / "agent_runtime_profile"
