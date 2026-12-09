@@ -64,7 +64,7 @@ class AppDataDirStore:
             else:
                 path = _configured_path_from_env(root)
             if not create:
-                return path.resolve()
+                return Path(os.path.abspath(path))
             path.mkdir(parents=True, exist_ok=True)
             self._cached_path = path.resolve()
             return self._cached_path

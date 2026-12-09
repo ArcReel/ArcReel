@@ -497,19 +497,21 @@ def test_windows_global_npm_prefix_requires_matching_install_directory(tmp_path,
         )
 
 
-def test_login_shell_path_decodes_non_utf8_stderr_without_raising(monkeypatch):
+def test_login_shell_path_decodes_non_utf8_stderr_without_raising(tmp_path: Path, monkeypatch):
     import subprocess
 
     from lib.agent import cli_lifecycle
 
+    fake_shell = tmp_path / "fake-shell"
+    fake_shell.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setattr(cli_lifecycle.platform, "system", lambda: "Darwin")
-    monkeypatch.setenv("SHELL", "/bin/zsh")
+    monkeypatch.setenv("SHELL", str(fake_shell))
 
     def fake_run(*_args, **kwargs):
         assert not kwargs.get("text")
         assert kwargs.get("encoding") is None
         return subprocess.CompletedProcess(
-            args=["/bin/zsh", "-lc", 'printf "%s" "$PATH"'],
+            args=[str(fake_shell), "-lc", 'printf "%s" "$PATH"'],
             returncode=0,
             stdout=b"/opt/homebrew/bin:/usr/bin\n",
             stderr=b"\xff\xfe non-utf8 rc noise\n",

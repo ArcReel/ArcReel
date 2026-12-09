@@ -205,7 +205,7 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
         try:
             async with asyncio.timeout(timeout_seconds):
                 await self.interrupt()
-        except EngineError, OSError, TimeoutError, RuntimeError:
+        except EngineError, OSError, TimeoutError, RuntimeError, ValueError:
             logger.debug("%s interrupt during close failed", self.stderr_log_prefix, exc_info=True)
 
     def _cleanup_temp_dir(self) -> None:

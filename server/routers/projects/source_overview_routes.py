@@ -31,7 +31,7 @@ from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, Unpro
 from lib.infra.async_thread import (
     run_sync_transaction,
 )
-from lib.infra.json_io import domain_error_on_value_error
+from lib.infra.json_io import atomic_write_bytes, domain_error_on_value_error
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import EmptySourceError, EpisodeScriptReboundError, get_project_manager
 from server.http.dependencies import require_project_migration_ok
@@ -45,6 +45,19 @@ from server.routers.projects.schemas import (
 from server.services.runtime import truncation_problem
 
 router = APIRouter()
+
+
+def _restore_source_file(path: Path, previous: bytes | None) -> None:
+    if previous is None:
+        path.unlink(missing_ok=True)  # hard-delete: rollback -- 撤销失败的源文上传
+    else:
+        atomic_write_bytes(path, previous, journal=False)
+
+
+def _write_source_file_with_undo(target: Path, text: str, undo: Any) -> None:
+    previous = target.read_bytes() if target.exists() else None
+    undo.callback(_restore_source_file, target, previous)
+    atomic_write_bytes(target, text.encode("utf-8"), journal=False)
 
 
 @router.patch("/projects/{name}/episodes/{episode}", dependencies=[Depends(require_project_migration_ok)])
@@ -180,7 +193,7 @@ async def set_project_source(
         def _sync_write():
             if not manager.project_exists(name):
                 raise HTTPException(status_code=404, detail=_t("project_not_found", name=name))
-            with manager.locked_source_registration(name) as (source_dir, project, _undo):
+            with manager.locked_source_registration(name) as (source_dir, project, undo):
                 if raw is not None:
                     safe_filename = Path(original_name).name
                     if is_derived_episode_name(safe_filename):
@@ -191,17 +204,18 @@ async def set_project_source(
                         raise HTTPException(status_code=400, detail=_t("invalid_encoding")) from exc
                     if len(text) > MAX_CHARS:
                         raise HTTPException(status_code=400, detail=_t("file_too_large", max_chars=MAX_CHARS))
-                    (source_dir / safe_filename).write_text(text, encoding="utf-8")
+                    _write_source_file_with_undo(source_dir / safe_filename, text, undo)
                     register_whole_source_file(project, f"source/{safe_filename}")
                     return safe_filename, len(text)
                 if len(text_content) > MAX_CHARS:
                     raise HTTPException(status_code=400, detail=_t("file_too_large", max_chars=MAX_CHARS))
                 safe_filename = "novel.txt"
-                (source_dir / safe_filename).write_text(text_content, encoding="utf-8")
+                _write_source_file_with_undo(source_dir / safe_filename, text_content, undo)
                 register_whole_source_file(project, f"source/{safe_filename}")
                 return safe_filename, len(text_content)
 
-        safe_filename, chars = await run_sync_transaction(_sync_write)
+        with project_change_source("webui"):
+            safe_filename, chars = await run_sync_transaction(_sync_write)
 
         result: dict = {"success": True, "filename": safe_filename, "chars": chars}
 

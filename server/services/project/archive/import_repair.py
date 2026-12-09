@@ -159,12 +159,18 @@ class ProjectArchiveImportRepairer:
         数据本身被拒（读不出、结构违约）按校验失败返回；升级本身没能做完（磁盘、写入、程序缺陷）
         同样带原因，但按服务端错误返回。
         """
-        detail = migration_failure_details(cause)[0]
+        if isinstance(cause, OSError):
+            reason = type(cause).__name__
+            location = None
+        else:
+            detail = migration_failure_details(cause)[0]
+            reason = detail.violation
+            location = failure_location(cause)
         diagnostics.add(
             "blocking",
             "project_migration_failed",
-            ValidationMessage("arch_project_migration_failed", {"reason": detail.violation}),
-            location=failure_location(cause),
+            ValidationMessage("arch_project_migration_failed", {"reason": reason}),
+            location=location,
         )
         data_rejected = isinstance(cause, ARTIFACT_ACTIVATION_ERRORS) and not isinstance(cause, OSError)
         raise ProjectArchiveValidationError(

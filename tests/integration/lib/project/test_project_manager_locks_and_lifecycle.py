@@ -125,16 +125,42 @@ async def test_cold_scope_get_project_manager_does_not_block_event_loop(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Lazy get_project_manager() on a cold runtime scope must not touch disk or block the event loop."""
+    """Lazy get_project_manager() on a cold runtime scope must not touch disk or resolve symlinks on the event loop."""
     cold_root = tmp_path / "cold-data-root"
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(cold_root))
 
     with bind_lib_runtime():
-        manager = get_project_manager()
+        with monkeypatch.context() as mp:
+
+            def _forbid_resolve(self: Path, strict: bool = False) -> Path:
+                raise AssertionError(f"cold get_project_manager() performed synchronous Path.resolve({self})")
+
+            mp.setattr(Path, "resolve", _forbid_resolve)
+            manager = get_project_manager()
+
         assert manager.data_root == cold_root.resolve()
         assert not cold_root.exists()
         assert app_data_dir() == cold_root.resolve()
         assert cold_root.is_dir()
+
+
+def test_manifest_read_cache_rejects_negative_limit_and_facades_keep_public_constants() -> None:
+    from lib.artifacts.artifact_manifest import (
+        CONTENT_FACT_ARTIFACT_KINDS,
+        FINAL_CUT_SUBTITLE_MODES,
+        NARRATION_VERSIONS,
+        ManifestReadCache,
+    )
+    from server.services.project.project_archive import ARCHIVE_SCRIPT_SCHEMA_VERSION, DEFAULT_IMPORT_FILENAME
+
+    with pytest.raises(ValueError, match="non-negative"):
+        ManifestReadCache(limit=-1)
+    assert ManifestReadCache(limit=0).get((1, 2)) is None
+    assert CONTENT_FACT_ARTIFACT_KINDS
+    assert FINAL_CUT_SUBTITLE_MODES
+    assert NARRATION_VERSIONS
+    assert ARCHIVE_SCRIPT_SCHEMA_VERSION
+    assert DEFAULT_IMPORT_FILENAME
 
 
 def test_deleted_projects_move_out_creates_missing_projects_dir(tmp_path: Path) -> None:

@@ -42,7 +42,7 @@ from lib.project.project_trash import list_records
 from lib.workflow.workflow_state import WorkflowStateService
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import reference_videos
-from server.routers.projects import edit_timelines, files, project_migration
+from server.routers.projects import edit_timelines, files, project_migration, source_overview_routes
 from server.routers.projects import project_events as project_events_router
 from server.services.project.project_events import ProjectEventService, read_project_state
 from tests.auth_deps import override_auth
@@ -157,7 +157,7 @@ def open_env(monkeypatch) -> Callable[..., contextlib.AbstractAsyncContextManage
         register_error_handlers(app)
         override_auth(app)
         app.dependency_overrides.update(overrides or {})
-        for module in (files, reference_videos, edit_timelines, project_migration):
+        for module in (files, reference_videos, edit_timelines, project_migration, source_overview_routes):
             app.include_router(module.router)
 
         reads_open = threading.Event()
@@ -223,6 +223,40 @@ async def test_creating_an_unregistered_source_file_broadcasts_as_webui(env: _En
 
     assert env.pm.load_project("demo")["whole_source_files"] == [{"source_file": "source/novel.txt"}]
     assert _sources(batches) == {"webui"}
+
+
+async def test_uploading_source_without_overview_broadcasts_as_webui_and_rolls_back_on_failure(
+    env: _Env,
+    bound_db_factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /source 关闭概述生成时仍按 webui 广播，且登记写盘失败时必须保留原有源文件内容。"""
+    with env.reads_held():
+        response = await env.client.post(
+            "/projects/demo/source",
+            files={"file": ("chapter.txt", "第一章原文".encode())},
+            data={"generate_overview": "false"},
+        )
+    assert response.status_code == 200, response.text
+
+    batches = await env.batches_until(lambda change: True)
+    assert _sources(batches) == {"webui"}
+    target = env.project_path / "source" / "chapter.txt"
+    assert target.read_text(encoding="utf-8") == "第一章原文"
+
+    import server.routers.projects.source_overview_routes as source_overview_mod
+
+    def _fail_register(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(source_overview_mod, "register_whole_source_file", _fail_register)
+    with pytest.raises(OSError, match="disk full"):
+        await env.client.post(
+            "/projects/demo/source",
+            files={"file": ("chapter.txt", "覆盖后的残缺内容".encode())},
+            data={"generate_overview": "false"},
+        )
+    assert target.read_text(encoding="utf-8") == "第一章原文"
 
 
 async def test_deleting_an_episode_own_source_broadcasts_as_webui(env: _Env) -> None:

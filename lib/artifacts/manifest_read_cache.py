@@ -82,6 +82,8 @@ class ManifestReadCache:
     """Thread-safe LRU of the latest parsed Manifest per project directory identity."""
 
     def __init__(self, limit: int = MANIFEST_READ_CACHE_PROJECT_LIMIT) -> None:
+        if limit < 0:
+            raise ValueError(f"ManifestReadCache limit must be non-negative, got {limit}")
         self._read_locks: WeakValueDictionary[ManifestFileIdentity, threading.Lock] = WeakValueDictionary()
         self._limit = limit
         self._slots: OrderedDict[tuple[int, int], ManifestCacheSlot] = OrderedDict()

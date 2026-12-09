@@ -22,11 +22,13 @@ from lib.artifacts.manifest_storage import (
 from lib.artifacts.manifest_types import (
     ARCHIVE_MANIFEST_SCHEMA_VERSION,
     CONTENT_FACT_ARTIFACT_KINDS,
+    FINAL_CUT_SUBTITLE_MODES,
     HASH_ALGORITHM,
     LOCK_FILENAME,
     LOCK_TIMEOUT_SECONDS,
     MANIFEST_FILENAME,
     MANIFEST_SCHEMA_VERSION,
+    NARRATION_VERSIONS,
     PROJECT_LEVEL_ARTIFACT_KINDS,
     ArtifactBasis,
     ArtifactBasisDescriptor,
@@ -471,6 +473,8 @@ class InMemoryArtifactManifestAdapter:
 
 __all__ = [
     "ARCHIVE_MANIFEST_SCHEMA_VERSION",
+    "CONTENT_FACT_ARTIFACT_KINDS",
+    "FINAL_CUT_SUBTITLE_MODES",
     "HASH_ALGORITHM",
     "LOCK_FILENAME",
     "LOCK_TIMEOUT_SECONDS",
@@ -479,6 +483,7 @@ __all__ = [
     "MANIFEST_READ_CACHE_PROJECT_LIMIT",
     "MANIFEST_REPLACE_RETRY_DELAYS_SECONDS",
     "MANIFEST_SCHEMA_VERSION",
+    "NARRATION_VERSIONS",
     "PROJECT_LEVEL_ARTIFACT_KINDS",
     "ArtifactBasis",
     "ArtifactBasisDescriptor",

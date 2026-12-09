@@ -23,6 +23,7 @@ class WaitingProcess:
         self.exited = asyncio.Event()
         self.reaped = asyncio.Event()
         self.returncode = None
+        self.stdin = None
         self.stdout = asyncio.StreamReader()
 
     async def communicate(self):
@@ -546,3 +547,35 @@ async def test_overlong_stderr_line_and_done_failed_task_drain_cleanly(tmp_path)
     await asyncio.sleep(0)
     assert failed_task.done()
     await cancel_and_drain_tasks([failed_task])
+
+
+async def test_close_with_interrupt_value_error_still_shuts_down_subprocess_and_releases_lease(monkeypatch, tmp_path):
+    from lib.agent.cli_lifecycle import CliLeaseManager
+    from server.agent_runtime.cli_manager import CliLifecycleManager
+
+    leases = CliLeaseManager(data_root=tmp_path)
+    cli_manager = CliLifecycleManager(data_root=tmp_path, leases=leases)
+    lease = leases.acquire(
+        engine_kind="claude_code", executable_path=sys.executable, session_id="s-interrupt-err", version="1.0.0"
+    )
+    proc = WaitingProcess()
+
+    spec = EngineSessionSpec(
+        session_id="s-interrupt-err",
+        project_name="p",
+        data_root=tmp_path,
+        project_cwd=tmp_path,
+        user_id="u",
+    )
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=sys.executable, cli_manager=cli_manager, limits_cache={})
+    handle._process = proc
+    handle._cli_lease = lease
+
+    async def _overlong_interrupt() -> None:
+        raise ValueError("Separator is not found, and chunk exceed the limit")
+
+    monkeypatch.setattr(handle, "interrupt", _overlong_interrupt)
+    await handle.close(interrupt_first=True)
+
+    assert proc.reaped.is_set()
+    assert not leases.active_versions("claude_code")

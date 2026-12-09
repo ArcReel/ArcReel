@@ -447,20 +447,30 @@ class TrialRunManager:
         if task is None or run is None or run_id in self._settling:
             return False
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-        if run.status in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
-            return False
         try:
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if not task.cancelled() or (current is not None and current.cancelling() > 0):
+                    raise
+            if run.status in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
+                return False
             for write in list(self._response_writes.get(run_id, ())):
                 try:
-                    await write
-                except (SQLAlchemyError, OSError, asyncio.CancelledError, RuntimeError, ValueError) as exc:
+                    await asyncio.shield(write)
+                except asyncio.CancelledError:
+                    current = asyncio.current_task()
+                    if not write.cancelled() or (current is not None and current.cancelling() > 0):
+                        raise
+                    logger.debug("ignoring cancelled trial run response write run_id=%s", run_id)
+                except (SQLAlchemyError, OSError, RuntimeError, ValueError) as exc:
                     logger.debug("ignoring cancelled trial run response write failure run_id=%s: %s", run_id, exc)
             if run.api_call_id is not None:
                 await self._ledger.resume_cancelled(call_id=run.api_call_id)
         finally:
-            await run_sync_transaction(self._discard, run_id, self._release(run_id))
+            if task.done() and run.status not in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
+                await run_noninterruptible_sync(self._discard, run_id, self._release(run_id))
         return True
 
     async def _execute(

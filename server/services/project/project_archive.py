@@ -49,9 +49,11 @@ from server.services.project.archive.export_pipeline import ProjectArchiveExport
 from server.services.project.archive.models import (
     ARCHIVE_FORMAT_VERSION,
     ARCHIVE_MANIFEST_NAME,
+    ARCHIVE_SCRIPT_SCHEMA_VERSION,
     ARCHIVED_LINKS_KEY,
     ARTIFACT_ACTIVATION_ERRORS,
     CURRENT_EXPORT_VERSION_RETENTION,
+    DEFAULT_IMPORT_FILENAME,
     ArchiveDiagnostic,
     ArchiveDiagnostics,
     ArchiveMember,
@@ -306,7 +308,9 @@ class ProjectArchiveService(ProjectArchiveExporter):
 __all__ = [
     "ARCHIVE_FORMAT_VERSION",
     "ARCHIVE_MANIFEST_NAME",
+    "ARCHIVE_SCRIPT_SCHEMA_VERSION",
     "CURRENT_EXPORT_VERSION_RETENTION",
+    "DEFAULT_IMPORT_FILENAME",
     "ArchiveDiagnostic",
     "ArchiveDiagnostics",
     "ArchiveMember",

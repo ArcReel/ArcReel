@@ -8,6 +8,7 @@ A remote history version whose local cache was cleared is fetched first, exactly
 """
 
 import asyncio
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,8 @@ from server.services.runtime import (
     tool_error,
     tool_problem,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class DeleteProjectFileRequest(BaseModel):
@@ -62,6 +65,9 @@ async def _run(operation: str, write: bool, func: Callable[[], Any]) -> ToolOutc
         return _problem(exc)
     except UnsupportedProjectSchemaError as exc:
         return _problem(ConflictError(MIGRATION_FAILURE_CODE, name=exc.project_name or "", reason=exc.violation))
+    except OSError:
+        logger.exception("回收站操作 I/O 失败 operation=%s", operation)
+        return tool_problem(translate("internal_server_error", DEFAULT_LOCALE), code="internal_error")
     except Exception as exc:
         return tool_error(operation, exc)
     return ToolOutcome(value=value)
@@ -82,6 +88,9 @@ async def delete_project_file(
         project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
     except FileNotFoundError, NotADirectoryError:
         return _problem(NotFoundError("file_not_found", path=path))
+    except OSError:
+        logger.exception("回收站操作 I/O 失败 operation=delete_project_file")
+        return tool_problem(translate("internal_server_error", DEFAULT_LOCALE), code="internal_error")
     except Exception as exc:
         return tool_error("delete_project_file", exc)
 

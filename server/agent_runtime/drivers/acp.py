@@ -1468,17 +1468,18 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     async def close(self, *, interrupt_first: bool = False) -> None:
         async def _do_close() -> None:
             try:
-                if interrupt_first and self._process is not None and self._process.returncode is None:
-                    await self._interrupt_best_effort(timeout_seconds=2.0)
+                try:
+                    if interrupt_first and self._process is not None and self._process.returncode is None:
+                        await self._interrupt_best_effort(timeout_seconds=2.0)
+                finally:
+                    await cancel_and_drain_tasks(list(self._incoming_tasks.values()))
+                    self._incoming_tasks.clear()
 
-                await cancel_and_drain_tasks(list(self._incoming_tasks.values()))
-                self._incoming_tasks.clear()
+                    await cancel_and_drain_tasks(list(self._turn_tasks))
+                    self._turn_tasks.clear()
 
-                await cancel_and_drain_tasks(list(self._turn_tasks))
-                self._turn_tasks.clear()
-
-                await shutdown_subprocess(self._process, close_stdin_wait=2.0, terminate_grace=2.0)
-                await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+                    await shutdown_subprocess(self._process, close_stdin_wait=2.0, terminate_grace=2.0)
+                    await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
             finally:
                 self._fail_pending_rpc(EngineConnectionError("ACP session closed"))
                 self._event_queue.put_nowait(None)

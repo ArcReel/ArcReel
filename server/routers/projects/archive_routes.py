@@ -1,6 +1,5 @@
 """项目归档导入与导出路由。"""
 
-import asyncio
 import logging
 import os
 import tempfile
@@ -146,7 +145,7 @@ async def create_export_token(
         return archive_service.get_export_diagnostics(name, scope=scope, translate=_t)
 
     async with archive_service.export_materials_held(name, scope=scope):
-        diagnostics = await asyncio.to_thread(_sync)
+        diagnostics = await run_sync_transaction(_sync)
     username = current_user.sub
     download_token = create_download_token(username, name)
     return {
