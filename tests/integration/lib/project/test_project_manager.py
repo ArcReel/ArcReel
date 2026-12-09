@@ -8,6 +8,7 @@ import pytest
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
 from lib.backends.providers import CallPurpose
 from lib.project.project_manager import ProjectManager
+from lib.script.script_structure_validator import ScriptStructureValidationError
 from tests.fakes import use_text_generator
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -95,6 +96,37 @@ class _FakeTextBackend:
 
 
 class TestProjectManager:
+    @pytest.mark.parametrize("write_mode", ["fresh", "save", "locked"])
+    def test_script_structure_guard_rejects_invalid_writes_unless_validation_is_disabled(self, tmp_path, write_mode):
+        pm = ProjectManager(tmp_path)
+        project_dir = pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+        if write_mode != "fresh":
+            pm.save_script("demo", _narration_script("E1S01"), "episode_1.json")
+        script_path = project_dir / "scripts" / "episode_1.json"
+        before_script = script_path.read_bytes() if script_path.exists() else None
+        before_project = (project_dir / "project.json").read_bytes()
+        invalid = _narration_script("E1S01")
+        invalid["segments"][0]["duration_seconds"] = 999
+
+        if write_mode == "locked":
+            with pytest.raises(ScriptStructureValidationError), pm.locked_script("demo", "episode_1.json") as script:
+                script["segments"][0]["duration_seconds"] = 999
+        else:
+            with pytest.raises(ScriptStructureValidationError):
+                pm.save_script("demo", invalid, "episode_1.json")
+
+        assert (script_path.read_bytes() if script_path.exists() else None) == before_script
+        assert (project_dir / "project.json").read_bytes() == before_project
+
+        if write_mode == "locked":
+            with pm.locked_script("demo", "episode_1.json", validate=False) as script:
+                script["segments"][0]["duration_seconds"] = 999
+        else:
+            pm.save_script("demo", invalid, "episode_1.json", validate=False)
+
+        assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == 999
+
     @pytest.mark.asyncio
     async def test_generate_overview_declares_project_overview_purpose(self, tmp_path, monkeypatch):
         from lib.backends.text_generator import TextGenerator
