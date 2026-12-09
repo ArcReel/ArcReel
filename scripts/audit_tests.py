@@ -1301,13 +1301,14 @@ def _is_provably_real_core_getter_replacement(
         new_callable_pos = 7 if is_patch_object else 6
         if _kw_arg(node, "new_callable") is not None or len(node.args) > new_callable_pos:
             return False
-        has_unpacking = any(isinstance(a, ast.Starred) for a in node.args) or any(
-            kw.arg is None for kw in node.keywords
-        )
+        if any(isinstance(a, ast.Starred) for a in node.args) or any(kw.arg is None for kw in node.keywords):
+            return False
         rv = _kw_arg(node, "return_value")
         new_pos = 2 if is_patch_object else 1
-        has_explicit_new = _kw_arg(node, "new") is not None or len(node.args) > new_pos
-        if rv is not None and not has_explicit_new and not has_unpacking:
+        explicit_new = _kw_arg(node, "new")
+        if explicit_new is None and len(node.args) > new_pos:
+            explicit_new = node.args[new_pos]
+        if rv is not None and explicit_new is None:
             return _is_eager_provably_real_expr(
                 rv,
                 expected_cls=expected_cls,
@@ -1316,11 +1317,10 @@ def _is_provably_real_core_getter_replacement(
                 module_aliases=module_aliases,
                 local_aliases=local_aliases,
             )
-        repl = _patch_replacement_expr(node, is_unittest_patch=True, is_patch_object=is_patch_object)
-        if repl is None or not _is_parameterless_lambda(repl):
+        if explicit_new is None or not _is_parameterless_lambda(explicit_new):
             return False
-        assert isinstance(repl, ast.Lambda)
-        repl_lambda = repl
+        assert isinstance(explicit_new, ast.Lambda)
+        repl_lambda = explicit_new
     else:
         repl = _patch_replacement_expr(node, is_unittest_patch=False, is_patch_object=False)
         if repl is None or not _is_parameterless_lambda(repl):

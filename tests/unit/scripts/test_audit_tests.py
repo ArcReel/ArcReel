@@ -760,6 +760,12 @@ def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_
                 **{"side_effect": lambda: None},
             ):
                 pass
+            with patch(
+                "server.routers.projects.projects.get_project_manager",
+                return_value=lambda: ProjectManager(tmp_path),
+                **{"side_effect": lambda: None},
+            ):
+                pass
 
             pm_mut = ProjectManager(tmp_path)
             monkeypatch.setattr("server.routers.projects.projects.get_project_manager", lambda: pm_mut)
@@ -815,6 +821,7 @@ def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_
         ("INTEG-CORE-MOCK", "ProjectManager.load_project"),
         ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
         ("INTEG-CORE-MOCK", "use_project_manager(pm_fin)"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
