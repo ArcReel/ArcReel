@@ -317,16 +317,34 @@ class TestPollingStatusesAndErrors:
         assert content.call_count == 1
         assert result.video_path.read_bytes() == b"v"
 
-    @pytest.mark.parametrize("proxy_status", ["failed", "error", "fail", "FAILED", "canceled"])
-    async def test_failure_statuses_raise_immediately_without_download(self, tmp_path: Path, proxy_status: str):
+    @pytest.mark.parametrize(
+        "poll_statuses",
+        [
+            ["failed"],
+            ["error"],
+            ["fail"],
+            ["FAILED"],
+            ["canceled"],
+            ["in_progress", "failed"],
+        ],
+    )
+    async def test_failure_statuses_raise_immediately_without_download(self, tmp_path: Path, poll_statuses: list[str]):
         with capture_http() as router, bounded_poll_clock():
             router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_123", "queued"))
-            retrieve = router.get(f"{_BASE}/videos/vid_123").respond(
-                200,
-                json=_video_json(
-                    "vid_123", proxy_status, error={"code": "moderation_blocked", "message": "upstream rejected"}
-                ),
-            )
+            responses = [
+                httpx2.Response(
+                    200,
+                    json=_video_json(
+                        "vid_123",
+                        status,
+                        error={"code": "moderation_blocked", "message": "upstream rejected"}
+                        if idx == len(poll_statuses) - 1
+                        else None,
+                    ),
+                )
+                for idx, status in enumerate(poll_statuses)
+            ]
+            retrieve = router.get(f"{_BASE}/videos/vid_123").mock(side_effect=responses)
             content = router.get(f"{_BASE}/videos/vid_123/content")
 
             with pytest.raises(RuntimeError, match="Sora 视频生成失败: upstream rejected"):
@@ -334,7 +352,7 @@ class TestPollingStatusesAndErrors:
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
                 )
 
-        assert retrieve.call_count == 1
+        assert retrieve.call_count == len(poll_statuses)
         assert content.call_count == 0
         assert not (tmp_path / "out.mp4").exists()
 

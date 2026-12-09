@@ -905,6 +905,7 @@ async def test_poll_4xx_message_drops_query_credentials(tmp_path: Path):
         with pytest.raises(httpx2.HTTPStatusError) as excinfo:
             await backend.resume_video("task-1", VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4"))
 
+    assert excinfo.value.request.url.params["api_key"] == "SECRETKEY"
     assert "SECRETKEY" not in str(excinfo.value)
     assert excinfo.value.response.status_code == 403
 

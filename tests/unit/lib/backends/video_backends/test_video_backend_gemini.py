@@ -8,7 +8,6 @@ import json
 import os
 import ssl
 import threading
-import time
 import urllib.error
 import urllib.request
 from email.message import Message
@@ -330,6 +329,15 @@ class TestAiStudioGenerateAndWire:
                 await _aistudio().generate(VideoGenerationRequest(prompt="test", output_path=tmp_path / "out.mp4"))
 
 
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    chain: list[BaseException] = []
+    cur: BaseException | None = exc
+    while cur is not None and cur not in chain:
+        chain.append(cur)
+        cur = cur.__cause__ or cur.__context__
+    return chain
+
+
 class TestDownloadAtomicityAndBudget:
     @pytest.mark.parametrize("existing", [None, b"previous-video"])
     async def test_aistudio_download_failure_leaves_no_partial_and_preserves_existing(
@@ -339,8 +347,11 @@ class TestDownloadAtomicityAndBudget:
         if existing is not None:
             output.write_bytes(existing)
 
+        yielded: list[bytes] = []
+
         class _BrokenStream(httpx2.SyncByteStream):
             def __iter__(self):
+                yielded.append(b"partial")
                 yield b"partial"
                 raise httpx2.RemoteProtocolError("download interrupted")
 
@@ -349,9 +360,15 @@ class TestDownloadAtomicityAndBudget:
             router.get(_DOWNLOAD_URI).mock(
                 side_effect=lambda req: httpx2.Response(200, stream=_BrokenStream(), request=req)
             )
-            with pytest.raises((httpx2.RemoteProtocolError, RuntimeError)):
+            with pytest.raises((httpx2.RemoteProtocolError, RuntimeError)) as ei:
                 await _aistudio().generate(VideoGenerationRequest(prompt="p", output_path=output))
 
+        assert yielded
+        assert all(chunk == b"partial" for chunk in yielded)
+        assert any(
+            isinstance(err, httpx2.RemoteProtocolError) and "download interrupted" in str(err)
+            for err in _exception_chain(ei.value)
+        )
         assert sorted(os.listdir(tmp_path)) == ([] if existing is None else [output.name])
         if existing is not None:
             assert output.read_bytes() == existing
@@ -360,17 +377,21 @@ class TestDownloadAtomicityAndBudget:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         output = tmp_path / "video.mp4"
+        now = 100.0
+        chunks_yielded = 0
 
         class _SlowStream(httpx2.SyncByteStream):
             def __iter__(self):
+                nonlocal now, chunks_yielded
                 chunk = b"x" * (1024 * 1024)
                 for _ in range(200):
+                    chunks_yielded += 1
                     yield chunk
-                    time.sleep(0.05)
+                    now += 0.5
 
         monkeypatch.setattr(gemini_video_module, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 0.3)
-        started = time.monotonic()
-        with capture_http() as router:
+        monkeypatch.setattr(gemini_video_module.time, "monotonic", lambda: now)
+        with capture_http() as router, bounded_poll_clock():
             router.post(_SUBMIT_URL).respond(200, json=_done_aistudio_op())
             router.get(_DOWNLOAD_URI).mock(
                 side_effect=lambda req: httpx2.Response(200, stream=_SlowStream(), request=req)
@@ -378,7 +399,7 @@ class TestDownloadAtomicityAndBudget:
             with pytest.raises(TimeoutError):
                 await _aistudio().generate(VideoGenerationRequest(prompt="p", output_path=output))
 
-        assert time.monotonic() - started < 2
+        assert 1 <= chunks_yielded < 10
         assert os.listdir(tmp_path) == []
 
     async def test_cancelled_aistudio_download_settles_write_before_propagating(self, tmp_path: Path):
@@ -466,19 +487,24 @@ class TestVertexGenerateDownloadAndPricing:
         if existing is not None:
             output.write_bytes(existing)
 
-        monkeypatch.setattr(
-            urllib.request,
-            "urlopen",
-            lambda *a, **kw: _FakeUrlResponse(b"partial", content_length=1024),
-        )
+        urlopen_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        def fake_urlopen(*args: object, **kwargs: object) -> _FakeUrlResponse:
+            urlopen_calls.append((args, kwargs))
+            return _FakeUrlResponse(b"partial", content_length=1024)
+
+        monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
         with captured_vertex_credentials() as load, capture_http() as router, bounded_poll_clock():
             _configure_vertex_creds(load)
             router.post(_VERTEX_SUBMIT).respond(
                 200, json=_done_vertex_op(video_bytes=None, uri="https://example.com/video.mp4")
             )
             backend = _vertex_backend(tmp_path)
-            with pytest.raises(RuntimeError):
+            with pytest.raises(RuntimeError) as ei:
                 await backend.generate(VideoGenerationRequest(prompt="p", output_path=output))
+
+        assert urlopen_calls
+        assert any(isinstance(err, urllib.error.ContentTooShortError) for err in _exception_chain(ei.value))
 
         if existing is None:
             assert not output.exists()
@@ -663,22 +689,25 @@ class TestResumeAndBaseUrlReplay:
         assert GeminiVideoBackend.metered_usage(_MODEL, request, result).dimensions["audio"] is True
 
     @pytest.mark.parametrize(
-        "message",
-        ["Operation not found", "Operation projects/5001/operations/4290 not found"],
+        ("pending_polls", "message"),
+        [
+            (0, "Operation not found"),
+            (1, "Operation not found"),
+            (1, "Operation projects/5001/operations/4290 not found"),
+        ],
     )
     async def test_initial_and_mid_poll_404_classified_as_resume_expired_without_retry(
-        self, tmp_path: Path, message: str
+        self, tmp_path: Path, pending_polls: int, message: str
     ):
         not_found = httpx2.Response(404, json={"error": {"code": 404, "message": message, "status": "NOT_FOUND"}})
+        side_effect = [httpx2.Response(200, json={"name": _OP_NAME, "done": False})] * pending_polls + [not_found]
         with capture_http() as router, bounded_poll_clock():
-            poll = router.get(f"{_RELAY}/v1beta/{_OP_NAME}").mock(
-                side_effect=[httpx2.Response(200, json={"name": _OP_NAME, "done": False}), not_found]
-            )
+            poll = router.get(f"{_RELAY}/v1beta/{_OP_NAME}").mock(side_effect=side_effect)
             with pytest.raises(ResumeExpiredError) as ei:
                 await _aistudio().resume_video(
                     _OP_NAME, VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4")
                 )
-        assert poll.call_count == 2
+        assert poll.call_count == pending_polls + 1
         assert ei.value.job_id == _OP_NAME
         assert ei.value.provider == "gemini"
 

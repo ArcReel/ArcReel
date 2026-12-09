@@ -29,9 +29,11 @@ class TestCatalogPricing:
         [
             ("happyhorse-1.0-i2v", 5, "720p", 4.5),
             ("happyhorse-1.0-i2v", 5, "1080p", 8.0),
-            ("happyhorse-1.1-t2v", 10, "480p", 4.5),
-            ("happyhorse-1.1-i2v", 10, "720p", 9.0),
-            ("happyhorse-1.1-r2v", 10, "1080p", 12.0),
+            *(
+                (model, 10, resolution, expected)
+                for model in ("happyhorse-1.1-t2v", "happyhorse-1.1-i2v", "happyhorse-1.1-r2v")
+                for resolution, expected in (("480p", 4.5), ("720p", 9.0), ("1080p", 12.0))
+            ),
             ("wan2.7-r2v", 10, "1080p", 10.0),
         ],
     )

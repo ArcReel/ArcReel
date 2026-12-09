@@ -221,11 +221,17 @@ class TestWirePayloadAndValidation:
 
 
 class TestGenerateMeteringAndResume:
-    async def test_submit_poll_download_and_settle_on_billed_duration(self, tmp_path: Path):
+    @pytest.mark.parametrize(("output_duration", "expected_seconds"), [("10", 10), (None, 12)])
+    async def test_submit_poll_download_and_settle_on_billed_duration(
+        self, tmp_path: Path, output_duration: str | None, expected_seconds: int
+    ):
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
             submit = router.post(f"{_BASE}/text-to-video/kling-4.0").mock(return_value=_submitted("task-9"))
             poll = router.get(f"{_BASE}/tasks").mock(
-                side_effect=[_task("processing", task_id="task-9"), _succeeded(task_id="task-9", output_duration="10")]
+                side_effect=[
+                    _task("processing", task_id="task-9"),
+                    _succeeded(task_id="task-9", output_duration=output_duration),
+                ]
             )
             router.get(_DOWNLOAD_URL).mock(return_value=httpx2.Response(200, content=b"mp4-bytes"))
 
@@ -242,7 +248,7 @@ class TestGenerateMeteringAndResume:
         assert (result.task_id, result.video_uri, result.duration_seconds, result.generate_audio) == (
             "task-9",
             _DOWNLOAD_URL,
-            10,
+            expected_seconds,
             True,
         )
         assert [(r["job_id"], r["base_url"]) for r in persisted] == [("tasks:task-9", _BASE)]
@@ -257,7 +263,7 @@ class TestGenerateMeteringAndResume:
             == "720p"
         )
         settled = KlingModelPathVideoBackend.metered_usage("kling-4.0", request, result)
-        assert settled.quantities["output_seconds"] == 10
+        assert settled.quantities["output_seconds"] == expected_seconds
         assert settled.dimensions["audio"] is True
 
     async def test_failed_task_and_error_envelope_raise_without_download(self, tmp_path: Path):

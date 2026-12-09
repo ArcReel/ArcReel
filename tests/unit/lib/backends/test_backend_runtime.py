@@ -21,7 +21,6 @@ from lib.backends.artifact_download_guard import (
 )
 from lib.backends.backend_runtime import (
     PROVIDER_REASON_MAX_CHARS,
-    ProviderJobIdPersistenceMixin,
     download_resumable_video,
     download_video,
     extract_provider_error_message,
@@ -45,6 +44,8 @@ from lib.backends.backend_runtime import (
     with_artifact_retry,
 )
 from lib.backends.http_status_errors import ProviderRejectedError
+from lib.backends.video_backends.agnes import AgnesVideoBackend
+from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
 from lib.generation import generation_queue
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
@@ -929,74 +930,100 @@ class TestPersistJobIdRetry:
         assert attempts == 1
 
 
-class _MixinSubclass(ProviderJobIdPersistenceMixin):
-    """Concrete subclass invoking the protected mixin hook on self."""
-
-    async def persist(
-        self, request: VideoGenerationRequest, job_id: str, *, provider: str, endpoint: str | None = None
-    ):
-        await self._persist_provider_job_id(request, job_id, provider=provider, endpoint=endpoint)
-
-
 class TestProviderJobIdPersistenceMixin:
-    """提交-轮询型 video backend 的持久化收口点：单一统一调用点承接 None 判断 + 写回 + fail-fast。"""
+    """提交-轮询型 video backend 经真实 generate() 入口触发的持久化收口：None 判断 + 分列写回 + fail-fast。"""
 
-    def _backend(self) -> _MixinSubclass:
-        return _MixinSubclass()
+    _AGNES_BASE = "https://agnes.test/v1"
+    _DASHSCOPE_BASE = "https://maas.example.com/api/v1"
+    _VIDEO_URL = "https://cdn.agnes/out.mp4"
 
-    def _request(self, *, task_id: str | None) -> VideoGenerationRequest:
-        return VideoGenerationRequest(prompt="p", output_path=Path("/tmp/out.mp4"), task_id=task_id)
+    @classmethod
+    def _mock_agnes(cls, router):
+        router.post(f"{cls._AGNES_BASE}/videos").respond(200, json={"task_id": "job-1", "status": "queued"})
+        poll = router.get(f"{cls._AGNES_BASE}/videos/job-1").respond(
+            200,
+            json={
+                "task_id": "job-1",
+                "status": "completed",
+                "size": "720x1280",
+                "url": cls._VIDEO_URL,
+                "remixed_from_video_id": None,
+            },
+        )
+        router.get(cls._VIDEO_URL).respond(200, content=b"mp4")
+        return poll
 
-    async def test_worker_path_persists_via_module_helper(self):
-        with captured_provider_job_ids() as persisted:
-            await self._backend().persist(self._request(task_id="local-task-1"), "job-1", provider="ark")
+    @classmethod
+    def _mock_dashscope(cls, router):
+        router.post(f"{cls._DASHSCOPE_BASE}/services/aigc/video-generation/video-synthesis").respond(
+            200, json={"output": {"task_id": "job-1", "task_status": "PENDING"}}
+        )
+        router.get(f"{cls._DASHSCOPE_BASE}/tasks/job-1").respond(
+            200, json={"output": {"task_id": "job-1", "task_status": "SUCCEEDED", "video_url": cls._VIDEO_URL}}
+        )
+        router.get(cls._VIDEO_URL).respond(200, content=b"mp4")
+
+    @staticmethod
+    def _request(tmp_path: Path, *, task_id: str | None, execution_endpoint: str | None = None):
+        request = VideoGenerationRequest(
+            prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=5, task_id=task_id
+        )
+        request.execution_endpoint = execution_endpoint
+        return request
+
+    async def test_worker_path_persists_via_module_helper(self, tmp_path: Path):
+        backend = AgnesVideoBackend(api_key="k", model="agnes-video-2.0", base_url=self._AGNES_BASE)
+        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
+            self._mock_agnes(router)
+            await backend.generate(self._request(tmp_path, task_id="local-task-1"))
         assert persisted == [
             {
                 "task_id": "local-task-1",
                 "job_id": "job-1",
-                "provider": "ark",
+                "provider": "agnes",
                 "endpoint": None,
                 "base_url": None,
             }
         ]
 
-    async def test_worker_path_persists_execution_endpoint(self):
-        request = self._request(task_id="local-task-1")
-        request.execution_endpoint = "openai-video"
-        with captured_provider_job_ids() as persisted:
-            await self._backend().persist(request, "job-1", provider="ark")
+    async def test_worker_path_persists_execution_endpoint(self, tmp_path: Path):
+        backend = AgnesVideoBackend(api_key="k", model="agnes-video-2.0", base_url=self._AGNES_BASE)
+        request = self._request(tmp_path, task_id="local-task-1", execution_endpoint="openai-video")
+        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
+            self._mock_agnes(router)
+            await backend.generate(request)
         assert [(r["endpoint"], r["base_url"]) for r in persisted] == [("openai-video", None)]
 
-    async def test_worker_path_persists_backend_domain_when_builtin(self):
-        with captured_provider_job_ids() as persisted:
-            await self._backend().persist(
-                self._request(task_id="local-task-1"),
-                "job-1",
-                provider="dashscope",
-                endpoint="https://maas.example.com/api/v1",
-            )
-        assert [(r["endpoint"], r["base_url"]) for r in persisted] == [(None, "https://maas.example.com/api/v1")]
+    async def test_worker_path_persists_backend_domain_when_builtin(self, tmp_path: Path):
+        backend = DashScopeVideoBackend(api_key="k", base_url=self._DASHSCOPE_BASE)
+        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
+            self._mock_dashscope(router)
+            await backend.generate(self._request(tmp_path, task_id="local-task-1"))
+        assert [(r["endpoint"], r["base_url"]) for r in persisted] == [(None, self._DASHSCOPE_BASE)]
 
-    async def test_execution_endpoint_and_backend_domain_land_in_separate_columns(self):
-        request = self._request(task_id="local-task-1")
-        request.execution_endpoint = "dashscope-video"
-        with captured_provider_job_ids() as persisted:
-            await self._backend().persist(
-                request, "job-1", provider="dashscope", endpoint="https://maas.example.com/api/v1"
-            )
-        assert [(r["endpoint"], r["base_url"]) for r in persisted] == [
-            ("dashscope-video", "https://maas.example.com/api/v1")
-        ]
+    async def test_execution_endpoint_and_backend_domain_land_in_separate_columns(self, tmp_path: Path):
+        backend = DashScopeVideoBackend(api_key="k", base_url=self._DASHSCOPE_BASE)
+        request = self._request(tmp_path, task_id="local-task-1", execution_endpoint="dashscope-video")
+        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
+            self._mock_dashscope(router)
+            await backend.generate(request)
+        assert [(r["endpoint"], r["base_url"]) for r in persisted] == [("dashscope-video", self._DASHSCOPE_BASE)]
 
-    async def test_non_worker_path_skips_persist(self):
-        with captured_provider_job_ids() as persisted:
-            await self._backend().persist(self._request(task_id=None), "job-1", provider="ark")
+    async def test_non_worker_path_skips_persist(self, tmp_path: Path):
+        backend = AgnesVideoBackend(api_key="k", model="agnes-video-2.0", base_url=self._AGNES_BASE)
+        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
+            self._mock_agnes(router)
+            await backend.generate(self._request(tmp_path, task_id=None))
         assert persisted == []
 
-    async def test_persist_failure_propagates_fail_fast(self):
+    async def test_persist_failure_propagates_fail_fast(self, tmp_path: Path):
         boom = _make_operational_error("database is locked")
-        with captured_provider_job_ids(fail=boom), pytest.raises(OperationalError):
-            await self._backend().persist(self._request(task_id="local-task-1"), "job-1", provider="gemini")
+        backend = AgnesVideoBackend(api_key="k", model="agnes-video-2.0", base_url=self._AGNES_BASE)
+        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids(fail=boom):
+            poll = self._mock_agnes(router)
+            with pytest.raises(OperationalError):
+                await backend.generate(self._request(tmp_path, task_id="local-task-1"))
+        assert poll.call_count == 0
 
 
 class TestScopedCredentialRedirect:

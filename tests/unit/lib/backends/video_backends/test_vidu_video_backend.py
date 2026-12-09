@@ -632,6 +632,7 @@ class TestCatalogConsistencyAndVersionGating:
         vidu2 = catalog.get_model("vidu", "vidu2.0")
         assert vidu2 is not None
         assert vidu2.duration_resolution_constraints == {"360p": [4], "1080p": [4]}
+        assert vidu2.reference_image_durations == [4]
 
         for name, info in catalog.list_models("vidu").items():
             if info.media_type != "video":

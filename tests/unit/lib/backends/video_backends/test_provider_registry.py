@@ -92,6 +92,8 @@ def test_builtin_backend_registries_and_unknown_backend_errors() -> None:
     assert "kling" in get_video_backends()
     assert isinstance(create_video_backend("kling", auth_mode="bearer", api_key="k"), KlingVideoBackend)
     assert set(SEEDANCE_BACKENDS) <= set(get_video_backends())
+    for key, backend_cls in SEEDANCE_BACKENDS.items():
+        assert isinstance(create_video_backend(key, api_key="k", model="m"), backend_cls)
     assert "ark-agent-plan" in get_image_backends()
     assert "openai" in get_text_backends()
     assert {"ark", "agnes", "ark-agent-plan"}.isdisjoint(set(get_text_backends()))

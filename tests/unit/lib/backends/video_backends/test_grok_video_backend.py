@@ -291,9 +291,7 @@ class TestGrokVideo15Models:
         assert kwargs["image_url"].startswith("data:image/png;base64,")
         assert result.model == model
 
-    async def test_1_5_sends_end_image_as_last_frame_and_reference_route_at_720p(
-        self, video_output_path: Path, tmp_path: Path
-    ):
+    async def test_1_5_sends_end_image_as_last_frame(self, video_output_path: Path, tmp_path: Path):
         with _grok_session() as svc:
             backend = GrokVideoBackend(api_key="test-key", model="grok-imagine-video-1.5")
             await backend.generate(
@@ -306,7 +304,15 @@ class TestGrokVideo15Models:
                     resolution="720p",
                 )
             )
-            await backend.generate(
+
+        first = svc.start_calls[0]
+        assert first["image_url"].startswith("data:image/png;base64,")
+        assert first["last_frame_url"].startswith("data:image/png;base64,")
+
+    @pytest.mark.parametrize("model", ["grok-imagine-video", "grok-imagine-video-1.5"])
+    async def test_reference_only_route_succeeds_at_720p(self, video_output_path: Path, tmp_path: Path, model: str):
+        with _grok_session() as svc:
+            await GrokVideoBackend(api_key="test-key", model=model).generate(
                 VideoGenerationRequest(
                     prompt="Ref",
                     output_path=video_output_path,
@@ -316,11 +322,10 @@ class TestGrokVideo15Models:
                 )
             )
 
-        first, second = svc.start_calls
-        assert first["image_url"].startswith("data:image/png;base64,")
-        assert first["last_frame_url"].startswith("data:image/png;base64,")
-        assert second["resolution"] == "720p"
-        assert len(second["reference_image_urls"]) == 1
+        call = svc.start_calls[0]
+        assert call["model"] == model
+        assert call["resolution"] == "720p"
+        assert len(call["reference_image_urls"]) == 1
 
     @pytest.mark.parametrize(
         ("field", "expected_code"),

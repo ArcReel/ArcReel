@@ -463,7 +463,7 @@ class TestArkPollBudget:
         )
         with bind_clock(clock), pytest.raises(TimeoutError):
             await ark_backend.generate(request)
-        assert clock.now >= 7200
+        assert clock.now == request.poll_timeout_seconds
 
 
 async def _created_params(
@@ -640,6 +640,7 @@ class TestArkResumeExpiryClassification:
             (400, {"error": {"code": "TaskNotFound"}}),
             (400, {"error": {"message": "task expired"}}),
             (200, {"status": "expired"}),
+            (200, {"status": "failed", "error": "task_not_found: invalid id"}),
         ],
     )
     async def test_resume_expired_without_resubmitting(self, ark_backend, router, tmp_path, status, body):
@@ -650,15 +651,25 @@ class TestArkResumeExpiryClassification:
             )
         assert only_request(poll).headers["Authorization"] == "Bearer test-ark-key"
 
-    async def test_business_not_found_message_is_not_classified_as_resume_expired(self, ark_backend, router, tmp_path):
-        router.get(_TASKS + "/live-job").respond(
-            400, json={"error": {"code": "InvalidParameter", "message": "reference image not found in storage"}}
-        )
-        with pytest.raises(httpx2.HTTPStatusError) as ei:
+    @pytest.mark.parametrize(
+        ("status", "body", "exc_type"),
+        [
+            (
+                400,
+                {"error": {"code": "InvalidParameter", "message": "reference image not found in storage"}},
+                httpx2.HTTPStatusError,
+            ),
+            (200, {"status": "failed", "error": "content_moderation_rejected"}, RuntimeError),
+        ],
+    )
+    async def test_business_not_found_message_is_not_classified_as_resume_expired(
+        self, ark_backend, router, tmp_path, status, body, exc_type
+    ):
+        router.get(_TASKS + "/live-job").respond(status, json=body)
+        with pytest.raises(exc_type) as ei:
             await ark_backend.resume_video(
                 "live-job", VideoGenerationRequest(prompt="p", output_path=tmp_path / "v.mp4")
             )
-        assert ei.value.response.status_code == 400
         assert not isinstance(ei.value, ResumeExpiredError)
 
 

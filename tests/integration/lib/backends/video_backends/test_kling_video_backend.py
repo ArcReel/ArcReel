@@ -210,7 +210,10 @@ class TestModeAudioAndSubpathWireContracts:
         subpath, payload, result = await _run_submit(_jwt_backend(model), req)
         assert subpath == "text2video"
         assert payload["mode"] == expected_mode
-        assert payload.get("sound") == expected_sound
+        if expected_sound is None:
+            assert "sound" not in payload
+        else:
+            assert payload["sound"] == expected_sound
         assert result.generate_audio is result_audio
 
     def test_1080p_metered_as_pro_tier(self, tmp_path: Path):
@@ -472,7 +475,9 @@ class TestGenerateAuthPersistenceAndResume:
             token = sent.headers["Authorization"].removeprefix("Bearer ")
             claims = jwt.decode(token, _SECRET, algorithms=["HS256"], options={"verify_exp": False})
             assert claims["iss"] == "ak-1"
-            assert "Authorization" not in only_request(routes.download).headers
+            download = only_request(routes.download)
+            assert str(download.url) == _DOWNLOAD_URL
+            assert "Authorization" not in download.headers
 
         assert (result.provider, result.task_id, result.video_uri, result.generate_audio) == (
             PROVIDER_KLING,
