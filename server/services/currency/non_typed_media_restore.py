@@ -333,4 +333,5 @@ async def restore_non_typed_media_resource(
 __all__ = [
     "NON_TYPED_RESTORABLE_RESOURCE_TYPES",
     "restore_non_typed_media_resource",
+    "restore_non_typed_version",
 ]
