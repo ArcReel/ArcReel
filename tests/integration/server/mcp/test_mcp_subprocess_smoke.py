@@ -26,7 +26,7 @@ from server.mcp.session_mcp import (
 )
 from server.mcp.session_mcp_stdio_bridge import ENV_SESSION_MCP_TOKEN, ENV_SESSION_MCP_URL
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import Services
+from server.services.runtime import Services
 from tests.fakes import FakeConfigResolver
 
 

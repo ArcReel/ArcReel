@@ -1,11 +1,11 @@
 """AI 分集规划的 Web 入口：AI 规划分集与重新规划。
 
-「AI 规划分集」调用 :func:`server.tool_runtime.start_episode_planning`：准入（有整本源文、没有悬而未决的
+「AI 规划分集」调用 :func:`server.services.episodes.planning.start_episode_planning`：准入（有整本源文、没有悬而未决的
 重新规划候选）与 Agent 的 ``plan_episodes`` 同一个谓词，从账本推导的规划起点逐窗规划到整本源文结尾，每一窗是
 一个排队的文本任务。提交后立即返回首窗的生成批次，进度经任务事件与项目快照呈现。附加指令随任务传递，不写进项目。
 
-「从这一集开始重新规划」调用 :func:`server.tool_runtime.start_episode_replan`：逐窗生成一份候选，分集账本不动；
-生成中途停止后可以接着生成（:func:`server.tool_runtime.continue_episode_replan`）。候选的采纳与放弃见
+「从这一集开始重新规划」调用 :func:`server.services.episodes.planning.start_episode_replan`：逐窗生成一份候选，分集账本不动；
+生成中途停止后可以接着生成（:func:`server.services.episodes.planning.continue_episode_replan`）。候选的采纳与放弃见
 :mod:`lib.episode.episode_replan`。
 """
 
@@ -31,25 +31,20 @@ from lib.infra.api_errors import ApiError, ConflictError, NotFoundError, Unproce
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager
-from server.agent_toolset.envelope import json_value
 from server.http.auth import CurrentUser
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import Translator
 from server.routers.episodes.episode_management import episode_has_active_tasks
-from server.text_generation import MAX_INSTRUCTIONS_LEN
-from server.tool_runtime import (
-    CallerContext,
+from server.services.episodes.planning import (
     PlanEpisodesRequest,
-    ProjectScope,
-    Services,
-    ToolProblem,
-    ToolRequest,
     continue_episode_replan,
     episode_planning_active,
     start_episode_planning,
     start_episode_replan,
     stop_episode_planning,
 )
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolProblem, ToolRequest, json_value
+from server.text_generation import MAX_INSTRUCTIONS_LEN
 
 logger = logging.getLogger(__name__)
 

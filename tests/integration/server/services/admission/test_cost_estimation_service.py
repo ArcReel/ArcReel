@@ -1820,7 +1820,7 @@ class TestCostEstimationService:
 
     async def test_narration_reference_video_estimate_skips_unit_with_malformed_duration(self, db_factory):
         """Agent/外部编辑过的剧本可能写入非数值 ``duration_seconds``（字符串、list、dict 等）。
-        视频工具的入队预检（``server/media_tools/videos.py``）对每个 unit 单独 catch ``ValueError`` 跳过，
+        视频工具的入队预检（``server/services/media/videos.py``）对每个 unit 单独 catch ``ValueError`` 跳过，
         估算须跟随同一容错口径——一个 unit 的脏时长不能让整个项目估算 500，拖累其余正常集，
         其余正常 unit 仍要继续产生预估。
         """

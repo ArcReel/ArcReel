@@ -20,7 +20,7 @@ from server.agent_toolset.remote import remote_tools
 from server.agent_toolset.toolset import AGENT_TOOLSET
 from server.http.auth import API_KEY_PREFIX
 from server.http.auth import verify_api_key as default_verify_api_key
-from server.tool_runtime import Services
+from server.services.runtime import Services
 
 _UNPUBLISHED_ISSUER_URL = AnyHttpUrl("http://localhost/")
 

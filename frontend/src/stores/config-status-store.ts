@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { API } from "@/api";
 import type { SettingsSection } from "@/app-routes";
+import { fallbackOnNonAbort, reportNonAbortError } from "@/utils/async";
 import { useEndpointCatalogStore } from "./endpoint-catalog-store";
 
 
@@ -23,7 +24,7 @@ async function getConfigStatus(): Promise<{
     API.getProviders(),
     API.listCustomProviders(),
     API.getSystemConfig(),
-    API.getAutoBackends().catch(() => null),
+    API.getAutoBackends().catch(fallbackOnNonAbort("config-status:auto-backends", null)),
   ]);
 
   const readyProviders = providers.filter((p) => p.status === "ready");
@@ -135,7 +136,8 @@ export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
           isComplete: issues.length === 0,
           initialized: true,
         });
-      } catch {
+      } catch (err) {
+        reportNonAbortError("config-status:refresh", err);
         set({ initialized: false, availableMediaTypes: [], isEmbeddedAgentConfigured: false });
       }
       if (!get().pendingRefresh) {

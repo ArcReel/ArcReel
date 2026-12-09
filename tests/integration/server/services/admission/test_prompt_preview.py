@@ -457,17 +457,18 @@ class TestPromptPreviewTool:
     def _services(self, pm: _FakePM):
         from typing import Any, cast
 
-        from server.tool_runtime import Services
+        from server.services.runtime import Services
 
         return Services(projects=cast(Any, pm), workflow_planner=cast(Any, None), capabilities=cast(Any, None))
 
     def _scope(self, project_path: Path):
-        from server.tool_runtime import ProjectScope
+        from server.services.runtime import ProjectScope
 
         return ProjectScope(project_name="demo", data_root=project_path.parent)
 
     async def _call(self, pm: _FakePM, project_path: Path, **kwargs):
-        from server.tool_runtime import CallerContext, PromptPreviewRequest, ToolRequest, get_prompt_preview
+        from server.services.project.orientation import PromptPreviewRequest, get_prompt_preview
+        from server.services.runtime import CallerContext, ToolRequest
 
         if "item_id" in kwargs:
             kwargs["target_id"] = kwargs.pop("item_id")

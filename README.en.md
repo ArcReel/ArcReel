@@ -53,7 +53,7 @@
     </td>
     <td valign="top">
       <strong>MiniMax H3 Video Generation API | Metaso</strong><br>
-      Metaso offers cost-effective MiniMax H3 video generation: <strong>CNY 0.09/sec at 768P, CNY 0.15/sec at 2K</strong>. Native 2K, synchronized audio and video, an API compatible with the <strong>OpenAI protocol</strong>, and <strong>ComfyUI</strong> support — no GPU deployment required.<br>
+      Metaso offers cost-effective MiniMax H3 video generation backed by 8,000 GPUs — <strong>from CNY 0.01/sec at 768P and CNY 0.016/sec at 1080P</strong>. Supports direct <strong>30-second video</strong> output, an API compatible with the <strong>OpenAI protocol</strong>, and <strong>ComfyUI</strong> — cheaper than local deployment.<br>
       🎁 <a href="https://metaso.cn/minimax-h3/?s=arc">Sign up via ArcReel's exclusive link</a> to claim bonus credits and an exclusive discount.
     </td>
   </tr>

@@ -21,10 +21,11 @@ export interface ProviderCatalog {
 export function useProviderCatalog(language: string): ProviderCatalog {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [customProviders, setCustomProviders] = useState<CustomProviderInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingToken, setLoadingToken] = useState<number | null>(0);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const tokenRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const hasLoadedRef = useRef(false);
 
@@ -32,9 +33,12 @@ export function useProviderCatalog(language: string): ProviderCatalog {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const token = ++tokenRef.current;
     if (!silent) {
-      setLoading(true);
+      setLoadingToken(token);
       setError(null);
+    } else {
+      setLoadingToken((current) => (current !== null ? token : null));
     }
     try {
       const [presetRes, customRes] = await Promise.all([
@@ -53,8 +57,9 @@ export function useProviderCatalog(language: string): ProviderCatalog {
       if (!silent) setError(errMsg(err));
       return { status: "failed" };
     } finally {
-      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- 复位已在 finally 中；被作废的一轮把复位交给接管方，否则会灭掉接管方的加载态
-      if (!controller.signal.aborted) setLoading(false);
+      if (tokenRef.current === token) {
+        setLoadingToken((current) => (current === token || current === 0 ? null : current));
+      }
     }
   }, []);
 
@@ -69,5 +74,5 @@ export function useProviderCatalog(language: string): ProviderCatalog {
     return () => abortRef.current?.abort();
   }, [reloadKey, language, load]);
 
-  return { providers, customProviders, loading, error, reload, refresh };
+  return { providers, customProviders, loading: loadingToken !== null, error, reload, refresh };
 }

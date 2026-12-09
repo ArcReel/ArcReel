@@ -296,7 +296,7 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             SessionMCPLoopbackServer,
             SessionMCPTokenRegistry,
         )
-        from server.tool_runtime import CallerContext, ProjectScope
+        from server.services.runtime import CallerContext, ProjectScope
 
         token_registry = SessionMCPTokenRegistry()
         host = SessionMCPHost(registry=token_registry)

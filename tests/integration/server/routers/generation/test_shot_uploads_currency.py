@@ -20,14 +20,14 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
-from server.media_tools.storyboards import GenerateStoryboardsRequest, generate_storyboards
 from server.routers.assets import asset_sheets
 from server.routers.generation import reference_videos, shot_uploads
 from server.routers.projects import versions as versions_router
 from server.services.currency import upload_finalize
+from server.services.media.storyboards import GenerateStoryboardsRequest, generate_storyboards
 from server.services.project.workflow_planner import WorkflowPlanner
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
 from server.services.tasks import generation_tasks, reference_video_tasks
-from server.tool_runtime import CallerContext, ProjectScope, Services, ToolRequest
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 

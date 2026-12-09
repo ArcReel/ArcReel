@@ -3,7 +3,7 @@ import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { API } from "@/api";
-import { errMsg, voidCall } from "@/utils/async";
+import { errMsg, reportNonAbortError, voidCall } from "@/utils/async";
 import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { ProviderPolicyNotice } from "@/components/shared/model-config/ProviderPolicyNotice";
 import { PROVIDER_POLICY_NOTICES } from "@/components/shared/model-config/providerPolicyNotices";
@@ -240,7 +240,11 @@ export function ProviderDetail({ providerId, initialModelId, channels, onSelectC
 
   const handleCredentialChanged = useCallback(() => {
     onSaved?.();
-    voidCall(refetchDetail().catch(() => undefined));
+    voidCall(
+      refetchDetail().catch((err: unknown) => {
+        reportNonAbortError("provider-detail:refetch", err);
+      }),
+    );
   }, [onSaved, refetchDetail]);
 
   const source = useMemo<DetailValues>(
@@ -261,8 +265,9 @@ export function ProviderDetail({ providerId, initialModelId, channels, onSelectC
         try {
           const updated = await refetchDetail();
           if (updated) advanced = advancedValues(updated);
-        } catch {
+        } catch (err) {
           // 详情停在旧值即可
+          reportNonAbortError("provider-detail:refetch-after-save", err);
         }
       }
       if (value.multiplier === saved.multiplier) return { multiplier: value.multiplier, advanced };

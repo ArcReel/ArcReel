@@ -1,0 +1,256 @@
+import { describe, expect, it } from "vitest";
+import { ApiRequestError } from "@/api/errors";
+import {
+  buildDraftSessionConfigArg,
+  buildOptimisticBranchSession,
+  buildOptimisticNewSession,
+  configErrorDetail,
+  createConfigRevisionTracker,
+  defaultsResponseToConfig,
+  getLastSessionId,
+  getPendingApprovalFromEvent,
+  getPendingQuestionFromEvent,
+  isQueuedMessage,
+  lastEntrySeq,
+  mergeSessionMetaWithConfig,
+  parseContextUsage,
+  parseSessionStatus,
+  saveLastSessionId,
+  sessionMetaToConfig,
+} from "./protocol";
+
+describe("assistant-session protocol (zero-mock pure projections)", () => {
+  it("parses and clamps context usage snapshots and rejects malformed payloads", () => {
+    expect(parseContextUsage(null)).toBeNull();
+    expect(parseContextUsage({ source: "unknown", used_tokens: 10 })).toBeNull();
+    expect(parseContextUsage({ source: "sdk_context_usage", used_tokens: -1 })).toBeNull();
+
+    expect(
+      parseContextUsage({
+        source: "sdk_context_usage",
+        model: " claude-sonnet ",
+        used_tokens: 1234.6,
+        max_tokens: 10000.2,
+        percentage: 140,
+        updated_at: "2026-12-09T00:00:00Z",
+      }),
+    ).toEqual({
+      source: "sdk_context_usage",
+      model: "claude-sonnet",
+      used_tokens: 1235,
+      max_tokens: 10000,
+      percentage: 100,
+      updated_at: "2026-12-09T00:00:00Z",
+    });
+
+    expect(
+      parseContextUsage({
+        source: "main_turn_fallback",
+        used_tokens: 500,
+        max_tokens: 0,
+        percentage: 50,
+      }),
+    ).toEqual({
+      source: "main_turn_fallback",
+      model: null,
+      used_tokens: 500,
+      max_tokens: null,
+      percentage: null,
+      updated_at: null,
+    });
+  });
+
+  it("projects session metadata and defaults responses into AgentSessionConfig", () => {
+    const config = sessionMetaToConfig({
+      source_kind: "provider",
+      engine_kind: "claude",
+      connection_id: 7,
+      provider_id: "anthropic",
+      credential_type: "builtin",
+      credential_id: 3,
+      wire_protocol: "anthropic",
+      model: "claude-sonnet-4",
+      reasoning_effort: "high",
+      permission_mode: "approval-required",
+      reasoning_efforts_known: true,
+      allowed_reasoning_efforts: ["low", "high", "bogus"],
+    });
+    expect(config).toMatchObject({
+      source_kind: "provider",
+      engine_kind: "claude",
+      connection_id: 7,
+      provider_id: "anthropic",
+      credential_type: "builtin",
+      credential_id: 3,
+      wire_protocol: "anthropic",
+      model: "claude-sonnet-4",
+      reasoning_effort: "high",
+      permission_mode: "approval-required",
+      allowed_reasoning_efforts: ["low", "high"],
+      hide_reasoning_effort: false,
+    });
+
+    const hidden = sessionMetaToConfig({
+      reasoning_efforts_known: true,
+      allowed_reasoning_efforts: [],
+    });
+    expect(hidden.hide_reasoning_effort).toBe(true);
+    expect(hidden.permission_mode).toBe("full-access");
+
+    const fromDefaults = defaultsResponseToConfig({
+      source_kind: "direct",
+      engine_kind: "codex",
+      connection_id: 2,
+      model: "gpt-5",
+      reasoning_effort: "medium",
+      permission_mode: "auto-accept-edits",
+      reasoning_efforts_known: true,
+      allowed_reasoning_efforts: ["medium"],
+      hide_reasoning_effort: false,
+    });
+    expect(fromDefaults.permission_mode).toBe("auto-accept-edits");
+    expect(fromDefaults.connection_missing).toBe(false);
+    expect(fromDefaults.archived_readonly).toBe(false);
+  });
+
+  it("omits draft session config arg when only defaults are set, and includes explicit overrides", () => {
+    expect(buildDraftSessionConfigArg(null)).toBeUndefined();
+    expect(buildDraftSessionConfigArg(sessionMetaToConfig({}))).toBeUndefined();
+
+    const custom = sessionMetaToConfig({
+      source_kind: "provider",
+      provider_id: "openai",
+      model: "gpt-5",
+      reasoning_effort: "high",
+      permission_mode: "full-access",
+    });
+    expect(buildDraftSessionConfigArg(custom)).toEqual({
+      source_kind: "provider",
+      provider_id: "openai",
+      model: "gpt-5",
+      reasoning_effort: "high",
+      permission_mode: "full-access",
+    });
+  });
+
+  it("tracks config revisions monotonically within an epoch and resets on epoch change", () => {
+    const tracker = createConfigRevisionTracker();
+    expect(tracker.accept("epoch-1", 2)).toBe(true);
+    expect(tracker.accept("epoch-1", 1)).toBe(false);
+    expect(tracker.accept("epoch-1", 2)).toBe(true);
+    expect(tracker.accept("epoch-2", 1)).toBe(true);
+    expect(tracker.accept("epoch-2", 0)).toBe(false);
+    tracker.reset();
+    expect(tracker.accept("epoch-2", 0)).toBe(true);
+  });
+
+  it("builds optimistic new and branched session metadata and merges config updates", () => {
+    const now = "2026-12-09T00:00:00Z";
+    const created = buildOptimisticNewSession("demo", "s-new", "   ", null, "Image message", now);
+    expect(created).toMatchObject({
+      id: "s-new",
+      project_name: "demo",
+      title: "Image message",
+      status: "running",
+      permission_mode: "full-access",
+      created_at: now,
+    });
+
+    const origin = { ...created, id: "s-1", title: "第一集", created_at: "2026-01-01T00:00:00Z" };
+    const rewritten = buildOptimisticBranchSession("demo", "s-2", origin, null, true, now);
+    expect(rewritten.created_at).toBe("2026-01-01T00:00:00Z");
+    const summarized = buildOptimisticBranchSession("demo", "s-3", origin, null, false, now);
+    expect(summarized.created_at).toBe(now);
+
+    const nextConfig = sessionMetaToConfig({ model: "claude-opus", permission_mode: "approval-required" });
+    const merged = mergeSessionMetaWithConfig(origin, nextConfig, null, true);
+    expect(merged.model).toBe("claude-opus");
+    expect(merged.permission_mode).toBe("approval-required");
+    expect(merged.context_usage).toBeNull();
+  });
+
+  it("extracts diagnostic details and validates SSE event payloads", () => {
+    expect(configErrorDetail(new Error("plain"))).toBeNull();
+    expect(configErrorDetail(new ApiRequestError("fail", undefined, 502, { raw_detail: "  SDK boom  " }))).toBe(
+      "SDK boom",
+    );
+
+    expect(isQueuedMessage({ id: "m1", content: [], state: "queued" })).toBe(true);
+    expect(isQueuedMessage({ id: "m1", content: "bad", state: "queued" })).toBe(false);
+
+    expect(parseSessionStatus("running")).toBe("running");
+    expect(parseSessionStatus("completed")).toBe("completed");
+    expect(parseSessionStatus("bogus")).toBeNull();
+    expect(parseSessionStatus(42)).toBeNull();
+
+    expect(
+      getPendingQuestionFromEvent({
+        question_id: "q1",
+        questions: [
+          {
+            header: "Shot",
+            question: "Pick one?",
+            options: [{ label: "A", description: "First" }],
+            multiSelect: true,
+          },
+        ],
+      }),
+    ).toEqual({
+      question_id: "q1",
+      questions: [
+        {
+          header: "Shot",
+          question: "Pick one?",
+          options: [{ label: "A", description: "First" }],
+          multiSelect: true,
+        },
+      ],
+    });
+    expect(
+      getPendingQuestionFromEvent({
+        question_id: "q-free",
+        questions: [{ question: "What should the title be?", header: "Title" }],
+      }),
+    ).toEqual({
+      question_id: "q-free",
+      questions: [
+        {
+          header: "Title",
+          question: "What should the title be?",
+          options: [],
+          multiSelect: false,
+        },
+      ],
+    });
+    expect(getPendingQuestionFromEvent({ question_id: "q1", questions: [{ question: 123, options: [] }] })).toBeNull();
+    expect(
+      getPendingQuestionFromEvent({ question_id: "q1", questions: [{ question: "Bad options", options: "yes" }] }),
+    ).toBeNull();
+    expect(
+      getPendingQuestionFromEvent({
+        question_id: "q1",
+        questions: [{ question: "Bad option", options: [{ description: "no label" }] }],
+      }),
+    ).toBeNull();
+    expect(getPendingQuestionFromEvent({ question_id: "q1" })).toBeNull();
+
+    expect(getPendingApprovalFromEvent({ approval_id: "a1", tool_name: "Bash" })).toMatchObject({
+      approval_id: "a1",
+      tool_name: "Bash",
+      category: "generic",
+    });
+    expect(getPendingApprovalFromEvent({ approval_id: "a1" })).toBeNull();
+
+    expect(lastEntrySeq([])).toBe(-1);
+    expect(lastEntrySeq([{ seq: 0, type: "user", content: [] }, { seq: 4, type: "assistant", content: [] }])).toBe(4);
+  });
+
+  it("persists last session id per project and recovers cleanly from corrupt storage", () => {
+    window.localStorage.setItem("arcreel:lastSessionByProject", "{not-json");
+    expect(getLastSessionId("demo")).toBeNull();
+
+    saveLastSessionId("demo", "session-9");
+    expect(getLastSessionId("demo")).toBe("session-9");
+    expect(getLastSessionId("other")).toBeNull();
+  });
+});

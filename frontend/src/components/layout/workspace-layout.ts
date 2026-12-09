@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { WORKSPACE_ROUTE_EPISODES } from "@/app-routes";
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 
 export const SIDEBAR_RAIL_WIDTH = 56;
 export const SIDEBAR_MIN_WIDTH = 200;
@@ -16,37 +17,21 @@ export function clampSidebarWidth(value: number): number {
   return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)));
 }
 
-function readStorage(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // localStorage 不可用时只保留内存值
-  }
-}
-
 export function readSidebarWidth(): number {
-  const raw = readStorage(SIDEBAR_WIDTH_STORAGE_KEY);
+  const raw = safeLocalStorageGet(SIDEBAR_WIDTH_STORAGE_KEY);
   return raw ? clampSidebarWidth(parseInt(raw, 10)) : SIDEBAR_DEFAULT_WIDTH;
 }
 
 export function persistSidebarWidth(width: number): void {
-  writeStorage(SIDEBAR_WIDTH_STORAGE_KEY, String(clampSidebarWidth(width)));
+  safeLocalStorageSet(SIDEBAR_WIDTH_STORAGE_KEY, String(clampSidebarWidth(width)));
 }
 
 export function readSidebarCollapsed(): boolean {
-  return readStorage(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+  return safeLocalStorageGet(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
 }
 
 export function persistSidebarCollapsed(collapsed: boolean): void {
-  writeStorage(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
+  safeLocalStorageSet(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
 }
 
 export function sidebarAutoCollapseReason(location: string, compact: boolean): "compact" | "episodes" | null {

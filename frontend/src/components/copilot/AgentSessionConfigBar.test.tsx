@@ -129,6 +129,7 @@ describe("AgentCopilot session config switcher", () => {
       respondApproval: vi.fn().mockResolvedValue(undefined),
       interrupt: vi.fn().mockResolvedValue(undefined),
       createNewSession: vi.fn(),
+      retrySessionList: vi.fn().mockResolvedValue(undefined),
       switchSession: vi.fn().mockResolvedValue(undefined),
       deleteSession: vi.fn().mockResolvedValue(true),
       withdrawQueuedMessage: vi.fn().mockResolvedValue(undefined),

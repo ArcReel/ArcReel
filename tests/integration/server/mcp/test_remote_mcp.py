@@ -43,7 +43,8 @@ from server.mcp.remote_mcp import (
     remote_mcp_app,
 )
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import Services, TextGenerationResult
+from server.services.runtime import Services
+from server.text_generation import TextGenerationResult
 from tests.factories import install_current_video, make_test_clip, register_project_sources
 from tests.fakes import FakeConfigResolver, refuse_resume_execution
 from tests.integration.server.agent_tool_support import ToolHarness
@@ -358,7 +359,7 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
 ) -> None:
     from unittest.mock import AsyncMock
 
-    from server import tool_runtime
+    from server.services.project import orientation as orientation_service
     from server.services.project import script_review as script_review_service
 
     monkeypatch.setattr(
@@ -367,7 +368,7 @@ async def test_remote_mcp_returns_typed_workflow_plan_and_rejects_bad_project(
         AsyncMock(return_value=[4, 6]),
     )
     monkeypatch.setattr(
-        tool_runtime,
+        orientation_service,
         "resolve_agent_video_capabilities",
         AsyncMock(
             return_value={

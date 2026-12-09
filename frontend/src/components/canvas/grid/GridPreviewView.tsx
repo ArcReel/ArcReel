@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
+import { reportNonAbortError } from "@/utils/async";
 import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
@@ -134,7 +135,9 @@ export function GridPreviewView({
       .then((cap) => {
         if (!controller.signal.aborted) setLoaded({ scope, capability: cap });
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        reportNonAbortError("grid-preview:get-capability", err, controller.signal);
+      });
     return () => controller.abort();
   }, [projectName, episode, scriptFile, scope, segments, gridsRevision]);
 
@@ -146,7 +149,9 @@ export function GridPreviewView({
         if (controller.signal.aborted) return;
         setGrids(data);
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        reportNonAbortError("grid-preview:list-grids", err, controller.signal);
+      });
     return () => controller.abort();
   }, [projectName, gridsRevision]);
 

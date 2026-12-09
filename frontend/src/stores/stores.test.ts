@@ -90,6 +90,21 @@ describe("stores", () => {
     app.invalidateAllEntities();
     expect(app.getEntityRevision("segment:S1")).toBe(2);
     expect(app.getEntityRevision("clue:missing")).toBe(1);
+
+    expect(useAppStore.getState().capabilitiesRevision).toBe(0);
+    app.invalidateCapabilities();
+    expect(useAppStore.getState().capabilitiesRevision).toBe(1);
+
+    expect(useAppStore.getState().promptAuthoringRequest).toBeNull();
+    app.openPromptAuthoring({ projectName: "demo", episode: 1, scope: "current", currentEntryId: "S1" });
+    expect(useAppStore.getState().promptAuthoringRequest).toEqual({
+      projectName: "demo",
+      episode: 1,
+      scope: "current",
+      currentEntryId: "S1",
+    });
+    app.closePromptAuthoring();
+    expect(useAppStore.getState().promptAuthoringRequest).toBeNull();
   });
 
   it("updates projects store fields", () => {

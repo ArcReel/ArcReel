@@ -69,7 +69,7 @@ from server.agent_toolset.toolset import (
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, WorkflowPlanner
-from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
 

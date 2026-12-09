@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from server.agent_toolset.declaration import READ_CHECK, Exempt, ToolDeclaration
-from server.tool_runtime import (
+from server.services.project.orientation import (
     ModelCapabilitiesRequest,
     PromptPreviewRequest,
     get_model_capabilities,

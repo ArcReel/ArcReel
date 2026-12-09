@@ -154,7 +154,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
     from server.agent_runtime.message_serialization import utc_now_iso
     from server.routers.agent.agent_config import get_driver_registry
     from server.services.tasks.generation_tasks import voice_sample_resource_id
-    from server.tool_runtime import execute_queued_text_task
+    from server.services.tasks.text_tasks import execute_queued_text_task
 
     releases: dict[str, asyncio.Future[str]] = {}
     script_plan_register_gates: dict[str, tuple[threading.Event, threading.Event]] = {}

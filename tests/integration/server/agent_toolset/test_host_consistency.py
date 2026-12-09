@@ -71,17 +71,9 @@ from server.mcp.session_mcp import (
     SessionMCPTokenGrant,
     build_session_mcp_server,
 )
+from server.services.media.batch_submission import GenerationBatchToolRequest, get_generation_batch
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import (
-    CallerContext,
-    GenerationBatchToolRequest,
-    ProjectScope,
-    Services,
-    ToolOutcome,
-    ToolProblem,
-    ToolRequest,
-    get_generation_batch,
-)
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 from tests.factories import install_current_video, make_test_clip
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")

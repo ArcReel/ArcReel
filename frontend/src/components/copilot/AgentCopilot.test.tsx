@@ -107,6 +107,7 @@ describe("AgentCopilot", () => {
   const answerQuestion = vi.fn().mockResolvedValue(undefined);
   const interrupt = vi.fn().mockResolvedValue(undefined);
   const createNewSession = vi.fn();
+  const retrySessionList = vi.fn().mockResolvedValue(undefined);
   const switchSession = vi.fn().mockResolvedValue(undefined);
   const deleteSession = vi.fn().mockResolvedValue(true);
   const withdrawQueuedMessage = vi.fn().mockResolvedValue(undefined);
@@ -129,6 +130,7 @@ describe("AgentCopilot", () => {
       respondApproval: vi.fn().mockResolvedValue(undefined),
       interrupt,
       createNewSession,
+      retrySessionList,
       switchSession,
       deleteSession,
       withdrawQueuedMessage,
@@ -151,6 +153,24 @@ describe("AgentCopilot", () => {
     act(() => useAssistantStore.getState().setStartupFailure(failure, "summary_branch"));
     expect(screen.getByRole("alert")).toBeVisible();
     expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
+  });
+
+  it("renders session list retry independently from send errors", async () => {
+    const user = userEvent.setup();
+    useAssistantStore.setState({
+      sessionListError: "会话列表加载失败，请重试",
+      error: "发送失败",
+    });
+    render(<AgentCopilot />);
+
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent("会话列表加载失败，请重试");
+    await user.click(within(alerts[0]).getByRole("button", { name: "重试" }));
+    expect(retrySessionList).toHaveBeenCalledTimes(1);
+
+    expect(alerts[1]).toHaveTextContent("发送失败");
+    expect(within(alerts[1]).queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
   });
 
   describe("questions", () => {
