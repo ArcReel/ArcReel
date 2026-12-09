@@ -953,12 +953,14 @@ class ClaudeCodeDriver:
         try:
             ver_out = await _probe_output(resolved, "--version", env=env, deadline_seconds=5)
             cli_version = ver_out.decode("utf-8", errors="replace").strip() or None
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError) as exc:
+            logger.debug("Claude CLI --version probe failed for %s: %s", resolved, exc)
             cli_version = None
 
         try:
             stdout = await _probe_output(resolved, "auth", "status", "--json", env=env, deadline_seconds=10)
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError) as exc:
+            logger.debug("Claude CLI auth status probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
                 engine_kind="claude_code",
                 cli_installed=True,

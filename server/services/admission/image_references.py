@@ -55,7 +55,8 @@ async def i2i_uses_external_image_url(project: Mapping[str, Any]) -> bool:
 
     try:
         target = await ImageRuntime(ConfigResolver(async_session_factory)).resolve(dict(project), None, bucket="i2i")
-    except Exception:
+    except (ValueError, LookupError, RuntimeError) as exc:
+        logging.getLogger(__name__).debug("i2i external image URL check skipped: %s", exc)
         return False
     return image_spec_uses_image_url(target.spec, "reference_images")
 

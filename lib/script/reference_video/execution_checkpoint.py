@@ -606,7 +606,7 @@ async def _stage_provider_media(
             await _await_uninterruptibly(staging_task)
             published = True
         except BaseException:
-            pass
+            logger.debug("provider media staging failed while draining cancellation task_id=%s", task_id, exc_info=True)
         if published:
             cleanup_task = asyncio.create_task(asyncio.to_thread(cleanup_staged_provider_media, project_path, task_id))
             try:

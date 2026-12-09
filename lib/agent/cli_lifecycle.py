@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import logging
 import os
 import platform
 import re
@@ -21,6 +22,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from lib.infra.data_root_layout import DataRootLayout
+
+logger = logging.getLogger(__name__)
 
 CliResolutionSource = Literal["explicit", "managed", "path", "none"]
 CliInstallChannel = Literal["managed", "native_updater", "homebrew", "npm", "pnpm", "bun", "unknown", "none"]
@@ -270,7 +273,8 @@ def read_managed_current(
         version = str(pointer["version"])
         exec_rel = str(pointer["executable"])
         receipt_rel = str(pointer["receipt"])
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.debug("ignoring invalid managed CLI pointer %s: %s", pointer_path, exc)
         return None
 
     if not _VERSION_SAFE_RE.fullmatch(version):
@@ -284,7 +288,8 @@ def read_managed_current(
         return None
     try:
         receipt = ManagedInstallReceipt.from_dict(json.loads(receipt_path.read_text(encoding="utf-8")))
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.debug("ignoring invalid managed CLI receipt %s: %s", receipt_path, exc)
         return None
     if receipt.engine_kind != engine_kind or receipt.version != version or not _SHA256_RE.fullmatch(receipt.sha256):
         return None
@@ -328,7 +333,8 @@ def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
             )
             if proc.returncode == 0 and proc.stdout.strip():
                 _LOGIN_SHELL_PATH_CACHE = proc.stdout.strip()
-        except Exception:
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("login shell PATH probe failed for %s: %s", shell, exc)
             _LOGIN_SHELL_PATH_CACHE = None
         return _LOGIN_SHELL_PATH_CACHE
 

@@ -487,7 +487,8 @@ def _enabled_agent_drivers() -> frozenset[str] | None:
         from server.routers.agent.assistant import get_assistant_service
 
         return get_assistant_service().session_manager.drivers.engine_kinds
-    except Exception:
+    except (RuntimeError, AttributeError) as exc:
+        logger.debug("agent driver registry unavailable while building system config: %s", exc)
         return None
 
 

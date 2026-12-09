@@ -200,7 +200,8 @@ def detect_local_arcreel_mcp_shadows(project_cwd: Path, agent_dir: Path | None =
             continue
         try:
             parsed = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            logger.debug("skipping unreadable pi MCP config %s: %s", path, exc)
             continue
         if not isinstance(parsed, dict):
             continue
@@ -755,6 +756,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         except asyncio.CancelledError:
             raise
         except Exception:
+            logger.warning("pi extension_ui handler failed req_id=%s", req_id, exc_info=True)
             with contextlib.suppress(EngineError, OSError, RuntimeError):
                 await self._write_json_line({"type": "extension_ui_response", "id": req_id, "cancelled": True})
 

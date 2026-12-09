@@ -450,8 +450,10 @@ class TrialRunManager:
         if run.status in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
             return False
         for write in list(self._response_writes.get(run_id, ())):
-            with contextlib.suppress(Exception):
+            try:
                 await write
+            except (OSError, asyncio.CancelledError, RuntimeError) as exc:
+                logger.debug("ignoring cancelled trial run response write failure run_id=%s: %s", run_id, exc)
         try:
             if run.api_call_id is not None:
                 await self._ledger.resume_cancelled(call_id=run.api_call_id)

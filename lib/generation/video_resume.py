@@ -52,7 +52,8 @@ def _task_may_hold_remote_freeze_refs(task: dict[str, Any]) -> bool:
         return False
     try:
         checkpoint = load_task_video_checkpoint(task)
-    except Exception:
+    except (ValueError, KeyError, TypeError) as exc:
+        logger.debug("invalid video checkpoint for task_id=%s: %s", task.get("task_id"), exc)
         return False
     return any(item.storage is not None for item in checkpoint.media)
 

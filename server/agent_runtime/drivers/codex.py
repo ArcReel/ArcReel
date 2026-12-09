@@ -1644,7 +1644,8 @@ class CodexDriver:
         cli_version = await _probe_version(resolved, env)
         try:
             acct_res, limits_res, reported_home = await _run_codex_rpc_probe(resolved, env=env)
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError, RuntimeError) as exc:
+            logger.debug("Codex RPC auth probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
                 engine_kind="codex",
                 cli_installed=True,

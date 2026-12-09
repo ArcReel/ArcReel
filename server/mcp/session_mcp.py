@@ -689,11 +689,15 @@ class SessionMCPLoopbackServer:
                         await serve_task
                 except TimeoutError:
                     serve_task.cancel()
-                    with contextlib.suppress(BaseException):
+                    try:
                         await serve_task
+                    except asyncio.CancelledError, OSError, RuntimeError:
+                        logger.debug("session MCP loopback task cancelled on shutdown timeout", exc_info=True)
                 except BaseException:
-                    with contextlib.suppress(BaseException):
+                    try:
                         await serve_task
+                    except BaseException:
+                        logger.debug("session MCP loopback task exited with error on shutdown", exc_info=True)
                 finally:
                     sock.close()
                     self._socket = None

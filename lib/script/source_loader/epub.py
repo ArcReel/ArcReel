@@ -6,10 +6,12 @@ EPUB 是 zip 包（OCF）：``META-INF/container.xml`` 指向 OPF 包文档，OP
 """
 
 import codecs
+import logging
 import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
@@ -183,7 +185,16 @@ def _read_book(archive: _Archive) -> list[tuple[str | None, bytes]]:
     for parse_titles, toc_path in sources:
         try:
             parse_titles(archive, toc_path, by_path)
-        except Exception:
+        except (
+            _EpubFormatError,
+            ET.ParseError,
+            LookupError,
+            ValueError,
+            OSError,
+            zipfile.BadZipFile,
+            zlib.error,
+        ) as exc:
+            logging.getLogger(__name__).debug("skipping unreadable EPUB TOC %s: %s", toc_path, exc)
             continue
 
     chapters: list[tuple[str | None, bytes]] = []

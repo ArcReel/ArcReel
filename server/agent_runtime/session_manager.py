@@ -1790,6 +1790,7 @@ class SessionManager:
                         if not same_permission:
                             await managed.handle.set_permission_mode(meta.permission_mode)
                     except BaseException:
+                        logger.warning("hot config switch rollback failed session_id=%s", session_id, exc_info=True)
                         await self.close_session(session_id, reason="hot switch rollback failed")
                     if not isinstance(exc, Exception):
                         raise

@@ -1591,7 +1591,8 @@ class AcpEngineDriver:
                 text = ver_out.decode("utf-8", errors="replace").strip()
                 if text:
                     cli_version = text.splitlines()[0].strip()[:120]
-            except Exception:
+            except (OSError, TimeoutError, ValueError) as exc:
+                logger.debug("ACP --version probe failed for %s: %s", resolved_exe, exc)
                 cli_version = None
 
         tmp_dir_holder: list[str] = []
@@ -1687,7 +1688,8 @@ class AcpEngineDriver:
                     state_dir=state_dir,
                     available_models=list(post_features.available_models),
                 )
-            except Exception:
+            except (OSError, TimeoutError, ValueError, RuntimeError, EngineError) as exc:
+                logger.debug("ACP auth probe failed for %s: %s", resolved_exe, exc)
                 return EngineAuthProbe(
                     engine_kind="acp",
                     cli_installed=True,

@@ -224,7 +224,8 @@ def is_definite_external_submit_rejection(exc: BaseException) -> bool:
             code_name = getattr(grpc_code, "name", None)
             if isinstance(code_name, str):
                 return code_name in _DEFINITE_GRPC_REJECTION_CODES
-        except Exception:
+        except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            logger.debug("ignoring non-gRPC code() failure during rejection check: %s", exc)
             return False
     return False
 

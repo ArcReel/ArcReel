@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -28,7 +29,7 @@ from sqlalchemy import select
 
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.sqlite_history import SQLiteHistory
-from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
@@ -391,7 +392,10 @@ def _enumerate_project_directory(
                 try:
                     snapshot_path = VersionManager.resolve_snapshot_path(project_dir, resource_type, file_rel)
                     local_candidates.append(snapshot_path)
-                except Exception:
+                except UnmanagedSnapshotPathError as exc:
+                    logging.getLogger(__name__).warning(
+                        "skipping unmanaged remote snapshot path %s/%s: %s", resource_type, file_rel, exc
+                    )
                     continue
                 formal_rel: str | None = None
                 if current_version == version_num:
