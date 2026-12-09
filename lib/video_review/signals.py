@@ -179,7 +179,7 @@ async def detect_signals(video_path: Path, frame_times: Sequence[float]) -> Vide
         )
     )
     args = [
-        ffmpeg_executable(),
+        await asyncio.to_thread(ffmpeg_executable),
         "-hide_banner",
         "-nostdin",
         "-nostats",

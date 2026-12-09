@@ -927,19 +927,27 @@ class TestProjectEventService:
     @pytest.mark.asyncio
     async def test_subscribe_cancellation_cleans_up_subscriber(self, tmp_path, monkeypatch):
         """客户端在首次扫描期间断开 → _subscribe 被取消 → 订阅者与 watch task 不泄漏。"""
+        import threading
+
+        import server.services.project.project_events as project_events_module
+
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
 
         service = ProjectEventService(tmp_path, poll_interval=0.05)
         await service.start()
 
+        loop = asyncio.get_running_loop()
         watch_started = asyncio.Event()
+        release_scan = threading.Event()
+        original_stamp = project_events_module.project_input_stamp
 
-        async def _never_ready(project_name, channel):
-            watch_started.set()
-            await asyncio.Future()
+        def _blocked_stamp(project_manager, name):
+            loop.call_soon_threadsafe(watch_started.set)
+            release_scan.wait(timeout=5)
+            return original_stamp(project_manager, name)
 
-        monkeypatch.setattr(service, "_watch_project", _never_ready)
+        monkeypatch.setattr(project_events_module, "project_input_stamp", _blocked_stamp)
 
         async def subscribe():
             async with service.stream_events("demo"):
@@ -958,9 +966,11 @@ class TestProjectEventService:
                 await task
 
             assert "demo" not in service._channels
+            release_scan.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(watch_task, timeout=5)
         finally:
+            release_scan.set()
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             await service.shutdown()
@@ -976,34 +986,37 @@ class TestProjectEventService:
         service = ProjectEventService(tmp_path, poll_interval=1.0)
         await service.start()
 
+        import server.services.project.project_events as project_events_module
+
         entered_cancel = asyncio.Event()
         allow_exit = asyncio.Event()
         stop_task: asyncio.Task | None = None
+        real_wait_for = asyncio.wait_for
 
         try:
 
-            async def _controlled_watch(project_name, channel):
-                channel.ready_event.set()
+            async def _paused_cancel_wait_for(awaitable, *args, **kwargs):
                 try:
-                    await asyncio.sleep(3600)
+                    return await real_wait_for(awaitable, *args, **kwargs)
                 except asyncio.CancelledError:
-                    entered_cancel.set()
-                    await allow_exit.wait()
+                    if not entered_cancel.is_set():
+                        entered_cancel.set()
+                        await allow_exit.wait()
                     raise
 
-            monkeypatch.setattr(service, "_watch_project", _controlled_watch)
+            monkeypatch.setattr(project_events_module.asyncio, "wait_for", _paused_cancel_wait_for)
 
             _sse_a, queue_a, _snap_a = await service._subscribe("demo")
             old_channel = service._channels["demo"]
             old_watch_task = old_channel.task
 
             stop_task = asyncio.create_task(service._unsubscribe("demo", queue_a))
-            await asyncio.wait_for(entered_cancel.wait(), timeout=1.0)
+            await real_wait_for(entered_cancel.wait(), timeout=1.0)
 
             _sse_b, queue_b, _snap_b = await service._subscribe("demo")
 
             allow_exit.set()
-            await asyncio.wait_for(stop_task, timeout=1.0)
+            await real_wait_for(stop_task, timeout=1.0)
 
             assert "demo" in service._channels
             assert service._channels["demo"] is not old_channel

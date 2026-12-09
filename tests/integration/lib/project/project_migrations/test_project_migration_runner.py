@@ -353,13 +353,15 @@ def test_zip_preflight_rejects_malformed_or_duplicate_project_json_before_extrac
         for arcname, payload in entries:
             zf.writestr(arcname, payload)
 
+    import shutil
+
     pm = ProjectManager(tmp_path / "data")
     service = ProjectArchiveService(pm)
 
     def _forbid_extract(*_args, **_kwargs):
         raise AssertionError("extraction must not run when preflight fails")
 
-    monkeypatch.setattr(service, "_extract_archive_root", _forbid_extract)
+    monkeypatch.setattr(shutil, "copyfileobj", _forbid_extract)
 
     with pytest.raises(ProjectArchiveValidationError) as excinfo:
         service.import_project_archive(archive_path)

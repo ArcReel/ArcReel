@@ -753,23 +753,35 @@ def test_video_swapped_after_admission_is_judged_by_the_newer_observation(
     os.utime(project_path / MANIFEST_FILENAME, ns=(0, 0))
     outside = tmp_path / "outside.mp4"
     shutil.copyfile(project_path / video_path, outside)
-    original_inspect = ProjectArtifactManifestAdapter.inspect_artifact
-    swapped: list[str] = []
+    formal = project_path / video_path
+    original_open = os.open
+    original_close = os.close
+    first_video_fd: int | None = None
+    swapped = False
 
-    def _inspect_then_swap(self: ProjectArtifactManifestAdapter, relative_path: str) -> Any:
-        observation = original_inspect(self, relative_path)
-        if relative_path == video_path and not swapped:
-            swapped.append(relative_path)
-            formal = project_path / video_path
+    def _observe_open(target: Any, *args: Any, **kwargs: Any) -> int:
+        nonlocal first_video_fd
+        fd = original_open(target, *args, **kwargs)
+        if first_video_fd is None and not swapped and Path(os.fsdecode(target)).name == formal.name:
+            first_video_fd = fd
+        return fd
+
+    def _close_then_swap(fd: int) -> None:
+        nonlocal first_video_fd, swapped
+        original_close(fd)
+        if fd == first_video_fd and not swapped:
+            first_video_fd = None
+            swapped = True
             formal.unlink()
             if swap == "symlinked":
                 formal.symlink_to(outside)
-        return observation
 
     resolver = ArtifactCurrencyResolver(project_path)
-    monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact", _inspect_then_swap)
+    monkeypatch.setattr(os, "open", _observe_open)
+    monkeypatch.setattr(os, "close", _close_then_swap)
 
     assert resolver.compare(key, artifact_path=video_path).status is expected
+    assert swapped
 
 
 def test_verified_versions_parses_do_not_grow_with_the_episode_count(

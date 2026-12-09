@@ -2777,14 +2777,16 @@ def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
     atomic_write_json(manifest_path, manifest)
     pm.update_project("demo", lambda project: project.update(episodes=ledger))
 
-    script_reads = []
-    snapshot = ProjectArtifactManifestAdapter.inspect_artifact_snapshot
+    script_reads: list[str] = []
+    original_open = os.open
 
-    def observed_snapshot(adapter, path):
-        script_reads.append(path)
-        return snapshot(adapter, path)
+    def observed_open(target: object, *args: object, **kwargs: object) -> int:
+        name = Path(os.fsdecode(target)).name
+        if name == "episode_1.json":
+            script_reads.append("scripts/episode_1.json")
+        return original_open(target, *args, **kwargs)
 
-    monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact_snapshot", observed_snapshot)
+    monkeypatch.setattr(os, "open", observed_open)
     scopes = []
     init = TargetStatePlanner.__init__
 
@@ -2900,17 +2902,14 @@ def test_window_completion_and_auto_target_agree_with_explicit_full_status(
     elif case == "unreadable_video":
         video_path = path / resource_relative_path("videos", "E1S01")
         video_path.write_bytes(b"changed media")
-        from lib.artifacts.artifact_manifest import ArtifactBlocker, ArtifactObservation
+        original_open = os.open
 
-        inspect = ProjectArtifactManifestAdapter.inspect_artifact_content
+        def unreadable_open(target: object, *args: object, **kwargs: object) -> int:
+            if Path(os.fsdecode(target)).name == video_path.name:
+                raise PermissionError("injected media read error")
+            return original_open(target, *args, **kwargs)
 
-        def unreadable(adapter, artifact_path, **kwargs):
-            if artifact_path == video_path.relative_to(path).as_posix():
-                blocker = ArtifactBlocker("artifact_unreadable", artifact_path, "injected media read error")
-                return ArtifactObservation(artifact_path, present=False, blocker=blocker)
-            return inspect(adapter, artifact_path, **kwargs)
-
-        monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact_content", unreadable)
+        monkeypatch.setattr(os, "open", unreadable_open)
     elif case == "unsafe_video":
         script = pm.load_script_readonly("demo", "episode_1.json")
         script["segments"][0]["generated_assets"]["video_clip"] = "../outside"

@@ -5,7 +5,6 @@
 
 import json
 import shutil
-import sys
 from pathlib import Path
 
 import pytest
@@ -262,25 +261,44 @@ def test_conflict_when_new_consumed_episode_appears_during_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """锁内复扫发现确认清单之外的新消费集时拒绝提交、账本不被改动：这是防止「确认时看到的
-    清单」与「实际提交时的账本状态」不一致的关键安全网，用 monkeypatch 模拟该竞态窗口。"""
-    episode_reset_module = sys.modules["lib.episode.episode_reset"]
-    project_dir = _write_project(tmp_path)
+    清单」与「实际提交时的账本状态」不一致的关键安全网，在锁内重读 project.json 时并发写入
+    scripts/episode_1.json 模拟该竞态窗口。"""
+    import builtins
+
+    project_dir = _write_project(
+        tmp_path,
+        episodes=[
+            {
+                "episode": 1,
+                "title": "第 1 集",
+                "script_file": "scripts/episode_1.json",
+                "source_origin": "whole_source",
+                "source_range": {"source_file": "source/novel.txt", "start": 0, "end": 10},
+                "ledger_status": "planned",
+            }
+        ],
+    )
+    project_file = project_dir / "project.json"
     before = _load_project(project_dir)
-    original_scan = episode_reset_module._scan
-    calls = {"n": 0}
+    real_open = builtins.open
+    project_reads = 0
 
-    def _fake_scan(pd: Path, project: dict, *, retained: frozenset[int] = frozenset()):
-        calls["n"] += 1
-        result = original_scan(pd, project, retained=retained)
-        if calls["n"] == 2:
-            result.consumed.append(1)
-        return result
+    def _open_with_concurrent_script(file: object, mode: str = "r", *args: object, **kwargs: object):
+        nonlocal project_reads
+        if Path(str(file)) == project_file and "r" in mode:
+            project_reads += 1
+            if project_reads == 2:
+                script_file = project_dir / "scripts" / "episode_1.json"
+                script_file.parent.mkdir(parents=True, exist_ok=True)
+                script_file.write_text("{}", encoding="utf-8")
+        return real_open(file, mode, *args, **kwargs)
 
-    monkeypatch.setattr(episode_reset_module, "_scan", _fake_scan)
+    monkeypatch.setattr(builtins, "open", _open_with_concurrent_script)
 
     with pytest.raises(EpisodeResetConflictError):
         reset_episode_planning(project_dir)
 
+    assert project_reads >= 2
     assert _load_project(project_dir) == before
 
 

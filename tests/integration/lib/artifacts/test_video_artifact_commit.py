@@ -202,7 +202,9 @@ def test_manifest_failure_restores_old_selection_but_keeps_paid_history(
             raise RuntimeError("manifest injected failure")
         return changed
 
-    monkeypatch.setattr(ProjectArtifactManifestAdapter, "put_entry", _write_then_fail)
+    monkeypatch.setattr(  # audit-tests: io-fault-injection -- 注入 manifest 写入后失败以验证版本回滚
+        ProjectArtifactManifestAdapter, "put_entry", _write_then_fail
+    )
 
     with pytest.raises(RuntimeError, match="manifest injected failure"):
         commit_paid_video_artifact(

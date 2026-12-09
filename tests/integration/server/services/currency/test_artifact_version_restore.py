@@ -174,7 +174,9 @@ def test_restore_registration_failure_rolls_back_media_pointer_and_script(tmp_pa
     def _fail(*args, **kwargs):
         raise RuntimeError("injected manifest failure")
 
-    monkeypatch.setattr(ArtifactManifest, "register_descriptor_transactionally", _fail)
+    monkeypatch.setattr(  # audit-tests: io-fault-injection -- 注入 manifest 事务登记失败以验证媒体与剧本回滚
+        ArtifactManifest, "register_descriptor_transactionally", _fail
+    )
 
     with pytest.raises(RuntimeError, match="injected manifest failure"):
         restore_typed_media_version(

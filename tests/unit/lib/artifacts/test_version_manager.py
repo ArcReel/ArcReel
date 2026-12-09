@@ -357,15 +357,23 @@ class TestVersionManager:
         cleanup_failure = OSError("staged cleanup failed")
         original_unlink = Path.unlink
 
-        def _fail_save(_data):
+        original_replace = os.replace
+
+        def _fail_save(*_args, **_kwargs):
             raise operation_failure
+
+        def _fail_versions_replace(src, dst):
+            if Path(dst) == vm.versions_file:
+                raise operation_failure
+            return original_replace(src, dst)
 
         def _fail_staged_cleanup(path: Path, *, missing_ok: bool = False):
             if path == staged:
                 raise cleanup_failure
             return original_unlink(path, missing_ok=missing_ok)
 
-        monkeypatch.setattr(vm, "_save_versions", _fail_save)
+        monkeypatch.setattr(vm.sqlite, "save", _fail_save)
+        monkeypatch.setattr(os, "replace", _fail_versions_replace)
         monkeypatch.setattr(Path, "unlink", _fail_staged_cleanup)
 
         with pytest.raises(RuntimeError, match="history commit failed and rollback was incomplete") as exc_info:

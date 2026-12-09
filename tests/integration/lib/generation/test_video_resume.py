@@ -29,23 +29,18 @@ class TestVideoResumeRunner:
     """续跑：分流、provider 锁定、调用行结算与 staging 清理。"""
 
     @pytest.mark.asyncio
-    async def test_video_orphan_cleanup_removes_provider_media_and_task_output(self, tmp_path, monkeypatch):
+    async def test_video_orphan_cleanup_removes_provider_media_and_task_output(self, staged_project):
         from lib.generation.media_generator import task_video_staging_path
 
-        project_path = tmp_path / "demo"
+        project_path = staged_project
         output_path = project_path / "videos" / "scene_E1S01.mp4"
-        output_path.parent.mkdir(parents=True)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         staged_output = task_video_staging_path(output_path, "orphan-cleanup")
         staged_output.write_bytes(b"interrupted-download")
         provider_media = project_path / ".arcreel" / "tasks" / "orphan-cleanup" / "provider_media"
         provider_media.mkdir(parents=True)
         (provider_media / "000-start_image.png").write_bytes(b"staged-input")
 
-        class _ProjectManager:
-            def get_project_path(self, _project_name):
-                return project_path
-
-        monkeypatch.setattr("lib.generation.video_resume.get_project_manager", lambda: _ProjectManager())
         await cleanup_video_staging(
             {
                 "task_id": "orphan-cleanup",

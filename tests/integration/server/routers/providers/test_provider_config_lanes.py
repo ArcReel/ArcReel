@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from arcreel_catalog_core import AudioFacts, CatalogEntry, ImageFacts, VideoFacts
 from lib.catalog import official_sync
+from lib.catalog import query as catalog
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.service import ConfigService
 from lib.db import get_async_session
