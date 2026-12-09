@@ -713,10 +713,32 @@ def fail_project_json_write(monkeypatch, project_file: Path, *, after_write: boo
         monkeypatch.setattr(target_mod, "atomic_write_json", _fail_project_write)
 
 
+_QUEUE_OVERRIDE_BASE: list[Any] = []
+_QUEUE_OVERRIDE_STACK: list[tuple[object, Any]] = []
+
+
 def use_generation_queue(monkeypatch, queue: Any) -> None:
-    monkeypatch.setattr("server.routers.assets.asset_sheets.get_generation_queue", lambda: queue)
-    monkeypatch.setattr("server.routers.generation.generate.get_generation_queue", lambda: queue)
-    monkeypatch.setattr("server.routers.generation.reference_videos.get_generation_queue", lambda: queue)
+    import lib.generation.generation_queue as generation_queue_module
+
+    if not _QUEUE_OVERRIDE_STACK:
+        _QUEUE_OVERRIDE_BASE[:] = [generation_queue_module._QUEUE_INSTANCE]
+    token = object()
+    _QUEUE_OVERRIDE_STACK.append((token, queue))
+    generation_queue_module._QUEUE_INSTANCE = queue
+
+    def _restore() -> None:
+        active_top = _QUEUE_OVERRIDE_STACK[-1][1] if _QUEUE_OVERRIDE_STACK else None
+        _QUEUE_OVERRIDE_STACK[:] = [entry for entry in _QUEUE_OVERRIDE_STACK if entry[0] is not token]
+        if generation_queue_module._QUEUE_INSTANCE is active_top:
+            if _QUEUE_OVERRIDE_STACK:
+                generation_queue_module._QUEUE_INSTANCE = _QUEUE_OVERRIDE_STACK[-1][1]
+            elif _QUEUE_OVERRIDE_BASE:
+                generation_queue_module._QUEUE_INSTANCE = _QUEUE_OVERRIDE_BASE.pop()
+        elif not _QUEUE_OVERRIDE_STACK and _QUEUE_OVERRIDE_BASE:
+            _QUEUE_OVERRIDE_BASE.clear()
+
+    finalizer = _MonkeypatchFinalizer(_restore)
+    monkeypatch.setattr(finalizer, "armed", True)
 
 
 def use_video_read_bucket(monkeypatch, handler: Callable[..., Any]) -> None:

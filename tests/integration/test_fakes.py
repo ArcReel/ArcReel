@@ -86,3 +86,61 @@ assert not leaked, f"teardown left fake get_project_manager on: {sorted(set(leak
         timeout=60,
     )
     assert result.returncode == 0, f"use_project_manager teardown leaked fake binding:\n{result.stderr}"
+
+
+def test_use_generation_queue_out_of_order_teardown_restores_original() -> None:
+    """乱序释放两个并发 use_generation_queue 覆盖后，仍应完整恢复原始默认队列而非回写失效队列。"""
+    import pytest
+
+    from lib.generation import generation_queue as queue_module
+    from lib.generation.generation_queue import GenerationQueue
+    from tests.fakes import use_generation_queue
+
+    original = queue_module.get_generation_queue()
+    q_a = GenerationQueue()
+    q_b = GenerationQueue()
+    mp_a = pytest.MonkeyPatch()
+    mp_b = pytest.MonkeyPatch()
+    try:
+        use_generation_queue(mp_a, q_a)
+        assert queue_module.get_generation_queue() is q_a
+
+        use_generation_queue(mp_b, q_b)
+        assert queue_module.get_generation_queue() is q_b
+
+        # Out-of-order teardown: release A while B is still active; B must stay active.
+        mp_a.undo()
+        assert queue_module.get_generation_queue() is q_b
+
+        # Releasing B must restore original, NOT q_a.
+        mp_b.undo()
+        assert queue_module.get_generation_queue() is original
+    finally:
+        mp_a.undo()
+        mp_b.undo()
+
+
+def test_use_generation_queue_teardown_does_not_clobber_external_reset() -> None:
+    """外部 fixture 先行清空 _QUEUE_INSTANCE=None 后，use_generation_queue 退场不得复活已关闭的旧队列。"""
+    import pytest
+
+    from lib.generation import generation_queue as queue_module
+    from lib.generation.generation_queue import GenerationQueue
+    from tests.fakes import use_generation_queue
+
+    previous = queue_module._QUEUE_INSTANCE
+    fixture_queue = GenerationQueue()
+    override_queue = GenerationQueue()
+    mp = pytest.MonkeyPatch()
+    try:
+        queue_module._QUEUE_INSTANCE = fixture_queue
+        use_generation_queue(mp, override_queue)
+        assert queue_module.get_generation_queue() is override_queue
+
+        # Simulate outer fixture tearing down before monkeypatch.undo().
+        queue_module._QUEUE_INSTANCE = None
+        mp.undo()
+        assert queue_module._QUEUE_INSTANCE is None
+    finally:
+        mp.undo()
+        queue_module._QUEUE_INSTANCE = previous

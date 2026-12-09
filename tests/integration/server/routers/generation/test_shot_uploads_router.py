@@ -81,8 +81,6 @@ def _seed_shot_project(tmp_path) -> ProjectManager:
 
 def _client(monkeypatch, tmp_path):
     pm = _seed_shot_project(tmp_path)
-    monkeypatch.setattr(shot_uploads, "get_project_manager", lambda: pm)
-    monkeypatch.setattr(upload_finalize, "get_project_manager", lambda: pm)
     use_project_manager(monkeypatch, pm)
 
     app = FastAPI()
@@ -296,7 +294,7 @@ class TestShotStoryboardUpload:
     async def test_cancelled_while_staging_leaves_no_staged_file(self, tmp_path, monkeypatch):
         """暂存写盘进行中被取消：等线程写完再传播取消，调用方按登记回收暂存文件。"""
         pm = _seed_shot_project(tmp_path)
-        monkeypatch.setattr(shot_uploads, "get_project_manager", lambda: pm)
+        use_project_manager(monkeypatch, pm)
         storyboards_dir = pm.get_project_path("demo") / "storyboards"
         storyboards_dir.mkdir(parents=True, exist_ok=True)
         started = threading.Event()
