@@ -2,8 +2,7 @@
 
 import asyncio
 import json
-import os
-from unittest.mock import AsyncMock, patch
+import logging
 
 import httpx2
 import pytest
@@ -243,8 +242,10 @@ class TestArkGenerate:
         assert params["seed"] == 42
         assert params["service_tier"] == "flex"
 
-    def test_missing_api_key_raises(self):
-        with patch.dict(os.environ, {}, clear=True), pytest.raises(ValueError, match="Ark API Key"):
+    def test_missing_api_key_raises(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.delenv("ARK_API_KEY", raising=False)
+        monkeypatch.delenv("VOLCENGINE_API_KEY", raising=False)
+        with pytest.raises(ValueError, match="Ark API Key"):
             Seedance1VideoBackend(api_key=None, model=_SEEDANCE_1_5_PRO)
 
 
@@ -436,7 +437,23 @@ class TestArkModelCapabilities:
 
 
 class TestArkPollBudget:
-    async def test_uses_request_poll_timeout(self, ark_backend, tmp_path):
+    async def test_uses_request_poll_timeout(self, ark_backend, tmp_path, router):
+        from lib.infra.retry import bind_clock
+
+        class _StepClock:
+            def __init__(self) -> None:
+                self.now = 0.0
+
+            def monotonic(self) -> float:
+                return self.now
+
+            async def sleep(self, delay: float) -> None:
+                self.now += delay
+
+        clock = _StepClock()
+        router.post(_TASKS).respond(200, json={"id": "task-1"})
+        router.get(_TASKS + "/task-1").respond(200, json={"status": "running"})
+
         request = VideoGenerationRequest(
             prompt="p",
             output_path=tmp_path / "out.mp4",
@@ -444,20 +461,22 @@ class TestArkPollBudget:
             service_tier="flex",
             poll_timeout_seconds=7200,
         )
-        with patch("lib.backends.video_backends.ark.poll_with_retry", new_callable=AsyncMock) as poll:
-            poll.side_effect = RuntimeError("stop")
-            with pytest.raises(RuntimeError):
-                await ark_backend._poll_until_done("task-1", request)
-        assert poll.call_args.kwargs["max_wait"] == 7200
-        assert "poll_interval" not in poll.call_args.kwargs
+        with bind_clock(clock), pytest.raises(TimeoutError):
+            await ark_backend.generate(request)
+        assert clock.now >= 7200
 
 
-async def _created_params(backend_class: type[ArkVideoBackend], model: str, tmp_path, **request_fields) -> dict:
-    """``backend_class`` 对一次请求发出的创建任务参数（只走到创建任务为止）。"""
-    backend = backend_class(api_key="test", model=model)
-    with capture_http() as router:
-        submit = router.post(_TASKS).respond(200, json={"id": "job"})
-        await backend._create_task(VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", **request_fields))
+async def _created_params(
+    backend_class: type[ArkVideoBackend], model: str, tmp_path, *, base_url: str | None = None, **request_fields
+) -> dict:
+    """通过公开 generate() 走完真实 HTTP 提交并捕获出站创建任务 JSON 参数。"""
+    backend = backend_class(api_key="test", model=model, base_url=base_url)
+    tasks_url = (base_url or ARK_BASE_URL).rstrip("/") + "/contents/generations/tasks"
+    with capture_http() as router, bounded_poll_clock():
+        submit = router.post(tasks_url).respond(200, json={"id": "job"})
+        router.get(tasks_url + "/job").respond(200, json=_ark_task_json("job"))
+        router.get(_ARK_VIDEO_URL).respond(200, content=b"mp4")
+        await backend.generate(VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", **request_fields))
     return request_json(only_request(submit))
 
 
@@ -508,6 +527,24 @@ class TestArkServiceTierParam:
         assert params["duration"] == 5
         assert "service_tier" not in params
 
+    @pytest.mark.parametrize("resolution", [None, "720p"])
+    async def test_resolution_sent_only_when_specified(self, tmp_path, resolution):
+        params = await _created_params(
+            Seedance2VideoBackend,
+            "ep-test",
+            tmp_path,
+            base_url="https://ark.test/api/v3",
+            aspect_ratio="9:16",
+            duration_seconds=5,
+            resolution=resolution,
+        )
+        assert params["ratio"] == "9:16"
+        assert params["duration"] == 5
+        if resolution is None:
+            assert "resolution" not in params
+        else:
+            assert params["resolution"] == resolution
+
     async def test_seedance_1_5_sends_service_tier(self, ark_backend, tmp_path, router):
         output = tmp_path / "out.mp4"
 
@@ -526,10 +563,11 @@ class TestArkVideoBackendBaseUrl:
     @pytest.mark.parametrize("base", [None, "https://relay.example/api/plan/v3/"])
     async def test_submits_with_auth_to_configured_base(self, base, tmp_path, router):
         backend = Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=base)
-        submit = router.post((base or ARK_BASE_URL).rstrip("/") + "/contents/generations/tasks").respond(
-            200, json={"id": "job"}
-        )
-        await backend._create_task(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
+        tasks_url = (base or ARK_BASE_URL).rstrip("/") + "/contents/generations/tasks"
+        submit = router.post(tasks_url).respond(200, json={"id": "job"})
+        router.get(tasks_url + "/job").respond(200, json=_ark_task_json("job"))
+        router.get(_ARK_VIDEO_URL).respond(200, content=b"mp4")
+        await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4"))
         assert only_request(submit).headers["Authorization"] == "Bearer k"
 
 
@@ -592,25 +630,8 @@ class TestArkSubmittedBaseUrlReplay:
         assert (tmp_path / "o.mp4").read_bytes() == b"resumed"
 
 
-class TestIsArkNotFound:
-    """用 task_not_found / tasknotfound 精确匹配，剔除宽泛 "not found" 兜底；
-    保留 "expired" 字串识别（_poll_until_done 把 status=expired 转 RuntimeError）。"""
-
-    def test_excludes_business_not_found(self):
-        from lib.backends.video_backends.ark import _is_ark_not_found
-
-        exc = RuntimeError("reference image not found in storage")
-        assert _is_ark_not_found(exc) is False
-
-    def test_recognizes_task_not_found(self):
-        from lib.backends.video_backends.ark import _is_ark_not_found
-
-        assert _is_ark_not_found(RuntimeError("task_not_found: invalid id")) is True
-
-    def test_recognizes_expired_status(self):
-        from lib.backends.video_backends.ark import _is_ark_not_found
-
-        assert _is_ark_not_found(RuntimeError("Ark 任务失败 ... status=expired")) is True
+class TestArkResumeExpiryClassification:
+    """用 404 / TaskNotFound / expired 判定任务过期；普通业务 not found 文本不误判为过期。"""
 
     @pytest.mark.parametrize(
         ("status", "body"),
@@ -629,34 +650,48 @@ class TestIsArkNotFound:
             )
         assert only_request(poll).headers["Authorization"] == "Bearer test-ark-key"
 
+    async def test_business_not_found_message_is_not_classified_as_resume_expired(self, ark_backend, router, tmp_path):
+        router.get(_TASKS + "/live-job").respond(
+            400, json={"error": {"code": "InvalidParameter", "message": "reference image not found in storage"}}
+        )
+        with pytest.raises(httpx2.HTTPStatusError) as ei:
+            await ark_backend.resume_video(
+                "live-job", VideoGenerationRequest(prompt="p", output_path=tmp_path / "v.mp4")
+            )
+        assert ei.value.response.status_code == 400
+        assert not isinstance(ei.value, ResumeExpiredError)
+
 
 class TestArkReferenceAudio:
-    """Seedance 2.0 参考音频：content 数组条目 + 顺序契约。"""
+    """Seedance 2.0 参考音频：content 数组条目 + 顺序契约 + 日志脱敏。"""
 
     @staticmethod
     def _seedance_2_backend():
         return Seedance2VideoBackend(api_key="test", model="doubao-seedance-2-0-260128")
 
-    def test_request_log_view_collapses_media_without_base64(self):
-        """素材不进日志：content 内的图片与音频都是 base64 data URI，原样交给日志格式化
-        只会截断成前缀而非剔除，等于把素材内容（音频还可能带 mp3 的 ID3 元数据）写进 info 日志。
-        prompt 是用户文本、排查生成效果要用，保留。"""
-        from lib.backends.video_backends.ark import _safe_create_params_for_log
+    async def test_submit_log_collapses_media_without_base64_and_keeps_prompt(self, tmp_path, router, caplog):
+        ark_backend = self._seedance_2_backend()
+        ref = tmp_path / "r.png"
+        ref.write_bytes(image_bytes())
+        audio = tmp_path / "a.mp3"
+        audio.write_bytes(b"id3-audio")
+        ark_video_routes(router, "cgt-log", _ARK_VIDEO_URL)
+        router.get(_ARK_VIDEO_URL).respond(200, content=b"mp4")
 
-        view = _safe_create_params_for_log(
-            {
-                "model": "doubao-seedance-2-0-260128",
-                "content": [
-                    {"type": "text", "text": "两人对话"},
-                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
-                    {"type": "audio_url", "audio_url": {"url": "data:audio/mp3;base64,BBBB"}},
-                ],
-            }
-        )
+        with caplog.at_level(logging.INFO, logger="lib.backends.video_backends.ark"):
+            await ark_backend.generate(
+                VideoGenerationRequest(
+                    prompt="两人对话",
+                    output_path=tmp_path / "out.mp4",
+                    reference_images=[ref],
+                    reference_audio_files=[audio],
+                )
+            )
 
-        assert "base64" not in json.dumps(view, ensure_ascii=False)
-        assert view["content"] == "<1 audio_url, 1 image_url, 1 text>"
-        assert view["prompt"] == "两人对话"
+        log_text = "\n".join(r.getMessage() for r in caplog.records)
+        assert "两人对话" in log_text
+        assert "base64" not in log_text
+        assert "<1 audio_url, 1 image_url, 1 text>" in log_text
 
     def test_seedance_2_declares_audio_capability(self):
         caps = _effective("doubao-seedance-2-0-260128")
@@ -668,7 +703,6 @@ class TestArkReferenceAudio:
         assert _effective(model).reference_audio_mode is ReferenceAudioMode.DIRECT
 
     def test_unverified_seedance_2_variant_does_not_inherit_audio(self):
-        """对应不上条目的 2.0 变体不开参考音频：条目未收录参考音频时不开。"""
         caps = _effective("doubao-seedance-2-0-future")
         assert caps.reference_audio_mode is ReferenceAudioMode.NONE
         assert caps.max_reference_audio_count == 0
@@ -677,7 +711,6 @@ class TestArkReferenceAudio:
         assert _effective("doubao-seedance-1-5-pro-251215").reference_audio_mode is ReferenceAudioMode.NONE
 
     async def test_reference_audio_sent_as_audio_url_entries(self, tmp_path, router):
-        """每段音频发一条 type=audio_url + role=reference_audio，且顺序与请求字段一致。"""
         ark_backend = self._seedance_2_backend()
         first_audio = tmp_path / "a.mp3"
         first_audio.write_bytes(b"id3-first")
@@ -686,7 +719,8 @@ class TestArkReferenceAudio:
         ref = tmp_path / "r.png"
         ref.write_bytes(image_bytes())
 
-        submit = router.post(_TASKS).respond(200, json={"id": "job"})
+        submit = ark_video_routes(router, "job", _ARK_VIDEO_URL)
+        router.get(_ARK_VIDEO_URL).respond(200, content=b"mp4")
 
         request = VideoGenerationRequest(
             prompt="两人对话",
@@ -694,7 +728,7 @@ class TestArkReferenceAudio:
             reference_images=[ref],
             reference_audio_files=[first_audio, second_audio],
         )
-        await ark_backend._create_task(request)
+        await ark_backend.generate(request)
 
         content = request_json(only_request(submit))["content"]
         audio_items = [c for c in content if c["type"] == "audio_url"]
@@ -704,12 +738,12 @@ class TestArkReferenceAudio:
         assert audio_items[1]["audio_url"]["url"].startswith("data:audio/wav;base64,")
 
     async def test_reference_audio_encoding_keeps_event_loop_running(self, tmp_path, monkeypatch, router):
-        """参考音频 base64 编码要读整段音频，必须卸载到线程，否则事件循环被读堵住。"""
         ark_backend = self._seedance_2_backend()
         audio = tmp_path / "voice.mp3"
         audio.write_bytes(b"ID3" + b"\x00" * 100)
 
-        submit = router.post(_TASKS).respond(200, json={"id": "cgt-audio-gate"})
+        submit = ark_video_routes(router, "cgt-audio-gate", _ARK_VIDEO_URL)
+        router.get(_ARK_VIDEO_URL).respond(200, content=b"mp4")
 
         request = VideoGenerationRequest(
             prompt="两人对话",
@@ -717,13 +751,13 @@ class TestArkReferenceAudio:
             reference_audio_files=[audio],
         )
         with blocking_file_read_gate(monkeypatch, audio) as gate:
-            task = asyncio.create_task(ark_backend._create_task(request))
+            task = asyncio.create_task(ark_backend.generate(request))
             await gate.wait_until_read_started()
             gate.release()
-            task_id = await task
+            result = await task
             gate.assert_read_was_offloaded()
 
-        assert task_id == "cgt-audio-gate"
+        assert result.task_id == "cgt-audio-gate"
         content = request_json(only_request(submit))["content"]
         audio_items = [c for c in content if c["type"] == "audio_url"]
         assert audio_items[0]["audio_url"]["url"].startswith("data:audio/mp3;base64,")
@@ -732,33 +766,34 @@ class TestArkReferenceAudio:
         ark_backend = self._seedance_2_backend()
         ref = tmp_path / "r.png"
         ref.write_bytes(image_bytes())
-        submit = router.post(_TASKS).respond(200, json={"id": "job"})
+        submit = ark_video_routes(router, "job", _ARK_VIDEO_URL)
+        router.get(_ARK_VIDEO_URL).respond(200, content=b"mp4")
 
-        await ark_backend._create_task(
+        await ark_backend.generate(
             VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", reference_images=[ref])
         )
 
         content = request_json(only_request(submit))["content"]
         assert not [c for c in content if c["type"] == "audio_url"]
 
-    async def test_unsupported_audio_format_raises(self, tmp_path):
-        """格式不受支持时抛错而非跳过：跳过会让其后所有音频编号整体前移、错绑角色音色。"""
+    async def test_unsupported_audio_format_raises(self, tmp_path, router):
         ark_backend = self._seedance_2_backend()
         bad = tmp_path / "a.ogg"
         bad.write_bytes(b"ogg")
 
         with pytest.raises(VideoCapabilityError) as exc:
-            await ark_backend._create_task(
+            await ark_backend.generate(
                 VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", reference_audio_files=[bad])
             )
 
         assert exc.value.code == "video_reference_audio_format_unsupported"
+        assert router.calls.call_count == 0
 
-    async def test_missing_audio_file_raises(self, tmp_path):
+    async def test_missing_audio_file_raises(self, tmp_path, router):
         ark_backend = self._seedance_2_backend()
 
         with pytest.raises(VideoCapabilityError) as exc:
-            await ark_backend._create_task(
+            await ark_backend.generate(
                 VideoGenerationRequest(
                     prompt="x",
                     output_path=tmp_path / "o.mp4",
@@ -767,6 +802,7 @@ class TestArkReferenceAudio:
             )
 
         assert exc.value.code == "video_reference_audio_unreadable"
+        assert router.calls.call_count == 0
 
 
 class TestArkProviderAssets:

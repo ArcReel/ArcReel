@@ -91,6 +91,7 @@ class TestSubmit:
     @pytest.mark.parametrize(
         "failure",
         [
+            httpx2.ConnectError("refused"),
             httpx2.ReadTimeout("read timed out"),
             httpx2.Response(408, json={"error": {"message": "timeout"}}),
             httpx2.Response(409, json={"error": {"message": "conflict"}}),
@@ -100,24 +101,9 @@ class TestSubmit:
             httpx2.Response(503, json={"error": {"message": "unavailable"}}),
             httpx2.Response(504, json={"error": {"message": "gateway timeout"}}),
         ],
-        ids=["read-timeout", "408", "409", "429", "500", "502", "503", "504"],
+        ids=["connect-error", "read-timeout", "408", "409", "429", "500", "502", "503", "504"],
     )
     async def test_retryable_submission_recovers_after_one_failure(self, tmp_path, failure):
-        request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
-        with capture_http() as router, bounded_poll_clock():
-            create = router.post(AISTUDIO_INTERACTIONS).mock(
-                side_effect=[failure, httpx2.Response(200, json=_completed())]
-            )
-            await _aistudio().generate(request)
-        assert create.call_count == 2
-        assert request.output_path.read_bytes() == MP4_BYTES
-
-    @pytest.mark.parametrize(
-        "failure",
-        [httpx2.ConnectError("refused"), httpx2.Response(429, json={"error": {"message": "quota"}})],
-        ids=["connect-error", "429"],
-    )
-    async def test_unaccepted_submission_retries(self, tmp_path, failure):
         request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4")
         with capture_http() as router, bounded_poll_clock():
             create = router.post(AISTUDIO_INTERACTIONS).mock(

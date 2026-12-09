@@ -1,10 +1,9 @@
 """模型发现（discover_models / infer_endpoint smoke check）单元测试。"""
 
-import asyncio
-
 import httpx2
 import pytest
 
+from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError
 from tests.http_capture import capture_http, only_request
 
 
@@ -60,8 +59,15 @@ class TestDiscoverModelsOpenAI:
         assert len(result) == 3
         ids = [m["model_id"] for m in result]
         assert ids == ["dall-e-3", "gpt-4o", "kling-v2"]
-        for m in result:
-            assert "endpoint" in m
+        by_id = {m["model_id"]: m for m in result}
+        assert by_id["gpt-4o"]["endpoint"] == "openai-chat"
+        assert by_id["kling-v2"]["endpoint"] == "kling-video-silent"
+        assert by_id["dall-e-3"]["endpoint"] == "openai-images"
+        assert {m["endpoint"] for m in result if m["is_default"]} == {
+            "openai-chat",
+            "kling-video-silent",
+            "openai-images",
+        }
 
     async def test_each_model_reports_the_entry_it_maps_to(self):
         """发现结果带出按名字对应到的条目，对应不上时为 None：新建模型时就能看到哪些会记为未定价。"""
@@ -321,7 +327,7 @@ class TestUnknownFormat:
     async def test_unknown_discovery_format(self):
         from lib.custom_provider.discovery import discover_models
 
-        with pytest.raises(ValueError, match="discovery_format"):
+        with pytest.raises(ValueError, match=r"discovery_format.*anthropic"):
             await discover_models(
                 discovery_format="bogus",
                 base_url="https://api.example.com",
@@ -355,7 +361,7 @@ class TestDiscoverModelsAnthropic:
     async def test_exhausted_budget_stops_before_the_next_request(self, monkeypatch):
         import asyncio
 
-        from lib.custom_provider.discovery import _DISCOVERY_TIMEOUT_SECONDS, discover_models
+        from lib.custom_provider.discovery import discover_models
 
         loop = asyncio.get_running_loop()
         clock = loop.time
@@ -364,7 +370,7 @@ class TestDiscoverModelsAnthropic:
 
         def page(request):
             nonlocal offset
-            offset += _DISCOVERY_TIMEOUT_SECONDS
+            offset += 1000.0
             return httpx2.Response(200, json={"data": [{"id": "a"}], "has_more": True, "last_id": "a"})
 
         with capture_http() as http:
@@ -458,30 +464,77 @@ class TestDiscoverModelsAnthropic:
         assert "sk-body-secret" not in str(exc_info.value)
         assert exc_info.value.response.status_code == 401
 
-    async def test_unknown_format_raises(self):
-        """anthropic 仍是已知 format；未知 format 抛 ValueError 含 anthropic。"""
+    @pytest.mark.parametrize(
+        ("base_url", "expected"),
+        [
+            ("https://api.minimaxi.com/anthropic", "https://api.minimaxi.com/anthropic/v1/models"),
+            ("https://api.deepseek.com/anthropic", "https://api.deepseek.com/anthropic/v1/models"),
+            ("https://api.anthropic.com", "https://api.anthropic.com/v1/models"),
+            ("https://open.bigmodel.cn/api/anthropic/", "https://open.bigmodel.cn/api/anthropic/v1/models"),
+        ],
+    )
+    async def test_keeps_subpath_when_appending_models_path(self, base_url: str, expected: str):
         from lib.custom_provider.discovery import discover_models
 
-        with pytest.raises(ValueError, match="anthropic"):
-            await discover_models(discovery_format="bogus", base_url=None, api_key="k")
+        with capture_http() as router:
+            route = router.get(expected).respond(json={"data": [{"id": "claude-x", "display_name": "X"}]})
+            models = await discover_models(discovery_format="anthropic", base_url=base_url, api_key="sk")
 
+        assert route.call_count == 1
+        assert str(route.calls[0].request.url) == expected
+        assert models[0]["model_id"] == "claude-x"
 
-def test_discover_openai_returns_endpoints():
-    """discover_models(discovery_format='openai', ...) 返回项含 endpoint 字段。"""
-    from lib.custom_provider import discovery
+    async def test_retries_with_bearer_after_401(self):
+        """只认 Authorization 的网关（火山方舟）：x-api-key 拿 401 后换 Bearer 重试。"""
+        from lib.custom_provider.discovery import discover_models
 
-    with capture_http() as http:
-        http.get("https://x/v1/models").respond(json=_openai_list("gpt-4o", "kling-v2", "dall-e-3"))
-        result = asyncio.run(
-            discovery.discover_models(
-                discovery_format="openai",
-                base_url="https://x",
-                api_key="k",
+        with capture_http() as router:
+            route = router.get("https://ark.cn-beijing.volces.com/api/plan/v1/models").mock(
+                side_effect=[
+                    httpx2.Response(401, text="unauthorized"),
+                    httpx2.Response(200, json={"data": [{"id": "doubao-seed-evolving"}]}),
+                ]
             )
-        )
-    by_id = {m["model_id"]: m for m in result}
-    assert by_id["gpt-4o"]["endpoint"] == "openai-chat"
-    assert by_id["kling-v2"]["endpoint"] == "kling-video-silent"
-    assert by_id["dall-e-3"]["endpoint"] == "openai-images"
-    defaults = [m for m in result if m["is_default"]]
-    assert {m["endpoint"] for m in defaults} == {"openai-chat", "kling-video-silent", "openai-images"}
+            models = await discover_models(
+                discovery_format="anthropic",
+                base_url="https://ark.cn-beijing.volces.com/api/plan",
+                api_key="sk",
+            )
+
+        assert [m["model_id"] for m in models] == ["doubao-seed-evolving"]
+        assert route.call_count == 2
+        assert route.calls[0].request.headers["x-api-key"] == "sk"
+        assert route.calls[1].request.headers["authorization"] == "Bearer sk"
+        assert "x-api-key" not in route.calls[1].request.headers
+
+    @pytest.mark.parametrize(
+        "base_url",
+        [
+            "http://169.254.169.254",
+            "http://[fd00:ec2::254]",
+            "http://100.100.100.200",
+            "http://192.0.0.192",
+        ],
+    )
+    async def test_refuses_metadata_destinations(self, base_url: str):
+        """模型发现与产物下载共用同一道出站目的地校验。"""
+        from lib.custom_provider.discovery import discover_models
+
+        with capture_http() as router:
+            route = router.get(f"{base_url}/v1/models").respond(json={"data": []})
+            with pytest.raises(ArtifactDestinationRejectedError, match="disallowed address"):
+                await discover_models(discovery_format="anthropic", base_url=base_url, api_key="sk")
+
+        assert route.call_count == 0
+
+    @pytest.mark.parametrize("base_url", ["http://127.0.0.1:11434", "http://192.168.24.7:8000"])
+    async def test_keeps_loopback_and_private_destinations(self, base_url: str):
+        """自建网关合法地跑在环回与私网上，这道校验不许把它们一并拦掉。"""
+        from lib.custom_provider.discovery import discover_models
+
+        with capture_http() as router:
+            route = router.get(f"{base_url}/v1/models").respond(json={"data": [{"id": "claude-x"}]})
+            models = await discover_models(discovery_format="anthropic", base_url=base_url, api_key="sk")
+
+        assert route.call_count == 1
+        assert [m["model_id"] for m in models] == ["claude-x"]

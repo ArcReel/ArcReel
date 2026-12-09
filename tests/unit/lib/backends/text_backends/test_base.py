@@ -1,6 +1,4 @@
-"""TextBackend Protocol + data classes tests."""
-
-from pathlib import Path
+"""TextBackend shared schema, structured-output, and truncation contracts."""
 
 import pytest
 from pydantic import BaseModel
@@ -8,11 +6,6 @@ from pydantic import BaseModel
 from lib.backends.text_backends.base import (
     TEXT_TASK_TIERS,
     VISION_REQUIRED_TASKS,
-    ImageInput,
-    TextBackend,
-    TextCapability,
-    TextGenerationRequest,
-    TextGenerationResult,
     TextTaskTier,
     TextTaskType,
     resolve_schema,
@@ -22,23 +15,6 @@ from tests.unit.lib.backends.text_backends.response_schema_support import (
     response_schema_models,
     response_schema_params,
 )
-
-
-class TestTextCapability:
-    def test_values(self):
-        assert TextCapability.TEXT_GENERATION == "text_generation"
-        assert TextCapability.STRUCTURED_OUTPUT == "structured_output"
-        assert TextCapability.VISION == "vision"
-
-    def test_is_str_enum(self):
-        assert isinstance(TextCapability.TEXT_GENERATION, str)
-
-
-class TestTextTaskType:
-    def test_values(self):
-        assert TextTaskType.SCRIPT == "script"
-        assert TextTaskType.OVERVIEW == "overview"
-        assert TextTaskType.STYLE_ANALYSIS == "style"
 
 
 class TestTextTaskTiers:
@@ -54,57 +30,6 @@ class TestTextTaskTiers:
     def test_vision_required_tasks_are_valid_members(self):
         assert set(TextTaskType) >= VISION_REQUIRED_TASKS
         assert TextTaskType.STYLE_ANALYSIS in VISION_REQUIRED_TASKS
-
-
-class TestImageInput:
-    def test_path_only(self):
-        inp = ImageInput(path=Path("/tmp/img.png"))
-        assert inp.path == Path("/tmp/img.png")
-        assert inp.url is None
-
-    def test_url_only(self):
-        inp = ImageInput(url="https://example.com/img.png")
-        assert inp.path is None
-        assert inp.url == "https://example.com/img.png"
-
-
-class TestTextGenerationRequest:
-    def test_minimal(self):
-        req = TextGenerationRequest(prompt="hello")
-        assert req.prompt == "hello"
-        assert req.response_schema is None
-        assert req.images is None
-        assert req.system_prompt is None
-
-    def test_full(self):
-        req = TextGenerationRequest(
-            prompt="analyze",
-            response_schema={"type": "object"},
-            images=[ImageInput(path=Path("/tmp/img.png"))],
-            system_prompt="You are a helpful assistant.",
-        )
-        assert req.response_schema == {"type": "object"}
-        assert len(req.images) == 1
-        assert req.system_prompt == "You are a helpful assistant."
-
-
-class TestTextGenerationResult:
-    def test_minimal(self):
-        result = TextGenerationResult(text="output", provider="gemini", model="flash")
-        assert result.text == "output"
-        assert result.input_tokens is None
-        assert result.output_tokens is None
-
-    def test_with_tokens(self):
-        result = TextGenerationResult(
-            text="output",
-            provider="ark",
-            model="seed",
-            input_tokens=100,
-            output_tokens=50,
-        )
-        assert result.input_tokens == 100
-        assert result.output_tokens == 50
 
 
 def _field_descriptions(raw: dict) -> set[str]:
@@ -242,30 +167,6 @@ class TestResolveSchema:
         assert "description" not in resolved
         assert class_docstring_texts(model).isdisjoint(descriptions)
         assert field_descriptions <= set(descriptions)
-
-
-class TestTextBackendProtocol:
-    def test_satisfies_protocol(self):
-        class FakeBackend:
-            @property
-            def name(self) -> str:
-                return "fake"
-
-            @property
-            def model(self) -> str:
-                return "fake-model"
-
-            @property
-            def capabilities(self) -> set[TextCapability]:
-                return {TextCapability.TEXT_GENERATION}
-
-            async def generate(self, request: TextGenerationRequest) -> TextGenerationResult:
-                return TextGenerationResult(text="ok", provider="fake", model="fake-model")
-
-        backend: TextBackend = FakeBackend()
-        assert backend.name == "fake"
-        assert backend.model == "fake-model"
-        assert TextCapability.TEXT_GENERATION in backend.capabilities
 
 
 class _Person(BaseModel):

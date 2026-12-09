@@ -3,7 +3,6 @@ import itertools
 import logging
 from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -23,8 +22,6 @@ from lib.backends.artifact_download_guard import (
 from lib.backends.backend_runtime import (
     PROVIDER_REASON_MAX_CHARS,
     ProviderJobIdPersistenceMixin,
-    _dig,
-    _rewrites_to_get,
     download_resumable_video,
     download_video,
     extract_provider_error_message,
@@ -49,8 +46,26 @@ from lib.backends.backend_runtime import (
 )
 from lib.backends.http_status_errors import ProviderRejectedError
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
+from lib.generation import generation_queue
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
+
+
+class _AsyncScript:
+    """Typed async callable returning scripted values or raising scripted exceptions."""
+
+    def __init__(self, *items: object, repeat_last: bool = False) -> None:
+        self._items = list(items)
+        self._repeat_last = repeat_last
+        self.calls = 0
+
+    async def __call__(self, *_args: object, **_kwargs: object):
+        idx = min(self.calls, len(self._items) - 1) if self._repeat_last else self.calls
+        self.calls += 1
+        item = self._items[idx]
+        if isinstance(item, BaseException):
+            raise item
+        return item
 
 
 class _FakeClock:
@@ -88,9 +103,7 @@ class TestPollWithRetry:
     """poll_with_retry 通用轮询辅助函数测试。"""
 
     async def test_immediate_done(self):
-        """poll_fn 首次返回即完成。"""
-        poll_fn = AsyncMock(return_value="done_result")
-
+        poll_fn = _AsyncScript("done_result")
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done_result",
@@ -99,14 +112,11 @@ class TestPollWithRetry:
             max_wait=10,
             clock=_FakeClock(),
         )
-
         assert result == "done_result"
-        assert poll_fn.await_count == 1
+        assert poll_fn.calls == 1
 
     async def test_polls_until_done(self):
-        """多次轮询后完成。"""
-        poll_fn = AsyncMock(side_effect=["pending", "pending", "done"])
-
+        poll_fn = _AsyncScript("pending", "pending", "done")
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -115,14 +125,11 @@ class TestPollWithRetry:
             max_wait=60,
             clock=_FakeClock(),
         )
-
         assert result == "done"
-        assert poll_fn.await_count == 3
+        assert poll_fn.calls == 3
 
     async def test_transient_error_retries(self):
-        """轮询瞬态错误后重试成功。"""
-        poll_fn = AsyncMock(side_effect=[ConnectionError("reset"), "done"])
-
+        poll_fn = _AsyncScript(ConnectionError("reset"), "done")
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -131,14 +138,11 @@ class TestPollWithRetry:
             max_wait=60,
             clock=_FakeClock(),
         )
-
         assert result == "done"
-        assert poll_fn.await_count == 2
+        assert poll_fn.calls == 2
 
     async def test_non_retryable_error_propagates(self):
-        """不可重试的错误立即抛出。"""
-        poll_fn = AsyncMock(side_effect=ValueError("invalid"))
-
+        poll_fn = _AsyncScript(ValueError("invalid"))
         with pytest.raises(ValueError, match="invalid"):
             await poll_with_retry(
                 poll_fn=poll_fn,
@@ -148,14 +152,11 @@ class TestPollWithRetry:
                 max_wait=60,
                 clock=_FakeClock(),
             )
-
-        assert poll_fn.await_count == 1
+        assert poll_fn.calls == 1
 
     async def test_timeout_raises(self):
-        """超时抛出 TimeoutError。"""
-        poll_fn = AsyncMock(return_value="pending")
+        poll_fn = _AsyncScript("pending", repeat_last=True)
         clock = _FakeClock([0.0, 0.0, 100.0])
-
         with pytest.raises(TimeoutError, match="超时"):
             await poll_with_retry(
                 poll_fn=poll_fn,
@@ -165,13 +166,11 @@ class TestPollWithRetry:
                 max_wait=10,
                 clock=clock,
             )
-
         assert clock.sleeps == [1]
 
     async def test_sleeps_poll_interval_on_injected_clock_between_polls(self):
-        poll_fn = AsyncMock(side_effect=["pending", "done"])
+        poll_fn = _AsyncScript("pending", "done")
         clock = _FakeClock([0.0, 1.0, 2.0, 3.0])
-
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -181,14 +180,11 @@ class TestPollWithRetry:
             on_progress=lambda _result, _elapsed: None,
             clock=clock,
         )
-
         assert result == "done"
         assert clock.sleeps == [5]
 
     async def test_failed_status_raises(self):
-        """is_failed 返回错误信息时抛出 RuntimeError。"""
-        poll_fn = AsyncMock(return_value="failed_result")
-
+        poll_fn = _AsyncScript("failed_result")
         with pytest.raises(RuntimeError, match="任务失败"):
             await poll_with_retry(
                 poll_fn=poll_fn,
@@ -200,11 +196,9 @@ class TestPollWithRetry:
             )
 
     async def test_on_progress_called(self):
-        """on_progress 每轮非终态回调一次，终态轮不回调。"""
-        poll_fn = AsyncMock(side_effect=["pending", "done"])
+        poll_fn = _AsyncScript("pending", "done")
         progress_calls = []
         clock = _FakeClock([0.0, 1.0, 2.0, 3.0])
-
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -214,15 +208,12 @@ class TestPollWithRetry:
             on_progress=lambda r, elapsed: progress_calls.append(r),
             clock=clock,
         )
-
         assert result == "done"
         assert clock.sleeps == [1]
         assert progress_calls == ["pending"]
 
     async def test_retry_if_overrides_default_and_fails_fast(self):
-        """retry_if 返回 False 时即便异常属"可重试类型"也立即抛，不重试。"""
-        poll_fn = AsyncMock(side_effect=ConnectionError("would normally retry"))
-
+        poll_fn = _AsyncScript(ConnectionError("would normally retry"))
         with pytest.raises(ConnectionError):
             await poll_with_retry(
                 poll_fn=poll_fn,
@@ -233,13 +224,10 @@ class TestPollWithRetry:
                 retry_if=lambda e: False,
                 clock=_FakeClock(),
             )
-
-        assert poll_fn.await_count == 1
+        assert poll_fn.calls == 1
 
     async def test_retry_if_overrides_default_and_retries(self):
-        """retry_if 返回 True 时重试，即便异常类型默认不可重试。"""
-        poll_fn = AsyncMock(side_effect=[ValueError("transient"), "done"])
-
+        poll_fn = _AsyncScript(ValueError("transient"), "done")
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -249,14 +237,12 @@ class TestPollWithRetry:
             retry_if=lambda e: isinstance(e, ValueError),
             clock=_FakeClock(),
         )
-
         assert result == "done"
-        assert poll_fn.await_count == 2
+        assert poll_fn.calls == 2
 
     async def test_ten_consecutive_retryable_failures_exhaust_budget(self):
-        poll_fn = AsyncMock(side_effect=[ConnectionError(f"failure-{n}") for n in range(1, 11)])
+        poll_fn = _AsyncScript(*(ConnectionError(f"failure-{n}") for n in range(1, 11)))
         clock = _FakeClock(step=0)
-
         with pytest.raises(RuntimeError, match="failure-10"):
             await poll_with_retry(
                 poll_fn=poll_fn,
@@ -265,14 +251,12 @@ class TestPollWithRetry:
                 max_wait=3600,
                 clock=clock,
             )
-
-        assert poll_fn.await_count == 10
+        assert poll_fn.calls == 10
         assert clock.sleeps == [5, 10, 20, 40, 60, 60, 60, 60, 60]
 
     async def test_successful_response_resets_failure_backoff(self):
-        poll_fn = AsyncMock(side_effect=[ConnectionError("first"), "pending", ConnectionError("second"), "done"])
+        poll_fn = _AsyncScript(ConnectionError("first"), "pending", ConnectionError("second"), "done")
         clock = _FakeClock(step=0)
-
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -280,14 +264,12 @@ class TestPollWithRetry:
             max_wait=3600,
             clock=clock,
         )
-
         assert result == "done"
         assert clock.sleeps == [5, 5, 5]
 
     async def test_retry_after_integer_seconds_takes_precedence(self):
-        poll_fn = AsyncMock(side_effect=[_http_status_error_with_headers(429, {"Retry-After": "37"}), "done"])
+        poll_fn = _AsyncScript(_http_status_error_with_headers(429, {"Retry-After": "37"}), "done")
         clock = _FakeClock(step=0)
-
         result = await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -296,15 +278,13 @@ class TestPollWithRetry:
             retry_if=should_retry_poll,
             clock=clock,
         )
-
         assert result == "done"
         assert clock.sleeps == [37]
 
     @pytest.mark.parametrize("retry_after", ["61", "Wed, 21 Oct 2015 07:28:00 GMT", "invalid"])
     async def test_invalid_retry_after_falls_back_to_exponential_backoff(self, retry_after: str):
-        poll_fn = AsyncMock(side_effect=[_http_status_error_with_headers(429, {"Retry-After": retry_after}), "done"])
+        poll_fn = _AsyncScript(_http_status_error_with_headers(429, {"Retry-After": retry_after}), "done")
         clock = _FakeClock(step=0)
-
         await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -313,14 +293,11 @@ class TestPollWithRetry:
             retry_if=should_retry_poll,
             clock=clock,
         )
-
         assert clock.sleeps == [5]
 
     async def test_backoff_base_follows_caller_poll_interval(self):
-        """图片通道等调用方自带节奏：退避以调用方的 poll_interval 为基数，不是视频通道的 5 秒。"""
-        poll_fn = AsyncMock(side_effect=[ConnectionError("a"), ConnectionError("b"), "done"])
+        poll_fn = _AsyncScript(ConnectionError("a"), ConnectionError("b"), "done")
         clock = _FakeClock(step=0)
-
         await poll_with_retry(
             poll_fn=poll_fn,
             is_done=lambda r: r == "done",
@@ -329,14 +306,11 @@ class TestPollWithRetry:
             poll_interval=3,
             clock=clock,
         )
-
         assert clock.sleeps == [3, 6]
 
     async def test_backoff_never_sleeps_past_the_deadline(self):
-        """退避等待受剩余预算限制：第二次退避要 10 秒而只剩 5 秒，睡 5 秒后即到截止时刻。"""
-        poll_fn = AsyncMock(side_effect=[ConnectionError("a"), ConnectionError("b"), ConnectionError("c")])
+        poll_fn = _AsyncScript(ConnectionError("a"), ConnectionError("b"), ConnectionError("c"))
         clock = _FakeClock([0.0, 0.0, 55.0, 60.0])
-
         with pytest.raises(TimeoutError, match="超时"):
             await poll_with_retry(
                 poll_fn=poll_fn,
@@ -346,20 +320,15 @@ class TestPollWithRetry:
                 poll_interval=5,
                 clock=clock,
             )
-
         assert clock.sleeps == [5, 5]
-        assert poll_fn.await_count == 3
+        assert poll_fn.calls == 3
 
 
-class TestDigAndFirstStrByPaths:
-    def test_walks_dict_and_list_index(self):
+class TestFirstByPaths:
+    def test_first_str_by_paths_walks_list_indices_missing_segments_and_priority(self):
         payload = {"data": {"videos": [{"url": "u0"}, {"url": "u1"}]}}
-        assert _dig(payload, ("data", "videos", 1, "url")) == "u1"
-
-    def test_missing_segment_returns_none(self):
-        assert _dig({"a": 1}, ("a", "b")) is None
-
-    def test_first_str_by_paths_priority(self):
+        assert first_str_by_paths(payload, (("data", "videos", 1, "url"),)) == "u1"
+        assert first_str_by_paths({"a": 1}, (("a", "b"),)) is None
         paths = (("url",), ("data", "result_url"))
         assert first_str_by_paths({"url": "a", "data": {"result_url": "b"}}, paths) == "a"
         assert first_str_by_paths({"data": {"result_url": "b"}}, paths) == "b"
@@ -897,50 +866,34 @@ def _make_operational_error(msg: str) -> OperationalError:
 class TestPersistJobIdRetry:
     """persist_provider_job_id 在 DB 瞬态错误下重试 + 结构化日志。"""
 
-    async def test_retries_on_sqlite_locked(self, caplog):
-        """前 2 次 OperationalError → 第 3 次成功；retry 实际执行 3 次。"""
+    async def test_retries_on_sqlite_locked(self, caplog, monkeypatch: pytest.MonkeyPatch):
         attempts = 0
-
-        async def _flaky_persist(_tid: str, _job: str) -> None:
-            nonlocal attempts
-            attempts += 1
-            if attempts < 3:
-                raise _make_operational_error("database is locked")
 
         class _FakeQueue:
             async def persist_provider_job_id(
                 self, tid: str, job_id: str, *, endpoint: str | None = None, base_url: str | None = None
             ) -> None:
-                await _flaky_persist(tid, job_id)
+                nonlocal attempts
+                attempts += 1
+                if attempts < 3:
+                    raise _make_operational_error("database is locked")
 
-        fake_queue = _FakeQueue()
-
-        with (
-            patch("lib.generation.generation_queue.get_generation_queue", return_value=fake_queue),
-            bounded_poll_clock(),
-            caplog.at_level(logging.INFO, logger="lib.backends.backend_runtime"),
-        ):
+        monkeypatch.setattr(generation_queue, "get_generation_queue", lambda: _FakeQueue())
+        with bounded_poll_clock(), caplog.at_level(logging.INFO, logger="lib.backends.backend_runtime"):
             await persist_provider_job_id("task-1", "job-1", provider="openai")
 
         assert attempts == 3
         assert any("provider_job_id 已持久化" in r.message for r in caplog.records)
 
-    async def test_terminal_failure_logs_structured(self, caplog):
-        """全部重试失败 → logger.error 记录 task_id / provider / job_id 三键 + 重抛。"""
-
-        async def _always_fail(_tid: str, _job: str) -> None:
-            raise _make_operational_error("database is locked")
-
+    async def test_terminal_failure_logs_structured(self, caplog, monkeypatch: pytest.MonkeyPatch):
         class _FailingQueue:
             async def persist_provider_job_id(
                 self, tid: str, job_id: str, *, endpoint: str | None = None, base_url: str | None = None
             ) -> None:
-                await _always_fail(tid, job_id)
+                raise _make_operational_error("database is locked")
 
-        fake_queue = _FailingQueue()
-
+        monkeypatch.setattr(generation_queue, "get_generation_queue", lambda: _FailingQueue())
         with (
-            patch("lib.generation.generation_queue.get_generation_queue", return_value=fake_queue),
             bounded_poll_clock(),
             caplog.at_level(logging.ERROR, logger="lib.backends.backend_runtime"),
             pytest.raises(OperationalError),
@@ -954,78 +907,49 @@ class TestPersistJobIdRetry:
         assert "provider=ark" in msg
         assert "job_id=job-X" in msg
 
-    async def test_no_retry_for_value_error(self):
-        """ValueError 不在 retryable_errors 内 → 立即抛出，retry 仅尝试 1 次。"""
+    @pytest.mark.parametrize(
+        "message",
+        ["not retryable", "Connection timed out: rate limited at upstream"],
+    )
+    async def test_no_retry_for_value_error(self, monkeypatch: pytest.MonkeyPatch, message: str):
         attempts = 0
-
-        async def _bad(_tid: str, _job: str) -> None:
-            nonlocal attempts
-            attempts += 1
-            raise ValueError("not retryable")
 
         class _BadQueue:
             async def persist_provider_job_id(
                 self, tid: str, job_id: str, *, endpoint: str | None = None, base_url: str | None = None
             ) -> None:
-                await _bad(tid, job_id)
+                nonlocal attempts
+                attempts += 1
+                raise ValueError(message)
 
-        fake_queue = _BadQueue()
-
-        with (
-            patch("lib.generation.generation_queue.get_generation_queue", return_value=fake_queue),
-            bounded_poll_clock(),
-            pytest.raises(ValueError, match="not retryable"),
-        ):
+        monkeypatch.setattr(generation_queue, "get_generation_queue", lambda: _BadQueue())
+        with bounded_poll_clock(), pytest.raises(ValueError, match=message[:12]):
             await persist_provider_job_id("task-V", "job-V", provider="newapi")
 
         assert attempts == 1
 
-    async def test_no_retry_for_value_error_with_transient_string(self):
-        """业务异常即使消息含 ``timed out`` / ``503`` 等串，也不该被字符串兜底吞掉重试。
 
-        `should_retry` 在 isinstance 不匹配时会做 RETRYABLE_STATUS_PATTERNS 字符串子串兜底，
-        因而须显式传 `retry_if=lambda e: isinstance(e, _PERSIST_RETRYABLE_ERRORS)` 严格按类型判断。
-        """
-        attempts = 0
+class _MixinSubclass(ProviderJobIdPersistenceMixin):
+    """Concrete subclass invoking the protected mixin hook on self."""
 
-        async def _bad(_tid: str, _job: str) -> None:
-            nonlocal attempts
-            attempts += 1
-            raise ValueError("Connection timed out: rate limited at upstream")
-
-        class _BadQueue:
-            async def persist_provider_job_id(
-                self, tid: str, job_id: str, *, endpoint: str | None = None, base_url: str | None = None
-            ) -> None:
-                await _bad(tid, job_id)
-
-        fake_queue = _BadQueue()
-
-        with (
-            patch("lib.generation.generation_queue.get_generation_queue", return_value=fake_queue),
-            bounded_poll_clock(),
-            pytest.raises(ValueError, match="timed out"),
-        ):
-            await persist_provider_job_id("task-T", "job-T", provider="gemini")
-
-        assert attempts == 1, "expects no string-fallback retry for ValueError"
+    async def persist(
+        self, request: VideoGenerationRequest, job_id: str, *, provider: str, endpoint: str | None = None
+    ):
+        await self._persist_provider_job_id(request, job_id, provider=provider, endpoint=endpoint)
 
 
 class TestProviderJobIdPersistenceMixin:
     """提交-轮询型 video backend 的持久化收口点：单一统一调用点承接 None 判断 + 写回 + fail-fast。"""
 
-    def _backend(self) -> ProviderJobIdPersistenceMixin:
-        return ProviderJobIdPersistenceMixin()
+    def _backend(self) -> _MixinSubclass:
+        return _MixinSubclass()
 
     def _request(self, *, task_id: str | None) -> VideoGenerationRequest:
         return VideoGenerationRequest(prompt="p", output_path=Path("/tmp/out.mp4"), task_id=task_id)
 
     async def test_worker_path_persists_via_module_helper(self):
-        """worker 路径（task_id 非空）经统一点转调模块级 persist_provider_job_id。"""
         with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(
-                self._request(task_id="local-task-1"), "job-1", provider="ark"
-            )
+            await self._backend().persist(self._request(task_id="local-task-1"), "job-1", provider="ark")
         assert persisted == [
             {
                 "task_id": "local-task-1",
@@ -1037,17 +961,15 @@ class TestProviderJobIdPersistenceMixin:
         ]
 
     async def test_worker_path_persists_execution_endpoint(self):
-        """自定义供应商包装层注入的 endpoint 与 job_id 一并落库，供续跑比对协议是否被换掉。"""
         request = self._request(task_id="local-task-1")
         request.execution_endpoint = "openai-video"
         with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(request, "job-1", provider="ark")
+            await self._backend().persist(request, "job-1", provider="ark")
         assert [(r["endpoint"], r["base_url"]) for r in persisted] == [("openai-video", None)]
 
     async def test_worker_path_persists_backend_domain_when_builtin(self):
-        """内置供应商由 backend 传入实际请求域名 → 落域名列供续跑回放，协议标识位保持空。"""
         with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(
+            await self._backend().persist(
                 self._request(task_id="local-task-1"),
                 "job-1",
                 provider="dashscope",
@@ -1056,11 +978,10 @@ class TestProviderJobIdPersistenceMixin:
         assert [(r["endpoint"], r["base_url"]) for r in persisted] == [(None, "https://maas.example.com/api/v1")]
 
     async def test_execution_endpoint_and_backend_domain_land_in_separate_columns(self):
-        """自定义供应商：协议标识走 endpoint 位供比对，域名走 base_url 位供回放，互不覆盖。"""
         request = self._request(task_id="local-task-1")
         request.execution_endpoint = "dashscope-video"
         with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(
+            await self._backend().persist(
                 request, "job-1", provider="dashscope", endpoint="https://maas.example.com/api/v1"
             )
         assert [(r["endpoint"], r["base_url"]) for r in persisted] == [
@@ -1068,46 +989,47 @@ class TestProviderJobIdPersistenceMixin:
         ]
 
     async def test_non_worker_path_skips_persist(self):
-        """非 worker 路径（grid / 直生 / 测试，task_id=None）跳过持久化，不触碰 DB。"""
         with captured_provider_job_ids() as persisted:
-            await self._backend()._persist_provider_job_id(self._request(task_id=None), "job-1", provider="ark")
+            await self._backend().persist(self._request(task_id=None), "job-1", provider="ark")
         assert persisted == []
 
     async def test_persist_failure_propagates_fail_fast(self):
-        """持久化失败抛出原异常，由 worker finally 兜底 mark_failed（fail-fast，不吞）。"""
         boom = _make_operational_error("database is locked")
-        with (
-            captured_provider_job_ids(fail=boom),
-            pytest.raises(OperationalError),
-        ):
-            await self._backend()._persist_provider_job_id(
-                self._request(task_id="local-task-1"), "job-1", provider="gemini"
-            )
-
-
-class TestRedirectMethodRewrite:
-    """跟随重定向时的方法改写规则，与 httpx2 / RFC 9110 同口径。"""
-
-    @pytest.mark.parametrize(
-        ("status_code", "method", "expected"),
-        [
-            (303, "POST", True),
-            (303, "PUT", True),
-            (303, "HEAD", False),
-            (301, "POST", True),
-            (302, "POST", True),
-            (301, "PUT", False),
-            (302, "PUT", False),
-            (307, "POST", False),
-            (308, "POST", False),
-        ],
-    )
-    def test_rewrite_rule(self, status_code: int, method: str, expected: bool):
-        assert _rewrites_to_get(status_code, method) is expected
+        with captured_provider_job_ids(fail=boom), pytest.raises(OperationalError):
+            await self._backend().persist(self._request(task_id="local-task-1"), "job-1", provider="gemini")
 
 
 class TestScopedCredentialRedirect:
-    """``request_with_scoped_credentials`` 逐跳跟随时随行数据的作用域。"""
+    """``request_with_scoped_credentials`` 逐跳跟随时的方法改写与随行数据作用域。"""
+
+    @pytest.mark.parametrize(
+        ("status_code", "method", "expected_method"),
+        [
+            (303, "POST", "GET"),
+            (303, "PUT", "GET"),
+            (303, "HEAD", "HEAD"),
+            (301, "POST", "GET"),
+            (302, "POST", "GET"),
+            (301, "PUT", "PUT"),
+            (302, "PUT", "PUT"),
+            (307, "POST", "POST"),
+            (308, "POST", "POST"),
+        ],
+    )
+    async def test_redirect_method_rewrite_rules(self, status_code: int, method: str, expected_method: str):
+        with capture_http() as router:
+            router.route(method=method, url="https://relay.test/submit").mock(
+                return_value=httpx2.Response(status_code, headers={"Location": "/submit/"})
+            )
+            target = router.route(method=expected_method, url="https://relay.test/submit/").mock(
+                return_value=httpx2.Response(200, json={"ok": True})
+            )
+            async with httpx2.AsyncClient() as client:
+                response = await request_with_scoped_credentials(
+                    client, method, "https://relay.test/submit", headers={"X-API-Key": "secret"}, json=None
+                )
+        assert response.status_code == 200
+        assert only_request(target).method == expected_method
 
     @pytest.mark.parametrize("status", [307, 308])
     async def test_a_cross_origin_hop_forwards_neither_credentials_nor_the_body(self, status: int):
@@ -1301,13 +1223,12 @@ class TestRecordingPoll:
         )
 
     async def test_terminal_failure_body_is_recorded_before_it_raises(self):
-        """终态失败由 is_failed 在 poll_with_retry 内抛出，留痕仍须拿到该响应体。"""
         recorded: list[tuple[str, object]] = []
         body = {"status": "failed", "error": "provider said no"}
 
         with pytest.raises(RuntimeError, match="provider said no"):
             await poll_with_retry(
-                poll_fn=recording_poll(AsyncMock(return_value=body), self._request(recorded)),
+                poll_fn=recording_poll(_AsyncScript(body), self._request(recorded)),
                 is_done=lambda r: r["status"] == "failed",
                 is_failed=lambda r: r.get("error"),
                 poll_interval=1,
@@ -1318,13 +1239,12 @@ class TestRecordingPoll:
         assert recorded == [("poll", body)]
 
     async def test_http_error_response_body_is_recorded(self):
-        """4xx/5xx 响应从 poll_fn 自己抛出，同样是需要诊断的那次调用。"""
         recorded: list[tuple[str, object]] = []
         response = httpx2.Response(500, json={"detail": "boom"}, request=httpx2.Request("GET", "https://x/t"))
         error = httpx2.HTTPStatusError("500", request=response.request, response=response)
 
         with pytest.raises(httpx2.HTTPStatusError):
-            await recording_poll(AsyncMock(side_effect=error), self._request(recorded))()
+            await recording_poll(_AsyncScript(error), self._request(recorded))()
 
         assert recorded == [("poll", {"detail": "boom"})]
 
@@ -1334,7 +1254,7 @@ class TestRecordingPoll:
         error = httpx2.HTTPStatusError("502", request=response.request, response=response)
 
         with pytest.raises(httpx2.HTTPStatusError):
-            await recording_poll(AsyncMock(side_effect=error), self._request(recorded))()
+            await recording_poll(_AsyncScript(error), self._request(recorded))()
 
         assert recorded == [("poll", "<html>gateway</html>")]
 
@@ -1342,7 +1262,7 @@ class TestRecordingPoll:
         recorded: list[tuple[str, object]] = []
 
         await recording_poll(
-            AsyncMock(return_value={"video_url": "https://cdn.test/video.mp4"}),
+            _AsyncScript({"video_url": "https://cdn.test/video.mp4"}),
             self._request(recorded),
             stage="result",
         )()
@@ -1350,22 +1270,21 @@ class TestRecordingPoll:
         assert recorded == [("result", {"video_url": "https://cdn.test/video.mp4"})]
 
     async def test_diagnostic_write_failure_does_not_fail_the_generation(self):
-        """留痕列写不进去时任务照常推进——供应商已受理的生成不因诊断数据失败。"""
         request = VideoGenerationRequest(
             prompt="p",
             output_path=Path("out.mp4"),
             task_id="task-R",
-            on_provider_response=AsyncMock(side_effect=OperationalError("stmt", {}, Exception("locked"))),
+            on_provider_response=_AsyncScript(OperationalError("stmt", {}, Exception("locked"))),
         )
 
-        assert await recording_poll(AsyncMock(return_value={"status": "ok"}), request)() == {"status": "ok"}
+        assert await recording_poll(_AsyncScript({"status": "ok"}), request)() == {"status": "ok"}
 
 
 class TestResumeExpiryGate:
     """续跑轮询闸门：只有续跑时的 404 转 ResumeExpiredError，其余异常与新提交路径原样透出。"""
 
     async def test_resume_404_becomes_resume_expired(self):
-        gated = resume_expiry_gate(AsyncMock(side_effect=_http_status_error(404)), resume_job_id="job-1", provider="p")
+        gated = resume_expiry_gate(_AsyncScript(_http_status_error(404)), resume_job_id="job-1", provider="p")
 
         with pytest.raises(ResumeExpiredError) as ei:
             await gated()
@@ -1373,13 +1292,13 @@ class TestResumeExpiryGate:
         assert (ei.value.job_id, ei.value.provider) == ("job-1", "p")
 
     async def test_resume_non_404_propagates(self):
-        gated = resume_expiry_gate(AsyncMock(side_effect=_http_status_error(503)), resume_job_id="job-1", provider="p")
+        gated = resume_expiry_gate(_AsyncScript(_http_status_error(503)), resume_job_id="job-1", provider="p")
 
         with pytest.raises(httpx2.HTTPStatusError):
             await gated()
 
     async def test_submit_path_404_propagates_for_retry(self):
-        gated = resume_expiry_gate(AsyncMock(side_effect=_http_status_error(404)), resume_job_id=None, provider="p")
+        gated = resume_expiry_gate(_AsyncScript(_http_status_error(404)), resume_job_id=None, provider="p")
 
         with pytest.raises(httpx2.HTTPStatusError) as ei:
             await gated()

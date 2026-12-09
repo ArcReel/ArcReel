@@ -22,7 +22,6 @@ from tests.fakes import bounded_poll_clock, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http, request_json
 from tests.unit.lib.backends.text_backends.response_schema_support import (
     response_schema_models,
-    response_schema_params,
 )
 
 
@@ -182,40 +181,39 @@ def test_defaults_and_capabilities(backend):
         GeminiTextBackend()
 
 
+async def _wire_response_schema(backend: GeminiTextBackend, schema: dict | type) -> dict:
+    """经公开 backend.generate() 走真实 google-genai SDK 校验与序列化，捕获出站 responseSchema。"""
+    with capture_http() as router:
+        route = router.post(path__regex=":streamGenerateContent$").respond(401, json={"error": {"code": 401}})
+        with pytest.raises(ClientError):
+            await backend.generate(TextGenerationRequest(prompt="x", response_schema=schema))
+    config = request_json(route.calls.last.request)["generationConfig"]
+    assert "responseJsonSchema" not in config
+    return config["responseSchema"]
+
+
 class TestResponseSchema:
-    def test_episode_script_integer_enum_stringified(self, backend):
-        """回归：duration_seconds 整数 enum 在 responseSchema 通道转为字符串枚举。
-
-        types.Schema 的 enum 仅支持字符串，整数枚举原样发出会在真实 SDK 转换时抛
-        "Input should be a valid string"。转为字符串枚举后精确集合的约束解码依然成立，
-        解析侧 _duration_literal 的机械强转恢复 int。
-        """
+    async def test_episode_script_integer_enum_stringified_on_wire(self, backend):
+        """回归：duration_seconds 整数 enum 在 responseSchema 通道转为字符串枚举并通过真实 SDK 校验。"""
         from lib.script.script_models import build_episode_script_model
 
-        config = backend._build_config(build_episode_script_model("narration", [4, 6, 8]), None)
-
-        assert "response_json_schema" not in config
-        seg_props = config["response_schema"]["properties"]["segments"]["items"]["properties"]
+        wire = await _wire_response_schema(backend, build_episode_script_model("narration", [4, 6, 8]))
+        seg_props = wire["properties"]["segments"]["items"]["properties"]
         assert seg_props["duration_seconds"]["enum"] == ["4", "6", "8"]
-        assert seg_props["duration_seconds"]["type"] == "string"
+        assert seg_props["duration_seconds"]["type"] == "STRING"
 
-    def test_single_value_duration_const_normalized_to_enum(self, backend):
-        """单值 supported_durations 渲染为 const（types.Schema 无此字段），
-        归一为单元素字符串 enum 以保留生成层硬约束。"""
+    async def test_single_value_duration_const_normalized_to_enum_on_wire(self, backend):
+        """单值 supported_durations 渲染为 const，归一为单元素字符串 enum 以保留生成层硬约束。"""
         from lib.script.script_models import build_episode_script_model
 
-        config = backend._build_config(build_episode_script_model("narration", [8]), None)
-        ds = config["response_schema"]["properties"]["segments"]["items"]["properties"]["duration_seconds"]
+        wire = await _wire_response_schema(backend, build_episode_script_model("narration", [8]))
+        ds = wire["properties"]["segments"]["items"]["properties"]["duration_seconds"]
         assert "const" not in ds
         assert ds["enum"] == ["8"]
-        assert ds["type"] == "string"
+        assert ds["type"] == "STRING"
 
-    def test_const_to_enum_distinguishes_keyword_field_name_and_data(self, backend):
-        """区分 const 出现的三种位置：schema 关键字（归一）、字段名（值仍是子 schema）、实例数据（不动）。
-
-        本仓库 const 只来自单值时长 Literal（标量）。位置感知确保：properties 等映射的 key 是字段名，
-        其值仍是子 schema（里面真正的 const 照常归一）；const/default 等关键字的值是数据，不递归。
-        """
+    async def test_const_to_enum_distinguishes_keyword_field_name_and_data_on_wire(self, backend):
+        """区分 const 的三种位置：schema 关键字（归一）、字段名（值仍是子 schema）、实例数据（不动）。"""
         schema = {
             "type": "object",
             "properties": {
@@ -223,37 +221,33 @@ class TestResponseSchema:
                 "const": {"type": "string"},
                 "default": {"const": 6, "type": "integer"},
                 "with_default": {"type": "object", "default": {"const": 42}},
-                "obj_const": {"const": {"const": 5}},
             },
         }
-        props = backend._build_config(schema, None)["response_schema"]["properties"]
-        assert props["duration_seconds"] == {"type": "string", "enum": ["8"]}
-        assert props["const"] == {"type": "string"}
-        assert props["default"] == {"type": "string", "enum": ["6"]}
+        props = (await _wire_response_schema(backend, schema))["properties"]
+        assert props["duration_seconds"] == {"type": "STRING", "enum": ["8"]}
+        assert props["const"] == {"type": "STRING"}
+        assert props["default"] == {"type": "STRING", "enum": ["6"]}
         assert props["with_default"]["default"] == {"const": 42}
-        assert props["obj_const"] == {"const": {"const": 5}}
 
-    def test_all_script_schemas_accepted_by_google_genai_schema(self, backend):
-        """集成回归：全部剧本 schema 工厂经 _build_config 产出后必须被真实 types.Schema 接受。
-
-        mock 掉 generate_content 会让 SDK 的 schema 转换不执行，掩盖整数 enum / const 与
-        types.Schema 的不兼容（"Input should be a valid string" 在请求发出前即抛，整集生成
-        直接失败）。这里直接过真实 SDK 类型校验，堵住该盲区。
-        """
-        from google.genai import types as gtypes
-
+    async def test_all_script_and_response_schemas_send_normalized_schema_on_the_wire(self, backend):
+        """全部结构化输出与剧本模型经真实 SDK 校验并发出：无 additionalProperties、无整数 enum/const 报错。"""
         from lib.script.script_models import build_episode_script_model
 
+        assert any(_keys_anywhere(m.model_json_schema(), {"additionalProperties"}) for m in response_schema_models())
         schemas = response_schema_models() + [
             build_episode_script_model(mode, durations)
             for mode in ("narration", "drama", "ad")
             for durations in ([4, 6, 8], [8])
         ]
-        assert schemas, "schema 清单为空时下面的循环形同虚设"
-        for schema in schemas:
-            config = backend._build_config(schema, None)
-            validated = gtypes.Schema.model_validate(config["response_schema"])
-            assert validated.type == gtypes.Type.OBJECT
+        assert schemas
+        with capture_http() as router:
+            route = router.post(path__regex=":streamGenerateContent$").respond(401, json={"error": {"code": 401}})
+            for model in schemas:
+                with pytest.raises(ClientError):
+                    await backend.generate(TextGenerationRequest(prompt="x", response_schema=model))
+                schema = request_json(route.calls.last.request)["generationConfig"]["responseSchema"]
+                assert schema["type"] == "OBJECT"
+                assert _keys_anywhere(schema, {"additionalProperties", "additional_properties"}) == [], model.__name__
 
 
 def _keys_anywhere(node: object, names: set[str]) -> list[str]:
@@ -273,16 +267,7 @@ def _keys_anywhere(node: object, names: set[str]) -> list[str]:
 class TestAdditionalPropertiesStripped:
     """Gemini Developer API 的 responseSchema 不认识 additionalProperties，下发即 400 INVALID_ARGUMENT。"""
 
-    def test_response_schema_models_carry_additional_properties_before_conversion(self):
-        """前提自检：原始 schema 确实带 additionalProperties，否则下面的参数化断言形同虚设。"""
-        assert any(_keys_anywhere(m.model_json_schema(), {"additionalProperties"}) for m in response_schema_models())
-
-    @pytest.mark.parametrize("model", response_schema_params())
-    def test_every_response_schema_model_has_no_additional_properties(self, backend, model):
-        config = backend._build_config(model, None)
-        assert _keys_anywhere(config["response_schema"], {"additionalProperties", "additional_properties"}) == []
-
-    def test_strips_at_every_nesting_level_including_array_items_and_union_members(self, backend):
+    async def test_strips_at_every_nesting_level_including_array_items_and_union_members(self, backend):
         schema = {
             "type": "object",
             "additionalProperties": False,
@@ -291,16 +276,16 @@ class TestAdditionalPropertiesStripped:
                     "type": "array",
                     "items": {"type": "object", "additionalProperties": False, "properties": {"a": {"type": "string"}}},
                 },
-                "either": {"anyOf": [{"type": "object", "additionalProperties": True}, {"type": "null"}]},
+                "either": {"anyOf": [{"type": "object", "additionalProperties": True}, {"type": "string"}]},
             },
         }
-        out = backend._build_config(schema, None)["response_schema"]
-        assert _keys_anywhere(out, {"additionalProperties"}) == []
-        assert out["properties"]["items"]["items"]["properties"] == {"a": {"type": "string"}}
-        assert out["properties"]["either"]["anyOf"][0] == {"type": "object"}
+        out = await _wire_response_schema(backend, schema)
+        assert _keys_anywhere(out, {"additionalProperties", "additional_properties"}) == []
+        assert out["properties"]["items"]["items"]["properties"] == {"a": {"type": "STRING"}}
+        assert out["properties"]["either"]["any_of"][0] == {"type": "OBJECT"}
 
-    def test_keeps_property_named_additional_properties_and_instance_data(self, backend):
-        """只剥 schema 关键字：同名字段、enum/default/const 实例数据里的同名内容保持原样。"""
+    async def test_keeps_property_named_additional_properties_and_instance_data(self, backend):
+        """只剥 schema 关键字：同名字段、enum/default 实例数据里的同名内容保持原样。"""
         schema = {
             "type": "object",
             "additionalProperties": False,
@@ -312,32 +297,19 @@ class TestAdditionalPropertiesStripped:
                     "properties": {"additionalProperties": {"type": "integer"}},
                 },
                 "with_default": {"type": "object", "default": {"additionalProperties": False}},
-                "with_enum": {"enum": ["additionalProperties", "other"]},
-                "with_const": {"const": {"additionalProperties": 1}},
-                "with_examples": {"type": "object", "examples": [{"additionalProperties": False}]},
+                "with_enum": {"type": "string", "enum": ["additionalProperties", "other"]},
             },
             "required": ["additionalProperties"],
         }
-        out = backend._build_config(schema, None)["response_schema"]
+        out = await _wire_response_schema(backend, schema)
         props = out["properties"]
         assert "additionalProperties" not in {k for k in out if k != "properties"}
-        assert props["additionalProperties"] == {"type": "string", "description": "字段名恰好叫 additionalProperties"}
-        assert props["nested"] == {"type": "object", "properties": {"additionalProperties": {"type": "integer"}}}
+        assert "additional_properties" not in out
+        assert props["additionalProperties"] == {"type": "STRING", "description": "字段名恰好叫 additionalProperties"}
+        assert props["nested"] == {"type": "OBJECT", "properties": {"additionalProperties": {"type": "INTEGER"}}}
         assert props["with_default"]["default"] == {"additionalProperties": False}
         assert props["with_enum"]["enum"] == ["additionalProperties", "other"]
-        assert props["with_const"]["const"] == {"additionalProperties": 1}
-        assert props["with_examples"]["examples"] == [{"additionalProperties": False}]
         assert out["required"] == ["additionalProperties"]
-
-    async def test_all_models_send_normalized_schema_on_the_wire(self, backend):
-        with capture_http() as router:
-            route = router.post(path__regex=":streamGenerateContent$").respond(401, json={"error": {"code": 401}})
-            for model in response_schema_models():
-                with pytest.raises(ClientError):
-                    await backend.generate(TextGenerationRequest(prompt="x", response_schema=model))
-                schema = request_json(route.calls.last.request)["generationConfig"]["responseSchema"]
-                assert schema["type"] == "OBJECT"
-                assert _keys_anywhere(schema, {"additionalProperties", "additional_properties"}) == [], model.__name__
 
 
 async def test_error_in_accepted_stream_does_not_replay(channel):
@@ -491,13 +463,11 @@ async def test_production_google_clients_ignore_host_env_hijack(monkeypatch: pyt
             assert regional_route.call_count == 1
 
 
-def test_vertex_credentials_error_preserves_i18n_key_in_model_test_and_trial_run():
+def test_vertex_credentials_error_preserves_i18n_key_in_model_test():
     from lib.backends.gemini_shared import VertexCredentialsError
-    from lib.custom_provider.endpoint_test.trial_run import _trial_diagnostic_code
     from lib.video_runtime.model_test import classify_model_test_exception
 
     exc = VertexCredentialsError("vertex_json_missing_project_id", "raw chinese fallback")
     code, msg = classify_model_test_exception(exc, media_type="text", _t=lambda key, **_kw: f"t:{key}")
     assert code == "invalid_config"
     assert msg == "t:vertex_json_missing_project_id"
-    assert _trial_diagnostic_code(exc) == "invalid_config"

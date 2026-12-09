@@ -2,7 +2,6 @@
 
 import base64
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx2
 import pytest
@@ -86,42 +85,29 @@ async def test_t2i_generate_usage_and_image_size_config(tmp_path: Path, image_si
         assert result.usage.dimensions == {}
 
 
-async def test_save_settles_through_cancellation(tmp_path: Path):
+async def test_save_settles_through_cancellation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from google.genai import types as genai_types
+
     gate = WriteGate()
     output = tmp_path / "out.png"
-    mock_genai = MagicMock()
-    mock_types = MagicMock()
-    mock_genai.Client.return_value = MagicMock()
-    rl = MagicMock()
-    rl.acquire_async = AsyncMock()
+    backend = _real_gemini_backend()
+    real_save = genai_types.Image.save
 
-    class _BlockingImage:
-        def save(self, path):
+    def _gated_save(self, location, *args, **kwargs):
+        if Path(str(location)) == output:
             gate.block()
-            PILImage.new("RGB", (8, 8), "red").save(path)
+        return real_save(self, location, *args, **kwargs)
 
-    part = MagicMock()
-    part.inline_data = b"fake"
-    part.as_image.return_value = _BlockingImage()
-    resp = MagicMock()
-    resp.parts = [part]
-
-    with patch.dict(
-        "sys.modules", {"google": MagicMock(), "google.genai": mock_genai, "google.genai.types": mock_types}
-    ):
-        import sys
-
-        sys.modules["google"].genai = mock_genai
-        mock_genai.types = mock_types
-        backend = GeminiImageBackend(backend_type="aistudio", api_key="fake-key", rate_limiter=rl)
-        backend._client.aio.models.generate_content = AsyncMock(return_value=resp)
-
+    monkeypatch.setattr(genai_types.Image, "save", _gated_save)
+    with capture_http() as router:
+        router.post(_GEMINI_URL).mock(return_value=_gemini_image_http_response(image_bytes(1)))
         steps = await cancel_during_write(
             lambda: backend.generate(ImageGenerationRequest(prompt="a red ball", output_path=output)),
             gate,
         )
+
     assert steps == ["follow-up"]
-    assert PILImage.open(output).size == (8, 8)
+    assert PILImage.open(output).size == (2, 2)
 
 
 async def test_i2i_sends_all_references_before_prompt_and_rejects_unreadable(tmp_path: Path):
@@ -152,7 +138,6 @@ async def test_i2i_sends_all_references_before_prompt_and_rejects_unreadable(tmp
         assert base64.urlsafe_b64decode(inline["data"]) == raw
     assert parts[-1] == {"text": "merge"}
 
-    # Corrupt + missing references fail before calling SDK / HTTP
     corrupt = tmp_path / "broken.png"
     corrupt.write_bytes(b"bad")
     bad_refs = [ReferenceImage(path=str(corrupt)), ReferenceImage(path=str(tmp_path / "gone.png"))]

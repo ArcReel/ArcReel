@@ -1,44 +1,72 @@
-"""Focused unit tests for GrokImageBackend SDK wire format, offloaded I2I encoding, moderation, and pricing."""
+"""Focused unit tests for GrokImageBackend gRPC boundary, offloaded I2I encoding, moderation, and pricing."""
 
 import asyncio
 from base64 import b64encode
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
 
 from lib.backends.image_backends.base import ImageGenerationRequest, ImageRequestFacts, ReferenceImage
+from lib.backends.image_backends.grok import GrokImageBackend
+from lib.backends.image_capabilities import gate_image_request
 from lib.backends.image_errors import ImageCapabilityError
 from lib.billing.catalog_pricing import price_builtin_call
 from lib.billing.metering import Priced
+from lib.custom_provider.backends import CustomImageBackend
 from tests.factories import image_bytes
-from tests.fakes import blocking_file_read_gate
+from tests.fakes import blocking_file_read_gate, captured_grok_clients
 from tests.http_capture import capture_http
 
 
-@pytest.fixture
-def grok_backend():
-    mock_client = MagicMock()
-    with patch("lib.backends.image_backends.grok.create_grok_client", return_value=mock_client):
-        from lib.backends.image_backends.grok import GrokImageBackend
+@dataclass(frozen=True)
+class _FakeImageReply:
+    url: str
+    respect_moderation: bool = True
 
-        yield GrokImageBackend(api_key="fake-xai-key")
+
+@dataclass
+class _FakeGrokImageService:
+    reply: _FakeImageReply = field(default_factory=lambda: _FakeImageReply(url="https://example.com/generated.png"))
+    calls: list[dict[str, Any]] = field(default_factory=list)
+
+    async def sample(self, **kwargs: Any) -> _FakeImageReply:
+        self.calls.append(kwargs)
+        return self.reply
+
+
+class _FakeGrokImageClient:
+    def __init__(self, image: _FakeGrokImageService) -> None:
+        self.image = image
+
+
+def _make_backend(
+    *,
+    reply: _FakeImageReply | None = None,
+    model: str | None = None,
+) -> tuple[GrokImageBackend, _FakeGrokImageService]:
+    service = _FakeGrokImageService(reply=reply or _FakeImageReply(url="https://example.com/generated.png"))
+    with captured_grok_clients("lib.backends.image_backends.grok", _FakeGrokImageClient(service)):
+        backend = GrokImageBackend(api_key="fake-xai-key", model=model)
+    return backend, service
 
 
 @pytest.mark.parametrize(("image_size", "expected_res"), [(None, None), ("2K", "2k")])
-async def test_t2i_request_resolution_and_download(grok_backend, tmp_path, image_size, expected_res):
+async def test_t2i_request_resolution_and_download(tmp_path: Path, image_size: str | None, expected_res: str | None):
     output = tmp_path / "out.png"
     url = "https://example.com/generated.png"
-    grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=True, url=url))
+    backend, service = _make_backend(reply=_FakeImageReply(url=url))
 
     with capture_http() as router:
         router.get(url).mock(return_value=httpx2.Response(200, content=b"\x89PNG-body"))
-        result = await grok_backend.generate(
+        result = await backend.generate(
             ImageGenerationRequest(prompt="sunset", output_path=output, aspect_ratio="16:9", image_size=image_size)
         )
 
-    kwargs = grok_backend._client.image.sample.call_args.kwargs
+    assert len(service.calls) == 1
+    kwargs = service.calls[0]
     assert kwargs["prompt"] == "sunset"
     assert kwargs["aspect_ratio"] == "16:9"
     if expected_res is None:
@@ -49,7 +77,7 @@ async def test_t2i_request_resolution_and_download(grok_backend, tmp_path, image
     assert output.read_bytes() == b"\x89PNG-body"
 
 
-async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(grok_backend, tmp_path, monkeypatch):
+async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(tmp_path: Path, monkeypatch):
     ref1 = tmp_path / "ref1.png"
     ref2 = tmp_path / "ref2.jpg"
     raw1 = image_bytes(0)
@@ -57,13 +85,13 @@ async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(gr
     ref1.write_bytes(raw1)
     ref2.write_bytes(raw2)
     url = "https://example.com/merged.png"
-    grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=True, url=url))
+    backend, service = _make_backend(reply=_FakeImageReply(url=url))
 
     with capture_http() as router:
         router.get(url).mock(return_value=httpx2.Response(200, content=b"png"))
         with blocking_file_read_gate(monkeypatch, ref1) as gate:
             task = asyncio.create_task(
-                grok_backend.generate(
+                backend.generate(
                     ImageGenerationRequest(
                         prompt="merge",
                         output_path=tmp_path / "out.png",
@@ -76,8 +104,7 @@ async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(gr
             await task
             gate.assert_read_was_offloaded()
 
-    sent = grok_backend._client.image.sample.call_args.kwargs["image_urls"]
-    assert sent == [
+    assert service.calls[-1]["image_urls"] == [
         "data:image/png;base64," + b64encode(raw1).decode("ascii"),
         "data:image/jpeg;base64," + b64encode(raw2).decode("ascii"),
     ]
@@ -85,9 +112,9 @@ async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(gr
     # Corrupt + missing references fail before calling SDK
     corrupt = tmp_path / "corrupt.png"
     corrupt.write_bytes(b"not-an-image")
-    grok_backend._client.image.sample = AsyncMock()
+    calls_before = len(service.calls)
     with pytest.raises(ImageCapabilityError) as caught:
-        await grok_backend.generate(
+        await backend.generate(
             ImageGenerationRequest(
                 prompt="cat",
                 output_path=tmp_path / "bad.png",
@@ -99,14 +126,11 @@ async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(gr
         )
     assert caught.value.code == "image_reference_images_unreadable"
     assert caught.value.params["names"] == "corrupt.png, missing.png"
-    grok_backend._client.image.sample.assert_not_awaited()
+    assert len(service.calls) == calls_before
 
 
-async def test_i2i_sends_every_reference_above_the_channel_limit(grok_backend, tmp_path):
+async def test_i2i_sends_every_reference_above_the_channel_limit(tmp_path: Path):
     """自定义通道覆写参考图上限后，7 张参考图全部编码为 data URI 下发给 SDK。"""
-    from lib.backends.image_capabilities import gate_image_request
-    from lib.custom_provider.backends import CustomImageBackend
-
     refs: list[ReferenceImage] = []
     expected_uris: list[str] = []
     for index in range(7):
@@ -117,11 +141,11 @@ async def test_i2i_sends_every_reference_above_the_channel_limit(grok_backend, t
         expected_uris.append("data:image/png;base64," + b64encode(raw).decode())
 
     url = "https://example.com/merged-7.png"
-    grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=True, url=url))
+    backend, service = _make_backend(reply=_FakeImageReply(url=url))
     wrapped = CustomImageBackend(
         provider_id="custom-1",
-        delegate=grok_backend,
-        model=grok_backend.model,
+        delegate=backend,
+        model=backend.model,
         reference_limit_override=7,
     )
     await gate_image_request(wrapped, provider_id="custom-1", reference_count=7)
@@ -131,26 +155,26 @@ async def test_i2i_sends_every_reference_above_the_channel_limit(grok_backend, t
             ImageGenerationRequest(prompt="Merge", output_path=tmp_path / "out-7.png", reference_images=refs)
         )
 
-    sent = grok_backend._client.image.sample.call_args.kwargs["image_urls"]
-    assert sent == expected_uris
+    assert service.calls[-1]["image_urls"] == expected_uris
 
 
-async def test_moderation_failure_raises_runtime_error(grok_backend, tmp_path):
-    grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=False, url=""))
+async def test_moderation_failure_raises_runtime_error(tmp_path: Path):
+    backend, _service = _make_backend(reply=_FakeImageReply(url="", respect_moderation=False))
     with pytest.raises(RuntimeError, match="内容审核"):
-        await grok_backend.generate(ImageGenerationRequest(prompt="bad", output_path=tmp_path / "out.png"))
+        await backend.generate(ImageGenerationRequest(prompt="bad", output_path=tmp_path / "out.png"))
 
 
 @pytest.mark.parametrize(
     ("size", "reference_count", "quality", "amount"),
     [("1K", 0, "low", 0.04), ("2K", 0, "low", 0.06), ("1K", 1, "medium", 0.07), ("2K", 1, "medium", 0.09)],
 )
-async def test_default_quality_prices_actual_request(grok_backend, tmp_path, size, reference_count, quality, amount):
-    grok_backend._model = "grok-imagine-image-2.0"
+async def test_default_quality_prices_actual_request(
+    tmp_path: Path, size: str, reference_count: int, quality: str, amount: float
+):
     ref = tmp_path / "ref.png"
     ref.write_bytes(image_bytes())
     url = "https://example.com/generated.png"
-    grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=True, url=url))
+    backend, service = _make_backend(reply=_FakeImageReply(url=url), model="grok-imagine-image-2.0")
 
     request = ImageGenerationRequest(
         prompt="cat",
@@ -160,31 +184,31 @@ async def test_default_quality_prices_actual_request(grok_backend, tmp_path, siz
     )
     with capture_http() as router:
         router.get(url).mock(return_value=httpx2.Response(200, content=b"img"))
-        result = await grok_backend.generate(request)
+        result = await backend.generate(request)
 
-    estimate = grok_backend.estimate_usage(
+    estimate = backend.estimate_usage(
         ImageRequestFacts(
-            model=grok_backend.model,
+            model=backend.model,
             aspect_ratio=request.aspect_ratio,
             image_size=size,
             reference_count=reference_count,
         )
     )
-    expected = {
+    expected: dict[str, Any] = {
         "prompt": "cat",
-        "model": grok_backend.model,
+        "model": backend.model,
         "aspect_ratio": request.aspect_ratio,
         "resolution": size.lower(),
     }
     if reference_count:
         expected["image_urls"] = ["data:image/png;base64," + b64encode(image_bytes()).decode()]
-    grok_backend._client.image.sample.assert_awaited_once_with(**expected)
+    assert service.calls == [expected]
     for usage, estimating in [(estimate, True), (result.usage, False)]:
         assert usage is not None
         assert usage.dimensions == {"resolution": size, "quality": quality}
         assert price_builtin_call(
             provider="grok",
-            model=grok_backend.model,
+            model=backend.model,
             media_type="image",
             requests=(usage,),
             provider_multiplier=1.0,
