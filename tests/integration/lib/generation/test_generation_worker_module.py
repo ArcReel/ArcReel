@@ -1345,6 +1345,71 @@ class TestClaimByRecordedProvider:
 
 
 @pytest.mark.usefixtures("worker_db")
+@pytest.mark.asyncio
+async def test_orphan_rescan_threshold_across_lease_loss_durations(monkeypatch):
+    """Worker rescans orphans on startup and only after re-acquiring a lease lost for > 3x TTL."""
+    import lib.generation.generation_worker as worker_mod
+
+    now = [100.0]
+    lease_held = [True]
+    orphan_scans = [0]
+
+    class _LeaseFlapQueue(FakeWorkerQueue):
+        async def acquire_or_renew_worker_lease(self, *, name, owner_id, ttl_seconds):
+            return lease_held[0]
+
+        async def list_orphan_tasks_on_start(self):
+            orphan_scans[0] += 1
+            return []
+
+    monkeypatch.setattr(worker_mod.time, "monotonic", lambda: now[0])
+    worker = GenerationWorker(
+        queue=_LeaseFlapQueue(),
+        executor=stub_executors.execute,
+        resume_executor=stub_executors.execute_resume,
+    )
+    worker.lease_ttl = 10.0
+    worker.poll_interval = 0.0
+    worker.heartbeat_interval = 0.0
+
+    # 1. Initial acquisition triggers startup orphan scan.
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
+
+    # 2. Steady ownership does not rescan.
+    now[0] = 105.0
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
+
+    # 3. Short loss (< 1x TTL: 5s) does not rescan on reacquisition.
+    now[0] = 110.0
+    lease_held[0] = False
+    await worker._run_cycle()
+    now[0] = 115.0
+    lease_held[0] = True
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
+
+    # 4. Mid-range loss (between 1x and 3x TTL: 15s) does not rescan on reacquisition.
+    now[0] = 200.0
+    lease_held[0] = False
+    await worker._run_cycle()
+    now[0] = 215.0
+    lease_held[0] = True
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
+
+    # 5. Sustained loss (> 3x TTL: 31s) triggers orphan rescan on reacquisition.
+    now[0] = 300.0
+    lease_held[0] = False
+    await worker._run_cycle()
+    now[0] = 331.0
+    lease_held[0] = True
+    await worker._run_cycle()
+    assert orphan_scans[0] == 2
+
+
+@pytest.mark.usefixtures("worker_db")
 class TestStartupInterruptedCallSettlement:
     """启动收口挂在孤儿处理旁：同一 lease 内只跑一次，且跑在孤儿处理之后。"""
 
