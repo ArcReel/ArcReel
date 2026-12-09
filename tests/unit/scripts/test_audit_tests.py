@@ -671,8 +671,8 @@ def test_integration_cfg_walrus_lambda_class_helpers_sameline_and_nested_imports
 def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_and_nested_patch(
     tmp_path: Path,
 ) -> None:
-    """覆盖循环类型交换收敛、4 层倒序透传包装器、内联/求值序实参、无值注解、finally 异常态、可空参数、new_callable、nonlocal、import 私有模块与嵌套外层 patch 别名。"""
-    _write(
+    """覆盖循环类型交换收敛、4 层倒序透传包装器、内联/求值序实参、推导式局部绑定、无值注解、finally 异常态、可空参数、new_callable/**kwargs、复合接收者、nonlocal、import 私有模块与嵌套外层 patch 别名。"""
+    fixture = _write(
         tmp_path,
         "tests/integration/test_round4_regressions.py",
         """
@@ -715,6 +715,14 @@ def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_
             use_project_manager(monkeypatch, MagicMock() if tmp_path else real_pm)
             pm = MagicMock()
             use_project_manager(pm=pm, monkeypatch=monkeypatch if (pm := real_pm) else monkeypatch)
+            # 推导式内部迭代变量遮蔽外层 mock，不误报；结束后外层仍保持 mock 状态
+            pm_comp = MagicMock()
+            _ = [use_project_manager(monkeypatch, pm_comp) for pm_comp in [real_pm]]
+            use_project_manager(monkeypatch, pm_comp)
+            # 复合接收者表达式（IfExp）保留核心协作者类型
+            left = ProjectManager(tmp_path)
+            right = ProjectManager(tmp_path)
+            monkeypatch.setattr(left if tmp_path else right, "load_project", lambda name: None)
 
         def test_valueless_annotation_and_try_finally_exception_state(monkeypatch, tmp_path):
             pm = MagicMock()
@@ -727,7 +735,7 @@ def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_
                 int("invalid")
                 pm_fin = ProjectManager(tmp_path)
             finally:
-                use_project_manager(monkeypatch, pm_fin)
+                use_project_manager(monkeypatch, pm_fin)  # FINALLY_LINE
             # 正常续接时 pm_fin 仍为真实实例，不误报
             use_project_manager(monkeypatch, pm_fin)
 
@@ -744,6 +752,12 @@ def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_
                 "server.routers.projects.projects.get_project_manager",
                 new_callable=lambda **kw: lambda: None,
                 return_value=real_pm,
+            ):
+                pass
+            with patch(
+                "server.routers.projects.projects.get_project_manager",
+                return_value=real_pm,
+                **{"side_effect": lambda: None},
             ):
                 pass
 
@@ -786,14 +800,22 @@ def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_
             inner()
         """,
     )
+    finally_line = next(
+        idx
+        for idx, line in enumerate(fixture.read_text(encoding="utf-8").splitlines(), start=1)
+        if "FINALLY_LINE" in line
+    )
     violations = audit_tests.audit(tmp_path, [tmp_path / "tests"])
     assert [(v.rule, v.target) for v in violations] == [
         ("INTEG-CORE-MOCK", "GenerationQueue|ProjectManager.load_project"),
         ("INTEG-CORE-MOCK", "use_project_manager(MagicMock)"),
         ("INTEG-CORE-MOCK", "use_project_manager(expr)"),
         ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(pm_comp)"),
+        ("INTEG-CORE-MOCK", "ProjectManager.load_project"),
         ("INTEG-CORE-MOCK", "use_project_manager(pm)"),
         ("INTEG-CORE-MOCK", "use_project_manager(pm_fin)"),
+        ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
         ("INTEG-CORE-MOCK", "server.routers.projects.projects.get_project_manager"),
@@ -801,6 +823,8 @@ def test_integration_lattice_convergence_finally_nonlocal_nullable_new_callable_
         ("INTEG-PRIVATE-IMPORT", "server.routers._validators"),
         ("PRIVATE-PATCH", "lib.project.project_manager._PROJECT_MANAGER_STORE_SLOT"),
     ]
+    pm_fin_lines = [v.line for v in violations if v.target == "use_project_manager(pm_fin)"]
+    assert pm_fin_lines == [finally_line]
 
 
 def test_cli_check_exit_codes(tmp_path: Path) -> None:

@@ -1025,14 +1025,23 @@ def _analyze_scope_bindings(
             if expr.generators:
                 env, _ = _visit_expr(expr.generators[0].iter, env)
                 comp_env = dict(env)
+                comp_locals: set[str] = set()
                 for idx, gen in enumerate(expr.generators):
                     if idx > 0:
                         comp_env, _ = _visit_expr(gen.iter, comp_env)
+                    for name in _target_names(gen.target):
+                        comp_env[name] = _VarState()
+                        comp_locals.add(name)
                     for cond in gen.ifs:
                         comp_env, _ = _visit_expr(cond, comp_env)
                 for child in ast.iter_child_nodes(expr):
                     if isinstance(child, ast.expr):
                         comp_env, _ = _visit_expr(child, comp_env)
+                for name in comp_locals:
+                    if name in env:
+                        comp_env[name] = env[name]
+                    else:
+                        comp_env.pop(name, None)
                 env = _join_env(env, comp_env)
             return env, _VarState()
         for child in ast.iter_child_nodes(expr):
@@ -1292,10 +1301,13 @@ def _is_provably_real_core_getter_replacement(
         new_callable_pos = 7 if is_patch_object else 6
         if _kw_arg(node, "new_callable") is not None or len(node.args) > new_callable_pos:
             return False
+        has_unpacking = any(isinstance(a, ast.Starred) for a in node.args) or any(
+            kw.arg is None for kw in node.keywords
+        )
         rv = _kw_arg(node, "return_value")
         new_pos = 2 if is_patch_object else 1
         has_explicit_new = _kw_arg(node, "new") is not None or len(node.args) > new_pos
-        if rv is not None and not has_explicit_new:
+        if rv is not None and not has_explicit_new and not has_unpacking:
             return _is_eager_provably_real_expr(
                 rv,
                 expected_cls=expected_cls,
@@ -1474,9 +1486,10 @@ def _scan_patches(
         canonical_segments = canonical_resolved.split(".")
         receiver_core_classes: frozenset[str] = frozenset()
         if receiver_expr is not None:
-            if isinstance(receiver_expr, (ast.Name, ast.NamedExpr)) and id(receiver_expr) in arg_states:
-                receiver_core_classes = arg_states[id(receiver_expr)].core_classes
-            else:
+            recorded = arg_states.get(id(receiver_expr))
+            if recorded is not None and recorded.core_classes:
+                receiver_core_classes = recorded.core_classes
+            elif not isinstance(receiver_expr, (ast.Name, ast.NamedExpr)):
                 receiver_root = (dotted(receiver_expr) or "").split(".")[0]
                 if receiver_root:
                     receiver_core_classes = env.get(receiver_root, _VarState()).core_classes
