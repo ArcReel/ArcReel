@@ -39,7 +39,7 @@ from lib.artifacts.formal_write import project_metadata_lock
 from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.infra.api_errors import ConflictError, NotFoundError
-from lib.infra.app_data_dir import app_data_dir
+from lib.infra.app_data_dir import bind_app_data_dir
 from lib.project import deleted_projects, project_trash, trash_restore
 from lib.project.asset_types import asset_name_comparison_key
 from lib.project.file_view import move_file_to_trash
@@ -185,6 +185,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         self.stack = ExitStack()
         try:
             self.root = Path(self.stack.enter_context(TemporaryDirectory(dir=directory)))
+            self.stack.enter_context(bind_app_data_dir(self.root))
             self.runner = self.stack.enter_context(asyncio.Runner())
             self.run = self.runner.run
 
@@ -196,8 +197,6 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             self.clock = self.stack.enter_context(time_machine.travel(datetime(2026, 7, 1, tzinfo=UTC), tick=False))
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             self.patch.setenv("ARCREEL_DATA_DIR", str(self.root))
-            app_data_dir.cache_clear()
-            self.stack.callback(app_data_dir.cache_clear)
             reset_project_manager_for_tests()
             self.stack.callback(reset_project_manager_for_tests)
             bind_session_factory(self.patch, self.factory)
