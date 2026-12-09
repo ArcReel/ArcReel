@@ -10,6 +10,7 @@ import type {
   PermissionMode,
   QueuedMessage,
   SessionMeta,
+  SessionStatus,
   TimelineEntry,
 } from "@/types";
 import { ALL_PERMISSION_MODES } from "@/types";
@@ -17,7 +18,20 @@ import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/syst
 import { tryParseJson } from "@/utils/json";
 import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 
-export const TERMINAL_SESSION_STATUSES = new Set(["completed", "error", "interrupted"]);
+const VALID_SESSION_STATUSES: ReadonlySet<SessionStatus> = new Set([
+  "idle",
+  "running",
+  "completed",
+  "error",
+  "interrupted",
+]);
+
+export const TERMINAL_SESSION_STATUSES: ReadonlySet<SessionStatus> = new Set(["completed", "error", "interrupted"]);
+
+export function parseSessionStatus(value: unknown): SessionStatus | null {
+  if (typeof value !== "string") return null;
+  return VALID_SESSION_STATUSES.has(value as SessionStatus) ? (value as SessionStatus) : null;
+}
 
 const LAST_SESSION_KEY = "arcreel:lastSessionByProject";
 
@@ -206,12 +220,13 @@ export function buildOptimisticNewSession(
   sessionId: string,
   content: string,
   draftConfig: AgentSessionConfig | null,
+  imageFallbackTitle: string,
   now = new Date().toISOString(),
 ): SessionMeta {
   return {
     id: sessionId,
     project_name: projectName,
-    title: content.trim().slice(0, 30) || "图片消息",
+    title: content.trim().slice(0, 30) || imageFallbackTitle,
     status: "running",
     source_kind: draftConfig?.source_kind,
     engine_kind: draftConfig?.engine_kind,
@@ -273,13 +288,47 @@ export function isQueuedMessage(value: unknown): value is QueuedMessage {
   return typeof message.id === "string" && Array.isArray(message.content) && typeof message.state === "string";
 }
 
+function parseQuestionOption(raw: unknown): { label: string; description: string } | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const option = raw as Record<string, unknown>;
+  if (typeof option.label !== "string") return null;
+  return {
+    label: option.label,
+    description: typeof option.description === "string" ? option.description : "",
+  };
+}
+
+function parsePendingQuestionItem(raw: unknown): PendingQuestion["questions"][number] | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const item = raw as Record<string, unknown>;
+  if (typeof item.question !== "string" || !Array.isArray(item.options)) return null;
+  const options: Array<{ label: string; description: string }> = [];
+  for (const rawOption of item.options) {
+    const parsedOption = parseQuestionOption(rawOption);
+    if (!parsedOption) return null;
+    options.push(parsedOption);
+  }
+  return {
+    header: typeof item.header === "string" ? item.header : undefined,
+    question: item.question,
+    options,
+    multiSelect: item.multiSelect === true,
+  };
+}
+
 export function getPendingQuestionFromEvent(payload: Record<string, unknown>): PendingQuestion | null {
   if (!(typeof payload.question_id === "string" && Array.isArray(payload.questions))) {
     return null;
   }
+  const questions: PendingQuestion["questions"] = [];
+  for (const rawItem of payload.questions) {
+    const parsedItem = parsePendingQuestionItem(rawItem);
+    if (!parsedItem) return null;
+    questions.push(parsedItem);
+  }
   return {
     question_id: payload.question_id,
-    questions: payload.questions as PendingQuestion["questions"],
+    questions,
   };
 }
 

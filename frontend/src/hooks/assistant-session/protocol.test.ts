@@ -14,6 +14,7 @@ import {
   lastEntrySeq,
   mergeSessionMetaWithConfig,
   parseContextUsage,
+  parseSessionStatus,
   saveLastSessionId,
   sessionMetaToConfig,
 } from "./protocol";
@@ -145,11 +146,11 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
 
   it("builds optimistic new and branched session metadata and merges config updates", () => {
     const now = "2026-12-09T00:00:00Z";
-    const created = buildOptimisticNewSession("demo", "s-new", "   ", null, now);
+    const created = buildOptimisticNewSession("demo", "s-new", "   ", null, "Image message", now);
     expect(created).toMatchObject({
       id: "s-new",
       project_name: "demo",
-      title: "图片消息",
+      title: "Image message",
       status: "running",
       permission_mode: "full-access",
       created_at: now,
@@ -177,10 +178,41 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     expect(isQueuedMessage({ id: "m1", content: [], state: "queued" })).toBe(true);
     expect(isQueuedMessage({ id: "m1", content: "bad", state: "queued" })).toBe(false);
 
-    expect(getPendingQuestionFromEvent({ question_id: "q1", questions: [] })).toEqual({
+    expect(parseSessionStatus("running")).toBe("running");
+    expect(parseSessionStatus("completed")).toBe("completed");
+    expect(parseSessionStatus("bogus")).toBeNull();
+    expect(parseSessionStatus(42)).toBeNull();
+
+    expect(
+      getPendingQuestionFromEvent({
+        question_id: "q1",
+        questions: [
+          {
+            header: "Shot",
+            question: "Pick one?",
+            options: [{ label: "A", description: "First" }],
+            multiSelect: true,
+          },
+        ],
+      }),
+    ).toEqual({
       question_id: "q1",
-      questions: [],
+      questions: [
+        {
+          header: "Shot",
+          question: "Pick one?",
+          options: [{ label: "A", description: "First" }],
+          multiSelect: true,
+        },
+      ],
     });
+    expect(getPendingQuestionFromEvent({ question_id: "q1", questions: [{ question: 123, options: [] }] })).toBeNull();
+    expect(
+      getPendingQuestionFromEvent({
+        question_id: "q1",
+        questions: [{ question: "Bad option", options: [{ description: "no label" }] }],
+      }),
+    ).toBeNull();
     expect(getPendingQuestionFromEvent({ question_id: "q1" })).toBeNull();
 
     expect(getPendingApprovalFromEvent({ approval_id: "a1", tool_name: "Bash" })).toMatchObject({

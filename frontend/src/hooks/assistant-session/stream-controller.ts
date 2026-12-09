@@ -1,6 +1,13 @@
 import { API } from "@/api";
 import type { useAssistantStore } from "@/stores/assistant-store";
-import type { DraftDeltaPayload, DraftState, PendingApproval, PendingQuestion, TimelineEntry } from "@/types";
+import type {
+  DraftDeltaPayload,
+  DraftState,
+  PendingApproval,
+  PendingQuestion,
+  SessionStatus,
+  TimelineEntry,
+} from "@/types";
 import type { SseStreamHandle } from "@/utils/sse-stream";
 import {
   createConfigRevisionTracker,
@@ -10,6 +17,7 @@ import {
   lastEntrySeq,
   mergeSessionMetaWithConfig,
   parseContextUsage,
+  parseSessionStatus,
   sessionMetaToConfig,
   TERMINAL_SESSION_STATUSES,
 } from "./protocol";
@@ -24,8 +32,8 @@ export interface StreamStatusCursor {
 export interface AssistantStreamController {
   connect: (projectName: string, sessionId: string) => void;
   close: () => void;
-  getStatus: () => string;
-  setStatus: (status: string) => void;
+  getStatus: () => SessionStatus;
+  setStatus: (status: SessionStatus) => void;
   getStatusCursor: () => StreamStatusCursor | null;
   acceptConfigRevision: (epoch: string | null, revision: number) => boolean;
   resetSessionTracking: () => void;
@@ -48,7 +56,7 @@ export function createAssistantStreamController(deps: {
   let stream: SseStreamHandle | null = null;
   let streamSessionId: string | null = null;
   let approvalReplay: Map<string, PendingApproval | null> | null = null;
-  let status = "idle";
+  let status: SessionStatus = "idle";
   let statusCursor: StreamStatusCursor | null = null;
 
   const syncPendingQuestion = (question: PendingQuestion | null) => {
@@ -101,12 +109,13 @@ export function createAssistantStreamController(deps: {
         approvalReplay = null;
         store.getState().replacePendingApprovals(pending);
       }
+      const nextStatus = data.status === undefined ? status : parseSessionStatus(data.status);
+      if (!nextStatus) return;
       statusCursor = { sessionId, seq: lastEntrySeq(store.getState().entries) };
-      const nextStatus = (data.status as string) ?? status;
       const wasRunning = status === "running";
 
       status = nextStatus;
-      store.getState().setSessionStatus(nextStatus as "idle");
+      store.getState().setSessionStatus(nextStatus);
 
       if (TERMINAL_SESSION_STATUSES.has(nextStatus)) {
         store.getState().setInterrupting(false);

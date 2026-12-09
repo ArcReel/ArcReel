@@ -676,6 +676,7 @@ export default {
   'message_rewrite_failed': 'Sửa tin nhắn không thành công, vui lòng thử lại',
   'session_load_failed': 'Không tải được nội dung phiên trò chuyện, hãy chọn lại phiên để thử lại',
   'session_list_load_failed': 'Không tải được danh sách phiên trò chuyện, hãy thử lại',
+  'image_message_session_title': 'Tin nhắn hình ảnh',
   'agent_failure_startup_title': 'Agent chưa khởi động được',
   'agent_failure_turn_title': 'Lượt này chưa hoàn tất',
   'agent_failure_observation_note': 'Đây là dữ liệu hệ thống thực sự quan sát được; không phải kết luận về nguyên nhân gốc.',

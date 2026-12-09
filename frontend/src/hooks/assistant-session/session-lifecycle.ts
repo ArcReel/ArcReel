@@ -7,6 +7,7 @@ import {
   deletingKey,
   getLastSessionId,
   parseContextUsage,
+  parseSessionStatus,
   saveLastSessionId,
   sessionMetaToConfig,
 } from "./protocol";
@@ -163,9 +164,9 @@ export function createAssistantSessionLifecycle(deps: {
       sessionLoaded = true;
       const raw = res as Record<string, unknown>;
       const sessionObj = (raw.session ?? raw) as Record<string, unknown>;
-      const status = (sessionObj.status as string) ?? "idle";
+      const status = parseSessionStatus(sessionObj.status) ?? "idle";
       stream.setStatus(status);
-      store.getState().setSessionStatus(status as "idle");
+      store.getState().setSessionStatus(status);
       store.getState().setSessionConfig(sessionMetaToConfig(sessionObj));
       store.getState().setContextUsage(parseContextUsage(sessionObj.context_usage));
       if (typeof sessionObj.id === "string") {
@@ -198,7 +199,7 @@ export function createAssistantSessionLifecycle(deps: {
     let loadSignal = beginSessionLoad(projectName);
     store.getState().setMessagesLoading(true);
     store.getState().resetTimeline();
-    store.getState().setSessionListLoadFailed(false);
+    store.getState().setSessionListError(null);
     store.getState().setError(null);
     const writeVersion = sessionsWriteVersion;
     let sessions: SessionMeta[];
@@ -209,8 +210,7 @@ export function createAssistantSessionLifecycle(deps: {
     } catch (err) {
       if (!loadSignal.aborted && !currentProjectAbort.signal.aborted) {
         reportNonAbortError("assistant-session:list-sessions", err, loadSignal);
-        store.getState().setSessionListLoadFailed(true);
-        store.getState().setError(getT()("session_list_load_failed"));
+        store.getState().setSessionListError(getT()("session_list_load_failed"));
       }
       if (!loadSignal.aborted) store.getState().setMessagesLoading(false);
       return;

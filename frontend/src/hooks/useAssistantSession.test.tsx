@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { AgentFailureError, API } from "@/api";
+import { AgentFailureError, API, ApiRequestError } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
@@ -8,6 +8,7 @@ import type {
   EntriesResponse,
   PendingQuestion,
   QueuedMessage,
+  QueuedMessageWithdrawalResponse,
   SessionMeta,
   SkillInfo,
   TimelineEntry,
@@ -122,7 +123,7 @@ describe("useAssistantSession", () => {
       expect(streamOptions(0)).toMatchObject({ sessionId: "session-1", after: 1 });
     });
 
-    it("surfaces session_list_load_failed when initial session list rejects and recovers via retrySessionList", async () => {
+    it("surfaces session_list_load_failed independently across createNewSession and recovers via retrySessionList", async () => {
       const listSpy = vi
         .spyOn(API, "listAssistantSessions")
         .mockRejectedValueOnce(new Error("offline"))
@@ -135,16 +136,20 @@ describe("useAssistantSession", () => {
       const { result } = renderHook(() => useAssistantSession("demo"));
 
       await waitFor(() =>
-        expect(useAssistantStore.getState().error).toBe("会话列表加载失败，请重试"),
+        expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试"),
       );
-      expect(useAssistantStore.getState().sessionListLoadFailed).toBe(true);
+      expect(useAssistantStore.getState().error).toBeNull();
       expect(useAssistantStore.getState().messagesLoading).toBe(false);
+
+      // Clicking "New Session" clears transient error, NOT the failed session list retry banner
+      act(() => result.current.createNewSession());
+      expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试");
 
       await act(async () => {
         await result.current.retrySessionList();
       });
       expect(listSpy).toHaveBeenCalledTimes(2);
-      expect(useAssistantStore.getState().sessionListLoadFailed).toBe(false);
+      expect(useAssistantStore.getState().sessionListError).toBeNull();
       expect(useAssistantStore.getState().error).toBeNull();
       expect(useAssistantStore.getState().currentSessionId).toBe("session-1");
       expect(useAssistantStore.getState().turns).toHaveLength(1);
@@ -254,7 +259,9 @@ describe("useAssistantSession", () => {
   describe("queued messages", () => {
     async function openRunningWithQueue() {
       mockRunningSession();
-      const hook = renderHook(() => useAssistantSession("demo"));
+      const hook = renderHook(({ projectName }) => useAssistantSession(projectName), {
+        initialProps: { projectName: "demo" },
+      });
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
       const stream = FakeSseStream.instances[0];
       act(() => {
@@ -344,6 +351,50 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().queuedMessages).toEqual([queuedMessage("u-1", "第 3 镜改成黄昏")]);
       expect(useAssistantStore.getState().composerAppends).toEqual([]);
     });
+
+    it.each(["session", "project"] as const)(
+      "returns a late edit to the shared input after switching %s without touching its tray or error",
+      async (navigation) => {
+        const { result, rerender } = await openRunningWithQueue();
+        vi.mocked(API.getAssistantSession).mockImplementation(async (_project, sessionId) => ({
+          session: makeSession(sessionId, "running"),
+        }));
+        const delayed = createDeferred<QueuedMessageWithdrawalResponse>();
+        vi.spyOn(API, "withdrawQueuedMessage").mockReturnValue(delayed.promise);
+        let editing = Promise.resolve();
+        act(() => {
+          editing = result.current.withdrawQueuedMessage("u-1", "edit");
+        });
+
+        if (navigation === "session") {
+          await act(async () => {
+            await result.current.switchSession("session-2");
+          });
+        } else {
+          rerender({ projectName: "other" });
+        }
+        await waitFor(() => expect(FakeSseStream.instances).toHaveLength(2));
+        const nextMessage = queuedMessage("u-2", "当前会话消息");
+        act(() => {
+          useAssistantStore.getState().setQueuedMessages([nextMessage]);
+          useAssistantStore.getState().setError("当前会话错误");
+        });
+        await act(async () => {
+          delayed.resolve({
+            session_id: "session-1",
+            id: "u-1",
+            outcome: "withdrawn",
+            message: queuedMessage("u-1", "第 3 镜改成黄昏"),
+          });
+          await editing;
+        });
+
+        expect(useAssistantStore.getState().currentSessionId).toBe(navigation === "session" ? "session-2" : "session-1");
+        expect(useAssistantStore.getState().composerAppends).toEqual([[{ type: "text", text: "第 3 镜改成黄昏" }]]);
+        expect(useAssistantStore.getState().queuedMessages).toEqual([nextMessage]);
+        expect(useAssistantStore.getState().error).toBe("当前会话错误");
+      },
+    );
   });
 
   describe("sending messages and status ordering", () => {
@@ -425,6 +476,46 @@ describe("useAssistantSession", () => {
 
       expect(sendSpy).toHaveBeenCalledTimes(1);
       expect(useAssistantStore.getState().sessionStatus).toBe("completed");
+      expect(useAssistantStore.getState().sending).toBe(false);
+
+      // Unknown SSE status must not overwrite the current valid session status
+      act(() => {
+        stream.emit("status", { status: "unknown_future_state" });
+      });
+      expect(useAssistantStore.getState().sessionStatus).toBe("completed");
+    });
+
+    it("preserves terminal error status when queue_remove and status error arrive before queued send response", async () => {
+      mockRunningSession();
+      const deferred = createDeferred<AcceptedMessageResponse>();
+      vi.spyOn(API, "sendAssistantMessage").mockReturnValue(deferred.promise);
+
+      const { result } = renderHook(() => useAssistantSession("demo"));
+      await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
+      const stream = FakeSseStream.instances[0];
+
+      let sendPromise!: Promise<boolean>;
+      act(() => {
+        sendPromise = result.current.sendMessage("queued-then-discarded");
+      });
+      act(() => {
+        stream.emit("queue_upsert", { session_id: "session-1", message: queuedMessage("q-1", "queued-then-discarded") });
+        stream.emit("queue_remove", { session_id: "session-1", id: "q-1" });
+        stream.emit("status", { session_id: "session-1", status: "error" });
+      });
+
+      await act(async () => {
+        deferred.resolve({
+          session_id: "session-1",
+          status: "accepted",
+          entry: null,
+          queued_message: queuedMessage("q-1", "queued-then-discarded"),
+        });
+        expect(await sendPromise).toBe(true);
+      });
+
+      expect(useAssistantStore.getState().sessionStatus).toBe("error");
+      expect(useAssistantStore.getState().queuedMessages).toEqual([]);
       expect(useAssistantStore.getState().sending).toBe(false);
     });
 
@@ -998,6 +1089,42 @@ describe("useAssistantSession", () => {
         });
       });
       expect(useAssistantStore.getState().sessionConfig?.model).toBe("after-restart");
+    });
+
+    it("reloads session defaults when draft config update fails after cancelling initial defaults GET", async () => {
+      vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [] });
+      const initialDefaults = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
+      const defaultsSpy = vi
+        .spyOn(API, "getAgentSessionDefaults")
+        .mockReturnValueOnce(initialDefaults.promise)
+        .mockResolvedValueOnce({
+          connection_id: 1,
+          model: "recovered-default-model",
+          reasoning_effort: "medium",
+          permission_mode: "full-access",
+          reasoning_efforts_known: true,
+          allowed_reasoning_efforts: ["low", "medium", "high"],
+          hide_reasoning_effort: false,
+          reasoning_effort_reset: false,
+          reasoning_effort_reset_from: null,
+        });
+      vi.spyOn(API, "updateAgentSessionDefaults").mockRejectedValueOnce(
+        new ApiRequestError("配置保存失败", undefined, 502, { raw_detail: "upstream timeout" }),
+      );
+
+      const { result } = renderHook(() => useAssistantSession("demo"));
+      await waitFor(() => expect(defaultsSpy).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        expect(await result.current.updateSessionConfig({ model: "broken-model" })).toBe(false);
+      });
+
+      await waitFor(() =>
+        expect(useAssistantStore.getState().sessionConfig?.model).toBe("recovered-default-model"),
+      );
+      expect(defaultsSpy).toHaveBeenCalledTimes(2);
+      expect(useAssistantStore.getState().error).toBe("配置保存失败");
+      expect(useAssistantStore.getState().errorDetail).toBe("upstream timeout");
     });
   });
 });

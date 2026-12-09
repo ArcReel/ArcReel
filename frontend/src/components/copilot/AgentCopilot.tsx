@@ -34,7 +34,7 @@ export function AgentCopilot() {
   const pendingApproval = useAssistantStore((s) => s.pendingApprovals[0]);
   const respondingApprovalId = useAssistantStore((s) => s.respondingApprovalId);
   const error = useAssistantStore((s) => s.error);
-  const sessionListLoadFailed = useAssistantStore((s) => s.sessionListLoadFailed);
+  const sessionListError = useAssistantStore((s) => s.sessionListError);
   const startupFailureOrigin = useAssistantStore((s) => s.startupFailureOrigin);
 
   const { currentProjectName } = useProjectsStore();
@@ -202,11 +202,16 @@ export function AgentCopilot() {
 
       <TodoProgress turns={turns} draftTurn={draftTurn} />
 
-      {!pendingQuestion && !pendingApproval && error && (
+      {sessionListError && (
         <AssistantErrorBanner
-          message={error}
-          onRetry={sessionListLoadFailed ? () => voidCall(retrySessionList()) : undefined}
+          message={sessionListError}
+          onRetry={() => voidCall(retrySessionList())}
+          showDetail={false}
         />
+      )}
+
+      {!pendingQuestion && !pendingApproval && error && (
+        <AssistantErrorBanner message={error} />
       )}
 
       {pendingQuestion && (
@@ -264,7 +269,15 @@ export function AgentCopilot() {
   );
 }
 
-function AssistantErrorBanner({ message, onRetry }: { message: string; onRetry?: () => void }) {
+function AssistantErrorBanner({
+  message,
+  onRetry,
+  showDetail = true,
+}: {
+  message: string;
+  onRetry?: () => void;
+  showDetail?: boolean;
+}) {
   const errorDetail = useAssistantStore((s) => s.errorDetail);
   const { t } = useTranslation("common");
   return (
@@ -277,7 +290,7 @@ function AssistantErrorBanner({ message, onRetry }: { message: string; onRetry?:
           </Button>
         )}
       </div>
-      {errorDetail && (
+      {showDetail && errorDetail && (
         <details className="mt-1">
           <summary>{t("error_details")}</summary>
           <pre className="relative mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap wrap-anywhere">{errorDetail}</pre>

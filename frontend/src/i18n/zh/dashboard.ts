@@ -679,6 +679,7 @@ export default {
   'message_rewrite_failed': '消息改写失败，请稍后重试',
   'session_load_failed': '会话内容加载失败，请重新选择该会话重试',
   'session_list_load_failed': '会话列表加载失败，请重试',
+  'image_message_session_title': '图片消息',
   'agent_failure_startup_title': 'Agent 没能启动',
   'agent_failure_turn_title': '这一轮没有完成',
   'agent_failure_observation_note': '以下为系统实际观测信息，不等同于问题根因。',

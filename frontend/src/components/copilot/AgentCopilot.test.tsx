@@ -155,18 +155,22 @@ describe("AgentCopilot", () => {
     expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
   });
 
-  it("offers a retry button in the error banner when initial session list loading fails", async () => {
+  it("renders session list retry independently from send errors", async () => {
     const user = userEvent.setup();
     useAssistantStore.setState({
-      error: "会话列表加载失败，请重试",
-      sessionListLoadFailed: true,
+      sessionListError: "会话列表加载失败，请重试",
+      error: "发送失败",
     });
     render(<AgentCopilot />);
 
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("会话列表加载失败，请重试");
-    await user.click(within(alert).getByRole("button", { name: "重试" }));
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toHaveTextContent("会话列表加载失败，请重试");
+    await user.click(within(alerts[0]).getByRole("button", { name: "重试" }));
     expect(retrySessionList).toHaveBeenCalledTimes(1);
+
+    expect(alerts[1]).toHaveTextContent("发送失败");
+    expect(within(alerts[1]).queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
   });
 
   describe("questions", () => {

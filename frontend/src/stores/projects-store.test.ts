@@ -58,7 +58,9 @@ describe("projects-store refreshProject & script coordination", () => {
     const store = useProjectsStore.getState();
 
     expect(await store.refreshProject("demo", { scope })).toBe("success");
+    expect(fetch.mock.calls[0]?.[1]?.episodes).toBeUndefined();
     expect(await store.refreshProject("demo", { scope })).toBe("success");
+    expect(fetch.mock.calls[1]?.[1]?.episodes).toEqual([1]);
     const current = useProjectsStore.getState();
     expect(current.currentProjectData?.status?.episodes_summary).toEqual({
       total: 2,
@@ -72,10 +74,14 @@ describe("projects-store refreshProject & script coordination", () => {
     const grown = { ...project, episodes: [...project.episodes, { ...project.episodes[0], episode: 3 }] };
     fetch.mockResolvedValueOnce({ ...partial, project: grown }).mockResolvedValueOnce(makeWorkspaceResponse(grown));
     expect(await store.refreshProject("demo", { scope })).toBe("success");
+    expect(fetch.mock.calls[2]?.[1]?.episodes).toEqual([1]);
+    expect(fetch.mock.calls[3]?.[1]?.episodes).toBeUndefined();
     expect(useProjectsStore.getState().currentProjectData?.episodes).toHaveLength(3);
 
     fetch.mockRejectedValueOnce(new ApiRequestError("invalid", undefined, 400)).mockResolvedValueOnce(full);
     expect(await store.refreshProject("demo", { scope })).toBe("success");
+    expect(fetch.mock.calls[4]?.[1]?.episodes).toEqual([1]);
+    expect(fetch.mock.calls[5]?.[1]?.episodes).toBeUndefined();
   });
 
   it("widens the committed scope when the requested episode is absent from the local ledger", async () => {

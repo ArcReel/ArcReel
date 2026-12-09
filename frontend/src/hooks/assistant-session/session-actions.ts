@@ -26,7 +26,12 @@ import type { AssistantSessionLifecycle } from "./session-lifecycle";
 import type { AssistantStoreApi, AssistantStreamController } from "./stream-controller";
 
 export interface AssistantSessionActions {
-  sendMessage: (projectName: string | null, content: string, images?: AttachedImage[]) => Promise<boolean>;
+  sendMessage: (
+    projectName: string | null,
+    content: string,
+    t: TFunction<"dashboard">,
+    images?: AttachedImage[],
+  ) => Promise<boolean>;
   rewriteMessage: (
     projectName: string | null,
     anchorEntryUuid: string,
@@ -99,6 +104,7 @@ export function createAssistantSessionActions(deps: {
   const sendMessage = async (
     projectName: string | null,
     content: string,
+    t: TFunction<"dashboard">,
     images?: AttachedImage[],
   ): Promise<boolean> => {
     if ((!content.trim() && (!images || images.length === 0)) || store.getState().sending) {
@@ -138,7 +144,13 @@ export function createAssistantSessionActions(deps: {
 
       const returnedSessionId = result.session_id;
       if (!sessionId) {
-        const newSession = buildOptimisticNewSession(projectName, returnedSessionId, content, draftConfig);
+        const newSession = buildOptimisticNewSession(
+          projectName,
+          returnedSessionId,
+          content,
+          draftConfig,
+          t("image_message_session_title"),
+        );
         store.getState().setCurrentSessionId(returnedSessionId);
         lifecycle.writeSessions(projectName, [newSession, ...store.getState().sessions]);
         store.getState().setIsDraftSession(false);

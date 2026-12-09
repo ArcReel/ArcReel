@@ -48,8 +48,8 @@ export function useAssistantSession(projectName: string | null) {
   }, [projectName, pendingResumeSignals, runtime]);
 
   const sendMessage = useCallback(
-    (content: string, images?: AttachedImage[]) => runtime.actions.sendMessage(projectName, content, images),
-    [projectName, runtime],
+    (content: string, images?: AttachedImage[]) => runtime.actions.sendMessage(projectName, content, t, images),
+    [projectName, runtime, t],
   );
 
   const rewriteMessage = useCallback(
