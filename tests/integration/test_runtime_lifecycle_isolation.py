@@ -185,18 +185,23 @@ def test_perf_harness_clear_caches_forces_true_cold_digest_read(
     assert len(hashes) == 2
 
 
-async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(tmp_path: Path) -> None:
+async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Interleaved tasks binding separate roots never cross-read (direct, to_thread, run_sync_transaction) or corrupt teardown."""
     from lib.infra.async_thread import run_sync_transaction
     from server.runtime_scope import ServerRuntimeScope
 
+    monkeypatch.delenv("AUTH_TOKEN_SECRET", raising=False)
     outer_root = app_data_dir.app_data_dir()
     root_a = tmp_path / "overlap-a"
     root_b = tmp_path / "overlap-b"
 
     a_entered = asyncio.Event()
     b_entered = asyncio.Event()
+    a_token_ready = asyncio.Event()
     a_exited = asyncio.Event()
+    issued_tokens: dict[str, str] = {}
 
     async def _worker_a() -> tuple[Path, Path, Path, str]:
         with bind_server_runtime(data_dir=root_a) as scope_a:
@@ -206,6 +211,11 @@ async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(tm
             via_to_thread = await asyncio.to_thread(app_data_dir.app_data_dir)
             via_tx = await run_sync_transaction(app_data_dir.app_data_dir)
             token = auth.create_token("user-a")
+            issued_tokens["a"] = token
+            a_token_ready.set()
+            verified_self = auth.verify_token(token)
+            assert verified_self is not None
+            assert verified_self["sub"] == "user-a"
             assert auth.get_auth_runtime() is scope_a.auth
             assert generation_context.get_backend_cache() is scope_a.backend_cache
             return direct, via_to_thread, via_tx, token
@@ -215,12 +225,19 @@ async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(tm
         await asyncio.wait_for(a_entered.wait(), timeout=5.0)
         with bind_server_runtime(data_dir=root_b) as scope_b:
             b_entered.set()
+            await asyncio.wait_for(a_token_ready.wait(), timeout=5.0)
+            # While overlapping with A, B must reject A's token and verify only its own token.
+            assert auth.verify_token(issued_tokens["a"]) is None
             await asyncio.wait_for(a_exited.wait(), timeout=5.0)
             # Even after A exited, B's binding across all 9 owners must remain completely intact.
             direct = app_data_dir.app_data_dir()
             via_to_thread = await asyncio.to_thread(app_data_dir.app_data_dir)
             via_tx = await run_sync_transaction(app_data_dir.app_data_dir)
             token = auth.create_token("user-b")
+            verified_self = auth.verify_token(token)
+            assert verified_self is not None
+            assert verified_self["sub"] == "user-b"
+            assert auth.verify_token(issued_tokens["a"]) is None
             assert auth.get_auth_runtime() is scope_b.auth
             assert generation_context.get_backend_cache() is scope_b.backend_cache
             return direct, via_to_thread, via_tx, token
@@ -235,6 +252,12 @@ async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(tm
     assert res_a[:3] == (root_a.resolve(), root_a.resolve(), root_a.resolve())
     assert res_b[:3] == (root_b.resolve(), root_b.resolve(), root_b.resolve())
     assert res_a[3] != res_b[3]
+    with bind_server_runtime(data_dir=root_a):
+        assert auth.verify_token(res_a[3]) is not None
+        assert auth.verify_token(res_b[3]) is None
+    with bind_server_runtime(data_dir=root_b):
+        assert auth.verify_token(res_b[3]) is not None
+        assert auth.verify_token(res_a[3]) is None
 
     # After both overlapping scopes exit, the outer root is cleanly restored (never leaked to A or B).
     assert app_data_dir.app_data_dir() == outer_root
@@ -440,3 +463,25 @@ async def test_catalog_reload_ordering_is_isolated_per_runtime_scope(
     with scope_b.bind():
         assert "scope-b-custom-model" in catalog_query.list_models("openai")
         assert "scope-a-custom-model" not in catalog_query.list_models("openai")
+
+    # Mutating returned CatalogModel collection fields in one scope must never pollute another scope's pure index.
+    scope_c = ServerRuntimeScope.create()
+    scope_d = ServerRuntimeScope.create()
+    with scope_c.bind():
+        models_c = catalog_query.list_models("openai")
+        sample_id = next(iter(models_c))
+        original_caps = list(models_c[sample_id].capabilities)
+        assert original_caps
+        models_c[sample_id].capabilities.clear()
+        single_c = catalog_query.get_model("openai", sample_id)
+        assert single_c is not None
+        assert single_c.capabilities == original_caps
+        single_c.capabilities.clear()
+        listed_c = catalog_query.require_listed("openai", sample_id, single_c.media_type)
+        assert listed_c.capabilities == original_caps
+        listed_c.capabilities.clear()
+    with scope_d.bind():
+        model_d = catalog_query.get_model("openai", sample_id)
+        assert model_d is not None
+        assert model_d.capabilities == original_caps
+        assert catalog_query.list_models("openai")[sample_id].capabilities == original_caps

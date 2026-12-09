@@ -638,11 +638,30 @@ def _indexed_models(provider_id: str) -> dict[str, _IndexedModel]:
     return provider.models if provider is not None else {}
 
 
+def _copy_catalog_model(
+    model: CatalogModel, *, hidden: bool | None = None, default: bool | None = None
+) -> CatalogModel:
+    """Return a copy of *model* with detached mutable collection fields so callers cannot mutate shared index data."""
+    return replace(
+        model,
+        capabilities=list(model.capabilities),
+        supported_durations=list(model.supported_durations),
+        duration_resolution_constraints={k: list(v) for k, v in model.duration_resolution_constraints.items()},
+        reference_image_durations=list(model.reference_image_durations),
+        end_frame_durations=list(model.end_frame_durations),
+        resolutions=list(model.resolutions),
+        reasoning_efforts=list(model.reasoning_efforts) if model.reasoning_efforts is not None else None,
+        agent_protocols=list(model.agent_protocols) if model.agent_protocols is not None else None,
+        hidden=model.hidden if hidden is None else hidden,
+        default=model.default if default is None else default,
+    )
+
+
 def _current_model(indexed: _IndexedModel) -> CatalogModel:
     """索引项在今天的目录信息：条目已下线时标 ``hidden``、去掉默认标记。索引里缓存的是与日期无关的部分。"""
     if not entry_lifecycle(indexed.entry).discontinued:
-        return indexed.model
-    return replace(indexed.model, hidden=True, default=False)
+        return _copy_catalog_model(indexed.model)
+    return _copy_catalog_model(indexed.model, hidden=True, default=False)
 
 
 def _provider_models(provider_id: str) -> dict[str, CatalogModel]:
@@ -697,7 +716,7 @@ def require_listed(provider_id: str, model_id: str, media_type: str) -> CatalogM
     indexed = _indexed_model(provider_id, model_id, media_type)
     if indexed is None:
         raise ModelNotInCatalogError(provider_id=provider_id, model_id=model_id, media_type=media_type)
-    return indexed.model
+    return _copy_catalog_model(indexed.model)
 
 
 def reject_discontinued(provider_id: str, model_id: str, media_type: str) -> None:
@@ -775,7 +794,7 @@ def _view(key: str, indexed: _IndexedModel, *, min_app_version_satisfied: bool =
         indexed.official,
         indexed.multiplier,
         price=_effective_price(indexed.entry, indexed.provider_resolutions),
-        base_model=indexed.base_model or indexed.model,
+        base_model=_copy_catalog_model(indexed.base_model or indexed.model),
         capability_overrides=indexed.capability_overrides,
         lifecycle=entry_lifecycle(indexed.entry),
         endpoint=indexed.endpoint if not indexed.official else None,
