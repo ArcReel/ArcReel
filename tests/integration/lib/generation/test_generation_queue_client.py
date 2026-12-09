@@ -310,4 +310,15 @@ async def test_submit_generation_batch_checks_migration_before_creating_batch(ge
                 source="mcp",
                 queue=generation_queue,
             )
+    from sqlalchemy import select
+
+    from lib.db.models.task import GenerationBatch
+
     assert (await generation_queue.list_tasks(project_name="legacy"))["items"] == []
+    async with generation_queue._session_factory() as session:
+        batches = (
+            (await session.execute(select(GenerationBatch).where(GenerationBatch.project_name == "legacy")))
+            .scalars()
+            .all()
+        )
+    assert batches == []

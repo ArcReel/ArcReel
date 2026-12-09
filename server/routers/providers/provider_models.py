@@ -41,7 +41,6 @@ from lib.catalog import query as catalog
 from lib.catalog.composition import EntrySource
 from lib.catalog.lifecycle import Lifecycle, LifecycleStatus, entry_lifecycle
 from lib.catalog.price_summary import summarize_price
-from lib.catalog.reload_order import LatestReadWins
 from lib.catalog.user_entries import (
     UNSET,
     EntryEditRejected,
@@ -401,18 +400,16 @@ class ProviderModelReferences(BaseModel):
     projects: list[ProjectReference]
 
 
-_USER_ADDED_RELOADS = LatestReadWins()
-
-
 async def reload_user_added_models(session: AsyncSession) -> None:
     """从内置供应商模型表装入用户添加的模型，交给目录查询。应用启动时与每次写入提交之后调用。
 
     读目录的代码（接口、生成 worker、Agent 会话的工具）都跑在应用进程里，进程内替换即对全部读点生效；并发的两次
     装入按开始读的先后生效。
     """
-    await _USER_ADDED_RELOADS.reload(
+    runtime = catalog.get_catalog_runtime()
+    await runtime.user_added_reloads.reload(
         lambda: builtin_models.list_user_added_rows(session),
-        lambda rows: catalog.install_user_added_models(
+        lambda rows: runtime.install_user_added_models(
             catalog.UserAddedModel(
                 provider_id=row.provider_id,
                 model_id=row.model_id,

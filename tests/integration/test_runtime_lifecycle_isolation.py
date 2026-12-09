@@ -309,3 +309,134 @@ async def test_raw_worker_thread_and_concurrent_asgi_apps_isolate_runtime_scopes
     assert body_a["root"] == str(root_a.resolve())
     assert body_b["root"] == str(root_b.resolve())
     assert body_a["secret"] != body_b["secret"]
+
+    # 3. Re-attaching a new scope to an existing ASGI app updates subsequent requests without leaving the old scope pinned.
+    attach_server_runtime(app_a, scope_b)
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app_a), base_url="http://a") as client_a_rebound:
+        resp_rebound = await client_a_rebound.get("/whoami")
+        assert resp_rebound.status_code == 200
+        body_rebound = resp_rebound.json()
+    assert body_rebound["root"] == str(root_b.resolve())
+    assert body_rebound["secret"] == body_b["secret"]
+
+
+async def test_catalog_reload_ordering_is_isolated_per_runtime_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A faster reload in runtime scope B never drops an earlier in-flight reload in runtime scope A."""
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from lib.catalog import builtin_models, user_entries
+    from lib.catalog import query as catalog_query
+    from server.routers.providers import provider_models
+    from server.runtime_scope import ServerRuntimeScope
+
+    scope_a = ServerRuntimeScope.create()
+    scope_b = ServerRuntimeScope.create()
+
+    first_entry = next(entry for entry in catalog_query.catalog_data().entries if entry.media_type == "text")
+    edited_a = user_entries.edited_entry(first_entry, display_name="Scope A Entry")
+    edited_b = user_entries.edited_entry(first_entry, display_name="Scope B Entry")
+    newer_a = user_entries.edited_entry(first_entry, display_name="Scope A Newer")
+
+    a_started = asyncio.Event()
+    b_finished = asyncio.Event()
+
+    async def _fake_load_entries(session: Any) -> user_entries.UserEntries:
+        tag = cast(str, session)
+        if tag == "a-slow":
+            a_started.set()
+            await asyncio.wait_for(b_finished.wait(), timeout=5.0)
+            return user_entries.UserEntries([edited_a], frozenset())
+        if tag == "b-fast":
+            return user_entries.UserEntries([edited_b], frozenset())
+        if tag == "a-newer":
+            return user_entries.UserEntries([newer_a], frozenset())
+        raise AssertionError(f"unexpected tag {tag!r}")
+
+    monkeypatch.setattr(user_entries, "load_user_entries", _fake_load_entries)
+
+    async def _reload_entries_in(scope: ServerRuntimeScope, tag: str) -> None:
+        with scope.bind():
+            await user_entries.reload_user_entries(cast(Any, tag))
+
+    task_a = asyncio.create_task(_reload_entries_in(scope_a, "a-slow"))
+    await asyncio.wait_for(a_started.wait(), timeout=5.0)
+    await _reload_entries_in(scope_b, "b-fast")
+    b_finished.set()
+    await task_a
+
+    with scope_a.bind():
+        entry_in_a = catalog_query.get_entry(first_entry.key)
+        assert entry_in_a is not None
+        assert entry_in_a.display_name == "Scope A Entry"
+    with scope_b.bind():
+        entry_in_b = catalog_query.get_entry(first_entry.key)
+        assert entry_in_b is not None
+        assert entry_in_b.display_name == "Scope B Entry"
+
+    # Within the SAME runtime scope A, a newer read finishing first still drops the stale older read.
+    a_old_started = asyncio.Event()
+    a_new_finished = asyncio.Event()
+
+    async def _fake_load_same_scope(session: Any) -> user_entries.UserEntries:
+        tag = cast(str, session)
+        if tag == "a-old":
+            a_old_started.set()
+            await asyncio.wait_for(a_new_finished.wait(), timeout=5.0)
+            return user_entries.UserEntries([edited_a], frozenset())
+        return user_entries.UserEntries([newer_a], frozenset())
+
+    monkeypatch.setattr(user_entries, "load_user_entries", _fake_load_same_scope)
+    stale_task = asyncio.create_task(_reload_entries_in(scope_a, "a-old"))
+    await asyncio.wait_for(a_old_started.wait(), timeout=5.0)
+    await _reload_entries_in(scope_a, "a-newer")
+    a_new_finished.set()
+    await stale_task
+    with scope_a.bind():
+        entry_in_a = catalog_query.get_entry(first_entry.key)
+        assert entry_in_a is not None
+        assert entry_in_a.display_name == "Scope A Newer"
+
+    # Same cross-scope isolation for user-added builtin models.
+    ua_started = asyncio.Event()
+    ub_finished = asyncio.Event()
+
+    def _row(model_id: str) -> Any:
+        return SimpleNamespace(
+            provider_id="openai",
+            model_id=model_id,
+            media_type="text",
+            multiplier=1.0,
+            entry_binding=None,
+            capability_overrides=None,
+            endpoint=None,
+        )
+
+    async def _fake_list_user_added(session: Any) -> list[Any]:
+        tag = cast(str, session)
+        if tag == "ua-slow":
+            ua_started.set()
+            await asyncio.wait_for(ub_finished.wait(), timeout=5.0)
+            return [_row("scope-a-custom-model")]
+        return [_row("scope-b-custom-model")]
+
+    monkeypatch.setattr(builtin_models, "list_user_added_rows", _fake_list_user_added)
+
+    async def _reload_user_added_in(scope: ServerRuntimeScope, tag: str) -> None:
+        with scope.bind():
+            await provider_models.reload_user_added_models(cast(Any, tag))
+
+    ua_task = asyncio.create_task(_reload_user_added_in(scope_a, "ua-slow"))
+    await asyncio.wait_for(ua_started.wait(), timeout=5.0)
+    await _reload_user_added_in(scope_b, "ub-fast")
+    ub_finished.set()
+    await ua_task
+
+    with scope_a.bind():
+        assert "scope-a-custom-model" in catalog_query.list_models("openai")
+        assert "scope-b-custom-model" not in catalog_query.list_models("openai")
+    with scope_b.bind():
+        assert "scope-b-custom-model" in catalog_query.list_models("openai")
+        assert "scope-a-custom-model" not in catalog_query.list_models("openai")

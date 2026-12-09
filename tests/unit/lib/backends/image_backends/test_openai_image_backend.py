@@ -72,16 +72,23 @@ class TestOpenAIImageBackend:
         self, tmp_path: Path, image_size: str, expected_quality: str | None
     ):
         b64_data = base64.b64encode(b"img").decode()
-        mock_client = AsyncMock()
-        mock_client.images.generate = AsyncMock(return_value=_make_mock_image_response(b64_data))
-        with captured_openai_clients(mock_client):
+        with capture_http() as router:
+            route = router.post("https://api.openai.com/v1/images/generations").respond(
+                json={"created": 0, "data": [{"b64_json": b64_data}]}
+            )
             from lib.backends.image_backends.openai import OpenAIImageBackend
 
             result = await OpenAIImageBackend(api_key="test-key").generate(
                 ImageGenerationRequest(prompt="test", output_path=tmp_path / "out.png", image_size=image_size)
             )
+        body = request_json(only_request(route))
         assert result.usage is not None
-        assert result.usage.dimensions.get("quality") == expected_quality
+        if expected_quality is None:
+            assert "quality" not in body
+            assert "quality" not in result.usage.dimensions
+        else:
+            assert body["quality"] == expected_quality
+            assert result.usage.dimensions["quality"] == expected_quality
 
     async def test_text_to_image(self, tmp_path: Path):
         """T2I 路径应调用 images.generate()。"""

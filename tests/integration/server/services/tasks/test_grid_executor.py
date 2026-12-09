@@ -207,10 +207,18 @@ async def test_execute_grid_task_commits_version_and_does_not_touch_storyboards(
         script_path.write_text(json.dumps(edited, ensure_ascii=False), encoding="utf-8")
 
     gen = _StubImageGenerator(project_path, on_before_commit=_mutate_script_while_provider_pending)
-    use_generation_context(monkeypatch, _ctx_resolver(gen, provider="openai", model="gpt-image-t2i"))
+    use_generation_context(monkeypatch, _ctx_resolver(gen, slot_from_payload=True))
 
     result = await execute_grid_task(
-        "test-project", grid.id, {"prompt": "stale", "script_file": "episode_1.json"}, user_id="u1"
+        "test-project",
+        grid.id,
+        {
+            "prompt": "stale",
+            "script_file": "episode_1.json",
+            "image_provider_t2i": "openai/gpt-image-t2i",
+            "image_provider_i2i": "custom-1/gpt-image-i2i",
+        },
+        user_id="u1",
     )
 
     grid_ratio = grid_aspect_ratio_for(2, 2, "9:16")
@@ -322,8 +330,15 @@ async def test_duplicate_completed_grid_task_is_noop_and_unregistered_composite_
     assert result == {"file_path": f"grids/{grid.id}.png", "resource_type": "grids", "resource_id": grid.id}
 
 
-async def test_provider_changed_since_claim_restores_grid_and_skips_generation(grid_project, monkeypatch):
+@pytest.mark.parametrize(("initial_status", "initial_error"), [("pending", None), ("failed", "previous failure")])
+async def test_provider_changed_since_claim_restores_grid_and_skips_generation(
+    grid_project, monkeypatch, initial_status: str, initial_error: str | None
+):
     _pm, project_path, grid = grid_project
+    grid.status = initial_status
+    grid.error_message = initial_error
+    GridManager(project_path).save(grid)
+
     gen = _StubImageGenerator(project_path)
     use_generation_context(monkeypatch, _ctx_resolver(gen, provider="openai"))
 
@@ -340,7 +355,8 @@ async def test_provider_changed_since_claim_restores_grid_and_skips_generation(g
     assert gen.calls == []
     stored = GridManager(project_path).get(grid.id)
     assert stored is not None
-    assert stored.status == "pending"
+    assert stored.status == initial_status
+    assert stored.error_message == initial_error
 
 
 async def test_reference_limit_and_gaps_and_claim_race_abort_before_generation(grid_project, monkeypatch):
@@ -367,6 +383,11 @@ async def test_reference_limit_and_gaps_and_claim_race_abort_before_generation(g
 
     # Missing reference sheet fails before resolving provider.
     assert ProjectArtifactManifestAdapter(project_path).delete_entry(ArtifactKey.asset_sheet("character", "hero1"))
+
+    async def _forbid_resolve(*_a: Any, **_kw: Any):
+        raise AssertionError("missing reference asset must abort before resolving provider")
+
+    use_generation_context(monkeypatch, _forbid_resolve)
     with pytest.raises(BadRequestError) as gap_exc:
         await execute_grid_task("test-project", grid.id, {"prompt": "p", "script_file": "episode_1.json"}, user_id="u1")
     assert gap_exc.value.key == "reference_asset_missing"

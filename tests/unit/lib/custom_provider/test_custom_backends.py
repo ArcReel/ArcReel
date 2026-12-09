@@ -10,7 +10,12 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.image_backends.base import ImageCapability, ImageGenerationRequest, ImageGenerationResult
+from lib.backends.image_backends.base import (
+    ImageCapability,
+    ImageGenerationRequest,
+    ImageGenerationResult,
+    ReferenceImage,
+)
 from lib.backends.video_backends.kling import KlingProAudioVideoBackend
 from lib.backends.video_backends.registry import backend_metered_usage
 from lib.billing.metering import Usage
@@ -28,7 +33,9 @@ async def test_custom_image_backend_fills_default_output_and_reference_counts(tm
 
     backend = CustomImageBackend(provider_id="custom-img", delegate=cast(Any, _Delegate()), model="wf")
     request = ImageGenerationRequest(
-        prompt="p", output_path=output_path, reference_images=[tmp_path / "a.png", tmp_path / "b.png"]
+        prompt="p",
+        output_path=output_path,
+        reference_images=[ReferenceImage(path=str(tmp_path / "a.png")), ReferenceImage(path=str(tmp_path / "b.png"))],
     )
     result = await backend.generate(request)
     assert result.usage == Usage(quantities={"output_images": 1, "input_images": 2})

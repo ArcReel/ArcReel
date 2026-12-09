@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 from lib.backends.image_backends.agnes import AgnesImageBackend, AgnesTierImageBackend
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
@@ -65,10 +66,13 @@ async def test_v21_and_v25_request_shapes_dimensions_and_metering(tmp_path: Path
 
 async def test_i2i_sends_data_uri_list_and_rejects_unreadable_refs(tmp_path: Path):
     refs = []
+    expected_uris = []
     for i in range(2):
+        raw = image_bytes(i)
         p = tmp_path / f"r{i}.png"
-        p.write_bytes(image_bytes())
+        p.write_bytes(raw)
         refs.append(ReferenceImage(path=str(p)))
+        expected_uris.append("data:image/png;base64," + base64.b64encode(raw).decode("ascii"))
 
     with capture_http() as router:
         post = router.post(_ENDPOINT).mock(return_value=_img_response())
@@ -77,8 +81,7 @@ async def test_i2i_sends_data_uri_list_and_rejects_unreadable_refs(tmp_path: Pat
             ImageGenerationRequest(prompt="hero", output_path=tmp_path / "i2i.png", reference_images=refs)
         )
     body = request_json(only_request(post))
-    assert len(body["image"]) == 2
-    assert all(item.startswith("data:image/png;base64,") for item in body["image"])
+    assert body["image"] == expected_uris
     assert (body["size"], body["ratio"]) == ("1K", "9:16")
 
     with pytest.raises(ImageCapabilityError) as ei:
@@ -116,7 +119,7 @@ async def test_base64_fallback_log_redaction_and_download_retry_scope(tmp_path: 
                 ImageGenerationRequest(prompt="x", output_path=tmp_path / "fail.png")
             )
     assert post.call_count == 1
-    assert dl.call_count > 1
+    assert dl.call_count == VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
     # Missing url/b64 redacts secrets from error log
     bad_body = httpx2.Response(

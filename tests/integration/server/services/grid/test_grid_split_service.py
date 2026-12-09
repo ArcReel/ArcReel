@@ -15,6 +15,7 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.version_manager import VersionManager
+from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.grid.grid_manager import GridManager
@@ -102,10 +103,31 @@ async def test_split_writes_cells_versions_script_manifest_and_supports_restore(
     (storyboards / "scene_E1S01.png").write_bytes(b"old-bytes")
     _register_grid(project_with_script, grid)
 
-    result = await apply_grid_split("test-project", grid)
+    captured_batches: list[tuple[str, tuple[dict, ...]]] = []
+    unregister = register_project_change_batch_listener(
+        lambda project_name, _source, changes: captured_batches.append((project_name, tuple(changes)))
+    )
+    try:
+        result = await apply_grid_split("test-project", grid)
+    finally:
+        unregister()
 
     assert result.updated_scene_ids == ["E1S01", "E1S02", "E1S03"]
     assert result.missing_scene_ids == []
+    assert len(captured_batches) == 1
+    event_project, event_changes = captured_batches[0]
+    assert event_project == "test-project"
+    assert len(event_changes) == 1
+    split_event = event_changes[0]
+    assert split_event["entity_type"] == "grid"
+    assert split_event["action"] == "grid_split_done"
+    assert split_event["entity_id"] == grid.id
+    assert split_event["script_file"] == "episode_1.json"
+    assert result.asset_fingerprints
+    assert split_event["asset_fingerprints"] == result.asset_fingerprints
+    assert f"grids/{grid.id}.png" in result.asset_fingerprints
+    for sid in ("E1S01", "E1S02", "E1S03"):
+        assert f"storyboards/scene_{sid}.png" in result.asset_fingerprints
     for sid in ("E1S01", "E1S02", "E1S03"):
         assert (storyboards / f"scene_{sid}.png").exists()
         assert not (storyboards / f"scene_{sid}_first.png").exists()
@@ -284,6 +306,45 @@ async def test_split_rolls_back_on_reference_or_composite_mutation_and_cleans_st
         await apply_grid_split("test-project", grid_with_image)
     assert mutated is True
     assert not list((project_with_script / "storyboards").glob("scene_*.png"))
+
+    # Stale grid whose composite image is replaced mid-split also rolls back completely.
+    script_file = project_with_script / "scripts" / "episode_1.json"
+    edited_script = json.loads(script_file.read_text(encoding="utf-8"))
+    edited_script["segments"][0]["image_prompt"] = "stale prompt for composite swap"
+    script_file.write_text(json.dumps(edited_script), encoding="utf-8")
+
+    grid_image = project_with_script / "grids" / f"{grid_with_image.id}.png"
+    original_grid_bytes = grid_image.read_bytes()
+    original_stale_build = grid_split_module.build_stale_grid_member_storyboard_visual_basis
+    composite_swapped = False
+
+    def _swap_composite_then_build(**kwargs):
+        nonlocal composite_swapped
+        if not composite_swapped:
+            composite_swapped = True
+            Image.new("RGB", (400, 400), color=(200, 120, 40)).save(grid_image)
+        return original_stale_build(**kwargs)
+
+    with (
+        patch.object(
+            grid_split_module,
+            "build_stale_grid_member_storyboard_visual_basis",
+            side_effect=_swap_composite_then_build,
+        ),
+        pytest.raises(GridImageNotReadyError, match="changed while being split"),
+    ):
+        await apply_grid_split("test-project", grid_with_image)
+    assert composite_swapped is True
+    assert not list((project_with_script / "storyboards").glob("scene_*.png"))
+    versions = VersionManager(project_with_script)
+    adapter = ProjectArtifactManifestAdapter(project_with_script)
+    for sid in ("E1S01", "E1S02", "E1S03"):
+        assert versions.get_versions("storyboards", sid)["versions"] == []
+        assert adapter.get_entry(ArtifactKey.episode_storyboard(1, sid)) is None
+    saved_after_stale_swap = GridManager(project_with_script).get(grid_with_image.id)
+    assert saved_after_stale_swap is not None
+    assert saved_after_stale_swap.split_at is None
+    grid_image.write_bytes(original_grid_bytes)
 
     # Partial cell save failure cleans staged temp files
     original_save = Image.Image.save

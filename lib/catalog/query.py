@@ -46,6 +46,7 @@ from lib.catalog.composition import ComposedCatalog, EntrySource, compose_catalo
 from lib.catalog.entry_matching import match_entry
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.catalog.lifecycle import AVAILABLE, Lifecycle, entry_lifecycle
+from lib.catalog.reload_order import LatestReadWins
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +109,8 @@ class CatalogRuntime:
         self._official_cache: tuple[CatalogData, CatalogData, CatalogData] | None = None
         self._user_added: tuple[UserAddedModel, ...] = ()
         self._user_entries: tuple[tuple[CatalogEntry, ...], frozenset[EntryKey]] = ((), frozenset())
+        self.user_entries_reloads = LatestReadWins()
+        self.user_added_reloads = LatestReadWins()
         self._composed_cache: tuple[CatalogData, ComposedCatalog] | None = None
         self._index_cache: tuple[CatalogData, str, dict[str, _ProviderIndex]] | None = None
 

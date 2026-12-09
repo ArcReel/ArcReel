@@ -6,9 +6,12 @@ from pathlib import Path
 import httpx2
 import pytest
 
+from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 from lib.backends.image_backends.base import ImageCapabilityError, ImageGenerationRequest, ReferenceImage
 from lib.backends.image_backends.minimax import MiniMaxImageBackend
+from lib.backends.image_capabilities import gate_image_request
 from lib.backends.providers import PROVIDER_MINIMAX
+from lib.custom_provider.backends import CustomImageBackend
 from tests.factories import image_bytes
 from tests.http_capture import capture_http, request_json
 
@@ -94,16 +97,27 @@ async def test_subject_reference_single_ref_multi_ref_limit_and_unreadable(tmp_p
     assert subject[0]["type"] == "character"
     assert subject[0]["image_file"].startswith("data:image/png;base64,")
 
-    # Multiple refs rejected before HTTP submit
+    # Custom channel with reference_limit_override=3 passes admission gating, then protocol still rejects >1 face before HTTP
+    delegate = MiniMaxImageBackend(api_key="sk")
+    wrapped = CustomImageBackend(
+        provider_id="custom-mm",
+        delegate=delegate,
+        model=delegate.model,
+        reference_limit_override=3,
+    )
+    await gate_image_request(wrapped, provider_id="custom-mm", reference_count=3)
+    three_refs = [ReferenceImage(path=str(ref)) for _ in range(3)]
     with capture_http() as router, pytest.raises(ImageCapabilityError) as exc:
-        await MiniMaxImageBackend(api_key="sk").generate(
+        await wrapped.generate(
             ImageGenerationRequest(
                 prompt="p",
                 output_path=tmp_path / "o2.png",
-                reference_images=[ReferenceImage(path=str(ref)), ReferenceImage(path=str(ref))],
+                reference_images=three_refs,
             )
         )
     assert exc.value.code == "image_reference_images_exceeded"
+    assert exc.value.params["limit"] == 1
+    assert exc.value.params["count"] == 3
     assert not router.calls
 
     # Missing / empty refs rejected as unreadable
@@ -149,4 +163,4 @@ async def test_base64_data_uri_business_error_and_download_retry_scope(tmp_path:
                 ImageGenerationRequest(prompt="x", output_path=tmp_path / "fail.png")
             )
     assert post.call_count == 1
-    assert dl.call_count > 1
+    assert dl.call_count == VIDEO_POLL_MAX_CONSECUTIVE_FAILURES

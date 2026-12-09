@@ -114,7 +114,7 @@ def attach_server_runtime(app: Any, runtime: ServerRuntimeScope) -> ServerRuntim
     """Attach *runtime* to a FastAPI/Starlette *app* and ensure ASGI middleware propagates it."""
     app.state.runtime = runtime
     if not getattr(app.state, "_runtime_scope_middleware_attached", False):
-        app.add_middleware(RuntimeScopeMiddleware, runtime=runtime)
+        app.add_middleware(RuntimeScopeMiddleware)
         app.state._runtime_scope_middleware_attached = True
     return runtime
 

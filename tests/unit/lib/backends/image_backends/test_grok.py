@@ -52,8 +52,10 @@ async def test_t2i_request_resolution_and_download(grok_backend, tmp_path, image
 async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(grok_backend, tmp_path, monkeypatch):
     ref1 = tmp_path / "ref1.png"
     ref2 = tmp_path / "ref2.jpg"
-    ref1.write_bytes(image_bytes())
-    ref2.write_bytes(image_bytes(1, fmt="JPEG"))
+    raw1 = image_bytes(0)
+    raw2 = image_bytes(1, fmt="JPEG")
+    ref1.write_bytes(raw1)
+    ref2.write_bytes(raw2)
     url = "https://example.com/merged.png"
     grok_backend._client.image.sample = AsyncMock(return_value=SimpleNamespace(respect_moderation=True, url=url))
 
@@ -75,8 +77,10 @@ async def test_i2i_sends_data_uris_offloads_file_reads_and_rejects_unreadable(gr
             gate.assert_read_was_offloaded()
 
     sent = grok_backend._client.image.sample.call_args.kwargs["image_urls"]
-    assert len(sent) == 2
-    assert sent[0].startswith("data:image/png;base64,")
+    assert sent == [
+        "data:image/png;base64," + b64encode(raw1).decode("ascii"),
+        "data:image/jpeg;base64," + b64encode(raw2).decode("ascii"),
+    ]
 
     # Corrupt + missing references fail before calling SDK
     corrupt = tmp_path / "corrupt.png"
