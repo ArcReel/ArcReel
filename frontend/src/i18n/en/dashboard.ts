@@ -678,6 +678,7 @@ export default {
   'message_edit_resend_hint': '⌘/Ctrl + Enter',
   'message_rewrite_failed': 'Editing the message failed, please try again',
   'session_load_failed': 'Could not load this conversation. Select it again to retry.',
+  'session_list_load_failed': 'Could not load the conversation list.',
   'agent_failure_startup_title': "Agent didn't start",
   'agent_failure_turn_title': "This turn didn't finish",
   'agent_failure_observation_note': 'This is what the system actually observed; it is not a root-cause diagnosis.',

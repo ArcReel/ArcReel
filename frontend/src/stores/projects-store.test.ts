@@ -337,7 +337,70 @@ describe("projects-store refreshProject & script coordination", () => {
     }
   });
 
-  it("cancels speculative script read when switching episodes or when initial workspace load fails", async () => {
+  it("settles speculative read via arrived SSE baseline even when the pending version probe rejects", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = useProjectsStore.getState();
+      store.setCurrentProject("demo", {
+        ...makeProject("Demo"),
+        episodes: [{ episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" }],
+      });
+      const read = vi.spyOn(API, "getScript").mockImplementation(async (_project, _file, options) => {
+        options?.onVersion?.("one");
+        return { script: { segments: [] } as never, revision: "r1" };
+      });
+      const probe = createDeferred<{ file_version: string }>();
+      vi.spyOn(API, "getScriptVersion").mockReturnValue(probe.promise);
+
+      const reading = store.loadEpisodeScript("demo", 1, "episode_1.json", { speculative: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      store.receiveScriptBaseline("demo", { episode: 1, filename: "episode_1.json", file_version: "one" });
+      probe.reject(new Error("503"));
+
+      expect(await reading).toBe("success");
+      expect(useProjectsStore.getState().activeEpisodeScript).toMatchObject({ status: "ready", revision: "r1" });
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels speculative script read when switching episodes and ignores late baseline for the previous episode", async () => {
+    const store = useProjectsStore.getState();
+    store.setCurrentProject("demo", {
+      ...makeProject("Demo"),
+      episodes: [1, 2].map((episode) => ({
+        episode,
+        title: `EP${episode}`,
+        script_file: `scripts/episode_${episode}.json`,
+        script_status: "generated",
+      })),
+    });
+    const first = createDeferred<void>();
+    const read = vi.spyOn(API, "getScript").mockImplementation(async (_p, file, options) => {
+      if (file === "episode_1.json") {
+        options?.onVersion?.("A-old");
+        first.resolve();
+      }
+      return { script: { segments: [] } as never, revision: file };
+    });
+
+    const ep1Read = store.loadEpisodeScript("demo", 1, "episode_1.json", { speculative: true });
+    await first.promise;
+    await store.loadEpisodeScript("demo", 2, "episode_2.json");
+    store.receiveScriptBaseline("demo", { episode: 1, filename: "episode_1.json", file_version: "A-new" });
+
+    expect(await ep1Read).toBe("cancelled");
+    expect(Object.keys(useProjectsStore.getState().currentScripts)).toEqual(["episode_2.json"]);
+    expect(useProjectsStore.getState().activeEpisodeScript).toMatchObject({
+      episode: 2,
+      status: "ready",
+      revision: "episode_2.json",
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels speculative script read when initial workspace load fails", async () => {
     const store = useProjectsStore.getState();
     store.setCurrentProject("demo", null);
     vi.spyOn(API, "getScript").mockResolvedValue({ script: { episode: 1, segments: [] } as never, revision: "r1" });

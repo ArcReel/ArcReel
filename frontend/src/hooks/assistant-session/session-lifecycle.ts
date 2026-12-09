@@ -31,6 +31,7 @@ export interface AssistantSessionLifecycle {
   invalidateDefaults: () => void;
   getProjectSignal: () => AbortSignal | undefined;
   createNewSession: (projectName: string | null) => void;
+  retrySessionList: (projectName: string | null, t: TFunction<"dashboard">) => Promise<void>;
   switchSession: (projectName: string | null, sessionId: string, t: TFunction<"dashboard">) => Promise<void>;
   deleteSession: (projectName: string | null, sessionId: string, t: TFunction<"dashboard">) => Promise<boolean>;
 }
@@ -189,52 +190,69 @@ export function createAssistantSessionLifecycle(deps: {
     }
   };
 
+  const loadProjectSessions = async (
+    projectName: string,
+    currentProjectAbort: AbortController,
+    getT: () => TFunction<"dashboard">,
+  ) => {
+    let loadSignal = beginSessionLoad(projectName);
+    store.getState().setMessagesLoading(true);
+    store.getState().resetTimeline();
+    store.getState().setSessionListLoadFailed(false);
+    store.getState().setError(null);
+    const writeVersion = sessionsWriteVersion;
+    let sessions: SessionMeta[];
+    try {
+      const res = await API.listAssistantSessions(projectName, null, { signal: currentProjectAbort.signal });
+      if (currentProjectAbort.signal.aborted) return;
+      sessions = res.sessions ?? [];
+    } catch (err) {
+      if (!loadSignal.aborted && !currentProjectAbort.signal.aborted) {
+        reportNonAbortError("assistant-session:list-sessions", err, loadSignal);
+        store.getState().setSessionListLoadFailed(true);
+        store.getState().setError(getT()("session_list_load_failed"));
+      }
+      if (!loadSignal.aborted) store.getState().setMessagesLoading(false);
+      return;
+    }
+
+    try {
+      if (sessionsWriteVersion !== writeVersion) return;
+      store.getState().setSessions(sessions);
+      if (loadSignal.aborted) return;
+
+      const lastId = getLastSessionId(projectName);
+      const sessionId = lastId && sessions.some((s: SessionMeta) => s.id === lastId) ? lastId : sessions[0]?.id;
+      if ((sessionId ?? null) !== store.getState().currentSessionId) {
+        invalidateSession();
+        loadSignal = beginSessionLoad(projectName);
+      }
+      if (!sessionId) {
+        store.getState().setCurrentSessionId(null);
+        stream.clearPendingInteractions();
+        loadSessionDefaults(projectName, currentProjectAbort.signal);
+        store.getState().setMessagesLoading(false);
+        return;
+      }
+
+      store.getState().setCurrentSessionId(sessionId);
+      await loadSession(projectName, sessionId, { signal: loadSignal });
+      if (!loadSignal.aborted) loadedSessionId = sessionId;
+    } catch (err) {
+      if (!loadSignal.aborted && !currentProjectAbort.signal.aborted) {
+        reportNonAbortError("assistant-session:init", err, loadSignal);
+        store.getState().setError(getT()("session_load_failed"));
+      }
+    } finally {
+      if (!loadSignal.aborted) store.getState().setMessagesLoading(false);
+    }
+  };
+
   const activateProject = (projectName: string, getT: () => TFunction<"dashboard">) => {
     const currentProjectAbort = new AbortController();
     projectAbort = currentProjectAbort;
     projectAbortOwner = projectName;
     loadedSessionId = null;
-
-    async function init() {
-      let loadSignal = beginSessionLoad(projectName);
-      store.getState().setMessagesLoading(true);
-      store.getState().resetTimeline();
-      store.getState().setError(null);
-      const writeVersion = sessionsWriteVersion;
-      try {
-        const res = await API.listAssistantSessions(projectName, null, { signal: currentProjectAbort.signal });
-        if (currentProjectAbort.signal.aborted) return;
-        const sessions = res.sessions ?? [];
-        if (sessionsWriteVersion !== writeVersion) return;
-        store.getState().setSessions(sessions);
-        if (loadSignal.aborted) return;
-
-        const lastId = getLastSessionId(projectName);
-        const sessionId = lastId && sessions.some((s: SessionMeta) => s.id === lastId) ? lastId : sessions[0]?.id;
-        if ((sessionId ?? null) !== store.getState().currentSessionId) {
-          invalidateSession();
-          loadSignal = beginSessionLoad(projectName);
-        }
-        if (!sessionId) {
-          store.getState().setCurrentSessionId(null);
-          stream.clearPendingInteractions();
-          loadSessionDefaults(projectName, currentProjectAbort.signal);
-          store.getState().setMessagesLoading(false);
-          return;
-        }
-
-        store.getState().setCurrentSessionId(sessionId);
-        await loadSession(projectName, sessionId, { signal: loadSignal });
-        if (!loadSignal.aborted) loadedSessionId = sessionId;
-      } catch (err) {
-        if (!loadSignal.aborted && !currentProjectAbort.signal.aborted) {
-          reportNonAbortError("assistant-session:init", err, loadSignal);
-          store.getState().setError(getT()("session_load_failed"));
-        }
-      } finally {
-        if (!loadSignal.aborted) store.getState().setMessagesLoading(false);
-      }
-    }
 
     API.listAssistantSkills(projectName, { signal: currentProjectAbort.signal })
       .then((res) => {
@@ -245,7 +263,7 @@ export function createAssistantSessionLifecycle(deps: {
         reportNonAbortError("assistant-session:list-skills", err, currentProjectAbort.signal);
       });
 
-    voidCall(init());
+    voidCall(loadProjectSessions(projectName, currentProjectAbort, getT));
 
     return () => {
       currentProjectAbort.abort();
@@ -258,6 +276,11 @@ export function createAssistantSessionLifecycle(deps: {
       invalidateSession();
       stream.close();
     };
+  };
+
+  const retrySessionList = async (projectName: string | null, t: TFunction<"dashboard">) => {
+    if (!projectName || projectAbortOwner !== projectName || !projectAbort || projectAbort.signal.aborted) return;
+    await loadProjectSessions(projectName, projectAbort, () => t);
   };
 
   const handleResumeSignals = (projectName: string | null) => {
@@ -389,6 +412,7 @@ export function createAssistantSessionLifecycle(deps: {
     invalidateDefaults,
     getProjectSignal: () => projectAbort?.signal,
     createNewSession,
+    retrySessionList,
     switchSession,
     deleteSession,
   };

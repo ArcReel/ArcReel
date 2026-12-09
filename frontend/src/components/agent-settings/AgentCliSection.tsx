@@ -158,7 +158,7 @@ export function AgentCliSection() {
     const controller = new AbortController();
     loadController.current = controller;
     const token = ++loadTokenRef.current;
-    if (showSpinner) setLoadingToken(token);
+    setLoadingToken((current) => (showSpinner || current !== null ? token : null));
     try {
       const res = await API.listAgentCliStatuses({ signal: controller.signal });
       if (controller.signal.aborted) return;
@@ -168,7 +168,9 @@ export function AgentCliSection() {
       if (controller.signal.aborted) return;
       setLoadError(errMsg(err));
     } finally {
-      setLoadingToken((current) => (current === token || current === 0 ? null : current));
+      if (loadTokenRef.current === token) {
+        setLoadingToken((current) => (current === token || current === 0 ? null : current));
+      }
     }
   }, []);
 

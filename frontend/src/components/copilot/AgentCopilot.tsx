@@ -34,6 +34,7 @@ export function AgentCopilot() {
   const pendingApproval = useAssistantStore((s) => s.pendingApprovals[0]);
   const respondingApprovalId = useAssistantStore((s) => s.respondingApprovalId);
   const error = useAssistantStore((s) => s.error);
+  const sessionListLoadFailed = useAssistantStore((s) => s.sessionListLoadFailed);
   const startupFailureOrigin = useAssistantStore((s) => s.startupFailureOrigin);
 
   const { currentProjectName } = useProjectsStore();
@@ -46,6 +47,7 @@ export function AgentCopilot() {
     respondApproval,
     interrupt,
     createNewSession,
+    retrySessionList,
     switchSession,
     deleteSession,
     withdrawQueuedMessage,
@@ -201,7 +203,10 @@ export function AgentCopilot() {
       <TodoProgress turns={turns} draftTurn={draftTurn} />
 
       {!pendingQuestion && !pendingApproval && error && (
-        <AssistantErrorBanner message={error} />
+        <AssistantErrorBanner
+          message={error}
+          onRetry={sessionListLoadFailed ? () => voidCall(retrySessionList()) : undefined}
+        />
       )}
 
       {pendingQuestion && (
@@ -259,12 +264,19 @@ export function AgentCopilot() {
   );
 }
 
-function AssistantErrorBanner({ message }: { message: string }) {
+function AssistantErrorBanner({ message, onRetry }: { message: string; onRetry?: () => void }) {
   const errorDetail = useAssistantStore((s) => s.errorDetail);
   const { t } = useTranslation("common");
   return (
     <div role="alert" className="shrink-0 border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-      {message}
+      <div className="flex items-center justify-between gap-2">
+        <span>{message}</span>
+        {onRetry && (
+          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+            {t("retry")}
+          </Button>
+        )}
+      </div>
       {errorDetail && (
         <details className="mt-1">
           <summary>{t("error_details")}</summary>

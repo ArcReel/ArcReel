@@ -98,6 +98,11 @@ export function useAssistantSession(projectName: string | null) {
     [projectName, runtime],
   );
 
+  const retrySessionList = useCallback(
+    () => runtime.lifecycle.retrySessionList(projectName, t),
+    [projectName, runtime, t],
+  );
+
   const switchSession = useCallback(
     (sessionId: string) => runtime.lifecycle.switchSession(projectName, sessionId, t),
     [projectName, runtime, t],
@@ -121,6 +126,7 @@ export function useAssistantSession(projectName: string | null) {
     respondApproval,
     interrupt,
     createNewSession,
+    retrySessionList,
     switchSession,
     deleteSession,
     withdrawQueuedMessage,

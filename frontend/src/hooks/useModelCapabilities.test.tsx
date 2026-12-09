@@ -193,10 +193,21 @@ describe("useModelCapabilities hook boundaries", () => {
   });
 
   it("marks 400/422 errors as unresolved with message while treating other failures as unknown", async () => {
-    const spy = vi
+    const modelSpy = vi
+      .spyOn(API, "getModelVideoCapabilities")
+      .mockRejectedValueOnce(new ApiRequestError("请重新选择支持参考生视频的模型", undefined, 400));
+    const projectSpy = vi
       .spyOn(API, "getVideoCapabilities")
       .mockRejectedValueOnce(new ApiRequestError("无法解析视频模型", undefined, 422))
       .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+    const modelRejected = renderHook(() =>
+      useModelCapabilities({ videoBackend: BACKEND, usesReferenceImages: true }),
+    );
+    await waitFor(() => expect(modelRejected.result.current.videoModelUnresolved).toBe(true));
+    expect(modelRejected.result.current.videoModelError).toBe("请重新选择支持参考生视频的模型");
+    expect(modelRejected.result.current.resolvedVideoBackend).toBeNull();
+    expect(modelSpy).toHaveBeenCalledTimes(1);
 
     const first = renderHook(() => useModelCapabilities({ projectName: PROJECT }));
     await waitFor(() => expect(first.result.current.videoModelUnresolved).toBe(true));
@@ -207,7 +218,7 @@ describe("useModelCapabilities hook boundaries", () => {
     await waitFor(() => expect(second.result.current.loading).toBe(false));
     expect(second.result.current.videoModelUnresolved).toBe(false);
     expect(second.result.current.supportedDurations).toBeNull();
-    expect(spy).toHaveBeenCalledTimes(2);
+    expect(projectSpy).toHaveBeenCalledTimes(2);
   });
 
   it("drops stale capabilities immediately on backend switch and refetches cleanly on store invalidation", async () => {

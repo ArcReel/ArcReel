@@ -51,6 +51,7 @@ interface AssistantState {
   interrupting: boolean;
   error: string | null;
   errorDetail: string | null;
+  sessionListLoadFailed: boolean;
   startupFailure: FailureObservation | null;
   startupFailureOrigin: StartupFailureOrigin | null;
 
@@ -98,6 +99,7 @@ interface AssistantState {
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
   setError: (error: string | null, detail?: string | null) => void;
+  setSessionListLoadFailed: (failed: boolean) => void;
   setStartupFailure: (failure: FailureObservation | null, origin?: StartupFailureOrigin) => void;
   setSessionStatus: (status: SessionStatus | null) => void;
   setSessionStatusDetail: (detail: string | null) => void;
@@ -169,6 +171,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     interrupting: false,
     error: null,
     errorDetail: null,
+    sessionListLoadFailed: false,
     startupFailure: null,
     startupFailureOrigin: null,
     sessionStatus: null,
@@ -187,7 +190,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     isDraftSession: false,
     sessionResumeSignals: [],
 
-    setSessions: (sessions) => set({ sessions }),
+    setSessions: (sessions) => set({ sessions, sessionListLoadFailed: false }),
     setCurrentSessionId: (id) => set({ currentSessionId: id }),
     setSessionsLoading: (loading) => set({ sessionsLoading: loading }),
 
@@ -303,7 +306,13 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     },
     setSending: (sending) => set({ sending }),
     setInterrupting: (interrupting) => set({ interrupting }),
-    setError: (error, errorDetail = null) => set({ error, errorDetail }),
+    setError: (error, errorDetail = null) =>
+      set((s) => ({
+        error,
+        errorDetail,
+        sessionListLoadFailed: error === null ? false : s.sessionListLoadFailed,
+      })),
+    setSessionListLoadFailed: (sessionListLoadFailed) => set({ sessionListLoadFailed }),
     setStartupFailure: (failure, origin = "send") =>
       set({ startupFailure: failure, startupFailureOrigin: failure ? origin : null }),
     setSessionStatus: (status) => set({ sessionStatus: status }),

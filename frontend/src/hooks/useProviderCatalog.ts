@@ -37,6 +37,8 @@ export function useProviderCatalog(language: string): ProviderCatalog {
     if (!silent) {
       setLoadingToken(token);
       setError(null);
+    } else {
+      setLoadingToken((current) => (current !== null ? token : null));
     }
     try {
       const [presetRes, customRes] = await Promise.all([
@@ -55,7 +57,9 @@ export function useProviderCatalog(language: string): ProviderCatalog {
       if (!silent) setError(errMsg(err));
       return { status: "failed" };
     } finally {
-      setLoadingToken((current) => (current === token || current === 0 ? null : current));
+      if (tokenRef.current === token) {
+        setLoadingToken((current) => (current === token || current === 0 ? null : current));
+      }
     }
   }, []);
 

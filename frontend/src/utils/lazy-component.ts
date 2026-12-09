@@ -12,12 +12,12 @@ function reloadedChunks(): Set<string> {
   return new Set(parsed.value.filter((item): item is string => typeof item === "string"));
 }
 
-function markReloaded(name: string, reloaded: boolean) {
+function markReloaded(name: string, reloaded: boolean): boolean {
   const chunks = reloadedChunks();
   if (reloaded) chunks.add(name);
   else chunks.delete(name);
-  if (chunks.size > 0) safeSessionStorageSet(RELOAD_MARK, JSON.stringify([...chunks]));
-  else safeSessionStorageRemove(RELOAD_MARK);
+  if (chunks.size > 0) return safeSessionStorageSet(RELOAD_MARK, JSON.stringify([...chunks]));
+  return safeSessionStorageRemove(RELOAD_MARK);
 }
 
 const RELOAD_BLOCKED_AFTER_MS = 3000;
@@ -68,7 +68,7 @@ export function lazyNamed<K extends string, P extends object>(
       return { default: mod[name] };
     } catch (err) {
       if (reloadedChunks().has(name)) throw err;
-      markReloaded(name, true);
+      if (!markReloaded(name, true)) throw err;
       if (await reloadAndConfirm(reload, reloadBlockedAfterMs)) {
         return new Promise<never>(() => {});
       }
