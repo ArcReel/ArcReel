@@ -271,4 +271,4 @@ defineRegionScenarios("文件视图", [
       await expect(page.getByRole("button", { name: "恢复" })).toHaveCount(1);
     },
   },
-]);
+], { spec: "file-view.spec.ts" });

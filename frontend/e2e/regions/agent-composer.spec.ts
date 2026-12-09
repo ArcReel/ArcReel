@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { waitForEntrance } from "../support/region-helpers.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -450,4 +452,4 @@ defineRegionScenarios("Agent 输入区", [
       await expect(tooltip).toContainText("已用 180k / 共 475k");
     },
   },
-]);
+], { spec: "agent-composer.spec.ts" });

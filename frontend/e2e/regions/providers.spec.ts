@@ -699,4 +699,4 @@ defineRegionScenarios("供应商", [
       await expect(dialog.getByRole("button", { name: "删除供应商" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "providers.spec.ts" });

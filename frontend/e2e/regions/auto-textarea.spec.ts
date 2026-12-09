@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
@@ -74,4 +76,4 @@ defineRegionScenarios("自动撑高输入框", [
       await expectAllLinesReachable(field);
     },
   },
-]);
+], { spec: "auto-textarea.spec.ts" });

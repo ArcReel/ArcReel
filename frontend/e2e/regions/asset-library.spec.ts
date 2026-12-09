@@ -174,6 +174,7 @@ defineRegionScenarios("资产库", [
   },
   {
     name: "画廊「从资产库导入」：条目多时只有正文滚动，显示匹配总数",
+    contract: "frozen-workbench",
     viewports: "both",
     path: GALLERY_PATH,
     api: { ...EVENT_STREAM, ...MANY_ASSETS },
@@ -194,6 +195,7 @@ defineRegionScenarios("资产库", [
   },
   {
     name: "画廊「加入资产库」：只读预览，重名时提供覆盖",
+    contract: "frozen-workbench",
     path: GALLERY_PATH,
     api: {
       ...EVENT_STREAM,
@@ -230,4 +232,4 @@ defineRegionScenarios("资产库", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "asset-library.spec.ts" });

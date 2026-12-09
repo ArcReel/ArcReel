@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { waitForEntrance } from "../support/region-helpers.ts";
@@ -59,4 +61,4 @@ defineRegionScenarios("导出范围对话框", [
       await expect(dialog.getByRole("button", { name: "导出", exact: true })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "export.spec.ts" });

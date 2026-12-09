@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
@@ -130,4 +132,4 @@ defineRegionScenarios("弹层与提示", [
       await expect(menu.getByRole("menuitem", { name: "上传集原文" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "overlays.spec.ts" });
