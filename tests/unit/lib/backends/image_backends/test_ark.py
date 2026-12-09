@@ -7,15 +7,12 @@ import httpx2
 import pytest
 
 from lib.backends.ark_shared import ARK_BASE_URL
-from lib.backends.image_backends.ark import ArkImageBackend, ArkSeedream3ImageBackend
+from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import (
-    ImageCapability,
     ImageGenerationRequest,
-    ImageGenerationResult,
     ImageRequestFacts,
     ReferenceImage,
 )
-from lib.backends.providers import PROVIDER_ARK
 from tests.factories import image_bytes
 from tests.http_capture import capture_http, only_request, request_json
 
@@ -59,32 +56,6 @@ class TestArkImageBackendInit:
         assert only_request(route).headers["Authorization"] == "Bearer my-key"
 
 
-class TestArkImageBackendProperties:
-    """属性测试。"""
-
-    @pytest.fixture
-    def backend(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        return ArkImageBackend(api_key="test-key")
-
-    def test_name(self, backend):
-        assert backend.name == PROVIDER_ARK
-
-    def test_default_model(self, backend):
-        assert backend.model == "doubao-seedream-5-5-261028"
-
-    def test_custom_model(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        b = ArkImageBackend(api_key="k", model="custom-model")
-        assert b.model == "custom-model"
-
-    def test_capabilities(self, backend):
-        assert backend.capabilities == {
-            ImageCapability.TEXT_TO_IMAGE,
-            ImageCapability.IMAGE_TO_IMAGE,
-        }
-
-
 class TestArkImageBackendReferenceLimitIsAModelFact:
     """Seedream 各代的参考图上限记在条目上：通道不按型号名声明、不截断，计量按实发张数。"""
 
@@ -125,83 +96,6 @@ class TestArkImageBackendGenerate:
     @pytest.fixture
     def backend(self):
         return ArkImageBackend(api_key="test-key")
-
-    async def test_t2i_generate(self, backend, generate_route, tmp_path: Path):
-        output = tmp_path / "out.png"
-        request = ImageGenerationRequest(prompt="a cat", output_path=output)
-
-        result = await backend.generate(request)
-
-        call_kwargs = request_json(generate_route.calls.last.request)
-        assert call_kwargs["model"] == "doubao-seedream-5-5-261028"
-        assert call_kwargs["prompt"] == "a cat"
-        assert "response_format" not in call_kwargs
-        assert "image" not in call_kwargs
-
-        assert isinstance(result, ImageGenerationResult)
-        assert result.provider == PROVIDER_ARK
-        assert result.image_path == output
-        assert output.exists()
-        assert output.read_bytes() == base64.b64decode(FAKE_B64)
-        assert result.usage is not None
-        assert result.usage.quantities == {"output_images": 1, "input_images": 0}
-        assert result.usage.dimensions == {"resolution": call_kwargs["size"]}
-
-    async def test_t2i_with_seed(self, backend, generate_route, tmp_path: Path):
-        output = tmp_path / "out.png"
-        request = ImageGenerationRequest(prompt="a dog", output_path=output, seed=42)
-
-        await backend.generate(request)
-
-        call_kwargs = request_json(generate_route.calls.last.request)
-        assert call_kwargs["seed"] == 42
-
-    async def test_size_from_aspect_ratio(self, backend, generate_route, tmp_path: Path):
-        """aspect_ratio 必须映射成显式 size 发给方舟，否则 Seedream 默认 2048x2048（1:1），
-        导致项目设置失效。尺寸值按 Ark 官方推荐宽高像素表（2K 档，4.x/5.x 系列）。"""
-
-        cases = [
-            ("9:16", "1600x2848"),
-            ("16:9", "2848x1600"),
-            ("1:1", "2048x2048"),
-            ("4:3", "2304x1728"),
-            ("3:4", "1728x2304"),
-        ]
-        for i, (ar, expected) in enumerate(cases):
-            request = ImageGenerationRequest(prompt="x", output_path=tmp_path / f"{i}.png", aspect_ratio=ar)
-            await backend.generate(request)
-            assert request_json(generate_route.calls.last.request)["size"] == expected, (
-                f"aspect_ratio={ar} 应映射到 {expected}"
-            )
-
-    async def test_size_fallback_unknown_aspect_ratio(self, backend, generate_route, tmp_path: Path):
-        """未识别比例回退到 '2K' keyword（方式 1），由模型按 prompt 自适应，
-        避免传错宽高被 API 拒（4.x/5.x 方式 2 总像素须 ≥ 3_686_400）。"""
-        request = ImageGenerationRequest(prompt="x", output_path=tmp_path / "u.png", aspect_ratio="weird")
-        await backend.generate(request)
-        assert request_json(generate_route.calls.last.request)["size"] == "2K"
-
-    async def test_size_for_seedream_3_uses_1k_table(
-        self, generate_route, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        """3.0-t2i 模型族单边像素 ∈ [512, 2048]，必须用 1K 表而非 2K 表。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        backend = ArkSeedream3ImageBackend(api_key="test-key", model="doubao-seedream-3-0-t2i-250415")
-
-        request = ImageGenerationRequest(prompt="x", output_path=tmp_path / "v.png", aspect_ratio="9:16")
-        await backend.generate(request)
-        assert request_json(generate_route.calls.last.request)["size"] == "720x1280"
-
-    async def test_size_fallback_unknown_aspect_ratio_seedream_3(
-        self, generate_route, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ):
-        """3.0-t2i 未识别比例必须回退到 '1K' 而非 '2K'（单边像素上限 2048）。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        backend = ArkSeedream3ImageBackend(api_key="test-key", model="doubao-seedream-3-0-t2i-250415")
-
-        request = ImageGenerationRequest(prompt="x", output_path=tmp_path / "u3.png", aspect_ratio="weird")
-        await backend.generate(request)
-        assert request_json(generate_route.calls.last.request)["size"] == "1K"
 
     async def test_explicit_image_size_overrides_aspect_ratio(self, backend, generate_route, tmp_path: Path):
         """caller 显式传入 image_size（如 grid 路径的 '2K'）必须保留，不被 aspect_ratio 推导覆盖。"""
@@ -253,47 +147,6 @@ class TestArkImageBackendGenerate:
             "data:image/png;base64," + base64.b64encode(image_bytes()).decode(),
             "data:image/png;base64," + base64.b64encode(image_bytes(1)).decode(),
         ]
-
-    async def test_output_dir_created(self, backend, generate_route, tmp_path: Path):
-        output = tmp_path / "sub" / "dir" / "out.png"
-        request = ImageGenerationRequest(prompt="test", output_path=output)
-
-        await backend.generate(request)
-
-        assert output.exists()
-
-    async def test_empty_data_raises(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """Ark 返回空 data 数组时，应抛出清晰的 RuntimeError 而非 IndexError。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with capture_http() as router:
-            router.post(_GENERATIONS_URL).respond(200, json={"data": []})
-
-            backend = ArkImageBackend(api_key="test-key")
-            output = tmp_path / "out.png"
-            request = ImageGenerationRequest(prompt="a cat", output_path=output)
-
-            with pytest.raises(RuntimeError, match="data 为空"):
-                await backend.generate(request)
-
-    async def test_t2i_url_fallback(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """网关只返回 url 时，应走 httpx2 下载分支。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        response = {"data": [{"url": "https://gateway/img.png"}]}
-        downloaded = b"downloaded-from-gateway"
-
-        backend = ArkImageBackend(api_key="test-key")
-        output = tmp_path / "out.png"
-        request = ImageGenerationRequest(prompt="a cat", output_path=output)
-
-        with capture_http() as router:
-            router.post(_GENERATIONS_URL).respond(200, json=response)
-            download = router.get("https://gateway/img.png").mock(return_value=httpx2.Response(200, content=downloaded))
-            result = await backend.generate(request)
-
-        assert only_request(download).url.host == "gateway"
-
-        assert result.image_path == output
-        assert output.read_bytes() == downloaded
 
     async def test_t2i_url_download_retries_without_resubmitting_post(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

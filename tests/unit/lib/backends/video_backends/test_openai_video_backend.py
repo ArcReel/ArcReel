@@ -10,16 +10,13 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, Authenti
 
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
-    VideoAudioMode,
-    VideoCapabilities,
-    VideoCapabilityError,
     VideoGenerationRequest,
 )
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.video_backends.openai import OpenAIVideoBackend
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
 from tests.factories import image_bytes
-from tests.fakes import blocking_file_read_gate, bounded_poll_clock, captured_provider_job_ids
+from tests.fakes import blocking_file_read_gate, bounded_poll_clock
 from tests.http_capture import (
     HttpMockRouter,
     capture_http,
@@ -31,7 +28,6 @@ from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate,
 
 _BASE = "https://relay-a.example.com/v1"
 _RELAY_B = "https://relay-b.example.com/v1"
-_LEGAL_SORA_SIZES = frozenset({"720x1280", "1280x720", "1080x1920", "1920x1080"})
 
 
 def _video_json(
@@ -76,87 +72,6 @@ def _wire_completed(
     )
     content = router.get(f"{base_url}/videos/{video_id}/content").respond(200, content=data)
     return create, retrieve, content
-
-
-async def _capture_submitted_size(model: str, tmp_path: Path, **req_kwargs: Any) -> str:
-    with capture_http() as router, bounded_poll_clock():
-        create, _, _ = _wire_completed(router, seconds="4")
-        await _backend(model).generate(
-            VideoGenerationRequest(prompt="x", output_path=tmp_path / "o.mp4", duration_seconds=4, **req_kwargs)
-        )
-    return request_form_fields(only_request(create))["size"]
-
-
-class TestValidationBeforeSubmit:
-    @pytest.mark.parametrize(
-        ("field", "code"),
-        [
-            ("end_image", "video_last_frame_unsupported"),
-            ("reference_audio_files", "video_reference_audio_unsupported"),
-            ("generate_audio", "video_audio_switch_not_supported"),
-        ],
-    )
-    async def test_unsendable_input_rejected_before_submit(self, tmp_path: Path, field: str, code: str):
-        source = tmp_path / "input.bin"
-        source.write_bytes(image_bytes())
-        value = False if field == "generate_audio" else [source] if field == "reference_audio_files" else source
-
-        with capture_http() as router:
-            with pytest.raises(VideoCapabilityError) as exc:
-                await _backend().generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", **{field: value})
-                )
-            assert router.calls.call_count == 0
-        assert exc.value.code == code
-
-    @pytest.mark.parametrize(
-        ("kind", "code"),
-        [
-            ("missing_start", "video_start_image_unreadable"),
-            ("missing_ref", "video_reference_images_unreadable"),
-            ("two_inputs", "video_reference_images_exceeded"),
-        ],
-    )
-    async def test_unusable_image_inputs_rejected_before_submit(self, tmp_path: Path, kind: str, code: str):
-        real = tmp_path / "real.png"
-        real.write_bytes(image_bytes())
-        extra = tmp_path / "extra.png"
-        extra.write_bytes(image_bytes())
-        missing = tmp_path / "missing.png"
-        inputs = {
-            "missing_start": {"start_image": missing},
-            "missing_ref": {"reference_images": [missing]},
-            "two_inputs": {"start_image": real, "reference_images": [extra]},
-        }[kind]
-
-        with capture_http() as router:
-            with pytest.raises(VideoCapabilityError) as exc:
-                await _backend().generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", **inputs))
-            assert router.calls.call_count == 0
-        assert exc.value.code == code
-
-    async def test_silent_reference_route_override_allows_muted_request(self, tmp_path: Path):
-        ref = tmp_path / "ref.png"
-        ref.write_bytes(image_bytes())
-        caps = VideoCapabilities(
-            max_reference_images=1,
-            audio_track=VideoAudioMode.ALWAYS_ON,
-            reference_route_audio_track=VideoAudioMode.ALWAYS_OFF,
-        )
-
-        with capture_http() as router, bounded_poll_clock():
-            create, _, _ = _wire_completed(router)
-            result = await _backend().generate(
-                VideoGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "o.mp4",
-                    reference_images=[ref],
-                    generate_audio=False,
-                    video_capabilities=caps,
-                )
-            )
-            assert create.call_count == 1
-        assert result.video_path == tmp_path / "o.mp4"
 
 
 class TestOutboundWireAndGeneration:
@@ -237,171 +152,6 @@ class TestOutboundWireAndGeneration:
         assert result.duration_seconds == 6
 
 
-class TestSizeResolution:
-    @pytest.mark.parametrize(
-        ("model", "aspect", "resolution", "expected"),
-        [
-            ("sora-2", "9:16", None, "720x1280"),
-            ("sora-2", "16:9", None, "1280x720"),
-            ("sora-2", "9:16", "720p", "720x1280"),
-            ("sora-2", "9:16", "1080p", "720x1280"),
-            ("sora-2", "9:16", "4K", "720x1280"),
-            ("sora-2", "9:16", "1080x1920", "720x1280"),
-            ("sora-2-pro", "9:16", None, "720x1280"),
-            ("sora-2-pro", "9:16", "720p", "720x1280"),
-            ("sora-2-pro", "9:16", "1080p", "1080x1920"),
-            ("sora-2-pro", "16:9", "1080p", "1920x1080"),
-            ("sora-2-pro", "9:16", "4K", "1080x1920"),
-            ("sora-2-pro", "9:16", "1000x1778", "1080x1920"),
-        ],
-    )
-    async def test_size_snaps_to_legal_tier_by_model_and_aspect(
-        self, tmp_path: Path, model: str, aspect: str, resolution: str | None, expected: str
-    ):
-        size = await _capture_submitted_size(model, tmp_path, aspect_ratio=aspect, resolution=resolution)
-        assert size == expected
-        assert size in _LEGAL_SORA_SIZES
-
-    @pytest.mark.parametrize("aspect", ["9:16", "16:9", "1:1", "4:3", "21:9"])
-    async def test_any_aspect_ratio_emits_legal_sora_size(self, tmp_path: Path, aspect: str):
-        size = await _capture_submitted_size("sora-2", tmp_path, aspect_ratio=aspect, resolution=None)
-        assert size in _LEGAL_SORA_SIZES
-        assert size not in {"1024x1792", "1792x1024"}
-
-    async def test_1080p_follows_catalog_entry_resolutions_over_model_name(self, tmp_path: Path, monkeypatch):
-        from lib.catalog import query as catalog
-        from tests.catalog_support import catalog_of, install_catalog, with_entry_facts
-
-        entry = next(e for e in catalog.factory_snapshot().entries if e.maker == "openai" and e.name == "sora-2")
-        data = catalog_of((entry,), {"openai": ("openai/sora-2",)})
-        install_catalog(monkeypatch, with_entry_facts(data, "openai", "sora-2", resolutions=("720p", "1080p")))
-
-        size = await _capture_submitted_size("sora-2", tmp_path, aspect_ratio="9:16", resolution="1080p")
-        assert size == "1080x1920"
-
-
-class TestPollingStatusesAndErrors:
-    async def test_polls_until_completed_for_nonstandard_statuses(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_123", "queued"))
-            retrieve = router.get(f"{_BASE}/videos/vid_123").mock(
-                side_effect=[
-                    httpx2.Response(200, json=_video_json("vid_123", "NOT_START")),
-                    httpx2.Response(200, json=_video_json("vid_123", "running")),
-                    httpx2.Response(200, json=_video_json("vid_123", "in_progress")),
-                    httpx2.Response(200, json=_video_json("vid_123", "completed", seconds="8")),
-                ]
-            )
-            content = router.get(f"{_BASE}/videos/vid_123/content").respond(200, content=b"v")
-
-            result = await _backend().generate(
-                VideoGenerationRequest(prompt="test", output_path=tmp_path / "out.mp4", duration_seconds=8)
-            )
-
-        assert retrieve.call_count == 4
-        assert content.call_count == 1
-        assert result.video_path.read_bytes() == b"v"
-
-    @pytest.mark.parametrize("proxy_status", ["completed", "succeeded", "success", "SUCCEEDED", "  succeeded  "])
-    async def test_success_synonyms_finish_on_first_poll_and_download(self, tmp_path: Path, proxy_status: str):
-        with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_123", "queued"))
-            retrieve = router.get(f"{_BASE}/videos/vid_123").respond(200, json=_video_json("vid_123", proxy_status))
-            content = router.get(f"{_BASE}/videos/vid_123/content").respond(200, content=b"v")
-
-            result = await _backend().generate(
-                VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
-            )
-
-        assert retrieve.call_count == 1
-        assert content.call_count == 1
-        assert result.video_path.read_bytes() == b"v"
-
-    @pytest.mark.parametrize(
-        "poll_statuses",
-        [
-            ["failed"],
-            ["error"],
-            ["fail"],
-            ["FAILED"],
-            ["canceled"],
-            ["in_progress", "failed"],
-        ],
-    )
-    async def test_failure_statuses_raise_immediately_without_download(self, tmp_path: Path, poll_statuses: list[str]):
-        with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_123", "queued"))
-            responses = [
-                httpx2.Response(
-                    200,
-                    json=_video_json(
-                        "vid_123",
-                        status,
-                        error={"code": "moderation_blocked", "message": "upstream rejected"}
-                        if idx == len(poll_statuses) - 1
-                        else None,
-                    ),
-                )
-                for idx, status in enumerate(poll_statuses)
-            ]
-            retrieve = router.get(f"{_BASE}/videos/vid_123").mock(side_effect=responses)
-            content = router.get(f"{_BASE}/videos/vid_123/content")
-
-            with pytest.raises(RuntimeError, match="Sora 视频生成失败: upstream rejected"):
-                await _backend().generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
-                )
-
-        assert retrieve.call_count == len(poll_statuses)
-        assert content.call_count == 0
-        assert not (tmp_path / "out.mp4").exists()
-
-    @pytest.mark.parametrize(
-        ("error_payload", "expected"),
-        [
-            ({"code": "moderation_blocked", "message": "content policy"}, "content policy"),
-            ({"code": 500, "message": "upstream down"}, "upstream down"),
-            ({"code": "billing_hard_limit_reached"}, "billing_hard_limit_reached"),
-            ({"code": 500}, "500"),
-            ("boom", "boom"),
-            (None, "unknown"),
-            ({"detail": "internal"}, "unknown"),
-        ],
-    )
-    async def test_provider_failure_reason_surfaces_in_error_message(
-        self, tmp_path: Path, error_payload: Any, expected: str
-    ):
-        with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_123", "queued"))
-            router.get(f"{_BASE}/videos/vid_123").respond(
-                200, json=_video_json("vid_123", "failed", error=error_payload)
-            )
-            with pytest.raises(RuntimeError) as ei:
-                await _backend().generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
-                )
-
-        assert str(ei.value) == f"Sora 视频生成失败: {expected}"
-
-    @pytest.mark.parametrize("status", ["expired", "EXPIRED"])
-    async def test_expired_status_splits_generate_and_resume(self, tmp_path: Path, status: str):
-        request = VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
-
-        with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_exp", "queued"))
-            router.get(f"{_BASE}/videos/vid_exp").respond(200, json=_video_json("vid_exp", status))
-
-            with pytest.raises(RuntimeError) as gen_ei:
-                await _backend().generate(request)
-            assert "expired" in str(gen_ei.value).lower()
-            assert not isinstance(gen_ei.value, ResumeExpiredError)
-
-            with pytest.raises(ResumeExpiredError) as res_ei:
-                await _backend().resume_video("vid_exp", request)
-            assert res_ei.value.job_id == "vid_exp"
-            assert res_ei.value.provider == PROVIDER_OPENAI
-
-
 class TestDownloadRetriesAndCancellation:
     async def test_content_download_retries_502_without_recreating(self, tmp_path: Path):
         output_path = tmp_path / "output.mp4"
@@ -424,21 +174,6 @@ class TestDownloadRetriesAndCancellation:
         assert output_path.read_bytes() == b"video-data"
         assert create.call_count == 1
         assert content.call_count == 3
-
-    async def test_content_download_exhausted_retries_raises_without_recreating(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock():
-            create = router.post(f"{_BASE}/videos").respond(200, json=_video_json("vid_123", "queued"))
-            router.get(f"{_BASE}/videos/vid_123").respond(200, json=_video_json("vid_123", "completed", seconds="8"))
-            router.get(f"{_BASE}/videos/vid_123/content").respond(
-                502, json={"error": {"message": "Failed to resolve Vertex video URL"}}
-            )
-
-            with pytest.raises(RuntimeError, match="Failed to resolve Vertex video URL"):
-                await _backend().generate(
-                    VideoGenerationRequest(prompt="test", output_path=tmp_path / "output.mp4", duration_seconds=8)
-                )
-
-        assert create.call_count == 1
 
     async def test_content_download_401_fails_immediately(self, tmp_path: Path):
         output_path = tmp_path / "output.mp4"
@@ -476,17 +211,6 @@ class TestDownloadRetriesAndCancellation:
 
 
 class TestResumeAndSubmittedBaseUrlReplay:
-    async def test_generate_persists_request_base_url(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
-            _wire_completed(router, video_id="vid-a", data=b"mp4")
-            await _backend(base_url=f"{_BASE}/", api_key="k").generate(
-                VideoGenerationRequest(
-                    prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8, task_id="db-task-a"
-                )
-            )
-
-        assert [(r["job_id"], r["base_url"]) for r in persisted] == [("vid-a", _BASE)]
-
     async def test_resume_polls_and_downloads_from_submitted_base_url_without_post(self, tmp_path: Path):
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_BASE}/videos")

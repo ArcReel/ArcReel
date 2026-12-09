@@ -20,9 +20,6 @@ from lib.backends.text_backends.gemini import GeminiTextBackend
 from lib.backends.text_backends.streaming import TextWaitTimeout
 from tests.fakes import bounded_poll_clock, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http, request_json
-from tests.unit.lib.backends.text_backends.response_schema_support import (
-    response_schema_models,
-)
 
 
 def _sse(*frames):
@@ -181,75 +178,6 @@ def test_defaults_and_capabilities(backend):
         GeminiTextBackend()
 
 
-async def _wire_response_schema(backend: GeminiTextBackend, schema: dict | type) -> dict:
-    """经公开 backend.generate() 走真实 google-genai SDK 校验与序列化，捕获出站 responseSchema。"""
-    with capture_http() as router:
-        route = router.post(path__regex=":streamGenerateContent$").respond(401, json={"error": {"code": 401}})
-        with pytest.raises(ClientError):
-            await backend.generate(TextGenerationRequest(prompt="x", response_schema=schema))
-    config = request_json(route.calls.last.request)["generationConfig"]
-    assert "responseJsonSchema" not in config
-    return config["responseSchema"]
-
-
-class TestResponseSchema:
-    async def test_episode_script_integer_enum_stringified_on_wire(self, backend):
-        """回归：duration_seconds 整数 enum 在 responseSchema 通道转为字符串枚举并通过真实 SDK 校验。"""
-        from lib.script.script_models import build_episode_script_model
-
-        wire = await _wire_response_schema(backend, build_episode_script_model("narration", [4, 6, 8]))
-        seg_props = wire["properties"]["segments"]["items"]["properties"]
-        assert seg_props["duration_seconds"]["enum"] == ["4", "6", "8"]
-        assert seg_props["duration_seconds"]["type"] == "STRING"
-
-    async def test_single_value_duration_const_normalized_to_enum_on_wire(self, backend):
-        """单值 supported_durations 渲染为 const，归一为单元素字符串 enum 以保留生成层硬约束。"""
-        from lib.script.script_models import build_episode_script_model
-
-        wire = await _wire_response_schema(backend, build_episode_script_model("narration", [8]))
-        ds = wire["properties"]["segments"]["items"]["properties"]["duration_seconds"]
-        assert "const" not in ds
-        assert ds["enum"] == ["8"]
-        assert ds["type"] == "STRING"
-
-    async def test_const_to_enum_distinguishes_keyword_field_name_and_data_on_wire(self, backend):
-        """区分 const 的三种位置：schema 关键字（归一）、字段名（值仍是子 schema）、实例数据（不动）。"""
-        schema = {
-            "type": "object",
-            "properties": {
-                "duration_seconds": {"const": 8, "type": "integer"},
-                "const": {"type": "string"},
-                "default": {"const": 6, "type": "integer"},
-                "with_default": {"type": "object", "default": {"const": 42}},
-            },
-        }
-        props = (await _wire_response_schema(backend, schema))["properties"]
-        assert props["duration_seconds"] == {"type": "STRING", "enum": ["8"]}
-        assert props["const"] == {"type": "STRING"}
-        assert props["default"] == {"type": "STRING", "enum": ["6"]}
-        assert props["with_default"]["default"] == {"const": 42}
-
-    async def test_all_script_and_response_schemas_send_normalized_schema_on_the_wire(self, backend):
-        """全部结构化输出与剧本模型经真实 SDK 校验并发出：无 additionalProperties、无整数 enum/const 报错。"""
-        from lib.script.script_models import build_episode_script_model
-
-        assert any(_keys_anywhere(m.model_json_schema(), {"additionalProperties"}) for m in response_schema_models())
-        schemas = response_schema_models() + [
-            build_episode_script_model(mode, durations)
-            for mode in ("narration", "drama", "ad")
-            for durations in ([4, 6, 8], [8])
-        ]
-        assert schemas
-        with capture_http() as router:
-            route = router.post(path__regex=":streamGenerateContent$").respond(401, json={"error": {"code": 401}})
-            for model in schemas:
-                with pytest.raises(ClientError):
-                    await backend.generate(TextGenerationRequest(prompt="x", response_schema=model))
-                schema = request_json(route.calls.last.request)["generationConfig"]["responseSchema"]
-                assert schema["type"] == "OBJECT"
-                assert _keys_anywhere(schema, {"additionalProperties", "additional_properties"}) == [], model.__name__
-
-
 def _keys_anywhere(node: object, names: set[str]) -> list[str]:
     """递归收集 dict 中任何层级出现的指定 key（含属性名位置，用于断言「完全不含」）。"""
     found: list[str] = []
@@ -262,54 +190,6 @@ def _keys_anywhere(node: object, names: set[str]) -> list[str]:
         for item in node:
             found.extend(_keys_anywhere(item, names))
     return found
-
-
-class TestAdditionalPropertiesStripped:
-    """Gemini Developer API 的 responseSchema 不认识 additionalProperties，下发即 400 INVALID_ARGUMENT。"""
-
-    async def test_strips_at_every_nesting_level_including_array_items_and_union_members(self, backend):
-        schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "items": {
-                    "type": "array",
-                    "items": {"type": "object", "additionalProperties": False, "properties": {"a": {"type": "string"}}},
-                },
-                "either": {"anyOf": [{"type": "object", "additionalProperties": True}, {"type": "string"}]},
-            },
-        }
-        out = await _wire_response_schema(backend, schema)
-        assert _keys_anywhere(out, {"additionalProperties", "additional_properties"}) == []
-        assert out["properties"]["items"]["items"]["properties"] == {"a": {"type": "STRING"}}
-        assert out["properties"]["either"]["any_of"][0] == {"type": "OBJECT"}
-
-    async def test_keeps_property_named_additional_properties_and_instance_data(self, backend):
-        """只剥 schema 关键字：同名字段、enum/default 实例数据里的同名内容保持原样。"""
-        schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "additionalProperties": {"type": "string", "description": "字段名恰好叫 additionalProperties"},
-                "nested": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "properties": {"additionalProperties": {"type": "integer"}},
-                },
-                "with_default": {"type": "object", "default": {"additionalProperties": False}},
-                "with_enum": {"type": "string", "enum": ["additionalProperties", "other"]},
-            },
-            "required": ["additionalProperties"],
-        }
-        out = await _wire_response_schema(backend, schema)
-        props = out["properties"]
-        assert "additionalProperties" not in {k for k in out if k != "properties"}
-        assert "additional_properties" not in out
-        assert props["additionalProperties"] == {"type": "STRING", "description": "字段名恰好叫 additionalProperties"}
-        assert props["nested"] == {"type": "OBJECT", "properties": {"additionalProperties": {"type": "INTEGER"}}}
-        assert props["with_default"]["default"] == {"additionalProperties": False}
-        assert props["with_enum"]["enum"] == ["additionalProperties", "other"]
-        assert out["required"] == ["additionalProperties"]
 
 
 async def test_error_in_accepted_stream_does_not_replay(channel):

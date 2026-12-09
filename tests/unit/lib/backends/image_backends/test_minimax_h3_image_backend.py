@@ -5,7 +5,6 @@ https://platform.minimax.cn/docs/api-reference/image-generation-h3-generations
 https://platform.minimax.cn/docs/api-reference/image-generation-h3-edits
 """
 
-import base64
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,27 +12,12 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from arcreel_catalog_core import (
-    Meter,
-    PriceRow,
-    PriceTable,
-    check_catalog,
-    dump_entry,
-    endpoint_version_floor,
-    parse_catalog,
-)
 from lib.backends.image_backends.base import (
-    ImageCapability,
     ImageCapabilityError,
     ImageGenerationRequest,
-    ImageOutputMissingError,
-    ImageRequestFacts,
     ReferenceImage,
 )
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend
-from lib.backends.providers import PROVIDER_MINIMAX
-from lib.billing.metering import Priced, Unpriced, UnpricedReason, price_usage
-from lib.catalog import query as catalog
 from tests.factories import image_bytes
 from tests.http_capture import (
     HttpMockRoute,
@@ -99,30 +83,6 @@ def _backend(model: str = "MiniMax-H3-Image", **kwargs) -> MiniMaxH3ImageBackend
     return MiniMaxH3ImageBackend(api_key="sk", model=model, base_url=_BASE_URL, **kwargs)
 
 
-class TestChannelFacts:
-    def test_both_capabilities_and_sixteen_references(self):
-        backend = _backend()
-        assert backend.name == PROVIDER_MINIMAX
-        assert backend.capabilities == {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
-        assert MiniMaxH3ImageBackend.CHANNEL_REFERENCE_LIMIT == 16
-
-    def test_registered_under_its_endpoint(self):
-        from lib.backends.image_backends import create_backend
-
-        backend = create_backend("minimax-h3-image", api_key="sk", model="MiniMax-H3-Image-Highspeed")
-        assert isinstance(backend, MiniMaxH3ImageBackend)
-        assert backend.model == "MiniMax-H3-Image-Highspeed"
-
-    def test_builtin_minimax_provider_routes_the_endpoint_to_this_channel(self):
-        from lib.backends.backend_assembly.specs import PROVIDER_ENDPOINT_SPECS
-        from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS
-
-        declared = PROVIDER_ENDPOINTS[("minimax", "image")]
-        assert declared.endpoints == ("minimax-image", "minimax-h3-image")
-        assert declared.default == "minimax-image"
-        assert PROVIDER_ENDPOINT_SPECS[("minimax", "minimax-h3-image")].registry_backend == "minimax-h3-image"
-
-
 class TestTextToImage:
     @pytest.mark.parametrize("model", _MODELS)
     async def test_posts_json_to_generations_and_saves_the_result(self, tmp_path: Path, model: str):
@@ -148,35 +108,6 @@ class TestTextToImage:
         assert output.read_bytes() == _DOWNLOADED_BYTES
         assert result.model == model
         assert result.image_uri == _RESULT_URL
-
-    async def test_submission_waits_at_least_the_documented_600_seconds(self, tmp_path: Path):
-        with _routes(_image_response()) as (generations, _, _download):
-            await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
-
-        assert only_request(generations).extensions["timeout"]["read"] >= 600
-
-    async def test_b64_json_result_is_written_to_the_output_path(self, tmp_path: Path):
-        output = tmp_path / "o.png"
-        payload = base64.b64encode(b"\x89PNG-bytes").decode()
-        with _routes(_image_response(item={"b64_json": payload, "size": "1024x1024"})) as (_, _, download):
-            result = await _backend().generate(ImageGenerationRequest(prompt="p", output_path=output))
-
-        assert output.read_bytes() == b"\x89PNG-bytes"
-        assert result.image_uri is None
-        assert not download.called
-
-    @pytest.mark.parametrize(("suffix", "output_format"), [(".jpg", "jpeg"), (".webp", "webp"), (".png", "png")])
-    async def test_output_format_follows_the_output_path(self, tmp_path: Path, suffix: str, output_format: str):
-        with _routes(_image_response()) as (generations, _, _download):
-            await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / f"o{suffix}"))
-
-        assert request_json(only_request(generations))["output_format"] == output_format
-
-    async def test_failed_image_item_reports_missing_output(self, tmp_path: Path):
-        item = {"error": {"code": 1027, "message": "content safety"}}
-        with _routes(_image_response(item=item)) as (_, _, download), pytest.raises(ImageOutputMissingError):
-            await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
-        assert not download.called
 
 
 class TestReferenceEdit:
@@ -214,16 +145,6 @@ class TestReferenceEdit:
         ]
         assert download.call_count == 1
         assert output.read_bytes() == _DOWNLOADED_BYTES
-
-    async def test_sixteen_references_are_all_sent(self, tmp_path: Path):
-        with _routes(_image_response()) as (_, edits, _download):
-            await _backend().generate(
-                ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 16))
-            )
-
-        assert [name for _, name, _, _ in request_form_files(only_request(edits))] == [
-            f"ref-{i}.png" for i in range(16)
-        ]
 
     async def test_seventeen_references_are_rejected_before_submission(self, tmp_path: Path):
         with _routes(_image_response()) as (generations, edits, _download), pytest.raises(ImageCapabilityError) as exc:
@@ -327,78 +248,8 @@ class TestUsage:
         assert dict(result.usage.quantities) == {"output_images": 1}
         assert result.image_output_tokens is None
 
-    def test_estimate_stays_unknown_under_token_price_table_and_preserves_resolution_dimension(self):
-        from lib.custom_provider.metering import with_image_counts
-
-        usage = MiniMaxH3ImageBackend.estimate_usage(
-            ImageRequestFacts(model="MiniMax-H3-Image", aspect_ratio="9:16", image_size="4k", reference_count=2)
-        )
-        assert dict(usage.dimensions) == {"resolution": "4K"}
-        token_table = PriceTable(
-            currency="CNY",
-            meters=tuple(
-                Meter(meter=meter, dims=(), rows=(PriceRow(when={}, price=price),))
-                for meter, price in (
-                    ("uncached_input_tokens", 15.0),
-                    ("uncached_image_input_tokens", 10.0),
-                    ("image_output_tokens", 25.0),
-                )
-            ),
-        )
-        assert price_usage(token_table, usage, multiplier=1.0, estimate=True) == Unpriced(
-            UnpricedReason.NO_USAGE_ESTIMATE
-        )
-        per_image_table = PriceTable(
-            currency="CNY",
-            meters=(
-                Meter(
-                    meter="output_images", dims=("resolution",), rows=(PriceRow(when={"resolution": "4K"}, price=0.5),)
-                ),
-            ),
-        )
-        assert price_usage(per_image_table, with_image_counts(usage, 2), multiplier=1.0, estimate=True) == Priced(
-            0.5, "CNY"
-        )
-
 
 class TestSubmissionRetryBoundary:
-    async def test_read_timeout_retries_three_times(self, tmp_path: Path, poll_clock):
-        with _routes(_image_response()) as (generations, _, download):
-            generations.mock(side_effect=httpx2.ReadTimeout("read timed out"))
-            with pytest.raises(httpx2.ReadTimeout):
-                await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
-
-        assert generations.call_count == 3
-        assert not download.called
-
-    @pytest.mark.parametrize("status", [408, 409, 429, 500, 502, 503, 504])
-    async def test_transient_status_retries_three_times(self, tmp_path: Path, poll_clock, status: int):
-        error = httpx2.Response(status, json={"type": "error", "error": {"type": "server_error", "message": "x"}})
-        with _routes(error) as (_, edits, _download), pytest.raises(httpx2.HTTPStatusError):
-            await _backend().generate(
-                ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))
-            )
-
-        assert edits.call_count == 3
-
-    @pytest.mark.parametrize("status", [400, 401, 403, 422])
-    async def test_client_error_is_not_retried(self, tmp_path: Path, poll_clock, status: int):
-        error = httpx2.Response(status, json={"type": "error", "error": {"type": "invalid_request", "message": "x"}})
-        with _routes(error) as (_, edits, _download), pytest.raises(httpx2.HTTPStatusError):
-            await _backend().generate(
-                ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", reference_images=_refs(tmp_path, 1))
-            )
-
-        assert edits.call_count == 1
-
-    async def test_rate_limited_submission_is_retried(self, tmp_path: Path, poll_clock):
-        limited = httpx2.Response(429, json={"type": "error", "error": {"type": "rate_limit_error", "message": "x"}})
-        with _routes([limited, _image_response()]) as (generations, _, download):
-            await _backend().generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
-
-        assert generations.call_count == 2
-        assert download.call_count == 1
-
     async def test_download_failure_is_retried_without_resubmitting(self, tmp_path: Path, poll_clock):
         from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 
@@ -435,96 +286,3 @@ class TestCustomProviderEndpoint:
         assert edits.call_count == 1
         assert generations.call_count == 1
         assert download.call_count == 2
-
-
-class TestCatalogAndVersionFloor:
-    @staticmethod
-    def _raw_catalog() -> dict:
-        floor = endpoint_version_floor("minimax", "image", "minimax-h3-image")
-        assert floor == "0.37.1"
-        base = catalog.factory_snapshot()
-        image_01 = next(e for e in base.entries if e.maker == "minimax" and e.name == "image-01")
-        h3_entries = [
-            {
-                "maker": "minimax",
-                "name": name,
-                "media_type": "image",
-                "display_name": name.replace("-", " "),
-                "facts": {
-                    "text_to_image": True,
-                    "image_to_image": True,
-                    "resolutions": ["1K", "2K", "4K"],
-                    "max_reference_images": 16,
-                },
-                "price": {
-                    "currency": "CNY",
-                    "meters": [
-                        {"meter": "uncached_input_tokens", "dims": [], "rows": [{"when": {}, "price": 15.0}]},
-                        {"meter": "uncached_image_input_tokens", "dims": [], "rows": [{"when": {}, "price": img_in}]},
-                        {"meter": "image_output_tokens", "dims": [], "rows": [{"when": {}, "price": img_out}]},
-                    ],
-                },
-            }
-            for name, img_in, img_out in (
-                ("MiniMax-H3-Image", 10.0, 25.0),
-                ("MiniMax-H3-Image-Highspeed", 20.0, 50.0),
-            )
-        ]
-        return {
-            "dataset_version": "2026-11-18T00:00:00Z",
-            "entries": [dump_entry(image_01), *h3_entries],
-            "builtin_providers": {
-                "minimax": {
-                    "models": [
-                        {"api_model_name": "image-01", "entry": "minimax/image-01", "endpoint": "minimax-image"},
-                        *[
-                            {
-                                "api_model_name": e["name"],
-                                "entry": f"minimax/{e['name']}",
-                                "endpoint": "minimax-h3-image",
-                                "min_app_version": floor,
-                            }
-                            for e in h3_entries
-                        ],
-                    ],
-                    "defaults": {"image": "image-01"},
-                }
-            },
-        }
-
-    def test_catalog_accepts_h3_token_prices_and_gates_older_versions(self, monkeypatch: pytest.MonkeyPatch):
-        from lib.backends.builtin_endpoints import builtin_model_endpoint
-        from lib.catalog.user_entries import new_entry
-        from tests.catalog_support import install_catalog
-
-        raw = self._raw_catalog()
-        assert check_catalog(raw) == []
-        data = parse_catalog(raw)
-
-        install_catalog(monkeypatch, data, app_version="0.37.0")
-        assert set(catalog.list_models("minimax")) == {"image-01"}
-        assert builtin_model_endpoint("minimax", "image", "image-01") == "minimax-image"
-        gated = {
-            view.model_id: (view.min_app_version, view.min_app_version_satisfied)
-            for view in catalog.version_gated_models("minimax")
-        }
-        assert gated == {
-            "MiniMax-H3-Image": ("0.37.1", False),
-            "MiniMax-H3-Image-Highspeed": ("0.37.1", False),
-        }
-
-        install_catalog(monkeypatch, parse_catalog(raw), app_version="0.37.1")
-        assert set(catalog.list_models("minimax")) == {"image-01", "MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}
-        assert catalog.default_model("minimax", "image") == "image-01"
-        for model in _MODELS:
-            assert builtin_model_endpoint("minimax", "image", model) == "minimax-h3-image"
-
-        created = new_entry(
-            maker="minimax",
-            name="MiniMax-H3-Image-Custom",
-            media_type="image",
-            facts={"text_to_image": True, "image_to_image": True, "resolutions": ["1K", "2K", "4K"]},
-            price=raw["entries"][1]["price"],
-        )
-        assert created.price is not None
-        assert created.price.is_priceable

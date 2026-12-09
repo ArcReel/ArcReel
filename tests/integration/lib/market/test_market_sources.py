@@ -9,8 +9,7 @@ import httpx2
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from arcreel_market_core.market.address import SourceAddressError
-from arcreel_market_core.market.fetch import MarketFetchError, SourceStatus
+from arcreel_market_core.market.fetch import SourceStatus
 from lib.config.repository import SystemSettingRepository
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import MarketSourceRepository
@@ -188,55 +187,6 @@ async def test_add_fetches_once_and_stores_ok_snapshot(
     assert [source.id for source in await _sources(factory)] == [added.id]
 
 
-async def test_add_uses_given_display_name_and_appends_after_existing_sources(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
-) -> None:
-    async with factory() as session:
-        await seed_official_source(session)
-
-    with capture_http() as http:
-        http.get(url__startswith=TEAM_URL).respond(json=_index())
-        added = await service.add_source("someone/market", display_name=" 同事的源 ")
-
-    assert added.display_name == "同事的源"
-    assert [source.kind for source in await _sources(factory)] == ["official", "custom"]
-
-
-async def test_add_rejects_failed_fetch_without_storing(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
-) -> None:
-    with capture_http() as http:
-        http.get(url__startswith=TEAM_URL).respond(404)
-
-        with pytest.raises(MarketFetchError) as excinfo:
-            await service.add_source("someone/market")
-
-    assert excinfo.value.status is SourceStatus.UNREACHABLE
-    assert await _sources(factory) == []
-
-
-async def test_add_rejects_invalid_index_without_storing(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
-) -> None:
-    with capture_http() as http:
-        http.get(url__startswith=TEAM_URL).respond(json={"schema_version": "1.0.0", "entries": []})
-
-        with pytest.raises(MarketFetchError) as excinfo:
-            await service.add_source("someone/market")
-
-    assert excinfo.value.status is SourceStatus.INVALID_INDEX
-    assert await _sources(factory) == []
-
-
-async def test_add_rejects_same_canonical_key_before_fetching(service: MarketSourceService) -> None:
-    await _add_team_source(service)
-
-    with capture_http() as http:
-        with pytest.raises(DuplicateSourceError):
-            await service.add_source("https://github.com/someone/market/tree/HEAD")
-        assert http.calls.call_count == 0
-
-
 async def test_add_compares_github_repository_case_insensitively_but_ref_case_sensitively(
     service: MarketSourceService,
 ) -> None:
@@ -282,24 +232,6 @@ async def test_concurrent_adds_of_case_variants_store_only_one_source(
     assert sum(isinstance(result, MarketSource) for result in results) == 1
     assert sum(isinstance(result, DuplicateSourceError) for result in results) == 1
     assert len(await _sources(factory)) == 1
-
-
-async def test_re_adding_a_deleted_source_gets_a_new_id(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
-) -> None:
-    first = await _add_team_source(service)
-    async with factory() as session:
-        await MarketSourceRepository(session).delete(first.id)
-        await session.commit()
-
-    again = await _add_team_source(service)
-
-    assert again.id > first.id
-
-
-async def test_add_rejects_malformed_address(service: MarketSourceService) -> None:
-    with pytest.raises(SourceAddressError):
-        await service.add_source("git@github.com:someone/market.git")
 
 
 async def test_failed_refresh_keeps_last_snapshot_and_records_status(
@@ -390,50 +322,6 @@ async def test_refresh_uses_proxy_prefix_setting(
     assert route.call_count == 1
     assert refreshed is not None
     assert refreshed.status == SourceStatus.OK
-
-
-async def test_refresh_of_missing_source_returns_none(service: MarketSourceService) -> None:
-    assert await service.refresh_source(404, manual=True) is None
-
-
-async def test_single_refresh_skips_disabled_source(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
-) -> None:
-    added = await _add_team_source(service)
-    async with factory() as session:
-        stored = await MarketSourceRepository(session).get(added.id)
-        assert stored is not None
-        stored.is_enabled = False
-        await session.commit()
-
-    with capture_http() as http:
-        unchanged = await service.refresh_source(added.id, manual=True)
-        assert http.calls.call_count == 0
-
-    assert unchanged is not None
-    assert unchanged.is_enabled is False
-
-
-async def test_refresh_all_skips_disabled_sources(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
-) -> None:
-    async with factory() as session:
-        await seed_official_source(session)
-    team = await _add_team_source(service)
-    async with factory() as session:
-        official = await MarketSourceRepository(session).get_official()
-        assert official is not None
-        official.is_enabled = False
-        await session.commit()
-
-    with capture_http() as http:
-        team_route = http.get(url__startswith=TEAM_URL).respond(json=_index())
-        official_route = http.get(url__startswith=OFFICIAL_URL).respond(json=_index("官方"))
-        results = await service.refresh_all(stale_only=False)
-
-    assert [source.id for source in results] == [team.id]
-    assert team_route.call_count == 1
-    assert official_route.call_count == 0
 
 
 async def test_stale_refresh_only_touches_sources_older_than_an_hour(

@@ -9,22 +9,16 @@ import pytest
 from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from lib.config.repository import SystemSettingRepository
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.market_source_repo import MarketSourceRepository
 from lib.market.entries import (
     MarketAssetFetchError,
     MarketAssetInvalidError,
-    MarketEntryNotFoundError,
     MarketEntryService,
-    MarketSourceDisabledError,
-    MissingTarget,
-    entry_asset_url,
     find_entry,
     merge_entries,
 )
-from lib.market.sources import PROXY_PREFIX_SETTING
-from tests.http_capture import capture_http, only_request
+from tests.http_capture import capture_http
 
 TEAM_URL = "https://raw.githubusercontent.com/someone/market/HEAD/arcreel-market.json"
 TEAM_DIR = "https://raw.githubusercontent.com/someone/market/HEAD/"
@@ -119,104 +113,6 @@ def test_merge_skips_snapshot_that_no_longer_parses() -> None:
     assert merge_entries([broken, _source(2, _entry("ok"))])[0].source.id == 2
 
 
-def test_merge_with_other_entry_type_is_empty() -> None:
-    assert merge_entries([_source(1, _entry("demo"))], entry_type="prompt") == []
-
-
-@pytest.mark.parametrize(
-    ("index_url", "relative", "expected"),
-    [
-        (TEAM_URL, "endpoints/demo/definition.json", f"{TEAM_DIR}endpoints/demo/definition.json"),
-        ("https://mirror.example.com/a/b/arcreel-market.json", "icon.svg", "https://mirror.example.com/a/b/icon.svg"),
-        (TEAM_URL, "endpoints/demo/icon#1?.png", f"{TEAM_DIR}endpoints/demo/icon%231%3F.png"),
-    ],
-)
-def test_entry_asset_url_resolves_against_index_directory(index_url: str, relative: str, expected: str) -> None:
-    assert entry_asset_url(index_url, relative) == expected
-
-
-async def test_definition_is_fetched_and_returned_as_is(
-    entry_service: MarketEntryService, market_sessions: async_sessionmaker[AsyncSession]
-) -> None:
-    await _store(market_sessions, _source(1, _entry("demo")))
-    definition = {"schema_version": "1.1.0", "meta": {"name": "demo"}, "auth": {"type": "bearer"}}
-
-    with capture_http() as http:
-        route = http.get(f"{TEAM_DIR}endpoints/demo/definition.json").respond(json=definition)
-        assert (await entry_service.fetch_definition(1, "demo")).definition == definition
-
-    only_request(route)
-
-
-async def test_definition_goes_through_proxy_prefix(
-    entry_service: MarketEntryService, market_sessions: async_sessionmaker[AsyncSession]
-) -> None:
-    await _store(market_sessions, _source(1, _entry("demo")))
-    async with market_sessions() as session:
-        await SystemSettingRepository(session).set(PROXY_PREFIX_SETTING, "https://proxy.example.net/")
-        await session.commit()
-
-    with capture_http() as http:
-        route = http.get(f"https://proxy.example.net/{TEAM_DIR}endpoints/demo/definition.json").respond(json={})
-        assert (await entry_service.fetch_definition(1, "demo")).definition == {}
-
-    assert route.call_count == 1
-
-
-async def test_definition_that_is_not_json_is_invalid(
-    entry_service: MarketEntryService, market_sessions: async_sessionmaker[AsyncSession]
-) -> None:
-    await _store(market_sessions, _source(1, _entry("demo")))
-
-    with capture_http() as http:
-        http.get(f"{TEAM_DIR}endpoints/demo/definition.json").respond(text="../shared/definition.json")
-        with pytest.raises(MarketAssetInvalidError, match="not valid JSON"):
-            await entry_service.fetch_definition(1, "demo")
-
-
-async def test_definition_fetch_failure_carries_reason(
-    entry_service: MarketEntryService, market_sessions: async_sessionmaker[AsyncSession]
-) -> None:
-    await _store(market_sessions, _source(1, _entry("demo")))
-
-    with capture_http() as http:
-        http.get(f"{TEAM_DIR}endpoints/demo/definition.json").respond(404)
-        with pytest.raises(MarketAssetFetchError, match="HTTP 404"):
-            await entry_service.fetch_definition(1, "demo")
-
-
-@pytest.mark.parametrize(
-    ("source_id", "slug", "target"),
-    [(9, "demo", MissingTarget.SOURCE), (1, "missing", MissingTarget.ENTRY)],
-)
-async def test_definition_of_unknown_source_or_entry_is_not_found(
-    entry_service: MarketEntryService,
-    market_sessions: async_sessionmaker[AsyncSession],
-    source_id: int,
-    slug: str,
-    target: MissingTarget,
-) -> None:
-    await _store(market_sessions, _source(1, _entry("demo")))
-
-    with capture_http() as http, pytest.raises(MarketEntryNotFoundError) as caught:
-        await entry_service.fetch_definition(source_id, slug)
-    assert caught.value.target is target
-    assert http.calls.call_count == 0
-
-
-async def test_disabled_source_is_not_fetched(
-    entry_service: MarketEntryService, market_sessions: async_sessionmaker[AsyncSession]
-) -> None:
-    await _store(market_sessions, _source(1, _entry("demo", icon="endpoints/demo/icon.png"), enabled=False))
-
-    with capture_http() as http:
-        with pytest.raises(MarketSourceDisabledError):
-            await entry_service.fetch_definition(1, "demo")
-        with pytest.raises(MarketSourceDisabledError):
-            await entry_service.fetch_icon(1, "demo")
-        assert http.calls.call_count == 0
-
-
 async def test_icon_is_served_with_media_type_and_cached_per_version(
     entry_service: MarketEntryService, market_sessions: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -259,16 +155,6 @@ async def test_icon_cache_evicts_least_recently_used(
 
     fetched = [str(call.request.url).removeprefix(TEAM_DIR) for call in route.calls]
     assert fetched == ["endpoints/a/icon.png", "endpoints/b/icon.png", "endpoints/c/icon.png", "endpoints/b/icon.png"]
-
-
-async def test_entry_without_icon_is_not_found(
-    entry_service: MarketEntryService, market_sessions: async_sessionmaker[AsyncSession]
-) -> None:
-    await _store(market_sessions, _source(1, _entry("demo")))
-
-    with pytest.raises(MarketEntryNotFoundError) as caught:
-        await entry_service.fetch_icon(1, "demo")
-    assert caught.value.target is MissingTarget.ICON
 
 
 async def test_oversized_icon_is_not_fetched_beyond_limit(

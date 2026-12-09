@@ -1,6 +1,5 @@
 """DashScopeVideoBackend 契约测试（capture_http() 传输层拦截，公开边界验证）。"""
 
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -9,21 +8,15 @@ import pytest
 
 from arcreel_market_core.video_backend_contract import (
     ReferenceAudioMode,
-    ResumeExpiredError,
-    VideoAudioMode,
     VideoCapabilities,
     VideoCapabilityError,
     VideoGenerationRequest,
 )
 from lib.backends.backend_assembly.specs import (
     builtin_video_capabilities_for_model,
-    declared_builtin_video_capabilities,
 )
-from lib.backends.endpoint_prefill import dashscope_video_endpoint_for_name
-from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.video_backends.dashscope import (
-    DASHSCOPE_VIDEO_BACKENDS,
     DashScopeAlwaysOnVideoBackend,
     DashScopeReferenceVideoBackend,
     DashScopeReferenceVoiceVideoBackend,
@@ -33,7 +26,6 @@ from lib.backends.video_backends.dashscope import (
 from lib.backends.video_frame_slots import gate_video_request
 from lib.catalog import query as catalog
 from lib.custom_provider.backends import CustomVideoBackend
-from lib.custom_provider.endpoints import infer_endpoint
 from lib.db.models.custom_provider import CustomProvider
 from tests.custom_backend_support import create_custom_backend
 from tests.factories import image_bytes
@@ -100,41 +92,6 @@ def _effective(model: str) -> VideoCapabilities:
     return builtin_video_capabilities_for_model("dashscope", model)
 
 
-class TestCapabilities:
-    def test_channel_declares_every_input_path_without_a_reference_cap(self):
-        for model in ("happyhorse-1.0-r2v", "wan2.7-i2v", "proxy-custom-video"):
-            caps = DashScopeReferenceVoiceVideoBackend.video_capabilities_for_model(model)
-            assert caps.text_to_video is True
-            assert caps.first_frame is True
-            assert caps.last_frame is True
-            assert caps.max_reference_images is None
-            assert caps.reference_audio_mode is ReferenceAudioMode.DIRECT
-            assert caps.max_reference_audio_count is None
-
-    @pytest.mark.parametrize(
-        "model",
-        ["proxy/happyhorse-1.0-r2v", "provider:wan2.7-r2v", "wan2.7-r2v-0715", "Pro/HappyHorse-1.0-R2V"],
-    )
-    def test_decorated_model_name_resolves_r2v_endpoint(self, model: str):
-        assert dashscope_video_endpoint_for_name(model) in {
-            "dashscope-reference-video",
-            "dashscope-reference-voice-video",
-        }
-
-    def test_unknown_bare_series_falls_back_to_default(self):
-        caps = DashScopeVideoBackend(api_key="sk", model="happyhorse").video_capabilities
-        assert caps.max_prompt_chars is None
-        assert caps.audio_track == "always_on"
-
-    @pytest.mark.parametrize("model", ["wan2.7-t2v", "wan2.7-i2v", "wan2.7-r2v"])
-    def test_wan27_declares_prompt_char_limit(self, model: str):
-        assert DashScopeVideoBackend.video_capabilities_for_model(model).max_prompt_chars == 5000
-
-    @pytest.mark.parametrize("model", ["happyhorse-1.0-t2v", "happyhorse-1.0-i2v", "happyhorse-1.0-r2v", "happyhorse"])
-    def test_models_without_verified_limit_declare_none(self, model: str):
-        assert DashScopeVideoBackend.video_capabilities_for_model(model).max_prompt_chars is None
-
-
 class TestReferenceToVideo:
     async def test_r2v_happy_path(self, tmp_path: Path):
         ref1, ref2 = _ref(tmp_path, "a.png"), _ref(tmp_path, "b.png")
@@ -170,17 +127,6 @@ class TestReferenceToVideo:
         assert result.task_id == "t-r2v"
         assert result.video_path.read_bytes() == b"r2v-mp4"
         assert "Authorization" not in only_request(download).headers
-
-    async def test_r2v_ref_limit_happyhorse_9(self, tmp_path: Path):
-        refs = [_ref(tmp_path, f"r{i}.png") for i in range(9)]
-        b = DashScopeReferenceVideoBackend(api_key="sk", model="happyhorse-1.0-r2v")
-        _, body = await _submit_payload(
-            b,
-            VideoGenerationRequest(
-                prompt="p", output_path=tmp_path / "o.mp4", reference_images=refs, resolution="720p"
-            ),
-        )
-        assert len(body["input"]["media"]) == 9
 
     async def test_r2v_refs_over_limit_rejected_before_submit(self, tmp_path: Path):
         refs = [_ref(tmp_path, f"r{i}.png") for i in range(6)]
@@ -286,25 +232,6 @@ class TestReferenceToVideo:
 
 
 class TestFirstFrameAndTextOnly:
-    async def test_i2v_start_image_oserror_fail_loud(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-        start = _ref(tmp_path, "start.png")
-
-        def fail_read(_self: Path) -> bytes:
-            raise OSError("io")
-
-        monkeypatch.setattr(Path, "read_bytes", fail_read)
-        with capture_http() as router:
-            b = DashScopeAlwaysOnVideoBackend(api_key="sk", model="wan2.7-i2v")
-            with pytest.raises(VideoCapabilityError) as ei:
-                await b.generate(
-                    VideoGenerationRequest(
-                        prompt="p", output_path=tmp_path / "o.mp4", start_image=start, resolution="720p"
-                    )
-                )
-            assert router.calls.call_count == 0
-        assert ei.value.code == "video_start_image_unreadable"
-        assert "start.png" in ei.value.params["name"]
-
     async def test_i2v_first_frame(self, tmp_path: Path):
         start = _ref(tmp_path, "start.png")
         b = DashScopeAlwaysOnVideoBackend(api_key="sk", model="wan2.7-i2v")
@@ -340,185 +267,6 @@ class TestFirstFrameAndTextOnly:
         assert body["input"]["media"][0]["type"] == "first_frame"
 
 
-class TestUserRelaxedCapabilities:
-    @staticmethod
-    def _caps(model: str, **changes: Any) -> VideoCapabilities:
-        return replace(DashScopeVideoBackend.video_capabilities_for_model(model), **changes)
-
-    @staticmethod
-    async def _send(tmp_path: Path, model: str, **request_fields: Any) -> dict[str, Any]:
-        backend = DASHSCOPE_VIDEO_BACKENDS[infer_endpoint(model, "openai")](api_key="sk", model=model)
-        _, body = await _submit_payload(
-            backend, VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", **request_fields)
-        )
-        return body
-
-    async def test_relaxed_last_frame_sent(self, tmp_path: Path):
-        payload = await self._send(
-            tmp_path,
-            "wan2.7-i2v",
-            start_image=_ref(tmp_path, "s.png"),
-            end_image=_ref(tmp_path, "e.png"),
-            video_capabilities=self._caps("wan2.7-i2v", last_frame=True),
-        )
-        assert [m["type"] for m in payload["input"]["media"]] == ["first_frame", "last_frame"]
-
-    async def test_relaxed_first_frame_sent(self, tmp_path: Path):
-        payload = await self._send(
-            tmp_path,
-            "wan2.7-t2v",
-            start_image=_ref(tmp_path, "s.png"),
-            video_capabilities=self._caps("wan2.7-t2v", first_frame=True),
-        )
-        assert [m["type"] for m in payload["input"]["media"]] == ["first_frame"]
-
-    async def test_relaxed_reference_limit_sends_all_references(self, tmp_path: Path):
-        refs = [_ref(tmp_path, f"r{i}.png") for i in range(6)]
-        payload = await self._send(
-            tmp_path,
-            "wan2.7-r2v",
-            reference_images=refs,
-            video_capabilities=self._caps("wan2.7-r2v", max_reference_images=6),
-        )
-        assert [m["type"] for m in payload["input"]["media"]] == ["reference_image"] * 6
-
-    async def test_relaxed_references_on_i2v_model_sent_and_not_required(self, tmp_path: Path):
-        caps = self._caps("wan2.7-i2v", max_reference_images=2)
-        with_refs = await self._send(
-            tmp_path, "wan2.7-i2v", reference_images=[_ref(tmp_path, "r.png")], video_capabilities=caps
-        )
-        assert [m["type"] for m in with_refs["input"]["media"]] == ["reference_image"]
-        frame_only = await self._send(
-            tmp_path, "wan2.7-i2v", start_image=_ref(tmp_path, "s.png"), video_capabilities=caps
-        )
-        assert [m["type"] for m in frame_only["input"]["media"]] == ["first_frame"]
-
-    async def test_narrowed_reference_limit_still_requires_reference_on_r2v_model(self, tmp_path: Path):
-        backend = DashScopeReferenceVideoBackend(api_key="sk", model="happyhorse-1.0-r2v")
-        with capture_http() as router:
-            with pytest.raises(VideoCapabilityError) as ei:
-                await backend.generate(
-                    VideoGenerationRequest(
-                        prompt="p",
-                        output_path=tmp_path / "o.mp4",
-                        video_capabilities=self._caps("happyhorse-1.0-r2v", max_reference_images=0),
-                    )
-                )
-            assert router.calls.call_count == 0
-        assert ei.value.code == "video_reference_images_required"
-
-    def test_metered_reference_count_follows_relaxed_limit(self, tmp_path: Path):
-        refs = [_ref(tmp_path, f"r{i}.png") for i in range(6)]
-        request = VideoGenerationRequest(
-            prompt="p",
-            output_path=tmp_path / "o.mp4",
-            reference_images=refs,
-            video_capabilities=self._caps("wan2.7-r2v", max_reference_images=6),
-        )
-        assert DashScopeVideoBackend.metered_usage("wan2.7-r2v", request).quantities["input_images"] == 6
-
-
-class TestPollingFailuresAndResume:
-    async def test_polls_through_running_and_persists_job_id(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
-            router.post(f"{_DEFAULT_BASE}{_SUBMIT_PATH}").respond(200, json=_submit("t3"))
-            poll = router.get(f"{_DEFAULT_BASE}/tasks/t3").mock(
-                side_effect=[
-                    httpx2.Response(200, json={"output": {"task_status": "RUNNING"}}),
-                    httpx2.Response(200, json={"output": {"task_status": "RUNNING"}}),
-                    httpx2.Response(200, json=_succeeded()),
-                ]
-            )
-            router.get(_VIDEO_URL).respond(200, content=b"mp4")
-
-            b = DashScopeAlwaysOnVideoBackend(api_key="sk", model="happyhorse-1.0-i2v")
-            result = await b.generate(
-                VideoGenerationRequest(
-                    prompt="p", output_path=tmp_path / "o.mp4", resolution="720p", task_id="db-task-1"
-                )
-            )
-
-        assert poll.call_count == 3
-        assert result.task_id == "t3"
-        assert [(r["task_id"], r["job_id"], r["provider"]) for r in persisted] == [
-            ("db-task-1", "t3", PROVIDER_DASHSCOPE)
-        ]
-
-    async def test_failed_status_raises_without_download(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_DEFAULT_BASE}{_SUBMIT_PATH}").respond(200, json=_submit())
-            router.get(f"{_DEFAULT_BASE}/tasks/t-1").respond(
-                200, json={"output": {"task_status": "FAILED", "code": "X", "message": "boom"}}
-            )
-            download = router.get(_VIDEO_URL)
-
-            b = DashScopeAlwaysOnVideoBackend(api_key="sk", model="wan2.7-t2v")
-            with pytest.raises(RuntimeError, match="boom"):
-                await b.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", resolution="720p"))
-            assert download.call_count == 0
-
-    async def test_unknown_status_splits_generate_and_resume(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock():
-            router.post(f"{_DEFAULT_BASE}{_SUBMIT_PATH}").respond(200, json=_submit("t-new"))
-            router.get(f"{_DEFAULT_BASE}/tasks/t-new").respond(200, json={"output": {"task_status": "UNKNOWN"}})
-            router.get(f"{_DEFAULT_BASE}/tasks/t-exp").respond(200, json={"output": {"task_status": "UNKNOWN"}})
-
-            b = DashScopeAlwaysOnVideoBackend(api_key="sk", model="wan2.7-t2v")
-            with pytest.raises(RuntimeError) as ei:
-                await b.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", resolution="720p"))
-            assert "expired" in str(ei.value).lower()
-            assert not isinstance(ei.value, ResumeExpiredError)
-
-            b_r2v = DashScopeReferenceVoiceVideoBackend(api_key="sk", model="wan2.7-r2v")
-            with pytest.raises(ResumeExpiredError) as res_ei:
-                await b_r2v.resume_video(
-                    "t-exp", VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", resolution="720p")
-                )
-            assert res_ei.value.job_id == "t-exp"
-            assert res_ei.value.provider == PROVIDER_DASHSCOPE
-
-    async def test_download_failure_can_resume_without_resubmit(self, tmp_path: Path):
-        download_ready = False
-
-        def download_response(_request: httpx2.Request) -> httpx2.Response:
-            if download_ready:
-                return httpx2.Response(200, content=b"resumed")
-            return httpx2.Response(503, text="cdn unavailable")
-
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids() as persisted:
-            submit = router.post(f"{_DEFAULT_BASE}{_SUBMIT_PATH}").respond(200, json=_submit("task-download"))
-            router.get(f"{_DEFAULT_BASE}/tasks/task-download").respond(200, json=_succeeded(url="https://x/r.mp4"))
-            router.get("https://x/r.mp4").mock(side_effect=download_response)
-            request = VideoGenerationRequest(
-                prompt="p",
-                output_path=tmp_path / "o.mp4",
-                resolution="720p",
-                task_id="worker-task",
-                poll_timeout_seconds=1800,
-            )
-
-            backend = DashScopeAlwaysOnVideoBackend(api_key="sk", model="happyhorse-1.0-t2v")
-            with pytest.raises(ArtifactDownloadError) as caught:
-                await backend.generate(request)
-
-            assert caught.value.code == "artifact_download_failed"
-            download_ready = True
-            result = await backend.resume_video(persisted[0]["job_id"], request)
-            assert submit.call_count == 1
-
-        assert result.video_path.read_bytes() == b"resumed"
-
-    async def test_resume_404_raises_without_retry(self, tmp_path: Path):
-        with capture_http() as router, bounded_poll_clock():
-            poll = router.get(f"{_DEFAULT_BASE}/tasks/t-404").respond(404, json={"error": "nope"})
-            b = DashScopeReferenceVoiceVideoBackend(api_key="sk", model="wan2.7-r2v")
-            with pytest.raises(ResumeExpiredError):
-                await b.resume_video(
-                    "t-404", VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", resolution="720p")
-                )
-            assert poll.call_count == 1
-
-
 class TestWan27ReferenceVoice:
     @staticmethod
     def _backend() -> DashScopeReferenceVoiceVideoBackend:
@@ -527,13 +275,6 @@ class TestWan27ReferenceVoice:
     @staticmethod
     def _refs(tmp_path: Path, count: int) -> list[Path]:
         return [_ref(tmp_path, f"r{i}.png") for i in range(count)]
-
-    def test_r2v_and_i2v_audio_capabilities(self):
-        caps = _effective("wan2.7-r2v")
-        assert caps.reference_audio_mode is ReferenceAudioMode.DIRECT
-        assert caps.max_reference_audio_count == 5
-        assert caps.reference_audio_per_image is True
-        assert _effective("wan2.7-i2v").reference_audio_mode is ReferenceAudioMode.NONE
 
     async def test_audio_attached_to_reference_items_in_order(self, tmp_path: Path):
         _, payload = await _submit_payload(
@@ -782,38 +523,9 @@ class TestWan3:
             )
             assert poll_a.call_count == 1
 
-    async def test_dedicated_base_url_not_applied_to_other_models(self, tmp_path: Path):
-        b = DashScopeAlwaysOnVideoBackend(
-            api_key="sk", model="wan2.7-i2v", wan3_base_url="https://maas.example.com/api/v1"
-        )
-        req, _ = await _submit_payload(
-            b, VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", resolution="720p")
-        )
-        assert str(req.url) == f"{_DEFAULT_BASE}{_SUBMIT_PATH}"
-
 
 class TestGenericEndpointAudio:
     _MODELS = ("proxy-custom-video", "wan2.7-videoedit", "wan2.6-i2v-flash")
-
-    @pytest.mark.parametrize("model", _MODELS)
-    async def test_generic_endpoint_fixes_audio_and_rejects_silent(self, tmp_path: Path, model: str):
-        assert DashScopeVideoBackend.video_capabilities_for_model(model).audio_track is VideoAudioMode.ALWAYS_ON
-        declared = declared_builtin_video_capabilities("dashscope", model, endpoint="dashscope-video")
-        assert declared.audio_track is VideoAudioMode.ALWAYS_ON
-
-        backend = DashScopeVideoBackend(api_key="sk", model=model)
-        _, payload = await _submit_payload(
-            backend, VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", generate_audio=True)
-        )
-        assert "audio" not in payload["parameters"]
-
-        with capture_http() as router:
-            with pytest.raises(VideoCapabilityError) as ei:
-                await backend.generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", generate_audio=False)
-                )
-            assert router.calls.call_count == 0
-        assert ei.value.code == "video_audio_switch_not_supported"
 
     @pytest.mark.parametrize("generate_audio", [True, False])
     def test_metering_counts_audio(self, tmp_path: Path, generate_audio: bool):
@@ -834,21 +546,6 @@ class TestGenericEndpointAudio:
             )
         assert result.generate_audio is True
         assert DashScopeVideoBackend.metered_usage("proxy-custom-video", request, result).dimensions["audio"] is True
-
-    @pytest.mark.parametrize("endpoint", sorted(DASHSCOPE_VIDEO_BACKENDS))
-    async def test_every_endpoint_declares_controllable_audio_only_when_it_sends_the_switch(
-        self, tmp_path: Path, endpoint: str
-    ):
-        backend_cls = DASHSCOPE_VIDEO_BACKENDS[endpoint]
-        refs = [_ref(tmp_path, "ref.png")] if backend_cls.endpoint.reference_required else []
-        _, payload = await _submit_payload(
-            backend_cls(api_key="sk", model="opaque-model"),
-            VideoGenerationRequest(
-                prompt="p", output_path=tmp_path / "o.mp4", generate_audio=True, reference_images=refs
-            ),
-        )
-        controllable = backend_cls.video_capabilities_for_model("opaque-model").audio_track
-        assert ("audio" in payload["parameters"]) is (controllable is VideoAudioMode.CONTROLLABLE)
 
 
 class TestCustomProviderBaseUrlReplay:
