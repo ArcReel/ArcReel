@@ -184,10 +184,16 @@ def test_resolve_backend_delegates_to_create_backend(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_with_backend_writes_clamps_fails_and_preserves_existing_rows(tmp_path: Path, monkeypatch):
+    class _FixedDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return date(2026, 6, 15)
+
+    monkeypatch.setattr(mod, "date", _FixedDate)
     report_dir = tmp_path / "reports"
     work_dir = tmp_path / "work"
     report_dir.mkdir(parents=True)
-    report_path = report_dir / f"reference-video-sdks-{date.today():%Y-%m-%d}.md"
+    report_path = report_dir / "reference-video-sdks-2026-06-15.md"
     report_path.write_text(
         "\n".join(
             [

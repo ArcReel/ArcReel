@@ -41,6 +41,7 @@ class TestVersionManager:
         src_b.write_bytes(b"png-b")
 
         t1_copying = threading.Event()
+        t1_finished_copy = threading.Event()
         t2_copying = threading.Event()
         release_t1 = threading.Event()
         overlap_detected = False
@@ -51,8 +52,12 @@ class TestVersionManager:
             src_path = Path(src)
             if src_path == src_a:
                 t1_copying.set()
-                release_t1.wait(timeout=2.0)
-            elif src_path == src_b and t1_copying.is_set() and not release_t1.is_set():
+                try:
+                    release_t1.wait()
+                    return real_copy2(src, dst, *args, **kwargs)
+                finally:
+                    t1_finished_copy.set()
+            if src_path == src_b and t1_copying.is_set() and not t1_finished_copy.is_set():
                 overlap_detected = True
                 t2_copying.set()
             return real_copy2(src, dst, *args, **kwargs)
@@ -70,15 +75,19 @@ class TestVersionManager:
 
         t1 = threading.Thread(target=_write, args=(vm1, "prompt-a", src_a))
         t2 = threading.Thread(target=_write, args=(vm2, "prompt-b", src_b))
-        t1.start()
-        assert t1_copying.wait(timeout=2.0)
-        t2.start()
-        if t2_copying.wait(timeout=0.05):
-            # If locks were not shared, let t2 finish first so t1 deterministically overwrites it.
-            t2.join(timeout=2.0)
-        release_t1.set()
-        t1.join(timeout=2.0)
-        t2.join(timeout=2.0)
+        try:
+            t1.start()
+            assert t1_copying.wait(timeout=2.0)
+            t2.start()
+            if t2_copying.wait(timeout=0.05):
+                # If locks were not shared, let t2 finish first so t1 deterministically overwrites it.
+                t2.join(timeout=2.0)
+        finally:
+            release_t1.set()
+            if t1.is_alive():
+                t1.join(timeout=5.0)
+            if t2.is_alive():
+                t2.join(timeout=5.0)
 
         assert not errors
         assert not overlap_detected
