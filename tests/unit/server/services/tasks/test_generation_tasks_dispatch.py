@@ -21,6 +21,19 @@ async def test_execute_generation_task_rejects_unknown_type():
 
 
 @pytest.mark.asyncio
+async def test_execute_generation_task_dispatches_reference_video_through_production_map():
+    with pytest.raises(ValueError, match="script_file is required for reference_video task"):
+        await execute_generation_task(
+            {
+                "task_type": "reference_video",
+                "project_name": "demo",
+                "resource_id": "E1U1",
+                "payload": {},
+            }
+        )
+
+
+@pytest.mark.asyncio
 async def test_execute_generation_task_passes_claimed_provider_to_reference_executor(monkeypatch):
     captured: dict[str, object] = {}
 
@@ -47,6 +60,7 @@ async def test_execute_generation_task_passes_claimed_provider_to_reference_exec
         )
         return {"ok": True}
 
+    assert "reference_video" in generation_tasks._TASK_EXECUTORS
     monkeypatch.setitem(generation_tasks._TASK_EXECUTORS, "reference_video", _fake_reference_executor)
 
     result = await generation_tasks.execute_generation_task(
@@ -89,6 +103,7 @@ async def test_execute_generation_task_propagates_capability_errors_unrendered(m
     async def fake_executor(*_args, **_kwargs):
         raise error
 
+    assert "storyboard" in generation_tasks._TASK_EXECUTORS
     monkeypatch.setitem(generation_tasks._TASK_EXECUTORS, "storyboard", fake_executor)
 
     with pytest.raises(type(error)) as exc_info:
@@ -112,6 +127,7 @@ async def test_execute_generation_task_propagates_other_exceptions(monkeypatch):
     async def fake_executor(*_args, **_kwargs):
         raise ValueError("unrelated business error")
 
+    assert "storyboard" in generation_tasks._TASK_EXECUTORS
     monkeypatch.setitem(generation_tasks._TASK_EXECUTORS, "storyboard", fake_executor)
 
     with pytest.raises(ValueError, match="unrelated business error"):

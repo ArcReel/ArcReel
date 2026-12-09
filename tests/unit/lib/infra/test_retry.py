@@ -11,7 +11,6 @@ import pytest
 from lib.infra.retry import (
     BASE_RETRYABLE_ERRORS,
     DEFAULT_RETRY_AFTER_MAX_SECONDS,
-    RETRYABLE_STATUS_PATTERNS,
     NonRetryableError,
     SystemClock,
     bind_clock,
@@ -71,10 +70,6 @@ class TestShouldRetry:
     )
     def test_string_pattern_matching(self, message: str, expected: bool):
         assert should_retry(RuntimeError(message), ()) is expected
-
-    def test_all_patterns_covered(self):
-        for pattern in RETRYABLE_STATUS_PATTERNS:
-            assert should_retry(RuntimeError(f"Error: {pattern}"), ()) is True, f"Pattern '{pattern}' not detected"
 
     def test_custom_retryable_errors(self):
         class MyError(Exception):

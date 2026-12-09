@@ -62,12 +62,27 @@ def test_load_unsupported_format_raises(tmp_path: Path):
 
 
 def test_load_size_limit_raises(tmp_path: Path):
+    from lib.i18n import _
+    from server.routers.projects._source_uploads import source_loader_http_error
+
     project_source = tmp_path / "source"
     project_source.mkdir()
     src = tmp_path / "big.txt"
-    src.write_bytes(b"a" * 100)
-    with pytest.raises(FileSizeExceededError):
-        SourceLoader.load(src, project_source, original_filename="big.txt", max_bytes=50)
+    payload_size = 150_000
+    limit_bytes = 50_000
+    src.write_bytes(b"a" * payload_size)
+    with pytest.raises(FileSizeExceededError) as exc_info:
+        SourceLoader.load(src, project_source, original_filename="big.txt", max_bytes=limit_bytes)
+
+    exc = exc_info.value
+    assert exc.filename == "big.txt"
+    assert exc.size_bytes == payload_size
+    assert exc.limit_bytes == limit_bytes
+
+    http_err = source_loader_http_error(exc, lambda key, **kw: _(key, locale="en", **kw))
+    assert http_err.status_code == 413
+    assert "big.txt" in str(http_err.detail)
+    assert "0.1" in str(http_err.detail)
 
 
 def test_detect_conflict_finds_existing_normalized(tmp_path: Path):

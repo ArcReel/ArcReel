@@ -157,6 +157,34 @@ class TestBuildGridPrompt:
             scenes=scenes, id_field="scene_id", rows=2, cols=2, style="realistic", style_description=""
         )
         assert "text1" in prompt
+        assert "vid1，过渡到 text2" in prompt
+
+    def test_transition_actions_cover_dict_string_pending_and_missing(self):
+        scenes = [
+            {"scene_id": "S1", "image_prompt": "img1", "video_prompt": {"action": "英雄拔剑"}},
+            {"scene_id": "S2", "image_prompt": "img2", "video_prompt": "转身离开"},
+            {"scene_id": "S3", "image_prompt": "img3", "video_prompt": None},
+            {"scene_id": "S4", "image_prompt": "img4"},
+            {"scene_id": "S5", "image_prompt": "img5", "video_prompt": {"action": "unused"}},
+        ]
+        prompt = build_grid_prompt(
+            scenes=scenes, id_field="scene_id", rows=3, cols=2, style="realistic", style_description=""
+        )
+        cells = prompt.split("【各格内容】\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        assert cells == [
+            "格0（row1 col1）— S1开场：",
+            "  img1",
+            "格1（row1 col2）— S1→S2过渡：",
+            "  英雄拔剑，过渡到 img2",
+            "格2（row2 col1）— S2→S3过渡：",
+            "  转身离开，过渡到 img3",
+            "格3（row2 col2）— S3→S4过渡：",
+            "  ，过渡到 img4",
+            "格4（row3 col1）— S4→S5过渡：",
+            "  ，过渡到 img5",
+            "格5（row3 col2）— 空占位：纯灰色背景，无任何内容",
+        ]
+        assert "None" not in prompt
 
     def test_without_references_there_is_no_declaration_and_mentions_fall_back_to_names(self):
         scenes = [self._scene(f"S{i}", f"@[角色Z]在s{i}", f"a{i}") for i in range(1, 5)]

@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,61 @@ class TestVersionManager:
         assert vm.get_version_prompt("characters", "Alice", 1) is None
         assert vm.get_version_created_at("characters", "Alice", 1) is None
         assert vm.has_versions("characters", "Alice") is False
+
+    def test_two_managers_serialize_concurrent_legacy_json_writes(self, tmp_path, monkeypatch):
+        project = tmp_path / "demo"
+        vm1 = VersionManager(project)
+        vm2 = VersionManager(project)
+        src_a = tmp_path / "a.png"
+        src_b = tmp_path / "b.png"
+        src_a.write_bytes(b"png-a")
+        src_b.write_bytes(b"png-b")
+
+        t1_copying = threading.Event()
+        t2_copying = threading.Event()
+        release_t1 = threading.Event()
+        overlap_detected = False
+        real_copy2 = shutil.copy2
+
+        def _coordinated_copy2(src, dst, *args, **kwargs):
+            nonlocal overlap_detected
+            src_path = Path(src)
+            if src_path == src_a:
+                t1_copying.set()
+                release_t1.wait(timeout=2.0)
+            elif src_path == src_b and t1_copying.is_set() and not release_t1.is_set():
+                overlap_detected = True
+                t2_copying.set()
+            return real_copy2(src, dst, *args, **kwargs)
+
+        monkeypatch.setattr(shutil, "copy2", _coordinated_copy2)
+
+        returned: list[int] = []
+        errors: list[BaseException] = []
+
+        def _write(vm: VersionManager, prompt: str, source: Path) -> None:
+            try:
+                returned.append(vm.add_version("characters", "Alice", prompt, source_file=source))
+            except BaseException as exc:  # pragma: no cover - surfaced below
+                errors.append(exc)
+
+        t1 = threading.Thread(target=_write, args=(vm1, "prompt-a", src_a))
+        t2 = threading.Thread(target=_write, args=(vm2, "prompt-b", src_b))
+        t1.start()
+        assert t1_copying.wait(timeout=2.0)
+        t2.start()
+        if t2_copying.wait(timeout=0.05):
+            # If locks were not shared, let t2 finish first so t1 deterministically overwrites it.
+            t2.join(timeout=2.0)
+        release_t1.set()
+        t1.join(timeout=2.0)
+        t2.join(timeout=2.0)
+
+        assert not errors
+        assert not overlap_detected
+        assert sorted(returned) == [1, 2]
+        versions = vm1.get_versions("characters", "Alice")["versions"]
+        assert [v["prompt"] for v in versions] == ["prompt-a", "prompt-b"]
 
     def test_add_backup_restore_paths(self, tmp_path):
         project = tmp_path / "demo"
