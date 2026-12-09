@@ -61,7 +61,7 @@ from server.mcp.session_mcp_stdio_bridge import (
     validate_loopback_mcp_url,
 )
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import Services
+from server.services.runtime import Services
 from tests.factories import register_project_sources
 from tests.fakes import FakeConfigResolver, bind_session_factory
 
@@ -550,7 +550,7 @@ async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: 
     from pydantic import BaseModel
 
     from server.agent_toolset.declaration import Exempt, ToolDeclaration
-    from server.tool_runtime import CallerContext, ProjectScope, ToolOutcome
+    from server.services.runtime import CallerContext, ProjectScope, ToolOutcome
 
     class _EchoCallIdRequest(BaseModel):
         pass
@@ -607,7 +607,7 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
 ) -> None:
     """执行器异常进入日志、工具响应与事件日志前脱敏：不带原始凭据。"""
     from server.agent_runtime.delegation import DelegateTaskCompleted, DelegateTaskRequest
-    from server.tool_runtime import CallerContext, ProjectScope
+    from server.services.runtime import CallerContext, ProjectScope
 
     fake_key = "sk-ant-" + "x" * 24
 

@@ -20,8 +20,9 @@ from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import asset_sheets, assets, characters
 from server.routers.generation import generate
+from server.services.assets import global_library
 from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
-from server.tool_runtime import CallerContext
+from server.services.runtime import CallerContext
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import (
     bind_session_factory,
@@ -280,15 +281,15 @@ async def test_apply_rechecks_new_overwrite_after_concurrent_creation_and_admiss
     committing = asyncio.Event()
     release_enqueue = asyncio.Event()
     contended = observe_file_lock_contention(monkeypatch)
-    ensure_global_image = assets.ensure_global_image
+    ensure_global_image = global_library.ensure_global_image
 
-    async def hold_library_image(data_root, path):
+    async def hold_library_image(data_root, path, *, session_factory=None):
         if path == archer["image_path"]:
             reading_inputs.set()
             await asyncio.wait_for(release_apply.wait(), 10)
-        return await ensure_global_image(data_root, path)
+        return await ensure_global_image(data_root, path, session_factory=session_factory)
 
-    monkeypatch.setattr(assets, "ensure_global_image", hold_library_image)
+    monkeypatch.setattr(global_library, "ensure_global_image", hold_library_image)
 
     class PausedCommitSession(AsyncSession):
         async def commit(self):

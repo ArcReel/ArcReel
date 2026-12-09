@@ -714,15 +714,10 @@ def test_every_machine_identifier_has_a_product_language_label() -> None:
 
 def test_every_generation_entry_point_has_a_product_language_label() -> None:
     """每个生成入口都登记了产品语言名，摘要抬头才不会回落到中性措辞。"""
-    from server.media_tools import (
-        final_cuts,
-        grid,
-        image_edits,
-        narration_audio,
-        storyboards,
-        videos,
-    )
     from server.services.admission.asset_sheet_batch import ASSET_BATCH_OPERATION
+    from server.services.grid import grid_operations as grid
+    from server.services.media import image_edits, narration_audio, storyboards, videos
+    from server.services.presentation import final_cuts
 
     operations = {
         ASSET_BATCH_OPERATION,

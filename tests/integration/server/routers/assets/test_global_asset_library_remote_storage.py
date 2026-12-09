@@ -12,7 +12,7 @@ import hashlib
 import io
 import threading
 from collections.abc import Generator
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -53,6 +53,7 @@ from server.http.error_handlers import register_error_handlers
 from server.routers.assets import asset_sheets, assets
 from server.routers.projects import files
 from server.routers.system import object_storage
+from server.services.assets import global_library
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     bind_session_factory,
@@ -62,13 +63,6 @@ from tests.fakes import (
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.projects_router_support import build_projects_client
-
-
-@contextmanager
-def _failing_manifest_replace(error: BaseException) -> Generator[None]:
-    with patch.object(ProjectArtifactManifestAdapter, "replace_entries_if_matches_atomically", side_effect=error):
-        yield
-
 
 BUCKET = "library-bucket"
 CONNECTION = {
@@ -540,7 +534,7 @@ async def test_batch_overwrite_rolls_back_when_committing_sidecars_fails(
     target_dir = library_projects.get_project_path("other")
     manifest = target_dir / MANIFEST_FILENAME
     manifest_before = manifest.read_bytes()
-    copy_usable_links = assets.copy_usable_links
+    copy_usable_links = global_library.copy_usable_links
 
     async def fail_second_copy(session, *, source_project, source_content_version_id, target):
         if target.resource_id == "Bea":
@@ -552,11 +546,15 @@ async def test_batch_overwrite_rolls_back_when_committing_sidecars_fails(
         return copied
 
     if failure_at == "link_copy":
-        monkeypatch.setattr(assets, "copy_usable_links", fail_second_copy)
+        monkeypatch.setattr(global_library, "copy_usable_links", fail_second_copy)
         failure = nullcontext()
         expected_error = "provider asset link copy failed"
     else:
-        failure = _failing_manifest_replace(OSError("artifact manifest registration failed"))
+        failure = patch.object(  # audit-tests: io-fault-injection -- 注入产物清单原子写盘 IO 失败以验证批量覆盖回滚
+            ProjectArtifactManifestAdapter,
+            "replace_entries_if_matches_atomically",
+            side_effect=OSError("artifact manifest registration failed"),
+        )
         expected_error = "artifact claim rekey failed"
     with failure, pytest.raises(RuntimeError, match=expected_error):
         library_api.post(

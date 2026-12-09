@@ -101,7 +101,7 @@ def test_quote_sheet_carries_the_ticket_quote_through_as_unpriced() -> None:
 
 
 def test_confirmation_text_tells_the_agent_which_units_in_a_tier_are_unpriced() -> None:
-    from server.media_tools.videos import _confirmation_lines
+    from server.services.media.videos import confirmation_lines
 
     def ticket(unit_id: str, cost: dict[str, object] | None) -> UnitAdmissionTicket:
         return UnitAdmissionTicket(
@@ -127,6 +127,6 @@ def test_confirmation_text_tells_the_agent_which_units_in_a_tier_are_unpriced() 
         ),
     )
 
-    text = "\n".join(_confirmation_lines(admission))
+    text = "\n".join(confirmation_lines(admission))
 
     assert "8s 档位 × 2：E1U1、E1U2；合计 0.8 USD（仅含已定价的 unit）；其中 1 个 unit 未定价，费用未知" in text

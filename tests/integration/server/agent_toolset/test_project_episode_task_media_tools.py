@@ -37,7 +37,7 @@ from server.agent_toolset.media_generation import MANAGE_END_FRAME
 from server.agent_toolset.orientation import GET_MODEL_CAPABILITIES
 from server.agent_toolset.repair_channel import PATCH_PROJECT
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import CallerContext, ProjectScope, Services
+from server.services.runtime import CallerContext, ProjectScope, Services
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -503,16 +503,18 @@ async def test_regenerate_grid_restores_prior_record_when_worker_offline(
 async def test_regenerate_grid_cancelled_during_pending_write(
     media_grid: tuple[Services, GridManager, GridGeneration], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from lib.script.grid import grid_manager as grid_manager_mod
+
     services, gm, grid = media_grid
     loop = asyncio.get_running_loop()
-    save = GridManager.save
+    real_write = grid_manager_mod.atomic_write_json
 
-    def cancel_during_save(manager: GridManager, current: GridGeneration) -> None:
-        if current.status == "pending":
+    def cancel_during_write(path: Path, data: Any) -> None:
+        if isinstance(data, dict) and data.get("status") == "pending":
             loop.call_soon_threadsafe(request.cancel)
-        save(manager, current)
+        real_write(path, data)
 
-    monkeypatch.setattr(GridManager, "save", cancel_during_save)
+    monkeypatch.setattr(grid_manager_mod, "atomic_write_json", cancel_during_write)
     request = asyncio.create_task(
         invoke_declaration(
             REGENERATE_GRID, {"grid_id": grid.id}, _scope(services.projects, "media-p"), _caller(), services

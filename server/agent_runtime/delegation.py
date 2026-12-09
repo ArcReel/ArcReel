@@ -32,7 +32,7 @@ from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, ENTRY_TYPE_SYSTEM, EventLogStore
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator
-from server.tool_runtime import CallerContext, ProjectScope, ToolOutcome, ToolProblem
+from server.services.runtime import CallerContext, ProjectScope, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
 

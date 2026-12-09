@@ -14,19 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.project.project_manager import get_project_manager
 from lib.script.script_review import overwrite_with_text
-from server.agent_toolset.envelope import json_value
 from server.http.auth import CurrentUser
 from server.http.i18n import Translator
+from server.services.episodes.script_authoring import GenerateEpisodeScriptRequest, generate_episode_script
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolProblem, ToolRequest, json_value
 from server.text_generation import MAX_INSTRUCTIONS_LEN
-from server.tool_runtime import (
-    CallerContext,
-    GenerateEpisodeScriptRequest,
-    ProjectScope,
-    Services,
-    ToolProblem,
-    ToolRequest,
-    generate_episode_script,
-)
 
 router = APIRouter()
 

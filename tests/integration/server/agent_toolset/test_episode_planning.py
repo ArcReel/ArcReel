@@ -1,6 +1,7 @@
 """分集规划工具（plan_episodes / reset_episode_planning）经声明入口的 ``ToolOutcome``。
 
-规划器与重置器经 handler 的关键字参数注入替身；请求校验与迁移阻断走两宿主共用的声明入口。
+规划器经 handler 关键字参数注入替身以隔离 LLM 调用，重置走真实 ``ProjectManager`` 与磁盘文件；
+请求校验与迁移阻断走两宿主共用的声明入口。
 """
 
 from pathlib import Path
@@ -11,27 +12,23 @@ from mcp import types
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
+from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
 from lib.episode.episode_planner import (
     EpisodePlanningError,
     EpisodePlanSummary,
     LedgerStats,
     PlanResult,
 )
-from lib.episode.episode_reset import EpisodeResetError, EpisodeResetResult, ResetConfirmationRequired
+from lib.episode.episode_sources import discover_sources
 from lib.episode.episode_target_volume import EpisodeTargetVolume
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.episode_planning import PLAN_EPISODES, RESET_EPISODE_PLANNING
 from server.agent_toolset.remote import remote_tool
+from server.services.episodes.planning import PlanEpisodesResult, ResetEpisodePlanningResult
 from server.services.project.workflow_planner import WorkflowPlanner
+from server.services.runtime import CallerContext, Services, ToolOutcome
 from server.text_generation import MAX_INSTRUCTIONS_LEN
-from server.tool_runtime import (
-    CallerContext,
-    PlanEpisodesResult,
-    ResetEpisodePlanningResult,
-    Services,
-    ToolOutcome,
-)
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
 
@@ -294,99 +291,138 @@ async def test_remote_plan_episodes_returns_the_generation_batch_handle(tmp_path
     assert handle["poll_after_seconds"] is not None
 
 
-def _fake_reset(result: object, captured: dict[str, Any] | None = None) -> Any:
-    def _reset(project_path: Path, *, episode_id: int | None, confirm_consumed: bool) -> object:
-        if captured is not None:
-            captured["args"] = (project_path, episode_id, confirm_consumed)
-        if isinstance(result, BaseException):
-            raise result
-        return result
-
-    return _reset
-
-
 def _reset_value(outcome: ToolOutcome[Any]) -> ResetEpisodePlanningResult:
     assert outcome.problem is None
     assert isinstance(outcome.value, ResetEpisodePlanningResult)
     return outcome.value
 
 
-async def test_reset_episode_planning_full_reset_points_back_to_planning(fake_ctx: ToolHarness) -> None:
-    captured: dict[str, Any] = {}
-    result = EpisodeResetResult(
-        removed_episodes=[1, 2],
-        deleted_files=["source/episode_1.txt"],
-        archived_files=[("source/episode_2.txt", "source/_episode_2.txt.bak")],
-        consumed_episodes=[],
+def _real_reset_harness(
+    tmp_path: Path,
+    *,
+    episodes: list[tuple[int, str, str]],
+    consumed: set[int] = frozenset(),
+    modified_files: dict[int, str] | None = None,
+) -> ToolHarness:
+    """Create a real project with whole source, cut episodes, matching fingerprints, and episode files."""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo", content_mode="narration")
+    pm.create_project_metadata("demo", "Demo", "", "narration")
+    project_path = pm.get_project_path("demo")
+    novel_text = "".join(chunk for _, _, chunk in episodes)
+    (project_path / "source" / "novel.txt").write_text(novel_text, encoding="utf-8")
+
+    entries: list[dict[str, Any]] = []
+    cursor = 0
+    for ep_id, title, chunk in episodes:
+        end = cursor + len(chunk)
+        entries.append(
+            {
+                "episode": ep_id,
+                "title": title,
+                "script_file": f"scripts/episode_{ep_id}.json",
+                "source_origin": "whole_source",
+                "source_range": {"source_file": "source/novel.txt", "start": cursor, "end": end},
+                "ledger_status": "consumed" if ep_id in consumed else "planned",
+            }
+        )
+        file_content = (modified_files or {}).get(ep_id, chunk)
+        (project_path / "source" / f"episode_{ep_id}.txt").write_text(file_content, encoding="utf-8")
+        cursor = end
+
+    pm.update_project(
+        "demo",
+        lambda project: project.update(
+            whole_source_files=[{"source_file": "source/novel.txt"}],
+            episodes=entries,
+            episode_id_high_water=max((ep_id for ep_id, _, _ in episodes), default=0),
+        ),
+    )
+    fingerprints = compute_source_fingerprints(discover_sources(project_path, pm.load_project("demo")))
+    pm.update_project("demo", lambda project: project.update({SOURCE_FINGERPRINTS_KEY: fingerprints}))
+    return ToolHarness("demo", pm.data_root, pm)
+
+
+async def test_reset_episode_planning_full_reset_points_back_to_planning(tmp_path: Path) -> None:
+    ctx = _real_reset_harness(
+        tmp_path,
+        episodes=[(1, "山门", "第一章。\n"), (2, "下山", "第二章。\n")],
+        modified_files={2: "创作者手改过的第二集。\n"},
     )
 
-    value = _reset_value(
-        await run_declared_tool(RESET_EPISODE_PLANNING, fake_ctx, {}, resetter=_fake_reset(result, captured))
-    )
+    value = _reset_value(await run_declared_tool(RESET_EPISODE_PLANNING, ctx, {}))
 
-    assert captured["args"][1:] == (None, False)
     assert value.confirmation_required is False
     assert value.removed_episodes == [1, 2]
+    assert value.deleted_files == ["source/episode_1.txt"]
+    assert value.archived_files
+    assert value.archived_files[0][0] == "source/episode_2.txt"
     assert "2 个切出集退回未规划" in value.message
-    assert "source/_episode_2.txt.bak" in value.message
+    assert value.archived_files[0][1] in value.message
     assert "plan_episodes" in value.message
+    assert ctx.pm.load_project("demo")["episodes"] == []
 
 
-async def test_reset_episode_planning_asks_for_confirmation_before_touching_consumed_episodes(
-    fake_ctx: ToolHarness,
-) -> None:
-    resetter = _fake_reset(ResetConfirmationRequired(consumed_episodes=[1, 3], archived_files=[]))
+async def test_reset_episode_planning_asks_for_confirmation_before_touching_consumed_episodes(tmp_path: Path) -> None:
+    ctx = _real_reset_harness(
+        tmp_path,
+        episodes=[(1, "山门", "第一章。\n"), (2, "下山", "第二章。\n"), (3, "城门", "第三章。\n")],
+        consumed={1, 3},
+    )
 
-    value = _reset_value(await run_declared_tool(RESET_EPISODE_PLANNING, fake_ctx, {}, resetter=resetter))
+    value = _reset_value(await run_declared_tool(RESET_EPISODE_PLANNING, ctx, {}))
 
     assert value.confirmation_required is True
     assert value.consumed_episodes == [1, 3]
     assert "confirm_consumed" in value.message
+    assert [e["episode"] for e in ctx.pm.load_project("demo")["episodes"]] == [1, 2, 3]
 
 
-async def test_reset_episode_planning_forwards_the_confirmation(fake_ctx: ToolHarness) -> None:
-    captured: dict[str, Any] = {}
-    result = EpisodeResetResult(
-        removed_episodes=[], deleted_files=[], archived_files=[], consumed_episodes=[1], retired_episodes=[1]
+async def test_reset_episode_planning_forwards_the_confirmation(tmp_path: Path) -> None:
+    ctx = _real_reset_harness(
+        tmp_path,
+        episodes=[(1, "山门", "第一章。\n")],
+        consumed={1},
     )
 
-    value = _reset_value(
-        await run_declared_tool(
-            RESET_EPISODE_PLANNING,
-            fake_ctx,
-            {"confirm_consumed": True},
-            resetter=_fake_reset(result, captured),
-        )
-    )
+    value = _reset_value(await run_declared_tool(RESET_EPISODE_PLANNING, ctx, {"confirm_consumed": True}))
 
-    assert captured["args"][1:] == (None, True)
+    assert value.confirmation_required is False
     assert value.retired_episodes == [1]
     assert "产物与产物登记都保留" in value.message
+    remaining = ctx.pm.load_project("demo")["episodes"]
+    assert len(remaining) == 1
+    assert remaining[0]["episode"] == 1
+    assert remaining[0]["source_origin"] == "none"
 
 
-async def test_reset_episode_planning_partial_reset_reports_the_new_starting_point(fake_ctx: ToolHarness) -> None:
-    result = EpisodeResetResult(
-        removed_episodes=[2, 3], deleted_files=["source/episode_2.txt"], archived_files=[], consumed_episodes=[]
+async def test_reset_episode_planning_partial_reset_reports_the_new_starting_point(tmp_path: Path) -> None:
+    ctx = _real_reset_harness(
+        tmp_path,
+        episodes=[(5, "山门", "第一章。\n"), (2, "下山", "第二章。\n"), (3, "城门", "第三章。\n")],
     )
-    _seed_ledger(fake_ctx, (5, "山门"), (2, "下山"), (3, "城门"))
 
-    value = _reset_value(
-        await run_declared_tool(RESET_EPISODE_PLANNING, fake_ctx, {"episode_id": 2}, resetter=_fake_reset(result))
-    )
+    value = _reset_value(await run_declared_tool(RESET_EPISODE_PLANNING, ctx, {"episode_id": 2}))
 
     for fragment in ("部分重置", "从 《下山》（第 2 个，id=2） 起的 2 个切出集退回未规划", "不复用被清除的集 ID"):
         assert fragment in value.message
     assert "切出集已全部移出账本" not in value.message
+    assert [e["episode"] for e in ctx.pm.load_project("demo")["episodes"]] == [5]
 
 
-async def test_reset_episode_planning_reports_a_failed_partial_precheck(fake_ctx: ToolHarness) -> None:
-    resetter = _fake_reset(EpisodeResetError("源文件已被修改或移除：source/novel.txt"))
+async def test_reset_episode_planning_reports_a_failed_partial_precheck(tmp_path: Path) -> None:
+    ctx = _real_reset_harness(
+        tmp_path,
+        episodes=[(1, "山门", "第一章。\n"), (2, "下山", "第二章。\n"), (3, "城门", "第三章。\n")],
+    )
+    (ctx.project_path / "source" / "novel.txt").write_text("整本源文被改写过。", encoding="utf-8")
 
-    outcome = await run_declared_tool(RESET_EPISODE_PLANNING, fake_ctx, {"episode_id": 3}, resetter=resetter)
+    outcome = await run_declared_tool(RESET_EPISODE_PLANNING, ctx, {"episode_id": 3})
 
     assert outcome.problem is not None
     assert outcome.problem.code == "episode_reset_failed"
-    assert "源文件已被修改或移除" in outcome.problem.detail
+    assert "source/novel.txt" in outcome.problem.detail
+    assert [e["episode"] for e in ctx.pm.load_project("demo")["episodes"]] == [1, 2, 3]
 
 
 @pytest.mark.parametrize(
@@ -401,17 +437,14 @@ async def test_reset_episode_planning_reports_a_failed_partial_precheck(fake_ctx
     ],
 )
 async def test_reset_episode_planning_rejects_bad_arguments_before_resetting(
-    fake_ctx: ToolHarness, arguments: dict[str, Any], field: str
+    tmp_path: Path, arguments: dict[str, Any], field: str
 ) -> None:
-    captured: dict[str, Any] = {}
-    resetter = _fake_reset(
-        EpisodeResetResult(removed_episodes=[], deleted_files=[], archived_files=[], consumed_episodes=[]), captured
-    )
+    ctx = _real_reset_harness(tmp_path, episodes=[(1, "山门", "第一章。\n")])
 
-    outcome = await run_declared_tool(RESET_EPISODE_PLANNING, fake_ctx, arguments, resetter=resetter)
+    outcome = await run_declared_tool(RESET_EPISODE_PLANNING, ctx, arguments)
 
     assert outcome.problem is not None
     assert outcome.problem.code == "invalid_request"
     assert outcome.problem.params is not None
     assert outcome.problem.params["errors"][0]["loc"][0] == field
-    assert captured == {}
+    assert [e["episode"] for e in ctx.pm.load_project("demo")["episodes"]] == [1]

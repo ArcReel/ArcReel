@@ -52,20 +52,16 @@ from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError, record_migration_failure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.text_generation import TextGenerationRequest
-from server.tool_runtime import (
-    CallerContext,
+from server.services.episodes.planning import PlanEpisodesRequest, plan_episodes
+from server.services.episodes.script_authoring import (
     GenerateEpisodeScriptRequest,
     GenerateScriptPlanRequest,
-    PlanEpisodesRequest,
-    ProjectScope,
-    Services,
-    ToolRequest,
-    execute_queued_text_task,
     generate_episode_script,
     generate_script_plan,
-    plan_episodes,
 )
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
+from server.services.tasks.text_tasks import execute_queued_text_task
+from server.text_generation import TextGenerationRequest
 from tests.factories import register_project_sources
 from tests.fakes import FakeTextGenerator, bind_session_factory, refuse_resume_execution, use_text_generator
 

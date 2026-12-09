@@ -16,20 +16,13 @@ from lib.project.project_change_hints import emit_project_change_hint, project_c
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_report import acknowledge_migration_report
 from server.http.auth import CurrentUser
-from server.tool_runtime import (
-    CallerContext,
-    NoArguments,
-    ProjectScope,
-    Services,
-    ToolRequest,
-    retry_project_migration,
-)
+from server.services.project.repair import run_project_migration_retry
 
 router = APIRouter()
 
 
 @router.post("/projects/{name}/migration/retry")
-async def retry_migration(name: str, user: CurrentUser):
+async def retry_migration(name: str, _user: CurrentUser):
     """重跑本项目的数据升级链（含产物补录）；已是最新版本时直接成功。
 
     升级仍失败时 422，诊断里的 ``reason`` 是失败原文，``details`` 是结构化明细（集 / 文件 / 违约）。
@@ -37,20 +30,16 @@ async def retry_migration(name: str, user: CurrentUser):
     pm = get_project_manager()
     if not await asyncio.to_thread(pm.project_exists, name):
         raise NotFoundError("project_not_found", name=name)
+    project_dir = await asyncio.to_thread(pm.get_project_path, name)
     with project_change_source("webui"):
         try:
-            outcome = await retry_project_migration(
-                ToolRequest(NoArguments()),
-                ProjectScope(project_name=name, data_root=pm.data_root),
-                CallerContext(user_id=user.id, source="webui"),
-                Services.defaults(pm),
-            )
+            problem = await run_project_migration_retry(project_dir)
         finally:
             emit_project_change_hint(name)
-    if outcome.problem is not None:
-        params = outcome.problem.params or {}
+    if problem is not None:
+        params = problem.params or {}
         raise UnprocessableError("project_migration_retry_failed").with_diagnostic(
-            {"reason": outcome.problem.detail, "details": params.get("details", [])}
+            {"reason": problem.detail, "details": params.get("details", [])}
         )
     return {"success": True}
 

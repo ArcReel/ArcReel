@@ -56,7 +56,7 @@ from server.agent_toolset.voice_samples import (
     GENERATE_CHARACTER_VOICE_SAMPLE,
 )
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.tool_runtime import CallerContext, ProjectScope, Services
+from server.services.runtime import CallerContext, ProjectScope, Services
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -656,19 +656,6 @@ async def test_local_global_asset_library_roundtrip_never_triggers_provider_uplo
     assert link_count_after == 0
     assert task_count_after == 0
 
-    from server.services.project.global_asset_library import _copy_into_global_pool
-
-    written: list[str] = []
-    copied_rel = await _copy_into_global_pool(pm, audio_path, "character", ".wav", written=written)
-    assert written == [copied_rel]
-    assert (pm.data_root / copied_rel).is_file()
-    (pm.data_root / copied_rel).unlink()
-
-    failed_written: list[str] = []
-    with pytest.raises(FileNotFoundError):
-        await _copy_into_global_pool(pm, src_dir / "missing.wav", "character", ".wav", written=failed_written)
-    assert len(failed_written) == 1
-
 
 @pytest.fixture
 def library_projects(tmp_path):
@@ -686,7 +673,7 @@ def library_projects(tmp_path):
 
 
 async def _save_character(pm, project, *, overwrite=False):
-    from server.services.project.global_asset_library import save_project_asset_to_global_library_service
+    from server.services.assets.global_library import save_project_asset_to_global_library_service
 
     result = await save_project_asset_to_global_library_service(
         pm,

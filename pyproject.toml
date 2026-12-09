@@ -232,12 +232,11 @@ type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
     "server.agent_toolset",
-    "server.media_tools",
     "server.http.episode_params",
-    "server.tool_runtime",
+    "server.services",
 ]
 forbidden_modules = ["mcp", "anthropic", "openai", "claude_agent_sdk"]
-# 仅豁免远程 MCP 宿主适配器本身；其余工具声明与媒体工具包级全覆盖，新增模块不再漏网。
+# 仅豁免远程 MCP 宿主适配器本身；其余工具声明与服务层包级全覆盖，新增模块不再漏网。
 ignore_imports = [
     "server.agent_toolset.remote -> mcp",
 ]
@@ -249,10 +248,6 @@ containers = ["server"]
 layers = [
     "routers : agent_toolset : http",
     "services",
-]
-# 仅允许 Wave 2 (#4411) 待拆的 server.tool_runtime 过渡边；只减不增，拆完即清零。
-ignore_imports = [
-    "server.services.tasks.generation_tasks -> server.tool_runtime",
 ]
 
 [tool.deptry]

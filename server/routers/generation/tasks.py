@@ -4,23 +4,19 @@
 
 import asyncio
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 
 from lib.db.repositories.task_repo import TaskNotCancellableError
-from lib.edit_timeline.errors import edit_timeline_message
 from lib.generation.generation_queue import get_generation_queue
-from lib.generation.generation_result import decode_generation_problem
 from lib.generation.generation_worker import WorkerStoppingError
-from lib.generation.task_failure import parse_failure, render_failure
-from lib.i18n import render_message
-from lib.i18n.display_names import DisplayNames
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, ServiceUnavailableError
 from lib.project.project_manager import get_project_manager
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.services.project.episode_item_refs import with_episode_item_refs
+from server.services.tasks.task_localization import localize_task
 
 router = APIRouter()
 
@@ -34,98 +30,6 @@ class TaskLookupRequest(BaseModel):
 
 def get_task_queue():
     return get_generation_queue()
-
-
-def _render_warnings(warnings: Any, translate: Callable[..., str], names: DisplayNames) -> list[str]:
-    """把 ``result.warnings`` 的 ``{key, params}`` 条目渲染成当前语言文本。
-
-    形态不符的条目跳过而非报错：warnings 是纯提示信息，畸形条目不该让整个任务列表 500。
-    未知 key 由 ``lib.i18n`` 兜底回落成 key 本身，同样不抛出。
-    """
-    if not isinstance(warnings, list):
-        return []
-    texts: list[str] = []
-    for warning in cast(list[Any], warnings):
-        if not isinstance(warning, dict):
-            continue
-        entry = cast(dict[str, Any], warning)
-        key = entry.get("key")
-        if not isinstance(key, str):
-            continue
-        params = entry.get("params")
-        try:
-            text = (
-                render_message(key, cast(dict[str, Any], params), translate, names)
-                if isinstance(params, dict)
-                else translate(key)
-            )
-        except TypeError:
-            continue
-        texts.append(text)
-    return texts
-
-
-def localize_task(task: dict[str, Any], translate: Callable[..., str], names: DisplayNames) -> dict[str, Any]:
-    """Return ``task`` with its stored failure reason and warnings rendered for the request locale.
-
-    Known structured codes become localized text while their machine ``error_code`` and
-    ``error_params`` remain available to API consumers, and the stored server text moves to
-    ``error_detail``; raw exception text and legacy rows pass through unchanged without
-    ``error_detail`` (see ``lib.generation.task_failure.render_failure``). Generation
-    warnings stored as ``result.warnings`` (``{key, params}`` entries written by the
-    reference-video pipeline) are rendered in place into a list of strings, mirroring
-    how ``error_message`` is rendered. Provider and model IDs render as display names from
-    ``names`` in the localized text only; ``error_params`` and ``error_detail`` keep them.
-    Internal execution checkpoints are stripped at this API serialization boundary. The input dict is never mutated — a rendered copy
-    is returned when necessary — so dicts owned by the queue layer stay locale-neutral
-    and cannot be polluted across requests.
-    """
-    localized = (
-        {key: value for key, value in task.items() if key != "execution_checkpoint_json"}
-        if "execution_checkpoint_json" in task
-        else task
-    )
-    message = localized.get("error_message")
-    if message:
-        failure = parse_failure(message)
-        problem = decode_generation_problem(message)
-        if problem is not None:
-            params = dict(problem.params)
-            issues = params.get("issues")
-            if isinstance(issues, list):
-                params["units"] = "、".join(
-                    dict.fromkeys(
-                        str(issue["unit_id"]) for issue in issues if isinstance(issue, dict) and issue.get("unit_id")
-                    )
-                )
-            key = problem.code
-            message = edit_timeline_message(problem.code, params)
-            if message is not None:
-                key, params = message
-            translated = render_message(key, params, translate, names)
-            localized = {**localized, "error_code": problem.code, "error_params": problem.params}
-            if translated != key:
-                localized = {**localized, "error_message": translated, "error_detail": problem.detail}
-            else:
-                localized = {**localized, "error_message": problem.detail}
-        elif failure is None:
-            localized = {**localized, "error_message": render_failure(message, translate, names)}
-        else:
-            code, params = failure
-            localized = {
-                **localized,
-                "error_code": code,
-                "error_params": params,
-                "error_message": render_failure(message, translate, names),
-                "error_detail": message,
-            }
-    result = localized.get("result")
-    if isinstance(result, dict):
-        result_dict = cast(dict[str, Any], result)
-        if result_dict.get("warnings"):
-            rendered = _render_warnings(result_dict["warnings"], translate, names)
-            localized = {**localized, "result": {**result_dict, "warnings": rendered}}
-    return localized
 
 
 async def _with_resource_refs(tasks: list[dict[str, Any]], translate: Callable[..., str]) -> list[dict[str, Any]]:

@@ -19,7 +19,7 @@ from lib.script.reference_video.script_preview import WARN_UNREGISTERED_MENTION
 from lib.script.script_batch_edit import script_revision
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.http.auth import CurrentUserInfo, get_current_user
-from server.tool_runtime import ScriptPatchResult
+from server.services.episodes.script_editing import ScriptPatchResult
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest
 from tests.fakes import fake_reference_request_projector, use_project_manager, use_reference_projection

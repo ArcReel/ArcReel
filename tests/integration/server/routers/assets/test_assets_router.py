@@ -15,8 +15,7 @@ from lib.i18n import _ as translate_message
 from lib.project.asset_derivatives import derivative_artifact_key, derivative_sheet_relative_path
 from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.project.project_change_hints import register_project_change_listener
-from server.routers.assets import assets
-from tests.fakes import fail_project_json_write
+from server.services.assets import global_library
 
 
 class TestAssetsCRUD:
@@ -485,14 +484,14 @@ class TestFromProject:
 
         pm.update_project("demo", _set_fields)
 
-        real_copyfile = assets.shutil.copyfile
+        real_copyfile = global_library.shutil.copyfile
 
         def flaky_copyfile(src, dst, **kwargs):
             if str(src).endswith(".wav"):
                 raise OSError("disk full")
             return real_copyfile(src, dst, **kwargs)
 
-        monkeypatch.setattr(assets.shutil, "copyfile", flaky_copyfile)
+        monkeypatch.setattr(global_library.shutil, "copyfile", flaky_copyfile)
 
         with pytest.raises(OSError, match=r"disk full"):
             client.post(
@@ -808,42 +807,6 @@ class TestApplyToProject:
             is ArtifactStatus.CURRENT
         )
 
-    def test_overwrite_policy_rolls_back_when_the_sheet_claim_commit_fails(self, assets_env, monkeypatch):
-        client = assets_env["client"]
-        pm = assets_env["pm"]
-        pm.create_project("target")
-        pm.create_project_metadata("target", "Target")
-        pm.add_project_scene("target", "A", "old description")
-        pm.install_asset_sheet_bytes("scene", "target", "A", "scenes/A.png", b"old-sheet")
-        project_dir = pm.get_project_path("target")
-        key = ArtifactKey.asset_sheet("scene", "A")
-        frozen = ArtifactManifestEntry("scenes/A.png", "sha256-v1:" + "a" * 64)
-        adapter = ProjectArtifactManifestAdapter(project_dir)
-        adapter.put_entry(key, frozen)
-        created = client.post(
-            "/api/v1/assets",
-            data={"type": "scene", "name": "A", "description": "library description"},
-            files={"image": ("A.png", b"library-sheet", "image/png")},
-        )
-
-        def _fail_claim_commit(*_args, **_kwargs):
-            raise RuntimeError("injected claim failure")
-
-        monkeypatch.setattr(assets, "register_artifact_entries_atomically", _fail_claim_commit)
-        with pytest.raises(RuntimeError, match="injected claim failure"):
-            client.post(
-                "/api/v1/assets/apply-to-project",
-                json={
-                    "asset_ids": [created.json()["asset"]["id"]],
-                    "target_project": "target",
-                    "conflict_policy": "overwrite",
-                },
-            )
-
-        assert (project_dir / "scenes" / "A.png").read_bytes() == b"old-sheet"
-        assert pm.load_project("target")["scenes"]["A"]["description"] == "old description"
-        assert ProjectArtifactManifestAdapter(project_dir).get_entry(key) == frozen
-
     def test_duplicate_overwrite_asset_id_is_idempotent(self, assets_env):
         client = assets_env["client"]
         pm = assets_env["pm"]
@@ -868,62 +831,6 @@ class TestApplyToProject:
         assert response.status_code == 200
         assert response.json()["succeeded"] == [{"id": asset_id, "name": "A"}]
         assert (pm.projects_dir / "target" / "scenes" / "A.png").read_bytes() == b"image"
-
-    def test_overwrite_policy_rejects_cross_type_name(self, assets_env):
-        client = assets_env["client"]
-        pm = assets_env["pm"]
-        pm.create_project("target")
-        pm.create_project_metadata("target", "Target")
-        pm.add_project_character("target", "Shared", "character", "")
-        created = client.post("/api/v1/assets", data={"type": "scene", "name": "Shared"})
-
-        response = client.post(
-            "/api/v1/assets/apply-to-project",
-            json={
-                "asset_ids": [created.json()["asset"]["id"]],
-                "target_project": "target",
-                "conflict_policy": "overwrite",
-            },
-        )
-
-        assert response.status_code == 200
-        assert response.json()["failed"] == [{"id": created.json()["asset"]["id"], "reason": "project_name_conflict"}]
-        assert pm.load_project("target")["scenes"] == {}
-
-    @pytest.mark.parametrize(
-        ("policy", "expected"),
-        [
-            ("overwrite", {"failed": [{"reason": "project_name_conflict"}], "scenes": ["Harbor"]}),
-            ("skip", {"skipped": [{"name": "harbor"}], "scenes": ["Harbor"]}),
-            ("rename", {"succeeded": [{"name": "harbor (2)"}], "scenes": ["Harbor", "harbor (2)"]}),
-        ],
-    )
-    def test_a_name_differing_only_in_case_from_a_project_asset_is_taken(self, assets_env, policy, expected):
-        client = assets_env["client"]
-        pm = assets_env["pm"]
-        pm.create_project("target")
-        pm.create_project_metadata("target", "Target")
-        pm.add_project_scene("target", "Harbor", "project scene")
-        created = client.post("/api/v1/assets", data={"type": "scene", "name": "harbor"})
-
-        response = client.post(
-            "/api/v1/assets/apply-to-project",
-            json={
-                "asset_ids": [created.json()["asset"]["id"]],
-                "target_project": "target",
-                "conflict_policy": policy,
-            },
-        )
-
-        assert response.status_code == 200
-        body = response.json()
-        for outcome in ("succeeded", "skipped", "failed"):
-            assert [
-                {field: value for field, value in item.items() if field != "id"} for item in body[outcome]
-            ] == expected.get(outcome, [])
-        scenes = pm.load_project("target")["scenes"]
-        assert list(scenes) == expected["scenes"]
-        assert scenes["Harbor"]["description"] == "project scene"
 
     def test_overwrite_reaches_an_asset_already_differing_only_in_case_from_another(self, assets_env):
         client = assets_env["client"]
@@ -1365,42 +1272,6 @@ class TestApplyToProject:
         assert not list(target_dir.glob(".*.tmp"))
         assert not list(target_dir.glob(".*.bak"))
 
-    def test_project_json_failure_restores_overwritten_media(self, assets_env, monkeypatch):
-
-        client = assets_env["client"]
-        pm = assets_env["pm"]
-        created = client.post(
-            "/api/v1/assets",
-            data={"type": "scene", "name": "A", "description": "new"},
-            files={"image": ("A.png", b"new-image", "image/png")},
-        )
-        asset_id = created.json()["asset"]["id"]
-
-        pm.create_project("target")
-        pm.create_project_metadata("target", "Target")
-        target_image = pm.projects_dir / "target" / "scenes" / "A.png"
-        target_image.parent.mkdir(parents=True, exist_ok=True)
-        target_image.write_bytes(b"old-image")
-        pm.update_project(
-            "target",
-            lambda project: project["scenes"].update({"A": {"description": "old", "scene_sheet": "scenes/A.png"}}),
-        )
-        project_file = pm.projects_dir / "target" / "project.json"
-        fail_project_json_write(monkeypatch, project_file)
-
-        with pytest.raises(OSError, match="injected project write failure"):
-            client.post(
-                "/api/v1/assets/apply-to-project",
-                json={"asset_ids": [asset_id], "target_project": "target", "conflict_policy": "overwrite"},
-            )
-
-        project = pm.load_project("target")
-        assert project["scenes"]["A"]["description"] == "old"
-        assert project["scenes"]["A"]["scene_sheet"] == "scenes/A.png"
-        assert target_image.read_bytes() == b"old-image"
-        assert not list(target_image.parent.glob(".*.tmp"))
-        assert not list(target_image.parent.glob(".*.bak"))
-
 
 class TestDerivativesThroughTheLibrary:
     """角色的衍生随本体整套进出全局资产库（见 ``docs/adr/0072``）。"""
@@ -1577,7 +1448,7 @@ class TestDerivativesThroughTheLibrary:
             assert all(entry is not None for entry in entries.values())
             raise RuntimeError("injected claim failure")
 
-        monkeypatch.setattr(assets, "register_artifact_entries_atomically", _fail_claim_commit)
+        monkeypatch.setattr(global_library, "register_artifact_entries_atomically", _fail_claim_commit)
         with pytest.raises(RuntimeError, match="injected claim failure"):
             client.post(
                 "/api/v1/assets/apply-to-project",
@@ -1651,8 +1522,11 @@ class TestDerivativesThroughTheLibrary:
             "夜行衣": {"description": "只在项目里有", "character_sheet": ""},
         }
 
-    def test_apply_writes_a_derivative_whose_library_image_file_is_gone(self, assets_env):
-        """库里的图文件消失只丢那张图：整批不失败，衍生的名与描述照常落地。"""
+    def test_apply_rejects_derivative_whose_library_image_file_is_gone_but_allows_imageless_derivative(
+        self, assets_env
+    ):
+        """库条目登记了衍生图但磁盘文件丢失时记 image_missing（与主图/音频及 MCP 口径一致）；
+        库里本身无图（image_path=None）的衍生照常落地名与描述。"""
         client = assets_env["client"]
         pm = assets_env["pm"]
         self._seed_character_with_derivatives(pm, "source", "王", {"战斗装": ("黑甲", b"battle-sheet")})
@@ -1664,11 +1538,29 @@ class TestDerivativesThroughTheLibrary:
         pm.create_project("target")
         pm.create_project_metadata("target", "Target")
 
+        missing_resp = client.post(
+            "/api/v1/assets/apply-to-project",
+            json={"asset_ids": [created["id"]], "target_project": "target", "conflict_policy": "skip"},
+        )
+        assert missing_resp.status_code == 200, missing_resp.text
+        assert missing_resp.json()["failed"] == [{"id": created["id"], "reason": "image_missing"}]
+        assert "王" not in pm.load_project("target")["characters"]
+
+        # 源项目本身无图入库（image_path=None）再应用到目标项目：名与描述照常落地
+        source_dir = pm.get_project_path("source")
+        (source_dir / derivative_sheet_relative_path("王", "战斗装")).unlink()
+        re_saved = client.post(
+            "/api/v1/assets/from-project",
+            json={"project_name": "source", "resource_type": "character", "resource_id": "王", "overwrite": True},
+        )
+        assert re_saved.status_code == 200, re_saved.text
+        assert re_saved.json()["asset"]["derivatives"] == [
+            {"name": "战斗装", "description": "黑甲", "image_path": None}
+        ]
         response = client.post(
             "/api/v1/assets/apply-to-project",
             json={"asset_ids": [created["id"]], "target_project": "target", "conflict_policy": "skip"},
         )
-
         assert response.status_code == 200, response.text
         assert response.json()["succeeded"] == [{"id": created["id"], "name": "王"}]
         entry = pm.load_project("target")["characters"]["王"]

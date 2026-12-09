@@ -12,8 +12,9 @@ from pydantic import ValidationError
 from lib.generation.generation_result import GenerationAction
 from lib.project.project_migration_failure import RETRY_MIGRATION_ACTION
 from lib.workflow.workflow_state import WorkflowActionType
+from server.services.episodes.script_authoring import GenerateEpisodeScriptRequest
+from server.services.episodes.text_task_queue import prompt_overwrite_problem
 from server.text_generation import PromptOverwriteRequiredError
-from server.tool_runtime import GenerateEpisodeScriptRequest, _prompt_overwrite_problem
 
 REPO = Path(__file__).resolve().parents[4]
 FRONTEND_TYPES = REPO / "frontend" / "src" / "types" / "workflow.ts"
@@ -80,7 +81,7 @@ def test_generate_script_skill_pins_the_author_prompts_contract() -> None:
     md = (REPO / "agent_runtime_profile/.agents/skills/generate-script/SKILL.md").read_text(encoding="utf-8")
     section = _author_prompts_section(md)
     fields = GenerateEpisodeScriptRequest.model_fields
-    overwrite_code = _prompt_overwrite_problem(PromptOverwriteRequiredError("", {"revision": "r"})).code
+    overwrite_code = prompt_overwrite_problem(PromptOverwriteRequiredError("", {"revision": "r"})).code
 
     assert fields["rewrite"].default is False, "省略 rewrite 的请求须走默认补缺"
     for field in ("entry_ids", "rewrite", "overwrite_revision"):

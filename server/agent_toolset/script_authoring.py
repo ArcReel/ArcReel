@@ -5,7 +5,7 @@ from typing import Any
 from lib.generation.generation_batch import GenerationBatchReadModel
 from server.agent_toolset.declaration import BLOCKED, TEXT_OUTPUT_TRUNCATED_NOTE, ToolDeclaration
 from server.agent_toolset.envelope import json_value
-from server.tool_runtime import (
+from server.services.episodes.script_authoring import (
     ConfirmScriptReviewRequest,
     GenerateEpisodeScriptRequest,
     GenerateScriptPlanRequest,
