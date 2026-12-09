@@ -1177,4 +1177,17 @@ describe("character derivative endpoints", () => {
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST" });
     expect(fetchMock.mock.calls[0][1].body).toBeUndefined();
   });
+
+  it("rejects non-ok memory file reads instead of returning error JSON as document content", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        mockResponse({ ok: false, status: 404, jsonData: { detail: "memory file not found" } }),
+      ),
+    );
+
+    await expect(API.getAgentMemoryFile({ level: "project", projectName: "demo" }, "missing.md")).rejects.toThrow(
+      "memory file not found",
+    );
+  });
 });

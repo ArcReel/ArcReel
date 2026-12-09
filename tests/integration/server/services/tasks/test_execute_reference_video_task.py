@@ -144,26 +144,29 @@ def _wire_context(
     audio_switch_controllable: bool = True,
     request_facts_failure: VideoRequestFactsFailure | None = None,
     seen_lane_requests: list[dict[str, Any]] | None = None,
+    stub_committer: bool = True,
 ) -> None:
     from lib.artifacts.version_manager import PaidVersionCommit
     from lib.config.resolver import ProviderModel
     from server.services.tasks.generation_context import GenerationContext, VideoLaneResult
 
-    class _SelectedArtifactCommitter:
-        def __init__(self, **_kwargs):
-            self.outcome = PaidVersionCommit(version=1, selected=True)
-            self.selection_error = None
+    if stub_committer:
 
-        async def prepare_selection(self, *_args, **_kwargs):
-            return None
+        class _SelectedArtifactCommitter:
+            def __init__(self, **_kwargs):
+                self.outcome = PaidVersionCommit(version=1, selected=True)
+                self.selection_error = None
 
-        async def release_admission_guard(self):
-            return None
+            async def prepare_selection(self, *_args, **_kwargs):
+                return None
 
-        def __call__(self, *_args, **_kwargs):
-            return self.outcome
+            async def release_admission_guard(self):
+                return None
 
-    monkeypatch.setattr(rvt, "VideoArtifactCommitter", _SelectedArtifactCommitter)
+            def __call__(self, *_args, **_kwargs):
+                return self.outcome
+
+        monkeypatch.setattr(rvt, "VideoArtifactCommitter", _SelectedArtifactCommitter)
     if isinstance(fake_generator.versions, MagicMock):
         fake_generator.versions.get_current_version.return_value = 0
 
@@ -264,21 +267,38 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_persis
     real_gen.versions = VersionManager(proj_dir)
     real_gen.ledger = _FakeLedger()
 
-    _wire_context(monkeypatch, real_gen)
+    _wire_context(monkeypatch, real_gen, stub_committer=False)
+    await _seed_running_ref_tasks("task-real-1", resource_id="E1U1")
 
     result = await rvt.execute_reference_video_task(
-        "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1"
+        "demo",
+        "E1U1",
+        {"script_file": "scripts/episode_1.json"},
+        user_id="u1",
+        task_id="task-real-1",
     )
+
+    from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 
     assert len(captured_requests) == 1
     req = captured_requests[0]
-    assert req.output_path == (proj_dir / "reference_videos" / "E1U1.mp4")
+    assert req.output_path.parent == (proj_dir / "reference_videos")
+    assert req.output_path.name.endswith(".task-output.mp4")
     assert len(req.reference_images) == 2
-    assert (proj_dir / "reference_videos" / "E1U1.mp4").exists()
+    assert (proj_dir / "reference_videos" / "E1U1.mp4").read_bytes() == b"\x00\x00\x00 ftypmp42"
+    assert not req.output_path.exists()
     assert result["resource_type"] == "reference_videos"
     assert result["resource_id"] == "E1U1"
     assert result["file_path"] == "reference_videos/E1U1.mp4"
     assert result["video_uri"] == "uri-x"
+    assert VersionManager(proj_dir).get_current_version("reference_videos", "E1U1") == 1
+    manifest_entry = ProjectArtifactManifestAdapter(proj_dir).get_entry(ArtifactKey.episode_video(1, "E1U1"))
+    assert manifest_entry is not None
+    assert manifest_entry.artifact_path == "reference_videos/E1U1.mp4"
+    checkpoint, _provider = await _load_ref_checkpoint("task-real-1")
+    assert isinstance(checkpoint, dict)
+    assert checkpoint["kind"] == "reference_video_submit"
+    assert checkpoint["task_id"] == "task-real-1"
     version_dir = proj_dir / "versions" / "reference_videos"
     assert any(p.suffix == ".mp4" for p in version_dir.iterdir())
     saved_unit = pm.load_script("demo", "scripts/episode_1.json")["video_units"][0]

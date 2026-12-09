@@ -1,8 +1,11 @@
 """角色 TTS 参考音频试听样本端点测试：音色列表 / 生成入队 / confirm 落资产。"""
 
+import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -12,64 +15,89 @@ import lib.project.project_manager as project_manager_module
 from lib.backends.audio_backends.base import VoiceOption
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError, ProviderModel
+from lib.generation.generation_queue import GenerationQueue
 from lib.i18n.zh import errors as zh_errors
+from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.generation import generate
 from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_generation_queue, use_project_manager
+from tests.fakes import use_audio_read_identity, use_generation_queue, use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
-class _FakeQueue:
-    def __init__(self, tasks: dict[str, dict] | None = None):
-        self.calls = []
-        self._tasks = tasks or {}
-
-    async def enqueue_task(self, **kwargs):
-        self.calls.append(kwargs)
-        return {"task_id": f"task-{len(self.calls)}", "deduped": False}
-
-    async def get_task(self, task_id):
-        return self._tasks.get(task_id)
-
-
-class _FakePM:
-    def __init__(self, project_path: Path):
-        self.project_path = project_path
-        self.project = {"characters": {"艾莉": {"description": "x"}}}
-        self.updated_audio_refs = []
-
-    def load_project(self, project_name):
-        return self.project
-
-    def get_project_path(self, project_name):
-        return self.project_path
-
-    def update_character_reference_audio(self, project_name, char_name, ref_path):
-        if char_name not in self.project["characters"]:
-            raise KeyError(char_name)
-        self.project["characters"][char_name]["reference_audio"] = ref_path
-        self.updated_audio_refs.append((char_name, ref_path))
-        return self.project
-
-    def install_character_reference_audio(self, project_name, char_name, ref_path, content):
-        old_ref = self.project["characters"].get(char_name, {}).get("reference_audio")
-        project = self.update_character_reference_audio(project_name, char_name, ref_path)
-        target = self.project_path / ref_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
-        if old_ref and old_ref != ref_path:
-            (self.project_path / old_ref).unlink(missing_ok=True)
-        return project
+def _seed_voice_project(tmp_path: Path, *, reference_audio: str | None = None) -> tuple[ProjectManager, Path]:
+    project_path = tmp_path / "projects" / "demo"
+    project_path.mkdir(parents=True, exist_ok=True)
+    character: dict[str, Any] = {"description": "x"}
+    if reference_audio is not None:
+        character["reference_audio"] = reference_audio
+    (project_path / "project.json").write_text(
+        json.dumps(
+            {
+                "name": "demo",
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                "characters": {"艾莉": character},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return ProjectManager(tmp_path), project_path
 
 
-def _app(monkeypatch, fake_pm, fake_queue, *, audio_provider_ready=True, resolve_error: Exception | None = None):
-    use_project_manager(monkeypatch, fake_pm)
-    use_generation_queue(monkeypatch, fake_queue)
+def _queued(queue: GenerationQueue) -> list[dict[str, Any]]:
+    return asyncio.run(queue.list_tasks(project_name="demo"))["items"]
+
+
+def _seed_voice_sample_task(
+    queue: GenerationQueue,
+    *,
+    resource_id: str = "艾莉",
+    status: str = "succeeded",
+    result: dict[str, Any] | None = None,
+) -> str:
+    async def _create() -> str:
+        enqueued = await queue.enqueue_task(
+            project_name="demo",
+            task_type="voice_sample",
+            media_type="audio",
+            resource_id=resource_id,
+            payload={"prompt": "示例", "voice": "Cherry"},
+            provider_id="dashscope",
+        )
+        task_id = str(enqueued["task_id"])
+        claimed = await queue.claim_next_task("audio")
+        assert claimed is not None
+        assert claimed["task_id"] == task_id
+        if status == "succeeded":
+            await queue.mark_task_succeeded(task_id, result if result is not None else {})
+        return task_id
+
+    return asyncio.run(_create())
+
+
+def _setup_client(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    db_factory,
+    *,
+    pm: ProjectManager | None = None,
+    reference_audio: str | None = None,
+    audio_provider_ready: bool = True,
+    resolve_error: Exception | None = None,
+) -> tuple[TestClient, GenerationQueue, ProjectManager, Path]:
+    if pm is None:
+        pm, project_path = _seed_voice_project(tmp_path, reference_audio=reference_audio)
+    else:
+        project_path = pm.get_project_path("demo")
+    queue = GenerationQueue(session_factory=db_factory)
+    use_project_manager(monkeypatch, pm)
+    use_generation_queue(monkeypatch, queue)
 
     async def _resolve(self, project, payload=None):
         if resolve_error is not None:
@@ -78,25 +106,20 @@ def _app(monkeypatch, fake_pm, fake_queue, *, audio_provider_ready=True, resolve
             raise ValueError("未找到可用的 audio 供应商")
         return ProviderModel("dashscope", "qwen3-tts-flash")
 
-    from tests.fakes import use_audio_read_identity
-
     use_audio_read_identity(monkeypatch, _resolve)
 
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return app
-
-
-def _client(monkeypatch, fake_pm, fake_queue, **kwargs):
-    return TestClient(_app(monkeypatch, fake_pm, fake_queue, **kwargs), raise_server_exceptions=False)
+    return TestClient(app, raise_server_exceptions=False), queue, pm, project_path
 
 
 class TestAudioBackendVoices:
-    def test_not_configured_returns_empty(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue(), audio_provider_ready=False)
+    def test_not_configured_returns_empty(self, tmp_path, monkeypatch, db_factory):
+        client, _queue, _pm, _project_path = _setup_client(
+            tmp_path, monkeypatch, db_factory, audio_provider_ready=False
+        )
 
         with client:
             res = client.get("/api/v1/projects/demo/audio-backend/voices")
@@ -116,9 +139,8 @@ class TestAudioBackendVoices:
             ),
         )
 
-    def test_configured_returns_backend_catalog(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_configured_returns_backend_catalog(self, tmp_path, monkeypatch, db_factory):
+        client, _queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
         ctx = self._voices_ctx()
 
         async def _resolve_ctx(*args, **kwargs):
@@ -136,9 +158,8 @@ class TestAudioBackendVoices:
         assert body["model"] == "qwen3-tts-flash"
         assert body["voices"] == [{"id": "Cherry", "label": "芊悦 · 阳光正向的自然年轻女声"}]
 
-    def test_configured_localizes_label_by_accept_language(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_configured_localizes_label_by_accept_language(self, tmp_path, monkeypatch, db_factory):
+        client, _queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
         ctx = self._voices_ctx()
 
         async def _resolve_ctx(*args, **kwargs):
@@ -158,10 +179,8 @@ class TestAudioBackendVoices:
 
 
 class TestGenerateCharacterVoiceSample:
-    def test_enqueue_success(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    def test_enqueue_success(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -172,18 +191,18 @@ class TestGenerateCharacterVoiceSample:
         assert res.status_code == 200
         body = res.json()
         assert body["success"] is True
-        assert body["task_id"] == "task-1"
-        assert len(fake_queue.calls) == 1
-        call = fake_queue.calls[0]
-        assert call["task_type"] == "voice_sample"
-        assert call["media_type"] == "audio"
-        assert call["resource_id"] == "艾莉"
-        assert call["payload"]["prompt"] == "你好，这是一段声音示例。"
-        assert call["payload"]["voice"] == "Cherry"
+        tasks = _queued(queue)
+        assert len(tasks) == 1
+        task = tasks[0]
+        assert body["task_id"] == task["task_id"]
+        assert task["task_type"] == "voice_sample"
+        assert task["media_type"] == "audio"
+        assert task["resource_id"] == "艾莉"
+        assert task["payload"]["prompt"] == "你好，这是一段声音示例。"
+        assert task["payload"]["voice"] == "Cherry"
 
-    def test_character_not_found(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_character_not_found(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -192,10 +211,10 @@ class TestGenerateCharacterVoiceSample:
             )
 
         assert res.status_code == 404
+        assert _queued(queue) == []
 
-    def test_invalid_character_name_400_not_500(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_invalid_character_name_400_not_500(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -204,10 +223,10 @@ class TestGenerateCharacterVoiceSample:
             )
 
         assert res.status_code == 400
+        assert _queued(queue) == []
 
-    def test_audio_provider_not_configured(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue(), audio_provider_ready=False)
+    def test_audio_provider_not_configured(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory, audio_provider_ready=False)
 
         with client:
             res = client.post(
@@ -216,13 +235,12 @@ class TestGenerateCharacterVoiceSample:
             )
 
         assert res.status_code == 400
+        assert _queued(queue) == []
 
-    def test_missing_default_audio_model_points_to_the_default_model_settings(self, tmp_path, monkeypatch):
+    def test_missing_default_audio_model_points_to_the_default_model_settings(self, tmp_path, monkeypatch, db_factory):
         """没有旁白配音的默认模型：指引到默认模型设置，不说成「未配置音频供应商」。"""
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        fake_queue = _FakeQueue()
         error = NoAvailableProviderError("没有设置 audio 默认模型", media_type="audio")
-        client = _client(monkeypatch, fake_pm, fake_queue, resolve_error=error)
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory, resolve_error=error)
 
         with client:
             res = client.post(
@@ -232,14 +250,12 @@ class TestGenerateCharacterVoiceSample:
 
         assert res.status_code == 400
         assert res.json()["detail"] == zh_errors.MESSAGES["audio_default_model_not_set"]
-        assert fake_queue.calls == []
+        assert _queued(queue) == []
 
-    def test_provider_without_audio_model_asks_to_reselect(self, tmp_path, monkeypatch):
+    def test_provider_without_audio_model_asks_to_reselect(self, tmp_path, monkeypatch, db_factory):
         """项目裸写的内置供应商没有语音模型：报该供应商不支持语音生成，不说成「未配置 audio 供应商」。"""
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        fake_queue = _FakeQueue()
         error = ModelNotInCatalogError(provider_id="kling", model_id="", media_type="audio")
-        client = _client(monkeypatch, fake_pm, fake_queue, resolve_error=error)
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory, resolve_error=error)
 
         with client:
             res = client.post(
@@ -250,11 +266,10 @@ class TestGenerateCharacterVoiceSample:
 
         assert res.status_code == 400
         assert "does not support audio generation" in res.json()["detail"]
-        assert fake_queue.calls == []
+        assert _queued(queue) == []
 
-    def test_empty_text_rejected(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_empty_text_rejected(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -263,12 +278,11 @@ class TestGenerateCharacterVoiceSample:
             )
 
         assert res.status_code == 400
+        assert _queued(queue) == []
 
-    def test_overlong_text_rejected(self, tmp_path, monkeypatch):
+    def test_overlong_text_rejected(self, tmp_path, monkeypatch, db_factory):
         """整段粘贴的长文案在入队前就被挡住，不产生「先计费合成、再因超时长落 failed」。"""
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        fake_queue = _FakeQueue()
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -277,11 +291,10 @@ class TestGenerateCharacterVoiceSample:
             )
 
         assert res.status_code == 400
-        assert fake_queue.calls == []
+        assert _queued(queue) == []
 
-    def test_empty_voice_rejected(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_empty_voice_rejected(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -290,6 +303,7 @@ class TestGenerateCharacterVoiceSample:
             )
 
         assert res.status_code == 400
+        assert _queued(queue) == []
 
 
 class TestConfirmCharacterVoiceSample:
@@ -300,37 +314,27 @@ class TestConfirmCharacterVoiceSample:
         abs_path.write_bytes(content)
         return rel
 
-    def test_confirm_success_writes_reference_audio(self, tmp_path, monkeypatch):
-        project_path = tmp_path / "projects" / "demo"
-        fake_pm = _FakePM(project_path)
+    def test_confirm_success_writes_reference_audio(self, tmp_path, monkeypatch, db_factory):
+        client, queue, pm, project_path = _setup_client(tmp_path, monkeypatch, db_factory)
         rel = self._write_sample(project_path, "艾莉")
-        fake_queue = _FakeQueue(
-            {
-                "task-1": {
-                    "project_name": "demo",
-                    "task_type": "voice_sample",
-                    "resource_id": "艾莉",
-                    "status": "succeeded",
-                    "result": {"file_path": rel},
-                }
-            }
-        )
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        task_id = _seed_voice_sample_task(queue, resource_id="艾莉", status="succeeded", result={"file_path": rel})
 
         with client:
             res = client.post(
                 "/api/v1/projects/demo/characters/艾莉/voice-sample/confirm",
-                json={"task_id": "task-1"},
+                json={"task_id": task_id},
             )
 
         assert res.status_code == 200
         body = res.json()
         assert body["success"] is True
         assert body["path"] == "characters/refs_audio/艾莉.wav"
-        assert fake_pm.updated_audio_refs == [("艾莉", "characters/refs_audio/艾莉.wav")]
+        assert pm.load_project("demo")["characters"]["艾莉"]["reference_audio"] == "characters/refs_audio/艾莉.wav"
         assert (project_path / "characters" / "refs_audio" / "艾莉.wav").read_bytes() == b"fake-wav"
 
-    def test_confirm_waits_for_video_selection_before_replacing_reference_audio(self, tmp_path, monkeypatch):
+    def test_confirm_waits_for_video_selection_before_replacing_reference_audio(
+        self, tmp_path, monkeypatch, db_factory
+    ):
         pm = project_manager_module.ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -346,18 +350,10 @@ class TestConfirmCharacterVoiceSample:
         target.write_bytes(b"old-reference-audio")
         pm.update_character_reference_audio("demo", "艾莉", "characters/refs_audio/艾莉.wav")
         sample_rel = self._write_sample(project_path, "艾莉", b"new-reference-audio")
-        fake_queue = _FakeQueue(
-            {
-                "task-1": {
-                    "project_name": "demo",
-                    "task_type": "voice_sample",
-                    "resource_id": "艾莉",
-                    "status": "succeeded",
-                    "result": {"file_path": sample_rel},
-                }
-            }
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory, pm=pm)
+        task_id = _seed_voice_sample_task(
+            queue, resource_id="艾莉", status="succeeded", result={"file_path": sample_rel}
         )
-        client = _client(monkeypatch, pm, fake_queue)
 
         sample = project_path / sample_rel
         sample_read = Event()
@@ -385,7 +381,7 @@ class TestConfirmCharacterVoiceSample:
             request = executor.submit(
                 client.post,
                 "/api/v1/projects/demo/characters/艾莉/voice-sample/confirm",
-                json={"task_id": "task-1"},
+                json={"task_id": task_id},
             )
             assert sample_read.wait(timeout=2)
             with pm.locked_project_script_snapshot("demo", "episode_1.json"):
@@ -399,9 +395,8 @@ class TestConfirmCharacterVoiceSample:
         assert target_install_started.is_set()
         assert original_read_bytes(target) == b"new-reference-audio"
 
-    def test_confirm_invalid_character_name_400_not_500(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_confirm_invalid_character_name_400_not_500(self, tmp_path, monkeypatch, db_factory):
+        client, _queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -411,9 +406,8 @@ class TestConfirmCharacterVoiceSample:
 
         assert res.status_code == 400
 
-    def test_confirm_unknown_task_404(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        client = _client(monkeypatch, fake_pm, _FakeQueue())
+    def test_confirm_unknown_task_404(self, tmp_path, monkeypatch, db_factory):
+        client, _queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
 
         with client:
             res = client.post(
@@ -423,131 +417,81 @@ class TestConfirmCharacterVoiceSample:
 
         assert res.status_code == 404
 
-    def test_confirm_task_for_different_character_404(self, tmp_path, monkeypatch):
-        project_path = tmp_path / "projects" / "demo"
-        fake_pm = _FakePM(project_path)
+    def test_confirm_task_for_different_character_404(self, tmp_path, monkeypatch, db_factory):
+        client, queue, pm, project_path = _setup_client(tmp_path, monkeypatch, db_factory)
+        pm.add_character("demo", "另一个", "other")
         rel = self._write_sample(project_path, "另一个")
-        fake_queue = _FakeQueue(
-            {
-                "task-1": {
-                    "project_name": "demo",
-                    "task_type": "voice_sample",
-                    "resource_id": "另一个",
-                    "status": "succeeded",
-                    "result": {"file_path": rel},
-                }
-            }
-        )
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        task_id = _seed_voice_sample_task(queue, resource_id="另一个", status="succeeded", result={"file_path": rel})
 
         with client:
             res = client.post(
                 "/api/v1/projects/demo/characters/艾莉/voice-sample/confirm",
-                json={"task_id": "task-1"},
+                json={"task_id": task_id},
             )
 
         assert res.status_code == 404
 
-    def test_confirm_not_succeeded_400(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        fake_queue = _FakeQueue(
-            {
-                "task-1": {
-                    "project_name": "demo",
-                    "task_type": "voice_sample",
-                    "resource_id": "艾莉",
-                    "status": "running",
-                    "result": None,
-                }
-            }
-        )
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    def test_confirm_not_succeeded_400(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
+        task_id = _seed_voice_sample_task(queue, resource_id="艾莉", status="running")
 
         with client:
             res = client.post(
                 "/api/v1/projects/demo/characters/艾莉/voice-sample/confirm",
-                json={"task_id": "task-1"},
+                json={"task_id": task_id},
             )
 
         assert res.status_code == 400
 
-    def test_confirm_missing_result_file_path_400(self, tmp_path, monkeypatch):
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        fake_queue = _FakeQueue(
-            {
-                "task-1": {
-                    "project_name": "demo",
-                    "task_type": "voice_sample",
-                    "resource_id": "艾莉",
-                    "status": "succeeded",
-                    "result": {},
-                }
-            }
-        )
-        client = _client(monkeypatch, fake_pm, fake_queue)
+    def test_confirm_missing_result_file_path_400(self, tmp_path, monkeypatch, db_factory):
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
+        task_id = _seed_voice_sample_task(queue, resource_id="艾莉", status="succeeded", result={})
 
         with client:
             res = client.post(
                 "/api/v1/projects/demo/characters/艾莉/voice-sample/confirm",
-                json={"task_id": "task-1"},
+                json={"task_id": task_id},
             )
 
         assert res.status_code == 400
 
-    def test_confirm_missing_sample_file_404(self, tmp_path, monkeypatch):
+    def test_confirm_missing_sample_file_404(self, tmp_path, monkeypatch, db_factory):
         """任务已 succeeded 且 result.file_path 非空，但样本文件在磁盘上不存在。"""
-        fake_pm = _FakePM(tmp_path / "projects" / "demo")
-        fake_queue = _FakeQueue(
-            {
-                "task-1": {
-                    "project_name": "demo",
-                    "task_type": "voice_sample",
-                    "resource_id": "艾莉",
-                    "status": "succeeded",
-                    "result": {"file_path": "audio/voice_sample__艾莉__task-1.wav"},
-                }
-            }
+        client, queue, _pm, _project_path = _setup_client(tmp_path, monkeypatch, db_factory)
+        task_id = _seed_voice_sample_task(
+            queue,
+            resource_id="艾莉",
+            status="succeeded",
+            result={"file_path": "audio/voice_sample__艾莉__task-1.wav"},
         )
-        client = _client(monkeypatch, fake_pm, fake_queue)
 
         with client:
             res = client.post(
                 "/api/v1/projects/demo/characters/艾莉/voice-sample/confirm",
-                json={"task_id": "task-1"},
+                json={"task_id": task_id},
             )
 
         assert res.status_code == 404
 
-    def test_confirm_replaces_stale_reference_audio_with_different_extension(self, tmp_path, monkeypatch):
+    def test_confirm_replaces_stale_reference_audio_with_different_extension(self, tmp_path, monkeypatch, db_factory):
         """角色已有 reference_audio 指向不同扩展名的旧文件：确认后新文件写入且旧文件被清理。"""
-        project_path = tmp_path / "projects" / "demo"
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["characters"]["艾莉"]["reference_audio"] = "characters/refs_audio/艾莉.mp3"
+        client, queue, pm, project_path = _setup_client(
+            tmp_path, monkeypatch, db_factory, reference_audio="characters/refs_audio/艾莉.mp3"
+        )
         old_audio_path = project_path / "characters" / "refs_audio" / "艾莉.mp3"
         old_audio_path.parent.mkdir(parents=True, exist_ok=True)
         old_audio_path.write_bytes(b"old-mp3-bytes")
 
         rel = self._write_sample(project_path, "艾莉")
-        fake_queue = _FakeQueue(
-            {
-                "task-1": {
-                    "project_name": "demo",
-                    "task_type": "voice_sample",
-                    "resource_id": "艾莉",
-                    "status": "succeeded",
-                    "result": {"file_path": rel},
-                }
-            }
-        )
-        client = _client(monkeypatch, fake_pm, fake_queue)
+        task_id = _seed_voice_sample_task(queue, resource_id="艾莉", status="succeeded", result={"file_path": rel})
 
         with client:
             res = client.post(
                 "/api/v1/projects/demo/characters/艾莉/voice-sample/confirm",
-                json={"task_id": "task-1"},
+                json={"task_id": task_id},
             )
 
         assert res.status_code == 200
         assert (project_path / "characters" / "refs_audio" / "艾莉.wav").exists()
         assert not old_audio_path.exists()
-        assert fake_pm.updated_audio_refs == [("艾莉", "characters/refs_audio/艾莉.wav")]
+        assert pm.load_project("demo")["characters"]["艾莉"]["reference_audio"] == "characters/refs_audio/艾莉.wav"

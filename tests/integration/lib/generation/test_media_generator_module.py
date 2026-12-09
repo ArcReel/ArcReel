@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import threading
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import ClassVar
@@ -1342,17 +1343,18 @@ class _ConfigurableImageBackend:
     async def reference_image_limit(self) -> int | None:
         return None
 
-    def __init__(self, fail_413_times: int = 0):
+    def __init__(self, fail_413_times: int = 0, *, error_factory: Callable[[], Exception] | None = None):
         self.calls = []
         self.received_refs: list[list[Path]] = []
         self._fail_left = fail_413_times
+        self._error_factory = error_factory or _http_413_error
 
     async def generate(self, request):
         self.calls.append(request)
         self.received_refs.append([Path(r.path) for r in request.reference_images])
         if self._fail_left > 0:
             self._fail_left -= 1
-            raise _http_413_error()
+            raise self._error_factory()
         await write_backend_output(request.output_path, b"img")
         return ImageGenerationResult(
             image_path=request.output_path,
@@ -1462,9 +1464,14 @@ class TestReferenceCompressionSeam:
         assert src.read_bytes() == src_bytes_before
         assert not received[0].exists()
 
-    async def test_413_retry_then_success_single_finish_call(self, tmp_path):
+    @pytest.mark.parametrize("rejection_kind", ["httpx_413", "sdk_code_413"])
+    async def test_413_retry_then_success_single_finish_call(self, tmp_path, rejection_kind):
+        class _Sdk413Error(Exception):
+            code = 413
+
         gen = _build_generator(tmp_path)
-        backend = _ConfigurableImageBackend(fail_413_times=1)
+        error_factory = _http_413_error if rejection_kind == "httpx_413" else (lambda: _Sdk413Error("too big"))
+        backend = _ConfigurableImageBackend(fail_413_times=1, error_factory=error_factory)
         gen._image_backend = backend
 
         src = _noise_png(tmp_path, "ref.png", 1200, 1200)

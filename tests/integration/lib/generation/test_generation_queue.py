@@ -598,11 +598,14 @@ class TestGenerationQueue:
 
 
 @pytest.fixture
-def stub_enqueue_resolution(monkeypatch):
+def stub_enqueue_resolution(monkeypatch, tmp_path):
     """把入队解析链（视频 / 图片 / 音频三条）换成固定身份，返回一个可改写解析结果的 holder。"""
+    import json
     from types import SimpleNamespace
 
     from lib.config.resolver import ProviderModel
+    from lib.project.project_manager import ProjectManager
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
     holder = {"resolved": ProviderModel("custom-7", "advisory-video-model")}
 
@@ -619,19 +622,19 @@ def stub_enqueue_resolution(monkeypatch):
         del self, project, payload
         return holder["resolved"]
 
-    class _FakeProjectManager:
-        def load_project(self, project_name):
-            return {}
-
-        def get_project_path(self, project_name):
-            raise FileNotFoundError(project_name)
+    project_dir = tmp_path / "projects" / "demo"
+    project_dir.mkdir(parents=True, exist_ok=True)
+    (project_dir / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION}),
+        encoding="utf-8",
+    )
 
     from tests.fakes import use_audio_read_identity, use_image_read_identity, use_video_read_bucket
 
     use_video_read_bucket(monkeypatch, _video_read_bucket)
     use_image_read_identity(monkeypatch, _image_read_identity)
     use_audio_read_identity(monkeypatch, _audio_read_identity)
-    use_project_manager(monkeypatch, _FakeProjectManager())
+    use_project_manager(monkeypatch, ProjectManager(tmp_path))
     return holder
 
 

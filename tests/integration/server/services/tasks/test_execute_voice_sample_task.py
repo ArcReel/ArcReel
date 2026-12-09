@@ -1,12 +1,15 @@
 """execute_character_voice_sample_task 执行链单测：文本/音色显式必填、
 生成产物落盘 + 与上传同口径的时长/大小校验、resource_id 隔离命名空间、任务注册表。"""
 
+import json
 from pathlib import Path
 
 import pytest
 
 from lib.config.resolver import ProviderModel
 from lib.generation.generation_queue import DispatchProviderChanged
+from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path
 from server.services.tasks import generation_tasks
 from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
@@ -29,18 +32,6 @@ def _audio_ctx(generator):
         return ctx
 
     return _resolve
-
-
-class _FakePM:
-    def __init__(self, project_path: Path):
-        self._project_path = project_path
-        self.project = {"name": "demo", "characters": {"艾莉": {}, "E1S01": {}}}
-
-    def load_project(self, project_name):
-        return self.project
-
-    def get_project_path(self, project_name):
-        return self._project_path
 
 
 class _FakeAudioGenerator:
@@ -67,7 +58,18 @@ class _FakeAudioGenerator:
 def voice_sample_env(monkeypatch, tmp_path):
     project_path = tmp_path / "projects" / "demo"
     project_path.mkdir(parents=True)
-    pm = _FakePM(project_path)
+    (project_path / "project.json").write_text(
+        json.dumps(
+            {
+                "name": "demo",
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                "characters": {"艾莉": {}, "E1S01": {}},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    pm = ProjectManager(tmp_path)
     gen = _FakeAudioGenerator(project_path)
     use_project_manager(monkeypatch, pm)
     use_generation_context(monkeypatch, _audio_ctx(gen))
@@ -190,7 +192,7 @@ class TestExecuteCharacterVoiceSampleTask:
 
     async def test_character_deleted_after_enqueue_raises(self, voice_sample_env):
         pm, gen = voice_sample_env
-        del pm.project["characters"]["艾莉"]
+        pm.update_project("demo", lambda project: project["characters"].pop("艾莉", None))
         with pytest.raises(ValueError, match="character not found"):
             await generation_tasks.execute_character_voice_sample_task(
                 "demo", "艾莉", {"prompt": "你好", "voice": "Cherry"}, task_id="task-1"

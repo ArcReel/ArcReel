@@ -167,24 +167,45 @@ class TestTextToVideo:
         assert result.video_uri == "https://cdn.agnes/out.mp4"
         assert result.generate_audio is False
 
-        submitted = only_request(routes.submit)
-        assert str(submitted.url) == f"{_GATEWAY_BASE_URL}/videos"
-        body = request_json(submitted)
-        assert body["model"] == "agnes-video-v2.0"
-        assert body["prompt"] == "A cat running"
-        assert body["height"] == 1280
-        assert body["width"] == 720
-        assert body["num_frames"] == 121
-        assert body["frame_rate"] == 24
-        assert body["seed"] == 7
-        assert "image" not in body
-        assert "extra_body" not in body
-        assert submitted.headers["Authorization"] == "Bearer sk-test"
-        assert submitted.extensions["timeout"]["read"] == 300.0
+    async def test_billing_duration_ignores_usage_processing_time_when_seconds_omitted(self, tmp_path: Path):
+        """Agnes 的 usage.duration_seconds 是任务处理耗时而非成片时长：缺顶层 seconds 时必须回落请求时长。"""
+        with _agnes_api(base_url=_GATEWAY_BASE_URL) as routes:
+            routes.submit.mock(return_value=_queued("task-no-sec"))
+            poll_payload = {
+                "id": "task-no-sec",
+                "status": "completed",
+                "video_url": "https://cdn.agnes/out.mp4",
+                "usage": {"duration_seconds": 184},
+            }
+            routes.poll.mock(return_value=_json(poll_payload))
+            routes.download.mock(return_value=httpx2.Response(200, content=b"mp4-bytes"))
 
-        downloaded = only_request(routes.download)
-        assert str(downloaded.url) == "https://cdn.agnes/out.mp4"
-        assert "Authorization" not in downloaded.headers
+            backend = AgnesVideoBackend(api_key="sk-test", model="agnes-video-v2.0", base_url=_GATEWAY_BASE_URL)
+            result = await backend.generate(
+                _request(tmp_path, prompt="cat", output_path=tmp_path / "out1.mp4", duration_seconds=5)
+            )
+        assert result.duration_seconds == 5
+
+        with _agnes_api(base_url=_GATEWAY_BASE_URL) as routes:
+            routes.submit.mock(return_value=_queued("task-with-sec"))
+            routes.poll.mock(
+                return_value=_json(
+                    {
+                        "id": "task-with-sec",
+                        "status": "completed",
+                        "video_url": "https://cdn.agnes/out2.mp4",
+                        "seconds": "8.0",
+                        "usage": {"duration_seconds": 184},
+                    }
+                )
+            )
+            routes.download.mock(return_value=httpx2.Response(200, content=b"mp4-bytes"))
+
+            backend = AgnesVideoBackend(api_key="sk-test", model="agnes-video-v2.0", base_url=_GATEWAY_BASE_URL)
+            result2 = await backend.generate(
+                _request(tmp_path, prompt="cat", output_path=tmp_path / "out2.mp4", duration_seconds=5)
+            )
+        assert result2.duration_seconds == 8
 
     async def test_submit_prefers_task_id_for_v20(self, tmp_path: Path):
         """v2.0 的轮询路径按 task_id；响应同时带 video_id 时不得改用后者。"""

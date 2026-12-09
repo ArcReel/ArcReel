@@ -81,6 +81,22 @@ describe("MediaStorageSection", () => {
     expect(signal?.aborted).toBe(true);
   });
 
+  it("切换对象存储预设时清空已填写的 Access Key ID 与 Secret Access Key", async () => {
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+    await user.click(await screen.findByRole("button", { name: "配置对象存储" }));
+    const dialog = within(await screen.findByRole("dialog"));
+
+    await user.click(dialog.getByRole("button", { name: "Cloudflare R2" }));
+    expect(dialog.getByLabelText("Endpoint")).toHaveValue("https://<account-id>.r2.cloudflarestorage.com");
+    await user.type(dialog.getByLabelText("Access Key ID"), "TEST-R2-AK");
+    await user.type(dialog.getByLabelText("Secret Access Key"), "TEST-R2-SK");
+
+    await user.click(dialog.getByRole("button", { name: "MinIO" }));
+    expect(dialog.getByLabelText("Access Key ID")).toHaveValue("");
+    expect(dialog.getByLabelText("Secret Access Key")).toHaveValue("");
+  });
+
   it("首次配置发生冲突后保留草稿和首次创建的期望", async () => {
     vi.spyOn(API, "saveObjectStorageConnection").mockRejectedValue(new ApiRequestError("连接已变更", undefined, 409));
     const user = userEvent.setup();

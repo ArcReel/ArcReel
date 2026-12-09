@@ -6,6 +6,7 @@ TestClient 范式，同源侧沿用 test_custom_provider_loader.py 的真 repo �
 """
 
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1014,17 +1015,29 @@ class TestVideoCapabilitiesEndpoint:
 
     @staticmethod
     def _client(
-        monkeypatch, custom_providers_app_session_factory, provider_id: str, model_id: str = VIDEO_MODEL
+        tmp_path: Path, monkeypatch, custom_providers_app_session_factory, provider_id: str, model_id: str = VIDEO_MODEL
     ) -> TestClient:
+        import json
 
+        from lib.project.project_manager import ProjectManager
+        from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
         from server.routers.projects import projects as projects_mod
 
-        class _FakePM:
-            def load_project(self, name: str) -> dict:
-                return {"name": name, "video_backend": f"{provider_id}/{model_id}"}
+        project_dir = tmp_path / "projects" / "demo"
+        project_dir.mkdir(parents=True, exist_ok=True)
+        (project_dir / "project.json").write_text(
+            json.dumps(
+                {
+                    "name": "demo",
+                    "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+                    "video_backend": f"{provider_id}/{model_id}",
+                }
+            ),
+            encoding="utf-8",
+        )
 
         bind_session_factory(monkeypatch, custom_providers_app_session_factory)
-        use_project_manager(monkeypatch, _FakePM())
+        use_project_manager(monkeypatch, ProjectManager(tmp_path))
 
         app = FastAPI()
         app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="t", sub="t", role="admin")
@@ -1032,18 +1045,22 @@ class TestVideoCapabilitiesEndpoint:
         register_error_handlers(app)
         return TestClient(app)
 
-    async def test_endpoint_returns_effective_boolean_caps(self, custom_providers_app_session_factory, monkeypatch):
+    async def test_endpoint_returns_effective_boolean_caps(
+        self, tmp_path: Path, custom_providers_app_session_factory, monkeypatch
+    ):
         async with custom_providers_app_session_factory() as db_session:
             pid = await TestResolverReturnsEffectiveCapabilities._seed(db_session, overrides=None)
 
-        with self._client(monkeypatch, custom_providers_app_session_factory, pid) as capability_client:
+        with self._client(tmp_path, monkeypatch, custom_providers_app_session_factory, pid) as capability_client:
             body = capability_client.get("/api/v1/projects/demo/video-capabilities").json()
 
         system = two_sided_video_capabilities(endpoint=VIDEO_ENDPOINT, model_id=VIDEO_MODEL)
         assert body["first_frame"] is system.first_frame
         assert body["last_frame"] is system.last_frame is False
 
-    async def test_endpoint_follows_written_override(self, custom_providers_app_session_factory, monkeypatch):
+    async def test_endpoint_follows_written_override(
+        self, tmp_path: Path, custom_providers_app_session_factory, monkeypatch
+    ):
         """AC：对自定义模型写入覆盖后，该接口返回值随之变化。"""
         async with custom_providers_app_session_factory() as db_session:
             pid = await TestResolverReturnsEffectiveCapabilities._seed(
@@ -1051,7 +1068,7 @@ class TestVideoCapabilitiesEndpoint:
             )
 
         with self._client(
-            monkeypatch, custom_providers_app_session_factory, pid, model_id=LAST_FRAME_MODEL
+            tmp_path, monkeypatch, custom_providers_app_session_factory, pid, model_id=LAST_FRAME_MODEL
         ) as capability_client:
             body = capability_client.get("/api/v1/projects/demo/video-capabilities").json()
 

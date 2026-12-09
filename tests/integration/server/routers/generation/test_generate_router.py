@@ -409,11 +409,11 @@ class TestGenerateRouter:
 
     def test_video_speech_legacy_narration_and_capability_gates(self, tmp_path, monkeypatch, db_factory):
         """Video admission: pending prompts, narration_delivery invariance & 422, legacy drama/narration, bucket & audio switch errors, route gate."""
-        # 1. Pending prompt & pending_authoring -> 409
+        # 1. Pending prompt & pending_authoring -> 409 (must enqueue zero tasks)
         scr_p = _default_script()
         scr_p["segments"][1]["image_prompt"] = None
         scr_p["segments"][0]["video_prompt"] = None
-        c1, _, p1, _q1 = _setup_generate_env(tmp_path / "p1", monkeypatch, db_factory, script=scr_p)
+        c1, _, p1, q1 = _setup_generate_env(tmp_path / "p1", monkeypatch, db_factory, script=scr_p)
         with c1:
             assert (
                 c1.post(
@@ -436,30 +436,10 @@ class TestGenerateRouter:
                 ).status_code
                 == 409
             )
+            assert _queued(q1) == []
 
-        # 2. Retired narration_delivery field rejected 422; project narration_delivery does not alter queued payload
-        c2, _, _, q2 = _setup_generate_env(
-            tmp_path / "p2", monkeypatch, db_factory, project_overrides={"narration_delivery": "post_production"}
-        )
-        with c2:
-            for delivery in ("post_production", "use_tts"):
-                r = c2.post(
-                    "/api/v1/projects/demo/generate/video/E1S01",
-                    json={"script_file": "episode_1.json", "prompt": "跑", "narration_delivery": delivery},
-                )
-                assert r.status_code == 422
-            ok1 = c2.post(
-                "/api/v1/projects/demo/generate/video/E1S01",
-                json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
-            )
-            assert ok1.status_code == 200
-            assert "narration_delivery" not in ok1.json()
-        p_post = next(t["payload"] for t in _queued(q2) if t["task_id"] == ok1.json()["task_id"])
-        assert p_post["duration_seconds"] == 5
-        assert "narration_delivery_options" not in p_post
-
-        # 3. Bucket capability error & audio switch unsupported -> 400
-        c3, _, _, _ = _setup_generate_env(tmp_path / "p3", monkeypatch, db_factory)
+        # 2. Bucket capability error & audio switch unsupported -> 400 (must enqueue zero tasks)
+        c3, _, _, q3 = _setup_generate_env(tmp_path / "p3", monkeypatch, db_factory)
 
         async def _reject_bucket(_p, gt):
             assert gt == "i2v"
@@ -478,6 +458,7 @@ class TestGenerateRouter:
                 "video_capability_missing_i2v",
                 **make_display_names().apply({"provider": "dashscope", "model": "happyhorse-1.0-r2v"}),
             )
+            assert _queued(q3) == []
             monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_precheck)
             monkeypatch.setattr(generate, "require_audio_switch_supported", _reject_audio)
             ra = c3.post(
@@ -488,9 +469,10 @@ class TestGenerateRouter:
                 "video_audio_switch_not_supported",
                 **make_display_names().apply({"provider": "dashscope", "model": "wan2.7-i2v"}),
             )
+            assert _queued(q3) == []
 
-        # 4. Reference route rejected with 409 guidance even with leftover storyboard
-        c4, _, _, _ = _setup_generate_env(
+        # 3. Reference route rejected with 409 guidance even with leftover storyboard (must enqueue zero tasks)
+        c4, _, _, q4 = _setup_generate_env(
             tmp_path / "p4", monkeypatch, db_factory, project_overrides={"generation_mode": "reference_video"}
         )
         with c4:
@@ -499,6 +481,29 @@ class TestGenerateRouter:
             )
             assert rr.status_code == 409
             assert rr.json()["detail"] == i18n_message("video_route_is_reference_video")
+            assert _queued(q4) == []
+
+        # 4. Retired narration_delivery field rejected 422; project narration_delivery does not alter queued payload
+        c2, _, _, q2 = _setup_generate_env(
+            tmp_path / "p2", monkeypatch, db_factory, project_overrides={"narration_delivery": "post_production"}
+        )
+        with c2:
+            for delivery in ("post_production", "use_tts"):
+                r = c2.post(
+                    "/api/v1/projects/demo/generate/video/E1S01",
+                    json={"script_file": "episode_1.json", "prompt": "跑", "narration_delivery": delivery},
+                )
+                assert r.status_code == 422
+            assert _queued(q2) == []
+            ok1 = c2.post(
+                "/api/v1/projects/demo/generate/video/E1S01",
+                json={"script_file": "episode_1.json", "duration_seconds": 5, "prompt": "跑"},
+            )
+            assert ok1.status_code == 200
+            assert "narration_delivery" not in ok1.json()
+        p_post = next(t["payload"] for t in _queued(q2) if t["task_id"] == ok1.json()["task_id"])
+        assert p_post["duration_seconds"] == 5
+        assert "narration_delivery_options" not in p_post
 
         # 5. Legacy drama (with/without dialogue), legacy narration string prompt, narrator saved-unit admission, grid _first.png
         drama_scr = {

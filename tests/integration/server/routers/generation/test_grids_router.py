@@ -392,13 +392,17 @@ def test_generate_grid_success_localization_chunking_and_inflight_dedup(monkeypa
         c_sz, _, p_sz, q_sz = _setup_grid_env(
             tmp_path / f"sz-{idx}", monkeypatch, db_factory, scene_count=count, resolve_large_grid_allowed=_gate
         )
+        before_task_ids = {t["task_id"] for t in _queued_tasks(q_sz)}
         with c_sz:
             r = c_sz.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"})
             assert r.status_code == 200, r.text
             b = r.json()
             assert [GridManager(p_sz).get(gid).grid_size for gid in b["grid_ids"]] == expected_sizes
-            assert b["task_ids_by_grid"] == dict(zip(b["grid_ids"], b["task_ids"], strict=True))
-            assert len(_queued_tasks(q_sz)) >= len(expected_sizes)
+            new_tasks = [t for t in _queued_tasks(q_sz) if t["task_id"] not in before_task_ids]
+            assert len(new_tasks) == len(expected_sizes)
+            persisted_by_grid = {t["resource_id"]: t["task_id"] for t in new_tasks}
+            assert b["task_ids_by_grid"] == persisted_by_grid
+            assert b["task_ids"] == [persisted_by_grid[gid] for gid in b["grid_ids"]]
 
 
 def test_grid_capability_and_reference_input_overflow_blocker(monkeypatch, tmp_path, db_factory):

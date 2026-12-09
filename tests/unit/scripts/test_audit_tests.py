@@ -217,6 +217,69 @@ def test_integration_core_collaborator_mock_rejected(tmp_path: Path) -> None:
     assert len(narrow) == len(violations)
 
 
+def test_integration_binder_signatures_consumer_alias_and_assignment_order(tmp_path: Path) -> None:
+    """覆盖实际 binder 签名、同文件 helper 透传、消费方别名 getter 打桩与重赋值为真实实例的阴性对照。"""
+    _write(
+        tmp_path,
+        "server/routers/demo_consumer.py",
+        """
+        from lib.project.project_manager import get_project_manager as load_pm
+        from lib.generation.generation_queue import get_generation_queue as load_queue
+        """,
+    )
+    _write(
+        tmp_path,
+        "tests/integration/test_binder_guards.py",
+        """
+        from unittest.mock import MagicMock
+        from lib.generation.generation_queue import GenerationQueue
+        from lib.project.project_manager import ProjectManager, bind_project_manager
+        from server.routers import demo_consumer
+        from tests.fakes import use_generation_queue, use_project_manager
+
+        class _FakePM:
+            pass
+
+        class _FakeQueue:
+            pass
+
+        def _client(monkeypatch, pm, queue):
+            use_project_manager(monkeypatch, pm)
+            use_generation_queue(monkeypatch, queue)
+
+        def test_cases(monkeypatch, tmp_path):
+            # 1. bind_project_manager 关键字参数与位置参数传入 mock / 自定义 Fake
+            with bind_project_manager(target=MagicMock()):
+                pass
+            use_project_manager(monkeypatch, _FakePM())
+            # 2. 通过同文件 helper 透传自定义 Fake 替身
+            fake_pm = _FakePM()
+            fake_q = _FakeQueue()
+            _client(monkeypatch, fake_pm, fake_q)
+            # 3. 消费方重命名导入的核心单例 getter 仍应被拦截
+            monkeypatch.setattr(demo_consumer, "load_pm", lambda: ProjectManager(tmp_path))
+            monkeypatch.setattr("server.routers.demo_consumer.load_queue", lambda: GenerationQueue())
+            # 4. 阴性对照：变量先赋 MagicMock 后改赋真实 ProjectManager 再传入 binder，不应误报
+            reassigned = MagicMock()
+            reassigned = ProjectManager(tmp_path)
+            use_project_manager(monkeypatch, reassigned)
+            # 5. 阴性对照：通过同文件 helper 传入真实实例，不应误报
+            real_pm = ProjectManager(tmp_path)
+            real_q = GenerationQueue()
+            _client(monkeypatch, real_pm, real_q)
+        """,
+    )
+    violations = audit_tests.audit(tmp_path, [tmp_path / "tests"])
+    assert [(v.rule, v.target) for v in violations] == [
+        ("INTEG-CORE-MOCK", "bind_project_manager(MagicMock)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(_FakePM)"),
+        ("INTEG-CORE-MOCK", "use_project_manager(fake_pm)"),
+        ("INTEG-CORE-MOCK", "use_generation_queue(fake_q)"),
+        ("INTEG-CORE-MOCK", "server.routers.demo_consumer.load_pm"),
+        ("INTEG-CORE-MOCK", "server.routers.demo_consumer.load_queue"),
+    ]
+
+
 def test_integration_storage_io_fault_injection_exempted_and_bypass_rejected(tmp_path: Path) -> None:
     _write(
         tmp_path,

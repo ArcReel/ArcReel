@@ -1,12 +1,14 @@
 """Tests for emit_generation_success_batch."""
 
+import json
+
 import pytest
 
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from server.services.tasks import generation_tasks
 from tests.fakes import use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import (
-    _FakePM,
+    seed_real_task_project,
 )
 
 
@@ -20,20 +22,16 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        (project_path / "storyboards").mkdir()
+        pm, project_path = seed_real_task_project(tmp_path)
         sb = project_path / "storyboards" / "scene_E1S01.png"
         sb.write_bytes(b"img")
-
-        fake_pm = _FakePM(project_path)
-        use_project_manager(monkeypatch, fake_pm)
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="storyboard",
             project_name="demo",
             resource_id="E1S01",
-            payload={"script_file": "ep01.json"},
+            payload={"script_file": "episode_1.json"},
         )
 
         assert len(captured) == 1
@@ -51,11 +49,11 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
+        pm, project_path = seed_real_task_project(tmp_path)
         sheet = project_path / "characters" / "derivatives" / "阿岚" / "战斗装.png"
-        sheet.parent.mkdir(parents=True)
+        sheet.parent.mkdir(parents=True, exist_ok=True)
         sheet.write_bytes(b"img")
-        use_project_manager(monkeypatch, _FakePM(project_path))
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type=DERIVATIVE_TASK_TYPE,
@@ -97,9 +95,8 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        use_project_manager(monkeypatch, _FakePM(project_path))
+        pm, _project_path = seed_real_task_project(tmp_path)
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type=task_type,
@@ -149,11 +146,9 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = script
-        use_project_manager(monkeypatch, fake_pm)
+        pm, project_path = seed_real_task_project(tmp_path, register_script=False)
+        (project_path / "scripts" / "ep01.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+        use_project_manager(monkeypatch, pm)
 
         for task_type, action in (("storyboard", "storyboard_ready"), ("video", "video_ready")):
             captured.clear()
@@ -180,11 +175,12 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = {"content_mode": "narration", "video_units": [{"unit_id": "U01"}]}
-        use_project_manager(monkeypatch, fake_pm)
+        pm, project_path = seed_real_task_project(tmp_path, register_script=False)
+        (project_path / "scripts" / "ep01.json").write_text(
+            json.dumps({"content_mode": "narration", "video_units": [{"unit_id": "U01"}]}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="reference_video",
@@ -212,15 +208,16 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = {
-            "content_mode": "ad",
-            "shots": [{"shot_id": "E1S01"}],
-            "video_units": [{"unit_id": "U01", "shot_ids": ["E1S01"]}],
-        }
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = seed_real_task_project(
+            tmp_path,
+            register_script=False,
+            script_override={
+                "content_mode": "ad",
+                "shots": [{"shot_id": "E1S01"}],
+                "video_units": [{"unit_id": "U01", "shot_ids": ["E1S01"]}],
+            },
+        )
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="reference_video",
@@ -245,16 +242,17 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.project.update(content_mode="ad", generation_mode="reference_video")
-        fake_pm.script = {
-            "content_mode": "ad",
-            "shots": [{"shot_id": "E1S01"}],
-            "video_units": [{"unit_id": "E1U01"}],
-        }
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = seed_real_task_project(
+            tmp_path,
+            register_script=False,
+            project_overrides={"content_mode": "ad", "generation_mode": "reference_video"},
+            script_override={
+                "content_mode": "ad",
+                "shots": [{"shot_id": "E1S01"}],
+                "video_units": [{"unit_id": "E1U01"}],
+            },
+        )
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="tts",
@@ -279,15 +277,8 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-
-        def _raise_load_script(project_name, script_file):
-            raise FileNotFoundError(script_file)
-
-        fake_pm.load_script = _raise_load_script
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = seed_real_task_project(tmp_path)
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="storyboard",
@@ -311,11 +302,9 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = ["not", "a", "dict"]
-        use_project_manager(monkeypatch, fake_pm)
+        pm, project_path = seed_real_task_project(tmp_path, register_script=False)
+        (project_path / "scripts" / "corrupted.json").write_text(json.dumps(["not", "a", "dict"]), encoding="utf-8")
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="storyboard",
@@ -339,11 +328,12 @@ class TestGenerationTasks:
             lambda project_name, changes: captured.append(changes),
         )
 
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = {"content_mode": "narration", "episode": 3, "segments": [{"segment_id": "E3S01"}]}
-        use_project_manager(monkeypatch, fake_pm)
+        pm, project_path = seed_real_task_project(tmp_path, register_script=False)
+        (project_path / "scripts" / "ep03.json").write_text(
+            json.dumps({"content_mode": "narration", "episode": 3, "segments": [{"segment_id": "E3S01"}]}),
+            encoding="utf-8",
+        )
+        use_project_manager(monkeypatch, pm)
 
         for task_type in ("storyboard", "video", "reference_video"):
             captured.clear()

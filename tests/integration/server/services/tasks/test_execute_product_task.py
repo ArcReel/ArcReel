@@ -8,9 +8,9 @@ from server.services.tasks import generation_tasks
 from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
-    _FakePM,
     fake_resolve_ctx,
-    prepare_files,
+    mutate_project_json,
+    seed_real_task_project,
 )
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -20,17 +20,16 @@ class TestGenerationTasks:
     async def test_execute_product_task_injects_reference_images(self, tmp_path, monkeypatch):
         """product sheet 生成把用户上传原图作为参考注入（标准化整理的输入），描述取自存储的条目；
         完成后回写 product_sheet。"""
-        project_path = prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, project_path = seed_real_task_project(tmp_path)
         fake_generator = FakeGenerator(project_path)
 
-        use_project_manager(monkeypatch, fake_pm)
+        use_project_manager(monkeypatch, pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
 
         result = await generation_tasks.execute_product_task("demo", "保温杯", {"prompt": "入队时的旧描述"})
         assert result["resource_type"] == "products"
         assert result["file_path"] == "products/保温杯.png"
-        assert fake_pm.project["products"]["保温杯"]["product_sheet"] == "products/保温杯.png"
+        assert pm.load_project("demo")["products"]["保温杯"]["product_sheet"] == "products/保温杯.png"
 
         call = fake_generator.image_calls[0]
         assert len(call["reference_images"]) == 1
@@ -46,12 +45,11 @@ class TestGenerationTasks:
         assert "Style:" not in call["prompt"]
 
     async def test_execute_product_task_without_refs_is_t2i(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["products"]["保温杯"]["reference_images"] = []
+        pm, project_path = seed_real_task_project(tmp_path)
+        mutate_project_json(project_path, lambda p: p["products"]["保温杯"].__setitem__("reference_images", []))
         fake_generator = FakeGenerator(project_path)
 
-        use_project_manager(monkeypatch, fake_pm)
+        use_project_manager(monkeypatch, pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
 
         await generation_tasks.execute_product_task("demo", "保温杯", {})
@@ -63,14 +61,18 @@ class TestGenerationTasks:
     )
     async def test_unreadable_original_is_refused_before_any_provider_call(self, tmp_path, monkeypatch, unreadable):
         """声明了却读不到的原图（缺失、越出项目目录、是目录）在提交供应商前拒绝，不静默少图。"""
-        project_path = prepare_files(tmp_path)
+        pm, project_path = seed_real_task_project(tmp_path)
         (tmp_path / "outside.jpg").write_bytes(b"jpg")
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["products"]["保温杯"]["reference_images"] = ["products/refs/保温杯_1.jpg", unreadable]
+        mutate_project_json(
+            project_path,
+            lambda p: p["products"]["保温杯"].__setitem__(
+                "reference_images", ["products/refs/保温杯_1.jpg", unreadable]
+            ),
+        )
         fake_generator = FakeGenerator(project_path)
         lanes: list[dict] = []
 
-        use_project_manager(monkeypatch, fake_pm)
+        use_project_manager(monkeypatch, pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, seen_lane_requests=lanes))
 
         with pytest.raises(BadRequestError) as excinfo:
@@ -82,19 +84,20 @@ class TestGenerationTasks:
         ]
         assert lanes == []
         assert fake_generator.image_calls == []
-        assert fake_pm.project["products"]["保温杯"]["product_sheet"] == ""
+        assert pm.load_project("demo")["products"]["保温杯"]["product_sheet"] == ""
 
     async def test_product_references_are_clamped_to_the_provider_limit(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
+        pm, project_path = seed_real_task_project(tmp_path)
         (project_path / "products" / "refs" / "保温杯_2.jpg").write_bytes(b"jpg2")
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["products"]["保温杯"]["reference_images"] = [
-            "products/refs/保温杯_1.jpg",
-            "products/refs/保温杯_2.jpg",
-        ]
+        mutate_project_json(
+            project_path,
+            lambda p: p["products"]["保温杯"].__setitem__(
+                "reference_images", ["products/refs/保温杯_1.jpg", "products/refs/保温杯_2.jpg"]
+            ),
+        )
         fake_generator = FakeGenerator(project_path)
 
-        use_project_manager(monkeypatch, fake_pm)
+        use_project_manager(monkeypatch, pm)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, image_max_reference_images=1))
 
         with pytest.raises(ImageCapabilityError) as exc:

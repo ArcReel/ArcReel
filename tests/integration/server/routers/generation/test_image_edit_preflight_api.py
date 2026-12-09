@@ -13,6 +13,8 @@ from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.catalog import query as catalog_query
 from lib.custom_provider import make_provider_id
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+from lib.generation.generation_queue import GenerationQueue
+from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
@@ -22,36 +24,13 @@ from tests.catalog_support import install_catalog, with_entry_facts
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 
 
-class _FakeQueue:
-    def __init__(self) -> None:
-        self.calls: list[dict[str, Any]] = []
-
-    async def enqueue_task(self, **kwargs: Any) -> dict[str, Any]:
-        self.calls.append(kwargs)
-        return {"task_id": f"task-{len(self.calls)}", "deduped": False}
-
-
-class _FakePM:
-    def __init__(self, project_path: Path) -> None:
-        self.project_path = project_path
-        self.project = json.loads((project_path / "project.json").read_text(encoding="utf-8"))
-
-    def load_project(self, project_name: str) -> dict[str, Any]:
-        del project_name
-        return self.project
-
-    def get_project_path(self, project_name: str) -> Path:
-        del project_name
-        return self.project_path
-
-
-def _seed_project(tmp_path: Path, **project_overrides: Any) -> Path:
-    project_path = tmp_path / "projects" / "demo"
+def _seed_project(tmp_path: Path, project_name: str = "demo", **project_overrides: Any) -> Path:
+    project_path = tmp_path / "projects" / project_name
     for subdir in ("characters", "scripts", "source", "drafts/episode_1"):
         (project_path / subdir).mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (4, 4)).save(project_path / "characters" / "Alice.png")
     project: dict[str, Any] = {
-        "name": "demo",
+        "name": project_name,
         "title": "Demo",
         "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
         "content_mode": "narration",
@@ -81,18 +60,18 @@ def _build_app(
     monkeypatch: pytest.MonkeyPatch,
     session_factory,
     set_error_handler_sessions,
-    project_path: Path,
-    queue: _FakeQueue,
-) -> FastAPI:
+    data_root: Path,
+) -> tuple[FastAPI, GenerationQueue]:
     bind_session_factory(monkeypatch, session_factory)
     set_error_handler_sessions(session_factory)
-    use_project_manager(monkeypatch, _FakePM(project_path))
+    use_project_manager(monkeypatch, ProjectManager(data_root))
+    queue = GenerationQueue(session_factory=session_factory)
     use_generation_queue(monkeypatch, queue)
     app = FastAPI()
     register_error_handlers(app)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return app
+    return app, queue
 
 
 class TestEditImagePreflightIntegration:
@@ -104,9 +83,8 @@ class TestEditImagePreflightIntegration:
         concurrent_session_factory,
         set_error_handler_sessions,
     ) -> None:
-        project_path = _seed_project(tmp_path, default_image_backend="ark/retired-image-model")
-        queue = _FakeQueue()
-        app = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, project_path, queue)
+        _seed_project(tmp_path, default_image_backend="ark/retired-image-model")
+        app, queue = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, tmp_path)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.post(
@@ -117,7 +95,7 @@ class TestEditImagePreflightIntegration:
 
         assert resp.status_code == 400, resp.text
         assert "re-select a model" in resp.json()["detail"]
-        assert queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     @pytest.mark.asyncio
     async def test_builtin_model_lacking_i2i_returns_400_missing_i2i(
@@ -136,9 +114,8 @@ class TestEditImagePreflightIntegration:
                 image_to_image=False,
             ),
         )
-        project_path = _seed_project(tmp_path, default_image_backend="ark/doubao-seedream-4-5-251128")
-        queue = _FakeQueue()
-        app = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, project_path, queue)
+        _seed_project(tmp_path, default_image_backend="ark/doubao-seedream-4-5-251128")
+        app, queue = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, tmp_path)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.post(
@@ -149,7 +126,7 @@ class TestEditImagePreflightIntegration:
 
         assert resp.status_code == 400, resp.text
         assert "does not support image-to-image" in resp.json()["detail"]
-        assert queue.calls == []
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     @pytest.mark.asyncio
     async def test_builtin_i2i_model_without_credentials_enqueues(
@@ -159,9 +136,8 @@ class TestEditImagePreflightIntegration:
         concurrent_session_factory,
         set_error_handler_sessions,
     ) -> None:
-        project_path = _seed_project(tmp_path, default_image_backend="ark/doubao-seedream-4-5-251128")
-        queue = _FakeQueue()
-        app = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, project_path, queue)
+        _seed_project(tmp_path, default_image_backend="ark/doubao-seedream-4-5-251128")
+        app, queue = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, tmp_path)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.post(
@@ -170,8 +146,9 @@ class TestEditImagePreflightIntegration:
             )
 
         assert resp.status_code == 200, resp.text
-        assert len(queue.calls) == 1
-        assert queue.calls[0]["provider_id"] == "ark"
+        tasks = (await queue.list_tasks(project_name="demo"))["items"]
+        assert len(tasks) == 1
+        assert tasks[0]["provider_id"] == "ark"
 
     @pytest.mark.asyncio
     async def test_custom_provider_i2i_allowed_and_t2i_only_rejected(
@@ -213,26 +190,30 @@ class TestEditImagePreflightIntegration:
             await session.commit()
             provider_id = make_provider_id(provider.id)
 
-        ok_path = _seed_project(tmp_path / "ok", image_provider_i2i=f"{provider_id}/custom-edit-model")
-        ok_queue = _FakeQueue()
-        ok_app = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, ok_path, ok_queue)
+        _seed_project(tmp_path / "ok", project_name="demo-ok", image_provider_i2i=f"{provider_id}/custom-edit-model")
+        ok_app, ok_queue = _build_app(
+            monkeypatch, concurrent_session_factory, set_error_handler_sessions, tmp_path / "ok"
+        )
         async with AsyncClient(transport=ASGITransport(app=ok_app), base_url="http://test") as ok_client:
             ok_resp = await ok_client.post(
-                "/api/v1/projects/demo/edit/image",
+                "/api/v1/projects/demo-ok/edit/image",
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "换发色"},
             )
         assert ok_resp.status_code == 200, ok_resp.text
-        assert ok_queue.calls[0]["provider_id"] == provider_id
+        ok_tasks = (await ok_queue.list_tasks(project_name="demo-ok"))["items"]
+        assert len(ok_tasks) == 1
+        assert ok_tasks[0]["provider_id"] == provider_id
 
-        bad_path = _seed_project(tmp_path / "bad", image_provider_i2i=f"{provider_id}/custom-t2i-only")
-        bad_queue = _FakeQueue()
-        bad_app = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, bad_path, bad_queue)
+        _seed_project(tmp_path / "bad", project_name="demo-bad", image_provider_i2i=f"{provider_id}/custom-t2i-only")
+        bad_app, bad_queue = _build_app(
+            monkeypatch, concurrent_session_factory, set_error_handler_sessions, tmp_path / "bad"
+        )
         async with AsyncClient(transport=ASGITransport(app=bad_app), base_url="http://test") as bad_client:
             bad_resp = await bad_client.post(
-                "/api/v1/projects/demo/edit/image",
+                "/api/v1/projects/demo-bad/edit/image",
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "换发色"},
                 headers={"Accept-Language": "en"},
             )
         assert bad_resp.status_code == 400, bad_resp.text
         assert "does not support image-to-image" in bad_resp.json()["detail"]
-        assert bad_queue.calls == []
+        assert (await bad_queue.list_tasks(project_name="demo-bad"))["items"] == []

@@ -5,7 +5,6 @@ import asyncio
 import json
 import tempfile
 import threading
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,88 +105,57 @@ class _FakeGenerator:
         return {"versions": [{"version": 2, "created_at": "2026-01-01T00:00:00Z"}]}
 
 
-class _FakePM:
-    def __init__(self, project_path: Path):
-        self.project_path = project_path
-        self.project = {
-            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-            "episodes": [{"episode": 1, "script_file": "episode_1.json"}],
-            "generation_mode": "storyboard",
-            "content_mode": "narration",
-            "image_provider_i2i": "gemini-aistudio/gemini-image",
-            "characters": {
-                "Alice": {
-                    "character_sheet": "characters/Alice.png",
-                    "description": "少女剑客",
-                    "image_prompt": "原始角色 prompt",
-                }
-            },
-            "scenes": {"祠堂": {"scene_sheet": "", "description": "祠堂"}},
-            "props": {},
-            "products": {},
-        }
-        self.script = {
-            "episode": 1,
-            "content_mode": "narration",
-            "segments": [
-                {
-                    "segment_id": "E1S01",
-                    "image_prompt": {
-                        "scene": "山道",
-                        "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                    },
-                    "generated_assets": {"storyboard_image": "storyboards/scene_E1S01_first.png"},
+def _seed_edit_project(
+    tmp_path: Path,
+    *,
+    project_overrides: dict | None = None,
+    script_overrides: dict | None = None,
+    register_artifacts: bool = True,
+) -> tuple[ProjectManager, Path]:
+    project_path = _prepare_files(tmp_path)
+    project = {
+        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+        "episodes": [{"episode": 1, "script_file": "episode_1.json"}],
+        "generation_mode": "storyboard",
+        "content_mode": "narration",
+        "image_provider_i2i": "gemini-aistudio/gemini-image",
+        "characters": {
+            "Alice": {
+                "character_sheet": "characters/Alice.png",
+                "description": "少女剑客",
+                "image_prompt": "原始角色 prompt",
+            }
+        },
+        "scenes": {"祠堂": {"scene_sheet": "", "description": "祠堂"}},
+        "props": {},
+        "products": {},
+    }
+    if project_overrides:
+        project.update(project_overrides)
+    script = {
+        "episode": 1,
+        "content_mode": "narration",
+        "segments": [
+            {
+                "segment_id": "E1S01",
+                "image_prompt": {
+                    "scene": "山道",
+                    "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
                 },
-                {"segment_id": "E1S02", "generated_assets": {}},
-            ],
-        }
-        self.project_commits = 0
-        self.script_commits = []
-
-    def sync_disk(self):
-        """把内存态项目与剧本落盘——产物清单按磁盘上的真实项目做比对。"""
-
-        (self.project_path / "scripts").mkdir(parents=True, exist_ok=True)
-        (self.project_path / "project.json").write_text(json.dumps(self.project), encoding="utf-8")
-        (self.project_path / "scripts" / "episode_1.json").write_text(json.dumps(self.script), encoding="utf-8")
-
-    def register_artifacts(self):
-        """把已落盘的资产图与分镜图登记进产物清单——未登记的产物不被编辑准入。"""
-
-        self.sync_disk()
-        register_current_artifact_if_provable(self.project_path, ArtifactKey.asset_sheet("character", "Alice"))
-        register_current_artifact_if_provable(self.project_path, ArtifactKey.episode_storyboard(1, "E1S01"))
-
-    def load_project(self, project_name):
-        self.sync_disk()
-        return self.project
-
-    def get_project_path(self, project_name):
-        return self.project_path
-
-    def load_script(self, project_name, script_file):
-        self.sync_disk()
-        return self.script
-
-    def update_project(self, project_name, mutate_fn, *, on_commit=None):
-        mutate_fn(self.project)
-        self.project_commits += 1
-        self.sync_disk()
-        if on_commit is not None:
-            on_commit(self.project_path / "project.json")
-
-    @contextmanager
-    def locked_script(self, project_name, script_filename, *, validate=True, on_commit=None):
-        yield self.script
-        self.script_commits.append(script_filename)
-        self.sync_disk()
-        if on_commit is not None:
-            on_commit(self.project_path / "scripts" / script_filename)
-
-    def _set_scene_asset_in_script(self, script, scene_id, asset_type, asset_path):
-        item = next(segment for segment in script["segments"] if segment["segment_id"] == scene_id)
-        item.setdefault("generated_assets", {})[asset_type] = asset_path
-        return item
+                "generated_assets": {"storyboard_image": "storyboards/scene_E1S01_first.png"},
+            },
+            {"segment_id": "E1S02", "generated_assets": {}},
+        ],
+    }
+    if script_overrides:
+        script.update(script_overrides)
+    (project_path / "scripts").mkdir(parents=True, exist_ok=True)
+    (project_path / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    (project_path / "scripts" / "episode_1.json").write_text(json.dumps(script), encoding="utf-8")
+    if register_artifacts:
+        register_current_artifact_if_provable(project_path, ArtifactKey.asset_sheet("character", "Alice"))
+        register_current_artifact_if_provable(project_path, ArtifactKey.episode_storyboard(1, "E1S01"))
+    return ProjectManager(tmp_path), project_path
 
 
 def _prepare_files(tmp_path: Path) -> Path:
@@ -199,16 +167,11 @@ def _prepare_files(tmp_path: Path) -> Path:
     return project_path
 
 
-def _patch_common(monkeypatch, fake_pm, fake_generator, *, resolution=None, register_artifacts=True):
-    """替换项目管理器与 generation context 解析缝：ctx.generator 即 fake_generator，
+def _patch_common(monkeypatch, pm: ProjectManager, fake_generator, *, resolution=None):
+    """绑定真实项目管理器与 generation context 解析缝：ctx.generator 即 fake_generator，
     image lane 携带指定 resolution。断言编辑恒声明 i2i 槽（generation_type == "i2i"）。"""
-    if isinstance(fake_pm, _FakePM):
-        if register_artifacts:
-            fake_pm.register_artifacts()
-        else:
-            fake_pm.sync_disk()
-        fake_generator.project_path = fake_pm.project_path
-    use_project_manager(monkeypatch, fake_pm)
+    fake_generator.project_path = pm.get_project_path("demo")
+    use_project_manager(monkeypatch, pm)
 
     async def _fake_resolve(project_name, payload, *, project, image=None, **_kwargs):
         assert image is not None
@@ -598,11 +561,9 @@ class TestExecuteImageEditTask:
         assert adapter.get_entry(source_key).basis_digest == expected_basis.digest
 
     async def test_storyboard_edit_rejects_an_unbound_script_before_provider(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project["episodes"] = []
+        pm, _project_path = _seed_edit_project(tmp_path, project_overrides={"episodes": []}, register_artifacts=False)
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator, register_artifacts=False)
+        _patch_common(monkeypatch, pm, fake_generator)
 
         with pytest.raises(ValueError, match="not bound"):
             await execute_image_edit_task(
@@ -635,18 +596,17 @@ class TestExecuteImageEditTask:
         tmp_path,
         monkeypatch,
     ):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project.update(
-            {
+        pm, _project_path = _seed_edit_project(
+            tmp_path,
+            project_overrides={
                 "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "generation_mode": "storyboard",
                 "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
-            }
+            },
+            script_overrides={"episode": 1},
         )
-        fake_pm.script["episode"] = 1
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
         resource_id = "Alice" if resource_type == "character" else "E1S01"
         artifact_path = "characters/Alice.png" if resource_type == "character" else "storyboards/scene_E1S01_first.png"
         expected_key = (
@@ -722,18 +682,17 @@ class TestExecuteImageEditTask:
         tmp_path,
         monkeypatch,
     ):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        fake_pm.project.update(
-            {
+        pm, _project_path = _seed_edit_project(
+            tmp_path,
+            project_overrides={
                 "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "generation_mode": "storyboard",
                 "episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}],
-            }
+            },
+            script_overrides={"episode": 1},
         )
-        fake_pm.script["episode"] = 1
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
         resource_id = "Alice" if resource_type == "character" else "E1S01"
         expected_key = (
             ArtifactKey.asset_sheet("character", resource_id)
@@ -804,10 +763,9 @@ class TestExecuteImageEditTask:
         assert fake_generator.image_calls == []
 
     async def test_character_edit_uses_current_image_as_sole_reference(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, _project_path = _seed_edit_project(tmp_path)
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
 
         result = await execute_image_edit_task(
             "demo",
@@ -825,9 +783,9 @@ class TestExecuteImageEditTask:
         assert call["source"] == IMAGE_EDIT_VERSION_SOURCE
         assert call["resource_type"] == "characters"
         assert fake_generator.tracked == [{"resource_type": "characters", "resource_id": "Alice", "prompt": ""}]
-        assert fake_pm.project_commits == 1
-        assert fake_pm.project["characters"]["Alice"]["character_sheet"] == "characters/Alice.png"
-        assert fake_pm.project["characters"]["Alice"]["image_prompt"] == "原始角色 prompt"
+        saved_project = pm.load_project("demo")
+        assert saved_project["characters"]["Alice"]["character_sheet"] == "characters/Alice.png"
+        assert saved_project["characters"]["Alice"]["image_prompt"] == "原始角色 prompt"
 
         assert result["resource_type"] == "characters"
         assert result["resource_id"] == "Alice"
@@ -836,10 +794,9 @@ class TestExecuteImageEditTask:
 
     async def test_reference_snapshot_is_cleaned_when_cancelled_while_preparing(self, tmp_path, monkeypatch):
         """取消落在线程里准备底图快照的那一程：快照建好后照样回收，不调供应商。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, _project_path = _seed_edit_project(tmp_path)
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
         freezing = threading.Event()
         release = threading.Event()
         snapshots: list[Path] = []
@@ -870,10 +827,9 @@ class TestExecuteImageEditTask:
         assert fake_generator.image_calls == []
 
     async def test_storyboard_edit_reads_pointer_writes_canonical(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, _project_path = _seed_edit_project(tmp_path)
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
 
         result = await execute_image_edit_task(
             "demo",
@@ -887,16 +843,16 @@ class TestExecuteImageEditTask:
         assert fake_generator.reference_bytes == [b"png"]
         assert not Path(call["reference_images"][0]).exists()  # noqa: ASYNC240 -- 测试内本地小文件读写/断言，不在生产事件循环上
         assert call["resource_type"] == "storyboards"
-        assert fake_pm.script_commits == ["episode_1.json"]
-        assert fake_pm.script["segments"][0]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S01.png"
+        saved_script = pm.load_script("demo", "episode_1.json")
+        assert saved_script["segments"][0]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S01.png"
         assert result["file_path"] == "storyboards/scene_E1S01.png"
 
     async def test_provider_changed_since_claim_is_raised_before_the_provider_call(self, tmp_path, monkeypatch):
         """执行入口解析出的 i2i 供应商与认领槽不一致：不补登旧图、不调供应商，交给 worker 改记录并回队。"""
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, project_path = _seed_edit_project(tmp_path)
+        before_project = (project_path / "project.json").read_text(encoding="utf-8")
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
 
         with pytest.raises(DispatchProviderChanged) as caught:
             await execute_image_edit_task(
@@ -909,38 +865,38 @@ class TestExecuteImageEditTask:
         assert (caught.value.claimed_provider_id, caught.value.actual_provider_id) == ("openai", "gemini-aistudio")
         assert fake_generator.image_calls == []
         assert fake_generator.tracked == []
-        assert fake_pm.project_commits == 0
+        assert (project_path / "project.json").read_text(encoding="utf-8") == before_project
 
     async def test_no_current_image_raises(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, project_path = _seed_edit_project(tmp_path)
+        before_project = (project_path / "project.json").read_text(encoding="utf-8")
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
 
         with pytest.raises(ValueError, match="no current image"):
             await execute_image_edit_task("demo", "祠堂", {"resource_type": "scene", "prompt": "x"})
         assert fake_generator.image_calls == []
-        assert fake_pm.project_commits == 0
+        assert (project_path / "project.json").read_text(encoding="utf-8") == before_project
 
     async def test_backend_failure_skips_writeback(self, tmp_path, monkeypatch):
         """失败零损失：backend 抛错时不写回资源字段（current 图指针由 MediaGenerator 保证不触碰）。
         旧图基线登记先于 backend 调用发生，与成败无关、不因失败回滚，不在本用例断言范围。
         """
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, project_path = _seed_edit_project(tmp_path)
+        before_project = (project_path / "project.json").read_text(encoding="utf-8")
+        before_script = (project_path / "scripts" / "episode_1.json").read_text(encoding="utf-8")
         fake_generator = _FakeGenerator(fail=True)
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
 
         with pytest.raises(RuntimeError, match="backend boom"):
             await execute_image_edit_task("demo", "Alice", {"resource_type": "character", "prompt": "x"})
-        assert fake_pm.project_commits == 0
-        assert fake_pm.script_commits == []
+        assert (project_path / "project.json").read_text(encoding="utf-8") == before_project
+        assert (project_path / "scripts" / "episode_1.json").read_text(encoding="utf-8") == before_script
 
     async def test_invalid_payload_rejected(self, tmp_path, monkeypatch):
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
+        pm, _project_path = _seed_edit_project(tmp_path)
         fake_generator = _FakeGenerator()
-        _patch_common(monkeypatch, fake_pm, fake_generator)
+        _patch_common(monkeypatch, pm, fake_generator)
 
         with pytest.raises(ValueError, match="resource_type"):
             await execute_image_edit_task("demo", "g1", {"resource_type": "grid", "prompt": "x"})
@@ -1035,9 +991,8 @@ class TestImageEditEventMapping:
         from lib.project.project_change_hints import register_project_change_batch_listener
         from server.services.tasks import generation_tasks
 
-        project_path = _prepare_files(tmp_path)
-        fake_pm = _FakePM(project_path)
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = _seed_edit_project(tmp_path)
+        use_project_manager(monkeypatch, pm)
 
         delivered: list[dict] = []
         unregister = register_project_change_batch_listener(

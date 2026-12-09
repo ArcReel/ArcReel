@@ -84,7 +84,11 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, db_
 
     pm = ProjectManager(tmp_path)
     use_project_manager(monkeypatch, pm)
-    use_generation_queue(monkeypatch, GenerationQueue(session_factory=db_factory))
+    real_queue = GenerationQueue(session_factory=db_factory)
+    import asyncio
+
+    asyncio.run(real_queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60.0))
+    use_generation_queue(monkeypatch, real_queue)
     use_reference_projection(monkeypatch, _projection_with_durations([3, 6, 9]))
 
     app = FastAPI()
@@ -1180,6 +1184,7 @@ def _patch_batch_admission(
     active_tasks: list[dict[str, object]] | None = None,
     quote_amount: float | None = None,
     fail_enqueue_after: int | None = None,
+    use_real_queue: bool = False,
 ) -> list[dict[str, object]]:
     """把整批准入判定的当前状态查询接到进程内替身，返回入队记录。
 
@@ -1206,10 +1211,13 @@ def _patch_batch_admission(
         )
 
     use_reference_projection(monkeypatch, _projection_with_durations(durations))
-    use_active_tasks_lookup(monkeypatch, _no_active)
+    if not use_real_queue or active_tasks is not None:
+        use_active_tasks_lookup(monkeypatch, _no_active)
     monkeypatch.setattr(admission_mod, "quote_video_request", _quote)
 
     enqueued: list[dict[str, object]] = []
+    if use_real_queue:
+        return enqueued
 
     async def _enqueue_task_only(**kwargs):
         if fail_enqueue_after is not None and len(enqueued) >= fail_enqueue_after:
@@ -1250,25 +1258,44 @@ def test_generate_batch_creates_the_whole_task_set_in_one_admission(
 
 
 def test_generate_batch_keeps_created_tasks_when_the_enqueue_is_interrupted(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch, db_factory
 ) -> None:
     """入队中断不撤销已创建的任务：它们是准入通过的完整付费单元，照常执行。
 
     没轮到的 unit 逐 ID 报出来，界面据此只释放它自己的占用标记。
     """
+    import sqlite3
+
+    from sqlalchemy import event
 
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
-    enqueued = _patch_batch_admission(monkeypatch, durations=[3, 6, 9], fail_enqueue_after=1)
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], use_real_queue=True)
 
-    resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
+    task_inserts = 0
+    sync_engine = db_factory.kw["bind"].sync_engine
+
+    def _fail_second_task_insert(_conn, _cursor, statement, _parameters, _context, _executemany):
+        nonlocal task_inserts
+        if "INSERT INTO tasks" in statement:
+            task_inserts += 1
+            if task_inserts == 2:
+                raise sqlite3.OperationalError("simulated storage failure on second enqueue")
+
+    event.listen(sync_engine, "before_cursor_execute", _fail_second_task_insert)
+    try:
+        resp = reference_videos_client.post(BATCH_ENDPOINT, json={})
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _fail_second_task_insert)
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["decision"] == "admitted"
-    assert [call["resource_id"] for call in enqueued] == [first]
-    assert body["task_ids"] == ["task-1"]
-    assert body["task_ids_by_unit"] == {first: "task-1"}
+    tasks = _list_queued_tasks(db_factory)
+    assert len(tasks) == 1
+    assert tasks[0]["resource_id"] == first
+    assert body["task_ids"] == [tasks[0]["task_id"]]
+    assert body["task_ids_by_unit"] == {first: tasks[0]["task_id"]}
     assert [entry["unit_id"] for entry in body["enqueue_failures"]] == [second]
     problem = body["enqueue_failures"][0]["problem"]
     assert problem["code"] == "generation_enqueue_interrupted"
@@ -1535,27 +1562,25 @@ def test_generate_batch_partial_consent_still_creates_nothing(
 
 
 def test_generate_batch_repeating_an_admitted_request_reports_dedup(
-    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch, db_factory
 ) -> None:
-    """重复提交不产生第二批任务：队列去重命中即如实报告。"""
+    """重复提交不产生第二批任务：真实 SQLite 队列去重命中即如实报告。"""
 
-    _seed_unit(reference_videos_client)
-    _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
-    created: list[str] = []
-
-    async def _enqueue_task_only(**kwargs):
-        deduped = bool(created)
-        created.append(str(kwargs["resource_id"]))
-        return {"task_id": "task-1", "deduped": deduped}
-
-    monkeypatch.setattr("lib.generation.generation_queue_client.enqueue_task_only", _enqueue_task_only)
+    unit_id = _seed_unit(reference_videos_client)
+    # Bypass active-task admission check on the second call so the real GenerationQueue dedup path runs.
+    _patch_batch_admission(monkeypatch, durations=[3, 6, 9], active_tasks=[], use_real_queue=True)
 
     first = reference_videos_client.post(BATCH_ENDPOINT, json={})
     second = reference_videos_client.post(BATCH_ENDPOINT, json={})
 
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
     assert first.json()["deduped"] is False
     assert second.json()["deduped"] is True
-    assert first.json()["task_ids"] == second.json()["task_ids"] == ["task-1"]
+    tasks = _list_queued_tasks(db_factory)
+    assert len(tasks) == 1
+    assert tasks[0]["resource_id"] == unit_id
+    assert first.json()["task_ids"] == second.json()["task_ids"] == [tasks[0]["task_id"]]
 
 
 def test_generate_batch_rejects_an_empty_selection(reference_videos_client: TestClient) -> None:

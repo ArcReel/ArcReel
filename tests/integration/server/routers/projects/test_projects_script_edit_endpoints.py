@@ -367,16 +367,22 @@ class TestScriptPatchEndpoints:
                 == 404
             )
 
-            # Corrupted shots container fails loud without wiping
+            # Corrupted shots container fails loud with exact 422 without wiping
             bad_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-            bad_raw = json.dumps({"episode": 1, "content_mode": "ad", "shots": "corrupted"}, ensure_ascii=False)
-            bad_path.write_text(bad_raw, encoding="utf-8")
-            bad = client.patch(
-                "/api/v1/projects/demo/script-shots/E1S01",
-                json={"script_file": "episode_1.json", "updates": {"duration_seconds": 6}},
-            )
-            assert bad.status_code in (400, 422)
-            assert bad_path.read_text(encoding="utf-8") == bad_raw
+            for bad_shots, target_id in (
+                ("corrupted", "E1S01"),
+                ([{"shot_id": "a"}, 42], "a"),
+                ([{"shot_id": 7}], "E1S01"),
+                ([{"shot_id": "a"}, {"shot_id": "a"}], "a"),
+            ):
+                bad_raw = json.dumps({"episode": 1, "content_mode": "ad", "shots": bad_shots}, ensure_ascii=False)
+                bad_path.write_text(bad_raw, encoding="utf-8")
+                bad = client.patch(
+                    f"/api/v1/projects/demo/script-shots/{target_id}",
+                    json={"script_file": "episode_1.json", "updates": {"duration_seconds": 6}},
+                )
+                assert bad.status_code == 422
+                assert bad_path.read_text(encoding="utf-8") == bad_raw
 
     @pytest.mark.parametrize(
         ("content_mode", "endpoint", "script", "request_body"),
