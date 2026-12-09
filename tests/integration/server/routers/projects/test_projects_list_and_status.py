@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from typing import Any
 from unittest.mock import Mock
 
 import httpx2
@@ -18,6 +19,7 @@ from tests.integration.lib.artifacts.test_content_digest_currency import _count_
 from tests.integration.lib.project.test_project_summary import (
     _make_project,
     _plan_one_episode,
+    _register_produced_artifacts,
     _valid_video_unit,
     _write_artifact,
     _write_registered_script,
@@ -54,18 +56,10 @@ class _RecordingSummaries(WorkflowStateService):
         self.last_preloaded_scripts: dict | None = None
         self.currencies: list[str] = []
 
-    def get_project_summary(
-        self, name, *, preloaded_scripts=None, currency="verified", project=None, detail_scripts=None
-    ) -> ProjectSummary:
-        self.last_preloaded_scripts = preloaded_scripts
-        self.currencies.append(currency)
-        return super().get_project_summary(
-            name,
-            preloaded_scripts=preloaded_scripts,
-            currency=currency,
-            project=project,
-            detail_scripts=detail_scripts,
-        )
+    def get_project_summary(self, project_name: str, **kwargs: Any) -> ProjectSummary:
+        self.last_preloaded_scripts = kwargs.get("preloaded_scripts")
+        self.currencies.append(str(kwargs.get("currency", "verified")))
+        return super().get_project_summary(project_name, **kwargs)
 
 
 class _GatedSummaries(WorkflowStateService):
@@ -77,10 +71,10 @@ class _GatedSummaries(WorkflowStateService):
         self.started = asyncio.Event()
         self.gate = threading.Event()
 
-    def get_project_summary(self, name, **kwargs) -> ProjectSummary:
+    def get_project_summary(self, project_name: str, **kwargs: Any) -> ProjectSummary:
         self._loop.call_soon_threadsafe(self.started.set)
         self.gate.wait()
-        summary = super().get_project_summary(name, **kwargs)
+        summary = super().get_project_summary(project_name, **kwargs)
         return summary.model_copy(update={"needs_repair": True, "repair_reason": "scripts/episode_1.json"})
 
 
@@ -100,18 +94,27 @@ def _seed_ready_project(tmp_path):
         "ready",
         episodes=[{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
         characters={"阿岚": {"description": "主角"}},
-        scripts={
-            "episode_1.json": {
-                "episode": 1,
-                "title": "第一集",
-                "content_mode": "drama",
-                "scenes": [{"scene_id": "001", "duration_seconds": 8, "characters_in_scene": []}],
-            }
+    )
+    _write_artifact(project_dir, "storyboards/scene_E1S01.png")
+    _write_registered_script(
+        project_dir,
+        {
+            "episode": 1,
+            "title": "第一集",
+            "content_mode": "drama",
+            "scenes": [
+                {
+                    "scene_id": "E1S01",
+                    "duration_seconds": 8,
+                    "characters_in_scene": [],
+                    "image_prompt": "p",
+                    "video_prompt": "v",
+                    "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
+                }
+            ],
         },
     )
-    sb = project_dir / "storyboards" / "scene_E1S01.png"
-    sb.parent.mkdir(parents=True, exist_ok=True)
-    sb.write_bytes(b"png")
+    _register_produced_artifacts(project_dir)
     return pm, project_dir
 
 
@@ -167,8 +170,10 @@ class TestProjectsRouter:
             assert episode["item_count"] == 1
             assert episode["duration_seconds"] == 8
             assert "scenes_count" not in episode
-            assert episode["storyboards"]["total"] == 1
-            assert episode["videos"]["total"] == 1
+            assert episode["script_status"] == "generated"
+            assert episode["status"] == "in_production"
+            assert episode["storyboards"] == {"total": 1, "available": 1, "stale": 1}
+            assert episode["videos"] == {"total": 1, "available": 0, "stale": 0}
 
             script = next(iter(body["scripts"].values()))
             assert "duration_seconds" not in script

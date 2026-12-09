@@ -142,6 +142,7 @@ class TestProjectsRouter:
                 },
             )
             assert resp.status_code == 200
+            assert resp.json()["project"]["model_settings"] == {"gemini-aistudio/veo-3.1": {"resolution": "1080p"}}
             stored = pm.load_project("ready")
             assert stored["character_voice_binding"] == "reference_audio"
             assert stored["speech_rate_units_per_second"] == 6.5

@@ -36,6 +36,9 @@ class TestProjectsRouter:
                 },
             )
             assert tpl.status_code == 200
+            assert tpl.json()["project"]["model_settings"] == {
+                "gemini-aistudio/veo-3.1-lite-generate-preview": {"resolution": "720p"}
+            }
             data = pm.load_project("tpl-1")
             assert data["style_template_id"] == "live_premium_drama"
             assert "真人电视剧" in data["style"] or "精品短剧" in data["style"]
