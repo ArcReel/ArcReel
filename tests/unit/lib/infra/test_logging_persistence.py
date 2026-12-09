@@ -160,7 +160,7 @@ def test_disabled_env_accepts_aliases(isolated_log_dir: Path, monkeypatch: pytes
 def isolated_data_dir(tmp_path: Path, isolated_log_dir: Path) -> Path:
     """数据根为 tmp_path/data，旧日志位置为 tmp_path/root/logs（代码目录下的 ``logs``，
     Docker 旧卷挂载点同此），经 ``legacy_dir`` 传给迁移。"""
-    (tmp_path / "data").mkdir()
+    (tmp_path / "data").mkdir(exist_ok=True)
     (tmp_path / "root").mkdir()
     return tmp_path
 

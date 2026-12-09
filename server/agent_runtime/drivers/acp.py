@@ -1614,7 +1614,7 @@ class AcpEngineDriver:
         state_dir: str | None = None,
         cli_args: Sequence[str] | None = None,
     ) -> EngineAuthProbe:
-        data_root = DataRootLayout.current().root
+        data_root = (await asyncio.to_thread(DataRootLayout.current)).root
         target_cli = (cli_path or "").strip() or self._default_cli_path
         literal_args: list[str] = list(cli_args) if cli_args is not None else []
         try:
@@ -1801,7 +1801,7 @@ class AcpEngineDriver:
         cli_path: str | None = None,
         state_dir: str | None = None,
     ) -> OAuthLoginStart:
-        data_root = DataRootLayout.current().root
+        data_root = (await asyncio.to_thread(DataRootLayout.current)).root
         try:
             resolved = await asyncio.to_thread(
                 resolve_cli_executable,

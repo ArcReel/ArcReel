@@ -47,10 +47,15 @@ class AppDataDirStore:
     the filesystem until production code actually accesses the data root.
     """
 
-    def __init__(self, explicit_dir: Path | None = None) -> None:
+    def __init__(self, explicit_dir: Path | None = None, *, project_root: Path | None = None) -> None:
         self._lock = threading.RLock()
         self._explicit_dir = explicit_dir
         self._cached_path: Path | None = None
+        if explicit_dir is not None:
+            root = PROJECT_ROOT if project_root is None else project_root
+            path = explicit_dir if explicit_dir.is_absolute() else root / explicit_dir
+            path.mkdir(parents=True, exist_ok=True)
+            self._cached_path = path.resolve()
 
     def resolve(self, *, project_root: Path | None = None) -> Path:
         root = PROJECT_ROOT if project_root is None else project_root
