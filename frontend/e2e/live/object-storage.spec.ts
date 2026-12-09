@@ -40,14 +40,14 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
   await dialog.getByLabel("Access Key ID").fill("AKIA_LIVE_E2E_0001");
   await dialog.getByLabel("Secret Access Key").fill(secretKey);
 
-  const saveReply = page.waitForResponse(
-    (resp) => resp.request().method() === "PUT" && new URL(resp.url()).pathname === `${API}/object-storage/connection`,
-  );
-  await dialog.getByRole("button", { name: "保存" }).click();
-  expect((await saveReply).ok()).toBe(true);
-  await expect(dialog).toBeHidden();
-
   try {
+    const saveReply = page.waitForResponse(
+      (resp) => resp.request().method() === "PUT" && new URL(resp.url()).pathname === `${API}/object-storage/connection`,
+    );
+    await dialog.getByRole("button", { name: "保存" }).click();
+    expect((await saveReply).ok()).toBe(true);
+    await expect(dialog).toBeHidden();
+
     // 2. Full reload readback: bucket persists, raw secret is never exposed, and object storage target unlocks.
     await page.reload();
     await expect(page.getByText(bucketName)).toBeVisible();
@@ -112,7 +112,9 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
     await expect(targets.getByRole("radio", { name: /^对象存储/ })).toHaveAttribute("aria-disabled", "true");
   } finally {
     // Guarantee shared live backend returns to local storage target with no lingering connection on mid-test failure.
-    await request.put(`${API}/object-storage/new-image-target`, { data: { target: "local" } }).catch(() => {});
-    await request.delete(`${API}/object-storage/connection`).catch(() => {});
+    const resetResp = await request.put(`${API}/object-storage/new-image-target`, { data: { target: "local" } });
+    expect(resetResp.ok(), await resetResp.text()).toBe(true);
+    const delResp = await request.delete(`${API}/object-storage/connection?reset_new_image_target=true`);
+    expect([200, 204, 404], await delResp.text()).toContain(delResp.status());
   }
 });

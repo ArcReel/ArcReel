@@ -158,9 +158,16 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   const sourcePngBytes = readFileSync(PNG);
   const projectName = "live-trash-flow";
   const projectTitle = "回收站闭环项目";
+  const sentinelProjectName = "live-trash-sentinel";
+  const sentinelProjectTitle = "回收站参照项目";
   const characterName = "陈默";
   const characterDesc = "擅长修表的钟表匠，随身携带放大镜。";
   const sseCharacterName = "沈听澜";
+  await post(request, `${API}/projects`, {
+    name: sentinelProjectName,
+    title: sentinelProjectTitle,
+    generation_mode: "storyboard",
+  });
   await seedProjectWithCharacter(request, projectName, projectTitle, characterName, characterDesc);
   await post(request, `${API}/projects/${projectName}/characters`, {
     name: sseCharacterName,
@@ -266,15 +273,9 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await deleteProjectDialog.getByRole("button", { name: "删除项目" }).click();
   expect((await deleteProjectReply).ok()).toBe(true);
 
-  const projectsAfterDeleteReload = page.waitForResponse(
-    (resp) => resp.request().method() === "GET" && new URL(resp.url()).pathname === `${API}/projects` && resp.status() === 200,
-  );
   await page.reload();
-  const projectsAfterDeleteBody = (await (await projectsAfterDeleteReload).json()) as {
-    projects: Array<{ name: string }>;
-  };
-  expect(projectsAfterDeleteBody.projects.some((p) => p.name === projectName)).toBe(false);
-  await expect(page.getByRole("button", { name: "已删除项目" })).toBeVisible();
+  // Wait for a surviving sibling project's card to render so the post-reload project list has definitively loaded.
+  await expect(page.getByRole("link", { name: new RegExp(sentinelProjectTitle) })).toBeVisible();
   await expect(page.getByRole("link", { name: new RegExp(projectTitle) })).toHaveCount(0);
 
   await page.getByRole("button", { name: "已删除项目" }).click();
