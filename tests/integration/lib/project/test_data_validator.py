@@ -533,53 +533,46 @@ class TestDataValidator:
         )
         return validate_episode("demo", "episode_2.json", projects_dir=str(tmp_path / "projects"))
 
-    def test_validate_episode_drama_accepts_valid_utterances(self, tmp_path):
-        result = self._drama_episode_with_scene(
-            tmp_path,
-            {
-                "utterances": [
-                    {"kind": "dialogue", "speaker": "姜月茴", "text": "你来了。"},
-                    {"kind": "voiceover", "speaker": None, "text": "那是命运的开端。"},
-                ]
-            },
-        )
+    @pytest.mark.parametrize(
+        "scene_override",
+        [
+            pytest.param(
+                {
+                    "utterances": [
+                        {"kind": "dialogue", "speaker": "姜月茴", "text": "你来了。"},
+                        {"kind": "voiceover", "speaker": None, "text": "那是命运的开端。"},
+                    ]
+                },
+                id="dialogue_and_voiceover",
+            ),
+            pytest.param(
+                {"utterances": [{"kind": "voiceover", "speaker": "  ", "text": "解说"}]},
+                id="voiceover_blank_speaker",
+            ),
+            pytest.param({"voiceover": ["旧画外音"]}, id="legacy_voiceover"),
+        ],
+    )
+    def test_validate_episode_drama_accepts_valid_utterances(self, tmp_path, scene_override):
+        result = self._drama_episode_with_scene(tmp_path, scene_override)
         assert result.valid
 
-    def test_validate_episode_drama_rejects_non_list_utterances(self, tmp_path):
-        result = self._drama_episode_with_scene(tmp_path, {"utterances": "这不是数组"})
+    @pytest.mark.parametrize(
+        ("utterances", "expected_field"),
+        [
+            pytest.param("这不是数组", "utterances", id="non_list"),
+            pytest.param(
+                [{"kind": "dialogue", "speaker": "", "text": "无主台词"}], "speaker", id="dialogue_no_speaker"
+            ),
+            pytest.param(
+                [{"kind": "voiceover", "speaker": "旁白人", "text": "解说"}], "speaker", id="voiceover_with_speaker"
+            ),
+            pytest.param([{"kind": "voiceover", "speaker": 123, "text": "解说"}], "speaker", id="non_string_speaker"),
+        ],
+    )
+    def test_validate_episode_drama_rejects_invalid_utterances(self, tmp_path, utterances, expected_field):
+        result = self._drama_episode_with_scene(tmp_path, {"utterances": utterances})
         assert not result.valid
-        assert any("utterances" in error for error in result.errors)
-
-    def test_validate_episode_drama_rejects_dialogue_without_speaker(self, tmp_path):
-        result = self._drama_episode_with_scene(
-            tmp_path, {"utterances": [{"kind": "dialogue", "speaker": "", "text": "无主台词"}]}
-        )
-        assert not result.valid
-        assert any("speaker" in error for error in result.errors)
-
-    def test_validate_episode_drama_rejects_voiceover_with_speaker(self, tmp_path):
-        result = self._drama_episode_with_scene(
-            tmp_path, {"utterances": [{"kind": "voiceover", "speaker": "旁白人", "text": "解说"}]}
-        )
-        assert not result.valid
-        assert any("speaker" in error for error in result.errors)
-
-    def test_validate_episode_drama_rejects_non_string_speaker(self, tmp_path):
-        result = self._drama_episode_with_scene(
-            tmp_path, {"utterances": [{"kind": "voiceover", "speaker": 123, "text": "解说"}]}
-        )
-        assert not result.valid
-        assert any("speaker" in error for error in result.errors)
-
-    def test_validate_episode_drama_accepts_voiceover_blank_speaker(self, tmp_path):
-        result = self._drama_episode_with_scene(
-            tmp_path, {"utterances": [{"kind": "voiceover", "speaker": "  ", "text": "解说"}]}
-        )
-        assert result.valid
-
-    def test_validate_episode_drama_legacy_voiceover_tolerated(self, tmp_path):
-        result = self._drama_episode_with_scene(tmp_path, {"voiceover": ["旧画外音"]})
-        assert result.valid
+        assert any(expected_field in error for error in result.errors)
 
     def test_validate_episode_drama_warns_when_speech_overflows_scene(self, tmp_path):
         long_line = "台词" * 60
@@ -655,58 +648,51 @@ class TestDataValidator:
         assert result.valid, result.errors
         assert any("说话时长" in w for w in result.warnings)
 
-    def test_validate_episode_drama_no_warning_when_speech_fits(self, tmp_path):
-        result = self._drama_episode_with_scene(
-            tmp_path,
-            {
-                "duration_seconds": 8,
-                "utterances": [
-                    {"kind": "dialogue", "speaker": "姜月茴", "text": "你来了。"},
-                    {"kind": "voiceover", "speaker": None, "text": "夜色渐深。"},
-                ],
-            },
-        )
+    @pytest.mark.parametrize(
+        "scene_override",
+        [
+            pytest.param(
+                {
+                    "duration_seconds": 8,
+                    "utterances": [
+                        {"kind": "dialogue", "speaker": "姜月茴", "text": "你来了。"},
+                        {"kind": "voiceover", "speaker": None, "text": "夜色渐深。"},
+                    ],
+                },
+                id="fits",
+            ),
+            pytest.param(
+                {"duration_seconds": 30, "utterances": [{"kind": "dialogue", "speaker": "姜月茴", "text": "嗯。"}]},
+                id="far_under_duration",
+            ),
+            pytest.param({"duration_seconds": 8}, id="without_utterances"),
+        ],
+    )
+    def test_validate_episode_drama_no_speech_warning_when_within_budget(self, tmp_path, scene_override):
+        result = self._drama_episode_with_scene(tmp_path, scene_override)
         assert result.valid, result.errors
         assert not any("说话时长" in w for w in result.warnings)
 
-    def test_validate_episode_drama_no_warning_when_speech_far_under_duration(self, tmp_path):
-        result = self._drama_episode_with_scene(
-            tmp_path,
-            {
-                "duration_seconds": 30,
-                "utterances": [{"kind": "dialogue", "speaker": "姜月茴", "text": "嗯。"}],
-            },
-        )
-        assert result.valid, result.errors
-        assert not any("说话时长" in w for w in result.warnings)
-
-    def test_validate_episode_drama_no_speech_warning_without_utterances(self, tmp_path):
-        result = self._drama_episode_with_scene(tmp_path, {"duration_seconds": 8})
-        assert result.valid, result.errors
-        assert not any("说话时长" in w for w in result.warnings)
-
-    def test_validate_episode_drama_accepts_source_text(self, tmp_path):
-        result = self._drama_episode_with_scene(tmp_path, {"source_text": "推门而入，信纸还在桌上。"})
+    @pytest.mark.parametrize(
+        "scene_override",
+        [
+            pytest.param({"source_text": "推门而入，信纸还在桌上。"}, id="with_source_text"),
+            pytest.param({}, id="missing_source_text"),
+            pytest.param({"scene_description": "雨夜天台，阿离背身而立"}, id="with_scene_description"),
+        ],
+    )
+    def test_validate_episode_drama_accepts_optional_text_fields(self, tmp_path, scene_override):
+        result = self._drama_episode_with_scene(tmp_path, scene_override)
         assert result.valid
 
-    def test_validate_episode_drama_accepts_missing_source_text(self, tmp_path):
-        result = self._drama_episode_with_scene(tmp_path, {})
-        assert result.valid
-
-    @pytest.mark.parametrize("field", ["source_text", "scene_description"])
-    def test_validate_episode_drama_rejects_non_string_text_field(self, tmp_path, field):
-        result = self._drama_episode_with_scene(tmp_path, {field: 123})
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [("source_text", 123), ("scene_description", 123), ("source_text", None)],
+    )
+    def test_validate_episode_drama_rejects_non_string_text_field(self, tmp_path, field, value):
+        result = self._drama_episode_with_scene(tmp_path, {field: value})
         assert not result.valid
         assert any(field in error for error in result.errors)
-
-    def test_validate_episode_drama_accepts_scene_description(self, tmp_path):
-        result = self._drama_episode_with_scene(tmp_path, {"scene_description": "雨夜天台，阿离背身而立"})
-        assert result.valid
-
-    def test_validate_episode_drama_rejects_null_source_text(self, tmp_path):
-        result = self._drama_episode_with_scene(tmp_path, {"source_text": None})
-        assert not result.valid
-        assert any("source_text" in error for error in result.errors)
 
     def test_validate_helpers_on_missing_files(self, tmp_path):
         result = validate_project("missing", projects_dir=str(tmp_path / "projects"))
@@ -1821,59 +1807,49 @@ _KIND_TO_MODES = {
     "shots": ("ad", None),
     "video_units": ("narration", "reference_video"),
 }
-_KIND_TO_VALIDATOR = {
-    "segments": "_validate_segments",
-    "scenes": "_validate_scenes",
-    "shots": "_validate_shots",
-    "video_units": "_validate_reference_video_script",
-}
 
 
 class TestDataValidatorSkeletonExhaustiveness:
-    """穷尽性断言：_validate_episode_payload 的骨架→validator 分派覆盖 SKELETONS 全部键。
-
-    第五种骨架加入 SKELETONS（+ 规范解析映射）时，分派 else 分支 fail-loud，此测试逐个报红。
-    """
+    """穷尽性断言：公开 validate_episode 对 SKELETONS 全部骨架均进入对应结构校验。"""
 
     @pytest.mark.parametrize("kind", list(_KIND_TO_MODES))
-    def test_episode_dispatch_covers_every_skeleton_kind(self, kind, tmp_path, monkeypatch):
+    def test_episode_dispatch_covers_every_skeleton_kind(self, kind, tmp_path):
         from lib.script.script_skeleton import SKELETONS
 
         assert set(_KIND_TO_MODES) == set(SKELETONS)
-        assert set(_KIND_TO_VALIDATOR) == set(SKELETONS)
 
         content_mode, gen_mode = _KIND_TO_MODES[kind]
-        called: list[str] = []
-        spied = (*_KIND_TO_VALIDATOR.values(), "_warn_ad_target_duration_drift")
-        for name in spied:
-            monkeypatch.setattr(DataValidator, name, lambda *a, _n=name, **k: called.append(_n))
-
-        project = {"content_mode": content_mode, "products": {}}
-        episode = {"episode": 1, "title": "第一集", "content_mode": content_mode, kind: []}
+        project = _ad_project_payload() if content_mode == "ad" else _project_payload(content_mode)
         if gen_mode:
             project["generation_mode"] = gen_mode
+        project_dir = tmp_path / "projects" / "demo"
+        _write_json(project_dir / "project.json", project)
+        _write_json(
+            project_dir / "scripts" / "episode_1.json",
+            {"episode": 1, "title": "第一集", "content_mode": content_mode, kind: ["not-a-dict"]},
+        )
 
-        validator = DataValidator(projects_dir=str(tmp_path / "projects"))
-        validator._validate_episode_payload(tmp_path, project, episode, [], [])
+        result = DataValidator(projects_dir=str(tmp_path / "projects")).validate_episode("demo", "episode_1.json")
+        assert not result.valid
+        assert result.errors
 
-        assert _KIND_TO_VALIDATOR[kind] in called
+    def test_narration_data_in_scenes_key_is_validated_as_scenes(self, tmp_path):
+        """族内历史形态（narration 数据落 scenes 键）被闸门放行后，按实际 scenes 骨架校验。"""
+        project_dir = tmp_path / "projects" / "demo"
+        _write_json(project_dir / "project.json", _project_payload("narration"))
+        _write_json(
+            project_dir / "scripts" / "episode_1.json",
+            {
+                "episode": 1,
+                "title": "第一集",
+                "content_mode": "narration",
+                "scenes": [{"scene_id": "BAD_ID", "utterances": "not-a-list"}],
+            },
+        )
 
-    def test_narration_data_in_scenes_key_is_validated_as_scenes(self, tmp_path, monkeypatch):
-        """族内历史形态（narration 数据落 scenes 键）被闸门放行后，按剧本实际骨架校验。
-
-        按声明的 segments 分派会去读不存在的数组，scenes 里的数据一条都不受校验。
-        """
-        called: list[str] = []
-        for name in _KIND_TO_VALIDATOR.values():
-            monkeypatch.setattr(DataValidator, name, lambda *a, _n=name, **k: called.append(_n))
-
-        project = {"content_mode": "narration", "products": {}}
-        episode = {"episode": 1, "title": "第一集", "content_mode": "narration", "scenes": []}
-
-        validator = DataValidator(projects_dir=str(tmp_path / "projects"))
-        validator._validate_episode_payload(tmp_path, project, episode, [], [])
-
-        assert called == ["_validate_scenes"]
+        result = DataValidator(projects_dir=str(tmp_path / "projects")).validate_episode("demo", "episode_1.json")
+        assert not result.valid
+        assert any("utterances" in e for e in result.errors)
 
 
 class TestCharacterDerivativesStructure:

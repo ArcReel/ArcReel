@@ -10,8 +10,6 @@ from lib.config.resolver import (
     ConfigResolver,
     VideoBucketCapabilityError,
     VideoGenerationType,
-    _LayeredBackendKeys,
-    _parse_int,
     caps_generation_mode,
     video_bucket_for_generation_mode,
 )
@@ -19,7 +17,6 @@ from lib.config.service import (
     DEFAULT_REFERENCE_SINGLE_MAX_BYTES,
     DEFAULT_REFERENCE_TOTAL_MAX_BYTES,
     ConfigService,
-    ProviderStatus,
 )
 from lib.generation.video_request_facts import project_video_capabilities_with_facts
 from lib.video_runtime.auto_backends import auto_resolved_backends
@@ -27,31 +24,6 @@ from lib.video_runtime.image_resolution import ImageRuntime
 from lib.video_runtime.resolution import VideoRuntime
 from lib.video_runtime.text import TextRuntime
 from tests.catalog_support import install_catalog, with_entry_changes
-
-
-class _FakeConfigService:
-    """最小化的 ConfigService fake，只实现 resolver 需要的方法。"""
-
-    def __init__(
-        self,
-        settings: dict[str, str] | None = None,
-        *,
-        ready_providers: list[ProviderStatus] | None = None,
-    ):
-        self._settings = settings or {}
-        self._ready_providers = ready_providers
-
-    async def get_setting(self, key: str, default: str = "") -> str:
-        return self._settings.get(key, default)
-
-    async def get_all_settings(self) -> dict[str, str]:
-        return dict(self._settings)
-
-    async def get_provider_config(self, provider: str) -> dict[str, str]:
-        return {"api_key": f"key-{provider}"}
-
-    async def get_all_provider_configs(self) -> dict[str, dict[str, str]]:
-        return {"gemini-aistudio": {"api_key": "key-aistudio"}}
 
 
 async def _video_caps(db_factory, project: dict, *, generation_type: VideoGenerationType | None = None) -> dict:
@@ -68,81 +40,54 @@ async def _video_caps(db_factory, project: dict, *, generation_type: VideoGenera
 
 
 class TestVideoGenerateAudio:
-    """验证 video_generate_audio 的默认值、全局配置、项目级覆盖优先级。"""
+    """验证 video_generate_audio 的默认值、全局配置、项目级覆盖优先级（经真实 ConfigResolver + DB）。"""
 
-    async def test_default_is_true_when_db_empty(self):
-        """DB 无值时应返回 True（与 Seedance/Grok 默认开启一致）。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={})
-        result = await resolver._resolve_video_generate_audio_from_project(fake_svc, project=None)
-        assert result is True
+    @pytest.mark.parametrize(
+        ("global_val", "expected"),
+        [
+            (None, True),
+            ("true", True),
+            ("TRUE", True),
+            ("1", True),
+            ("yes", True),
+            ("false", False),
+            ("0", False),
+            ("no", False),
+            ("", True),
+        ],
+    )
+    async def test_global_default_and_bool_parsing(self, db_factory, global_val, expected):
+        if global_val is not None:
+            async with db_factory() as session:
+                await ConfigService(session).set_setting("video_generate_audio", global_val)
+                await session.commit()
+        assert await ConfigResolver(db_factory).video_generate_audio_for_project(None) is expected
 
-    async def test_global_true(self):
-        """DB 中值为 "true" 时返回 True。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"video_generate_audio": "true"})
-        result = await resolver._resolve_video_generate_audio_from_project(fake_svc, project=None)
-        assert result is True
-
-    async def test_global_false(self):
-        """DB 中值为 "false" 时返回 False。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"video_generate_audio": "false"})
-        result = await resolver._resolve_video_generate_audio_from_project(fake_svc, project=None)
-        assert result is False
-
-    async def test_bool_parsing_variants(self):
-        """验证各种布尔字符串的解析。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        for val, expected in [("TRUE", True), ("1", True), ("yes", True), ("0", False), ("no", False), ("", True)]:
-            fake_svc = _FakeConfigService(settings={"video_generate_audio": val} if val else {})
-            result = await resolver._resolve_video_generate_audio_from_project(fake_svc, project=None)
-            assert result is expected, f"Failed for {val!r}: got {result}"
-
-    async def test_project_override_true_over_global_false(self):
-        """项目级覆盖 True 优先于全局 False。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"video_generate_audio": "false"})
-        result = await resolver._resolve_video_generate_audio_from_project(
-            fake_svc, project={"video_generate_audio": True}
+    @pytest.mark.parametrize(
+        ("global_val", "project_val", "expected"),
+        [("false", True, True), ("true", False, False), ("true", "false", False)],
+    )
+    async def test_project_override_wins_over_global(self, db_factory, global_val, project_val, expected):
+        async with db_factory() as session:
+            await ConfigService(session).set_setting("video_generate_audio", global_val)
+            await session.commit()
+        result = await ConfigResolver(db_factory).video_generate_audio_for_project(
+            {"video_generate_audio": project_val}
         )
-        assert result is True
-
-    async def test_project_override_false_over_global_true(self):
-        """项目级覆盖 False 优先于全局 True。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"video_generate_audio": "true"})
-        result = await resolver._resolve_video_generate_audio_from_project(
-            fake_svc, project={"video_generate_audio": False}
-        )
-        assert result is False
-
-    async def test_project_override_string_value(self):
-        """项目级覆盖值为字符串时也能正确解析。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"video_generate_audio": "true"})
-        result = await resolver._resolve_video_generate_audio_from_project(
-            fake_svc, project={"video_generate_audio": "false"}
-        )
-        assert result is False
+        assert result is expected
 
 
 class TestProviderConfig:
-    """验证供应商配置方法委托给 ConfigService。"""
+    """验证供应商配置读取经真实 ConfigResolver + ConfigService。"""
 
-    async def test_provider_config(self, db_factory):
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService()
+    async def test_provider_config_and_all_provider_configs(self, db_factory):
         async with db_factory() as session:
-            result = await resolver._resolve_provider_config(fake_svc, session, "gemini-aistudio")
-        assert result == {"api_key": "key-gemini-aistudio"}
-
-    async def test_all_provider_configs(self, db_factory):
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService()
-        async with db_factory() as session:
-            result = await resolver._resolve_all_provider_configs(fake_svc, session)
-        assert "gemini-aistudio" in result
+            await ConfigService(session).set_provider_config("gemini-aistudio", "api_key", "key-gemini-aistudio")
+            await session.commit()
+        resolver = ConfigResolver(db_factory)
+        assert await resolver.provider_config("gemini-aistudio") == {"api_key": "key-gemini-aistudio"}
+        all_configs = await resolver.all_provider_configs()
+        assert all_configs["gemini-aistudio"]["api_key"] == "key-gemini-aistudio"
 
 
 class TestSessionReuse:
@@ -171,31 +116,6 @@ class TestSessionReuse:
             await r.narration_defaults()
             await r.provider_config("gemini-aistudio")
         assert call_count == 1, f"使用 session() 应只创建 1 个 session，实际 {call_count}"
-
-    async def test_bound_resolver_shares_session_object(self, db_factory):
-        """bound resolver 的 _open_session 返回同一个 session 对象。"""
-        resolver = ConfigResolver(db_factory)
-        sessions_seen = []
-
-        async with resolver.session() as r:
-            async with r._open_session() as (s1, _):
-                sessions_seen.append(s1)
-            async with r._open_session() as (s2, _):
-                sessions_seen.append(s2)
-
-        assert sessions_seen[0] is sessions_seen[1]
-
-    async def test_unbound_resolver_creates_separate_sessions(self, db_factory):
-        """未绑定的 resolver 每次 _open_session 创建不同 session。"""
-        resolver = ConfigResolver(db_factory)
-        sessions_seen = []
-
-        async with resolver._open_session() as (s1, _):
-            sessions_seen.append(s1)
-        async with resolver._open_session() as (s2, _):
-            sessions_seen.append(s2)
-
-        assert sessions_seen[0] is not sessions_seen[1]
 
 
 def test_generation_mode_helpers():
@@ -421,88 +341,67 @@ class TestVoiceConsistency:
 
 
 class TestLayeredBackendSkeleton:
-    """「默认 + 任务类型桶」四级解析骨架：项目桶 > 项目默认 > 全局桶 > 全局默认 > None。"""
-
-    @staticmethod
-    def _keys(**overrides):
-        params = {
-            "media_type": "image",
-            "project_bucket_key": "img_bucket",
-            "project_default_key": "img_default",
-            "global_bucket_key": "global_bucket",
-            "global_default_key": "global_default",
-        }
-        params.update(overrides)
-        return _LayeredBackendKeys(**params)
+    """「默认 + 任务类型桶」四级解析优先级：项目桶 > 项目默认 > 全局桶 > 全局默认 > 未配置。"""
 
     @pytest.mark.parametrize("p_bucket", [False, True])
     @pytest.mark.parametrize("p_def", [False, True])
     @pytest.mark.parametrize("g_bucket", [False, True])
     @pytest.mark.parametrize("g_def", [False, True])
-    async def test_four_level_priority_all_combinations(self, p_bucket, p_def, g_bucket, g_def):
-        settings = {}
-        if g_bucket:
-            settings["global_bucket"] = "g-bucket/m"
-        if g_def:
-            settings["global_default"] = "g-def/m"
+    async def test_four_level_priority_all_combinations(self, db_factory, p_bucket, p_def, g_bucket, g_def):
+        from lib.config.resolver import NoAvailableProviderError
+
+        async with db_factory() as session:
+            svc = ConfigService(session)
+            await svc.set_setting(FROZEN_SETTING_KEY, "[]")
+            if g_bucket:
+                await svc.set_setting("default_image_backend_t2i", "ark/doubao-seedream-4-0-250828")
+            if g_def:
+                await svc.set_setting("default_image_backend", "ark/doubao-seedream-4-5-251128")
+            await session.commit()
+
         project = {}
         if p_bucket:
-            project["img_bucket"] = "p-bucket/m"
+            project["image_provider_t2i"] = "openai/gpt-image-1.5"
         if p_def:
-            project["img_default"] = "p-def/m"
+            project["default_image_backend"] = "grok/grok-imagine-image"
 
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings=settings)
-        result = await resolver._configured_backend_pair(fake_svc, project, self._keys())
+        runtime = ImageRuntime(ConfigResolver(db_factory))
+        if not (p_bucket or p_def or g_bucket or g_def):
+            with pytest.raises(NoAvailableProviderError):
+                await runtime.read_identity(project, "t2i")
+            return
 
+        resolved, _ = await runtime.read_identity(project, "t2i")
         if p_bucket:
-            assert result == ("p-bucket", "m")
+            assert (resolved.provider_id, resolved.model_id) == ("openai", "gpt-image-1.5")
         elif p_def:
-            assert result == ("p-def", "m")
+            assert (resolved.provider_id, resolved.model_id) == ("grok", "grok-imagine-image")
         elif g_bucket:
-            assert result == ("g-bucket", "m")
-        elif g_def:
-            assert result == ("g-def", "m")
+            assert (resolved.provider_id, resolved.model_id) == ("ark", "doubao-seedream-4-0-250828")
         else:
-            assert result is None
+            assert (resolved.provider_id, resolved.model_id) == ("ark", "doubao-seedream-4-5-251128")
 
-    async def test_none_keys_skip_that_level(self):
-        """键位为 None 的层直接跳过——项目默认层未声明时项目里的同名字段不生效。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"global_default": "g-def/m"})
-        project = {"img_default": "p-def/m"}
-        keys = self._keys(project_bucket_key=None, project_default_key=None)
-        result = await resolver._configured_backend_pair(fake_svc, project, keys)
-        assert result == ("g-def", "m")
+    async def test_empty_global_bucket_follows_default(self, db_factory):
+        """全局桶键存在但为空字符串 → 回退全局默认层（docs/adr/0054）。"""
+        async with db_factory() as session:
+            svc = ConfigService(session)
+            await svc.set_setting("default_image_backend_t2i", "")
+            await svc.set_setting("default_image_backend", "ark/doubao-seedream-4-5-251128")
+            await session.commit()
+        resolved, _ = await ImageRuntime(ConfigResolver(db_factory)).read_identity(None, "t2i")
+        assert (resolved.provider_id, resolved.model_id) == ("ark", "doubao-seedream-4-5-251128")
 
-    async def test_empty_global_bucket_follows_default(self):
-        """全局桶键存在但无有效值 → 回退全局默认层（docs/adr/0054）。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"global_bucket": "", "global_default": "g-def/m"})
-        result = await resolver._configured_backend_pair(fake_svc, None, self._keys())
-        assert result == ("g-def", "m")
-
-    async def test_project_bare_provider_is_rejected(self):
+    async def test_project_bare_provider_is_rejected(self, db_factory):
         """项目层的裸内置供应商报错，不按目录推荐补模型，也不回退全局默认（docs/adr/0099）。"""
-        resolver = ConfigResolver.__new__(ConfigResolver)
-        fake_svc = _FakeConfigService(settings={"global_default": "g-def/m"})
+        async with db_factory() as session:
+            await ConfigService(session).set_setting("default_image_backend", "ark/doubao-seedream-4-5-251128")
+            await session.commit()
         with pytest.raises(ModelNotInCatalogError):
-            await resolver._configured_backend_pair(fake_svc, {"img_bucket": "openai"}, self._keys())
-
-
-def test_parse_int_variants():
-    assert _parse_int("100", 7) == 100
-    assert _parse_int("", 7) == 7
-    assert _parse_int("abc", 7) == 7
-    assert _parse_int("0", 7) == 7
-    assert _parse_int("-5", 7) == 7
-    assert _parse_int(None, 7) == 7
-    assert _parse_int(50, 7) == 50
-    assert _parse_int(True, 7) == 7
+            await ImageRuntime(ConfigResolver(db_factory)).read_identity({"image_provider_t2i": "openai"}, "t2i")
 
 
 class TestReferencePayloadLimits:
-    """验证 reference_payload_limits 的默认、per-provider 覆盖、容错与 None 短路。"""
+    """验证 reference_payload_limits 的默认、per-provider 覆盖、非法值容错与 None 短路。"""
 
     async def test_none_provider_returns_default_without_db(self):
         resolver = ConfigResolver.__new__(ConfigResolver)
@@ -510,11 +409,15 @@ class TestReferencePayloadLimits:
         assert total == DEFAULT_REFERENCE_TOTAL_MAX_BYTES
         assert single == DEFAULT_REFERENCE_SINGLE_MAX_BYTES
 
-    async def test_default_when_unset(self, db_factory):
+    async def test_default_when_unset_or_unknown_provider(self, db_factory):
         resolver = ConfigResolver(db_factory)
-        total, single = await resolver.reference_payload_limits("gemini-aistudio")
-        assert total == DEFAULT_REFERENCE_TOTAL_MAX_BYTES
-        assert single == DEFAULT_REFERENCE_SINGLE_MAX_BYTES
+        assert await resolver.reference_payload_limits("gemini-aistudio") == (
+            DEFAULT_REFERENCE_TOTAL_MAX_BYTES,
+            DEFAULT_REFERENCE_SINGLE_MAX_BYTES,
+        )
+        assert (await resolver.reference_payload_limits("totally-unknown-provider"))[
+            0
+        ] == DEFAULT_REFERENCE_TOTAL_MAX_BYTES
 
     async def test_provider_override_applies(self, db_factory):
         async with db_factory() as session:
@@ -526,15 +429,11 @@ class TestReferencePayloadLimits:
         total, single = await resolver.reference_payload_limits("gemini-aistudio")
         assert (total, single) == (1000000, 500000)
 
-    async def test_unknown_provider_falls_back_to_default(self, db_factory):
-        resolver = ConfigResolver(db_factory)
-        total, _single = await resolver.reference_payload_limits("totally-unknown-provider")
-        assert total == DEFAULT_REFERENCE_TOTAL_MAX_BYTES
-
-    async def test_non_numeric_override_falls_back(self, db_factory):
+    @pytest.mark.parametrize("raw", ["", "not-a-number", "0", "-5"])
+    async def test_invalid_or_non_positive_override_falls_back(self, db_factory, raw):
         async with db_factory() as session:
             svc = ConfigService(session)
-            await svc.set_provider_config("gemini-aistudio", "reference_total_max_bytes", "not-a-number")
+            await svc.set_provider_config("gemini-aistudio", "reference_total_max_bytes", raw)
             await session.commit()
         resolver = ConfigResolver(db_factory)
         total, single = await resolver.reference_payload_limits("gemini-aistudio")

@@ -5,7 +5,7 @@ import logging
 import httpx2
 import pytest
 
-from lib.infra.logging_config import _install_httpx_url_redaction
+from lib.infra.logging_config import setup_logging
 from lib.infra.logging_utils import format_kwargs_for_log, redact_diagnostic_text, sanitize_diagnostic_payload
 from server.agent_toolset.declaration import Exempt, ToolDeclaration
 from server.agent_toolset.envelope import encode_outcome
@@ -50,8 +50,11 @@ class _CaptureHandler(logging.Handler):
         self._sink.append(record.getMessage())
 
 
-def test_http_and_s3_sdk_debug_loggers_redact_presigned_and_relay_tokens():
-    _install_httpx_url_redaction()
+def test_http_and_s3_sdk_debug_loggers_redact_presigned_and_relay_tokens(monkeypatch):
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+    monkeypatch.setattr(root, "level", root.level)
+    setup_logging(level="DEBUG", file=False)
 
     for logger_name in ("httpx2", "httpcore2", "urllib3", "boto3", "botocore", "s3transfer"):
         sdk_logger = logging.getLogger(logger_name)
@@ -109,51 +112,24 @@ def test_agent_tool_error_and_envelope_redact_presigned_and_relay_tokens():
     assert _SAMPLE_RELAY_VAL not in str(envelope.structured)
 
 
-def test_default_log_formatter_redacts_urls_inside_exception_tracebacks():
-    from lib.infra.logging_config import _default_log_formatter
-
-    formatter = _default_log_formatter()
-    formatted: list[str] = []
-
-    class _FmtCapture(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            formatted.append(self.format(record))
-
-    test_logger = logging.getLogger("tests.external_image_redaction.traceback")
-    handler = _FmtCapture()
-    handler.setFormatter(formatter)
-    test_logger.setLevel(logging.ERROR)
-    test_logger.propagate = False
-    test_logger.addHandler(handler)
-    try:
-        try:
-            raise RuntimeError(f"upstream failed fetching {_PRESIGNED} and {_RELAY_URL}")
-        except RuntimeError:
-            test_logger.exception("provider request crashed")
-    finally:
-        test_logger.removeHandler(handler)
-
-    joined = "\n".join(formatted)
-    assert "RuntimeError" in joined
-    assert _SAMPLE_SIG not in joined
-    assert _SAMPLE_RELAY_VAL not in joined
-    assert "SESSION-FIXTURE" not in joined
-
-
-def test_root_handler_redacts_sdk_child_records(monkeypatch):
+def test_root_handler_redacts_tracebacks_and_sdk_child_records(monkeypatch):
     import io
 
     from botocore.awsrequest import AWSPreparedRequest
-
-    from lib.infra.logging_config import _HANDLER_ATTR, setup_logging
 
     root = logging.getLogger()
     monkeypatch.setattr(root, "handlers", [])
     monkeypatch.setattr(root, "level", root.level)
     setup_logging(level="DEBUG", file=False)
     stream = io.StringIO()
-    handler = next(h for h in root.handlers if getattr(h, _HANDLER_ATTR, False))
+    handler = next(h for h in root.handlers if isinstance(h, logging.StreamHandler))
     handler.setStream(stream)
+
+    try:
+        raise RuntimeError(f"upstream failed fetching {_PRESIGNED} and {_RELAY_URL}")
+    except RuntimeError:
+        logging.getLogger("tests.external_image_redaction.traceback").exception("provider request crashed")
+
     endpoint = logging.getLogger("botocore.endpoint")
     auth = logging.getLogger("botocore.auth")
     prepared = AWSPreparedRequest(
@@ -167,9 +143,13 @@ def test_root_handler_redacts_sdk_child_records(monkeypatch):
     for heading in ("Signature", "StringToSign", "CanonicalRequest"):
         auth.warning(heading + ":\n%s", _SAMPLE_SIG)
     output = stream.getvalue()
+    assert "RuntimeError" in output
     assert "AWSPreparedRequest" in output
     assert "Signature: <redacted>" in output
-    assert all(sample not in output for sample in (_SAMPLE_SIG, "AKIAFIXTURE", "sig-fixture-234"))
+    assert all(
+        sample not in output
+        for sample in (_SAMPLE_SIG, _SAMPLE_RELAY_VAL, "AKIAFIXTURE", "SESSION-FIXTURE", "sig-fixture-234")
+    )
 
 
 async def test_ledger_failure_redacts_urls_in_error_message_and_params(tmp_path):

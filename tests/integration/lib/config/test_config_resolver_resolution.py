@@ -43,68 +43,31 @@ async def _add_custom_video_model(db_session: AsyncSession, model_id: str, resol
     return make_provider_id(provider.id)
 
 
-def test_returns_none_when_nothing_configured():
-    assert project_resolution({}, "gemini-aistudio", "veo-3.1-lite-generate-preview") is None
-
-
-def test_legacy_only():
-    project = {"video_model_settings": {"veo-3.1": {"resolution": "1080p"}}}
-    assert project_resolution(project, "gemini-aistudio", "veo-3.1") == "1080p"
-
-
-def test_model_settings_overrides_legacy():
-    project = {
-        "model_settings": {"gemini-aistudio/veo-3.1": {"resolution": "720p"}},
-        "video_model_settings": {"veo-3.1": {"resolution": "1080p"}},
-    }
-    assert project_resolution(project, "gemini-aistudio", "veo-3.1") == "720p"
-
-
-def test_empty_string_override_treated_as_unset():
-    project = {"model_settings": {"gemini-aistudio/m": {"resolution": ""}}}
-    assert project_resolution(project, "gemini-aistudio", "m") is None
-
-
-def test_composite_key_format_uses_slash():
-    project = {"model_settings": {"gemini-aistudio/b": {"resolution": "4K"}}}
-    assert project_resolution(project, "gemini-aistudio", "b") == "4K"
-
-
-def test_tolerates_null_entries():
-    project = {
-        "model_settings": {"gemini-aistudio/b": None},
-        "video_model_settings": {"m": None},
-    }
-    assert project_resolution(project, "gemini-aistudio", "b") is None
-    assert project_resolution(project, "gemini-aistudio", "m") is None
-
-
-def test_tolerates_top_level_field_as_string():
-    project = {"model_settings": "oops", "video_model_settings": "also-broken"}
-    assert project_resolution(project, "gemini-aistudio", "m") is None
-
-
-def test_tolerates_top_level_field_as_list():
-    project = {"model_settings": ["gemini-aistudio/m"], "video_model_settings": ["m"]}
-    assert project_resolution(project, "gemini-aistudio", "m") is None
-
-
-def test_tolerates_composite_key_entry_as_string():
-    project = {"model_settings": {"gemini-aistudio/m": "1080p"}}
-    assert project_resolution(project, "gemini-aistudio", "m") is None
-
-
-def test_tolerates_legacy_model_entry_as_list():
-    project = {"video_model_settings": {"m": ["1080p"]}}
-    assert project_resolution(project, "gemini-aistudio", "m") is None
-
-
-def test_dirty_model_settings_falls_through_to_legacy():
-    project = {
-        "model_settings": "oops",
-        "video_model_settings": {"m": {"resolution": "1080p"}},
-    }
-    assert project_resolution(project, "gemini-aistudio", "m") == "1080p"
+@pytest.mark.parametrize(
+    ("project", "model", "expected"),
+    [
+        ({}, "veo-3.1-lite-generate-preview", None),
+        ({"video_model_settings": {"veo-3.1": {"resolution": "1080p"}}}, "veo-3.1", "1080p"),
+        (
+            {
+                "model_settings": {"gemini-aistudio/veo-3.1": {"resolution": "720p"}},
+                "video_model_settings": {"veo-3.1": {"resolution": "1080p"}},
+            },
+            "veo-3.1",
+            "720p",
+        ),
+        ({"model_settings": {"gemini-aistudio/m": {"resolution": ""}}}, "m", None),
+        ({"model_settings": {"gemini-aistudio/b": {"resolution": "4K"}}}, "b", "4K"),
+        ({"model_settings": {"gemini-aistudio/b": None}, "video_model_settings": {"m": None}}, "b", None),
+        ({"model_settings": "oops", "video_model_settings": "also-broken"}, "m", None),
+        ({"model_settings": ["gemini-aistudio/m"], "video_model_settings": ["m"]}, "m", None),
+        ({"model_settings": {"gemini-aistudio/m": "1080p"}}, "m", None),
+        ({"video_model_settings": {"m": ["1080p"]}}, "m", None),
+        ({"model_settings": "oops", "video_model_settings": {"m": {"resolution": "1080p"}}}, "m", "1080p"),
+    ],
+)
+def test_project_resolution_priority_and_malformed_fallbacks(project, model, expected):
+    assert project_resolution(project, "gemini-aistudio", model) == expected
 
 
 @pytest.mark.asyncio

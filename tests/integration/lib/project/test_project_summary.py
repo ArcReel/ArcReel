@@ -983,19 +983,25 @@ def test_an_unchanged_video_stays_current_after_export_and_import(
 
 
 def test_workspace_reuses_script_for_strict_completion(tmp_path, monkeypatch):
-    from unittest.mock import Mock
-
     pm, project_path = _make_project(tmp_path, "narration")
     _write_source(pm, project_path, "完整原文")
     _episode_with_media(pm, project_path)
     service = WorkflowStateService(pm)
-    reader = Mock(wraps=pm.load_script_readonly)
-    monkeypatch.setattr(pm, "load_script_readonly", reader)
+    real_load = pm.load_script_readonly
+    reads = 0
+
+    def _counting_load(*args, **kwargs):
+        nonlocal reads
+        reads += 1
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(pm, "load_script_readonly", _counting_load)
 
     def summarize():
-        reader.reset_mock()
+        nonlocal reads
+        reads = 0
         summary = service.get_project_summary("demo", currency="registered", workspace=True)
-        assert reader.call_count == 1
+        assert reads == 1
         return summary.episodes[0]
 
     assert summarize().status == "completed"

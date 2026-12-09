@@ -25,8 +25,8 @@ from lib.agent.pricing import AgentPricing
 from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import CallPurpose, CallStatus
 from lib.backends.text_backends.base import TextGenerationResult, merge_billed_usage
-from lib.billing.ledger import Ledger, _settlement_from_result
-from lib.billing.metering import Priced, Usage, price_usage, token_usage
+from lib.billing.ledger import Ledger
+from lib.billing.metering import Usage, token_usage
 from lib.db.base import utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.usage_repo import AgentModelCall, UsageRepository
@@ -86,21 +86,36 @@ def _text_result(
 
 
 class TestSettlementDispatch:
-    def test_image_extracts_token_fields(self) -> None:
-        s = _settlement_from_result("image", _ImgResult(usage_tokens=8))
-        assert s.usage_tokens == 8
+    """通过公开 Ledger.record 验证各渠道结果提取与落库计量。"""
 
-    def test_audio_reports_raw_text_and_records_character_count(self) -> None:
-        s = _settlement_from_result("audio", _AudioResult(text="念" * 25_000))
-        assert s.usage_tokens == 25_000
-        assert [usage.text for usage in s.usage] == ["念" * 25_000]
+    async def test_image_extracts_token_fields(self, db_factory: async_sessionmaker) -> None:
+        ledger = Ledger(session_factory=db_factory)
+        async with ledger.record(project_name="demo", call_type="image", model="m", provider="gemini-aistudio") as call:
+            call.success(_ImgResult(usage_tokens=8))
+        row = await _only_row(db_factory)
+        assert row.usage_tokens == 8
 
-    def test_audio_prefers_the_billed_character_count_the_provider_reports(self) -> None:
-        s = _settlement_from_result("audio", _AudioResult(text="你好，世界", billed_characters=7))
-        assert s.usage_tokens == 7
-        [usage] = s.usage
-        assert (dict(usage.quantities), usage.text) == ({"characters": 7}, None)
-        table = parse_entry(
+    async def test_audio_reports_raw_text_and_records_character_count(self, db_factory: async_sessionmaker) -> None:
+        ledger = Ledger(session_factory=db_factory)
+        async with ledger.record(
+            project_name="demo", call_type="audio", model="qwen3-tts-flash", provider="dashscope"
+        ) as call:
+            call.success(_AudioResult(text="念" * 25_000))
+        row = await _only_row(db_factory)
+        assert row.usage_tokens == 25_000
+        assert row.currency == "CNY"
+        assert row.cost_amount is not None
+        assert row.cost_amount > 0
+
+    async def test_audio_prefers_the_billed_character_count_the_provider_reports(
+        self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from dataclasses import replace
+
+        from lib.catalog import query as catalog
+        from tests.catalog_support import catalog_of, install_catalog
+
+        entry = parse_entry(
             {
                 "maker": "bytedance",
                 "name": "seed-tts-2.0",
@@ -112,38 +127,87 @@ class TestSettlementDispatch:
                     "meters": [{"meter": "characters", "dims": [], "rows": [{"when": {}, "price": 3.0}]}],
                 },
             }
-        ).price
-        assert price_usage(table, usage, multiplier=1.0) == Priced(pytest.approx(0.0021), "CNY")
-
-    def test_video_transcribes_duration_to_billed(self) -> None:
-        s = _settlement_from_result("video", _VideoResult(duration_seconds=15, generate_audio=False))
-        assert s.billed_duration_seconds == 15
-        assert s.generate_audio is False
-
-    def test_text_splits_total_input_into_non_overlapping_meters(self) -> None:
-        s = _settlement_from_result(
-            "text", _text_result(input_tokens=100, output_tokens=50, cache_read_tokens=30, cache_write_1h_tokens=20)
         )
-        assert (s.input_tokens, s.output_tokens, s.cache_read_tokens, s.cache_write_1h_tokens) == (100, 50, 30, 20)
-        assert [usage.quantities for usage in s.usage] == [
-            {"uncached_input_tokens": 50, "cache_read_tokens": 30, "cache_write_1h_tokens": 20, "output_tokens": 50}
-        ]
+        data = catalog.catalog_data()
+        added = catalog_of((entry,), {"dashscope": (entry.key.ref,)})
+        listing = data.builtin_providers["dashscope"]
+        install_catalog(
+            monkeypatch,
+            replace(
+                data,
+                entries=(*data.entries, entry),
+                builtin_providers={
+                    **data.builtin_providers,
+                    "dashscope": replace(
+                        listing, models=(*listing.models, *added.builtin_providers["dashscope"].models)
+                    ),
+                },
+            ),
+        )
+        ledger = Ledger(session_factory=db_factory)
+        async with ledger.record(
+            project_name="demo", call_type="audio", model="seed-tts-2.0", provider="dashscope"
+        ) as call:
+            call.success(_AudioResult(text="你好，世界", billed_characters=7))
+        row = await _only_row(db_factory)
+        assert row.usage_tokens == 7
+        assert row.currency == "CNY"
+        assert row.cost_amount == pytest.approx(0.0021)
 
-    def test_text_fallback_reports_one_usage_per_billed_request(self) -> None:
-        kept = _text_result(input_tokens=100, output_tokens=50)
-        merge_billed_usage(kept, _text_result(input_tokens=70, output_tokens=10, cache_read_tokens=30))
+    async def test_video_transcribes_duration_to_billed(self, db_factory: async_sessionmaker) -> None:
+        ledger = Ledger(session_factory=db_factory)
+        async with ledger.record(
+            project_name="demo", call_type="video", model="m", provider="gemini", duration_seconds=6
+        ) as call:
+            call.success(_VideoResult(duration_seconds=15, generate_audio=False))
+        row = await _only_row(db_factory)
+        assert row.duration_seconds == 15
+        assert row.generate_audio is False
 
-        s = _settlement_from_result("text", kept)
+    async def test_text_splits_total_input_into_non_overlapping_meters(self, db_factory: async_sessionmaker) -> None:
+        ledger = Ledger(session_factory=db_factory)
+        async with ledger.record(
+            project_name="demo", call_type="text", model="claude-sonnet-4-6", provider="anthropic"
+        ) as call:
+            call.success(
+                _text_result(input_tokens=100, output_tokens=50, cache_read_tokens=30, cache_write_1h_tokens=20)
+            )
+        row = await _only_row(db_factory)
+        assert (row.input_tokens, row.output_tokens, row.cache_read_tokens, row.cache_write_1h_tokens) == (
+            100,
+            50,
+            30,
+            20,
+        )
+        # claude-sonnet-4-6 (USD / 1M): uncached=3.0, cache_read=0.3, cache_write_1h=6.0, output=15.0
+        # 100 total input - 30 cache_read - 20 cache_write_1h = 50 uncached input tokens.
+        expected_cost = (50 * 3.0 + 30 * 0.3 + 20 * 6.0 + 50 * 15.0) / 1_000_000
+        assert row.currency == "USD"
+        assert row.cost_amount == pytest.approx(expected_cost)
 
-        assert (s.input_tokens, s.output_tokens, s.cache_read_tokens) == (170, 60, 30)
-        assert [usage.quantities for usage in s.usage] == [
-            {"uncached_input_tokens": 100, "output_tokens": 50},
-            {"cache_read_tokens": 30, "uncached_input_tokens": 40, "output_tokens": 10},
-        ]
+    async def test_text_fallback_reports_one_usage_per_billed_request(self, db_factory: async_sessionmaker) -> None:
+        # qwen-plus (CNY / 1M) crosses context_tier at 128k:
+        # tier 0 (<128k): uncached=0.8, cache_read=0.16, output=2.0
+        # tier 128k (>=128k): uncached=2.4, cache_read=0.48, output=20.0
+        # Each individual call is 80k input (<128k), whereas a naive merged Usage would be 160k (>=128k).
+        kept = _text_result(input_tokens=80_000, output_tokens=1_000)
+        merge_billed_usage(kept, _text_result(input_tokens=80_000, output_tokens=1_000, cache_read_tokens=20_000))
+        ledger = Ledger(session_factory=db_factory)
+        async with ledger.record(
+            project_name="demo", call_type="text", model="qwen-plus", provider="dashscope"
+        ) as call:
+            call.success(kept)
+        row = await _only_row(db_factory)
+        assert (row.input_tokens, row.output_tokens, row.cache_read_tokens) == (160_000, 2_000, 20_000)
+        expected_per_request = ((80_000 * 0.8 + 1_000 * 2.0) + (60_000 * 0.8 + 20_000 * 0.16 + 1_000 * 2.0)) / 1_000_000
+        assert row.currency == "CNY"
+        assert row.cost_amount == pytest.approx(expected_per_request)
 
-    def test_unknown_channel_raises(self) -> None:
+    async def test_unknown_channel_raises(self, db_factory: async_sessionmaker) -> None:
+        ledger = Ledger(session_factory=db_factory)
         with pytest.raises(AssertionError, match="Expected code to be unreachable"):
-            _settlement_from_result("bogus", object())
+            async with ledger.record(project_name="demo", call_type="bogus", model="m", provider="p") as call:
+                call.success(object())
 
 
 class TestRecordBracket:
@@ -479,7 +543,9 @@ class TestResumeAndAgentTurn:
         assert row.status == "success"
         assert row.duration_seconds == 6
 
-    async def test_resume_failed_flips_pending_zero_cost(self, db_factory: async_sessionmaker) -> None:
+    async def test_resume_failed_flips_pending_zero_cost_and_empty_error_columns(
+        self, db_factory: async_sessionmaker
+    ) -> None:
         call_id = await self._seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
 
@@ -489,6 +555,7 @@ class TestResumeAndAgentTurn:
         row = await _only_row(db_factory)
         assert row.status == "failed"
         assert row.cost_amount == 0.0
+        assert (row.error_message, row.error_code, row.error_params) == (None, None, None)
 
     async def test_resume_failed_lands_the_raw_message_of_the_expired_exception(
         self, db_factory: async_sessionmaker
@@ -533,17 +600,6 @@ class TestResumeAndAgentTurn:
         row = await _only_row(db_factory)
         assert row.error_message == "provider has no video capacity"
         assert (row.error_code, row.error_params) == (None, None)
-
-    async def test_resume_failed_without_failure_leaves_the_three_columns_empty(
-        self, db_factory: async_sessionmaker
-    ) -> None:
-        call_id = await self._seed_pending_video(db_factory)
-        ledger = Ledger(session_factory=db_factory)
-
-        await ledger.resume_failed(call_id=call_id)
-
-        row = await _only_row(db_factory)
-        assert (row.error_message, row.error_code, row.error_params) == (None, None, None)
 
     async def test_resume_cancelled_flips_pending_zero_cost(self, db_factory: async_sessionmaker) -> None:
         call_id = await self._seed_pending_video(db_factory)

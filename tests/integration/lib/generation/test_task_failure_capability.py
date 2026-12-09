@@ -1,5 +1,6 @@
 """能力类失败原因的落库编码与多语言渲染。"""
 
+import itertools
 import json
 from pathlib import Path
 
@@ -11,8 +12,8 @@ from lib.backends.http_status_errors import ArtifactDownloadError, ProviderRejec
 from lib.backends.image_backends.base import ImageCapabilityError
 from lib.config.resolver import ImageBucketCapabilityError, VideoBucketCapabilityError, VideoGenerationType
 from lib.custom_provider.comfyui.failures import ComfyuiError
-from lib.db.repositories.task_repo import _encode_bounded_cascade_failure
 from lib.generation import task_failure
+from lib.generation.generation_queue import GenerationQueue
 from lib.generation.task_failure import (
     CAPABILITY_FAILURE_CODES,
     FAILURE_CODE_KEYS,
@@ -385,26 +386,51 @@ def test_cascade_reason_renders_upstream_reason_per_locale():
         assert inner in text
 
 
-def test_deep_cascade_chain_keeps_root_cause_renderable():
+async def test_deep_cascade_chain_keeps_root_cause_renderable(db_factory):
     """长依赖链上每层都要渲染成本地化文案，而不是嵌一段被切坏的内层信封。
 
-    逐层包裹近指数增长：每层把上一层整个信封重新编码进 JSON，转义使长度翻倍，七层左右撑破
-    落库预算，裁剪只能从尾部切字符，把内层切在 JSON 中途——外层仍可解析，读侧却把残缺内层
-    当普通文本原样嵌进本地化文案。编码前折叠掉中间层后，串长与链深无关。
+    通过真实 GenerationQueue 构造 15 层依赖链并在根任务落失败，验证级联传播后每层
+    error_message 长度与链深无关，且内层根因可被读侧完整本地化渲染。
     """
+    queue = GenerationQueue(session_factory=db_factory)
     upstream = encode_task_failure_message(
         VideoCapabilityError("video_duration_not_supported", duration=7, supported="5, 10")
     )
     inner = MESSAGES["zh"]["video_duration_not_supported"].format(duration=7, supported="5, 10")
 
-    stored = upstream
+    task_ids: list[str] = []
+    dep_id: str | None = None
+    for depth in range(15):
+        enqueued = await queue.enqueue_task(
+            project_name="demo",
+            task_type="storyboard",
+            media_type="image",
+            resource_id=f"E1S{depth:02d}",
+            payload={},
+            script_file="episode_01.json",
+            dependency_task_id=dep_id,
+            dependency_group="episode_01.json:group:deep",
+            dependency_index=depth,
+        )
+        dep_id = enqueued["task_id"]
+        task_ids.append(dep_id)
+
+    claimed = await queue.claim_next_task(media_type="image")
+    assert claimed is not None
+    assert claimed["task_id"] == task_ids[0]
+    await queue.mark_task_failed(task_ids[0], upstream)
+
     lengths = set()
-    for depth in range(1, 21):
-        stored = _encode_bounded_cascade_failure(dependency_task_id=f"{depth:032d}", reason=stored)
+    for prev_id, child_id in itertools.pairwise(task_ids):
+        row = await queue.get_task(child_id)
+        assert row is not None
+        assert row["status"] == "failed"
+        stored = row["error_message"]
+        assert stored is not None
         lengths.add(len(stored))
         rendered = render_failure(stored, _translator("zh"), make_display_names("zh"))
         assert rendered is not None
-        assert f"{depth:032d}" in rendered
+        assert prev_id in rendered
         assert inner in rendered
         assert "[cascade_blocked_dependency]" not in rendered
         assert "video_duration_not_supported" not in rendered

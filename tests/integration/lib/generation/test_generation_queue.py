@@ -243,23 +243,32 @@ class TestGenerationQueue:
         assert duplicate["task_id"] == first["task_id"]
 
     async def test_reference_rate_limit_projection_ignores_queued_request_options(self, monkeypatch, tmp_path):
+        import json
+
+        from lib.project.project_manager import ProjectManager
+        from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+
         seen_options = []
         sentinel = object()
-
-        class _ProjectManager:
-            def load_script(self, project_name, script_file):
-                assert (project_name, script_file) == ("demo", "ep1.json")
-                return {"video_units": [{"unit_id": "E1U1"}]}
-
-            def get_project_path(self, project_name):
-                assert project_name == "demo"
-                return tmp_path
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        project_dir = pm.get_project_path("demo")
+        (project_dir / "project.json").write_text(
+            json.dumps({**pm.load_project("demo"), "schema_version": CURRENT_PROJECT_SCHEMA_VERSION}),
+            encoding="utf-8",
+        )
+        scripts_dir = project_dir / "scripts"
+        scripts_dir.mkdir(exist_ok=True)
+        (scripts_dir / "ep1.json").write_text(
+            json.dumps({"video_units": [{"unit_id": "E1U1"}]}),
+            encoding="utf-8",
+        )
 
         async def _project(**kwargs):
             seen_options.append(kwargs["options"])
             return sentinel
 
-        use_project_manager(monkeypatch, _ProjectManager())
+        use_project_manager(monkeypatch, pm)
         monkeypatch.setattr("lib.script.reference_video.request_projection.project_reference_unit_request", _project)
 
         projection = await reference_projection_for_queued_task(
@@ -598,11 +607,14 @@ class TestGenerationQueue:
 
 
 @pytest.fixture
-def stub_enqueue_resolution(monkeypatch):
-    """把入队解析链（视频 / 图片 / 音频三条）换成固定身份，返回一个可改写解析结果的 holder。"""
+def stub_enqueue_resolution(monkeypatch, tmp_path):
+    """把入队解析链（视频 / 图片 / 音频三条）换成固定身份，配合真实 ProjectManager(tmp_path) 返回可改写解析结果的 holder。"""
+    import json
     from types import SimpleNamespace
 
     from lib.config.resolver import ProviderModel
+    from lib.project.project_manager import ProjectManager
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
     holder = {"resolved": ProviderModel("custom-7", "advisory-video-model")}
 
@@ -619,19 +631,20 @@ def stub_enqueue_resolution(monkeypatch):
         del self, project, payload
         return holder["resolved"]
 
-    class _FakeProjectManager:
-        def load_project(self, project_name):
-            return {}
-
-        def get_project_path(self, project_name):
-            raise FileNotFoundError(project_name)
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    project_file = pm.get_project_path("demo") / "project.json"
+    project_file.write_text(
+        json.dumps({**pm.load_project("demo"), "schema_version": CURRENT_PROJECT_SCHEMA_VERSION}),
+        encoding="utf-8",
+    )
 
     from tests.fakes import use_audio_read_identity, use_image_read_identity, use_video_read_bucket
 
     use_video_read_bucket(monkeypatch, _video_read_bucket)
     use_image_read_identity(monkeypatch, _image_read_identity)
     use_audio_read_identity(monkeypatch, _audio_read_identity)
-    use_project_manager(monkeypatch, _FakeProjectManager())
+    use_project_manager(monkeypatch, pm)
     return holder
 
 

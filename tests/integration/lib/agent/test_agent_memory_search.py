@@ -2,7 +2,6 @@
 
 import asyncio
 from pathlib import Path
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
@@ -186,7 +185,11 @@ async def test_concurrent_searches_index_new_file_once(
 @pytest.mark.parametrize("kind", ["project", "user"])
 async def test_index_failure_logs_omit_private_body(tmp_path, monkeypatch, caplog, kind):
     failure = StatementError("database error", "INSERT", {"body_text": "private note"}, ValueError())
-    monkeypatch.setattr("lib.agent.agent_memory_search.sync_scope_with_factory", AsyncMock(side_effect=failure))
+
+    async def _fail(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr("lib.agent.agent_memory_search.sync_scope_with_factory", _fail)
     sync = sync_project_memory_search_best_effort if kind == "project" else sync_user_memory_search_best_effort
     await sync("demo", tmp_path)
     assert caplog.records

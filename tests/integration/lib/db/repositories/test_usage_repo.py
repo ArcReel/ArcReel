@@ -105,14 +105,30 @@ class TestUsageRepository:
 
 
 class TestClassifyAssetOutputPath:
-    def test_products_bucketed_separately_from_props(self):
-        from lib.db.repositories.usage_repo import _classify_asset_output_path
+    async def test_products_bucketed_separately_from_props(self, async_session):
+        repo = UsageRepository(async_session)
+        cases = [
+            ("products/保温杯.png", 1.0),
+            ("/abs/path/products/保温杯.png", 2.0),
+            ("props/玉佩.png", 4.0),
+            ("characters/Alice.png", 8.0),
+            (None, 16.0),
+        ]
+        for output_path, amount in cases:
+            call_id = await repo.start_call(project_name="demo", call_type="image", model="m", provider="gemini")
+            await repo.finish_call(
+                call_id=call_id,
+                status="success",
+                output_path=output_path,
+                settlement=SettlementInput(cost_amount=amount, currency="USD"),
+            )
 
-        assert _classify_asset_output_path("products/保温杯.png") == "products"
-        assert _classify_asset_output_path("/abs/path/products/保温杯.png") == "products"
-        assert _classify_asset_output_path("props/玉佩.png") == "props"
-        assert _classify_asset_output_path("characters/Alice.png") == "characters"
-        assert _classify_asset_output_path(None) == "other"
+        assert await repo.get_project_image_costs_by_asset_type("demo") == {
+            "products": {"USD": 3.0},
+            "props": {"USD": 4.0},
+            "characters": {"USD": 8.0},
+            "other": {"USD": 16.0},
+        }
 
 
 class TestFinalizePendingByCallId:

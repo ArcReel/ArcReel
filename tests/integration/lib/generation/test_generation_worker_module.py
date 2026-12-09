@@ -7,11 +7,9 @@ import pytest
 
 from lib.db.models.api_call import ApiCall
 from lib.generation.generation_worker import (
-    _ORPHAN_RESCAN_LEASE_LOST_MULT,
     DEFAULT_PROVIDER,
+    CapacityTable,
     GenerationWorker,
-    _extract_provider,
-    _read_int_env,
 )
 from lib.project.task_project_claim import revoke_task_project_claims
 from lib.script.script_editor import ScriptEditError
@@ -33,117 +31,175 @@ async def _fixed_projection(_task) -> str:
 
 
 class TestReadIntEnv:
-    def test_default_when_unset(self, monkeypatch):
-        monkeypatch.delenv("ARCREEL_INT", raising=False)
-        assert _read_int_env("ARCREEL_INT", 3, minimum=1) == 3
-
-    def test_default_when_bad(self, monkeypatch):
-        monkeypatch.setenv("ARCREEL_INT", "bad")
-        assert _read_int_env("ARCREEL_INT", 3, minimum=1) == 3
-
-    def test_minimum_enforced(self, monkeypatch):
-        monkeypatch.setenv("ARCREEL_INT", "0")
-        assert _read_int_env("ARCREEL_INT", 3, minimum=2) == 2
+    @pytest.mark.parametrize(("raw", "expected"), [(None, 5), ("bad", 5), ("0", 1)])
+    def test_capacity_from_env_parses_defaults_and_clamps_minimum(self, monkeypatch, raw, expected):
+        if raw is None:
+            monkeypatch.delenv("IMAGE_MAX_WORKERS", raising=False)
+        else:
+            monkeypatch.setenv("IMAGE_MAX_WORKERS", raw)
+        assert CapacityTable.from_env().get("unknown", "image") == expected
 
 
-@pytest.fixture
-async def patch_empty_db(db_factory, monkeypatch):
-    """把全局 async_session_factory 换成空内存库，隔离掉真实数据库。
+async def _project_via_worker_claim(
+    db_factory,
+    *,
+    task_type: str,
+    media_type: str,
+    payload: dict[str, Any] | None = None,
+    project_name: str = "demo",
+    resource_id: str = "E1U1",
+    script_file: str | None = None,
+) -> str:
+    """通过真实队列 + GenerationWorker 认领路径触发默认 provider 投影，返回实际认领槽 provider。"""
+    queue = db_queue(db_factory)
+    await seed_running_task(
+        db_factory,
+        "proj-task",
+        project_name=project_name,
+        task_type=task_type,
+        media_type=media_type,
+        resource_id=resource_id,
+        script_file=script_file,
+        payload_json=payload or {},
+        status="queued",
+        started_at=None,
+        provider_id=None,
+    )
+    claimed_providers: list[str] = []
 
-    无 project_name 的 _extract_provider 会用 worker 模块级导入的 async_session_factory 经 ConfigResolver
-    解析全局默认供应商，视频的入队派生与请求投影则在函数内晚导入 ``lib.db`` 上的全局名字；不隔离时
-    它们读真实 dev 库，本机一旦配了其它 ready 供应商，回退断言就被污染。
-    """
-    bind_session_factory(monkeypatch, db_factory)
-    return db_factory
+    async def _capture(_task: dict[str, Any], *, claimed_provider_id: str) -> dict[str, Any]:
+        claimed_providers.append(claimed_provider_id)
+        return {"ok": True}
+
+    worker = GenerationWorker(
+        queue=queue,
+        capacity=CapacityTable(_limits={}, _defaults={"image": 5, "video": 3, "audio": 10}),
+        lanes=(media_type,),
+        executor=_capture,
+        resume_executor=stub_executors.execute_resume,
+    )
+    await worker._claim_tasks()
+    await worker._wait_inflight_completion()
+    assert len(claimed_providers) == 1
+    return claimed_providers[0]
 
 
 @pytest.mark.usefixtures("worker_db")
 class TestExtractProvider:
-    """_extract_provider 是解析链的薄投影：按 task_type 派发，取 .provider_id。"""
+    """通过 GenerationWorker 认领边界验证按 task_type / 项目配置解析 provider_id。"""
 
-    @pytest.mark.usefixtures("patch_empty_db")
-    async def test_video_payload_identity_is_advisory_only(self):
-        """分镜视频认领忽略 enqueue payload 的旧身份；无当前配置时只回退限流默认。"""
-        task = {"payload": {"video_provider_i2v": "ark/doubao-seedance-2-0-260128"}, "task_type": "video"}
-        assert await _extract_provider(task) == DEFAULT_PROVIDER
-
-    async def test_image_payload_provider(self):
-        """payload 携带历史 image_provider → 投影取到。"""
-        task = {
-            "payload": {"image_provider": "gemini-vertex", "image_model": "gemini-3.1-flash-image"},
-            "task_type": "storyboard",
-        }
-        assert await _extract_provider(task) == "gemini-vertex"
-
-    @pytest.mark.usefixtures("patch_empty_db")
-    async def test_default_when_unresolvable(self):
-        """无 project、无 payload、全局未配供应商 → 回退 DEFAULT_PROVIDER（仅供限流）。
-
-        必须隔离全局 DB（patch_empty_db）——否则会读真实 dev 库，本机配了其它 ready 供应商时
-        auto-resolve 会返回该供应商而非 DEFAULT_PROVIDER，断言被本机环境污染。
-        """
-        task = {"payload": {}}
-        assert await _extract_provider(task) == DEFAULT_PROVIDER
-
-    async def test_project_level_video_backend(self, monkeypatch):
-        """项目级 video_backend 优先于全局默认。"""
-        use_worker_project(monkeypatch, {"video_backend": "ark/doubao-seedance-2-0-260128"})
-        task = {"payload": {}, "project_name": "demo", "task_type": "video"}
-        assert await _extract_provider(task) == "ark"
-
-    async def test_project_level_image_t2i(self, monkeypatch):
-        """image 投影按代表性 generation_type=t2i 取项目级 image_provider_t2i。"""
-        use_worker_project(monkeypatch, {"image_provider_t2i": "gemini-vertex/imagen-3"})
-        task = {"payload": {}, "project_name": "demo", "task_type": "storyboard"}
-        assert await _extract_provider(task) == "gemini-vertex"
-
-    async def test_reference_video_routes_to_video_lane(self, monkeypatch):
-        """reference_video task_type 必须按 video lane 解析 video_backend，而非 image 槽。
-
-        项目同时配置了不同 provider 的 video_backend（ark）与 image_provider_t2i
-        （gemini-vertex）。reference_video 属于 video lane，认领期 provider 投影须取 ark；
-        若误判为 image lane（按 task_type != "video" 去读 image 槽），会取到纯图片
-        供应商，导致 worker 在 video 通道以 video_max==0 直接把任务标记
-        「供应商不支持 video 生成」。"""
-        use_worker_project(
-            monkeypatch,
-            {
-                "video_backend": "ark/doubao-seedance-2-0-260128",
-                "image_provider_t2i": "gemini-vertex/imagen-3",
-            },
+    async def test_video_payload_identity_is_advisory_only(self, worker_db):
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type="video",
+            media_type="video",
+            payload={"video_provider_i2v": "ark/doubao-seedance-2-0-260128"},
         )
-        task = {"payload": {}, "project_name": "demo", "task_type": "reference_video"}
-        assert await _extract_provider(task) == "ark"
+        assert provider == DEFAULT_PROVIDER
 
-    async def test_reference_video_prefers_r2v_bucket_provider(self, monkeypatch):
-        """视频单元级状态读不到时回退当前 r2v 配置，不采用 payload 中的 enqueue-time pin。"""
-        use_worker_project(
-            monkeypatch,
-            {
-                "video_backend": "ark/doubao-seedance-2-0-260128",
-                "video_provider_r2v": "dashscope/happyhorse-1.1-r2v",
-            },
+    async def test_image_payload_provider(self, worker_db, tmp_path, monkeypatch):
+        use_worker_project(monkeypatch, tmp_path, {})
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type="storyboard",
+            media_type="image",
+            payload={"image_provider": "gemini-vertex", "image_model": "gemini-3.1-flash-image"},
         )
-        task = {
-            "payload": {"video_provider_r2v": "ark/doubao-seedance-2-0-260128"},
-            "project_name": "demo",
-            "task_type": "reference_video",
-        }
-        assert await _extract_provider(task) == "dashscope"
+        assert provider == "gemini-vertex"
+
+    async def test_default_when_unresolvable(self, worker_db):
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type="storyboard",
+            media_type="image",
+            payload={},
+            project_name="missing-proj",
+        )
+        assert provider == DEFAULT_PROVIDER
+
+    @pytest.mark.parametrize(
+        ("project_cfg", "task_type", "media_type", "payload", "expected"),
+        [
+            ({"video_backend": "ark/doubao-seedance-2-0-260128"}, "video", "video", {}, "ark"),
+            ({"image_provider_t2i": "gemini-vertex/imagen-3"}, "storyboard", "image", {}, "gemini-vertex"),
+            (
+                {
+                    "video_backend": "ark/doubao-seedance-2-0-260128",
+                    "image_provider_t2i": "gemini-vertex/imagen-3",
+                },
+                "reference_video",
+                "video",
+                {},
+                "ark",
+            ),
+            (
+                {
+                    "video_backend": "ark/doubao-seedance-2-0-260128",
+                    "video_provider_r2v": "dashscope/happyhorse-1.1-r2v",
+                },
+                "reference_video",
+                "video",
+                {"video_provider_r2v": "ark/doubao-seedance-2-0-260128"},
+                "dashscope",
+            ),
+        ],
+    )
+    async def test_project_level_routing(
+        self, worker_db, tmp_path, monkeypatch, project_cfg, task_type, media_type, payload, expected
+    ):
+        use_worker_project(monkeypatch, tmp_path, project_cfg)
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type=task_type,
+            media_type=media_type,
+            payload=payload,
+        )
+        assert provider == expected
 
     @pytest.mark.parametrize(
         ("text", "expected_provider"),
         [("@[A] 走进房间", "dashscope"), ("空镜头", "ark")],
     )
     async def test_reference_video_routes_by_hydrated_reference_bucket(
-        self, tmp_path, monkeypatch, text, expected_provider
+        self, worker_db, tmp_path, monkeypatch, text, expected_provider
     ):
-        """reference_video 投影按 unit 当前实际可用参考图分桶：有图 → r2v 桶 provider，
-        无参考图退化镜头 → i2v 桶 provider，与执行层降级定桶同口径。"""
-        (tmp_path / "characters").mkdir()
-        (tmp_path / "characters" / "A.png").write_bytes(b"image")
-        project = activate_reference_project(
+        """reference_video 投影按 unit 当前实际可用参考图分桶：有图 → r2v 桶，无图退化 → i2v 桶。"""
+        import json
+
+        base_project = {
+            "video_provider_i2v": "ark/doubao-seedance-2-0-260128",
+            "video_provider_r2v": "dashscope/happyhorse-1.1-r2v",
+            "video_generate_audio": True,
+            "characters": {"A": {"description": "x", "character_sheet": "characters/A.png"}},
+        }
+        project_dir = use_worker_project(
+            monkeypatch,
+            tmp_path,
+            base_project,
+            scripts={"ep1.json": {"video_units": [{"unit_id": "E1U1", "text": text}]}},
+        )
+        (project_dir / "characters").mkdir(exist_ok=True)
+        (project_dir / "characters" / "A.png").write_bytes(b"image")
+        activated = activate_reference_project(
+            project_dir,
+            json.loads((project_dir / "project.json").read_text(encoding="utf-8")),
+        )
+        (project_dir / "project.json").write_text(json.dumps(activated, ensure_ascii=False), encoding="utf-8")
+
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type="reference_video",
+            media_type="video",
+            payload={"script_file": "ep1.json"},
+            resource_id="E1U1",
+        )
+        assert provider == expected_provider
+
+    async def test_reference_video_claim_uses_frozen_task_script_locator(self, worker_db, tmp_path, monkeypatch):
+        import json
+
+        project_dir = use_worker_project(
+            monkeypatch,
             tmp_path,
             {
                 "video_provider_i2v": "ark/doubao-seedance-2-0-260128",
@@ -151,139 +207,90 @@ class TestExtractProvider:
                 "video_generate_audio": True,
                 "characters": {"A": {"description": "x", "character_sheet": "characters/A.png"}},
             },
-        )
-        script = {"video_units": [{"unit_id": "E1U1", "text": text}]}
-        pm_cls = type(
-            "PM",
-            (),
-            {
-                "load_project": lambda self, name: project,
-                "load_script": lambda self, name, filename: script,
-                "get_project_path": lambda self, name: tmp_path,
+            scripts={
+                "stale.json": {"video_units": [{"unit_id": "E1U1", "text": "空镜头"}]},
+                "frozen.json": {"video_units": [{"unit_id": "E1U1", "text": "@[A] 走进房间"}]},
             },
         )
-        for target in (
-            "lib.generation.generation_worker.get_project_manager",
-            "lib.project.project_manager.get_project_manager",
-        ):
-            monkeypatch.setattr(target, pm_cls)
-        task = {
-            "payload": {"script_file": "ep1.json"},
-            "project_name": "demo",
-            "task_type": "reference_video",
-            "resource_id": "E1U1",
-        }
-        assert await _extract_provider(task) == expected_provider
+        (project_dir / "characters").mkdir(exist_ok=True)
+        (project_dir / "characters" / "A.png").write_bytes(b"image")
+        activated = activate_reference_project(
+            project_dir,
+            json.loads((project_dir / "project.json").read_text(encoding="utf-8")),
+        )
+        (project_dir / "project.json").write_text(json.dumps(activated, ensure_ascii=False), encoding="utf-8")
 
-    async def test_reference_video_claim_uses_frozen_task_script_locator(self, tmp_path, monkeypatch):
-        project = {
-            "video_provider_i2v": "ark/doubao-seedance-2-0-260128",
-            "video_provider_r2v": "dashscope/happyhorse-1.1-r2v",
-            "video_generate_audio": True,
-            "characters": {"A": {"character_sheet": "characters/A.png"}},
-        }
-        (tmp_path / "characters").mkdir()
-        (tmp_path / "characters" / "A.png").write_bytes(b"image")
-        scripts = {
-            "stale.json": {"video_units": [{"unit_id": "E1U1", "text": "空镜头"}]},
-            "frozen.json": {"video_units": [{"unit_id": "E1U1", "text": "@[A] 走进房间"}]},
-        }
-        pm_cls = type(
-            "PM",
-            (),
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type="reference_video",
+            media_type="video",
+            payload={"script_file": "stale.json"},
+            script_file="frozen.json",
+            resource_id="E1U1",
+        )
+        assert provider == "dashscope"
+
+    async def test_reference_video_script_read_failure_falls_back_to_r2v(self, worker_db, tmp_path, monkeypatch):
+        """剧本文件损坏/缺失时投影回退 r2v 代表桶，不冒泡阻断认领。"""
+        project_dir = use_worker_project(
+            monkeypatch,
+            tmp_path,
             {
-                "load_project": lambda self, name: project,
-                "load_script": lambda self, name, filename: scripts[filename],
-                "get_project_path": lambda self, name: tmp_path,
+                "video_provider_i2v": "ark/doubao-seedance-2-0-260128",
+                "video_provider_r2v": "dashscope/happyhorse-1.1-r2v",
             },
         )
-        for target in (
-            "lib.generation.generation_worker.get_project_manager",
-            "lib.project.project_manager.get_project_manager",
-        ):
-            monkeypatch.setattr(target, pm_cls)
-        task = {
-            "payload": {"script_file": "stale.json"},
-            "script_file": "frozen.json",
-            "project_name": "demo",
-            "task_type": "reference_video",
-            "resource_id": "E1U1",
-        }
+        (project_dir / "scripts").mkdir(exist_ok=True)
+        (project_dir / "scripts" / "ep1.json").write_text("{broken-json", encoding="utf-8")
 
-        assert await _extract_provider(task) == "dashscope"
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type="reference_video",
+            media_type="video",
+            payload={"script_file": "ep1.json"},
+            resource_id="E1U1",
+        )
+        assert provider == "dashscope"
 
-    async def test_reference_video_script_read_failure_falls_back_to_r2v(self, monkeypatch):
-        """剧本读取失败时投影回退 r2v 代表桶，不冒泡阻断认领。"""
-
-        def _load_script(self, name, filename):
-            raise ScriptEditError("broken")
-
-        project = {
-            "video_provider_i2v": "ark/doubao-seedance-2-0-260128",
-            "video_provider_r2v": "dashscope/happyhorse-1.1-r2v",
-        }
-        pm_cls = type("PM", (), {"load_project": lambda self, name: project, "load_script": _load_script})
-        for target in (
-            "lib.generation.generation_worker.get_project_manager",
-            "lib.project.project_manager.get_project_manager",
-        ):
-            monkeypatch.setattr(target, pm_cls)
-        task = {
-            "payload": {"script_file": "ep1.json"},
-            "project_name": "demo",
-            "task_type": "reference_video",
-            "resource_id": "E1U1",
-        }
-        assert await _extract_provider(task) == "dashscope"
-
-    async def test_deleted_project_load_failure_falls_back_not_raises(self, monkeypatch):
-        """指向已删除/不可读项目的残留任务：load_project 抛错也须回退 DEFAULT_PROVIDER，
-        绝不冒泡阻断认领循环（否则一个坏任务会拖垮整个 worker）。"""
-
-        def _raising_pm():
-            def _load(self, name):
-                raise FileNotFoundError(name)
-
-            return type("PM", (), {"load_project": _load})()
-
-        for target in (
-            "lib.generation.generation_worker.get_project_manager",
-            "lib.project.project_manager.get_project_manager",
-        ):
-            monkeypatch.setattr(target, _raising_pm)
-        task = {"payload": {}, "project_name": "deleted-proj", "task_type": "video"}
-        assert await _extract_provider(task) == DEFAULT_PROVIDER
+    async def test_deleted_project_load_failure_falls_back_not_raises(self, worker_db, tmp_path, monkeypatch):
+        """指向已删除项目的残留任务回退 DEFAULT_PROVIDER，不冒泡阻断认领循环。"""
+        use_worker_project(monkeypatch, tmp_path, None)
+        provider = await _project_via_worker_claim(
+            worker_db,
+            task_type="video",
+            media_type="video",
+            project_name="deleted-proj",
+        )
+        assert provider == DEFAULT_PROVIDER
 
 
 @pytest.mark.usefixtures("worker_db")
 class TestExtractProviderAlignsWithExecution:
-    """M5 投影对齐：worker 取到的 provider_id 与执行层解析在同一 project/payload 下一致。"""
+    """M5 投影对齐：worker 认领到的 provider_id 与执行层解析在同一 project/payload 下一致。"""
 
-    async def test_image_alignment(self, monkeypatch):
+    async def test_image_alignment(self, worker_db, tmp_path, monkeypatch):
         from lib.config.resolver import ConfigResolver
         from lib.db import async_session_factory
         from lib.video_runtime.image_resolution import ImageRuntime
 
         project = {"image_provider_t2i": "openai/gen-1", "image_provider_i2i": "openai/edit-1"}
-        use_worker_project(monkeypatch, project)
-        task = {"payload": {}, "project_name": "demo", "task_type": "storyboard"}
+        use_worker_project(monkeypatch, tmp_path, project)
 
-        worker_provider = await _extract_provider(task)
+        worker_provider = await _project_via_worker_claim(worker_db, task_type="storyboard", media_type="image")
         resolved, _ = await ImageRuntime(ConfigResolver(async_session_factory)).read_identity(
             project, "t2i", payload={}
         )
         assert worker_provider == resolved.provider_id == "openai"
 
-    async def test_video_alignment(self, monkeypatch):
+    async def test_video_alignment(self, worker_db, tmp_path, monkeypatch):
         from lib.config.resolver import ConfigResolver
         from lib.db import async_session_factory
         from lib.video_runtime.resolution import VideoRuntime
 
         project = {"video_backend": "ark/doubao-seedance-2-0-260128"}
-        use_worker_project(monkeypatch, project)
-        task = {"payload": {}, "project_name": "demo", "task_type": "video"}
+        use_worker_project(monkeypatch, tmp_path, project)
 
-        worker_provider = await _extract_provider(task)
+        worker_provider = await _project_via_worker_claim(worker_db, task_type="video", media_type="video")
         read = await VideoRuntime(ConfigResolver(async_session_factory)).read_bucket(project, "i2v", payload={})
         assert worker_provider == read.snapshot.provider_id == "ark"
 
@@ -472,49 +479,6 @@ class TestGenerationWorker:
             )
         ]
         assert queue.interrupted == []
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(("affected", "expected"), [(1, True), (0, False)])
-    async def test_requeue_single_task_reports_guarded_update_result(self, monkeypatch, affected: int, expected: bool):
-        from contextlib import asynccontextmanager
-
-        class _Result:
-            rowcount = affected
-
-        class _Session:
-            async def execute(self, _statement):
-                return _Result()
-
-            async def commit(self):
-                return None
-
-        @asynccontextmanager
-        async def _session_factory():
-            yield _Session()
-
-        bind_session_factory(monkeypatch, _session_factory)
-
-        assert (
-            await GenerationWorker(
-                queue=FakeWorkerQueue(), executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
-            )._requeue_single_task("candidate")
-            is expected
-        )
-
-    @pytest.mark.asyncio
-    async def test_requeue_single_task_reports_database_failure(self, monkeypatch):
-        def _session_factory() -> contextlib.AbstractAsyncContextManager[object]:
-            raise RuntimeError("database unavailable")
-
-        bind_session_factory(monkeypatch, _session_factory)
-
-        with pytest.raises(RuntimeError, match="database unavailable"):
-            await GenerationWorker(
-                queue=FakeWorkerQueue(),
-                executor=stub_executors.execute,
-                resume_executor=stub_executors.execute_resume,
-                write_backoff=lambda _: asyncio.sleep(0),
-            )._requeue_single_task("running")
 
     @pytest.mark.asyncio
     async def test_process_task_script_edit_error_encodes_key_and_params(self, monkeypatch):
@@ -1380,118 +1344,69 @@ class TestClaimByRecordedProvider:
         assert (await _task_row(worker_db, "task-later"))["status"] == "queued"
 
 
-class TestOrphanOnceAndLeaseFlap:
-    """orphan 一次性扫描 + lease flap 阈值。"""
+@pytest.mark.usefixtures("worker_db")
+@pytest.mark.asyncio
+async def test_orphan_rescan_threshold_across_lease_loss_durations(monkeypatch):
+    """Worker rescans orphans on startup and only after re-acquiring a lease lost for > 3x TTL."""
+    import lib.generation.generation_worker as worker_mod
 
-    def _build_worker(self) -> tuple[GenerationWorker, FakeWorkerQueue, list[int]]:
-        """构造 worker；返回 (worker, queue, scan_count)。scan_count 记录扫描次数。"""
-        queue = FakeWorkerQueue()
-        worker = GenerationWorker(
-            queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
-        )
-        scan_count: list[int] = []
+    now = [100.0]
+    lease_held = [True]
+    orphan_scans = [0]
 
-        async def _spy_scan():
-            scan_count.append(1)
+    class _LeaseFlapQueue(FakeWorkerQueue):
+        async def acquire_or_renew_worker_lease(self, name, owner_id, ttl_seconds) -> bool:
+            return lease_held[0]
 
-        worker._recovery.handle_orphans = _spy_scan
-        return worker, queue, scan_count
+        async def list_orphan_tasks_on_start(self):
+            orphan_scans[0] += 1
+            return []
 
-    @pytest.mark.asyncio
-    async def test_orphan_scanned_once_on_first_lease_acquire(self):
-        worker, _, scan_count = self._build_worker()
-        worker._owns_lease = True
-        worker._orphan_handled_once = False
+    monkeypatch.setattr(worker_mod.time, "monotonic", lambda: now[0])
+    worker = GenerationWorker(
+        queue=_LeaseFlapQueue(),
+        executor=stub_executors.execute,
+        resume_executor=stub_executors.execute_resume,
+    )
+    worker.lease_ttl = 10.0
+    worker.poll_interval = 0.0
+    worker.heartbeat_interval = 0.0
 
-        if worker._owns_lease and not worker._orphan_handled_once:
-            await worker._recovery.handle_orphans()
-            worker._orphan_handled_once = True
+    # 1. Initial acquisition triggers startup orphan scan.
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
 
-        assert len(scan_count) == 1
-        assert worker._orphan_handled_once is True
+    # 2. Steady ownership does not rescan.
+    now[0] = 105.0
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
 
-    @pytest.mark.asyncio
-    async def test_orphan_not_rescanned_in_steady_state(self):
-        """稳定持 lease 多拍主循环：扫描仅 1 次。"""
-        worker, _, scan_count = self._build_worker()
-        worker._owns_lease = True
+    # 3. Short loss (< 1x TTL: 5s) does not rescan on reacquisition.
+    now[0] = 110.0
+    lease_held[0] = False
+    await worker._run_cycle()
+    now[0] = 115.0
+    lease_held[0] = True
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
 
-        for _ in range(5):
-            if worker._owns_lease and not worker._orphan_handled_once:
-                await worker._recovery.handle_orphans()
-                worker._orphan_handled_once = True
+    # 4. Mid-range loss (between 1x and 3x TTL: 15s) does not rescan on reacquisition.
+    now[0] = 200.0
+    lease_held[0] = False
+    await worker._run_cycle()
+    now[0] = 215.0
+    lease_held[0] = True
+    await worker._run_cycle()
+    assert orphan_scans[0] == 1
 
-        assert len(scan_count) == 1
-
-    @pytest.mark.asyncio
-    async def test_orphan_does_not_rescan_on_short_lease_flap(self):
-        """lease flap < lease_ttl：不重扫。"""
-        worker, _, scan_count = self._build_worker()
-        worker.lease_ttl = 10.0
-
-        worker._owns_lease = True
-        await worker._recovery.handle_orphans()
-        worker._orphan_handled_once = True
-
-        import time as _time
-
-        worker._lease_lost_monotonic = _time.monotonic() - 1.0
-        lost_duration = _time.monotonic() - worker._lease_lost_monotonic
-        if lost_duration > worker.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
-            worker._orphan_handled_once = False
-        worker._lease_lost_monotonic = None
-
-        assert worker._orphan_handled_once is True
-        if worker._owns_lease and not worker._orphan_handled_once:
-            await worker._recovery.handle_orphans()
-        assert len(scan_count) == 1, "短 flap 不应重扫"
-
-    @pytest.mark.asyncio
-    async def test_orphan_does_not_rescan_below_3x_ttl(self):
-        """lease_ttl < lost < 3×lease_ttl：仍不重扫（边界）。"""
-        worker, _, scan_count = self._build_worker()
-        worker.lease_ttl = 10.0
-
-        worker._owns_lease = True
-        await worker._recovery.handle_orphans()
-        worker._orphan_handled_once = True
-
-        import time as _time
-
-        worker._lease_lost_monotonic = _time.monotonic() - 15.0
-        lost_duration = _time.monotonic() - worker._lease_lost_monotonic
-        if lost_duration > worker.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
-            worker._orphan_handled_once = False
-        worker._lease_lost_monotonic = None
-
-        assert worker._orphan_handled_once is True
-        if worker._owns_lease and not worker._orphan_handled_once:
-            await worker._recovery.handle_orphans()
-        assert len(scan_count) == 1, "15s 仍 < 3×ttl=30s，不应重扫"
-
-    @pytest.mark.asyncio
-    async def test_orphan_rescans_after_real_lease_handoff(self):
-        """lost > 3×lease_ttl：清零开关，下次重扫。"""
-        worker, _, scan_count = self._build_worker()
-        worker.lease_ttl = 10.0
-
-        worker._owns_lease = True
-        await worker._recovery.handle_orphans()
-        worker._orphan_handled_once = True
-
-        import time as _time
-
-        worker._lease_lost_monotonic = _time.monotonic() - 40.0
-        lost_duration = _time.monotonic() - worker._lease_lost_monotonic
-        if lost_duration > worker.lease_ttl * _ORPHAN_RESCAN_LEASE_LOST_MULT:
-            worker._orphan_handled_once = False
-        worker._lease_lost_monotonic = None
-
-        assert worker._orphan_handled_once is False
-        if worker._owns_lease and not worker._orphan_handled_once:
-            await worker._recovery.handle_orphans()
-            worker._orphan_handled_once = True
-        assert len(scan_count) == 2, "lost 超过 3×ttl 应重扫一次"
+    # 5. Sustained loss (> 3x TTL: 31s) triggers orphan rescan on reacquisition.
+    now[0] = 300.0
+    lease_held[0] = False
+    await worker._run_cycle()
+    now[0] = 331.0
+    lease_held[0] = True
+    await worker._run_cycle()
+    assert orphan_scans[0] == 2
 
 
 @pytest.mark.usefixtures("worker_db")

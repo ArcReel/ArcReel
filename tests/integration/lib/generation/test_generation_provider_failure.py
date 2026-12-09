@@ -21,12 +21,14 @@ from tests.integration.lib.generation.worker_support import (
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["enqueue", "legacy-null"])
 @pytest.mark.parametrize("image_capacity", [0, 1], ids=["claim-failure", "execution-failure"])
-async def test_bare_provider_without_default_keeps_failure_provider(db_factory, monkeypatch, legacy, image_capacity):
+async def test_bare_provider_without_default_keeps_failure_provider(
+    db_factory, tmp_path, monkeypatch, legacy, image_capacity
+):
     snapshot = catalog.factory_snapshot()
     default_model = snapshot.builtin_providers["ark"].defaults["image"]
     install_catalog(monkeypatch, with_entry_changes(snapshot, "ark", default_model, discontinued=True))
     project = {"image_provider_t2i": "ark"}
-    use_worker_project(monkeypatch, project)
+    use_worker_project(monkeypatch, tmp_path, project)
     bind_session_factory(monkeypatch, db_factory)
     queue = GenerationQueue(session_factory=db_factory)
     if legacy:
