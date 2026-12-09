@@ -168,8 +168,10 @@ class TestPropertiesAndHttpOptions:
             "https://generativelanguage.googleapis.com/", None, api_version="v1beta", vertexai=False
         )
         assert isinstance(aistudio_options, dict)
-        client_args = aistudio_options["client_args"]
-        async_client_args = aistudio_options["async_client_args"]
+        client_args = aistudio_options.get("client_args")
+        async_client_args = aistudio_options.get("async_client_args")
+        assert client_args is not None
+        assert async_client_args is not None
         assert isinstance(client_args["verify"], ssl.SSLContext)
         assert isinstance(async_client_args["verify"], ssl.SSLContext)
         assert client_args["verify"] is not async_client_args["verify"]

@@ -1229,8 +1229,8 @@ class TestRecordingPoll:
         with pytest.raises(RuntimeError, match="provider said no"):
             await poll_with_retry(
                 poll_fn=recording_poll(_AsyncScript(body), self._request(recorded)),
-                is_done=lambda r: r["status"] == "failed",
-                is_failed=lambda r: r.get("error"),
+                is_done=lambda r: isinstance(r, dict) and r["status"] == "failed",
+                is_failed=lambda r: r.get("error") if isinstance(r, dict) else None,
                 poll_interval=1,
                 max_wait=60,
                 clock=_FakeClock(),
