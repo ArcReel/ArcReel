@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict
 from lib import PROJECT_ROOT
 from lib.infra.api_errors import ApiError
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 
 logger = logging.getLogger(__name__)
 
@@ -53,93 +54,6 @@ TOKEN_EXPIRY_SECONDS = 7 * 24 * 3600
 _ANONYMOUS_USER_SUB = "local"
 
 _AUTH_DISABLED_VALUES = frozenset({"false", "0", "no", "off"})
-
-API_KEY_PREFIX = "arc-"
-API_KEY_CACHE_TTL = 300
-_API_KEY_CACHE_MAX = 512
-
-
-class AuthRuntimeState:
-    """Owns process-scoped auth caches (persisted JWT secret per data root, password hash, API key LRU)."""
-
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self._token_secrets_by_path: dict[Path, str] = {}
-        self._password_hash_cache: tuple[str, str] | None = None
-        self._api_key_cache: OrderedDict[str, tuple[dict | None, float]] = OrderedDict()
-
-    def token_secret(self) -> str:
-        env_secret = os.environ.get("AUTH_TOKEN_SECRET")
-        if env_secret:
-            return env_secret
-        secret_path = DataRootLayout.current().auth_token_secret_path
-        with self._lock:
-            cached = self._token_secrets_by_path.get(secret_path)
-            if cached is not None:
-                return cached
-            loaded = _load_or_create_persisted_token_secret(secret_path)
-            self._token_secrets_by_path[secret_path] = loaded
-            return loaded
-
-    def password_hash(self, raw_password: str) -> str:
-        with self._lock:
-            if self._password_hash_cache is not None and self._password_hash_cache[0] == raw_password:
-                return self._password_hash_cache[1]
-            hashed = _password_hash.hash(raw_password)
-            self._password_hash_cache = (raw_password, hashed)
-            return hashed
-
-    def invalidate_api_key(self, key_hash: str) -> None:
-        with self._lock:
-            self._api_key_cache.pop(key_hash, None)
-
-    def get_api_key_payload(self, key_hash: str) -> tuple[bool, dict | None]:
-        with self._lock:
-            entry = self._api_key_cache.get(key_hash)
-            if entry is None:
-                return False, None
-            payload, expiry = entry
-            if time.monotonic() > expiry:
-                self._api_key_cache.pop(key_hash, None)
-                return False, None
-            self._api_key_cache.move_to_end(key_hash)
-            return True, payload
-
-    def set_api_key_payload(self, key_hash: str, payload: dict | None, expires_at_ts: float | None = None) -> None:
-        with self._lock:
-            if len(self._api_key_cache) >= _API_KEY_CACHE_MAX:
-                self._api_key_cache.popitem(last=False)
-            ttl = API_KEY_CACHE_TTL
-            if payload is not None and expires_at_ts is not None:
-                time_to_expiry = expires_at_ts - time.monotonic()
-                if time_to_expiry <= 0:
-                    self._api_key_cache[key_hash] = (None, time.monotonic() + API_KEY_CACHE_TTL)
-                    return
-                ttl = min(ttl, time_to_expiry)
-            self._api_key_cache[key_hash] = (payload, time.monotonic() + ttl)
-
-
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
-
-_AUTH_RUNTIME_SLOT = "auth"
-
-
-def get_auth_runtime() -> AuthRuntimeState:
-    """Return the active :class:`AuthRuntimeState` container."""
-    return get_runtime_container(_AUTH_RUNTIME_SLOT, AuthRuntimeState)
-
-
-def set_auth_runtime(state: AuthRuntimeState) -> AuthRuntimeState:
-    """Install *state* as the active auth runtime and return the previous one."""
-    return set_runtime_container(_AUTH_RUNTIME_SLOT, state, AuthRuntimeState)
-
-
-@contextlib.contextmanager
-def bind_auth_runtime(state: AuthRuntimeState | None = None) -> Generator[AuthRuntimeState]:
-    """Bind an isolated :class:`AuthRuntimeState` for the duration of the block."""
-    next_state = state if state is not None else AuthRuntimeState()
-    with bind_runtime_containers({_AUTH_RUNTIME_SLOT: next_state}):
-        yield next_state
 
 
 def is_auth_enabled() -> bool:
@@ -409,6 +323,11 @@ def ensure_auth_password(env_path: str | None = None) -> str:
     return password
 
 
+API_KEY_PREFIX = "arc-"
+API_KEY_CACHE_TTL = 300
+_API_KEY_CACHE_MAX = 512
+
+
 def hash_api_key(key: str) -> str:
     """计算 API Key 的 SHA-256 哈希。"""
     return hashlib.sha256(key.encode()).hexdigest()
@@ -557,3 +476,84 @@ async def reject_embedded_agent(user: CurrentUser) -> None:
     """
     if user.sub == EMBEDDED_AGENT_SUB:
         raise ApiError("creator_only_operation", status_code=403)
+
+
+class AuthRuntimeState:
+    """Owns process-scoped auth caches (persisted JWT secret per data root, password hash, API key LRU)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._token_secrets_by_path: dict[Path, str] = {}
+        self._password_hash_cache: tuple[str, str] | None = None
+        self._api_key_cache: OrderedDict[str, tuple[dict | None, float]] = OrderedDict()
+
+    def token_secret(self) -> str:
+        env_secret = os.environ.get("AUTH_TOKEN_SECRET")
+        if env_secret:
+            return env_secret
+        secret_path = DataRootLayout.current().auth_token_secret_path
+        with self._lock:
+            cached = self._token_secrets_by_path.get(secret_path)
+            if cached is not None:
+                return cached
+            loaded = _load_or_create_persisted_token_secret(secret_path)
+            self._token_secrets_by_path[secret_path] = loaded
+            return loaded
+
+    def password_hash(self, raw_password: str) -> str:
+        with self._lock:
+            if self._password_hash_cache is not None and self._password_hash_cache[0] == raw_password:
+                return self._password_hash_cache[1]
+            hashed = _password_hash.hash(raw_password)
+            self._password_hash_cache = (raw_password, hashed)
+            return hashed
+
+    def invalidate_api_key(self, key_hash: str) -> None:
+        with self._lock:
+            self._api_key_cache.pop(key_hash, None)
+
+    def get_api_key_payload(self, key_hash: str) -> tuple[bool, dict | None]:
+        with self._lock:
+            entry = self._api_key_cache.get(key_hash)
+            if entry is None:
+                return False, None
+            payload, expiry = entry
+            if time.monotonic() > expiry:
+                self._api_key_cache.pop(key_hash, None)
+                return False, None
+            self._api_key_cache.move_to_end(key_hash)
+            return True, payload
+
+    def set_api_key_payload(self, key_hash: str, payload: dict | None, expires_at_ts: float | None = None) -> None:
+        with self._lock:
+            if len(self._api_key_cache) >= _API_KEY_CACHE_MAX:
+                self._api_key_cache.popitem(last=False)
+            ttl = API_KEY_CACHE_TTL
+            if payload is not None and expires_at_ts is not None:
+                time_to_expiry = expires_at_ts - time.monotonic()
+                if time_to_expiry <= 0:
+                    self._api_key_cache[key_hash] = (None, time.monotonic() + API_KEY_CACHE_TTL)
+                    return
+                ttl = min(ttl, time_to_expiry)
+            self._api_key_cache[key_hash] = (payload, time.monotonic() + ttl)
+
+
+_AUTH_RUNTIME_SLOT = "auth"
+
+
+def get_auth_runtime() -> AuthRuntimeState:
+    """Return the active :class:`AuthRuntimeState` container."""
+    return get_runtime_container(_AUTH_RUNTIME_SLOT, AuthRuntimeState)
+
+
+def set_auth_runtime(state: AuthRuntimeState) -> AuthRuntimeState:
+    """Install *state* as the active auth runtime and return the previous one."""
+    return set_runtime_container(_AUTH_RUNTIME_SLOT, state, AuthRuntimeState)
+
+
+@contextlib.contextmanager
+def bind_auth_runtime(state: AuthRuntimeState | None = None) -> Generator[AuthRuntimeState]:
+    """Bind an isolated :class:`AuthRuntimeState` for the duration of the block."""
+    next_state = state if state is not None else AuthRuntimeState()
+    with bind_runtime_containers({_AUTH_RUNTIME_SLOT: next_state}):
+        yield next_state

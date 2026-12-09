@@ -54,6 +54,8 @@ class TaskHistory(RuleBasedStateMachine):
         self.stack = ExitStack()
         try:
             root = Path(self.stack.enter_context(TemporaryDirectory(dir=directory)))
+            self.stack.enter_context(bind_app_data_dir(root / "appdata"))
+            self.stack.enter_context(bind_backend_cache())
             self.run = self.stack.enter_context(asyncio.Runner()).run
             database = open_database(root / "history.sqlite")
             self.factory = self.run(database.__aenter__())
@@ -61,8 +63,6 @@ class TaskHistory(RuleBasedStateMachine):
             self.clock = self.stack.enter_context(time_machine.travel(datetime(2026, 1, 1, tzinfo=UTC), tick=False))
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             configure_chain_project(self.factory, root, self.patch)
-            self.stack.enter_context(bind_app_data_dir())
-            self.stack.enter_context(bind_backend_cache())
             http = self.stack.enter_context(capture_http())
             self.post = http.route(method="POST").respond(409)
             self.poll = http.get("https://relay.test/v1/video/fetch/job-old").respond(
