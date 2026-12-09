@@ -1,14 +1,18 @@
 """Real-SQLite integration tests for GET/PATCH /api/v1/system/config and narration/TTS config endpoints."""
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.catalog import query as catalog_query
 from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.credential_repository import CredentialRepository
+from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.system import system_config as system_config_router
@@ -79,7 +83,9 @@ async def test_get_system_config_options_reflect_ready_providers_and_hide_discon
     db_factory, monkeypatch, tmp_path
 ):
     bind_session_factory(monkeypatch, db_factory)
-    data = with_entry_changes(catalog_query.factory_snapshot(), "gemini-vertex", "veo-3.1-generate-001", discontinued=True)
+    data = with_entry_changes(
+        catalog_query.factory_snapshot(), "gemini-vertex", "veo-3.1-generate-001", discontinued=True
+    )
     install_catalog(monkeypatch, data)
     sa_path = tmp_path / "vertex-sa.json"
     sa_path.write_text('{"type":"service_account","project_id":"p"}', encoding="utf-8")
@@ -250,3 +256,107 @@ async def test_global_narration_settings_and_tts_model_capabilities(db_factory, 
         )
         assert retired.status_code == 400
         assert "re-select a model" in retired.json()["detail"]
+
+
+async def test_options_merge_enabled_custom_models_and_localized_display_names(db_factory, monkeypatch):
+    bind_session_factory(monkeypatch, db_factory)
+    async with db_factory() as session:
+        cred_repo = CredentialRepository(session)
+        await cred_repo.create(provider="ark", name="Ark", api_key="ark-key")
+        await cred_repo.create(provider="openai", name="OpenAI", api_key="sk-key")
+
+        cp_repo = CustomProviderRepository(session)
+        p_enabled = await cp_repo.create_provider(
+            display_name="我的自定义服务",
+            discovery_format="openai",
+            base_url="https://api.example.com/v1",
+            api_key="sk-custom",
+            models=[
+                {
+                    "model_id": "my-text",
+                    "display_name": "我的文本模型",
+                    "endpoint": "openai-chat",
+                    "is_default": True,
+                    "is_enabled": True,
+                },
+                {
+                    "model_id": "my-image",
+                    "display_name": "我的生图模型",
+                    "endpoint": "openai-images",
+                    "is_default": True,
+                    "is_enabled": True,
+                },
+                {
+                    "model_id": "my-video",
+                    "display_name": "我的视频模型",
+                    "endpoint": "newapi-video",
+                    "is_default": True,
+                    "is_enabled": True,
+                },
+                {
+                    "model_id": "disabled-text",
+                    "display_name": "禁用模型",
+                    "endpoint": "openai-chat",
+                    "is_default": False,
+                    "is_enabled": False,
+                },
+            ],
+        )
+        p_all_disabled = await cp_repo.create_provider(
+            display_name="All Disabled",
+            discovery_format="openai",
+            base_url="https://disabled.example.com/v1",
+            api_key="sk-off",
+            models=[
+                {
+                    "model_id": "off-model",
+                    "display_name": "Off",
+                    "endpoint": "openai-chat",
+                    "is_default": False,
+                    "is_enabled": False,
+                }
+            ],
+        )
+        await session.commit()
+
+    async with AsyncClient(transport=ASGITransport(app=_make_app(db_factory)), base_url="http://test") as client:
+        zh = (await client.get("/api/v1/system/config", headers={"Accept-Language": "zh"})).json()["options"]
+        en = (await client.get("/api/v1/system/config", headers={"Accept-Language": "en"})).json()["options"]
+
+    prefix = f"custom-{p_enabled.id}"
+    assert f"{prefix}/my-text" in zh["text_backends"]
+    assert f"{prefix}/my-text" not in zh["image_backends"]
+    assert f"{prefix}/my-image" in zh["image_backends"]
+    assert f"{prefix}/my-video" in zh["video_backends"]
+    assert f"{prefix}/disabled-text" not in zh["text_backends"]
+    assert f"custom-{p_all_disabled.id}" not in zh["provider_names"]
+
+    # Builtin provider names localize per request; user-authored custom names stay verbatim
+    assert zh["provider_names"]["ark"] == "火山方舟"
+    assert en["provider_names"]["ark"] == "Volcengine Ark"
+    assert en["provider_names"][prefix] == "我的自定义服务"
+    assert en["model_names"][f"{prefix}/my-text"] == "我的文本模型"
+
+    ark_text = catalog_query.default_model("ark", "text")
+    assert ark_text is not None
+    ark_model = catalog_query.get_model("ark", ark_text)
+    assert ark_model is not None
+    assert zh["model_names"][f"ark/{ark_text}"] == ark_model.display_name
+    assert en["model_names"][f"ark/{ark_text}"] == ark_model.display_name
+
+    listed = [*zh["video_backends"], *zh["image_backends"], *zh["text_backends"], *zh["audio_backends"]]
+    assert listed
+    assert [opt for opt in listed if opt not in zh["model_names"]] == []
+
+
+async def test_build_options_custom_provider_db_failure_is_nonfatal(db_factory):
+    async with db_factory() as session:
+        svc = ConfigService(session)
+        broken_session = MagicMock(spec=AsyncSession)
+        broken_session.execute = AsyncMock(side_effect=RuntimeError("db unavailable"))
+        options = await system_config_router._build_options(svc, broken_session)
+
+    assert "video_backends" in options
+    assert "image_backends" in options
+    assert "text_backends" in options
+    assert options["provider_names"] == {}
