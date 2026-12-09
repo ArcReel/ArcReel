@@ -244,4 +244,4 @@ defineRegionScenarios("新建项目向导", [
       await waitForEntrance(dialog);
     },
   },
-]);
+], { spec: "create-project.spec.ts" });

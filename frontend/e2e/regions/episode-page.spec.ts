@@ -1,5 +1,8 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
+import { FROZEN_WORKBENCH_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
 import { FIXED_NOW, RECORDED_ACCESS_TOKEN, recorded } from "../support/recorded.ts";
 import { expect, test, type ApiOverrides } from "../support/test.ts";
@@ -377,7 +380,7 @@ defineRegionScenarios("集页页头", [
       await expect(page.getByRole("button", { name: /^补齐|已齐$/ })).toHaveCount(0);
     },
   },
-]);
+], { spec: "episode-page.spec.ts" });
 
 defineViewportContracts("集页页头", [
   {
@@ -440,9 +443,9 @@ defineViewportContracts("集页页头", [
       expect(rect.y + rect.height).toBeLessThanOrEqual(viewport(page).height);
     },
   },
-]);
+], { spec: "episode-page.spec.ts" });
 
-test("直达单集与写后同步仅请求活动脚本，单集变更只补取该集摘要", async ({ page }) => {
+test("直达单集与写后同步仅请求活动脚本，单集变更只补取该集摘要", { tag: FROZEN_WORKBENCH_TAG }, async ({ page }) => {
   const workspace = recordedDemoWorkspace();
   const requests: string[] = [];
   page.on("request", (request) => {
@@ -480,7 +483,7 @@ test("直达单集与写后同步仅请求活动脚本，单集变更只补取�
   expect(requests).not.toContain("/api/v1/projects/demo");
 });
 
-test("历史点段绑定按原账本在分镜画布显示正确正文", async ({ page, api }) => {
+test("历史点段绑定按原账本在分镜画布显示正确正文", { tag: FROZEN_WORKBENCH_TAG }, async ({ page, api }) => {
   const episode = { ...firstEpisode, script_file: "scripts/./custom.json", script_status: "none" };
   const script = {
     ...recordedScript,
@@ -500,7 +503,7 @@ test("历史点段绑定按原账本在分镜画布显示正确正文", async ({
   await expect(page.locator('[data-shot-id="E1S01"]')).toHaveCount(0);
 });
 
-test("快速切集后迟到的首集响应不能覆盖当前集", async ({ page, api }) => {
+test("快速切集后迟到的首集响应不能覆盖当前集", { tag: FROZEN_WORKBENCH_TAG }, async ({ page, api }) => {
   await page.addInitScript((token) => localStorage.setItem("arcreel_auth_token", token), RECORDED_ACCESS_TOKEN);
   const second = { ...firstEpisode, episode: 2, title: "第二集目标", script_file: "scripts/episode_2.json" };
   const script = { ...recordedScript, episode: 2, segments: [{ segment_id: "E2S01", duration_seconds: 4, novel_text: "第二集正文" }] };
@@ -534,7 +537,7 @@ test("快速切集后迟到的首集响应不能覆盖当前集", async ({ page,
   await expect(page.locator('[data-shot-id="E1S01"]')).toHaveCount(0);
 });
 
-test("任务由排队转为运行时持续轮询任务并保持工作流计划请求数稳定", async ({ page, api }) => {
+test("任务由排队转为运行时持续轮询任务并保持工作流计划请求数稳定", { tag: FROZEN_WORKBENCH_TAG }, async ({ page, api }) => {
   await page.addInitScript((token) => localStorage.setItem("arcreel_auth_token", token), RECORDED_ACCESS_TOKEN);
   api.override(API);
   let status: "queued" | "running" | "failed" = "queued";

@@ -1253,7 +1253,7 @@ async def sweep_external_image_leases(
     refs_released, objects_deleted = await _sweep_formal_object_leases(session_factory, now=now)
     public_deleted = await _sweep_public_relay_leases(
         session_factory,
-        relay_dir=_resolve_relay_dir(data_root),
+        relay_dir=await asyncio.to_thread(_resolve_relay_dir, data_root),
         now=now,
     )
     return ExternalLeaseSweepStats(

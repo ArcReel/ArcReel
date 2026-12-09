@@ -1,4 +1,7 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
+import { FROZEN_WORKBENCH_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
 import { expect, test, type ApiOverrides } from "../support/test.ts";
@@ -233,9 +236,9 @@ defineRegionScenarios("Agent 工序行", [
       await expect(transcript(page).getByText(/建议重新生成 E1S03/)).toBeVisible();
     },
   },
-]);
+], { spec: "agent-work-rows.spec.ts" });
 
-test("概览页旧聊天遇到冷索引，事件流重连后显示当前集内位置", async ({ page, api }) => {
+test("概览页旧聊天遇到冷索引，事件流重连后显示当前集内位置", { tag: FROZEN_WORKBENCH_TAG }, async ({ page, api }) => {
   api.override(API);
   await page.addInitScript((token) => localStorage.setItem("arcreel_auth_token", token), RECORDED_ACCESS_TOKEN);
   const scriptReads: string[] = [];

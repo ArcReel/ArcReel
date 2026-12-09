@@ -29,13 +29,9 @@ class TestGeneratePassword:
 
 
 class TestTokenSecret:
-    def setup_method(self):
-        """每个测试前重置缓存"""
-        auth_module._cached_token_secret = None
-
     def test_get_token_secret_from_env(self):
         """优先使用 AUTH_TOKEN_SECRET 环境变量"""
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "my-secret-key"}):
+        with auth_module.bind_auth_runtime(), patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "my-secret-key"}):
             secret = auth_module.get_token_secret()
             assert secret == "my-secret-key"
 
@@ -43,7 +39,7 @@ class TestTokenSecret:
         """自动生成并缓存"""
         env = os.environ.copy()
         env.pop("AUTH_TOKEN_SECRET", None)
-        with patch.dict(os.environ, env, clear=True):
+        with auth_module.bind_auth_runtime(), patch.dict(os.environ, env, clear=True):
             secret1 = auth_module.get_token_secret()
             assert secret1 is not None
             assert len(secret1) > 0
@@ -53,19 +49,17 @@ class TestTokenSecret:
 
 
 def _simulate_restart() -> None:
-    """进程重启：进程内缓存全部丢失，数据目录与 .env 保留。"""
-    auth_module.reset_token_secret_for_tests()
-    auth_module._cached_password_hash = None
+    """进程重启：用全新的 AuthRuntimeState 替换进程内缓存，数据目录与 .env 保留。"""
+    auth_module.set_auth_runtime(auth_module.AuthRuntimeState())
 
 
 class TestTokenSecretPersistence:
     """未设置 AUTH_TOKEN_SECRET 时签名密钥落在数据目录，重启后沿用。"""
 
-    def setup_method(self):
-        _simulate_restart()
-
-    def teardown_method(self):
-        _simulate_restart()
+    @pytest.fixture(autouse=True)
+    def _fresh_auth_runtime(self):
+        with auth_module.bind_auth_runtime():
+            yield
 
     @pytest.mark.parametrize("unset", ["missing", "empty"])
     def test_token_survives_restart_without_configured_secret(self, monkeypatch, unset):
@@ -114,28 +108,25 @@ class TestTokenSecretPersistence:
 
     def test_unwritable_data_dir_falls_back_to_process_secret(self, monkeypatch, tmp_path, caplog):
         """数据目录写不进密钥时不阻断启动，退回进程内随机密钥（重启后需重新登录）。"""
-        from lib.infra.app_data_dir import reset_for_tests
+        from lib.infra.app_data_dir import bind_app_data_dir
 
         monkeypatch.delenv("AUTH_TOKEN_SECRET", raising=False)
         data_root = tmp_path / "data-root"
         data_root.mkdir()
         (data_root / "runtime").write_text("", encoding="utf-8")
         monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-        reset_for_tests()
 
-        with caplog.at_level("WARNING", logger=auth_module.__name__):
+        with bind_app_data_dir(data_root), caplog.at_level("WARNING", logger=auth_module.__name__):
             secret = auth_module.get_token_secret()
+            same_secret = auth_module.get_token_secret()
 
         assert secret
-        assert auth_module.get_token_secret() == secret
+        assert same_secret == secret
         assert any("AUTH_TOKEN_SECRET" in r.getMessage() for r in caplog.records)
         assert all(secret not in r.getMessage() for r in caplog.records)
 
 
 class TestCreateAndVerifyToken:
-    def setup_method(self):
-        auth_module._cached_token_secret = None
-
     def test_create_and_verify_token(self):
         """创建后验证往返一致"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
@@ -196,9 +187,6 @@ class TestCreateAndVerifyToken:
 
 
 class TestCheckCredentials:
-    def setup_method(self):
-        auth_module._cached_password_hash = None
-
     def test_check_credentials_valid(self):
         """正确凭据返回 True"""
         with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
@@ -220,10 +208,6 @@ class TestCheckCredentials:
 
 
 class TestEnsureAuthPassword:
-    def setup_method(self):
-        """每个测试前重置缓存"""
-        auth_module._cached_token_secret = None
-
     def test_existing_password_returned(self):
         """AUTH_PASSWORD 已存在时直接返回现有密码"""
         with patch.dict(os.environ, {"AUTH_PASSWORD": "existing-pwd"}):
@@ -328,9 +312,6 @@ class TestPasswordAcrossRestarts:
 
 
 class TestDownloadToken:
-    def setup_method(self):
-        auth_module._cached_token_secret = None
-
     def test_create_and_verify_download_token(self):
         """签发并验证下载 token"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
@@ -387,9 +368,6 @@ class TestDownloadToken:
 class TestPasswordHash:
     """密码哈希功能测试"""
 
-    def setup_method(self):
-        auth_module._cached_password_hash = None
-
     def test_check_credentials_wrong_password_with_hash(self):
         """错误密码哈希比对失败"""
         with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
@@ -402,18 +380,18 @@ class TestPasswordHash:
 
     def test_password_hash_cached(self):
         """哈希值应被缓存"""
-        with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
+        with (
+            auth_module.bind_auth_runtime() as runtime,
+            patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}),
+        ):
             auth_module.check_credentials("admin", "pass123")
-            first_hash = auth_module._cached_password_hash
+            first_hash = runtime.password_hash("pass123")
             auth_module.check_credentials("admin", "pass123")
-            assert auth_module._cached_password_hash is first_hash
+            assert runtime.password_hash("pass123") is first_hash
 
 
 class TestGetCurrentUser:
     """FastAPI 依赖函数测试"""
-
-    def setup_method(self):
-        auth_module._cached_token_secret = None
 
     async def test_get_current_user_valid_token(self):
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):

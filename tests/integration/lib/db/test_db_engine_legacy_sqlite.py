@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from lib.db.engine import get_database_url
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 
 
 @pytest.fixture
@@ -16,7 +16,7 @@ def data_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     root = tmp_path / "data"
     root.mkdir()
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(root))
     return root
 
 

@@ -11,28 +11,29 @@ t2i+i2i 图片模型。出厂目录里仍可用的 i2i-only 图片模型只有 V
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 
 from arcreel_catalog_core import CatalogData
 from lib.backends.generation_type_buckets import builtin_model_buckets, custom_model_buckets
 from lib.catalog import query as catalog
-from lib.catalog.builtin_models import disabled_builtin_models, disabled_without_state, list_builtin_models
+from lib.catalog.builtin_models import list_builtin_models
 from lib.catalog.errors import ModelDiscontinuedError
-from lib.config.registry import PROVIDER_REGISTRY
-from lib.config.service import ConfigService, ProviderStatus
+from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.base import Base
+from lib.db.models.config import SystemSetting
+from lib.db.models.credential import ProviderCredential
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
+from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.task_failure import failure_message_key
 from lib.i18n import SUPPORTED_LOCALES, render_message
 from lib.i18n import _ as translate_message
 from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.dependencies import get_config_service
 from server.routers.system import system_config as system_config_router
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.catalog_support import (
@@ -64,56 +65,36 @@ DS_IMAGE_I2I_ONLY = "vidu/viduq1"
 DS_AUDIO = "dashscope/qwen3-tts-flash"
 
 
-def _make_mock_svc(
-    ready_providers: list[str], model_states=None, settings: dict[str, str] | None = None
-) -> ConfigService:
-    """``model_states`` 给出会话工厂时，停用集合按内置供应商模型表计算（含用户手动启用过的状态行）。
-
-    ``settings`` 是全局设置项，引用处的提示按其中的模型设置项补上清单之外的引用。
-    """
-    ready = set(ready_providers)
-    svc = MagicMock(spec=ConfigService)
-    svc.get_all_settings = AsyncMock(return_value=dict(settings or {}))
-
-    async def _get_all_providers_status() -> list[ProviderStatus]:
-        disabled: dict[str, frozenset[str]] = {}
-        if model_states is not None:
-            async with model_states() as session:
-                disabled = await disabled_builtin_models(session)
-        return [
-            ProviderStatus(
-                name=name,
-                display_name=meta.display_name,
-                status="ready" if name in ready else "unconfigured",
-                media_types=catalog.provider_media_types(name),
-                capabilities=catalog.provider_capabilities(name),
-                required_keys=list(meta.required_keys),
-                credential_count=1 if name in ready else 0,
-                disabled_models=disabled[name] if model_states is not None else disabled_without_state(name),
-            )
-            for name, meta in PROVIDER_REGISTRY.items()
-        ]
-
-    svc.get_all_providers_status = AsyncMock(side_effect=_get_all_providers_status)
-    return svc
-
-
 @pytest.fixture
 def session_factory_and_engine(db_engine, db_factory):
     return db_factory, db_engine
 
 
-def _make_app(mock_svc: ConfigService, engine, factory) -> FastAPI:
+def _make_app(
+    ready_providers: list[str],
+    settings: dict[str, str] | None,
+    engine,
+    factory,
+) -> FastAPI:
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        async with factory() as session:
+            await session.execute(delete(ProviderCredential))
+            await session.execute(delete(SystemSetting))
+            cred_repo = CredentialRepository(session)
+            for name in ready_providers:
+                await cred_repo.create(provider=name, name="default", api_key="test-key")
+            svc = ConfigService(session)
+            for key, value in (settings or {}).items():
+                await svc.set_setting(key, value)
+            await session.commit()
         yield
         await engine.dispose()
 
     app = FastAPI(lifespan=_lifespan)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.dependency_overrides[get_config_service] = lambda: mock_svc
 
     async def _override_session():
         async with factory() as session:
@@ -134,8 +115,8 @@ def make_client(session_factory_and_engine):
         with_model_states: bool = False,
         settings: dict[str, str] | None = None,
     ) -> TestClient:
-        svc = _make_mock_svc(ready_providers or [], factory if with_model_states else None, settings)
-        return TestClient(_make_app(svc, engine, factory))
+        del with_model_states
+        return TestClient(_make_app(ready_providers or [], settings, engine, factory))
 
     return _make
 

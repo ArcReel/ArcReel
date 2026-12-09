@@ -824,6 +824,10 @@ def _write_vertex_credential_file(dest: Path, contents: bytes) -> None:
             logger.warning("无法设置凭证文件权限: %s", dest, exc_info=True)
 
 
+def _write_vertex_credential_for_id(cred_id: int, contents: bytes) -> None:
+    _write_vertex_credential_file(DataRootLayout.current().vertex_credential_path(cred_id), contents)
+
+
 @router.post(
     "/gemini-vertex/credentials/upload",
     status_code=201,
@@ -858,8 +862,7 @@ async def upload_vertex_credential(
     repo = CredentialRepository(session)
     cred = await repo.create(provider="gemini-vertex", name=name, billing_mode=billing_mode)
 
-    dest = DataRootLayout.current().vertex_credential_path(cred.id)
-    await run_sync_transaction(_write_vertex_credential_file, dest, contents)
+    await run_sync_transaction(_write_vertex_credential_for_id, cred.id, contents)
     if cred.is_active:
         await seed_provider_recommendations(session, "gemini-vertex")
 

@@ -33,7 +33,7 @@
 - `scripts/gate.py --changed` 支持跨 worktree 共享 `.testmondata` 增量种子：共享缓存目录（默认 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖）按当前 `merge-base` 存放单文件快照，并自动淘汰过期基线（保留最近 2 份）。仅在门禁真正执行冷启动全量采集（只覆盖普通 Python 源码/单测改动、未触及非 Python 数据文件与共享边界）且全部通过后，通过 SQLite 在线备份与同目录原子替换发布当前 `merge-base` 种子；`--full` 或共享边界全量运行不会发布陈旧索引。新 worktree 本地缺少 `.testmondata` 时，若缓存命中当前 `merge-base`，门禁会自动复制到本地后直接走增量快检；未命中时沿用既有冷启动采集路径。
 - 根 [conftest](../../tests/conftest.py) 设置 `PYTHON_DOTENV_DISABLED=1`，测试环境无需空 `.env`。涉及 `local_port` 的用例需在允许绑定本地回环端口的环境运行。
 - 进入真实应用 lifespan 的测试（包括以 `with TestClient(app)` 启动应用的 fixture）可显式依赖 `app_lifespan_stubs`，将官方目录同步、素材入库、远端素材维护和会话 MCP 回环替换为空任务。
-- 模型目录测试使用 [catalog fixture](../../tests/fixtures/catalog.json)，按 fixture 日期判定关停等生命周期。用 [catalog_support](../../tests/catalog_support.py) 构造用例数据或切换日期；验证出厂快照本身用 [test_factory_snapshot](../../tests/unit/lib/catalog/test_factory_snapshot.py)。
+- 模型目录测试使用 [catalog fixture](../../tests/fixtures/catalog.json)，按 fixture 日期判定关停等生命周期。用 [catalog_support](../../tests/catalog_support.py) 构造用例数据或切换日期；验证出厂快照本身用 [test_factory_snapshot](../../tests/integration/lib/catalog/test_factory_snapshot.py)。
 
 ## 事件循环阻塞
 

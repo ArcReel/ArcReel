@@ -195,3 +195,17 @@ class TestCorruptScriptEntries:
         items = ["broken", {"segment_id": "E1S02", "segment_break": False}]
 
         assert resolve_previous_storyboard_path(project_path, items, "segment_id", "E1S02") is None
+
+
+class TestGroupScenesBySegmentBreak:
+    def test_splits_at_breaks_and_handles_edge_cases(self):
+        from lib.script.storyboard_sequence import group_scenes_by_segment_break
+
+        items = [{"segment_id": f"E1S0{i}", "segment_break": i == 3} for i in range(1, 7)]
+        assert [len(g) for g in group_scenes_by_segment_break(items, "segment_id")] == [2, 4]
+        assert [len(g) for g in group_scenes_by_segment_break([{"id": "a"}, {"id": "b"}], "id")] == [2]
+        assert group_scenes_by_segment_break([], "id") == []
+        assert [
+            len(g)
+            for g in group_scenes_by_segment_break([{"id": "a", "segment_break": True}, {"id": "b"}, {"id": "c"}], "id")
+        ] == [3]

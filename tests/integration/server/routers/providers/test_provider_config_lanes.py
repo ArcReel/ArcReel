@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from arcreel_catalog_core import AudioFacts, CatalogEntry, ImageFacts, VideoFacts
 from lib.catalog import official_sync
+from lib.catalog import query as catalog
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.service import ConfigService
 from lib.db import get_async_session
@@ -169,4 +170,5 @@ async def test_synced_lane_shows_field_and_follows_saved_value_until_sync_remove
             async with file_db_factory() as session:
                 assert (await ConfigService(session).get_provider_config("grok"))["audio_max_workers"] == "2"
     finally:
-        official_sync.reset_for_tests()
+        catalog.install_synced_data(None)
+        official_sync.set_official_sync_state(official_sync.OfficialSyncState())

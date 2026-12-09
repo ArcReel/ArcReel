@@ -2,13 +2,14 @@
 
 import asyncio
 import gc
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.dependencies import project_reads
 from server.http.error_handlers import register_error_handlers
@@ -27,45 +28,22 @@ def _make_app():
     return app
 
 
-def _mock_pm(**overrides):
-    """Create a mock to replace the ``get_project_manager()`` singleton getter."""
-    mock = MagicMock()
-    for k, v in overrides.items():
-        setattr(mock, k, MagicMock(return_value=v))
-    return mock
-
-
 class TestCostEstimationRouter:
-    def test_project_not_found_returns_404(self):
-        with (
-            patch.object(cost_estimation, "get_project_manager", lambda: _mock_pm(project_exists=False)),
-            TestClient(_make_app()) as client,
-        ):
+    def test_project_not_found_returns_404(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path / "projects")
+        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
+        with TestClient(_make_app()) as client:
             resp = client.get("/api/v1/projects/nonexistent/cost-estimate")
         assert resp.status_code == 404
         assert "不存在" in resp.json()["detail"]
 
-    def test_success_returns_correct_structure(self):
-        fake_result = {
-            "project_name": "demo",
-            "models": {
-                "image": {"provider": "gemini", "model": "m"},
-                "video": {"provider": "gemini", "model": "m"},
-            },
-            "episodes": [],
-            "project_totals": {"estimate": {}, "actual": {}},
-        }
+    def test_success_returns_correct_structure(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
 
-        mock_pm = _mock_pm(project_exists=True, load_project={"episodes": []})
-
-        with (
-            patch.object(cost_estimation, "get_project_manager", lambda: mock_pm),
-            patch.object(cost_estimation, "CostEstimationService") as MockService,
-        ):
-            MockService.return_value.compute = AsyncMock(return_value=fake_result)
-
-            with TestClient(_make_app()) as client:
-                resp = client.get("/api/v1/projects/demo/cost-estimate")
+        with TestClient(_make_app()) as client:
+            resp = client.get("/api/v1/projects/demo/cost-estimate")
 
         assert resp.status_code == 200
         body = resp.json()
@@ -85,18 +63,13 @@ class TestCostEstimationRouter:
             ({"reference_unit_id": "missing"}, ["reference_unit_id"]),
         ],
     )
-    def test_rejects_the_retired_query_params(self, params, rejected):
+    def test_rejects_the_retired_query_params(self, tmp_path, monkeypatch, params, rejected):
         """旁白交付方式与单元参数都不参与估价：旧客户端仍带着它们查询时拒收，不计算估价。"""
-        mock_pm = _mock_pm(
-            project_exists=True,
-            load_project={"episodes": [{"script_file": "ep1.json"}]},
-            load_script={"video_units": [{"unit_id": "E1U1"}]},
-        )
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
 
-        with (
-            patch.object(cost_estimation, "get_project_manager", lambda: mock_pm),
-            patch.object(cost_estimation, "CostEstimationService") as mock_service,
-        ):
+        with patch.object(cost_estimation, "CostEstimationService") as mock_service:
             mock_service.return_value.compute = AsyncMock(return_value={})
             with TestClient(_make_app()) as client:
                 response = client.get("/api/v1/projects/demo/cost-estimate", params=params)
@@ -162,28 +135,30 @@ class TestCostEstimationCoalescing:
     """同一项目的并发估算请求合流：同时最多 1 份在算、1 份等待，结果不早于请求到达时刻。"""
 
     @pytest.fixture
-    def harness(self):
-        inputs = {"version": "v1", "episodes": []}
-        pm = _mock_pm(project_exists=True)
-        pm.load_project = MagicMock(side_effect=lambda _name: dict(inputs))
+    def harness(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.update_project("demo", lambda project: project.update(version="v1"))
+
+        def set_version(version: str) -> None:
+            pm.update_project("demo", lambda project: project.update(version=version))
+
         estimates = _GatedEstimates()
         spy = _ArrivalSpy()
-        with (
-            patch.object(cost_estimation, "get_project_manager", lambda: pm),
-            patch.object(cost_estimation, "CostEstimationService") as service,
-        ):
+        monkeypatch.setattr(cost_estimation, "get_project_manager", lambda: pm)
+        with patch.object(cost_estimation, "CostEstimationService") as service:
             service.return_value.compute = estimates.compute
             app = _make_app()
             app.dependency_overrides[project_reads] = lambda: spy
             client = httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test")
-            yield inputs, estimates, spy, client
+            yield set_version, estimates, spy, client
 
     @staticmethod
     def _get(client):
         return asyncio.create_task(client.get("/api/v1/projects/demo/cost-estimate"))
 
     async def test_concurrent_requests_run_at_most_two_computations(self, harness):
-        _inputs, estimates, spy, client = harness
+        _set_version, estimates, spy, client = harness
         async with client:
             first = self._get(client)
             await estimates.started.get()
@@ -197,11 +172,11 @@ class TestCostEstimationCoalescing:
         assert len(estimates.finished) == 2
 
     async def test_request_arriving_mid_computation_sees_the_newer_input(self, harness):
-        inputs, estimates, spy, client = harness
+        set_version, estimates, spy, client = harness
         async with client:
             first = self._get(client)
             await estimates.started.get()
-            inputs["version"] = "v2"
+            await asyncio.to_thread(set_version, "v2")
             second = self._get(client)
             await spy.wait_arrivals(2)
             estimates.gate.set()
@@ -211,16 +186,16 @@ class TestCostEstimationCoalescing:
         assert second_resp.json() == {"version": "v2"}
 
     async def test_failed_computation_fails_every_sharer_and_next_request_recomputes(self, harness):
-        inputs, estimates, spy, client = harness
+        set_version, estimates, spy, client = harness
         async with client:
             first = self._get(client)
             await estimates.started.get()
-            inputs["version"] = "boom"
+            await asyncio.to_thread(set_version, "boom")
             sharers = [self._get(client) for _ in range(2)]
             await spy.wait_arrivals(3)
             estimates.gate.set()
             first_resp, *sharer_resps = await asyncio.gather(first, *sharers)
-            inputs["version"] = "v3"
+            await asyncio.to_thread(set_version, "v3")
             retry = await client.get("/api/v1/projects/demo/cost-estimate")
 
         assert first_resp.status_code == 200
@@ -228,11 +203,11 @@ class TestCostEstimationCoalescing:
         assert retry.json() == {"version": "v3"}
 
     async def test_abandoned_requests_do_not_cancel_the_shared_computation(self, harness):
-        inputs, estimates, spy, client = harness
+        set_version, estimates, spy, client = harness
         async with client:
             running = self._get(client)
             await estimates.started.get()
-            inputs["version"] = "v2"
+            await asyncio.to_thread(set_version, "v2")
             abandoned = self._get(client)
             kept = self._get(client)
             await spy.wait_arrivals(3)

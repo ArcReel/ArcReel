@@ -211,7 +211,7 @@ defineRegionScenarios("调用端点", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "endpoints.spec.ts" });
 
 const comfyuiRecord = recorded("comfyui-audio-aspect-create.json");
 
@@ -237,4 +237,4 @@ defineRegionScenarios("ComfyUI 节点绑定", [{
     await expect(page.getByRole("combobox", { name: "画幅比例", exact: true })).toBeEnabled();
     await expect(page.getByRole("combobox", { name: "分辨率", exact: true })).toBeDisabled();
   },
-}]);
+}], { spec: "endpoints.spec.ts" });

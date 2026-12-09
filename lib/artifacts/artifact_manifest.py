@@ -12,6 +12,7 @@ from lib.artifacts.manifest_read_cache import (
     ManifestReadCache,
     bind_manifest_read_cache,
     get_manifest_read_cache,
+    set_manifest_read_cache,
 )
 from lib.artifacts.manifest_storage import (
     MANIFEST_OPEN_RACE_RETRIES,
@@ -514,4 +515,5 @@ __all__ = [
     "observe_registered_artifact",
     "os",
     "same_entry_records",
+    "set_manifest_read_cache",
 ]

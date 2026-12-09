@@ -193,7 +193,6 @@ def _client(monkeypatch, fake_pm, fake_queue, *, register_storyboards=True, user
     else:
         fake_pm.sync_disk()
     use_project_manager(monkeypatch, fake_pm)
-    monkeypatch.setattr("lib.generation.generation_queue.get_generation_queue", lambda: fake_queue)
     use_generation_queue(monkeypatch, fake_queue)
     monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_bucket_precheck)
     monkeypatch.setattr(generate, "require_audio_switch_supported", _noop_bucket_precheck)
@@ -1584,13 +1583,10 @@ class TestDedupedPassthrough:
 
 @pytest.mark.parametrize("submitted_duration", [None, 6])
 def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
-    tmp_path, monkeypatch, db_engine, http_mock, submitted_duration
+    tmp_path, monkeypatch, http_mock, submitted_duration
 ):
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
     from arcreel_catalog_core import DurationConstraints
     from lib.catalog.query import catalog_data
-    from lib.config.resolver import ConfigResolver
     from tests.catalog_support import install_catalog, with_entry_facts
 
     install_catalog(
@@ -1612,11 +1608,6 @@ def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
 
     Image.new("RGB", (8, 8)).save(project_path / item["end_frame_image"])
     fake_queue = _FakeQueue()
-    monkeypatch.setattr(
-        generate,
-        "ConfigResolver",
-        lambda _factory: ConfigResolver(async_sessionmaker(db_engine, expire_on_commit=False)),
-    )
     with _client(monkeypatch, fake_pm, fake_queue) as client:
         response = client.post(
             "/api/v1/projects/demo/generate/video/E1S01",

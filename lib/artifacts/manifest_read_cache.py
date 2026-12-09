@@ -11,6 +11,7 @@ from typing import NamedTuple, Self
 from weakref import WeakValueDictionary
 
 from lib.artifacts.manifest_types import ArtifactKey, ArtifactManifestEntry
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 
 MANIFEST_READ_CACHE_PROJECT_LIMIT = 256
 """Projects whose latest parsed Manifest stays cached in process, one snapshot each.
@@ -113,27 +114,26 @@ class ManifestReadCache:
             self._slots.clear()
 
 
-_DEFAULT_MANIFEST_READ_CACHE = ManifestReadCache(MANIFEST_READ_CACHE_PROJECT_LIMIT)
-_CACHE_BINDING_LOCK = threading.Lock()
-_active_manifest_read_cache: ManifestReadCache = _DEFAULT_MANIFEST_READ_CACHE
+_MANIFEST_READ_CACHE_SLOT = "manifest_read_cache"
+
+
+def _default_manifest_read_cache() -> ManifestReadCache:
+    return ManifestReadCache(MANIFEST_READ_CACHE_PROJECT_LIMIT)
 
 
 def get_manifest_read_cache() -> ManifestReadCache:
     """Return the currently bound ManifestReadCache lifecycle container."""
-    with _CACHE_BINDING_LOCK:
-        return _active_manifest_read_cache
+    return get_runtime_container(_MANIFEST_READ_CACHE_SLOT, _default_manifest_read_cache)
+
+
+def set_manifest_read_cache(cache: ManifestReadCache) -> ManifestReadCache:
+    """Install *cache* as the active ManifestReadCache in the current runtime context and return the previous one."""
+    return set_runtime_container(_MANIFEST_READ_CACHE_SLOT, cache, _default_manifest_read_cache)
 
 
 @contextmanager
 def bind_manifest_read_cache(cache: ManifestReadCache | None = None) -> Generator[ManifestReadCache]:
-    """Bind an explicit ManifestReadCache for the duration of the block, restoring the previous cache on exit."""
-    global _active_manifest_read_cache
-    bound = cache if cache is not None else ManifestReadCache(MANIFEST_READ_CACHE_PROJECT_LIMIT)
-    with _CACHE_BINDING_LOCK:
-        previous = _active_manifest_read_cache
-        _active_manifest_read_cache = bound
-    try:
+    """Bind an explicit ManifestReadCache in this execution context, restoring the previous binding on exit."""
+    bound = cache if cache is not None else _default_manifest_read_cache()
+    with bind_runtime_containers({_MANIFEST_READ_CACHE_SLOT: bound}):
         yield bound
-    finally:
-        with _CACHE_BINDING_LOCK:
-            _active_manifest_read_cache = previous

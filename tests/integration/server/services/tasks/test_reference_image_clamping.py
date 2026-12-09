@@ -152,15 +152,14 @@ class TestLimitComesFromTheResolvedBackend:
     @pytest.fixture
     async def vidu_lane(self, db_factory, monkeypatch):
         bind_session_factory(monkeypatch, db_factory)
-        generation_context.reset_backend_cache_for_tests()
 
         async def _assemble(spec):
             assert spec.snapshot.provider_id == "vidu"
             return ViduImageBackend(api_key="k", model=spec.snapshot.model_id, base_url="https://api.vidu.com/ent/v2")
 
         use_image_assembler(monkeypatch, _assemble)
-        yield
-        generation_context.reset_backend_cache_for_tests()
+        with generation_context.bind_backend_cache():
+            yield
 
     async def test_vidu_limit_blocks_before_any_submission(self, tmp_path, monkeypatch, vidu_lane, caplog):
         """检查真实通道声明驱动的拒绝和零次提交。"""
@@ -185,7 +184,6 @@ class TestGrokLaneLimit:
     @pytest.fixture
     async def grok_lane(self, db_factory, monkeypatch):
         bind_session_factory(monkeypatch, db_factory)
-        generation_context.reset_backend_cache_for_tests()
         client = MagicMock()
         client.image.sample = AsyncMock(
             return_value=SimpleNamespace(respect_moderation=True, url="https://grok.test/out.png")
@@ -197,8 +195,8 @@ class TestGrokLaneLimit:
                 return GrokImageBackend(api_key="k", model=spec.snapshot.model_id)
 
         use_image_assembler(monkeypatch, _assemble)
-        yield client
-        generation_context.reset_backend_cache_for_tests()
+        with generation_context.bind_backend_cache():
+            yield client
 
     async def test_grok_limit_blocks_before_any_submission(self, tmp_path, monkeypatch, grok_lane):
         project_path = prepare_files(tmp_path)
@@ -226,7 +224,6 @@ class TestOpenRouterCatalogLimit:
     @pytest.fixture
     async def openrouter_provider_id(self, db_factory, monkeypatch):
         bind_session_factory(monkeypatch, db_factory)
-        generation_context.reset_backend_cache_for_tests()
         async with db_factory() as session:
             provider = await CustomProviderRepository(session).create_provider(
                 display_name="OpenRouter",
@@ -245,8 +242,8 @@ class TestOpenRouterCatalogLimit:
             )
             await session.commit()
             provider_id = make_provider_id(provider.id)
-        yield provider_id
-        generation_context.reset_backend_cache_for_tests()
+        with generation_context.bind_backend_cache():
+            yield provider_id
 
     async def test_three_reference_model_rejects_overflow_before_submission(
         self, tmp_path, monkeypatch, openrouter_provider_id

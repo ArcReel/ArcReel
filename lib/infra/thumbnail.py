@@ -68,7 +68,7 @@ async def extract_video_thumbnail(
         return None
 
     try:
-        ffmpeg = ffmpeg_executable()
+        ffmpeg = await asyncio.to_thread(ffmpeg_executable)
     except FfmpegUnavailableError as exc:
         logger.info("随包 ffmpeg 不可用，跳过缩略图提取（前端将原生取首帧）：%s", exc)
         return None
@@ -248,7 +248,7 @@ async def extract_video_last_frame(
         return None
 
     try:
-        ffmpeg = ffmpeg_executable()
+        ffmpeg = await asyncio.to_thread(ffmpeg_executable)
     except FfmpegUnavailableError as exc:
         logger.info("随包 ffmpeg 不可用，跳过尾帧提取：%s", exc)
         return None

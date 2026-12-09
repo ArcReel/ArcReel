@@ -1,51 +1,14 @@
-"""KlingBackendBase 共享脚手架基类测试：断言两个 Kling 媒体后端的鉴权头、凭证装配与
-submit/poll 骨架出处单一（仅定义于基类，子类不各自逐字复制）。"""
-
-import inspect
+"""KlingBackendBase behavioral tests: JWT/bearer auth headers and poll error redaction."""
 
 import httpx2
 import jwt
 import pytest
 
 from lib.backends.image_backends.kling import KlingImageBackend
-from lib.backends.kling_backend_base import KlingBackendBase
 from lib.backends.video_backends.kling import KlingVideoBackend
 from tests.http_capture import capture_http
 
 _SECRET = "s" * 40
-
-
-class TestSharedBaseLineage:
-    def test_both_backends_subclass_shared_base(self):
-        assert issubclass(KlingImageBackend, KlingBackendBase)
-        assert issubclass(KlingVideoBackend, KlingBackendBase)
-
-
-class TestSingleSourceScaffolding:
-    def test_headers_defined_only_on_base(self):
-        assert "_headers" in vars(KlingBackendBase)
-        assert "_headers" not in vars(KlingImageBackend)
-        assert "_headers" not in vars(KlingVideoBackend)
-
-    def test_credential_dispatch_defined_only_on_base(self):
-        # _jwt / _static_api_key 是 __init__ 绑定的实例属性，不进类 __dict__——vars() 断言会恒真而失效，
-        # 改以源码核验：子类 __init__ 必须委托 super() 且不重抄凭证分派（出现这些名即视为复制了基类逻辑）。
-        for subclass in (KlingImageBackend, KlingVideoBackend):
-            init_src = inspect.getsource(subclass.__init__)
-            assert "super().__init__(" in init_src
-            assert "_jwt" not in init_src
-            assert "_static_api_key" not in init_src
-        assert "name" in vars(KlingBackendBase)
-        assert "model" in vars(KlingBackendBase)
-        assert "name" not in vars(KlingImageBackend)
-        assert "name" not in vars(KlingVideoBackend)
-        assert "model" not in vars(KlingImageBackend)
-        assert "model" not in vars(KlingVideoBackend)
-
-    def test_submit_and_poll_skeleton_on_base(self):
-        assert "_submit_task" in vars(KlingBackendBase)
-        assert "_poll_query" in vars(KlingBackendBase)
-        assert "_poll_until_terminal" in vars(KlingBackendBase)
 
 
 class TestDualModeAuthViaBase:

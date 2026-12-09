@@ -18,7 +18,9 @@ from lib.project.project_store import (
     ProjectStore,
     bind_project_manager,
     get_project_manager,
+    get_project_manager_store,
     project_names_lock,
+    set_project_manager_store,
 )
 from lib.project.script_store import (
     EpisodeScriptReboundError,
@@ -54,6 +56,7 @@ __all__ = [
     "bind_project_manager",
     "find_episode",
     "get_project_manager",
+    "get_project_manager_store",
     "grid_storyboard_enabled",
     "is_episode_number",
     "is_reference_video_project",
@@ -61,5 +64,6 @@ __all__ = [
     "portalocker",
     "project_names_lock",
     "resolve_episode_script_binding",
+    "set_project_manager_store",
     "shutil",
 ]

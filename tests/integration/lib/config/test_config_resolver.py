@@ -1,5 +1,4 @@
 from typing import cast
-from unittest.mock import patch
 
 import pytest
 
@@ -159,20 +158,18 @@ class TestSessionReuse:
             call_count += 1
             return real_call()
 
-        resolver = ConfigResolver(db_factory)
+        resolver = ConfigResolver(counting_factory)
 
         call_count = 0
-        with patch.object(resolver, "_session_factory", side_effect=counting_factory):
-            await resolver.video_generate_audio()
-            await resolver.narration_defaults()
+        await resolver.video_generate_audio()
+        await resolver.narration_defaults()
         assert call_count == 2, f"不使用 session() 应创建 2 个 session，实际 {call_count}"
 
         call_count = 0
-        with patch.object(resolver, "_session_factory", side_effect=counting_factory):
-            async with resolver.session() as r:
-                await r.video_generate_audio()
-                await r.narration_defaults()
-                await r.provider_config("gemini-aistudio")
+        async with resolver.session() as r:
+            await r.video_generate_audio()
+            await r.narration_defaults()
+            await r.provider_config("gemini-aistudio")
         assert call_count == 1, f"使用 session() 应只创建 1 个 session，实际 {call_count}"
 
     async def test_bound_resolver_shares_session_object(self, db_factory):

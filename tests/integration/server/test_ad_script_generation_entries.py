@@ -10,6 +10,7 @@ from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import decode_generation_problem
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_state import WorkflowStateService
 from server.services.episodes.script_authoring import GenerateEpisodeScriptRequest, generate_episode_script
@@ -100,6 +101,7 @@ def _queued_task(**request: Any) -> dict[str, Any]:
 
 async def test_regenerating_an_existing_script_returns_the_loss_list_first(tmp_path: Path, db_factory) -> None:
     projects = _project(tmp_path, brief="雨夜里两个陌生人共用一把伞")
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     _save_formal_script(projects)
 
     outcome = await generate_episode_script(
@@ -146,6 +148,7 @@ async def test_a_rejected_generation_fails_the_task_and_writes_nothing(
     tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     projects = _project(tmp_path, brief="雨夜里两个陌生人共用一把伞")
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     project_path = projects.get_project_path("demo")
     before = (project_path / "project.json").read_bytes()
     drafts_before = sorted((project_path / "drafts").rglob("*"))
@@ -167,6 +170,7 @@ async def test_the_task_result_lists_the_registered_new_assets(
     tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     projects = _project(tmp_path, brief="雨夜里两个陌生人共用一把伞")
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     _text_model_returning(
         monkeypatch,
         {

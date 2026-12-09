@@ -18,7 +18,7 @@ from lib.episode.episode_planner import EpisodePlanner
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.generation_worker import GenerationWorker
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from lib.project.project_manager import ProjectManager
 from server.services.episodes.planning import (
     PlanEpisodesRequest,
@@ -111,7 +111,7 @@ async def planning(tmp_path: Path, file_db_factory, monkeypatch: pytest.MonkeyPa
     bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     projects.create_project("planning", content_mode="narration")
     projects.create_project_metadata("planning", "Planning", "", "narration")
     register_project_sources(projects, "planning", whole_source={"novel.txt": "".join(_CHAPTERS)})

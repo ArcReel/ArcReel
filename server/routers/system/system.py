@@ -4,7 +4,6 @@ import tempfile
 import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import IO
 
 from fastapi import APIRouter
@@ -28,8 +27,9 @@ def _agent_engines() -> str:
     return ", ".join(sorted(c.engine_kind for c in caps)) if caps else "<none>"
 
 
-def _write_diagnostics_zip(spooled: IO[bytes], log_dir: Path) -> None:
+def _write_diagnostics_zip(spooled: IO[bytes]) -> None:
     """把 logs/ 下的日志与诊断信息打成 zip 写入 ``spooled``，写完回到开头。"""
+    log_dir = DataRootLayout.current().log_dir
     diagnostics_lines: list[str] = []
     with zipfile.ZipFile(spooled, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         if log_dir.exists():
@@ -53,11 +53,9 @@ def _write_diagnostics_zip(spooled: IO[bytes], log_dir: Path) -> None:
 @router.get("/system/logs/download")
 async def download_logs(_t: Translator) -> StreamingResponse:
     """打包返回 logs/ 目录所有文件 + diagnostics.txt。"""
-    log_dir = DataRootLayout.current().log_dir
-
     spooled = tempfile.SpooledTemporaryFile(max_size=_SPOOL_MAX)  # noqa: SIM115 -- 句柄要活过本函数、随 StreamingResponse 流式读完才关，不能收进 with
     try:
-        await run_sync_transaction(_write_diagnostics_zip, spooled, log_dir)
+        await run_sync_transaction(_write_diagnostics_zip, spooled)
     except BaseException:
         spooled.close()
         raise

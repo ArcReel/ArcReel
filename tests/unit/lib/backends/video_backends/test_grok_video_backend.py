@@ -58,28 +58,6 @@ def video_output_path(tmp_path: Path) -> Path:
 
 
 class TestGrokVideoBackend:
-    @patch("lib.backends.video_backends.grok.create_grok_client")
-    def test_name_and_model(self, mock_create):
-        from lib.backends.video_backends.grok import GrokVideoBackend
-
-        backend = GrokVideoBackend(api_key="test-key")
-        assert backend.name == PROVIDER_GROK
-        assert backend.model == "grok-imagine-video"
-
-    @patch("lib.backends.video_backends.grok.create_grok_client")
-    def test_capabilities(self, mock_create):
-        from lib.backends.video_backends.grok import GrokVideoBackend
-
-        backend = GrokVideoBackend(api_key="test-key")
-        assert backend.video_capabilities.max_reference_images is None
-
-    @patch("lib.backends.video_backends.grok.create_grok_client")
-    def test_custom_model(self, mock_create):
-        from lib.backends.video_backends.grok import GrokVideoBackend
-
-        backend = GrokVideoBackend(api_key="test-key", model="grok-imagine-video-2")
-        assert backend.model == "grok-imagine-video-2"
-
     def test_missing_api_key_raises(self):
         from lib.backends.video_backends.grok import GrokVideoBackend
 

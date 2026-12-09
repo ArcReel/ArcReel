@@ -16,8 +16,8 @@ def _dotenv_enabled(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture
 def env_file(tmp_path: Path):
-    yield tmp_path / ".env"
-    env_init.reset_env_file_load_for_tests()
+    with env_init.bind_env_file_state():
+        yield tmp_path / ".env"
 
 
 def test_empty_process_env_is_filled_from_env_file(env_file: Path, monkeypatch: pytest.MonkeyPatch):

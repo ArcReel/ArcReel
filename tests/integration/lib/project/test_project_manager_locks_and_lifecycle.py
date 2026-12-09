@@ -3,9 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import pytest
-
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import bind_app_data_dir
 from lib.project.project_manager import (
     ProjectManager,
     ProjectManagerStore,
@@ -93,29 +91,25 @@ def test_concurrent_script_and_project_writes_preserve_all_updates(tmp_path: Pat
     assert sorted(pm.load_project("demo")["notes"]) == [f"p-{i}" for i in range(8)]
 
 
-def test_project_manager_store_isolates_dual_data_roots_and_binding_scopes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_project_manager_store_isolates_dual_data_roots_and_binding_scopes(tmp_path: Path) -> None:
     root_a = tmp_path / "root-a"
     root_b = tmp_path / "root-b"
     store = ProjectManagerStore()
 
     with bind_project_manager(store):
-        monkeypatch.setenv("ARCREEL_DATA_DIR", str(root_a))
-        reset_for_tests()
-        pm_a1 = get_project_manager()
-        pm_a2 = get_project_manager()
-        assert pm_a1 is pm_a2
-        assert pm_a1.data_root == root_a.resolve()
+        with bind_app_data_dir(root_a):
+            pm_a1 = get_project_manager()
+            pm_a2 = get_project_manager()
+            assert pm_a1 is pm_a2
+            assert pm_a1.data_root == root_a.resolve()
 
-        monkeypatch.setenv("ARCREEL_DATA_DIR", str(root_b))
-        reset_for_tests()
-        pm_b = get_project_manager()
-        assert pm_b is not pm_a1
-        assert pm_b.data_root == root_b.resolve()
+        with bind_app_data_dir(root_b):
+            pm_b = get_project_manager()
+            assert pm_b is not pm_a1
+            assert pm_b.data_root == root_b.resolve()
 
-        explicit_pm = ProjectManager(root_a)
-        with bind_project_manager(explicit_pm):
-            assert get_project_manager() is explicit_pm
+            explicit_pm = ProjectManager(root_a)
+            with bind_project_manager(explicit_pm):
+                assert get_project_manager() is explicit_pm
 
-        assert get_project_manager() is pm_b
+            assert get_project_manager() is pm_b

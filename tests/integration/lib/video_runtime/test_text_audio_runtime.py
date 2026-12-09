@@ -307,7 +307,7 @@ class TestAudioRuntimeAndAssembly:
 
     async def test_custom_audio_fallback_discontinued_and_profile_preserve_voices(self, db_factory, monkeypatch):
         bind_session_factory(monkeypatch, db_factory)
-        generation_context.reset_backend_cache_for_tests()
+        generation_context.invalidate_backend_cache()
         audio_model = next(mid for mid, info in catalog.list_models("dashscope").items() if info.media_type == "audio")
         pid = await _seed_custom_provider(
             db_factory,

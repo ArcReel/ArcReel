@@ -156,10 +156,9 @@ def project_env(monkeypatch, tmp_path: Path):
 
 @pytest.fixture(autouse=True)
 def clean_backend_cache():
-    """每个用例前后清空 backend 实例缓存与 per-key 锁（锁绑定事件循环的原因见 ``reset_backend_cache_for_tests``）。"""
-    generation_context.reset_backend_cache_for_tests()
-    yield
-    generation_context.reset_backend_cache_for_tests()
+    """每个用例使用独立的 BackendCache 容器，隔离实例与每事件循环的 per-key 锁。"""
+    with generation_context.bind_backend_cache():
+        yield
 
 
 @pytest.fixture
@@ -753,7 +752,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(db_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
 
         async def _get(model_id: str | None):
             project = {"image_provider_t2i": f"ark/{model_id}" if model_id else "ark"}
@@ -813,7 +812,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(patched_session_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
 
         async def _get(model_id: str | None):
             project = {"image_provider_t2i": f"{provider_id}/{model_id or 'missing-model'}"}
@@ -865,7 +864,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(patched_session_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
 
         t2i = await generation_context._image_backend_for(
             await runtime.resolve({"image_provider_t2i": f"{provider_id}/missing-model"}, None, bucket="t2i")
@@ -898,7 +897,7 @@ class TestBackendCache:
             db_factory, [{"model_id": "workflow", "endpoint": f"ce-{endpoint_id}", "is_default": True}]
         )
         runtime = ImageRuntime(
-            ConfigResolver(db_factory), capture_generation=generation_context._backend_cache.generation
+            ConfigResolver(db_factory), capture_generation=generation_context.get_backend_cache().generation
         )
         project = {"image_provider_t2i": f"{provider}/workflow"}
 
@@ -947,7 +946,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(db_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
         model_id = "ep-image-endpoint"
         try:
             for endpoint in ("ark-seedream-3", "ark-seedream-4"):
@@ -964,23 +963,26 @@ class TestBackendCache:
     async def test_invalidation_during_config_read_never_replaces_new_generation(
         self, patched_session_factory, project_env, monkeypatch
     ):
+        from lib.db.repositories.credential_repository import CredentialRepository
+
         provider = "ark"
         model = _registry_video_model(provider)
         project = {"video_backend": f"{provider}/{model}"}
         entered, release = asyncio.Event(), asyncio.Event()
-        original = ConfigResolver.provider_config_with_credential
+        original = CredentialRepository.get_active
         reads = 0
 
-        async def read(resolver, provider_id):
+        async def read(repo, provider_id):
             nonlocal reads
-            config, credential = await original(resolver, provider_id)
-            reads += 1
-            if reads == 1:
-                entered.set()
-                await release.wait()
-            return config, credential
+            credential = await original(repo, provider_id)
+            if provider_id == provider:
+                reads += 1
+                if reads == 1:
+                    entered.set()
+                    await release.wait()
+            return credential
 
-        monkeypatch.setattr(ConfigResolver, "provider_config_with_credential", read)
+        monkeypatch.setattr(CredentialRepository, "get_active", read)
         built = []
 
         async def assemble(spec):
@@ -1029,7 +1031,7 @@ class TestBackendCache:
         assert reads == 5
         for _ in range(3):
             generation_context.invalidate_backend_cache()
-            assert not generation_context._backend_cache._locks
+            assert not generation_context.get_backend_cache()._locks
             await execute()
 
 
@@ -1150,7 +1152,7 @@ class TestImageQuality:
         _with_qualities(monkeypatch)
 
         async def _sent(resolution: str, quality: str) -> dict:
-            generation_context.reset_backend_cache_for_tests()
+            generation_context.invalidate_backend_cache()
             project = {
                 f"image_provider_{generation_type}": "openai/gpt-image-2",
                 "model_settings": {"openai/gpt-image-2": {"resolution": resolution, "quality": quality}},
@@ -1216,7 +1218,7 @@ class TestImageQuality:
         key = f"{provider_id}/gpt-image-2"
 
         async def _sent(resolution: str, quality: str, *, refs: bool) -> dict:
-            generation_context.reset_backend_cache_for_tests()
+            generation_context.invalidate_backend_cache()
             project = {
                 "image_provider_t2i": key,
                 "image_provider_i2i": key,
@@ -1268,9 +1270,11 @@ class TestImageQuality:
 
 
 async def test_video_execution_reads_one_configuration_through_provider_submission(
-    patched_session_factory, project_env, tmp_path, monkeypatch
+    db_engine, patched_session_factory, project_env, tmp_path, monkeypatch
 ):
     from unittest.mock import AsyncMock, Mock
+
+    from sqlalchemy import event
 
     async with patched_session_factory() as session:
         await ConfigService(session).set_provider_config("grok", "api_key", "local")
@@ -1295,61 +1299,62 @@ async def test_video_execution_reads_one_configuration_through_provider_submissi
     )
     monkeypatch.setattr("xai_sdk.AsyncClient", lambda **kwargs: client)
 
-    configs, views = [], []
-    global_settings = AsyncMock(side_effect=ConfigService.get_all_settings)
-
-    async def settings(service):
-        return await global_settings(service)
-
-    monkeypatch.setattr(ConfigService, "get_all_settings", settings)
-    read_config = ConfigService.get_provider_config
+    sql_statements: list[str] = []
+    views: list[tuple[str, str]] = []
     read_view = catalog.callable_model_view
 
-    async def config(service, provider):
-        configs.append(provider)
-        return await read_config(service, provider)
+    def _record_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+        sql_statements.append(statement)
 
-    def view(provider, model, *args, **kwargs):
-        views.append((provider, model))
-        return read_view(provider, model, *args, **kwargs)
+    def view(provider, model_id, *args, **kwargs):
+        views.append((provider, model_id))
+        return read_view(provider, model_id, *args, **kwargs)
 
     def unexpected(*args, **kwargs):
         raise AssertionError("execution queried an already resolved video capability or preference")
 
-    monkeypatch.setattr(ConfigService, "get_provider_config", config)
     monkeypatch.setattr(catalog, "callable_model_view", view)
-    for method in (
-        "reference_payload_limits",
-        "video_generate_audio",
-    ):
-        monkeypatch.setattr(ConfigResolver, method, unexpected)
     monkeypatch.setattr("lib.backends.backend_assembly.specs.builtin_request_video_capabilities", unexpected)
     project = {
         "model_settings": {f"grok/{model}": {"resolution": "720p"}},
     }
-    ctx = await resolve_generation_context("demo", None, project=project, video=VideoLaneRequest(route="storyboard"))
-    facts = ctx.video.request_facts
-    assert isinstance(facts, VideoRequestFacts)
-    assert facts.resolution == "720p"
-    assert not facts.requested_generate_audio
-    with capture_http() as http:
-        http.get("https://local.test/video.mp4").respond(content=b"finished")
-        path, *_ = await ctx.generator.generate_video_async(
-            "p",
-            "videos",
-            "E1S01",
-            start_image=asset,
-            duration_seconds=5,
-            resolution=facts.resolution,
-            generate_audio=facts.requested_generate_audio,
+    event.listen(db_engine.sync_engine, "before_cursor_execute", _record_sql)
+    try:
+        ctx = await resolve_generation_context(
+            "demo", None, project=project, video=VideoLaneRequest(route="storyboard")
         )
+        resolve_sql = list(sql_statements)
+        sql_statements.clear()
+        facts = ctx.video.request_facts
+        assert isinstance(facts, VideoRequestFacts)
+        assert facts.resolution == "720p"
+        assert not facts.requested_generate_audio
+        with capture_http() as http:
+            http.get("https://local.test/video.mp4").respond(content=b"finished")
+            path, *_ = await ctx.generator.generate_video_async(
+                "p",
+                "videos",
+                "E1S01",
+                start_image=asset,
+                duration_seconds=5,
+                resolution=facts.resolution,
+                generate_audio=facts.requested_generate_audio,
+            )
+        execution_sql = list(sql_statements)
+    finally:
+        event.remove(db_engine.sync_engine, "before_cursor_execute", _record_sql)
     assert path.read_bytes() == b"finished"
     sent = client.video.start.await_args.kwargs
     assert sent["resolution"] == "720p"
     assert sent["generate_audio"] is False
-    assert configs == ["grok"]
+
+    assert sum("FROM system_setting" in stmt for stmt in resolve_sql) == 1
+    assert sum("FROM provider_config" in stmt for stmt in resolve_sql) == 1
+    assert sum("FROM builtin_provider_model" in stmt for stmt in resolve_sql) == 1
+    assert not any("FROM system_setting" in stmt or "FROM builtin_provider_model" in stmt for stmt in execution_sql)
+    # 仅允许计费落账在 INSERT api_calls 前读一次 provider_config（倍率），不得重查能力/偏好。
+    assert sum("FROM provider_config" in stmt for stmt in execution_sql) == 1
     assert views == [("grok", model)]
-    global_settings.assert_awaited_once()
 
     with pytest.raises(VideoCapabilityError, match="video_reference_images_with_frames_unsupported"):
         await ctx.generator.generate_video_async("p", "videos", "E1S02", start_image=asset, reference_images=[asset])

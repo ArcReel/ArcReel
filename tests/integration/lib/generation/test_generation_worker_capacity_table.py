@@ -73,48 +73,65 @@ class TestCapacityTable:
                 assert table.get(pid, "video") == 0
 
     @staticmethod
-    def _stub_from_db_sources(
+    async def _seed_from_db_sources(
+        db_factory,
         monkeypatch,
         configs: dict[str, dict[str, str]],
         custom_providers=None,
         custom_endpoints=None,
     ) -> None:
-        """把 from_db 的三个数据源（provider config / 自定义供应商 / 自定义端点）替换为内存数据。
-
-        custom_providers：``list_providers_with_models`` 的返回值，形如
-        ``[(provider, models), ...]``；默认空。
-        custom_endpoints：``自增 id → custom_endpoint 行``，模型行挂 ``ce-`` 端点时按此解析；默认空。
-        """
-        from unittest.mock import AsyncMock, MagicMock
+        """向真实 SQLite 写入 provider config / 自定义供应商 / 自定义端点并绑定运行期会话工厂。"""
+        from lib.db.models.config import ProviderConfig
+        from lib.db.models.custom_endpoint import CustomEndpoint
+        from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
         for env in ("IMAGE_MAX_WORKERS", "VIDEO_MAX_WORKERS", "AUDIO_MAX_WORKERS"):
             monkeypatch.delenv(env, raising=False)
 
-        class _FakeSessionCtx:
-            async def __aenter__(self):
-                return MagicMock()
-
-            async def __aexit__(self, *exc_info):
-                return False
-
-        bind_session_factory(monkeypatch, lambda: _FakeSessionCtx())
-        monkeypatch.setattr(
-            "lib.config.service.ConfigService.get_all_provider_configs",
-            AsyncMock(return_value=configs),
-        )
-        monkeypatch.setattr(
-            "lib.db.repositories.custom_provider_repo.CustomProviderRepository.list_providers_with_models",
-            AsyncMock(return_value=custom_providers or []),
-        )
-        endpoint_rows = custom_endpoints or {}
-
-        async def _get_endpoint(_self, endpoint_id: int):
-            return endpoint_rows.get(endpoint_id)
-
-        monkeypatch.setattr("lib.db.repositories.custom_endpoint_repo.CustomEndpointRepository.get", _get_endpoint)
+        async with db_factory() as session:
+            for provider, kv in configs.items():
+                for key, value in kv.items():
+                    session.add(ProviderConfig(provider=provider, key=key, value=value, is_secret=False))
+            for ep_id, definition in (custom_endpoints or {}).items():
+                session.add(
+                    CustomEndpoint(
+                        id=ep_id,
+                        definition=definition,
+                        kind=definition.get("kind", "http"),
+                        schema_version=definition["schema_version"],
+                        media_type=definition.get("media_type", "video"),
+                        display_name=f"endpoint-{ep_id}",
+                    )
+                )
+            for spec in custom_providers or []:
+                numeric_id = int(spec["provider_id"].removeprefix("custom-"))
+                session.add(
+                    CustomProvider(
+                        id=numeric_id,
+                        display_name=spec["provider_id"],
+                        discovery_format=spec["discovery_format"],
+                        base_url="http://custom.invalid",
+                        api_key="",
+                        image_max_workers=spec["image"],
+                        video_max_workers=spec["video"],
+                        audio_max_workers=spec["audio"],
+                    )
+                )
+                for idx, endpoint in enumerate(spec["endpoints"]):
+                    session.add(
+                        CustomProviderModel(
+                            provider_id=numeric_id,
+                            model_id=f"model-{idx}",
+                            display_name=f"model-{idx}",
+                            endpoint=endpoint,
+                            is_enabled=True,
+                        )
+                    )
+            await session.commit()
+        bind_session_factory(monkeypatch, db_factory)
 
     @staticmethod
-    def _fake_custom_provider(
+    def _custom_provider_spec(
         pid: str,
         *,
         image=None,
@@ -122,27 +139,24 @@ class TestCapacityTable:
         audio=None,
         endpoints=("openai-images",),
         discovery_format="openai",
-    ):
-        """构造 ``(provider, models)`` 元组，供 list_providers_with_models 返回。"""
-        from types import SimpleNamespace
+    ) -> dict:
+        return {
+            "provider_id": pid,
+            "discovery_format": discovery_format,
+            "image": image,
+            "video": video,
+            "audio": audio,
+            "endpoints": endpoints,
+        }
 
-        provider = SimpleNamespace(
-            provider_id=pid,
-            discovery_format=discovery_format,
-            image_max_workers=image,
-            video_max_workers=video,
-            audio_max_workers=audio,
-        )
-        models = [SimpleNamespace(endpoint=ep, is_enabled=True) for ep in endpoints]
-        return provider, models
-
-    async def test_from_db_custom_provider_columns_used(self, monkeypatch):
+    async def test_from_db_custom_provider_columns_used(self, db_factory, monkeypatch):
         """自定义供应商：列有值 → 取列值（投影到其支持的 lane）。"""
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {},
             custom_providers=[
-                self._fake_custom_provider(
+                self._custom_provider_spec(
                     "custom-1",
                     image=2,
                     video=7,
@@ -157,24 +171,23 @@ class TestCapacityTable:
         assert table.get("custom-1", "video") == 7
         assert table.get("custom-1", "audio") == 0
 
-    async def test_from_db_custom_endpoint_model_takes_its_lane_from_the_definition(self, monkeypatch):
+    async def test_from_db_custom_endpoint_model_takes_its_lane_from_the_definition(self, db_factory, monkeypatch):
         """模型行挂 ce- 端点：lane 由解析出的端点 spec 的媒体类型决定，键前缀不蕴含媒体类型。"""
-        from types import SimpleNamespace
-
         from tests.factories import custom_endpoint_definition
 
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {},
             custom_providers=[
-                self._fake_custom_provider(
+                self._custom_provider_spec(
                     "custom-2",
                     image=None,
                     video=4,
                     endpoints=("ce-7",),
                 )
             ],
-            custom_endpoints={7: SimpleNamespace(id=7, definition=custom_endpoint_definition())},
+            custom_endpoints={7: custom_endpoint_definition()},
         )
 
         table = await CapacityTable.from_db()
@@ -225,29 +238,28 @@ class TestCapacityTable:
         assert table.get("custom-1", "image") == 6
         assert table.get("custom-1", "video") == 0
 
-    async def test_from_db_comfyui_provider_defaults_each_lane_to_one(self, monkeypatch):
+    async def test_from_db_comfyui_provider_defaults_each_lane_to_one(self, db_factory, monkeypatch):
         """comfyui 协议、并发列为 NULL：图像与视频各 1，而不是全局默认的 5 / 3。
 
         一台 ComfyUI 后面通常只有一张显卡，多开只是在远端排队。
         """
-        from types import SimpleNamespace
-
         from tests.factories import comfyui_endpoint_definition
 
         image_definition = comfyui_endpoint_definition(media_type="image")
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {},
             custom_providers=[
-                self._fake_custom_provider(
+                self._custom_provider_spec(
                     "custom-9",
                     endpoints=("ce-1", "ce-2"),
                     discovery_format="comfyui",
                 )
             ],
             custom_endpoints={
-                1: SimpleNamespace(id=1, definition=comfyui_endpoint_definition()),
-                2: SimpleNamespace(id=2, definition=image_definition),
+                1: comfyui_endpoint_definition(),
+                2: image_definition,
             },
         )
 
@@ -256,50 +268,51 @@ class TestCapacityTable:
         assert table.get("custom-9", "video") == 1
         assert table.get("custom-9", "image") == 1
 
-    async def test_from_db_comfyui_provider_keeps_an_explicit_column(self, monkeypatch):
+    async def test_from_db_comfyui_provider_keeps_an_explicit_column(self, db_factory, monkeypatch):
         """用户显式调高的列值优先于协议默认——默认只是列为 NULL 时的回退。"""
-        from types import SimpleNamespace
-
         from tests.factories import comfyui_endpoint_definition
 
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {},
             custom_providers=[
-                self._fake_custom_provider(
+                self._custom_provider_spec(
                     "custom-9",
                     video=3,
                     endpoints=("ce-1",),
                     discovery_format="comfyui",
                 )
             ],
-            custom_endpoints={1: SimpleNamespace(id=1, definition=comfyui_endpoint_definition())},
+            custom_endpoints={1: comfyui_endpoint_definition()},
         )
 
         table = await CapacityTable.from_db()
 
         assert table.get("custom-9", "video") == 3
 
-    async def test_from_db_other_protocols_keep_the_global_default(self, monkeypatch):
+    async def test_from_db_other_protocols_keep_the_global_default(self, db_factory, monkeypatch):
         """协议默认只属于 comfyui：别的自定义供应商列为 NULL 时仍走全局默认。"""
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {},
-            custom_providers=[self._fake_custom_provider("custom-4", endpoints=("newapi-video",))],
+            custom_providers=[self._custom_provider_spec("custom-4", endpoints=("newapi-video",))],
         )
 
         table = await CapacityTable.from_db()
 
         assert table.get("custom-4", "video") == 3
 
-    async def test_from_db_skips_a_model_row_whose_endpoint_is_gone(self, monkeypatch):
+    async def test_from_db_skips_a_model_row_whose_endpoint_is_gone(self, db_factory, monkeypatch):
         """端点解析不出来：不凭该行开 lane，其余供应商的容量照常刷新。"""
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {},
             custom_providers=[
-                self._fake_custom_provider("custom-2", image=None, video=4, endpoints=("ce-7",)),
-                self._fake_custom_provider("custom-3", image=None, video=5, endpoints=("newapi-video",)),
+                self._custom_provider_spec("custom-2", image=None, video=4, endpoints=("ce-7",)),
+                self._custom_provider_spec("custom-3", image=None, video=5, endpoints=("newapi-video",)),
             ],
             custom_endpoints={},
         )
@@ -309,13 +322,14 @@ class TestCapacityTable:
         assert table.get("custom-2", "video") == 0
         assert table.get("custom-3", "video") == 5
 
-    async def test_from_db_custom_provider_null_falls_back_to_global_default(self, monkeypatch):
+    async def test_from_db_custom_provider_null_falls_back_to_global_default(self, db_factory, monkeypatch):
         """自定义供应商：列为 None → 回退全局默认（两层回退，无声明默认层）。"""
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {},
             custom_providers=[
-                self._fake_custom_provider(
+                self._custom_provider_spec(
                     "custom-9",
                     image=None,
                     video=None,
@@ -330,11 +344,12 @@ class TestCapacityTable:
         assert table.get("custom-9", "video") == 3
 
     @pytest.mark.parametrize("dirty", ["", "3.7", "abc"])
-    async def test_from_db_dirty_value_falls_back_per_key(self, monkeypatch, caplog, dirty):
+    async def test_from_db_dirty_value_falls_back_per_key(self, db_factory, monkeypatch, caplog, dirty):
         """单个 key 的存量脏值只回退该 key 默认值并告警，不拖垮整表加载。"""
         import logging
 
-        self._stub_from_db_sources(
+        await self._seed_from_db_sources(
+            db_factory,
             monkeypatch,
             {
                 "ark": {"image_max_workers": dirty, "video_max_workers": "2"},
@@ -350,11 +365,11 @@ class TestCapacityTable:
         assert table.get("ark", "video") == 2
         assert table.get("gemini-aistudio", "image") == 7
 
-    async def test_from_db_negative_value_clamps_to_zero(self, monkeypatch, caplog):
+    async def test_from_db_negative_value_clamps_to_zero(self, db_factory, monkeypatch, caplog):
         """可解析的负数沿用 clamp 语义（→0），不视为脏值回退默认，但留告警可观测。"""
         import logging
 
-        self._stub_from_db_sources(monkeypatch, {"ark": {"video_max_workers": "-1"}})
+        await self._seed_from_db_sources(db_factory, monkeypatch, {"ark": {"video_max_workers": "-1"}})
 
         with caplog.at_level(logging.WARNING, logger="lib.generation.generation_worker"):
             table = await CapacityTable.from_db()
@@ -413,10 +428,10 @@ class TestCapacityTable:
         assert table.get("plain-video", "video") == 3
         assert table.get("declared-unsupported", "image") == 0
 
-    async def test_from_db_declared_default_when_user_unconfigured(self, monkeypatch):
+    async def test_from_db_declared_default_when_user_unconfigured(self, db_factory, monkeypatch):
         """用户未配 → 取注册表声明默认（而非全局默认）；未声明 provider 仍走全局默认。"""
         self._registry_with_declared_defaults(monkeypatch)
-        self._stub_from_db_sources(monkeypatch, {})
+        await self._seed_from_db_sources(db_factory, monkeypatch, {})
 
         table = await CapacityTable.from_db()
 
@@ -426,19 +441,19 @@ class TestCapacityTable:
         assert table.get("plain-video", "video") == 3
         assert table.get("declared-unsupported", "image") == 0
 
-    async def test_from_db_user_value_overrides_declared_default(self, monkeypatch):
+    async def test_from_db_user_value_overrides_declared_default(self, db_factory, monkeypatch):
         """用户配了值 → 覆盖注册表声明默认。"""
         self._registry_with_declared_defaults(monkeypatch)
-        self._stub_from_db_sources(monkeypatch, {"declared-video": {"video_max_workers": "4"}})
+        await self._seed_from_db_sources(db_factory, monkeypatch, {"declared-video": {"video_max_workers": "4"}})
 
         table = await CapacityTable.from_db()
 
         assert table.get("declared-video", "video") == 4
 
-    async def test_from_db_and_from_env_consistent_fallback(self, monkeypatch):
+    async def test_from_db_and_from_env_consistent_fallback(self, db_factory, monkeypatch):
         """两条装载路径对同一回退语义（用户未配）逐 lane 结果一致。"""
         self._registry_with_declared_defaults(monkeypatch)
-        self._stub_from_db_sources(monkeypatch, {})
+        await self._seed_from_db_sources(db_factory, monkeypatch, {})
 
         db_table = await CapacityTable.from_db()
         env_table = CapacityTable.from_env()

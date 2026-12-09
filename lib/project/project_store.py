@@ -46,6 +46,7 @@ from lib.infra.data_root_layout import PROJECT_FILENAME, PROJECT_NAME_PATTERN, D
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.infra.project_write_journal import history_recovery_required
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 from lib.infra.schema_guards import is_int, is_str
 from lib.project.agent_profile_sync import AgentProfileSync
 from lib.project.asset_types import ensure_project_asset_namespace
@@ -1141,38 +1142,34 @@ class ProjectManagerStore:
             self._cached_manager = None
 
 
-_DEFAULT_PROJECT_MANAGER_STORE = ProjectManagerStore()
-_ACTIVE_STORE_LOCK = threading.Lock()
-_active_project_manager_store: ProjectManagerStore = _DEFAULT_PROJECT_MANAGER_STORE
+_PROJECT_MANAGER_STORE_SLOT = "project_manager_store"
 
 
-def _get_active_store() -> ProjectManagerStore:
-    with _ACTIVE_STORE_LOCK:
-        return _active_project_manager_store
+def get_project_manager_store() -> ProjectManagerStore:
+    """Return the active :class:`ProjectManagerStore` in the current execution context."""
+    return get_runtime_container(_PROJECT_MANAGER_STORE_SLOT, ProjectManagerStore)
+
+
+def set_project_manager_store(store: ProjectManagerStore) -> ProjectManagerStore:
+    """Install *store* in the current runtime context and return the previous one."""
+    return set_runtime_container(_PROJECT_MANAGER_STORE_SLOT, store, ProjectManagerStore)
 
 
 @contextmanager
 def bind_project_manager(
     target: ProjectManager | ProjectManagerStore | None = None,
 ) -> Generator[ProjectManagerStore]:
-    """在当前作用域内绑定显式 ProjectManager 或 ProjectManagerStore，退出时恢复原绑定。"""
-    global _active_project_manager_store
+    """在当前执行上下文内绑定显式 ProjectManager 或 ProjectManagerStore，退出时恢复原绑定。"""
     if target is None:
         store = ProjectManagerStore()
     elif isinstance(target, ProjectManagerStore):
         store = target
     else:
         store = ProjectManagerStore(target)
-    with _ACTIVE_STORE_LOCK:
-        previous = _active_project_manager_store
-        _active_project_manager_store = store
-    try:
+    with bind_runtime_containers({_PROJECT_MANAGER_STORE_SLOT: store}):
         yield store
-    finally:
-        with _ACTIVE_STORE_LOCK:
-            _active_project_manager_store = previous
 
 
 def get_project_manager() -> ProjectManager:
     """返回当前作用域活跃的 ProjectManager 实例。"""
-    return _get_active_store().get()
+    return get_project_manager_store().get()

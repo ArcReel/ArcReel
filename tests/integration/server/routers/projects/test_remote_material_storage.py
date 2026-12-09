@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import io
 import json
+import shutil
 import threading
 from collections.abc import Generator
 from contextlib import asynccontextmanager
@@ -339,14 +340,16 @@ async def test_version_restore_holds_remote_snapshot_until_commit(api, sessions,
     assert _upload(api, solid_png_bytes((200, 30, 30))).status_code == 200
     restoring = threading.Event()
     allow_restore = threading.Event()
-    original_restore = VersionManager.restore_version
+    original_copy2 = shutil.copy2
 
-    def paused_restore(self, *args, **kwargs):
-        restoring.set()
-        assert allow_restore.wait(10), "清理没有结束"
-        return original_restore(self, *args, **kwargs)
+    def paused_copy2(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+        dst_path = Path(dst)
+        if dst_path.parent.name == "characters" and dst_path.name.startswith(".Alice."):
+            restoring.set()
+            assert allow_restore.wait(10), "清理没有结束"
+        return original_copy2(src, dst, *args, **kwargs)
 
-    monkeypatch.setattr(VersionManager, "restore_version", paused_restore)
+    monkeypatch.setattr(shutil, "copy2", paused_copy2)
     restore_task = asyncio.create_task(
         asyncio.to_thread(api.post, "/api/v1/projects/demo/versions/characters/Alice/restore/1")
     )

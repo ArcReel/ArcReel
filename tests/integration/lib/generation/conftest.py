@@ -22,12 +22,9 @@ async def worker_db(db_factory, monkeypatch):
 @pytest.fixture
 def staged_project(tmp_path, monkeypatch) -> Path:
     """把 worker 的项目定位指向 tmp 项目，让 staging 清理落在真实文件系统上。"""
-    project_path = tmp_path / "demo"
-    project_path.mkdir()
+    from lib.project.project_manager import ProjectManager
 
-    class _PM:
-        def get_project_path(self, _name: str) -> Path:
-            return project_path
-
-    monkeypatch.setattr("lib.generation.video_resume.get_project_manager", lambda: _PM())
-    return project_path
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    monkeypatch.setattr("lib.generation.video_resume.get_project_manager", lambda: pm)
+    return pm.get_project_path("demo")

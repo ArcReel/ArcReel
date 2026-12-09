@@ -225,25 +225,36 @@ def isolated_data_root(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """每个用例默认使用一个逻辑独占的临时数据根，按需由生产代码创建并在通过时回收。
+    """每个用例默认使用一个逻辑独占的临时数据根与隔离运行时容器，按需由生产代码创建并在通过时回收。
 
-    ``app_data_dir()`` 与 ``get_project_manager()`` 在进程内缓存，用例前后都清掉，
-    用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
-    autouse fixture 须声明依赖本 fixture，其间触发的解析才落在临时根上。
+    数据根、文件摘要缓存、.env 状态、目录与同步状态、版本缓存、项目管理器容器、清单读缓存，以及已加载的
+    鉴权与后端实例缓存均由各自生命周期容器持有并在用例结束时自动还原。
     """
-    from lib.artifacts.artifact_manifest import ManifestReadCache, bind_manifest_read_cache
-    from lib.infra.app_data_dir import reset_for_tests
-    from lib.project.project_manager import ProjectManagerStore, bind_project_manager
+    import contextlib
+    import sys
 
+    from lib.app_version import app_version
+    from lib.infra.runtime_context import bind_default_runtime_containers, bind_runtime_containers
+    from lib.runtime_scope import LibRuntimeScope
+
+    # 预热代码树静态版本号，避免异步用例在事件循环上首次读 pyproject.toml。
+    app_version()
     data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
     request.node.stash[_DATA_ROOT_KEY] = data_root
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
-    try:
-        with bind_project_manager(ProjectManagerStore()), bind_manifest_read_cache(ManifestReadCache()):
-            yield
-    finally:
-        reset_for_tests()
+    updates = LibRuntimeScope.create().as_mapping()
+    if "server.http.auth" in sys.modules:
+        from server.http.auth import AuthRuntimeState
+
+        updates["auth"] = AuthRuntimeState()
+    if "server.services.tasks.generation_context" in sys.modules:
+        from server.services.tasks.generation_context import BackendCache
+
+        updates["backend_cache"] = BackendCache()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(bind_default_runtime_containers(updates))
+        stack.enter_context(bind_runtime_containers(updates))
+        yield
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"
@@ -263,7 +274,7 @@ def use_test_catalog_data(monkeypatch):
 
     出厂快照由发版 PR 刷新成目录数据仓库的最新数据，那边改数据时不跑本仓的测试；用例若读出厂快照，
     数据一变就在发版 PR 上失败。用例自己装入的目录数据（``install_catalog``）在本 fixture 之后生效。
-    只有 ``tests/unit/lib/catalog/test_factory_snapshot.py`` 换回出厂快照，核对它本身的格式与可加载性。
+    只有 ``tests/integration/lib/catalog/test_factory_snapshot.py`` 换回出厂快照，核对它本身的格式与可加载性。
 
     生命周期判定的「今天」同时固定为这份数据的数据集日期：数据冻结后，其中登记的关停日期不能随真实日期到来而让
     用例改判已下线。需要跨过关停日期的用例自己调用 ``set_catalog_today``。

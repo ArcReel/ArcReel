@@ -149,7 +149,7 @@ defineRegionScenarios("Agent 记忆", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "agent-memory.spec.ts" });
 
 defineRegionScenarios("项目记忆", [
   {
@@ -168,4 +168,4 @@ defineRegionScenarios("项目记忆", [
       await expect(page.getByRole("link", { name: "新建记忆文件" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "agent-memory.spec.ts" });

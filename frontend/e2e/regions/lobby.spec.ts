@@ -247,7 +247,7 @@ defineRegionScenarios("项目大厅", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "lobby.spec.ts" });
 
 defineViewportContracts("项目大厅", [
   {
@@ -263,4 +263,4 @@ defineViewportContracts("项目大厅", [
       expect(lefts).toBe(8);
     },
   },
-]);
+], { spec: "lobby.spec.ts" });
