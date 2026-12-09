@@ -814,40 +814,46 @@ class TestEventLogStore:
         assert calls["n"] == 1
         assert result == [existing]
 
-    async def test_first_driver_attr_terminates_on_cyclic_exception_chain(self):
-        """``__cause__``/``__context__`` 链人为构造成环（正常异常传播不会产生,
-        但不排除病态构造）时按 id() 去重仍能终止,不陷入死循环。"""
+    async def test_append_terminates_on_cyclic_driver_exception_chain(self, log_store: EventLogStore):
+        """``__cause__``/``__context__`` 链人为构造成环（正常异常传播不会产生，
+        但不排除病态构造）时公共写入入口仍能终止并上抛异常，不陷入死循环。"""
         from sqlalchemy.exc import IntegrityError
-
-        from server.agent_runtime.event_log import _first_driver_attr
 
         err_a = _FakeDriverError("a")
         err_b = _FakeDriverError("b")
         err_a.__context__ = err_b
         err_b.__context__ = err_a
-
-        exc = IntegrityError("INSERT INTO agent_session_event_log ...", {}, err_a)
-
-        result = _first_driver_attr(exc, "sqlstate", "constraint_name")
-
-        assert result is None
-
-    async def test_is_client_key_violation_ignores_sql_statement_text_when_orig_is_none(self):
-        """``exc.orig`` 为 None 时的兜底不能对 ``str(exc)`` 全文匹配：
-        SQLAlchemy 把 INSERT 语句（含 client_key 列名）拼进异常文本，任何
-        与 client_key 无关的异常（如 seq 主键竞争）都会被误判为 client_key
-        冲突；需先剥离 ``[SQL: ...]`` 之后的部分再匹配。"""
-        from sqlalchemy.exc import IntegrityError
-
-        from server.agent_runtime.event_log import _is_client_key_violation
-
-        exc = IntegrityError(
-            "INSERT INTO agent_session_event_log (session_id, seq, client_key, payload) VALUES (?, ?, ?, ?)",
-            {"session_id": "s1", "seq": 0, "client_key": None, "payload": "{}"},
-            None,
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError("INSERT INTO agent_session_event_log ...", {}, err_a),
         )
 
-        assert _is_client_key_violation(exc) is False
+        with pytest.raises(IntegrityError):
+            await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}], client_key="ck-cycle")
+        assert calls["n"] == 1
+
+    async def test_append_ignores_sql_statement_text_when_driver_orig_is_none(self, log_store: EventLogStore):
+        """``exc.orig`` 为 None 时的兜底不能对 ``str(exc)`` 全文匹配：
+        SQLAlchemy 把 INSERT 语句（含 client_key 列名）拼进异常文本，若不剥离
+        ``[SQL: ...]``，任何与 client_key 无关的异常都会被误判为 client_key 冲突并
+        错误返回既有条目。"""
+        from sqlalchemy.exc import IntegrityError
+
+        existing_entry = build_user_entry([{"type": "text", "text": "existing"}])
+        await log_store.append("s1", [existing_entry], client_key="ck-1")
+
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError(
+                "INSERT INTO agent_session_event_log (session_id, seq, client_key, payload) VALUES (?, ?, ?, ?)",
+                {"session_id": "s1", "seq": 1, "client_key": "ck-1", "payload": "{}"},
+                None,
+            ),
+        )
+
+        with pytest.raises(IntegrityError):
+            await faulty_store.append("s1", [build_user_entry([{"type": "text", "text": "new"}])], client_key="ck-1")
+        assert calls["n"] == 1
 
     async def test_append_seq_race_retries_when_client_key_absent_despite_false_positive_violation_check(
         self, log_store: EventLogStore

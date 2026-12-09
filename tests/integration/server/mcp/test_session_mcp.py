@@ -28,7 +28,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import GenerationQueue
-from lib.infra.logging_config import _RedactingFormatter, _StripUrlQueryFilter
+from lib.infra.logging_config import setup_logging
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.project.project_manager import ProjectManager
 from server.agent_runtime.delegation import (
@@ -52,7 +52,6 @@ from server.mcp.session_mcp import (
     SessionMCPHost,
     SessionMCPLoopbackServer,
     SessionMCPTokenRegistry,
-    _engine_tool_use_id,
 )
 from server.mcp.session_mcp_stdio_bridge import (
     ENV_SESSION_MCP_TOKEN,
@@ -198,7 +197,11 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
             assert after_revoke.status_code == 401
 
 
-def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs() -> None:
+def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+
     registry = SessionMCPTokenRegistry()
     issued = registry.issue(session_id="sess-log", project_name="demo", data_root=Path("/tmp"))
     secret = issued.token
@@ -206,24 +209,18 @@ def test_session_bearer_token_is_automatically_redacted_in_diagnostic_logs() -> 
     assert secret not in redact_diagnostic_text(f"Authorization: Bearer {secret}")
     assert secret not in redact_diagnostic_text(f"leaked token={secret}")
 
-    flt = _StripUrlQueryFilter()
-    fmt = _RedactingFormatter("%(name)s: %(message)s")
+    setup_logging(file=False)
+    root_handler = next(h for h in logging.getLogger().handlers if isinstance(h, logging.StreamHandler) and h.filters)
+    log_stream = io.StringIO()
+    monkeypatch.setattr(root_handler, "stream", log_stream)
     for logger_name in ("server.mcp.session_mcp", "httpx2"):
         try:
             raise RuntimeError(f"upstream rejected Authorization: Bearer {secret} ({secret})")
-        except RuntimeError as exc:
-            record = logging.LogRecord(
-                name=logger_name,
-                level=logging.ERROR,
-                pathname=__file__,
-                lineno=1,
-                msg="request failed with header %s",
-                args=(f"Authorization: Bearer {secret}",),
-                exc_info=(type(exc), exc, exc.__traceback__),
-            )
-        flt.filter(record)
-        rendered = fmt.format(record)
-        assert secret not in rendered
+        except RuntimeError:
+            logging.getLogger(logger_name).exception("request failed with header %s", f"Authorization: Bearer {secret}")
+    rendered = log_stream.getvalue()
+    assert "request failed with header" in rendered
+    assert secret not in rendered
 
 
 async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_async_batches(
@@ -645,6 +642,41 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
         ({}, None),
     ],
 )
-def test_engine_tool_use_id_reads_codex_call_id_meta(meta: types.RequestParamsMeta, expected: str | None) -> None:
-    """Codex 的 MCP tools/call 以 _meta.callId 携带工具调用 id，批次唤醒据此回挂到原工具调用。"""
-    assert _engine_tool_use_id(meta) == expected
+async def test_session_mcp_records_engine_tool_use_id_on_wakeup_delivery(
+    tmp_path: Path,
+    db_factory,
+    monkeypatch: pytest.MonkeyPatch,
+    video_request_facts,
+    meta: types.RequestParamsMeta,
+    expected: str | None,
+) -> None:
+    """Claude Code / Codex 经 _meta 携带工具调用 id 时批次唤醒据此回挂，缺失或空白则自动生成回退 id。"""
+    bind_session_factory(monkeypatch, db_factory)
+    pm = _seed_project(tmp_path)
+    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    registry = SessionMCPTokenRegistry()
+    host = SessionMCPHost(
+        registry=registry,
+        services_factory=lambda _grant: Services(
+            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver(), queue=queue
+        ),
+    )
+    issued = registry.issue(session_id="sess-meta", project_name="demo", data_root=pm.data_root, role="main")
+
+    async with (
+        host.run(),
+        await _connect_session_mcp(host, issued.token) as client,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
+    ):
+        submitted = await session.call_tool("generate_assets", {"type": "character", "names": ["张三"]}, meta=meta)
+
+    assert submitted.is_error is False
+    batch_id = submitted.structured_content["generation_batch"]["batch_id"]
+    async with db_factory() as db:
+        deliveries = await WakeupDeliveryRepository(db).list_by_batch(batch_id)
+    assert len(deliveries) == 1
+    if expected is not None:
+        assert deliveries[0].tool_call_id == expected
+    else:
+        assert deliveries[0].tool_call_id.startswith("call-")

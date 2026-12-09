@@ -4,9 +4,9 @@ import json
 import os
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from starlette.datastructures import State
 
 import server.app as app_module
 from lib.artifacts.sqlite_history import SQLiteHistory
@@ -45,7 +45,7 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
     stub_lifespan_dependencies(monkeypatch)
 
     app = app_module.app
-    app.state = SimpleNamespace()
+    app.state = State()
 
     async with app_module.lifespan(app):
         pass
@@ -77,7 +77,7 @@ async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_pat
     stub_lifespan_dependencies(monkeypatch)
 
     app = app_module.app
-    app.state = SimpleNamespace()
+    app.state = State()
 
     async with app_module.lifespan(app):
         pass
@@ -137,7 +137,7 @@ async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_
     stub_lifespan_dependencies(monkeypatch)
 
     app = app_module.app
-    app.state = SimpleNamespace()
+    app.state = State()
 
     async with app_module.lifespan(app):
         pass
@@ -173,7 +173,7 @@ async def test_lifespan_keeps_model_references_to_retired_models(monkeypatch, fi
     bind_session_factory(monkeypatch, file_db_factory)
 
     app = app_module.app
-    app.state = SimpleNamespace()
+    app.state = State()
     async with app_module.lifespan(app):
         pass
 

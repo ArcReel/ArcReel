@@ -28,9 +28,8 @@ from tests.integration.server.official_sync_support import (
     sync_as_app_starts_it,
 )
 from tests.integration.server.services.tasks.generation_tasks_support import (
-    _FakePM,
-    persist_active_fake_project,
-    prepare_files,
+    mutate_script_json,
+    seed_real_task_project,
 )
 
 
@@ -45,15 +44,15 @@ async def test_project_quality_reaches_formal_image_request(tmp_path, db_factory
         monkeypatch,
         with_entry_facts(catalog.factory_snapshot(), "openai", "gpt-image-2", qualities=("low", "medium", "high")),
     )
-    project_path = prepare_files(tmp_path)
-    seed = _FakePM(project_path)
-    seed.project.update(
-        image_provider_t2i="openai/gpt-image-2",
-        model_settings={"openai/gpt-image-2": {"resolution": "1K", "quality": quality}},
+    pm, project_path = seed_real_task_project(
+        tmp_path,
+        project_overrides={
+            "image_provider_t2i": "openai/gpt-image-2",
+            "model_settings": {"openai/gpt-image-2": {"resolution": "1K", "quality": quality}},
+        },
     )
-    seed.script["segments"] = [seed.script["segments"][0]]
-    persist_active_fake_project(seed)
-    use_project_manager(monkeypatch, ProjectManager(tmp_path))
+    mutate_script_json(project_path, lambda s: s.__setitem__("segments", [s["segments"][0]]))
+    use_project_manager(monkeypatch, pm)
     record = None
     if grid:
         record = GridGeneration.create(
@@ -117,14 +116,16 @@ async def relay_project(tmp_path, db_factory, monkeypatch):
         await session.commit()
         provider_db_id = provider.id
     key = f"{make_provider_id(provider_db_id)}/relay-image"
-    project_path = prepare_files(tmp_path)
-    seed = _FakePM(project_path)
-    seed.project.update(
-        image_provider_t2i=key, image_provider_i2i=key, model_settings={key: {"resolution": "1K", "quality": "low"}}
+    pm, project_path = seed_real_task_project(
+        tmp_path,
+        project_overrides={
+            "image_provider_t2i": key,
+            "image_provider_i2i": key,
+            "model_settings": {key: {"resolution": "1K", "quality": "low"}},
+        },
     )
-    seed.script["segments"] = [seed.script["segments"][0]]
-    persist_active_fake_project(seed)
-    use_project_manager(monkeypatch, ProjectManager(tmp_path))
+    mutate_script_json(project_path, lambda s: s.__setitem__("segments", [s["segments"][0]]))
+    use_project_manager(monkeypatch, pm)
     with (
         generation_context.bind_backend_cache(),
         catalog.bind_catalog_runtime(),

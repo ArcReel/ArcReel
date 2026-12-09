@@ -1,11 +1,13 @@
 """Tests for prompt_preview."""
 
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 from lib.backends.image_errors import ImageCapabilityError
 from lib.infra.api_errors import BadRequestError
+from lib.project.project_manager import ProjectManager
 from server.services.admission import prompt_preview
 from server.services.tasks import generation_tasks
 from tests.fakes import (
@@ -16,14 +18,14 @@ from tests.fakes import (
 )
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
-    _FakePM,
-    ad_pm,
     async_return,
     fake_resolve_ctx,
-    pm_with_eight_references,
-    prepare_files,
-    register_asset_sheet_claims,
+    mutate_project_json,
+    mutate_script_json,
+    seed_ad_task_project,
     seed_current_storyboard,
+    seed_eight_reference_project,
+    seed_real_task_project,
     skip_artifact_registration,
 )
 
@@ -42,12 +44,9 @@ STRUCTURED_VIDEO_PROMPT = {
 }
 
 
-def _drama_pm(project_path: Path) -> _FakePM:
+def _seed_drama(tmp_path: Path) -> tuple[ProjectManager, Path]:
     """drama 项目：条目携带有序 utterances，角色资产带非空 voice_style。"""
-    pm = _FakePM(project_path)
-    pm.project["content_mode"] = "drama"
-    pm.project["characters"]["Alice"]["voice_style"] = "低沉沙哑"
-    pm.script = {
+    drama_script = {
         "episode": 1,
         "content_mode": "drama",
         "scenes": [
@@ -67,41 +66,58 @@ def _drama_pm(project_path: Path) -> _FakePM:
             }
         ],
     }
-    register_asset_sheet_claims(pm)
-    return pm
+    pm, project_path = seed_real_task_project(
+        tmp_path,
+        project_overrides={"content_mode": "drama"},
+        script=drama_script,
+        register_sheets=True,
+    )
+    mutate_project_json(project_path, lambda p: p["characters"]["Alice"].__setitem__("voice_style", "低沉沙哑"))
+    return pm, project_path
 
 
-def _pm_for(content_mode: str, project_path: Path) -> _FakePM:
+def _seed_for(content_mode: str, tmp_path: Path) -> tuple[ProjectManager, Path]:
     if content_mode == "drama":
-        return _drama_pm(project_path)
+        return _seed_drama(tmp_path)
     if content_mode == "ad":
-        (project_path / "products" / "保温杯.png").write_bytes(b"png")
-        pm = ad_pm(project_path, with_sheet=True)
-        shot = pm.script["shots"][1]
-        shot["image_prompt"] = STRUCTURED_IMAGE_PROMPT
-        shot["video_prompt"] = STRUCTURED_VIDEO_PROMPT
-        return pm
-    pm = _FakePM(project_path)
-    register_asset_sheet_claims(pm)
-    segment = pm.script["segments"][1]
-    segment["image_prompt"] = STRUCTURED_IMAGE_PROMPT
-    segment["video_prompt"] = {**STRUCTURED_VIDEO_PROMPT, "dialogue": [{"speaker": "Alice", "line": "hello"}]}
-    segment["novel_text"] = "旁白正文"
-    return pm
+        pm, project_path = seed_ad_task_project(tmp_path, with_sheet=True)
+
+        def _set_ad_prompts(script: dict) -> None:
+            shot = script["shots"][1]
+            shot["image_prompt"] = STRUCTURED_IMAGE_PROMPT
+            shot["video_prompt"] = STRUCTURED_VIDEO_PROMPT
+
+        mutate_script_json(project_path, _set_ad_prompts)
+        return pm, project_path
+    pm, project_path = seed_real_task_project(tmp_path, register_sheets=True)
+
+    def _set_narration_prompts(script: dict) -> None:
+        segment = script["segments"][1]
+        segment["image_prompt"] = STRUCTURED_IMAGE_PROMPT
+        segment["video_prompt"] = {**STRUCTURED_VIDEO_PROMPT, "dialogue": [{"speaker": "Alice", "line": "hello"}]}
+        segment["novel_text"] = "旁白正文"
+
+    mutate_script_json(project_path, _set_narration_prompts)
+    return pm, project_path
 
 
-def _item_of(pm: _FakePM) -> dict:
-    items, id_field, _kind = generation_tasks.resolve_items(pm.script)
-    return next(item for item in items if str(item.get(id_field)) == ITEM_ID)
+def _mutate_item(project_path: Path, mutate) -> None:
+    def _apply(script: dict) -> None:
+        items, id_field, _kind = generation_tasks.resolve_items(script)
+        item = next(candidate for candidate in items if str(candidate.get(id_field)) == ITEM_ID)
+        mutate(item)
+
+    mutate_script_json(project_path, _apply)
 
 
-def _patch_execution(monkeypatch, pm: _FakePM, generator: FakeGenerator, *, register_artifacts: bool = False) -> None:
+def _patch_execution(
+    monkeypatch, pm: ProjectManager, generator: FakeGenerator, *, register_artifacts: bool = False
+) -> None:
     use_project_manager(monkeypatch, pm)
     use_generation_context(monkeypatch, fake_resolve_ctx(generator))
     use_video_thumbnail_extractor(monkeypatch, async_return(None))
     if not register_artifacts:
         skip_artifact_registration(monkeypatch)
-    monkeypatch.setattr(prompt_preview, "get_project_manager", lambda: pm)
 
 
 CONTENT_MODES = ["narration", "drama", "ad"]
@@ -112,8 +128,7 @@ class TestPreviewMatchesExecution:
 
     @pytest.mark.parametrize("content_mode", CONTENT_MODES)
     async def test_storyboard_image_prompt_is_verbatim(self, tmp_path, monkeypatch, content_mode):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for(content_mode, project_path)
+        pm, _project_path = _seed_for(content_mode, tmp_path)
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
 
@@ -122,29 +137,31 @@ class TestPreviewMatchesExecution:
             "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": STRUCTURED_IMAGE_PROMPT}
         )
 
+        assert preview.storyboard_image.unavailable is None
         assert preview.storyboard_image.text == generator.image_calls[0]["prompt"]
+        assert "在雨夜街道" in (preview.storyboard_image.text or "")
 
     @pytest.mark.parametrize("content_mode", CONTENT_MODES)
     async def test_video_prompt_is_verbatim(self, tmp_path, monkeypatch, content_mode):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for(content_mode, project_path)
+        pm, project_path = _seed_for(content_mode, tmp_path)
         (project_path / "storyboards" / f"scene_{ITEM_ID}.png").write_bytes(b"png")
-        seed_current_storyboard(pm, ITEM_ID)
+        seed_current_storyboard(project_path, ITEM_ID)
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
         await generation_tasks.execute_video_task("demo", ITEM_ID, {"script_file": "episode_1.json"})
 
+        assert preview.video.unavailable is None
         assert preview.video.text == generator.video_calls[0]["prompt"]
+        assert "撑伞走过" in (preview.video.text or "")
 
     async def test_drama_text_form_video_prompt_keeps_utterance_speech(self, tmp_path, monkeypatch):
         """文本形态不承载台词：发声序列仍由 utterances 决定，渲染层照常注入。"""
-        project_path = prepare_files(tmp_path)
-        pm = _drama_pm(project_path)
-        _item_of(pm)["video_prompt"] = "镜头缓缓推近，雨水顺着伞沿滑落"
+        pm, project_path = _seed_drama(tmp_path)
+        _mutate_item(project_path, lambda item: item.__setitem__("video_prompt", "镜头缓缓推近，雨水顺着伞沿滑落"))
         (project_path / "storyboards" / f"scene_{ITEM_ID}.png").write_bytes(b"png")
-        seed_current_storyboard(pm, ITEM_ID)
+        seed_current_storyboard(project_path, ITEM_ID)
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
 
@@ -153,6 +170,7 @@ class TestPreviewMatchesExecution:
 
         text = preview.video.text
         assert text is not None
+        assert preview.video.unavailable is None
         assert preview.video.is_text_form
         assert text.startswith("镜头缓缓推近，雨水顺着伞沿滑落")
         assert text.count("Line: 你来了。") == 1
@@ -164,9 +182,8 @@ class TestPreviewMatchesExecution:
     async def test_text_form_image_prompt_is_the_prompt_body(self, tmp_path, monkeypatch, content_mode):
         """文本形态的分镜图提示词就是提示词主体，渲染层只注入项目风格与反向约束。"""
         body = "一条被雨水打湿的老街，霓虹反射在积水上"
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for(content_mode, project_path)
-        _item_of(pm)["image_prompt"] = body
+        pm, project_path = _seed_for(content_mode, tmp_path)
+        _mutate_item(project_path, lambda item: item.__setitem__("image_prompt", body))
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
 
@@ -177,6 +194,7 @@ class TestPreviewMatchesExecution:
 
         text = preview.storyboard_image.text
         assert text is not None
+        assert preview.storyboard_image.unavailable is None
         assert preview.storyboard_image.is_text_form
         assert text.startswith("Style: Anime\nVisual style: cinematic\nReference_Images: 图1")
         assert f"\n\n{body}\n\nAvoid: 水印、多余文字、Logo" in text
@@ -184,19 +202,19 @@ class TestPreviewMatchesExecution:
 
     async def test_reference_numbering_covers_the_previous_storyboard_and_mentions(self, tmp_path, monkeypatch):
         """预览与执行读同一份参考图装配：上一分镜图占最后一个序位，正文里的 @[登记名] 换成对应的图N。"""
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
-        seed_current_storyboard(pm, "E1S01")
-        _item_of(pm)["image_prompt"] = {
+        pm, project_path = _seed_for("narration", tmp_path)
+        seed_current_storyboard(project_path, "E1S01")
+        prompt = {
             **STRUCTURED_IMAGE_PROMPT,
             "scene": "@[Alice]站在@[祠堂]门口，手里握着@[玉佩]，身后是@[无名路人]",
         }
+        _mutate_item(project_path, lambda item: item.__setitem__("image_prompt", prompt))
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
         await generation_tasks.execute_storyboard_task(
-            "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": _item_of(pm)["image_prompt"]}
+            "demo", ITEM_ID, {"script_file": "episode_1.json", "prompt": prompt}
         )
 
         assert preview.storyboard_image.previous_storyboard == "E1S01"
@@ -213,11 +231,10 @@ class TestPreviewMatchesExecution:
     async def test_text_form_video_prompt_is_the_prompt_body(self, tmp_path, monkeypatch, content_mode):
         """视频侧同理：文本形态正文领先，逐字等于执行期实发文本。"""
         body = "镜头缓缓推近，雨水顺着伞沿滑落"
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for(content_mode, project_path)
-        _item_of(pm)["video_prompt"] = body
+        pm, project_path = _seed_for(content_mode, tmp_path)
+        _mutate_item(project_path, lambda item: item.__setitem__("video_prompt", body))
         (project_path / "storyboards" / f"scene_{ITEM_ID}.png").write_bytes(b"png")
-        seed_current_storyboard(pm, ITEM_ID)
+        seed_current_storyboard(project_path, ITEM_ID)
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
 
@@ -226,21 +243,20 @@ class TestPreviewMatchesExecution:
 
         text = preview.video.text
         assert text is not None
+        assert preview.video.unavailable is None
         assert preview.video.is_text_form
         assert text.startswith(body)
         assert text == generator.video_calls[0]["prompt"]
 
     async def test_rendering_a_preview_text_again_does_not_duplicate_injections(self, tmp_path, monkeypatch):
         """结构化 → 文本以当前渲染结果为初值：再渲染一次不叠出第二份风格与反向约束。"""
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
-        generator = FakeGenerator()
-        _patch_execution(monkeypatch, pm, generator)
+        pm, project_path = _seed_for("narration", tmp_path)
+        _patch_execution(monkeypatch, pm, FakeGenerator())
 
         structured = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
         seed = structured.storyboard_image.text
         assert seed is not None
-        _item_of(pm)["image_prompt"] = seed
+        _mutate_item(project_path, lambda item: item.__setitem__("image_prompt", seed))
         as_text = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
 
         assert as_text.storyboard_image.text == seed
@@ -250,14 +266,13 @@ class TestPreviewMatchesExecution:
         self, tmp_path, monkeypatch, content_mode
     ):
         """视频侧同理：drama 的 Voice_Profiles / Dialogue 声明段已在正文里时不再追加第二份。"""
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for(content_mode, project_path)
+        pm, project_path = _seed_for(content_mode, tmp_path)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         structured = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
         seed = structured.video.text
         assert seed is not None
-        _item_of(pm)["video_prompt"] = seed
+        _mutate_item(project_path, lambda item: item.__setitem__("video_prompt", seed))
         as_text = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
 
         assert as_text.video.text == seed
@@ -267,8 +282,7 @@ class TestPreviewMatchesReferenceLimit:
     """预览与执行按同一上限准入。"""
 
     async def test_preview_and_worker_report_the_same_over_limit_problem(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = pm_with_eight_references(project_path)
+        pm, project_path = seed_eight_reference_project(tmp_path)
         generator = FakeGenerator(project_path)
         _patch_execution(monkeypatch, pm, generator, register_artifacts=True)
         limited_lane = fake_resolve_ctx(generator, image_max_reference_images=7)
@@ -286,8 +300,7 @@ class TestPreviewMatchesReferenceLimit:
         assert not generator.image_calls
 
     async def test_preview_within_the_limit_carries_no_warning(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = pm_with_eight_references(project_path)
+        pm, project_path = seed_eight_reference_project(tmp_path)
         generator = FakeGenerator(project_path)
         _patch_execution(monkeypatch, pm, generator, register_artifacts=True)
         use_image_admission_context(monkeypatch, fake_resolve_ctx(generator, image_max_reference_images=8))
@@ -300,9 +313,8 @@ class TestPreviewMatchesReferenceLimit:
 
     async def test_preview_without_a_resolvable_lane(self, tmp_path, monkeypatch):
         """凭证缺失等解析失败只让预览退回不裁剪，仍渲染出提示词。"""
-        project_path = prepare_files(tmp_path)
-        pm = pm_with_eight_references(project_path)
-        monkeypatch.setattr(prompt_preview, "get_project_manager", lambda: pm)
+        pm, _project_path = seed_eight_reference_project(tmp_path)
+        use_project_manager(monkeypatch, pm)
 
         async def _unresolvable(*_args, **_kwargs):
             raise RuntimeError("no image provider configured")
@@ -318,10 +330,9 @@ class TestPreviewMatchesReferenceLimit:
 
 class TestPreviewIsReadOnly:
     async def test_preview_calls_no_provider_and_writes_no_manifest(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("ad", project_path)
+        pm, project_path = _seed_for("ad", tmp_path)
         (project_path / "storyboards" / f"scene_{ITEM_ID}.png").write_bytes(b"png")
-        seed_current_storyboard(pm, ITEM_ID)
+        seed_current_storyboard(project_path, ITEM_ID)
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
         manifest = project_path / ".arcreel_artifacts.json"
@@ -331,6 +342,7 @@ class TestPreviewIsReadOnly:
 
         assert preview.storyboard_image.text
         assert preview.video.text
+        assert preview.video.unavailable is None
         assert generator.image_calls == []
         assert generator.video_calls == []
         assert manifest.read_bytes() == manifest_before
@@ -338,10 +350,13 @@ class TestPreviewIsReadOnly:
 
 class TestPreviewUnavailableSides:
     async def test_pending_image_prompt_reports_reference_gaps_together(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
-        _item_of(pm)["image_prompt"] = None
-        _item_of(pm)["characters_in_segment"] = ["Alice", "未登记角色"]
+        pm, project_path = _seed_for("narration", tmp_path)
+
+        def _break_item(item: dict) -> None:
+            item["image_prompt"] = None
+            item["characters_in_segment"] = ["Alice", "未登记角色"]
+
+        _mutate_item(project_path, _break_item)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
@@ -349,55 +364,53 @@ class TestPreviewUnavailableSides:
         assert preview.storyboard_image.unavailable == "script_prompt_pending"
         gaps = preview.storyboard_image.unavailable_params["gaps"]
         assert isinstance(gaps, list)
-        assert [gap["code"] for gap in gaps] == [
-            "script_prompt_pending",
-            "reference_asset_unregistered",
-        ]
+        assert [gap["code"] for gap in gaps] == ["script_prompt_pending", "reference_asset_unregistered"]
 
     async def test_pending_prompt_reports_that_side_only(self, tmp_path, monkeypatch):
         """机械转换写下的 ``None`` 与根本没有该字段的存量条目都是待生成：另一侧照常渲染。"""
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
-        _item_of(pm)["video_prompt"] = None
+        pm, project_path = _seed_for("narration", tmp_path)
+        _mutate_item(project_path, lambda item: item.__setitem__("video_prompt", None))
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
-
         assert preview.video.text is None
         assert preview.video.unavailable == prompt_preview.UNAVAILABLE_PENDING
         assert preview.storyboard_image.text
 
-        _item_of(pm).pop("video_prompt")
+        _mutate_item(project_path, lambda item: item.pop("video_prompt", None))
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
         assert preview.video.unavailable == prompt_preview.UNAVAILABLE_PENDING
 
-    async def test_blank_prompt_reports_missing(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
-        _item_of(pm)["video_prompt"] = "   "
+    @pytest.mark.parametrize(
+        ("field", "value", "side", "expected_code"),
+        [
+            pytest.param("video_prompt", "   ", "video", prompt_preview.UNAVAILABLE_MISSING, id="blank-video"),
+            pytest.param(
+                "image_prompt",
+                {"composition": {}},
+                "storyboard_image",
+                prompt_preview.UNAVAILABLE_INVALID,
+                id="malformed-image",
+            ),
+        ],
+    )
+    async def test_blank_or_malformed_prompt_reports_unavailable_code(
+        self, tmp_path, monkeypatch, field, value, side, expected_code
+    ):
+        pm, project_path = _seed_for("narration", tmp_path)
+        _mutate_item(project_path, lambda item: item.__setitem__(field, value))
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
-
-        assert preview.video.unavailable == prompt_preview.UNAVAILABLE_MISSING
-
-    async def test_malformed_prompt_reports_invalid(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
-        _item_of(pm)["image_prompt"] = {"composition": {}}
-        _patch_execution(monkeypatch, pm, FakeGenerator())
-
-        preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", ITEM_ID)
-
-        assert preview.storyboard_image.text is None
-        assert preview.storyboard_image.unavailable == prompt_preview.UNAVAILABLE_INVALID
+        side_preview = getattr(preview, side)
+        assert side_preview.text is None
+        assert side_preview.unavailable == expected_code
 
     async def test_refused_generation_input_reports_its_gaps_and_matches_execution(self, tmp_path, monkeypatch):
         """生成会被拒时预览显示不可用与缺口码，与执行期同一份拒绝；视频侧照常渲染。"""
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
+        pm, project_path = _seed_for("narration", tmp_path)
         (project_path / "props" / "玉佩.png").unlink()
-        _item_of(pm)["characters_in_segment"] = ["Alice", "Bob"]
+        _mutate_item(project_path, lambda item: item.__setitem__("characters_in_segment", ["Alice", "Bob"]))
         generator = FakeGenerator()
         _patch_execution(monkeypatch, pm, generator)
 
@@ -415,6 +428,7 @@ class TestPreviewUnavailableSides:
             {"code": "reference_asset_missing", "asset_type": "prop", "name": "玉佩"},
         ]
         assert preview.video.text
+        assert preview.video.unavailable is None
         assert generator.image_calls == []
 
     async def test_prompt_preview_route_localizes_missing_prop_and_preserves_gaps(self, tmp_path, monkeypatch):
@@ -423,8 +437,7 @@ class TestPreviewUnavailableSides:
         from server.routers.projects.projects import preview_script_item_prompts
         from tests.factories import make_display_names
 
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
+        pm, project_path = _seed_for("narration", tmp_path)
         (project_path / "props" / "玉佩.png").unlink()
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
@@ -443,8 +456,7 @@ class TestPreviewUnavailableSides:
         assert payload["video"]["text"]
 
     async def test_unknown_item_id_is_reported(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
+        pm, _project_path = _seed_for("narration", tmp_path)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         with pytest.raises(prompt_preview.ScriptItemNotFound):
@@ -454,19 +466,17 @@ class TestPreviewUnavailableSides:
 class TestPromptPreviewTool:
     """MCP 工具层是服务层的薄包装：同一份预览，两个 host 同一入口。"""
 
-    def _services(self, pm: _FakePM):
-        from typing import Any, cast
-
+    def _services(self, pm: ProjectManager):
         from server.services.runtime import Services
 
-        return Services(projects=cast(Any, pm), workflow_planner=cast(Any, None), capabilities=cast(Any, None))
+        return Services(projects=pm, workflow_planner=cast(Any, None), capabilities=cast(Any, None))
 
     def _scope(self, project_path: Path):
         from server.services.runtime import ProjectScope
 
         return ProjectScope(project_name="demo", data_root=project_path.parent)
 
-    async def _call(self, pm: _FakePM, project_path: Path, **kwargs):
+    async def _call(self, pm: ProjectManager, project_path: Path, **kwargs):
         from server.services.project.orientation import PromptPreviewRequest, get_prompt_preview
         from server.services.runtime import CallerContext, ToolRequest
 
@@ -483,8 +493,7 @@ class TestPromptPreviewTool:
         )
 
     async def test_returns_the_same_preview_as_the_service(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("drama", project_path)
+        pm, project_path = _seed_for("drama", tmp_path)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         outcome = await self._call(pm, project_path)
@@ -497,10 +506,11 @@ class TestPromptPreviewTool:
         assert outcome.value.content_mode == expected.content_mode
         assert outcome.value.prompts["storyboard_image"] == expected.storyboard_image
         assert outcome.value.prompts["video"] == expected.video
+        assert outcome.value.prompts["video"].unavailable is None
+        assert "撑伞走过" in (outcome.value.prompts["video"].text or "")
 
     async def test_agent_preview_reports_the_same_over_limit_reference_as_the_worker(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = pm_with_eight_references(project_path)
+        pm, project_path = seed_eight_reference_project(tmp_path)
         generator = FakeGenerator(project_path)
         _patch_execution(monkeypatch, pm, generator, register_artifacts=True)
         lane = fake_resolve_ctx(generator, image_max_reference_images=7)
@@ -520,8 +530,7 @@ class TestPromptPreviewTool:
         assert not generator.image_calls
 
     async def test_unknown_item_is_a_typed_problem(self, tmp_path, monkeypatch):
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
+        pm, project_path = _seed_for("narration", tmp_path)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         outcome = await self._call(pm, project_path, item_id="E9S99")
@@ -533,8 +542,7 @@ class TestPromptPreviewTool:
     async def test_script_must_be_a_bare_filename(self, tmp_path, monkeypatch):
         from pydantic import ValidationError
 
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("narration", project_path)
+        pm, project_path = _seed_for("narration", tmp_path)
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         with pytest.raises(ValidationError, match="纯文件名"):
@@ -553,28 +561,33 @@ class TestPromptPreviewTool:
         from server.services.admission.reference_prompt_preview import render_reference_prompt_preview
         from tests.factories import make_display_names, make_video_request_facts
 
-        project_path = prepare_files(tmp_path)
-        pm = _drama_pm(project_path)
-        pm.project["generation_mode"] = "reference_video"
         unit = {"unit_id": "E1U01", "text": "A tree sways in the breeze.", "duration_seconds": 8}
-        pm.script = {"episode": 1, "content_mode": "drama", "video_units": [unit]}
+        pm, project_path = _seed_drama(tmp_path)
+        mutate_project_json(project_path, lambda p: p.__setitem__("generation_mode", "reference_video"))
+        mutate_script_json(
+            project_path,
+            lambda s: (s.clear(), s.update({"episode": 1, "content_mode": "drama", "video_units": [unit]})),
+        )
         set_video_request_facts(make_video_request_facts(route="reference_video"))
         outcome = await self._call(pm, project_path, item_id="E1U01")
 
         assert outcome.problem is None
         assert outcome.value is not None
+        project = pm.load_project("demo")
+        script = pm.load_script("demo", "episode_1.json")
         projection = await project_reference_unit_request(
-            project=pm.project, script=pm.script, unit=unit, project_path=project_path
+            project=project, script=script, unit=unit, project_path=project_path
         )
         shared = await asyncio.to_thread(
             render_reference_prompt_preview,
-            project=pm.project,
+            project=project,
             unit=unit,
             project_path=project_path,
             projection=projection,
             translate=lambda key, **params: key,
             names=make_display_names(),
         )
+        assert outcome.value.prompts["video"].unavailable is None
         assert outcome.value.prompts["video"].text == shared["text"]
         assert "A tree sways in the breeze." in (outcome.value.prompts["video"].text or "")
         assert outcome.value.prompts["storyboard_image"].unavailable == "storyboard_script_required"
@@ -589,20 +602,21 @@ class TestPromptPreviewTool:
         from server.services.admission.reference_prompt_preview import render_reference_prompt_preview
         from tests.factories import make_display_names, make_video_request_facts
 
-        project_path = prepare_files(tmp_path)
-        pm = _pm_for("ad", project_path)
+        pm, project_path = _seed_for("ad", tmp_path)
         (project_path / "products" / "保温杯.png").unlink()
-        pm.project["generation_mode"] = "reference_video"
+        mutate_project_json(project_path, lambda p: p.__setitem__("generation_mode", "reference_video"))
         unit = {"unit_id": "E1U01", "text": "@[保温杯] 放在桌上。", "duration_seconds": 8}
         script = {"episode": 1, "content_mode": "ad", "video_units": [unit]}
+        mutate_script_json(project_path, lambda s: (s.clear(), s.update(script)))
+        project = pm.load_project("demo")
         set_video_request_facts(make_video_request_facts(route="reference_video"))
         projection = await project_reference_unit_request(
-            project=pm.project, script=script, unit=unit, project_path=project_path
+            project=project, script=script, unit=unit, project_path=project_path
         )
 
         preview = await asyncio.to_thread(
             render_reference_prompt_preview,
-            project=pm.project,
+            project=project,
             unit=unit,
             project_path=project_path,
             projection=projection,
@@ -613,7 +627,6 @@ class TestPromptPreviewTool:
         assert preview["gaps"] == [{"code": "reference_asset_missing", "asset_type": "product", "name": "保温杯"}]
         assert preview["unavailable"] == "商品「保温杯」缺少可用参考图片；请先生成资产图（商品也可上传商品原图）"
 
-        pm.script = script
         item_preview = await prompt_preview.preview_item_prompts("demo", "episode_1.json", "E1U01", projects=pm)
         assert item_preview.video.unavailable == "reference_asset_missing"
         assert item_preview.video.unavailable_params["gaps"] == preview["gaps"]
@@ -624,11 +637,10 @@ class TestPromptPreviewTool:
         """残留的分镜数组不改变路径：参考生视频项目按生成模式读 video_units，与执行期相同。"""
         from tests.factories import make_video_request_facts
 
-        project_path = prepare_files(tmp_path)
-        pm = _drama_pm(project_path)
-        pm.project["generation_mode"] = "reference_video"
+        pm, project_path = _seed_drama(tmp_path)
+        mutate_project_json(project_path, lambda p: p.__setitem__("generation_mode", "reference_video"))
         unit = {"unit_id": "E1U01", "text": "A tree sways in the breeze.", "duration_seconds": 8}
-        pm.script = {**pm.script, "video_units": [unit]}
+        mutate_script_json(project_path, lambda s: s.__setitem__("video_units", [unit]))
         _patch_execution(monkeypatch, pm, FakeGenerator())
         set_video_request_facts(make_video_request_facts(route="reference_video"))
 
@@ -636,14 +648,17 @@ class TestPromptPreviewTool:
 
         assert outcome.problem is None
         assert outcome.value is not None
+        assert outcome.value.prompts["video"].unavailable is None
         assert "A tree sways in the breeze." in (outcome.value.prompts["video"].text or "")
 
     async def test_stray_unit_in_storyboard_project_stays_not_found(self, tmp_path, monkeypatch):
         """分镜图生视频项目不会按 video_units 生成，失配剧本的单元不能预览出一份不会发出的文本。"""
-        project_path = prepare_files(tmp_path)
-        pm = _drama_pm(project_path)
+        pm, project_path = _seed_drama(tmp_path)
         unit = {"unit_id": "E1U01", "text": "A tree sways in the breeze.", "duration_seconds": 8}
-        pm.script = {"episode": 1, "content_mode": "drama", "video_units": [unit]}
+        mutate_script_json(
+            project_path,
+            lambda s: (s.clear(), s.update({"episode": 1, "content_mode": "drama", "video_units": [unit]})),
+        )
         _patch_execution(monkeypatch, pm, FakeGenerator())
 
         outcome = await self._call(pm, project_path, item_id="E1U01")

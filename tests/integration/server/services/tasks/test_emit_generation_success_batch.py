@@ -1,13 +1,13 @@
 """Tests for emit_generation_success_batch."""
 
+import json
+
 import pytest
 
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from server.services.tasks import generation_tasks
 from tests.fakes import use_project_manager
-from tests.integration.server.services.tasks.generation_tasks_support import (
-    _FakePM,
-)
+from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
 
 class TestGenerationTasks:
@@ -19,21 +19,14 @@ class TestGenerationTasks:
             "emit_project_change_batch",
             lambda project_name, changes: captured.append(changes),
         )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        (project_path / "storyboards").mkdir()
-        sb = project_path / "storyboards" / "scene_E1S01.png"
-        sb.write_bytes(b"img")
-
-        fake_pm = _FakePM(project_path)
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = seed_real_task_project(tmp_path)
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="storyboard",
             project_name="demo",
             resource_id="E1S01",
-            payload={"script_file": "ep01.json"},
+            payload={"script_file": "episode_1.json"},
         )
 
         assert len(captured) == 1
@@ -50,12 +43,11 @@ class TestGenerationTasks:
             "emit_project_change_batch",
             lambda project_name, changes: captured.append(changes),
         )
-
-        project_path = tmp_path / "demo"
+        pm, project_path = seed_real_task_project(tmp_path, seed_files=False)
         sheet = project_path / "characters" / "derivatives" / "阿岚" / "战斗装.png"
         sheet.parent.mkdir(parents=True)
         sheet.write_bytes(b"img")
-        use_project_manager(monkeypatch, _FakePM(project_path))
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type=DERIVATIVE_TASK_TYPE,
@@ -96,10 +88,8 @@ class TestGenerationTasks:
             "emit_project_change_batch",
             lambda project_name, changes: captured.append(changes),
         )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        use_project_manager(monkeypatch, _FakePM(project_path))
+        pm, _project_path = seed_real_task_project(tmp_path, seed_files=False)
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type=task_type,
@@ -148,12 +138,8 @@ class TestGenerationTasks:
             "emit_project_change_batch",
             lambda project_name, changes: captured.append(changes),
         )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = script
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = seed_real_task_project(tmp_path, script=script, script_file="ep01.json", seed_files=False)
+        use_project_manager(monkeypatch, pm)
 
         for task_type, action in (("storyboard", "storyboard_ready"), ("video", "video_ready")):
             captured.clear()
@@ -169,159 +155,118 @@ class TestGenerationTasks:
             assert change["action"] == action
             assert change["label"] == expected_label
 
-    def test_emit_success_batch_reference_video_entity_type_aligns_with_frontend(self, monkeypatch, tmp_path):
-        """参考生视频任务完成通知的 entity_type 需为前端联合类型认识的 "reference_unit"
-        （而非仅本侧认识的 "reference_video_unit"），分组标题才能落「视频单元」而非「内容」
-        兜底；条目文案统一使用「视频单元」，不随骨架名词改动。"""
+    @pytest.mark.parametrize(
+        (
+            "task_type",
+            "project_overrides",
+            "script",
+            "resource_id",
+            "expected_action",
+            "expected_label_key",
+            "expected_label",
+        ),
+        [
+            pytest.param(
+                "reference_video",
+                {"generation_mode": "reference_video"},
+                {"content_mode": "narration", "video_units": [{"unit_id": "U01"}]},
+                "U01",
+                "reference_video_ready",
+                "skeleton_video_units",
+                "视频单元「U01」",
+                id="narration-reference-video",
+            ),
+            pytest.param(
+                "reference_video",
+                {"content_mode": "ad", "generation_mode": "reference_video"},
+                {
+                    "content_mode": "ad",
+                    "shots": [{"shot_id": "E1S01"}],
+                    "video_units": [{"unit_id": "U01", "shot_ids": ["E1S01"]}],
+                },
+                "U01",
+                "reference_video_ready",
+                "skeleton_video_units",
+                "视频单元「U01」",
+                id="ad-hybrid-reference-video",
+            ),
+            pytest.param(
+                "tts",
+                {"content_mode": "ad", "generation_mode": "reference_video"},
+                {"content_mode": "ad", "shots": [{"shot_id": "E1S01"}], "video_units": [{"unit_id": "E1U01"}]},
+                "E1U01",
+                "tts_ready",
+                "narration_audio",
+                "旁白配音「E1U01」",
+                id="ad-hybrid-reference-tts",
+            ),
+        ],
+    )
+    def test_emit_success_batch_reference_unit_entity_type_aligns_with_frontend(
+        self,
+        monkeypatch,
+        tmp_path,
+        task_type,
+        project_overrides,
+        script,
+        resource_id,
+        expected_action,
+        expected_label_key,
+        expected_label,
+    ):
+        """参考生视频及其混合骨架 TTS 任务完成通知的 entity_type 固定为前端认识的 "reference_unit"。"""
         captured = []
         monkeypatch.setattr(
             generation_tasks,
             "emit_project_change_batch",
             lambda project_name, changes: captured.append(changes),
         )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = {"content_mode": "narration", "video_units": [{"unit_id": "U01"}]}
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = seed_real_task_project(
+            tmp_path, project_overrides=project_overrides, script=script, seed_files=False
+        )
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
-            task_type="reference_video",
+            task_type=task_type,
             project_name="demo",
-            resource_id="U01",
-            payload={"script_file": "ep01.json"},
-        )
-
-        assert len(captured) == 1
-        change = captured[0][0]
-        assert change["entity_type"] == "reference_unit"
-        assert change["action"] == "reference_video_ready"
-        assert change["label_key"] == "skeleton_video_units"
-        assert change["label"] == "视频单元「U01」"
-
-    def test_emit_success_batch_reference_video_ad_entity_type_not_shot(self, monkeypatch, tmp_path):
-        """ad 剧本骨架恒为 shots[]，reference_video 路径派生的 video_unit 索引与 shots
-        同存于一份剧本 JSON——resolve_script_kind 的数据形状判别会因 shots 键仍在而落回
-        content_mode==ad→shots，与该任务实际对应 video_unit 资源不符，故需固定解析，
-        不随骨架判别漂到 "shot"。"""
-        captured = []
-        monkeypatch.setattr(
-            generation_tasks,
-            "emit_project_change_batch",
-            lambda project_name, changes: captured.append(changes),
-        )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = {
-            "content_mode": "ad",
-            "shots": [{"shot_id": "E1S01"}],
-            "video_units": [{"unit_id": "U01", "shot_ids": ["E1S01"]}],
-        }
-        use_project_manager(monkeypatch, fake_pm)
-
-        generation_tasks.emit_generation_success_batch(
-            task_type="reference_video",
-            project_name="demo",
-            resource_id="U01",
+            resource_id=resource_id,
             payload={"script_file": "episode_1.json"},
         )
 
         assert len(captured) == 1
         change = captured[0][0]
         assert change["entity_type"] == "reference_unit"
-        assert change["action"] == "reference_video_ready"
-        assert change["label_key"] == "skeleton_video_units"
-        assert change["label"] == "视频单元「U01」"
+        assert change["action"] == expected_action
+        assert change["label_key"] == expected_label_key
+        assert change["label"] == expected_label
 
-    def test_emit_success_batch_reference_video_tts_entity_type_not_shot(self, monkeypatch, tmp_path):
-        """TTS 任务与视频任务共用项目生成模式，ad 参考生视频的混合骨架不能把 unit 事件分到 shot。"""
+    @pytest.mark.parametrize(
+        ("script_file", "raw_content"),
+        [
+            pytest.param("missing.json", None, id="missing-script"),
+            pytest.param("corrupted.json", json.dumps(["not", "a", "dict"]), id="non-dict-script"),
+        ],
+    )
+    def test_emit_success_batch_falls_back_to_segments_on_unreadable_or_corrupt_script(
+        self, monkeypatch, tmp_path, script_file, raw_content
+    ):
+        """骨架判定拿不到有效 dict 剧本（缺失或损坏成顶层数组）时兜底 segments/「分镜」，不中断通知。"""
         captured = []
         monkeypatch.setattr(
             generation_tasks,
             "emit_project_change_batch",
             lambda project_name, changes: captured.append(changes),
         )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.project.update(content_mode="ad", generation_mode="reference_video")
-        fake_pm.script = {
-            "content_mode": "ad",
-            "shots": [{"shot_id": "E1S01"}],
-            "video_units": [{"unit_id": "E1U01"}],
-        }
-        use_project_manager(monkeypatch, fake_pm)
-
-        generation_tasks.emit_generation_success_batch(
-            task_type="tts",
-            project_name="demo",
-            resource_id="E1U01",
-            payload={"script_file": "episode_1.json"},
-        )
-
-        assert len(captured) == 1
-        change = captured[0][0]
-        assert change["entity_type"] == "reference_unit"
-        assert change["action"] == "tts_ready"
-        assert change["label_key"] == "narration_audio"
-        assert change["label"] == "旁白配音「E1U01」"
-
-    def test_emit_success_batch_falls_back_to_segments_when_script_load_fails(self, monkeypatch, tmp_path):
-        """骨架判定拿不到剧本（脚本缺失/损坏）时兜底 segments/「分镜」，不让通知发送中断。"""
-        captured = []
-        monkeypatch.setattr(
-            generation_tasks,
-            "emit_project_change_batch",
-            lambda project_name, changes: captured.append(changes),
-        )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-
-        def _raise_load_script(project_name, script_file):
-            raise FileNotFoundError(script_file)
-
-        fake_pm.load_script = _raise_load_script
-        use_project_manager(monkeypatch, fake_pm)
+        pm, project_path = seed_real_task_project(tmp_path, seed_files=False)
+        if raw_content is not None:
+            (project_path / "scripts" / script_file).write_text(raw_content, encoding="utf-8")
+        use_project_manager(monkeypatch, pm)
 
         generation_tasks.emit_generation_success_batch(
             task_type="storyboard",
             project_name="demo",
             resource_id="E1S01",
-            payload={"script_file": "missing.json"},
-        )
-
-        assert len(captured) == 1
-        change = captured[0][0]
-        assert change["entity_type"] == "segment"
-        assert change["label"] == "分镜「E1S01」"
-
-    def test_emit_success_batch_falls_back_to_segments_when_script_not_a_dict(self, monkeypatch, tmp_path):
-        """剧本文件内容损坏成非 dict（如顶层数组）时兜底 segments/「分镜」，不让
-        resolve_script_kind 内部的 .get() 调用抛 AttributeError 中断通知发送。"""
-        captured = []
-        monkeypatch.setattr(
-            generation_tasks,
-            "emit_project_change_batch",
-            lambda project_name, changes: captured.append(changes),
-        )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = ["not", "a", "dict"]
-        use_project_manager(monkeypatch, fake_pm)
-
-        generation_tasks.emit_generation_success_batch(
-            task_type="storyboard",
-            project_name="demo",
-            resource_id="E1S01",
-            payload={"script_file": "corrupted.json"},
+            payload={"script_file": script_file},
         )
 
         assert len(captured) == 1
@@ -330,20 +275,20 @@ class TestGenerationTasks:
         assert change["label"] == "分镜「E1S01」"
 
     def test_emit_success_batch_attaches_script_file_and_episode(self, monkeypatch, tmp_path):
-        """骨架驱动的完成事件须挂 script_file 与 episode（供 episode 作用域消费方使用）——
-        锁死这条挂载，防将来改动 emit 时静默丢字段。"""
+        """骨架驱动的完成事件须挂 script_file 与 episode（供 episode 作用域消费方使用）。"""
         captured = []
         monkeypatch.setattr(
             generation_tasks,
             "emit_project_change_batch",
             lambda project_name, changes: captured.append(changes),
         )
-
-        project_path = tmp_path / "demo"
-        project_path.mkdir()
-        fake_pm = _FakePM(project_path)
-        fake_pm.script = {"content_mode": "narration", "episode": 3, "segments": [{"segment_id": "E3S01"}]}
-        use_project_manager(monkeypatch, fake_pm)
+        pm, _project_path = seed_real_task_project(
+            tmp_path,
+            script={"content_mode": "narration", "episode": 3, "segments": [{"segment_id": "E3S01"}]},
+            script_file="ep03.json",
+            seed_files=False,
+        )
+        use_project_manager(monkeypatch, pm)
 
         for task_type in ("storyboard", "video", "reference_video"):
             captured.clear()

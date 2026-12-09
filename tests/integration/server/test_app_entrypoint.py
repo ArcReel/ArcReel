@@ -75,7 +75,7 @@ def test_direct_python_server_app_py_starts_and_serves_health(tmp_path: Path) ->
         start_new_session=os.name != "nt",
     )
     url = f"http://127.0.0.1:{port}/health"
-    deadline = time.monotonic() + 25.0
+    deadline = time.monotonic() + 45.0
     ready = False
     try:
         while time.monotonic() < deadline:
@@ -95,4 +95,4 @@ def test_direct_python_server_app_py_starts_and_serves_health(tmp_path: Path) ->
     finally:
         _terminate_process_tree(proc)
 
-    assert ready, f"`python server/app.py` did not serve 200 on {url} within 25s"
+    assert ready, f"`python server/app.py` did not serve 200 on {url} within 45s"

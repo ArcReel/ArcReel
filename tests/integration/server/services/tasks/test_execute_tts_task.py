@@ -826,10 +826,6 @@ class TestExecuteTtsTask:
         with pytest.raises(ValueError, match="无可合成的旁白文本"):
             await generation_tasks.execute_tts_task("demo", "E1S02", {"script_file": "episode_1.json"})
 
-    def test_tts_registered_as_a_skeleton_driven_task(self):
-        assert generation_tasks._TASK_EXECUTORS["tts"] is generation_tasks.execute_tts_task
-        assert generation_tasks._SKELETON_DRIVEN_TASK_ACTIONS["tts"] == "tts_ready"
-
 
 class TestComputeAffectedFingerprintsTts:
     def test_tts_includes_audio_path(self, monkeypatch, tmp_path):

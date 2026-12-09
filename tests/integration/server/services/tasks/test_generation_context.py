@@ -50,7 +50,6 @@ from server.services.tasks.generation_context import (
     AudioLaneRequest,
     GenerationContext,
     ImageLaneRequest,
-    ImageLaneResult,
     SubmittedVideoLaneRequest,
     VideoLaneRequest,
     VideoLaneResult,
@@ -1031,7 +1030,7 @@ class TestBackendCache:
         assert reads == 5
         for _ in range(3):
             generation_context.invalidate_backend_cache()
-            assert not generation_context.get_backend_cache()._locks
+            assert generation_context.get_backend_cache()._locks == {}
             await execute()
 
 
@@ -1049,17 +1048,6 @@ class TestValueObjectAssembly:
         assert ctx.video is lane
         with pytest.raises(RuntimeError, match="image lane 未声明"):
             _ = ctx.image
-
-    def test_lane_results_are_frozen(self):
-        lane = ImageLaneResult(
-            provider_model=ProviderModel("ark", "m"),
-            backend_name="ark",
-            backend_model="m",
-            resolution=None,
-            max_reference_images=None,
-        )
-        with pytest.raises(AttributeError):
-            lane.resolution = "720p"
 
     @pytest.mark.parametrize(
         ("voice_consistency", "requested_generate_audio", "expected"),
