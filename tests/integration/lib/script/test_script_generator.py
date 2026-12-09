@@ -18,7 +18,7 @@ from lib.generation.video_request_facts import (
 )
 from lib.project.project_migrations import CURRENT_SCHEMA_VERSION
 from lib.script.script_document import finish_script_document, prepare_script_entries
-from lib.script.script_generator import AdScriptRejected, PlanningVideoFacts, ScriptGenerator
+from lib.script.script_generator import AdScriptRejected, PlanningVideoFacts, ScriptGenerator, UnitDurationOffTier
 from lib.script.script_models import item_duration
 from lib.script.script_review import content_fingerprint, script_plan_path
 from lib.speech.speech_composition import SpeechAdmissionError
@@ -446,7 +446,7 @@ class TestScriptGenerator:
         _write_ad_project(project_path)
 
         generator = ScriptGenerator(project_path, generator=_fake_text_generator("not-json"))
-        with pytest.raises(ValueError, match=r"JSON 解析失败"):
+        with pytest.raises(AdScriptRejected, match=r"JSON 解析失败"):
             await generator.generate(1)
 
     async def test_generate_writes_script_and_metadata(self, tmp_path):
@@ -1014,16 +1014,63 @@ class TestPlanningVideoFacts:
 async def test_planning_and_execution_read_the_same_tiers_under_one_configuration(
     tmp_path, db_factory, project, bucket, expected
 ):
-    """同一份配置下，剧本规划可选的档位与执行侧按实际执行模型求得的档位一致。"""
-    from lib.generation.video_request_facts import planning_durations
+    """同一份配置下，ScriptGenerator 公开规划入口读到的档位与执行侧读到的档位一致。"""
     from lib.video_runtime.resolution import read_video_request_facts
 
     resolver = ConfigResolver(db_factory)
     route = "reference_video" if project["generation_mode"] == "reference_video" else "storyboard"
+    project_path = tmp_path / "projects" / "demo"
+
+    if route == "storyboard":
+        _write_ad_project(project_path)
+        payload = json.loads((project_path / "project.json").read_text(encoding="utf-8"))
+        payload.update(project)
+        _write_json(project_path / "project.json", payload)
+
+        text_gen = _fake_text_generator("{}")
+        generator = ScriptGenerator(project_path, generator=text_gen, config_resolver=resolver)
+        with pytest.raises(AdScriptRejected):
+            await generator.generate(1)
+        schema = text_gen.requests[0].response_schema.model_json_schema()
+        shot_defs = [
+            defn["properties"]["duration_seconds"]
+            for defn in schema.get("$defs", {}).values()
+            if isinstance(defn, dict) and "duration_seconds" in defn.get("properties", {})
+        ]
+        assert len(shot_defs) == 1
+        duration_prop = shot_defs[0]
+        planning_tiers = list(duration_prop["enum"]) if "enum" in duration_prop else [duration_prop["const"]]
+    else:
+        characters: dict[str, dict[str, str]] = {"主角": {"description": "d"}}
+        if bucket == "r2v":
+            sheet = project_path / "characters" / "主角.png"
+            sheet.parent.mkdir(parents=True, exist_ok=True)
+            sheet.write_bytes(b"png")
+            characters["主角"]["character_sheet"] = "characters/主角.png"
+        _write_project_json(
+            project_path,
+            {
+                "title": "项目",
+                "content_mode": "narration",
+                "characters": characters,
+                "episodes": [{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}],
+                **project,
+            },
+        )
+        unit_text = "@[主角] 转身" if bucket == "r2v" else "空镜"
+        plan_path = project_path / "drafts" / "episode_1" / "script_plan_reference_units.json"
+        _write(plan_path, json.dumps({"units": [{"unit_id": "E1U01", "text": unit_text, "duration_seconds": 5}]}))
+        _activate_project_artifacts(project_path, 1)
+
+        generator = ScriptGenerator(project_path, config_resolver=resolver)
+        with pytest.raises(UnitDurationOffTier) as exc_info:
+            await _materialize(generator, 1)
+        planning_tiers = list(exc_info.value.tiers)
+
     executed = await read_video_request_facts(project, route=route, generation_type=bucket, resolver=resolver)
 
     assert isinstance(executed, VideoRequestFacts)
-    assert planning_durations(executed) == expected == list(executed.allowed_durations)
+    assert planning_tiers == expected == list(executed.allowed_durations)
 
 
 _KIND_TO_MODES: dict[str, tuple[str, str | None]] = {

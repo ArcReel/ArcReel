@@ -179,21 +179,29 @@ class TestSettlementDispatch:
             30,
             20,
         )
-        assert row.cost_amount is not None
-        assert row.cost_amount > 0
+        # claude-sonnet-4-6 (USD / 1M): uncached=3.0, cache_read=0.3, cache_write_1h=6.0, output=15.0
+        # 100 total input - 30 cache_read - 20 cache_write_1h = 50 uncached input tokens.
+        expected_cost = (50 * 3.0 + 30 * 0.3 + 20 * 6.0 + 50 * 15.0) / 1_000_000
+        assert row.currency == "USD"
+        assert row.cost_amount == pytest.approx(expected_cost)
 
     async def test_text_fallback_reports_one_usage_per_billed_request(self, db_factory: async_sessionmaker) -> None:
-        kept = _text_result(input_tokens=100, output_tokens=50)
-        merge_billed_usage(kept, _text_result(input_tokens=70, output_tokens=10, cache_read_tokens=30))
+        # qwen-plus (CNY / 1M) crosses context_tier at 128k:
+        # tier 0 (<128k): uncached=0.8, cache_read=0.16, output=2.0
+        # tier 128k (>=128k): uncached=2.4, cache_read=0.48, output=20.0
+        # Each individual call is 80k input (<128k), whereas a naive merged Usage would be 160k (>=128k).
+        kept = _text_result(input_tokens=80_000, output_tokens=1_000)
+        merge_billed_usage(kept, _text_result(input_tokens=80_000, output_tokens=1_000, cache_read_tokens=20_000))
         ledger = Ledger(session_factory=db_factory)
         async with ledger.record(
-            project_name="demo", call_type="text", model="claude-sonnet-4-6", provider="anthropic"
+            project_name="demo", call_type="text", model="qwen-plus", provider="dashscope"
         ) as call:
             call.success(kept)
         row = await _only_row(db_factory)
-        assert (row.input_tokens, row.output_tokens, row.cache_read_tokens) == (170, 60, 30)
-        assert row.cost_amount is not None
-        assert row.cost_amount > 0
+        assert (row.input_tokens, row.output_tokens, row.cache_read_tokens) == (160_000, 2_000, 20_000)
+        expected_per_request = ((80_000 * 0.8 + 1_000 * 2.0) + (60_000 * 0.8 + 20_000 * 0.16 + 1_000 * 2.0)) / 1_000_000
+        assert row.currency == "CNY"
+        assert row.cost_amount == pytest.approx(expected_per_request)
 
     async def test_unknown_channel_raises(self, db_factory: async_sessionmaker) -> None:
         ledger = Ledger(session_factory=db_factory)
