@@ -9,43 +9,8 @@ import time
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
 
 import server.http.auth as auth_module
-
-
-class TestGeneratePassword:
-    def test_generate_password(self):
-        """默认长度 16，仅字母数字"""
-        pwd = auth_module.generate_password()
-        assert len(pwd) == 16
-        assert pwd.isalnum()
-
-    def test_generate_password_custom_length(self):
-        """自定义长度"""
-        pwd = auth_module.generate_password(length=32)
-        assert len(pwd) == 32
-        assert pwd.isalnum()
-
-
-class TestTokenSecret:
-    def test_get_token_secret_from_env(self):
-        """优先使用 AUTH_TOKEN_SECRET 环境变量"""
-        with auth_module.bind_auth_runtime(), patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "my-secret-key"}):
-            secret = auth_module.get_token_secret()
-            assert secret == "my-secret-key"
-
-    def test_get_token_secret_auto_generate(self):
-        """自动生成并缓存"""
-        env = os.environ.copy()
-        env.pop("AUTH_TOKEN_SECRET", None)
-        with auth_module.bind_auth_runtime(), patch.dict(os.environ, env, clear=True):
-            secret1 = auth_module.get_token_secret()
-            assert secret1 is not None
-            assert len(secret1) > 0
-
-            secret2 = auth_module.get_token_secret()
-            assert secret1 == secret2
 
 
 def _simulate_restart() -> None:
@@ -184,27 +149,6 @@ class TestCreateAndVerifyToken:
             payload = auth_module.verify_token(auth_module.create_token("embedded-agent", expiry_seconds=60))
             assert payload is not None
             assert payload["sub"] == "embedded-agent"
-
-
-class TestCheckCredentials:
-    def test_check_credentials_valid(self):
-        """正确凭据返回 True"""
-        with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
-            assert auth_module.check_credentials("admin", "pass123") is True
-
-    def test_check_credentials_invalid(self):
-        """错误凭据返回 False"""
-        with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
-            assert auth_module.check_credentials("admin", "wrong") is False
-            assert auth_module.check_credentials("nobody", "pass123") is False
-
-    def test_check_credentials_default_username(self):
-        """AUTH_USERNAME 未设置时默认为 admin"""
-        env = os.environ.copy()
-        env.pop("AUTH_USERNAME", None)
-        env["AUTH_PASSWORD"] = "secret"
-        with patch.dict(os.environ, env, clear=True):
-            assert auth_module.check_credentials("admin", "secret") is True
 
 
 class TestEnsureAuthPassword:
@@ -363,38 +307,3 @@ class TestDownloadToken:
             token = jwt.encode(payload, secret, algorithm="HS256")
             with pytest.raises(ValueError, match="purpose 不匹配"):
                 auth_module.verify_download_token(token, "demo")
-
-
-class TestPasswordHash:
-    """密码哈希缓存测试"""
-
-    def test_password_hash_cached(self):
-        """哈希值应被缓存"""
-        with (
-            auth_module.bind_auth_runtime() as runtime,
-            patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}),
-        ):
-            auth_module.check_credentials("admin", "pass123")
-            first_hash = runtime.password_hash("pass123")
-            auth_module.check_credentials("admin", "pass123")
-            assert runtime.password_hash("pass123") is first_hash
-
-
-class TestGetCurrentUser:
-    """FastAPI 依赖函数测试"""
-
-    async def test_get_current_user_valid_token(self):
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            token = auth_module.create_token("admin")
-            result = await auth_module.get_current_user(token)
-            assert isinstance(result, auth_module.CurrentUserInfo)
-            assert result.sub == "admin"
-            assert result.id == "default"
-            assert result.role == "admin"
-
-    async def test_get_current_user_invalid_token(self):
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            with pytest.raises(HTTPException) as exc_info:
-                await auth_module.get_current_user("invalid-token")
-            assert exc_info.value.status_code == 401

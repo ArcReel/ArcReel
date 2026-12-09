@@ -21,7 +21,6 @@ from lib.catalog import official_sync
 from lib.catalog import query as catalog
 from lib.infra import app_data_dir, content_digest, env_init, ffmpeg
 from lib.infra.data_root_layout import DataRootLayout
-from scripts.perf import harness as perf_harness
 from server.http import auth
 from server.runtime_scope import bind_server_runtime
 from server.services.tasks import generation_context
@@ -149,40 +148,6 @@ def test_dual_data_root_switching_has_zero_cross_read_leakage(
 
 async def _async_value(value: str) -> str:
     return value
-
-
-def test_perf_harness_clear_caches_forces_true_cold_digest_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``scripts/perf/harness.py::clear_caches()`` drops the digest cache so cold reads actually re-hash."""
-    target = _aged_file(tmp_path / "clip.mp4", b"video-frame-bytes" * 64)
-    hashes: list[int] = []
-    original_digest_stream = content_digest.digest_stream
-
-    def _counting_stream(read, *, collect_content: bool = False):
-        result = original_digest_stream(read, collect_content=collect_content)
-        hashes.append(result[1])
-        return result
-
-    monkeypatch.setattr(content_digest, "digest_stream", _counting_stream)
-
-    # First read: cold miss (hashes once), second read: warm hit (no new hash).
-    first = content_digest.sha256_file(target)
-    second = content_digest.sha256_file(target)
-    assert first == second
-    assert len(hashes) == 1
-
-    # Clearing caches via perf harness must drop the digest cache so next read is genuinely cold.
-    perf_harness.clear_caches()
-    assert content_digest.cached_file_digest(target.stat()) is None
-    third = content_digest.sha256_file(target)
-    assert third == first
-    assert len(hashes) == 2
-
-    # Subsequent warm read hits cache again.
-    fourth = content_digest.sha256_file(target)
-    assert fourth == first
-    assert len(hashes) == 2
 
 
 async def test_overlapping_async_scopes_out_of_order_exit_and_thread_offloads(

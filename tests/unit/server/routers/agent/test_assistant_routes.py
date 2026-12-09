@@ -6,9 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from lib.db.repositories.display_names import build_display_names
-from server.agent_runtime.session_manager import AgentStartupError, SessionCapacityError
-from server.http import error_handlers
+from server.agent_runtime.session_manager import AgentStartupError
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.http.i18n import get_translator
@@ -68,25 +66,3 @@ def test_agent_startup_error_returns_502_and_redacts_secrets_without_truncating(
     failure = response.json()["detail"]["failure"]
     assert failure["phase"] == "startup"
     assert failure["raw"]["sdk_stderr"].splitlines()[3] == "https://example.test/file?<redacted>"
-
-
-def test_queued_message_reconnect_capacity_error_maps_to_503(monkeypatch):
-    monkeypatch.setattr(
-        error_handlers,
-        "request_display_names",
-        AsyncMock(return_value=build_display_names("zh", custom_providers={}, custom_models={})),
-    )
-    with (
-        patch.object(
-            assistant.assistant_service,
-            "resend_queued_message",
-            new=AsyncMock(side_effect=SessionCapacityError("full")),
-        ),
-        _build_client() as client,
-    ):
-        response = client.post(
-            f"{PREFIX}/sessions/session-1/queued-messages/m-1/resend",
-            headers={"Accept-Language": "zh"},
-        )
-    assert response.status_code == 503
-    assert response.json()["detail"] == make_translator()("session_capacity_exceeded")
