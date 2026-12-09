@@ -136,6 +136,16 @@ describe("CustomProviderForm（计费）", () => {
       return screen.getByRole("textbox", { name: "供应商倍率" });
     }
 
+    it("writes an edited value through the provider multiplier endpoint", async () => {
+      await renderExisting(provider([model(1, "gpt-4o")]), { multiplier: 0.9, default: 1 });
+
+      fireEvent.change(providerMultiplierInput(), { target: { value: "0.7" } });
+      save();
+
+      await waitFor(() => expect(API.setProviderMultiplier).toHaveBeenCalledWith("custom-3", 0.7));
+      expect(API.fullUpdateCustomProvider).toHaveBeenCalled();
+    });
+
     it("resets to the default when the input is cleared", async () => {
       await renderExisting(provider([model(1, "gpt-4o")]), { multiplier: 0.9, default: 1 });
 
@@ -172,6 +182,7 @@ describe("CustomProviderForm（计费）", () => {
       save();
 
       await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 12 })));
+      expect(API.setProviderMultiplier).toHaveBeenCalledWith("custom-12", 0.5);
       expect(useAppStore.getState().toast?.text).toBe(
         "供应商已创建，供应商倍率未保存：网关拒绝。请在供应商详情里重新填写。",
       );

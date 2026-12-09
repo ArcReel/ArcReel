@@ -54,6 +54,24 @@ function renderDialog(
 }
 
 describe("EndpointImportDialog", () => {
+  it("tells the user which ArcReel version the definition needs when the app is older", () => {
+    renderDialog(validation({ min_app_version: { required: "0.31.0", current: "0.30.0", satisfied: false } }));
+
+    expect(screen.getByText("该定义需要 ArcReel ≥ 0.31.0，当前为 0.30.0，导入后可能无法正常使用。")).toBeInTheDocument();
+  });
+
+  it("does not hold the wrapped workflow's empty bindings against it, since filling them is the next step", () => {
+    renderDialog(
+      validation({
+        import_shape: "comfyui_api_workflow",
+        errors: [{ path: "$.bindings", code: "comfyui_binding_required", message: "prompt 与 output 必须绑定" }],
+      }),
+      { definition: COMFYUI_DEFINITION },
+    );
+
+    expect(screen.queryByText("prompt 与 output 必须绑定")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "去绑定节点" })).toBeEnabled();
+  });
 
   it("keeps the file the user picked last, whichever one finishes reading first", async () => {
     const onSource = vi.fn();

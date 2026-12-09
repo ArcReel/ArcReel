@@ -52,6 +52,34 @@ describe("useTaskFailureNotifications", () => {
   });
 
   afterEach(async () => { await i18n.changeLanguage("zh"); });
+
+  it("does not notify for pre-existing failures on baseline, then notifies once for a new failure", async () => {
+    vi.spyOn(API, "locateItems").mockResolvedValue({ items: [] });
+    seedTaskState({ tasks: [task({ task_id: "old", status: "failed" })] });
+    render(<Harness project="demo" />);
+    expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
+
+    act(() => {
+      seedTaskState({
+        tasks: [
+          task({ task_id: "old", status: "failed" }),
+          task({ task_id: "fresh", status: "failed", resource_id: "E1S02" }),
+        ],
+      });
+    });
+    await waitFor(() => expect(useAppStore.getState().workspaceNotifications).toHaveLength(1));
+    expect(useAppStore.getState().workspaceNotifications[0].target).toMatchObject({ id: "E1S02" });
+  });
+
+  it("ignores tasks from other projects", () => {
+    seedTaskState({ tasks: [task({ project_name: "other", status: "running" })] });
+    render(<Harness project="demo" />);
+    act(() => {
+      seedTaskState({ tasks: [task({ project_name: "other", status: "failed" })] });
+    });
+    expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
+  });
+
   it("updates the same legacy failure after a cold lookup and a snapshot", async () => {
     const store = useItemLocationsStore.getState();
     store.reset("demo");

@@ -1,0 +1,124 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import "@/i18n";
+import { API } from "@/api";
+import type { ModelCandidatesResponse, ProviderInfo } from "@/types";
+import { ModelConfigSection } from "./ModelConfigSection";
+
+function videoProvider(id: string, displayName: string, modelId: string, durations: number[], resolutions: string[]): ProviderInfo {
+  return {
+    id,
+    display_name: displayName,
+    description: "",
+    status: "ready",
+    media_types: ["video"],
+    capabilities: [],
+    credential_count: 0,
+    models: {
+      [modelId]: {
+        display_name: modelId,
+        media_type: "video",
+        capabilities: [],
+        default: false,
+        supported_durations: durations,
+        resolutions,
+        qualities: [],
+        audio_track: "controllable",
+        reference_route_audio_track: "controllable",
+        voice_consistency: "soft",
+      },
+    },
+  };
+}
+
+const PROVIDERS: ProviderInfo[] = [
+  videoProvider("gemini", "Gemini", "veo-3", [4, 6, 8], ["720p", "1080p"]),
+  videoProvider("ark", "Ark", "seedance", [5, 8, 10], ["720p"]),
+];
+
+const CANDIDATES: ModelCandidatesResponse = {
+  image: { default: [], buckets: { t2i: [], i2i: [] }, filtered: {} },
+  video: {
+    default: ["gemini/veo-3", "ark/seedance"],
+    buckets: { i2v: ["gemini/veo-3", "ark/seedance"], r2v: ["ark/seedance"] },
+    filtered: {},
+  },
+  provider_names: { gemini: "Gemini", ark: "Ark" },
+  model_names: {},
+  lifecycle: {},
+};
+
+const EMPTY_VALUE = {
+  videoBackend: "", videoProviderI2V: "", videoProviderR2V: "",
+  imageBackendDefault: "", imageBackendT2I: "", imageBackendI2I: "",
+  textBackendDefault: "", textBackendSimple: "", textBackendComplex: "",
+  defaultDuration: null, videoResolution: null, imageResolution: null, imageQuality: null,
+};
+
+const EMPTY_GLOBALS = {
+  video: "", videoI2V: "", videoR2V: "",
+  image: "", imageT2I: "", imageI2I: "",
+  textDefault: "", textSimple: "", textComplex: "",
+};
+
+describe("ModelConfigSection", () => {
+  beforeEach(() => {
+    vi.spyOn(API, "getModelVideoCapabilities").mockResolvedValue({
+      provider_id: "gemini",
+      model: "veo-3",
+      supported_durations: [4, 6, 8],
+      max_duration: 8,
+      max_reference_images: 3,
+      first_frame: true,
+      last_frame: true,
+      source: "registry",
+      voice_consistency: "soft",
+      duration_constraints: { resolution: null, uses_reference_images: false, allowed: [4, 6, 8], excluded: {} },
+    });
+  });
+
+  it("clears unsupported defaultDuration and keeps supported duration when switching executing video model", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const props = {
+      providers: PROVIDERS,
+      options: {
+        videoBackends: ["gemini/veo-3", "ark/seedance"],
+        imageBackends: [],
+        textBackends: [],
+        providerNames: { gemini: "Gemini", ark: "Ark" },
+      },
+      candidates: CANDIDATES,
+      globalDefaults: EMPTY_GLOBALS,
+      onChange,
+    };
+
+    const { rerender } = render(
+      <ModelConfigSection
+        {...props}
+        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 4, videoResolution: "1080p" }}
+      />,
+    );
+
+    await user.click(screen.getAllByText("按用途指定模型")[0]);
+    await user.click(screen.getByRole("combobox", { name: "图生视频" }));
+    await user.click(await screen.findByRole("option", { name: /seedance/ }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ videoProviderI2V: "ark/seedance", defaultDuration: null, videoResolution: null }),
+    );
+
+    onChange.mockClear();
+    rerender(
+      <ModelConfigSection
+        {...props}
+        value={{ ...EMPTY_VALUE, videoBackend: "gemini/veo-3", defaultDuration: 8 }}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "图生视频" }));
+    await user.click(await screen.findByRole("option", { name: /seedance/ }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ videoProviderI2V: "ark/seedance", defaultDuration: 8 }),
+    );
+  });
+});
