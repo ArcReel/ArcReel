@@ -6,6 +6,7 @@
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -283,7 +284,7 @@ def test_conflict_when_new_consumed_episode_appears_during_commit(
     real_open = builtins.open
     project_reads = 0
 
-    def _open_with_concurrent_script(file: object, mode: str = "r", *args: object, **kwargs: object):
+    def _open_with_concurrent_script(file: Any, mode: str = "r", *args: Any, **kwargs: Any):
         nonlocal project_reads
         if Path(str(file)) == project_file and "r" in mode:
             project_reads += 1

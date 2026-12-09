@@ -96,7 +96,7 @@ async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancel
     steps: list[str] = []
     success_ids: list[str] = []
     failure_ids: list[str] = []
-    settler_task: asyncio.Task[None] | None = None
+    settler_tasks: list[asyncio.Task[None]] = []
 
     async def _settle_queued() -> None:
         settled = 0
@@ -112,9 +112,8 @@ async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancel
                 await queue.mark_task_succeeded(claimed["task_id"], {"file_path": f"{claimed['resource_id']}.png"})
 
     def _on_enqueued() -> None:
-        nonlocal settler_task
         steps.append("enqueued")
-        settler_task = asyncio.create_task(_settle_queued())
+        settler_tasks.append(asyncio.create_task(_settle_queued()))
 
     specs = [
         TaskSpec(task_type="storyboard", media_type="image", resource_id="S01"),
@@ -136,8 +135,8 @@ async def test_batch_enqueue_and_wait_resolves_dependencies_callbacks_and_cancel
         on_success=lambda r: success_ids.append(r.resource_id),
         on_failure=lambda r: failure_ids.append(r.resource_id),
     )
-    assert settler_task is not None
-    await settler_task
+    assert len(settler_tasks) == 1
+    await settler_tasks[0]
 
     assert steps == ["enqueued"]
     assert [r.resource_id for r in successes] == ["S01", "S02"]

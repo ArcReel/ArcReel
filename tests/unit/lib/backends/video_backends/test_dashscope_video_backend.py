@@ -46,21 +46,6 @@ def _http_error(status_code: int, message: str) -> httpx2.HTTPStatusError:
     return httpx2.HTTPStatusError(f"error {status_code}", request=request, response=response)
 
 
-def _http_error_503_in_message(status_code: int) -> httpx2.HTTPStatusError:
-    """生成 str() 含 "503" 子串、但状态码为 status_code 的真实 HTTPStatusError。
-
-    raise_for_status 的消息包含请求 URL（这里 task_id 带 "503"），旧字符串兜底会据此误判重试；
-    状态码谓词只读 response.status_code，不受 URL/消息中瞬态子串影响。
-    """
-    request = httpx2.Request("POST", "https://x/api/v1/tasks/job-503-xyz")
-    response = httpx2.Response(status_code, request=request)
-    try:
-        response.raise_for_status()
-    except httpx2.HTTPStatusError as exc:
-        return exc
-    raise AssertionError("expected HTTPStatusError")  # pragma: no cover
-
-
 def _submit(task_id: str = "t-1") -> dict:
     return {"output": {"task_id": task_id, "task_status": "PENDING"}}
 

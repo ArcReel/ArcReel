@@ -1046,7 +1046,7 @@ def test_add_unit_concurrent_rebind_returns_409(
     real_open = builtins.open
     reads = 0
 
-    def _rebind_on_locked_read(file: object, mode: str = "r", *args: object, **kwargs: object):
+    def _rebind_on_locked_read(file: Any, mode: str = "r", *args: Any, **kwargs: Any):
         nonlocal reads
         if Path(str(file)) == project_file and "r" in mode:
             reads += 1
