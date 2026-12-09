@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 
 import { WakeupTerminalResultCard } from "./WakeupTerminalResultCard";
 
-it("localizes restart recovery while preserving and wrapping delegated summaries", () => {
+it("localizes restart recovery while displaying delegated summaries", () => {
   const summary = "https://example.com/" + "a".repeat(200);
   const block = { type: "wakeup_terminal_result" as const, terminal_payload: { summary } };
   const { rerender } = render(<WakeupTerminalResultCard block={block} />);
