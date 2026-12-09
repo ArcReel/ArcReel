@@ -2,6 +2,7 @@
 // Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { clearAgentOverlay } from "../support/region-helpers.ts";
+import { PROTECTED_CONTRACT_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
 import { expect, test, type ApiOverrides } from "../support/test.ts";
@@ -79,6 +80,7 @@ defineRegionScenarios("新手引导", [
     api: UNSEEN,
     viewports: "both",
     a11y: true,
+    contract: "protected",
     ready: tourReady,
     act: async (page) => {
       await expect(tourTitle(page)).toHaveText("欢迎使用 ArcReel");
@@ -90,6 +92,7 @@ defineRegionScenarios("新手引导", [
     path: LOBBY_PATH,
     api: EMPTY_LOBBY,
     viewports: "both",
+    contract: "protected",
     ready: tourReady,
     act: async (page) => {
       await advance(page, 5);
@@ -186,7 +189,10 @@ defineRegionScenarios("新手引导", [
 ], { spec: "onboarding.spec.ts" });
 
 
-test("已有新建项目向导时启动引导：焦点只归气泡，结束后归还对话框", async ({ page, api }) => {
+test(
+  "已有新建项目向导时启动引导：焦点只归气泡，结束后归还对话框",
+  { tag: PROTECTED_CONTRACT_TAG },
+  async ({ page, api }) => {
   api.override({ "POST /api/v1/onboarding/seen": { status: 200, body: { success: true } } });
   let releaseStatus!: () => void;
   const released = new Promise<void>((resolve) => { releaseStatus = resolve; });

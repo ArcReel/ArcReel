@@ -8,6 +8,7 @@ import io
 import json
 import os
 import signal
+import socket
 import tempfile
 import threading
 import uuid
@@ -54,6 +55,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument(
+        "--port-file",
+        default=None,
+        help="Optional path where the bound TCP port is written once listening socket is created",
+    )
+    parser.add_argument(
         "--auth-enabled", action="store_true", help="Run isolated production app with AUTH_ENABLED=true"
     )
     parser.add_argument("--auth-username", default=DEFAULT_AUTH_USERNAME)
@@ -68,6 +74,7 @@ def main() -> None:
         "AUTH_USERNAME",
         "AUTH_PASSWORD",
         "AUTH_TOKEN_SECRET",
+        "CLAUDE_CODE_OAUTH_TOKEN",
     ):
         os.environ.pop(key, None)
 
@@ -78,9 +85,14 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, terminate)
     prefix = "arcreel-playwright-live-auth-" if args.auth_enabled else "arcreel-playwright-live-"
-    with tempfile.TemporaryDirectory(prefix=prefix) as data_dir:
+    with tempfile.TemporaryDirectory(prefix=prefix) as temp_root:
+        data_dir = str(Path(temp_root) / "data")
+        Path(data_dir).mkdir(parents=True, exist_ok=True)
         env_updates = {
             "ARCREEL_DATA_DIR": data_dir,
+            "HOME": temp_root,
+            "USERPROFILE": temp_root,
+            "CLAUDE_CONFIG_DIR": str(Path(temp_root) / ".claude"),
             "ARCREEL_SKIP_CATALOG_SYNC": "1",
             "ARCREEL_SKIP_LEGACY_LOG_MIGRATION": "1",
             "AUTH_ENABLED": "true" if args.auth_enabled else "false",
@@ -93,10 +105,28 @@ def main() -> None:
                 AUTH_TOKEN_SECRET=args.auth_token_secret,
             )
         os.environ.update(env_updates)
-        serve(args.port, data_dir, auth_enabled=args.auth_enabled)
+        serve(args.port, data_dir, auth_enabled=args.auth_enabled, port_file=args.port_file)
 
 
-def serve(port: int, data_dir: str, *, auth_enabled: bool = False) -> None:
+def _run_uvicorn_with_bound_socket(app: Any, port: int, port_file: str | None) -> None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", port))
+    sock.listen(128)
+    actual_port = int(sock.getsockname()[1])
+    if port_file:
+        target = Path(port_file)
+        tmp = target.with_suffix(f"{target.suffix}.tmp")
+        tmp.write_text(str(actual_port), encoding="utf-8")
+        os.replace(tmp, target)
+    try:
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=actual_port))
+        server.run(sockets=[sock])
+    finally:
+        sock.close()
+
+
+def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: str | None = None) -> None:
     from fastapi import APIRouter, FastAPI, HTTPException
 
     from lib.config.env_keys import PROVIDER_SECRET_KEYS
@@ -112,7 +142,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False) -> None:
 
     if auth_enabled:
         # Independent real-auth instance: pure production app with zero bypass/control routes.
-        uvicorn.run(backend.app, host="127.0.0.1", port=port)
+        _run_uvicorn_with_bound_socket(backend.app, port, port_file)
         return
 
     from lib.db import async_session_factory

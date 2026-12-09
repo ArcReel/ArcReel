@@ -11,12 +11,12 @@ import asyncio
 import io
 import json
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import AbstractAsyncContextManager, ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Any, Literal
 
 import httpx2
 import pytest
@@ -37,6 +37,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.backends.backend_runtime import install_provider_job_id_store
 from lib.backends.http_status_errors import ProviderRejectedError
 from lib.config.service import ConfigService
+from lib.db.models.task import Task
 from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import TASK_WORKER_LEASE_TTL_SEC, GenerationQueue
 from lib.generation.generation_worker import GenerationWorker
@@ -47,6 +48,7 @@ from server.services.tasks.generation_context import invalidate_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.factories import custom_endpoint_definition
+from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http, request_json
 from tests.integration.server.services.tasks.video_recovery_support import (
     configure_chain_project,
@@ -89,6 +91,111 @@ def _tiny_png_bytes() -> bytes:
     return buf.getvalue()
 
 
+class _TaskCheckpointBarrierSession:
+    """Thin AsyncSession wrapper that synchronizes overlapping task-checkpoint SQL statements."""
+
+    def __init__(self, inner: Any, coordinator: _SynchronizingSessionFactory) -> None:
+        self._inner = inner
+        self._coordinator = coordinator
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def execute(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        stmt_text = str(statement)
+        touches_tasks = "tasks" in stmt_text.lower()
+        is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
+        if touches_tasks:
+            await self._coordinator.wait_before_task_sql()
+        result = await self._inner.execute(statement, *args, **kwargs)
+        if is_select:
+            await self._coordinator.wait_after_task_select()
+        return result
+
+    async def get(self, entity: Any, ident: Any, *args: Any, **kwargs: Any) -> Any:
+        is_task = entity is Task
+        if is_task:
+            await self._coordinator.wait_before_task_sql()
+        result = await self._inner.get(entity, ident, *args, **kwargs)
+        if is_task:
+            await self._coordinator.wait_after_task_select()
+        return result
+
+    async def scalar(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        stmt_text = str(statement)
+        touches_tasks = "tasks" in stmt_text.lower()
+        is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
+        if touches_tasks:
+            await self._coordinator.wait_before_task_sql()
+        result = await self._inner.scalar(statement, *args, **kwargs)
+        if is_select:
+            await self._coordinator.wait_after_task_select()
+        return result
+
+    async def scalars(self, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        stmt_text = str(statement)
+        touches_tasks = "tasks" in stmt_text.lower()
+        is_select = touches_tasks and stmt_text.lstrip().upper().startswith("SELECT")
+        if touches_tasks:
+            await self._coordinator.wait_before_task_sql()
+        result = await self._inner.scalars(statement, *args, **kwargs)
+        if is_select:
+            await self._coordinator.wait_after_task_select()
+        return result
+
+
+class _SynchronizingSessionContext(AbstractAsyncContextManager[_TaskCheckpointBarrierSession]):
+    def __init__(self, inner_cm: Any, coordinator: _SynchronizingSessionFactory) -> None:
+        self._inner_cm = inner_cm
+        self._coordinator = coordinator
+
+    async def __aenter__(self) -> _TaskCheckpointBarrierSession:
+        session = await self._inner_cm.__aenter__()
+        return _TaskCheckpointBarrierSession(session, self._coordinator)
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        return await self._inner_cm.__aexit__(exc_type, exc, tb)
+
+
+class _SynchronizingSessionFactory:
+    """Real session_factory wrapper that forces concurrent checkpoint writers to overlap on SQLite."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self._before_barrier: asyncio.Barrier | None = None
+        self._after_select_barrier: asyncio.Barrier | None = None
+        self.barrier_hits = 0
+
+    def __call__(self, *args: Any, **kwargs: Any) -> _SynchronizingSessionContext:
+        return _SynchronizingSessionContext(self._inner(*args, **kwargs), self)
+
+    def arm_task_checkpoint_race(self, parties: int = 2) -> None:
+        self._before_barrier = asyncio.Barrier(parties)
+        self._after_select_barrier = asyncio.Barrier(parties)
+        self.barrier_hits = 0
+
+    def disarm(self) -> None:
+        self._before_barrier = None
+        self._after_select_barrier = None
+
+    async def wait_before_task_sql(self) -> None:
+        barrier = self._before_barrier
+        if barrier is None:
+            return
+        self.barrier_hits += 1
+        idx = await asyncio.wait_for(barrier.wait(), timeout=5.0)
+        if idx == 0:
+            self._before_barrier = None
+
+    async def wait_after_task_select(self) -> None:
+        barrier = self._after_select_barrier
+        if barrier is None:
+            return
+        idx = await asyncio.wait_for(barrier.wait(), timeout=5.0)
+        if idx == 0:
+            self._after_select_barrier = None
+
+
 class _FaultableJobIdStore:
     """Public ``ProviderJobIdStore`` wrapper that delegates to real SQLite or drops the receipt."""
 
@@ -122,12 +229,14 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             self.run = self.runner.run
 
             database = open_database(self.root / "duplicate_order.sqlite3")
-            self.factory = self.run(database.__aenter__())
+            raw_factory = self.run(database.__aenter__())
             self.stack.callback(lambda: self.run(database.__aexit__(None, None, None)))
+            self.factory = _SynchronizingSessionFactory(raw_factory)
 
             self.clock = self.stack.enter_context(time_machine.travel(datetime(2026, 6, 1, tzinfo=UTC), tick=False))
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             self.project_dir = configure_chain_project(self.factory, self.root, self.patch)
+            bind_session_factory(self.patch, self.factory)
             app_data_dir.cache_clear()
             self.stack.callback(app_data_dir.cache_clear)
             invalidate_backend_cache()
@@ -435,6 +544,52 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             self.run(execute_generation_task(row, claimed_provider_id=self.provider_id))
         assert self.post_attempts_by_prompt[tracked.prompt_tag] == posts_before
 
+    @precondition(lambda self: bool(self._queued_tasks()))
+    @rule()
+    def overlapping_split_brain_checkpoint_race(self) -> None:
+        """Two overlapping workers race on the same newly claimed task at the SQLite checkpoint boundary."""
+        row = self.run(self.queue.claim_next_task("video"))
+        assert row is not None
+        task_id = str(row["task_id"])
+        tracked = self.tasks[task_id]
+        assert tracked.status == "queued"
+        tracked.status = "running"
+        self._set_shot_prompt_tag(tracked.shot_id, tracked.prompt_tag)
+
+        async def _race() -> list[Any]:
+            self.factory.arm_task_checkpoint_race(parties=2)
+            try:
+                return list(
+                    await asyncio.gather(
+                        execute_generation_task(dict(row), claimed_provider_id=self.provider_id),
+                        execute_generation_task(dict(row), claimed_provider_id=self.provider_id),
+                        return_exceptions=True,
+                    )
+                )
+            finally:
+                self.factory.disarm()
+
+        outcomes = self.run(_race())
+        assert self.factory.barrier_hits == 2, "both split-brain executions must overlap at the checkpoint SQL boundary"
+
+        successes = [item for item in outcomes if not isinstance(item, BaseException)]
+        rejections = [
+            item
+            for item in outcomes
+            if isinstance(item, ValueError) and "execution checkpoint persistence guard rejected task" in str(item)
+        ]
+        assert len(successes) == 1, f"expected exactly 1 winning execution, got outcomes={outcomes!r}"
+        assert len(rejections) == 1, f"expected exactly 1 checkpoint guard rejection, got outcomes={outcomes!r}"
+        assert self.post_attempts_by_prompt[tracked.prompt_tag] == 1
+        assert self.accepted_orders_by_prompt[tracked.prompt_tag] == 1
+
+        tracked.has_checkpoint = True
+        tracked.accepted_upstream = True
+        tracked.job_id = f"job-{self.order_serial}"
+        tracked.disk_committed = True
+        assert self.run(self.queue.mark_task_succeeded(task_id, successes[0])) == 1
+        tracked.status = "succeeded"
+
     @rule(expire_lease=st.booleans())
     def competing_worker_lease_and_takeover(self, expire_lease: bool) -> None:
         """Verify worker lease exclusivity before TTL expiry, and safe orphan recovery after TTL expiry."""
@@ -620,3 +775,17 @@ def test_replay_crash_after_disk_commit_restores_without_repoll(
     assert tracked.status == "succeeded"
     assert machine.accepted_orders_by_prompt[tracked.prompt_tag] == 1
     assert machine.poll_calls_by_job[tracked.job_id] == polls_before
+
+
+def test_overlapping_split_brain_checkpoint_race_submits_once(
+    duplicate_order_machine: TaskDuplicateOrderMachine,
+) -> None:
+    """Two overlapping executions synchronized at SQLite persist_execution_checkpoint submit at most one POST."""
+    machine = duplicate_order_machine
+    machine.enqueue_video_task(0)
+    machine.overlapping_split_brain_checkpoint_race()
+    machine.no_duplicate_upstream_orders_and_consistent_state()
+    (tracked,) = machine.tasks.values()
+    assert tracked.status == "succeeded"
+    assert machine.post_attempts_by_prompt[tracked.prompt_tag] == 1
+    assert machine.accepted_orders_by_prompt[tracked.prompt_tag] == 1

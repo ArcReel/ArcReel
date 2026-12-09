@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
+import { FROZEN_WORKBENCH_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
 import { expect, test, type ApiOverrides } from "../support/test.ts";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
@@ -156,7 +157,7 @@ async function boardReady(page: Page) {
   await page.getByRole("heading", { name: "引用" }).waitFor();
 }
 
-test("全项目摘要晚到仍保留当前分镜的提示词草稿", async ({ page, api }) => {
+test("全项目摘要晚到仍保留当前分镜的提示词草稿", { tag: FROZEN_WORKBENCH_TAG }, async ({ page, api }) => {
   api.override(API);
   let release = () => {};
   const delayed = new Promise<void>((resolve) => { release = resolve; });

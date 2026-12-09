@@ -142,7 +142,7 @@ export const REGION_TRIAGE_MANIFEST = {
   },
   "onboarding.spec.ts": {
     tier: "frozen-workbench",
-    reason: "绑定旧工作台演示视图、Agent 面板与顶栏锚点（待 B 线重写同步退场）",
+    reason: "默认冻结演示工作台/Agent 引导步（纯大厅无障碍与键盘焦点场景在 spec 内显式覆写为 @non-workbench 保护）",
   },
   "overlays.spec.ts": {
     tier: "frozen-workbench",

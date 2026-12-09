@@ -187,8 +187,13 @@ def install_progress_recording() -> None:
         deadline = asyncio.get_running_loop().time() + 15.0
         while asyncio.get_running_loop().time() < deadline:
             row = await worker.queue.get_task(progress_task_id)
-            if row is not None and row["status"] in {"succeeded", "failed", "cancelled"}:
-                return
+            if row is not None:
+                if row["status"] == "succeeded":
+                    return
+                if row["status"] in {"failed", "cancelled"}:
+                    raise RuntimeError(
+                        f"Progress recording task {progress_task_id} ended with {row['status']}: {row.get('error')}"
+                    )
             await asyncio.sleep(0.05)
         raise TimeoutError(f"Progress recording task {progress_task_id} did not settle")
 

@@ -111,9 +111,12 @@ test("agent session runs real loopback Session MCP tool call, supports SSE Last-
   expect(serializedEntries).toContain("mcp__arcreel__write_project_memory");
   expect(serializedEntries).toContain(`Saved project memory ${filename} via session MCP.`);
 
-  // 3. Verify real SSE replay recovery with Last-Event-ID skips already-seen sequence numbers.
-  const maxSeq = Math.max(...entriesPayload.entries.map((entry) => entry.seq));
+  // 3. Verify real SSE replay recovery with Last-Event-ID returns the complete ordered suffix after replayFromSeq.
+  const allSeqs = entriesPayload.entries.map((entry) => entry.seq).sort((a, b) => a - b);
+  const maxSeq = allSeqs[allSeqs.length - 1];
   const replayFromSeq = Math.max(0, maxSeq - 2);
+  const expectedReplaySeqs = allSeqs.filter((seq) => seq > replayFromSeq);
+  expect(expectedReplaySeqs.length).toBeGreaterThanOrEqual(2);
   const sseUrl = `${baseURL}${API}/projects/${projectName}/assistant/sessions/${sent.session_id}/entries/stream`;
   const replayedRaw = await readSsePrefix(
     sseUrl,
@@ -121,9 +124,7 @@ test("agent session runs real loopback Session MCP tool call, supports SSE Last-
     (buf) => parseSseIds(buf).some((id) => id >= maxSeq),
   );
   const replayedIds = parseSseIds(replayedRaw);
-  expect(replayedIds.length).toBeGreaterThan(0);
-  expect(Math.min(...replayedIds)).toBeGreaterThan(replayFromSeq);
-  expect(replayedIds).toContain(maxSeq);
+  expect(replayedIds).toEqual(expectedReplaySeqs);
 
   // 4. Verify the memory written via Session MCP renders in Project Settings → Memory after reload.
   await page.goto(`/app/projects/${projectName}/settings?tab=memory`);

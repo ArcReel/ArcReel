@@ -2,7 +2,7 @@ import { authTest as test, expect } from "./auth-fixture.ts";
 
 test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
 
-test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, authenticated API/MCP, logout, and expired session rejection", async ({
+test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, authenticated API/MCP, expired JWT, and cleared-session re-gating", async ({
   page,
   request,
   baseURL,
@@ -83,6 +83,27 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
   });
   await expect(keyAuthResp).toBeOK();
 
+  const mcpInitBody = {
+    jsonrpc: "2.0",
+    id: 2,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "auth-live-e2e", version: "1.0.0" },
+    },
+  };
+  const mcpAuthedResp = await request.post(`${authServer.baseURL}/mcp`, {
+    headers: {
+      Authorization: `Bearer ${createdKey.key}`,
+      Accept: "application/json, text/event-stream",
+      "Content-Type": "application/json",
+    },
+    data: mcpInitBody,
+  });
+  await expect(mcpAuthedResp).toBeOK();
+  expect(await mcpAuthedResp.text()).toContain("serverInfo");
+
   const revokeResp = await request.delete(`${authServer.baseURL}/api/v1/api-keys/${createdKey.id}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -91,6 +112,18 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
     (
       await request.get(`${authServer.baseURL}/api/v1/projects`, {
         headers: { Authorization: `Bearer ${createdKey.key}` },
+      })
+    ).status(),
+  ).toBe(401);
+  expect(
+    (
+      await request.post(`${authServer.baseURL}/mcp`, {
+        headers: {
+          Authorization: `Bearer ${createdKey.key}`,
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+        },
+        data: mcpInitBody,
       })
     ).status(),
   ).toBe(401);
@@ -110,7 +143,7 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
   await expect(page).toHaveURL(/\/login\?from=%2Fapp%2Fprojects/);
   expect(await page.evaluate(() => localStorage.getItem("arcreel_auth_token"))).toBeNull();
 
-  // 7. Re-login followed by logout (clearing session token) gates protected routes again.
+  // 7. Re-login followed by missing-session token removal gates protected routes again.
   await page.getByLabel("用户名").fill(authServer.username);
   await page.getByLabel("密码").fill(authServer.password);
   await page.getByRole("button", { name: "登录" }).click();

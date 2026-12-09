@@ -1,4 +1,4 @@
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, readFileSync, statSync } from "node:fs";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
 const API = "/api/v1";
@@ -43,6 +43,7 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
 }) => {
   await post(request, `${API}/onboarding/seen`, {});
 
+  const sourcePngBytes = readFileSync(PNG);
   const projectName = "live-archive-src";
   const projectTitle = "归档导出源项目";
   const characterName = "林夕";
@@ -94,19 +95,27 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
       resp.status() === 200,
   );
   await conflictDialog.getByRole("button", { name: "自动重命名导入" }).click();
-  const importPayload = (await (await importSuccessReply).json()) as { project_name: string };
+  const importPayload = (await (await importSuccessReply).json()) as {
+    project_name: string;
+    diagnostics: { auto_fixed: unknown[]; warnings: unknown[] };
+  };
   const importedName = importPayload.project_name;
   expect(importedName).toBeTruthy();
   expect(importedName).not.toBe(projectName);
 
-  // Dismiss import diagnostics dialog if present, which then navigates into the imported project.
+  // Branch deterministically on returned diagnostics: when findings exist the UI
+  // opens the diagnostics dialog and navigates only after the user closes it.
+  const hasImportFindings =
+    importPayload.diagnostics.auto_fixed.length > 0 || importPayload.diagnostics.warnings.length > 0;
   const importDiagnostics = page.getByRole("dialog", { name: "导入诊断" });
-  if (await importDiagnostics.isVisible()) {
+  if (hasImportFindings) {
+    await expect(importDiagnostics).toBeVisible();
     await importDiagnostics.getByRole("button", { name: "关闭" }).click();
+    await expect(importDiagnostics).toBeHidden();
   }
   await page.waitForURL(new RegExp(`/app/projects/${importedName}`));
 
-  // 3. Reload readback confirms character metadata, sheet file, and episode survived export → import.
+  // 3. Reload readback confirms character metadata, sheet bytes, and episode survived export → import.
   await page.goto(`/app/projects/${importedName}/characters`);
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
   await page.reload();
@@ -114,7 +123,14 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
 
   const importedResp = await request.get(`${API}/projects/${importedName}`);
   await expect(importedResp).toBeOK();
-  expect(await importedResp.json()).toMatchObject({
+  const importedBody = (await importedResp.json()) as {
+    project: {
+      title: string;
+      characters: Record<string, { description: string; character_sheet: string }>;
+      episodes: Array<{ episode: number; title: string }>;
+    };
+  };
+  expect(importedBody).toMatchObject({
     project: {
       title: projectTitle,
       characters: {
@@ -126,6 +142,12 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
       episodes: [expect.objectContaining({ episode: 1, title: "第一集·雨夜书店" })],
     },
   });
+  const importedSheetPath = importedBody.project.characters[characterName].character_sheet;
+  const importedSheetResp = await request.get(
+    `${API}/files/${encodeURIComponent(importedName)}/${importedSheetPath.split("/").map(encodeURIComponent).join("/")}`,
+  );
+  await expect(importedSheetResp).toBeOK();
+  expect(Buffer.from(await importedSheetResp.body()).equals(sourcePngBytes)).toBe(true);
 });
 
 test("project-internal trash and whole-project trash support delete, SSE sync, reload readback, and atomic restore", async ({
@@ -134,19 +156,34 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
 }) => {
   await post(request, `${API}/onboarding/seen`, {});
 
+  const sourcePngBytes = readFileSync(PNG);
   const projectName = "live-trash-flow";
   const projectTitle = "回收站闭环项目";
   const characterName = "陈默";
   const characterDesc = "擅长修表的钟表匠，随身携带放大镜。";
+  const sseCharacterName = "沈听澜";
   await seedProjectWithCharacter(request, projectName, projectTitle, characterName, characterDesc);
+  await post(request, `${API}/projects/${projectName}/characters`, {
+    name: sseCharacterName,
+    description: "通过独立客户端删除以验证 SSE 实时同步的角色。",
+  });
 
-  // 1. Open characters page with real SSE connected, delete the character via UI, and verify project trash record.
+  // 1. Open characters page with real SSE connected; verify an out-of-band delete from an
+  // independent API client updates the already-open page purely via the server SSE push, then
+  // delete a second character via UI and verify its project trash record.
   const eventStreamReady = page.waitForResponse(
     (resp) => new URL(resp.url()).pathname === `${API}/projects/${projectName}/events/stream` && resp.status() === 200,
   );
   await page.goto(`/app/projects/${projectName}/characters`);
   await eventStreamReady;
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: sseCharacterName, exact: true })).toBeVisible();
+
+  const outOfBandDelete = await request.delete(
+    `${API}/projects/${projectName}/characters/${encodeURIComponent(sseCharacterName)}`,
+  );
+  await expect(outOfBandDelete).toBeOK();
+  await expect(page.getByRole("button", { name: sseCharacterName, exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: `「${characterName}」的更多操作` }).click();
   await page.getByRole("menuitem", { name: "删除" }).click();
@@ -217,7 +254,13 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
 
   const restoredProject = await request.get(`${API}/projects/${projectName}`);
   await expect(restoredProject).toBeOK();
-  expect(await restoredProject.json()).toMatchObject({
+  const restoredBody = (await restoredProject.json()) as {
+    project: {
+      title: string;
+      characters: Record<string, { description: string; character_sheet: string }>;
+    };
+  };
+  expect(restoredBody).toMatchObject({
     project: {
       title: projectTitle,
       characters: {
@@ -228,4 +271,10 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
       },
     },
   });
+  const restoredSheetPath = restoredBody.project.characters[characterName].character_sheet;
+  const restoredSheetResp = await request.get(
+    `${API}/files/${encodeURIComponent(projectName)}/${restoredSheetPath.split("/").map(encodeURIComponent).join("/")}`,
+  );
+  await expect(restoredSheetResp).toBeOK();
+  expect(Buffer.from(await restoredSheetResp.body()).equals(sourcePngBytes)).toBe(true);
 });

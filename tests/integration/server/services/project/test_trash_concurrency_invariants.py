@@ -11,14 +11,18 @@ import asyncio
 import contextvars
 import io
 import json
-from contextlib import AbstractContextManager, ExitStack
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractAsyncContextManager, AbstractContextManager, ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 import pytest
 import time_machine
+from fastapi import HTTPException
 from hypothesis import strategies as st
 from hypothesis.stateful import (
     RuleBasedStateMachine,
@@ -31,6 +35,7 @@ from hypothesis.stateful import (
 from PIL import Image
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, ArtifactManifest, ProjectArtifactManifestAdapter
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.infra.api_errors import ConflictError, NotFoundError
@@ -38,15 +43,20 @@ from lib.infra.app_data_dir import app_data_dir
 from lib.project import deleted_projects, project_trash
 from lib.project.asset_types import asset_name_comparison_key
 from lib.project.file_view import move_file_to_trash
-from lib.project.project_manager import ProjectManager
+from lib.project.project_manager import get_project_manager, reset_project_manager_for_tests
 from lib.project.task_project_claim import (
     ProjectDeletedDuringTaskError,
     TaskProjectClaim,
     claim_task_project,
     ensure_task_project_claim,
 )
+from server.routers.projects.projects import (
+    delete_project as delete_project_route,
+)
+from server.routers.projects.projects import (
+    restore_deleted_project as restore_deleted_project_route,
+)
 from server.services.project.asset_identity import delete_project_asset
-from server.services.project.project_retirement import restore_retired_project, retiring_project
 from tests.fakes import bind_session_factory
 from tests.invariant_profiles import is_nightly_profile, state_machine_settings
 
@@ -58,7 +68,52 @@ FILE_SLOTS = ("storyboards/extra_a.png", "storyboards/extra_b.png")
 
 
 class _SimulatedTransactionFailure(RuntimeError):
-    """Injected inside a delete/restore transaction to verify atomic rollback."""
+    """Injected at the SQLAlchemy session.commit boundary to verify production rollback compensation."""
+
+
+class _FaultableAsyncSession:
+    """Thin AsyncSession wrapper that can inject a real DB commit failure without altering production logic."""
+
+    def __init__(self, inner: Any, factory: _FaultableSessionFactory) -> None:
+        self._inner = inner
+        self._factory = factory
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def commit(self) -> None:
+        if self._factory.fail_next_commit:
+            self._factory.fail_next_commit = False
+            raise _SimulatedTransactionFailure("simulated SQLite commit failure")
+        await self._inner.commit()
+
+
+class _FaultableSessionContext(AbstractAsyncContextManager[_FaultableAsyncSession]):
+    def __init__(self, inner_cm: Any, factory: _FaultableSessionFactory) -> None:
+        self._inner_cm = inner_cm
+        self._factory = factory
+
+    async def __aenter__(self) -> _FaultableAsyncSession:
+        session = await self._inner_cm.__aenter__()
+        return _FaultableAsyncSession(session, self._factory)
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> Any:
+        return await self._inner_cm.__aexit__(exc_type, exc, tb)
+
+
+class _FaultableSessionFactory:
+    """Real session_factory wrapper allowing deterministic commit failure injection into production routers."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.fail_next_commit = False
+
+    def __call__(self, *args: Any, **kwargs: Any) -> _FaultableSessionContext:
+        return _FaultableSessionContext(self._inner(*args, **kwargs), self)
+
+
+def _identity_translator(key: str, **_kwargs: Any) -> str:
+    return key
 
 
 def _png_bytes(seed: int) -> bytes:
@@ -124,17 +179,20 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             self.run = self.runner.run
 
             database = open_database(self.root / "trash_concurrency.sqlite3")
-            self.factory = self.run(database.__aenter__())
+            raw_factory = self.run(database.__aenter__())
             self.stack.callback(lambda: self.run(database.__aexit__(None, None, None)))
+            self.factory = _FaultableSessionFactory(raw_factory)
 
             self.clock = self.stack.enter_context(time_machine.travel(datetime(2026, 7, 1, tzinfo=UTC), tick=False))
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             self.patch.setenv("ARCREEL_DATA_DIR", str(self.root))
             app_data_dir.cache_clear()
             self.stack.callback(app_data_dir.cache_clear)
+            reset_project_manager_for_tests()
+            self.stack.callback(reset_project_manager_for_tests)
             bind_session_factory(self.patch, self.factory)
 
-            self.pm = ProjectManager(self.root)
+            self.pm = get_project_manager()
             self.queue = GenerationQueue(session_factory=self.factory)
 
             self.projects: dict[str, TrackedProject] = {}
@@ -381,13 +439,21 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         result = project_trash.restore(project_dir, record_id)
         assert result.degraded is False
         restored_name = str(result.object["name"])
+        assert restored_name not in project.characters, (
+            f"restore overwrote existing character {restored_name!r} (pre-existing={sorted(project.characters)})"
+        )
         if collided:
             assert restored_name != trashed.original_name
             assert existing_before is not None
-            # Concurrent writer's character MUST remain untouched.
-            assert project.characters[trashed.original_name] == existing_before
         else:
             assert restored_name == trashed.original_name
+
+        # Verify every pre-existing occupant on disk remains completely intact (no overwritten suffix or original).
+        disk_chars = json.loads((project_dir / "project.json").read_text(encoding="utf-8")).get("characters") or {}
+        for prior_name, prior_char in project.characters.items():
+            assert prior_name in disk_chars
+            assert disk_chars[prior_name]["description"] == prior_char.description
+            assert (project_dir / disk_chars[prior_name]["character_sheet"]).read_bytes() == prior_char.sheet_bytes
 
         del project.trashed_characters[record_id]
         project.characters[restored_name] = TrackedCharacter(
@@ -448,6 +514,9 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         result = project_trash.restore(project_dir, record_id)
         assert len(result.restored) == 1
         restored_item = result.restored[0]
+        assert restored_item.path not in project.files, (
+            f"restore overwrote existing file {restored_item.path!r} (pre-existing={sorted(project.files)})"
+        )
         del project.trashed_files[record_id]
 
         if had_occupant:
@@ -456,6 +525,8 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             assert restored_item.path != trashed.original_rel
         else:
             assert restored_item.path == trashed.original_rel
+        for prior_rel, prior_bytes in project.files.items():
+            assert (project_dir / prior_rel).read_bytes() == prior_bytes
         assert (project_dir / restored_item.path).read_bytes() == trashed.content
         project.files[restored_item.path] = trashed.content
 
@@ -466,38 +537,37 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
     @precondition(lambda self: bool(self.projects))
     @rule(proj_idx=st.integers(0, 10), inject_commit_failure=st.booleans())
     def soft_delete_project(self, proj_idx: int, inject_commit_failure: bool) -> None:
-        """Soft-delete a whole project into deleted_projects (or roll back atomically on transaction failure)."""
+        """Drive production delete_project router and verify real compensation on DB commit failure."""
         project_name = self._project_names()[proj_idx % len(self.projects)]
         project = self.projects[project_name]
         project_dir = self.pm.get_project_path(project_name)
         layout = self.pm.layout
+        before_deleted = {entry.id for entry in deleted_projects.list_entries(layout)}
         self._next_serial()
 
-        async def _delete() -> str:
-            tombstone: str | None = None
-            try:
-                async with retiring_project(self.factory, project_dir) as tombstone:
-                    deleted_projects.move_in(layout, project_dir, tombstone)
-                    if inject_commit_failure:
-                        raise _SimulatedTransactionFailure("simulated failure before commit")
-            except _SimulatedTransactionFailure:
-                if tombstone is not None:
-                    deleted_projects.move_back(layout, project_dir, tombstone)
-                raise
-            assert tombstone is not None
-            return tombstone
-
         if inject_commit_failure:
-            with pytest.raises(_SimulatedTransactionFailure):
-                self.run(_delete())
-            # Rollback invariant: project stays live, active task claims are restored, DB rows intact.
+            self.factory.fail_next_commit = True
+            try:
+                with pytest.raises(HTTPException) as exc_info:
+                    self.run(delete_project_route(project_name, _identity_translator))
+                assert exc_info.value.status_code == 500
+            finally:
+                assert self.factory.fail_next_commit is False, "delete_project must have hit session.commit()"
+            # Production rollback invariant: directory restored to live root, no lingering tombstone,
+            # active task claims restored, DB task ownership unchanged.
             assert project_dir.is_dir()
+            assert {entry.id for entry in deleted_projects.list_entries(layout)} == before_deleted
             for handle in project.active_tasks.values():
                 assert handle.claim.revoked is False
                 handle.context.run(ensure_task_project_claim, project_name)
             return
 
-        tombstone = self.run(_delete())
+        response = self.run(delete_project_route(project_name, _identity_translator))
+        assert response["success"] is True
+        after_deleted = {entry.id for entry in deleted_projects.list_entries(layout)}
+        created = after_deleted - before_deleted
+        assert len(created) == 1
+        tombstone = next(iter(created))
 
         # Write-guard invariant: every in-flight task claim MUST be revoked and DB write MUST affect 0 rows.
         for handle in list(project.active_tasks.values()):
@@ -522,33 +592,35 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
     @precondition(lambda self: bool(self.deleted_projects))
     @rule(del_idx=st.integers(0, 10), inject_db_failure=st.booleans())
     def restore_deleted_project(self, del_idx: int, inject_db_failure: bool) -> None:
-        """Atomically restore a deleted project (with non-overwriting suffix on collision or full rollback on DB failure)."""
+        """Drive production restore_deleted_project router and verify collision rename or DB rollback compensation."""
         tombstone = self._deleted_ids()[del_idx % len(self.deleted_projects)]
         tracked = self.deleted_projects[tombstone]
         layout = self.pm.layout
         self._next_serial()
 
-        async def _restore() -> Path:
-            restored_dir = deleted_projects.move_out(layout, tombstone)
-            try:
-                if inject_db_failure:
-                    raise _SimulatedTransactionFailure("simulated DB failure during restore")
-                await restore_retired_project(self.factory, tombstone, restored_dir)
-            except BaseException:
-                deleted_projects.move_in(layout, restored_dir, tombstone)
-                raise
-            deleted_projects.migrate_restored(restored_dir)
-            return restored_dir
-
         if inject_db_failure:
-            with pytest.raises(_SimulatedTransactionFailure):
-                self.run(_restore())
+            self.factory.fail_next_commit = True
+            try:
+                with pytest.raises(_SimulatedTransactionFailure):
+                    self.run(restore_deleted_project_route(tombstone))
+            finally:
+                assert self.factory.fail_next_commit is False, "restore_deleted_project must have hit session.commit()"
+            # Production compensation must move the directory back to deleted_projects/<tombstone>.
             assert (layout.deleted_projects_dir / tombstone).is_dir()
+            disk_live = (
+                sorted(p.name for p in layout.projects_dir.iterdir() if p.is_dir())
+                if layout.projects_dir.is_dir()
+                else []
+            )
+            assert disk_live == sorted(self.projects.keys())
             return
 
         had_collision = tracked.name in self.projects
-        restored_dir = self.run(_restore())
-        restored_name = restored_dir.name
+        response = self.run(restore_deleted_project_route(tombstone))
+        restored_name = str(response["name"])
+        assert restored_name not in self.projects, (
+            f"restore overwrote existing live project {restored_name!r} (pre-existing={sorted(self.projects)})"
+        )
         if had_collision:
             assert restored_name != tracked.name
             assert restored_name.startswith(f"{tracked.name}-")
@@ -557,7 +629,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
 
         # Duplicate restore MUST fail cleanly.
         with pytest.raises(NotFoundError) as exc_info:
-            deleted_projects.move_out(layout, tombstone)
+            self.run(restore_deleted_project_route(tombstone))
         assert exc_info.value.key == "deleted_project_not_found"
 
         del self.deleted_projects[tombstone]
@@ -706,3 +778,205 @@ def test_replay_file_trash_concurrent_overwrite_and_restore(trash_machine: Trash
     m.restore_trashed_file_with_optional_concurrent_write(0, 0, concurrent_write=True)
     m.no_data_loss_or_manifest_corruption()
     assert len(m.projects["proj-a"].files) == 2
+
+
+def test_overlapping_duplicate_trash_restore_consumes_once(trash_machine: TrashConcurrencyMachine) -> None:
+    """Two threads racing on project_trash.restore for the same record consume it exactly once."""
+    m = trash_machine
+    m.create_project(0)
+    m.upsert_character(0, 0)
+    m.soft_delete_character(0, 0)
+    m.write_and_trash_unreferenced_file(0, 0)
+
+    project = m.projects["proj-a"]
+    project_dir = m.pm.get_project_path("proj-a")
+    (char_record_id,) = project.trashed_characters.keys()
+    (file_record_id,) = project.trashed_files.keys()
+
+    for record_id in (char_record_id, file_record_id):
+        barrier = threading.Barrier(2)
+
+        def _attempt(rid: str = record_id, b: threading.Barrier = barrier) -> Any:
+            b.wait(timeout=5.0)
+            try:
+                return ("ok", project_trash.restore(project_dir, rid))
+            except NotFoundError as exc:
+                return ("not_found", exc.key)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_attempt)
+            f2 = pool.submit(_attempt)
+            results = [f1.result(timeout=15.0), f2.result(timeout=15.0)]
+
+        ok_results = [res for kind, res in results if kind == "ok"]
+        not_found_keys = [res for kind, res in results if kind == "not_found"]
+        assert len(ok_results) == 1, f"expected 1 winner, got {results!r}"
+        assert not_found_keys == ["trash_record_not_found"]
+
+    trashed_char = project.trashed_characters.pop(char_record_id)
+    project.characters[trashed_char.original_name] = TrackedCharacter(
+        name=trashed_char.original_name,
+        description=trashed_char.description,
+        sheet_bytes=trashed_char.sheet_bytes,
+    )
+    trashed_file = project.trashed_files.pop(file_record_id)
+    project.files[trashed_file.original_rel] = trashed_file.content
+    m.no_data_loss_or_manifest_corruption()
+
+
+def test_overlapping_competing_writer_and_trash_restore_preserve_both_payloads(
+    trash_machine: TrashConcurrencyMachine,
+) -> None:
+    """A competing write overlapping project_trash.restore at project_metadata_lock loses neither payload."""
+    m = trash_machine
+    m.create_project(0)
+    m.upsert_character(0, 0)
+    m.soft_delete_character(0, 0)
+    m.write_and_trash_unreferenced_file(0, 0)
+
+    project = m.projects["proj-a"]
+    project_dir = m.pm.get_project_path("proj-a")
+    (char_record_id,) = project.trashed_characters.keys()
+    trashed_char = project.trashed_characters[char_record_id]
+
+    writer_acquired = threading.Event()
+    restore_started = threading.Event()
+
+    def _competing_char_writer() -> TrackedCharacter:
+        with project_metadata_lock(project_dir):
+            writer_acquired.set()
+            restore_started.wait(timeout=5.0)
+            return m._write_character_with_sheet("proj-a", trashed_char.original_name)
+
+    def _racing_char_restore() -> project_trash.RestoreResult:
+        writer_acquired.wait(timeout=5.0)
+        restore_started.set()
+        return project_trash.restore(project_dir, char_record_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_write = pool.submit(_competing_char_writer)
+        f_restore = pool.submit(_racing_char_restore)
+        competing_char = f_write.result(timeout=15.0)
+        char_restore = f_restore.result(timeout=15.0)
+
+    assert char_restore.degraded is False
+    restored_char_name = str(char_restore.object["name"])
+    assert restored_char_name != competing_char.name
+    assert restored_char_name not in project.characters
+    del project.trashed_characters[char_record_id]
+    project.characters[restored_char_name] = TrackedCharacter(
+        name=restored_char_name,
+        description=trashed_char.description,
+        sheet_bytes=trashed_char.sheet_bytes,
+    )
+
+    (file_record_id,) = project.trashed_files.keys()
+    trashed_file = project.trashed_files[file_record_id]
+    file_writer_acquired = threading.Event()
+    file_restore_started = threading.Event()
+    competing_file_bytes = _png_bytes(999)
+
+    def _competing_file_writer() -> None:
+        with project_metadata_lock(project_dir):
+            file_writer_acquired.set()
+            file_restore_started.wait(timeout=5.0)
+            target = project_dir / trashed_file.original_rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(competing_file_bytes)
+            project.files[trashed_file.original_rel] = competing_file_bytes
+
+    def _racing_file_restore() -> project_trash.RestoreResult:
+        file_writer_acquired.wait(timeout=5.0)
+        file_restore_started.set()
+        return project_trash.restore(project_dir, file_record_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_file_write = pool.submit(_competing_file_writer)
+        f_file_restore = pool.submit(_racing_file_restore)
+        f_file_write.result(timeout=15.0)
+        file_restore = f_file_restore.result(timeout=15.0)
+
+    assert len(file_restore.restored) == 1
+    restored_file_path = file_restore.restored[0].path
+    assert restored_file_path != trashed_file.original_rel
+    assert restored_file_path not in project.files
+    del project.trashed_files[file_record_id]
+    project.files[restored_file_path] = trashed_file.content
+
+    m.no_data_loss_or_manifest_corruption()
+    assert len(project.characters) == 2
+    assert len(project.files) == 2
+
+
+def test_competing_suffix_restores_preserve_all_prior_occupants(trash_machine: TrashConcurrencyMachine) -> None:
+    """Two trashed copies competing for the same suffix alongside a live occupant preserve all three payloads."""
+    m = trash_machine
+    m.create_project(0)
+    project = m.projects["proj-a"]
+    project_dir = m.pm.get_project_path("proj-a")
+
+    # Seed, trash, re-seed, trash again, then re-seed a live occupant for the exact same character name.
+    m.upsert_character(0, 0)
+    m.soft_delete_character(0, 0)
+    m.upsert_character(0, 0)
+    m.soft_delete_character(0, 0)
+    m.upsert_character(0, 0)
+    char_records = sorted(project.trashed_characters.keys())
+    assert len(char_records) == 2
+
+    barrier = threading.Barrier(2)
+
+    def _restore_char(rid: str) -> tuple[str, project_trash.RestoreResult]:
+        barrier.wait(timeout=5.0)
+        return rid, project_trash.restore(project_dir, rid)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(_restore_char, rid) for rid in char_records]
+        char_outcomes = [f.result(timeout=15.0) for f in futures]
+
+    seen_char_names = set(project.characters.keys())
+    for rid, result in char_outcomes:
+        assert result.degraded is False
+        restored_name = str(result.object["name"])
+        assert restored_name not in seen_char_names, f"duplicate restored character name {restored_name!r}"
+        seen_char_names.add(restored_name)
+        trashed = project.trashed_characters.pop(rid)
+        project.characters[restored_name] = TrackedCharacter(
+            name=restored_name,
+            description=trashed.description,
+            sheet_bytes=trashed.sheet_bytes,
+        )
+
+    # Same competing-suffix check for two trashed files plus one live occupant at the original path.
+    m.write_and_trash_unreferenced_file(0, 0)
+    m.write_and_trash_unreferenced_file(0, 0)
+    live_file_bytes = _png_bytes(777)
+    live_path = project_dir / FILE_SLOTS[0]
+    live_path.parent.mkdir(parents=True, exist_ok=True)
+    live_path.write_bytes(live_file_bytes)
+    project.files[FILE_SLOTS[0]] = live_file_bytes
+    file_records = sorted(project.trashed_files.keys())
+    assert len(file_records) == 2
+
+    file_barrier = threading.Barrier(2)
+
+    def _restore_file(rid: str) -> tuple[str, project_trash.RestoreResult]:
+        file_barrier.wait(timeout=5.0)
+        return rid, project_trash.restore(project_dir, rid)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(_restore_file, rid) for rid in file_records]
+        file_outcomes = [f.result(timeout=15.0) for f in futures]
+
+    seen_file_paths = set(project.files.keys())
+    for rid, result in file_outcomes:
+        assert len(result.restored) == 1
+        restored_path = result.restored[0].path
+        assert restored_path not in seen_file_paths, f"duplicate restored file path {restored_path!r}"
+        seen_file_paths.add(restored_path)
+        trashed_file = project.trashed_files.pop(rid)
+        project.files[restored_path] = trashed_file.content
+
+    m.no_data_loss_or_manifest_corruption()
+    assert len(project.characters) == 3
+    assert len(project.files) == 3

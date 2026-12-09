@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
 const API = "/api/v1";
@@ -108,7 +108,23 @@ test("global asset library CRUD persists across reload, applies to a project, an
 
   const projectAfterDelete = await request.get(`${API}/projects/${targetProject}`);
   await expect(projectAfterDelete).toBeOK();
-  expect(await projectAfterDelete.json()).toMatchObject({
-    project: { characters: { [assetName]: { description: updatedDescription } } },
+  const projectAfterDeleteBody = (await projectAfterDelete.json()) as {
+    project: { characters: Record<string, { description: string; character_sheet: string }> };
+  };
+  expect(projectAfterDeleteBody).toMatchObject({
+    project: {
+      characters: {
+        [assetName]: {
+          description: updatedDescription,
+          character_sheet: expect.stringMatching(/^characters\//),
+        },
+      },
+    },
   });
+  const sheetPath = projectAfterDeleteBody.project.characters[assetName].character_sheet;
+  const sheetResp = await request.get(
+    `${API}/files/${encodeURIComponent(targetProject)}/${sheetPath.split("/").map(encodeURIComponent).join("/")}`,
+  );
+  await expect(sheetResp).toBeOK();
+  expect(Buffer.from(await sheetResp.body()).equals(readFileSync(PNG))).toBe(true);
 });
