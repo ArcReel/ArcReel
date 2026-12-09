@@ -5,7 +5,7 @@ import { API } from "@/api";
 import { endpointSettingsPath, marketSettingsPath, parseMarketMedia, type MarketTab } from "@/app-routes";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAppStore } from "@/stores/app-store";
-import { errMsg } from "@/utils/async";
+import { errMsg, reportNonAbortError } from "@/utils/async";
 import type {
   MarketEntry,
   MarketEntryAggregate,
@@ -141,7 +141,8 @@ export function MarketSection() {
         if (controller.signal.aborted) return;
         setAggregates(new Map(items.map((item) => [aggregateKey(item.source_id, item.slug), item])));
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        reportNonAbortError("market:list-aggregates", err, controller.signal);
         if (!controller.signal.aborted) setAggregates(new Map());
       });
     return () => controller.abort();
@@ -154,7 +155,8 @@ export function MarketSection() {
       .then(({ submissions: listed }) => {
         if (!controller.signal.aborted) setSubmissions(listed);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        reportNonAbortError("market:list-submissions", err, controller.signal);
       });
     return () => controller.abort();
   }, [officialEnabled]);

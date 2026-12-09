@@ -25,3 +25,26 @@ export function errMsg(e: unknown, fallback?: string): string {
   if (e instanceof Error) return e.message;
   return fallback ?? String(e);
 }
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
+export function reportNonAbortError(scope: string, error: unknown, signal?: AbortSignal): void {
+  if (signal?.aborted || isAbortError(error)) return;
+  console.warn(`[${scope}]`, error);
+}
+
+export function fallbackOnNonAbort<T>(
+  scope: string,
+  fallback: T,
+  signal?: AbortSignal,
+): (error: unknown) => T {
+  return (error) => {
+    reportNonAbortError(scope, error, signal);
+    return fallback;
+  };
+}

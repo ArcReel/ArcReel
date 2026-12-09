@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Anchor, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
 import { cn } from "cn";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
+import { reportNonAbortError } from "@/utils/async";
 import { episodeSourceOrigin } from "@/components/canvas/episode-page/episode-view";
 import { useStaysInEpisodeView } from "@/components/canvas/episode-page/EpisodeViewScope";
 import { ImpactConfirmDialog } from "@/components/canvas/episodes/ImpactConfirmDialog";
@@ -328,7 +329,12 @@ function EpisodeSource({
     if (withoutSource) return;
     const controller = new AbortController();
     void API.getSourceContent(projectName, `episode_${episode}.txt`, { signal: controller.signal })
-      .catch(() => null)
+      .catch((err: unknown) => {
+        if (!(err instanceof ApiRequestError && err.status === 404)) {
+          reportNonAbortError("episode-source-review:get-source", err, controller.signal);
+        }
+        return null;
+      })
       .then((text) => {
         if (!controller.signal.aborted) setFetched({ key: `${projectName}::${episode}`, text });
       });

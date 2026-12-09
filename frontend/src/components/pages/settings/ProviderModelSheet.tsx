@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
+import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
   CapabilityOverrides,
@@ -344,7 +344,7 @@ function ModelSheetForm({
         if (!samePrice(value.entry.price, saved.entry.price)) patch.entry.price = priceForSave(value.entry.price);
       }
       const updated = await API.updateProviderModel(providerId, detail.model.model_id, patch);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       onDetailChange(updated);
       onSaved(updated.model, detail.model.model_id);
       return draftOf(updated);
@@ -407,7 +407,7 @@ function ModelSheetForm({
 
   const handleRestored = useCallback(async () => {
     const updated = await API.getProviderModel(providerId, detail.model.model_id);
-    useCapabilitiesStore.getState().invalidate();
+    useAppStore.getState().invalidateCapabilities();
     onDetailChange(updated);
     unit.setValue((prev) => ({ ...prev, entry: entryDraftOf(updated.entry) }));
     onSaved(updated.model, detail.model.model_id);
@@ -793,7 +793,7 @@ function RemoveModel({
     setRemoveError(null);
     try {
       await API.removeProviderModel(providerId, model.model_id);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       setOpen(false);
       onRemoved();
     } catch (err) {

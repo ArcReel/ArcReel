@@ -8,7 +8,7 @@ import type { ModelSettingEntry } from "@/types";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { DEFAULT_TEMPLATE_ID, warmStyleThumbnails } from "@/data/style-templates";
-import { errMsg, voidCall, voidPromise } from "@/utils/async";
+import { errMsg, fallbackOnNonAbort, voidCall, voidPromise } from "@/utils/async";
 import { styleUploadFailureReason } from "@/utils/projects/style-upload-error";
 import { formatNameList } from "@/utils/list-format";
 import { catalogDisplayNames, catalogDurations } from "@/utils/providers/provider-models";
@@ -34,8 +34,8 @@ async function loadGenerationData(signal: AbortSignal) {
     API.getSystemConfig({ signal }),
     API.getProviders({ signal }),
     API.listCustomProviders({ signal }),
-    API.getNarrationDefaults({ signal }).catch(() => null),
-    API.getAutoBackends({ signal }).catch(() => null),
+    API.getNarrationDefaults({ signal }).catch(fallbackOnNonAbort("create-project:narration-defaults", null, signal)),
+    API.getAutoBackends({ signal }).catch(fallbackOnNonAbort("create-project:auto-backends", null, signal)),
   ]);
   const catalogNames = catalogDisplayNames(providersRes.providers, customRes.providers);
   const data: WizardGenerationData = {

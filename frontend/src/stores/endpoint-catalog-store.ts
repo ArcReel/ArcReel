@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { API } from "@/api";
 import type { EndpointDescriptor, ImageCap, MediaType } from "@/types";
+import { reportNonAbortError } from "@/utils/async";
 
 
 export interface EndpointPath {
@@ -110,7 +111,8 @@ export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) =
         loading: false,
         initialized: true,
       });
-    } catch {
+    } catch (err) {
+      reportNonAbortError("endpoint-catalog:load", err);
       set({ loading: false });
     }
   },

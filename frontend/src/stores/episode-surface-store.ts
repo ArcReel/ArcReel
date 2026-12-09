@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent } from "react";
 import { create } from "zustand";
 
 export type EpisodeSurface = "script_plan" | "episode_source";
@@ -25,17 +25,14 @@ export function useEpisodeSurfaceRequest(
   surface: EpisodeSurface,
   onShow: () => void,
 ): void {
-  const onShowRef = useRef(onShow);
-  useEffect(() => {
-    onShowRef.current = onShow;
-  });
+  const handleShow = useEffectEvent(onShow);
   useEffect(
     () =>
       useEpisodeSurfaceStore.subscribe((state, previous) => {
         const request = state.request;
         if (request === null || request === previous.request) return;
         if (request.projectName !== projectName || request.episode !== episode || request.surface !== surface) return;
-        onShowRef.current();
+        handleShow();
       }),
     [projectName, episode, surface],
   );

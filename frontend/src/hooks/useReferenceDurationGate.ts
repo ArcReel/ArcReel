@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API, ApiRequestError, ReferenceProjectionError, SpeechAdmissionError } from "@/api";
 import { useAppStore } from "@/stores/app-store";
+import type { ReferenceDurationPrecheck } from "@/types";
 import { errMsg } from "@/utils/async";
-import type { DurationConfirmItem } from "@/components/canvas/reference/ReferenceDurationConfirmDialog";
+
+export interface DurationConfirmItem {
+  unitId: string;
+  precheck: ReferenceDurationPrecheck;
+}
 
 interface Options {
   projectName: string;

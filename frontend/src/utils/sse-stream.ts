@@ -1,6 +1,7 @@
 import { createParser } from "eventsource-parser";
 
 import i18n from "@/i18n";
+import { isAbortError } from "./async";
 
 export interface SseMessage {
   event: string;
@@ -40,10 +41,6 @@ const DEFAULT_INITIAL_RETRY_DELAY_MS = 1000;
 const DEFAULT_MAX_RETRY_DELAY_MS = 30_000;
 
 const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 410]);
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError";
-}
 
 export function openSseStream(options: SseStreamOptions): SseStreamHandle {
   const initialRetryDelayMs = options.initialRetryDelayMs ?? DEFAULT_INITIAL_RETRY_DELAY_MS;
@@ -146,7 +143,9 @@ export function openSseStream(options: SseStreamOptions): SseStreamHandle {
     if (!response.ok || !response.body) {
       // 拒绝响应的响应体不会被读取，先取消释放连接：可重试状态会按退避反复重连，
       // 每次留一条未消费的流会把连接占住直到 GC。
-      void response.body?.cancel().catch(() => {});
+      void response.body?.cancel().catch((cancelErr: unknown) => {
+        console.debug("[sse] cancel rejected response body failed", cancelErr);
+      });
       const retryable = !NON_RETRYABLE_STATUSES.has(response.status);
       fail(new SseStreamError(i18n.t("errors:event_stream_rejected", { status: response.status }), { status: response.status, retryable }));
       return;

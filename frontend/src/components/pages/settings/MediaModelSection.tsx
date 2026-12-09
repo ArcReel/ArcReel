@@ -34,12 +34,13 @@ import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationV
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { PageShellFooter } from "@/components/shared/page-shell/PageShell";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
+import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { useDisplayNames } from "@/hooks/useDisplayNames";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
 import { useTtsModelCapabilities } from "@/hooks/useTtsModelCapabilities";
+import { fallbackOnNonAbort } from "@/utils/async";
 import {
   catalogDurations,
   getCustomProviderModels,
@@ -171,10 +172,12 @@ export function MediaModelSection() {
   const fetchConfig = useCallback(async () => {
     const [res, catalog, custom, autoBackends, changes] = await Promise.all([
       API.getSystemConfig(),
-      getProviderModels().catch(() => [] as ProviderInfo[]),
-      getCustomProviderModels().catch(() => [] as CustomProviderInfo[]),
-      API.getAutoBackends().catch(() => null),
-      API.getRecommendationChanges().catch(() => ({ changes: [] as RecommendationChange[] })),
+      getProviderModels().catch(fallbackOnNonAbort("media-model-section:provider-models", [] as ProviderInfo[])),
+      getCustomProviderModels().catch(fallbackOnNonAbort("media-model-section:custom-provider-models", [] as CustomProviderInfo[])),
+      API.getAutoBackends().catch(fallbackOnNonAbort("media-model-section:auto-backends", null)),
+      API.getRecommendationChanges().catch(
+        fallbackOnNonAbort("media-model-section:recommendation-changes", { changes: [] as RecommendationChange[] }),
+      ),
     ]);
     setSettings(res.settings);
     setOptions(res.options);
@@ -204,7 +207,7 @@ export function MediaModelSection() {
         patch.narration_speed = fields.narration_speed;
       }
       const res = await API.updateSystemConfig(patch);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       await fetchConfig();
       void reloadCandidates();
       void useConfigStatusStore.getState().refresh();
@@ -220,7 +223,7 @@ export function MediaModelSection() {
       if (applied && change.media_type !== "audio") {
         setFields((prev) => ({ ...prev, [RECOMMENDATION_DEFAULT_KEYS[change.media_type]]: change.recommended }));
       }
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       const latest = await fetchConfig();
       if (applied && change.media_type === "audio") {
         setFields((prev) => {

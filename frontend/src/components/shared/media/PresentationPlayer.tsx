@@ -226,7 +226,12 @@ export function PresentationPlayer({
         return;
       }
       if (Math.abs(audio.currentTime - audioTime) > 0.1) audio.currentTime = audioTime;
-      if (play) void audio.play().catch(() => undefined);
+      if (play) {
+        void audio.play().catch((err: unknown) => {
+          // 自动播放策略或立即暂停会拒绝 play Promise
+          console.debug("[presentation-player] narration audio play rejected", err);
+        });
+      }
     },
     [presentation, synchronizeNarrationControls],
   );
@@ -254,7 +259,10 @@ export function PresentationPlayer({
       appliedStartRef.current = startAt.requestId;
       video.currentTime = target;
       video.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-      void video.play().catch(() => undefined);
+      void video.play().catch((err: unknown) => {
+        // 浏览器自动播放策略受限时保留当前 seek 位置由用户手动播放
+        console.debug("[presentation-player] video autoplay rejected", err);
+      });
       onStartApplied?.(startAt.requestId);
     };
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {

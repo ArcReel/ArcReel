@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { API, ApiRequestError } from "@/api";
 import { isDemoProject } from "@/onboarding/demo-project";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
+import { useAppStore } from "@/stores/app-store";
 import type { DurationExclusionReason, VideoCapabilities, VoiceConsistencyTier } from "@/types";
+import { reportNonAbortError } from "@/utils/async";
 
 export interface ModelCapabilitiesInput {
   projectName?: string | null;
@@ -43,8 +44,48 @@ export function durationOutOfRangeReason(
 
 const EMPTY_EXCLUSIONS: Record<string, DurationExclusionReason> = {};
 
+interface CapabilitiesResult {
+  key: string;
+  contextKey: string;
+  caps: VideoCapabilities | null;
+  unresolved: boolean;
+  error: string | null;
+}
+
 function ascending(values: readonly number[]): number[] {
   return [...values].sort((a, b) => a - b);
+}
+
+export function projectModelCapabilities(
+  result: CapabilitiesResult | null,
+  key: string | null,
+  contextKey: string,
+  usesEndFrame: boolean,
+): ModelCapabilities {
+  const settled = key !== null && result?.key === key;
+  const caps = settled ? result.caps : null;
+  const fresh = settled && result.contextKey === contextKey;
+  const constraints = caps?.duration_constraints ?? null;
+  const endFrameDurations = usesEndFrame ? caps?.end_frame_unit_durations : undefined;
+
+  return {
+    rawDurations: caps?.supported_durations?.length ? ascending(caps.supported_durations) : null,
+    supportedDurations: endFrameDurations
+      ? endFrameDurations.with_end_frame
+      : constraints
+        ? constraints.allowed
+        : null,
+    planningDurations: constraints ? (constraints.planning ?? constraints.allowed) : null,
+    excludedDurations: endFrameDurations ? endFrameDurations.excluded : (constraints?.excluded ?? EMPTY_EXCLUSIONS),
+    durationEndpointFixed: caps?.duration_endpoint_fixed ?? false,
+    resolvedVideoBackend: caps ? `${caps.provider_id}/${caps.model}` : null,
+    firstFrame: caps ? caps.first_frame : null,
+    lastFrame: caps ? caps.last_frame : null,
+    voiceConsistency: caps ? caps.voice_consistency : null,
+    videoModelUnresolved: fresh && (result.unresolved || Boolean(endFrameDurations?.problem)),
+    videoModelError: fresh ? result.error : null,
+    loading: key !== null && !fresh,
+  };
 }
 
 export function useModelCapabilities({
@@ -55,17 +96,11 @@ export function useModelCapabilities({
   usesEndFrame = false,
   enabled = true,
 }: ModelCapabilitiesInput): ModelCapabilities {
-  const revision = useCapabilitiesStore((s) => s.revision);
-  const [result, setResult] = useState<{
-    key: string;
-    contextKey: string;
-    caps: VideoCapabilities | null;
-    unresolved: boolean;
-    error: string | null;
-  } | null>(null);
+  const revision = useAppStore((s) => s.capabilitiesRevision);
+  const [result, setResult] = useState<CapabilitiesResult | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const active = enabled && (projectName ? !isDemoProject(projectName) : !!videoBackend);
+  const active = enabled && (projectName ? !isDemoProject(projectName) : Boolean(videoBackend));
   const key = active ? JSON.stringify([projectName ?? null, videoBackend ?? ""]) : null;
   const contextKey = JSON.stringify([
     videoResolution === undefined,
@@ -98,6 +133,7 @@ export function useModelCapabilities({
       .catch((err: unknown) => {
         if (signal.aborted) return;
         const unresolved = err instanceof ApiRequestError && (err.status === 400 || err.status === 422);
+        if (!unresolved) reportNonAbortError("model-capabilities", err, signal);
         setResult({ key, contextKey, caps: null, unresolved, error: unresolved ? err.message : null });
       });
     return () => {
@@ -105,25 +141,5 @@ export function useModelCapabilities({
     };
   }, [key, contextKey, projectName, videoBackend, videoResolution, usesReferenceImages, revision]);
 
-  const settled = key !== null && result?.key === key;
-  const caps = settled ? result.caps : null;
-  const fresh = settled && result.contextKey === contextKey;
-  const constraints = caps?.duration_constraints ?? null;
-
-  return {
-    rawDurations: caps?.supported_durations?.length ? ascending(caps.supported_durations) : null,
-    supportedDurations: usesEndFrame && caps?.end_frame_unit_durations
-      ? caps.end_frame_unit_durations.with_end_frame : constraints ? constraints.allowed : null,
-    planningDurations: constraints ? (constraints.planning ?? constraints.allowed) : null,
-    excludedDurations: usesEndFrame && caps?.end_frame_unit_durations
-      ? caps.end_frame_unit_durations.excluded : constraints?.excluded ?? EMPTY_EXCLUSIONS,
-    durationEndpointFixed: caps?.duration_endpoint_fixed ?? false,
-    resolvedVideoBackend: caps ? `${caps.provider_id}/${caps.model}` : null,
-    firstFrame: caps ? caps.first_frame : null,
-    lastFrame: caps ? caps.last_frame : null,
-    voiceConsistency: caps ? caps.voice_consistency : null,
-    videoModelUnresolved: fresh && (result.unresolved || !!(usesEndFrame && caps?.end_frame_unit_durations?.problem)),
-    videoModelError: fresh ? result.error : null,
-    loading: key !== null && !fresh,
-  };
+  return projectModelCapabilities(result, key, contextKey, usesEndFrame);
 }

@@ -29,7 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useAppStore } from "@/stores/app-store";
 import type { CliEngineStatus, CliInstallChannel, CliJobStatus, CliResolutionSource } from "@/types";
-import { errMsg } from "@/utils/async";
+import { errMsg, reportNonAbortError } from "@/utils/async";
 
 function sourceBadgeKey(source: CliResolutionSource): string {
   switch (source) {
@@ -98,8 +98,9 @@ function CliJobProgress({
           await reload();
           return;
         }
-      } catch {
+      } catch (err) {
         if (signal.aborted) return;
+        reportNonAbortError("agent-cli:poll-job", err, signal);
         await reload();
       }
       if (!signal.aborted) timer = setTimeout(() => void poll(), 800);
@@ -141,36 +142,38 @@ function CliJobProgress({
 export function AgentCliSection() {
   const { t } = useTranslation(["dashboard", "common"]);
   const [engines, setEngines] = useState<CliEngineStatus[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadingToken, setLoadingToken] = useState<number | null>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyEngines, setBusyEngines] = useState<Set<string>>(new Set());
   const [pathTarget, setPathTarget] = useState<CliEngineStatus | null>(null);
   const [pathDraft, setPathDraft] = useState("");
   const [savingPath, setSavingPath] = useState(false);
 
+  const loadTokenRef = useRef(0);
   const loadController = useRef<AbortController | null>(null);
+  const loading = loadingToken !== null;
 
   const loadStatuses = useCallback(async (showSpinner = false) => {
     loadController.current?.abort();
     const controller = new AbortController();
     loadController.current = controller;
-    if (showSpinner) setLoading(true);
-    setLoadError(null);
+    const token = ++loadTokenRef.current;
+    if (showSpinner) setLoadingToken(token);
     try {
       const res = await API.listAgentCliStatuses({ signal: controller.signal });
       if (controller.signal.aborted) return;
       setEngines(res.engines ?? []);
+      setLoadError(null);
     } catch (err) {
       if (controller.signal.aborted) return;
       setLoadError(errMsg(err));
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      setLoadingToken((current) => (current === token || current === 0 ? null : current));
     }
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 时异步拉取智能体引擎 CLI 状态
-    void loadStatuses(true);
+    void loadStatuses(false);
     return () => {
       loadController.current?.abort();
     };
