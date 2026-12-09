@@ -623,17 +623,18 @@ class TestGenerateAuthPersistenceAndResume:
             assert router.calls.call_count == 0
 
     async def test_4xx_poll_failure_is_not_retried_and_drops_query_credentials(self, tmp_path: Path):
+        def _forbidden_with_query_secret(req: httpx2.Request) -> httpx2.Response:
+            req.url = req.url.copy_merge_params({"api_key": "SECRETKEY"})
+            return httpx2.Response(403, json={"message": "forbidden"})
+
         with capture_http() as router, bounded_poll_clock():
             poll_route = router.get("https://api-beijing.klingai.com/v1/videos/text2video/job-403").mock(
-                side_effect=lambda req: httpx2.Response(
-                    403,
-                    json={"message": "forbidden"},
-                    request=httpx2.Request(req.method, req.url.copy_merge_params({"api_key": "SECRETKEY"})),
-                )
+                side_effect=_forbidden_with_query_secret
             )
             with pytest.raises(httpx2.HTTPStatusError) as excinfo:
                 await _bearer_backend().resume_video("text2video:job-403:0", _request(tmp_path))
 
         assert poll_route.call_count == 1
         assert excinfo.value.response.status_code == 403
+        assert "SECRETKEY" in str(excinfo.value.request.url)
         assert "SECRETKEY" not in str(excinfo.value)

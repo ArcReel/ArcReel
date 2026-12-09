@@ -487,6 +487,8 @@ class TestVertexGenerateDownloadAndPricing:
     async def test_vertex_uri_download_happy_path_and_artifact_404_propagates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
+        import lib.backends.video_backends.gemini as gemini_mod
+
         video_uri = "https://storage.googleapis.com/bucket/video.mp4"
         output = tmp_path / "video.mp4"
         calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
@@ -496,6 +498,7 @@ class TestVertexGenerateDownloadAndPricing:
             return _FakeUrlResponse(b"uri-video")
 
         monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+        monkeypatch.setattr(gemini_mod, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 5.0)
         with captured_vertex_credentials() as load, capture_http() as router:
             _configure_vertex_creds(load)
             router.post(_VERTEX_SUBMIT).respond(200, json=_done_vertex_op(video_bytes=None, uri=video_uri))
@@ -503,8 +506,26 @@ class TestVertexGenerateDownloadAndPricing:
 
         assert output.read_bytes() == b"uri-video"
         assert calls[0][0] == (video_uri,)
-        assert 0 < float(calls[0][1]["timeout"]) <= 120
+        assert 0 < float(calls[0][1]["timeout"]) <= 5.0
 
+        # Expired download budget must fail before opening a network connection.
+        expired_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        out_expired = tmp_path / "expired.mp4"
+        monkeypatch.setattr(
+            urllib.request,
+            "urlopen",
+            lambda *args, **kwargs: expired_calls.append((args, kwargs)) or _FakeUrlResponse(b"late"),
+        )
+        monkeypatch.setattr(gemini_mod, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 0.0)
+        with captured_vertex_credentials() as load, capture_http() as router, bounded_poll_clock():
+            _configure_vertex_creds(load)
+            router.post(_VERTEX_SUBMIT).respond(200, json=_done_vertex_op(video_bytes=None, uri=video_uri))
+            with pytest.raises(TimeoutError):
+                await _vertex_backend(tmp_path).generate(VideoGenerationRequest(prompt="p", output_path=out_expired))
+        assert expired_calls == []
+        assert not out_expired.exists()
+
+        monkeypatch.setattr(gemini_mod, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 60.0)
         not_found = urllib.error.HTTPError(video_uri, 404, "Not Found", Message(), None)
         out2 = tmp_path / "out2.mp4"
 

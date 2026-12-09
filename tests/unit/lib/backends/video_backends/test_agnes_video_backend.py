@@ -847,8 +847,8 @@ class TestPollErrorRedaction:
 
     @staticmethod
     def _forbidden_with_query_secret(req: httpx2.Request) -> httpx2.Response:
-        secret_req = httpx2.Request(req.method, req.url.copy_merge_params({"api_key": "SECRETKEY"}))
-        return httpx2.Response(403, json={"message": "forbidden"}, request=secret_req)
+        req.url = req.url.copy_merge_params({"api_key": "SECRETKEY"})
+        return httpx2.Response(403, json={"message": "forbidden"})
 
     async def test_poll_4xx_message_drops_query_credentials(self, tmp_path: Path):
         backend = AgnesVideoBackend(api_key="k", model="agnes-video-v2.0", base_url=_BASE_URL)
@@ -857,6 +857,7 @@ class TestPollErrorRedaction:
             with pytest.raises(httpx2.HTTPStatusError) as excinfo:
                 await backend.resume_video("task-1", _request(tmp_path))
 
+        assert "SECRETKEY" in str(excinfo.value.request.url)
         assert "SECRETKEY" not in str(excinfo.value)
         assert excinfo.value.response.status_code == 403
 
@@ -868,5 +869,6 @@ class TestPollErrorRedaction:
             with pytest.raises(httpx2.HTTPStatusError) as excinfo:
                 await backend.resume_video("task-1", _request(tmp_path))
 
+        assert "SECRETKEY" in str(excinfo.value.request.url)
         assert "SECRETKEY" not in str(excinfo.value)
         assert excinfo.value.response.status_code == 403
