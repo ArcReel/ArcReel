@@ -303,7 +303,11 @@ class SessionConfigSwitcher:
         except Exception as exc:
             raise SessionConfigSwitchError(f"hot config switch failed: {exc}") from exc
 
-    async def _rollback_hot_switch(
+    async def _close_hot_switch_resident(self, *, session_id: str, managed: ManagedSession, reason: str) -> None:
+        if self._host.sessions.get(session_id) is managed:
+            await self._host._lifecycle.close_session(session_id, reason=reason)
+
+    async def _rollback_hot_apply(
         self,
         *,
         session_id: str,
@@ -312,6 +316,16 @@ class SessionConfigSwitcher:
         same_model: bool,
         same_permission: bool,
     ) -> None:
+        # ACP cannot revert to an unset default model (`None`) and may silently ignore
+        # permission relaxation rejections, so close the handle when rollback cannot be
+        # verified on the remote engine.
+        can_verify_model = same_model or meta.model is not None
+        can_verify_permission = same_permission or managed.engine_kind != "acp"
+        if not (can_verify_model and can_verify_permission):
+            await self._close_hot_switch_resident(
+                session_id=session_id, managed=managed, reason="hot switch rollback unverified"
+            )
+            return
         rollback_failed = False
         async with managed.send_lock:
             if self._host.sessions.get(session_id) is not managed:
@@ -324,8 +338,10 @@ class SessionConfigSwitcher:
             except BaseException:
                 logger.warning("hot config switch rollback failed session_id=%s", session_id, exc_info=True)
                 rollback_failed = True
-        if rollback_failed and self._host.sessions.get(session_id) is managed:
-            await self._host._lifecycle.close_session(session_id, reason="hot switch rollback failed")
+        if rollback_failed:
+            await self._close_hot_switch_resident(
+                session_id=session_id, managed=managed, reason="hot switch rollback failed"
+            )
 
     async def _apply_reconnect_switch(
         self,
@@ -471,6 +487,7 @@ class SessionConfigSwitcher:
         api_binding = runtime_source.api_binding
         final_namespace = api_binding.state_namespace if api_binding is not None else None
         hot_applied = False
+        commit_started = False
 
         def _ensure_switch_still_idle() -> None:
             if managed is not None:
@@ -496,6 +513,7 @@ class SessionConfigSwitcher:
                         effective_permission=effective_permission,
                     )
                     _ensure_switch_still_idle()
+                commit_started = True
                 updated = await self._host.meta_store.update_config(
                     session_id,
                     source_kind=target_source_kind,
@@ -537,13 +555,21 @@ class SessionConfigSwitcher:
             if new_managed is not None:
                 await self._host._lifecycle.teardown_managed(new_managed)
             elif managed is not None and hot_applied:
-                await self._rollback_hot_switch(
-                    session_id=session_id,
-                    managed=managed,
-                    meta=meta,
-                    same_model=same_model,
-                    same_permission=same_permission,
-                )
+                if commit_started:
+                    # Once DB commit was entered, rollback could desync the live handle from a
+                    # committed DB row (e.g. post-commit cancellation or unverified ACP revert);
+                    # close the resident so the next turn reloads the persisted truth.
+                    await self._close_hot_switch_resident(
+                        session_id=session_id, managed=managed, reason="config commit failed"
+                    )
+                else:
+                    await self._rollback_hot_apply(
+                        session_id=session_id,
+                        managed=managed,
+                        meta=meta,
+                        same_model=same_model,
+                        same_permission=same_permission,
+                    )
             if isinstance(exc, (SessionBusyError, SessionConfigSwitchError)):
                 raise
             if isinstance(exc, Exception):

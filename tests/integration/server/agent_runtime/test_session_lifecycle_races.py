@@ -422,6 +422,7 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
             driver = _SlowReconnectDriver(turn_handler=turn)
             engine, _factory, service, _, _ = await _make_env(tmp_dir, driver)
             manager = service.session_manager
+            switch_task: asyncio.Task[object] | None = None
             try:
                 async with asyncio.timeout(5), manager.stream_messages("epoch-inv") as stream:
                     await service.meta_store.create("demo", "epoch-inv")
@@ -461,6 +462,7 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
 
                     with pytest.raises(SessionBusyError):
                         await switch_task
+                    switch_task = None
 
                     assert manager.sessions["epoch-inv"].handle is original_handle
                     assert len(driver.handles) == 2
@@ -471,6 +473,10 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
                     assert after_meta.reasoning_effort == initial_meta.reasoning_effort
             finally:
                 release_candidate.set()
+                if switch_task is not None:
+                    if not switch_task.done():
+                        switch_task.cancel()
+                    await asyncio.gather(switch_task, return_exceptions=True)
                 await service.shutdown()
                 await engine.dispose()
 
@@ -480,10 +486,10 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
 @pytest.mark.invariant
 @io_property_settings()
 @given(
-    scenario=st.sampled_from(["busy_before_lock", "commit_fails_rollback_ok", "commit_fails_rollback_error"]),
+    scenario=st.sampled_from(["busy_before_lock", "apply_fails_rollback_ok", "commit_fails_closes_resident"]),
 )
 def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> None:
-    """热切换在加锁前遇并发忙碌不触碰句柄；提交失败时回滚句柄至旧配置（回滚失败则关闭会话）。"""
+    """热切换加锁前忙碌不触碰句柄；应用期失败回滚旧配置；提交期失败直接关闭驻留句柄防配置漂移。"""
 
     async def _run() -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
@@ -500,6 +506,7 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
             driver = FakeEngineDriver(turn_handler=turn)
             engine, factory, service, _, _ = await _make_env(tmp_dir, driver)
             manager = service.session_manager
+            switch_task: asyncio.Task[object] | None = None
             try:
                 async with factory() as db:
                     conn = await AgentConnectionRepository(db).create(
@@ -529,8 +536,6 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
 
                     async def _tracked_set_model(model: str | None) -> None:
                         set_model_calls.append(model)
-                        if scenario == "commit_fails_rollback_error" and len(set_model_calls) == 2:
-                            raise RuntimeError("rollback boom")
                         await orig_set_model(model)
 
                     handle.set_model = _tracked_set_model
@@ -563,10 +568,35 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
 
                         with pytest.raises(SessionBusyError):
                             await switch_task
+                        switch_task = None
 
                         assert set_model_calls == []
                         assert handle.active_model == "claude-sonnet-4-6"
                         assert manager.sessions["hot-race"].handle is handle
+                        assert manager.sessions["hot-race"].model == "claude-sonnet-4-6"
+                    elif scenario == "apply_fails_rollback_ok":
+                        from server.agent_runtime.session_manager import SessionConfigSwitchError
+
+                        orig_set_perm = handle.set_permission_mode
+
+                        async def _fail_permission(mode) -> None:
+                            if mode == "auto-accept-edits":
+                                raise RuntimeError("permission switch rejected")
+                            await orig_set_perm(mode)
+
+                        handle.set_permission_mode = _fail_permission
+                        with pytest.raises(SessionConfigSwitchError):
+                            await service.update_session_config(
+                                "demo",
+                                "hot-race",
+                                model_provided=True,
+                                model="claude-opus-4-6",
+                                permission_mode_provided=True,
+                                permission_mode="auto-accept-edits",
+                            )
+                        assert set_model_calls == ["claude-opus-4-6", "claude-sonnet-4-6"]
+                        assert manager.sessions["hot-race"].handle is handle
+                        assert handle.active_model == "claude-sonnet-4-6"
                         assert manager.sessions["hot-race"].model == "claude-sonnet-4-6"
                     else:
                         from sqlalchemy.orm import sessionmaker
@@ -588,19 +618,18 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
                                 model="claude-opus-4-6",
                             )
 
-                        assert set_model_calls == ["claude-opus-4-6", "claude-sonnet-4-6"]
-                        if scenario == "commit_fails_rollback_error":
-                            assert "hot-race" not in manager.sessions
-                        else:
-                            assert manager.sessions["hot-race"].handle is handle
-                            assert handle.active_model == "claude-sonnet-4-6"
-                            assert manager.sessions["hot-race"].model == "claude-sonnet-4-6"
+                        assert set_model_calls == ["claude-opus-4-6"]
+                        assert "hot-race" not in manager.sessions
 
                     after_meta = await service.meta_store.get("hot-race")
                     assert after_meta is not None
                     assert after_meta.model == "claude-sonnet-4-6"
             finally:
                 release_pre_lock.set()
+                if switch_task is not None:
+                    if not switch_task.done():
+                        switch_task.cancel()
+                    await asyncio.gather(switch_task, return_exceptions=True)
                 await service.shutdown()
                 await engine.dispose()
 
