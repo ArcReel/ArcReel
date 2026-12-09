@@ -231,6 +231,7 @@ def isolated_data_root(
     用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
     autouse fixture 须声明依赖本 fixture，其间触发的解析才落在临时根上。
     """
+    from lib.artifacts.artifact_manifest import ManifestReadCache, bind_manifest_read_cache
     from lib.infra.app_data_dir import reset_for_tests
     from lib.project.project_manager import ProjectManagerStore, bind_project_manager
 
@@ -239,7 +240,7 @@ def isolated_data_root(
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_for_tests()
     try:
-        with bind_project_manager(ProjectManagerStore()):
+        with bind_project_manager(ProjectManagerStore()), bind_manifest_read_cache(ManifestReadCache()):
             yield
     finally:
         reset_for_tests()

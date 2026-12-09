@@ -431,11 +431,11 @@ async def ensure_db() -> None:
 def clear_caches() -> None:
     """清掉进程内的读缓存，模拟冷态（不含模块导入与首次初始化，那部分用新进程测）。"""
 
-    from lib.artifacts.artifact_manifest import reset_manifest_read_cache_for_tests
+    from lib.artifacts.artifact_manifest import get_manifest_read_cache
     from lib.infra.content_digest import reset_file_digest_cache_for_tests
 
     reset_file_digest_cache_for_tests()
-    reset_manifest_read_cache_for_tests()
+    get_manifest_read_cache().clear()
 
 
 def build_app():

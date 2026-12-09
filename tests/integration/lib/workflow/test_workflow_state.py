@@ -1392,6 +1392,9 @@ async def test_unreferenced_sheet_is_never_planned_or_hashed(tmp_path: Path, mon
         return []
 
     monkeypatch.setattr(artifact_planner, "visual_file_digest", check_digest)
+    monkeypatch.setattr("lib.artifacts.planner_context.visual_file_digest", check_digest)
+    monkeypatch.setattr("lib.artifacts.planner_assets.visual_file_digest", check_digest)
+    monkeypatch.setattr("lib.artifacts.planner_media.visual_file_digest", check_digest)
     monkeypatch.setattr(artifact_planner.TargetStatePlanner, "resolve_key", check_key)
     monkeypatch.setattr("server.services.project.workflow_planner.get_active_tasks_for_resources", no_tasks)
     service = WorkflowStateService(pm)
