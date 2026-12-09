@@ -1355,7 +1355,7 @@ async def test_orphan_rescan_threshold_across_lease_loss_durations(monkeypatch):
     orphan_scans = [0]
 
     class _LeaseFlapQueue(FakeWorkerQueue):
-        async def acquire_or_renew_worker_lease(self, *, name, owner_id, ttl_seconds):
+        async def acquire_or_renew_worker_lease(self, name, owner_id, ttl_seconds) -> bool:
             return lease_held[0]
 
         async def list_orphan_tasks_on_start(self):
