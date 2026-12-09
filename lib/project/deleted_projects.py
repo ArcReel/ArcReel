@@ -94,6 +94,7 @@ def move_back(layout: DataRootLayout, project_dir: Path, tombstone: str) -> None
     """撤销 :func:`move_in`：记录没能提交时把已删除项目 ``tombstone`` 移回 ``project_dir``；没移走过时什么都不做。"""
     moved = layout.deleted_projects_dir / tombstone
     if moved.is_dir() and not (project_dir.exists() or project_dir.is_symlink()):
+        project_dir.parent.mkdir(parents=True, exist_ok=True)
         moved.rename(project_dir)
 
 
@@ -138,6 +139,7 @@ def move_out(layout: DataRootLayout, entry_id: str) -> Path:
         with project_names_lock(layout):
             if target.exists() or target.is_symlink():
                 continue
+            layout.projects_dir.mkdir(parents=True, exist_ok=True)
             try:
                 return source.rename(target)
             except FileNotFoundError as exc:

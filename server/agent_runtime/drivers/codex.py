@@ -577,6 +577,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         self._rpc_id = 0
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._current_model: str | None = spec.model.strip() if spec.model and spec.model.strip() else None
@@ -1484,21 +1485,22 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         }
 
     async def close(self, *, interrupt_first: bool = False) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if interrupt_first and self._active_turn_id is not None:
-            await self._interrupt_best_effort(timeout_seconds=3.0)
+        async def _do_close() -> None:
+            try:
+                if interrupt_first and self._active_turn_id is not None:
+                    await self._interrupt_best_effort(timeout_seconds=3.0)
 
-        await cancel_and_drain_tasks(list(self._server_req_tasks.values()))
-        self._server_req_tasks.clear()
+                await cancel_and_drain_tasks(list(self._server_req_tasks.values()))
+                self._server_req_tasks.clear()
 
-        await shutdown_subprocess(self._process, terminate_grace=2.0)
-        await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+                await shutdown_subprocess(self._process, terminate_grace=2.0)
+                await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            finally:
+                self._fail_pending_rpc(EngineConnectionError("Codex session closed"))
+                self._event_queue.put_nowait(None)
+                await self._release_cli_lease()
 
-        self._fail_pending_rpc(EngineConnectionError("Codex session closed"))
-        self._event_queue.put_nowait(None)
-        await self._release_cli_lease()
+        await self._run_close_once(_do_close)
 
 
 async def _run_codex_rpc_probe(

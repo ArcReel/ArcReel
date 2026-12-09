@@ -40,7 +40,7 @@ from lib.episode.episode_target_duration import (
     is_valid_episode_target_duration,
 )
 from lib.episode.source_kinds import project_overview_source_kind
-from lib.infra.app_data_dir import app_data_dir
+from lib.infra.app_data_dir import get_app_data_dir_store
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import PROJECT_FILENAME, PROJECT_NAME_PATTERN, DataRootLayout, list_project_dirs
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
@@ -1127,7 +1127,7 @@ class ProjectManagerStore:
         with self._lock:
             if self._fixed is not None:
                 return self._fixed
-            root = app_data_dir()
+            root = get_app_data_dir_store().resolve(create=False)
             if self._cached_manager is not None and self._cached_root == root:
                 return self._cached_manager
             factory = self._factory or _default_project_manager_factory

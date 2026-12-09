@@ -200,8 +200,6 @@ async def export_project_archive(
         return response
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except HTTPException, ApiError:
-        raise
     finally:
         if not handed_off:
             for path in archive_paths:

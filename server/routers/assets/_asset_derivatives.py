@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
-from lib.infra.api_errors import ApiError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import NotFoundError, UnprocessableError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project import asset_trash
 from lib.project.asset_derivatives import ensure_derivative_table, find_derivative_name
@@ -154,8 +154,6 @@ def register_derivative_routes(
             raise HTTPException(status_code=404, detail=_t(not_found_key, name=entry_name)) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except HTTPException, ApiError:
-            raise
 
     @router.post(base)
     async def add_derivative(

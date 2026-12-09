@@ -34,14 +34,17 @@ def get_task_queue():
 
 async def _with_resource_refs(tasks: list[dict[str, Any]], translate: Callable[..., str]) -> list[dict[str, Any]]:
     """附上 ``resource_ref``：条目所属集的标题与播出位置，界面据此显示「标题 · S01」。"""
-    return await asyncio.to_thread(
-        with_episode_item_refs,
-        tasks,
-        id_field="resource_id",
-        ref_field="resource_ref",
-        projects=get_project_manager(),
-        translate=translate,
-    )
+
+    def _enrich() -> list[dict[str, Any]]:
+        return with_episode_item_refs(
+            tasks,
+            id_field="resource_id",
+            ref_field="resource_ref",
+            projects=get_project_manager(),
+            translate=translate,
+        )
+
+    return await asyncio.to_thread(_enrich)
 
 
 @router.get("/tasks/stats")

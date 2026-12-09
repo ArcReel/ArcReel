@@ -3,13 +3,19 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from lib.infra.app_data_dir import bind_app_data_dir
+import pytest
+
+from lib.infra.app_data_dir import app_data_dir, bind_app_data_dir
+from lib.infra.data_root_layout import DataRootLayout
+from lib.project import deleted_projects
 from lib.project.project_manager import (
     ProjectManager,
     ProjectManagerStore,
     bind_project_manager,
     get_project_manager,
 )
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.runtime_scope import bind_lib_runtime
 
 
 def _seed_project(root: Path, name: str = "demo") -> ProjectManager:
@@ -113,3 +119,41 @@ def test_project_manager_store_isolates_dual_data_roots_and_binding_scopes(tmp_p
                 assert get_project_manager() is explicit_pm
 
             assert get_project_manager() is pm_b
+
+
+async def test_cold_scope_get_project_manager_does_not_block_event_loop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lazy get_project_manager() on a cold runtime scope must not touch disk or block the event loop."""
+    cold_root = tmp_path / "cold-data-root"
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(cold_root))
+
+    with bind_lib_runtime():
+        manager = get_project_manager()
+        assert manager.data_root == cold_root.resolve()
+        assert not cold_root.exists()
+        assert app_data_dir() == cold_root.resolve()
+        assert cold_root.is_dir()
+
+
+def test_deleted_projects_move_out_creates_missing_projects_dir(tmp_path: Path) -> None:
+    """Restoring a valid tombstone into a fresh data root whose projects/ dir does not exist yet must succeed."""
+    import json
+
+    root = tmp_path / "fresh-root"
+    layout = DataRootLayout(root)
+    tombstone = "demo#deleted-20260401T120000Z"
+    tombstone_dir = layout.deleted_projects_dir / tombstone
+    tombstone_dir.mkdir(parents=True)
+    (tombstone_dir / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION, "title": "Demo"}),
+        encoding="utf-8",
+    )
+    assert not layout.projects_dir.exists()
+
+    restored = deleted_projects.move_out(layout, tombstone)
+
+    assert restored == layout.projects_dir / "demo"
+    assert restored.is_dir()
+    assert not tombstone_dir.exists()

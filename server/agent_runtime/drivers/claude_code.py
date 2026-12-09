@@ -400,6 +400,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._effective_permission_mode: PermissionMode = self.capabilities.resolve_permission_mode(
@@ -858,22 +859,23 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         return resp or None
 
     async def close(self, *, interrupt_first: bool = False) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if interrupt_first and self._process is not None and self._process.returncode is None:
-            await self._interrupt_best_effort(timeout_seconds=3.0)
+        async def _do_close() -> None:
+            try:
+                if interrupt_first and self._process is not None and self._process.returncode is None:
+                    await self._interrupt_best_effort(timeout_seconds=3.0)
 
-        await cancel_and_drain_tasks(list(self._control_tasks.values()))
-        self._control_tasks.clear()
+                await cancel_and_drain_tasks(list(self._control_tasks.values()))
+                self._control_tasks.clear()
 
-        await shutdown_subprocess(self._process, close_stdin_wait=3.0, terminate_grace=2.0)
-        await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+                await shutdown_subprocess(self._process, close_stdin_wait=3.0, terminate_grace=2.0)
+                await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            finally:
+                fail_pending_futures(self._pending_controls, EngineConnectionError("Claude Code session closed"))
+                self._event_queue.put_nowait(None)
+                await run_sync_transaction(self._cleanup_temp_dir)
+                await self._release_cli_lease()
 
-        fail_pending_futures(self._pending_controls, EngineConnectionError("Claude Code session closed"))
-        self._event_queue.put_nowait(None)
-        await run_sync_transaction(self._cleanup_temp_dir)
-        await self._release_cli_lease()
+        await self._run_close_once(_do_close)
 
 
 _terminate_process = terminate_subprocess

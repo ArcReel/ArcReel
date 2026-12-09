@@ -33,7 +33,7 @@ from lib.generation.generation_result import (
 )
 from lib.i18n import render_message
 from lib.i18n.display_names import DisplayNames
-from lib.infra.api_errors import ApiError, BadRequestError, ConflictError, NotFoundError
+from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.project.project_change_hints import project_change_source
@@ -864,5 +864,3 @@ async def upload_unit_video(
         raise HTTPException(status_code=404, detail=_t("ref_unit_not_found", unit_id=unit_id)) from exc
     except ScriptEditError as exc:
         raise HTTPException(status_code=400, detail=script_edit_detail(exc, _t)) from exc
-    except HTTPException, ApiError:
-        raise

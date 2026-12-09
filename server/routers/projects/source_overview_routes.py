@@ -34,19 +34,15 @@ from lib.infra.async_thread import (
 from lib.infra.json_io import domain_error_on_value_error
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import EmptySourceError, EpisodeScriptReboundError, get_project_manager
-from lib.project.project_migration_failure import UnsupportedProjectSchemaError
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers.episodes._episode_source_errors import episode_source_http_error
-from server.services.runtime import truncation_problem
-
-router = APIRouter()
-
 from server.routers.projects.schemas import (
     UpdateEpisodeRequest,
     UpdateEpisodeSourceRequest,
     UpdateOverviewRequest,
 )
+from server.services.runtime import truncation_problem
 
 router = APIRouter()
 
@@ -106,8 +102,6 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
             return {"success": True, "episode": {"episode": episode, "title": title}}
 
         return await run_sync_transaction(_sync)
-    except HTTPException, ApiError:
-        raise
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
 
@@ -141,8 +135,6 @@ async def update_episode_source(name: str, episode: int, req: UpdateEpisodeSourc
         return await run_sync_transaction(_sync)
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t, episode=episode) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.post("/projects/{name}/source", dependencies=[Depends(require_project_migration_ok)])
@@ -255,8 +247,6 @@ async def generate_overview(name: str, _t: Translator):
         raise BadRequestError("invalid_project_name", name=name) from e
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except HTTPException, ApiError:
-        raise
 
     def _provider_not_configured(exc: ValueError) -> BadRequestError:
         logger.warning("生成概述配置错误: name=%s (%s)", name, exc)
@@ -299,8 +289,6 @@ async def generate_overview(name: str, _t: Translator):
     except json.JSONDecodeError as exc:
         logger.exception("生成概述失败：项目数据损坏 name=%s", name)
         raise HTTPException(status_code=500, detail=_t("internal_server_error")) from exc
-    except HTTPException, ApiError, ModelNotInCatalogError, UnsupportedReasoningEffortError:
-        raise
 
 
 @router.patch("/projects/{name}/overview", dependencies=[Depends(require_project_migration_ok)])
@@ -332,5 +320,3 @@ async def update_overview(name: str, req: UpdateOverviewRequest, _t: Translator)
         return await run_sync_transaction(_sync)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except HTTPException, ApiError, UnsupportedProjectSchemaError:
-        raise

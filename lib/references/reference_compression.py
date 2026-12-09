@@ -203,7 +203,7 @@ def _try_read_image(source: Path) -> bytes | None:
                 img.seek(index)
                 img.load()
         return raw
-    except (OSError, ValueError, Image.DecompressionBombError, SyntaxError, TypeError) as exc:
+    except (OSError, ValueError, IndexError, EOFError, Image.DecompressionBombError, SyntaxError, TypeError) as exc:
         logger.debug("passthrough unreadable reference image %s: %s", source, exc)
         return None
 

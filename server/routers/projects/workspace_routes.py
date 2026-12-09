@@ -20,13 +20,12 @@ from lib.config.resolver import (
 )
 from lib.db import async_session_factory
 from lib.generation.video_request_facts import ResolutionOverride, VideoRequestFactsError
-from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import (
     run_sync_transaction,
 )
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.project_manager import get_project_manager
-from lib.project.project_migration_failure import UnsupportedProjectSchemaError
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from lib.workflow.workflow_state import (
     EpisodeNextSteps,
@@ -351,8 +350,6 @@ async def get_agent_profile_status(name: str, _t: Translator):
         return await asyncio.to_thread(_sync)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except ApiError:
-        raise
 
 
 @router.post("/projects/{name}/agent-profile/reset", dependencies=[Depends(require_project_migration_ok)])
@@ -374,8 +371,6 @@ async def reset_agent_profile(name: str, _t: Translator):
         return await run_sync_transaction(_sync)
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except ApiError, UnsupportedProjectSchemaError:
-        raise
 
 
 __all__ = [

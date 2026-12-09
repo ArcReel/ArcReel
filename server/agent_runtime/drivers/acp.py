@@ -762,6 +762,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._pending_rpc: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._suppressing_replay = False
         self._is_antigravity = False
         self._capabilities: EngineCapabilities = ACP_BASE_CAPABILITIES
@@ -1465,24 +1466,25 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         return None
 
     async def close(self, *, interrupt_first: bool = False) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if interrupt_first and self._process is not None and self._process.returncode is None:
-            await self._interrupt_best_effort(timeout_seconds=2.0)
+        async def _do_close() -> None:
+            try:
+                if interrupt_first and self._process is not None and self._process.returncode is None:
+                    await self._interrupt_best_effort(timeout_seconds=2.0)
 
-        await cancel_and_drain_tasks(list(self._incoming_tasks.values()))
-        self._incoming_tasks.clear()
+                await cancel_and_drain_tasks(list(self._incoming_tasks.values()))
+                self._incoming_tasks.clear()
 
-        await cancel_and_drain_tasks(list(self._turn_tasks))
-        self._turn_tasks.clear()
+                await cancel_and_drain_tasks(list(self._turn_tasks))
+                self._turn_tasks.clear()
 
-        await shutdown_subprocess(self._process, close_stdin_wait=2.0, terminate_grace=2.0)
-        await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+                await shutdown_subprocess(self._process, close_stdin_wait=2.0, terminate_grace=2.0)
+                await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            finally:
+                self._fail_pending_rpc(EngineConnectionError("ACP session closed"))
+                self._event_queue.put_nowait(None)
+                await self._release_cli_lease()
 
-        self._fail_pending_rpc(EngineConnectionError("ACP session closed"))
-        self._event_queue.put_nowait(None)
-        await self._release_cli_lease()
+        await self._run_close_once(_do_close)
 
 
 @dataclass

@@ -1819,6 +1819,7 @@ class ProjectArchiveImportRepairer:
 
     @contextmanager
     def _prepare_project_dir(self, staging_dir: Path, project_name: str) -> Generator[Path]:
+        self.project_manager.projects_dir.mkdir(parents=True, exist_ok=True)
         prepared_dir = self.project_manager.projects_dir / f".import-staging-{project_name}-{secrets.token_hex(4)}"
         try:
             shutil.move(str(staging_dir), str(prepared_dir))

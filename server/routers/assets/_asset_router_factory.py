@@ -23,7 +23,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from lib.generation.asset_admission import AssetTarget, asset_admission_locks, check_asset_write
-from lib.infra.api_errors import ApiError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import NotFoundError, UnprocessableError
 from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.material.project_media import collect_displaced_media
 from lib.project import asset_trash
@@ -263,8 +263,6 @@ def build_asset_router(
             raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except HTTPException:
-            raise
 
     @router.patch(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}")
     async def update_entry(
@@ -331,8 +329,6 @@ def build_asset_router(
             ) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except HTTPException, ApiError:
-            raise
 
     @router.post(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}/rename")
     async def rename_entry(
@@ -379,8 +375,6 @@ def build_asset_router(
         except ValueError as exc:
             logger.exception("资产重命名被校验拒绝")
             raise HTTPException(status_code=422, detail=_t("asset_rename_rejected", name=entry_name)) from exc
-        except HTTPException, ApiError:
-            raise
 
     if asset_type in MERGEABLE_ASSET_TYPES:
 
@@ -429,8 +423,6 @@ def build_asset_router(
             except ValueError as exc:
                 logger.exception("资产合并被校验拒绝")
                 raise HTTPException(status_code=422, detail=_t("asset_merge_rejected", name=entry_name)) from exc
-            except HTTPException, ApiError:
-                raise
 
     @router.delete(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}")
     async def delete_entry(project_name: str, entry_name: str, _t: Translator, dry_run: bool = False):
@@ -461,8 +453,6 @@ def build_asset_router(
             raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
-        except HTTPException, ApiError:
-            raise
 
     if spec.supports_derivatives:
         register_derivative_routes(router, spec=spec, not_found_key=keys["not_found"], pm_getter=pm_getter)

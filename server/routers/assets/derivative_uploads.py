@@ -14,7 +14,6 @@ import logging
 from fastapi import APIRouter, File, HTTPException, UploadFile
 
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
-from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.image_utils import normalize_storyboard_upload
 from lib.project.project_change_hints import project_change_source
@@ -78,5 +77,3 @@ async def upload_derivative_sheet(
 
     except UploadValidationError as e:
         raise HTTPException(status_code=e.status_code, detail=_t(e.key, **e.params)) from e
-    except HTTPException, ApiError:
-        raise

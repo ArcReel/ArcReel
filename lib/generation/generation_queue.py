@@ -296,7 +296,7 @@ async def reference_projection_for_queued_task(
     if project is None or not project_name or not script_file or not resource_id:
         return None
     try:
-        pm = get_project_manager()
+        pm = await asyncio.to_thread(get_project_manager)
         script = await run_sync_transaction(pm.load_script, project_name, str(script_file))
         project_path = await asyncio.to_thread(pm.get_project_path, project_name)
         unit = find_reference_unit(script, str(resource_id))
@@ -397,7 +397,7 @@ async def _derive_execution_model_for_enqueue(
 
         project: dict | None = None
         if project_name:
-            project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+            project = await asyncio.to_thread(lambda: get_project_manager().load_project(project_name))
 
         resolver = ConfigResolver(async_session_factory)
         if is_video:

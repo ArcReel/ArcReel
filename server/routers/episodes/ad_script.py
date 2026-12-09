@@ -5,6 +5,7 @@
 经任务事件呈现；结果直接写成正式脚本，不经过内容确认。附加指令只随本次提交，不保存。
 """
 
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter
@@ -65,7 +66,7 @@ async def generate_ad_script(
     ``regenerate`` 时已有正式脚本而未带（或带了过期的）``overwrite_revision`` 返回 409，诊断里的
     ``script_overwrite`` 列出将被移除的条目与产物、渲染好的 ``text`` 和认可令牌 ``revision``，不提交任务。
     """
-    pm = get_project_manager()
+    pm = await asyncio.to_thread(get_project_manager)
     outcome = await generate_episode_script(
         ToolRequest(
             GenerateEpisodeScriptRequest(

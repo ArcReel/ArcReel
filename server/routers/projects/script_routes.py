@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 logger = logging.getLogger(__name__)
 
 from lib.i18n import render_generation_input_error, render_message
-from lib.infra.api_errors import ApiError, BadRequestError, ConflictError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import (
     run_sync_transaction,
 )
@@ -30,11 +30,6 @@ from server.routers.episodes._script_edits import (
     require_script_edit_result,
     script_batch_status,
 )
-from server.services.admission.prompt_preview import ScriptItemNotFound, preview_item_prompts
-from server.services.project.episode_display import with_problem_locations
-
-router = APIRouter()
-
 from server.routers.projects.schemas import (
     InsertScriptItemRequest,
     MoveScriptItemRequest,
@@ -42,6 +37,8 @@ from server.routers.projects.schemas import (
     UpdateSegmentRequest,
     UpdateShotRequest,
 )
+from server.services.admission.prompt_preview import ScriptItemNotFound, preview_item_prompts
+from server.services.project.episode_display import with_problem_locations
 
 router = APIRouter()
 
@@ -110,8 +107,6 @@ async def get_script(name: str, script_file: str, request: Request, _t: Translat
                 content=None, headers={"Cache-Control": "no-store", "X-ArcReel-Script-Version": "missing"}
             )
         raise NotFoundError("script_not_found", name=script_file) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.post(
@@ -149,8 +144,6 @@ async def edit_script_batch(
             raise NotFoundError("project_not_found", name=name) from exc
         target = command.script or str(command.episode)
         raise NotFoundError("script_not_found", name=target) from exc
-    except ApiError:
-        raise
 
 
 @router.get(
@@ -272,8 +265,6 @@ async def insert_script_item(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.post(
@@ -333,8 +324,6 @@ async def remove_script_item(
         raise NotFoundError("script_not_found", name=script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.post(
@@ -373,8 +362,6 @@ async def move_script_item(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.patch("/projects/{name}/script-scenes/{scene_id}", dependencies=[Depends(require_project_migration_ok)])
@@ -444,8 +431,6 @@ async def update_scene(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 def _require_ad_script(script: dict, _t: Translator) -> list[dict]:
@@ -519,8 +504,6 @@ async def update_shot(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.patch("/projects/{name}/segments/{segment_id}", dependencies=[Depends(require_project_migration_ok)])
@@ -591,5 +574,3 @@ async def update_segment(
         raise NotFoundError("script_not_found", name=req.script_file) from exc
     except ValueError as exc:
         raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-    except HTTPException, ApiError:
-        raise

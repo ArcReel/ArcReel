@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from arcreel_market_core.endpoint_definition import definition_media_type
 from arcreel_market_core.video_backend_contract import (
     ProviderResponseStage,
@@ -449,12 +451,12 @@ class TrialRunManager:
             await task
         if run.status in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
             return False
-        for write in list(self._response_writes.get(run_id, ())):
-            try:
-                await write
-            except (OSError, asyncio.CancelledError, RuntimeError) as exc:
-                logger.debug("ignoring cancelled trial run response write failure run_id=%s: %s", run_id, exc)
         try:
+            for write in list(self._response_writes.get(run_id, ())):
+                try:
+                    await write
+                except (SQLAlchemyError, OSError, asyncio.CancelledError, RuntimeError, ValueError) as exc:
+                    logger.debug("ignoring cancelled trial run response write failure run_id=%s: %s", run_id, exc)
             if run.api_call_id is not None:
                 await self._ledger.resume_cancelled(call_id=run.api_call_id)
         finally:

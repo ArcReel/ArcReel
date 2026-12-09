@@ -322,7 +322,6 @@ def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
             proc = subprocess.run(
                 [shell, "-lc", 'printf "%s" "$PATH"'],
                 capture_output=True,
-                text=True,
                 timeout=2.5,
                 check=False,
                 env={
@@ -331,9 +330,10 @@ def get_login_shell_path(*, force_refresh: bool = False) -> str | None:
                     "PATH": os.environ.get("PATH", ""),
                 },
             )
-            if proc.returncode == 0 and proc.stdout.strip():
-                _LOGIN_SHELL_PATH_CACHE = proc.stdout.strip()
-        except (OSError, subprocess.SubprocessError) as exc:
+            stdout_text = proc.stdout.decode("utf-8", errors="replace").strip() if proc.stdout else ""
+            if proc.returncode == 0 and stdout_text:
+                _LOGIN_SHELL_PATH_CACHE = stdout_text
+        except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
             logger.debug("login shell PATH probe failed for %s: %s", shell, exc)
             _LOGIN_SHELL_PATH_CACHE = None
         return _LOGIN_SHELL_PATH_CACHE

@@ -686,37 +686,61 @@ class TestEventLogStore:
         assert [e["seq"] for e in entries] == list(range(8))
         assert {e["uuid"] for e in entries} == {f"u{i}" for i in range(8)}
 
-    async def test_append_retries_pk_conflict_even_without_literal_seq_in_message(
-        self, log_store: EventLogStore, monkeypatch
-    ):
+    @staticmethod
+    def _store_with_commit_faults(
+        base_store: EventLogStore,
+        *faults: BaseException | None,
+    ) -> tuple[EventLogStore, dict[str, int]]:
+        """Wrap the real session_factory so session.commit() injects DB-boundary faults into _append_once."""
+        from contextlib import asynccontextmanager
+
+        calls = {"n": 0}
+        remaining = list(faults)
+        base_factory = base_store._session_factory
+
+        class _FaultingSession:
+            def __init__(self, inner) -> None:
+                self._inner = inner
+
+            def __getattr__(self, name: str):
+                return getattr(self._inner, name)
+
+            async def commit(self) -> None:
+                calls["n"] += 1
+                fault = remaining.pop(0) if remaining else None
+                if fault is not None:
+                    await self._inner.rollback()
+                    raise fault
+                await self._inner.commit()
+
+        @asynccontextmanager
+        async def _factory():
+            async with base_factory() as session:
+                yield _FaultingSession(session)
+
+        return EventLogStore(session_factory=_factory, user_id=base_store._user_id), calls
+
+    async def test_append_retries_pk_conflict_even_without_literal_seq_in_message(self, log_store: EventLogStore):
         """seq 竞争判定不依赖错误信息字面包含 "seq"：驱动/配置不同,主键冲突的
         DETAIL 文案未必带这个词,只要不是 client_key 冲突就该按 seq 竞争重试
         （该表仅有 (session_id, seq) 主键与 client_key 唯一索引两个约束）。"""
         from sqlalchemy.exc import IntegrityError
 
-        calls = {"n": 0}
-        original_append_once = log_store.append_once
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError(
+                "INSERT INTO agent_session_event_log ...",
+                {},
+                Exception('duplicate key value violates unique constraint "agent_session_event_log_pkey"'),
+            ),
+        )
 
-        async def _flaky_append_once(session_id, entries, client_key):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise IntegrityError(
-                    "INSERT INTO agent_session_event_log ...",
-                    {},
-                    Exception('duplicate key value violates unique constraint "agent_session_event_log_pkey"'),
-                )
-            return await original_append_once(session_id, entries, client_key)
-
-        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
-
-        result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
+        result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
 
         assert calls["n"] == 2
         assert result[0]["uuid"] == "u1"
 
-    async def test_append_retries_seq_race_with_localized_pg_error_via_sqlstate(
-        self, log_store: EventLogStore, monkeypatch
-    ):
+    async def test_append_retries_seq_race_with_localized_pg_error_via_sqlstate(self, log_store: EventLogStore):
         """唯一约束冲突判定以 SQLSTATE 为准：PostgreSQL 错误文案随 lc_messages
         本地化，非英文环境下不含 "duplicate key"/"UNIQUE" 字样，子串匹配会把
         可重试的 seq 竞争误判为真实错误抛成 500。"""
@@ -726,24 +750,18 @@ class TestEventLogStore:
             "doppelter Schlüsselwert verletzt Unique-Constraint »agent_session_event_log_pkey«",
             sqlstate="23505",
         )
-        calls = {"n": 0}
-        original_append_once = log_store.append_once
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized),
+        )
 
-        async def _flaky_append_once(session_id, entries, client_key):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized)
-            return await original_append_once(session_id, entries, client_key)
-
-        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
-
-        result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
+        result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
 
         assert calls["n"] == 2
         assert result[0]["uuid"] == "u1"
 
     async def test_append_client_key_conflict_detected_by_constraint_name_when_localized(
-        self, log_store: EventLogStore, monkeypatch
+        self, log_store: EventLogStore
     ):
         """client_key 冲突判定优先用驱动暴露的约束名（不随 locale 翻译）：
         本地化文案下仍能走幂等短路，返回既有条目而非抛出。"""
@@ -757,19 +775,19 @@ class TestEventLogStore:
             sqlstate="23505",
             constraint_name="uq_agent_event_log_client_key",
         )
-
-        async def _conflicting_append_once(session_id, entries, client_key):
-            raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized)
-
-        monkeypatch.setattr(log_store, "append_once", _conflicting_append_once)
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized),
+        )
 
         retry = build_user_entry([{"type": "text", "text": "hi"}])
-        result = await log_store.append("s1", [retry], client_key="ck-1")
+        result = await faulty_store.append("s1", [retry], client_key="ck-1")
 
+        assert calls["n"] == 1
         assert result == [existing]
 
     async def test_append_client_key_conflict_detected_via_context_without_explicit_cause(
-        self, log_store: EventLogStore, monkeypatch
+        self, log_store: EventLogStore
     ):
         """约束名探测优先走 ``__cause__``，驱动异常仅隐式关联（无显式
         ``raise ... from``）时回退 ``__context__``：不因链路断裂漏判 client_key
@@ -785,14 +803,15 @@ class TestEventLogStore:
         )
         assert driver_error.__cause__ is None
 
-        async def _conflicting_append_once(session_id, entries, client_key):
-            raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error)
-
-        monkeypatch.setattr(log_store, "append_once", _conflicting_append_once)
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error),
+        )
 
         retry = build_user_entry([{"type": "text", "text": "hi"}])
-        result = await log_store.append("s1", [retry], client_key="ck-1")
+        result = await faulty_store.append("s1", [retry], client_key="ck-1")
 
+        assert calls["n"] == 1
         assert result == [existing]
 
     async def test_first_driver_attr_terminates_on_cyclic_exception_chain(self):
@@ -831,72 +850,57 @@ class TestEventLogStore:
         assert _is_client_key_violation(exc) is False
 
     async def test_append_seq_race_retries_when_client_key_absent_despite_false_positive_violation_check(
-        self, log_store: EventLogStore, monkeypatch
+        self, log_store: EventLogStore
     ):
         """本次调用未传 client_key 时，即便冲突文案把 client_key 判成命中，
         也应结构性排除 client_key 冲突分类——未传 client_key 的写入根本不可能
         撞上 client_key 唯一约束，不能让误判把普通 seq 竞争的重试关掉。"""
         from sqlalchemy.exc import IntegrityError
 
-        calls = {"n": 0}
-        original_append_once = log_store.append_once
         misleading = _FakeDriverError(
             "UNIQUE constraint failed: agent_session_event_log.client_key",
             sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY",
         )
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError("INSERT INTO agent_session_event_log ...", {}, misleading),
+        )
 
-        async def _flaky_append_once(session_id, entries, client_key):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, misleading)
-            return await original_append_once(session_id, entries, client_key)
-
-        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
-
-        result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
+        result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
 
         assert calls["n"] == 2
         assert result[0]["uuid"] == "u1"
 
-    async def test_append_raises_non_unique_integrity_error_without_retry(self, log_store: EventLogStore, monkeypatch):
+    async def test_append_raises_non_unique_integrity_error_without_retry(self, log_store: EventLogStore):
         """非唯一约束的 IntegrityError（如外键冲突 SQLSTATE 23503）不属于
         seq 竞争，应立即抛出而非重试。"""
         from sqlalchemy.exc import IntegrityError
 
-        calls = {"n": 0}
-
-        async def _failing_append_once(session_id, entries, client_key):
-            calls["n"] += 1
-            raise IntegrityError(
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError(
                 "INSERT INTO agent_session_event_log ...",
                 {},
                 _FakeDriverError("verletzt Fremdschlüssel-Constraint", sqlstate="23503"),
-            )
-
-        monkeypatch.setattr(log_store, "append_once", _failing_append_once)
+            ),
+        )
 
         with pytest.raises(IntegrityError):
-            await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
+            await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
         assert calls["n"] == 1
 
-    async def test_append_retries_seq_race_via_sqlite_errorname(self, log_store: EventLogStore, monkeypatch):
+    async def test_append_retries_seq_race_via_sqlite_errorname(self, log_store: EventLogStore):
         """SQLite 侧用 sqlite_errorname 判定（PRIMARYKEY/UNIQUE 两个扩展码都算），
         不依赖错误文案。"""
         from sqlalchemy.exc import IntegrityError
 
         driver_error = _FakeDriverError("constraint failed", sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY")
-        calls = {"n": 0}
-        original_append_once = log_store.append_once
+        faulty_store, calls = self._store_with_commit_faults(
+            log_store,
+            IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error),
+        )
 
-        async def _flaky_append_once(session_id, entries, client_key):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                raise IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error)
-            return await original_append_once(session_id, entries, client_key)
-
-        monkeypatch.setattr(log_store, "append_once", _flaky_append_once)
-
-        result = await log_store.append("s1", [{"type": "user", "uuid": "u1"}])
+        result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
 
         assert calls["n"] == 2
         assert result[0]["uuid"] == "u1"

@@ -12,7 +12,7 @@ from lib.episode.episode_management import EpisodeManagementError, create_episod
 from lib.episode.episode_source_commands import EpisodeSourceError
 from lib.episode.source_kinds import SourceKind
 from lib.generation.generation_queue import get_generation_queue
-from lib.infra.api_errors import ApiError, NotFoundError
+from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager
@@ -64,8 +64,6 @@ async def _run[T](name: str, _t: Translator, action: Callable[[ProjectManager], 
         raise HTTPException(status_code=_STATUS.get(exc.code, 409), detail=_t(f"episode_manage_{exc.code}")) from exc
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t, episode=episode) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.post("/projects/{name}/episodes", dependencies=[Depends(require_project_migration_ok)], status_code=201)

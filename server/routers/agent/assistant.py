@@ -546,8 +546,6 @@ async def list_entries(
         service = get_assistant_service()
         meta = await _validate_session_ownership(service, session_id, project_name, _t)
         return await service.list_session_entries(session_id, meta=meta, after_seq=after)
-    except HTTPException:
-        raise
     except CapabilityUnsupportedError as exc:
         raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
@@ -574,8 +572,6 @@ async def stream_entries(
     try:
         async for event in service.stream_entry_events(session_id, meta=meta, request=request, after_seq=cursor):
             yield event
-    except HTTPException:
-        raise
     except AgentStartupError as exc:
         detail = agent_startup_failure_detail(
             exc,
@@ -593,8 +589,6 @@ async def interrupt_session(project_name: str, session_id: str, _t: Translator):
         service = get_assistant_service()
         meta = await _validate_session_ownership(service, session_id, project_name, _t)
         return await service.interrupt_session(session_id, meta=meta)
-    except HTTPException:
-        raise
     except CapabilityUnsupportedError as exc:
         raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
@@ -701,8 +695,6 @@ async def answer_question(
             answers=req.answers,
             meta=meta,
         )
-    except HTTPException:
-        raise
     except CapabilityUnsupportedError as exc:
         raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
@@ -729,8 +721,6 @@ async def respond_approval(
             resolution=ApprovalResolution(decision=req.decision, feedback=req.feedback),
             meta=meta,
         )
-    except HTTPException:
-        raise
     except CapabilityUnsupportedError as exc:
         raise _capability_unsupported(exc) from exc
     except FileNotFoundError as exc:
@@ -751,5 +741,3 @@ async def list_skills(project_name: str, _t: Translator):
         return {"skills": skills}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
-    except HTTPException:
-        raise

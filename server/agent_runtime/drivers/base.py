@@ -5,11 +5,12 @@ import contextlib
 import json
 import logging
 import shutil
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
 from lib.agent.cli_lifecycle import CliLease
+from lib.infra.async_thread import run_noninterruptible_async
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
@@ -65,12 +66,19 @@ async def shutdown_subprocess(
 
 
 async def cancel_and_drain_tasks(tasks: Iterable[asyncio.Task[Any] | None]) -> None:
-    """Cancel pending background tasks and await their completion without propagating cancellation."""
+    """Cancel pending background tasks, await completion, and retrieve exceptions from already-done tasks."""
     active: list[asyncio.Task[Any]] = []
     for task in tasks:
-        if task is not None and not task.done():
-            task.cancel()
-            active.append(task)
+        if task is None:
+            continue
+        if task.done():
+            if not task.cancelled():
+                exc = task.exception()
+                if exc is not None:
+                    logger.debug("drained failed background task %s: %s", task.get_name(), exc)
+            continue
+        task.cancel()
+        active.append(task)
     if active:
         await asyncio.gather(*active, return_exceptions=True)
 
@@ -104,7 +112,12 @@ async def probe_cli_version(
         async with asyncio.timeout(timeout_seconds):
             out, err = await proc.communicate()
     except TimeoutError:
-        await terminate_subprocess(proc)
+        await run_noninterruptible_async(terminate_subprocess(proc))
+        return None
+    except BaseException:
+        await run_noninterruptible_async(terminate_subprocess(proc))
+        raise
+    if proc.returncode != 0:
         return None
     text = (out or err).decode("utf-8", errors="replace").strip()
     return text.splitlines()[0].strip() if text else None
@@ -126,6 +139,25 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
     _event_queue: asyncio.Queue[dict[str, Any] | BaseException | None]
     _closed: bool
     _temp_dir: Path | None
+    _close_task: asyncio.Task[None] | None
+
+    @staticmethod
+    def _consume_close_task_exception(task: asyncio.Task[None]) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.debug("background session teardown raised: %s", exc)
+
+    async def _run_close_once(self, close_impl: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        """Run teardown once in a shielded task so caller cancellation never strands leases, temp dirs, or sentinels."""
+        task = getattr(self, "_close_task", None)
+        if task is None:
+            self._closed = True
+            task = asyncio.create_task(close_impl())
+            task.add_done_callback(self._consume_close_task_exception)
+            self._close_task = task
+        await asyncio.shield(task)
 
     async def _write_json_line(self, payload: Mapping[str, Any]) -> None:
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
@@ -157,7 +189,7 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
                     logger.debug("%s stderr: %s", self.stderr_log_prefix, redact_diagnostic_text(line))
         except asyncio.CancelledError:
             raise
-        except OSError:
+        except OSError, ValueError:
             logger.debug("%s stderr reader exited", self.stderr_log_prefix, exc_info=True)
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:

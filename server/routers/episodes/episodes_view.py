@@ -41,7 +41,7 @@ from lib.episode.source_file_changes import (
     replace_whole_source_file,
 )
 from lib.episode.source_kinds import SourceKind
-from lib.infra.api_errors import ApiError, NotFoundError
+from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager, get_project_manager
@@ -135,8 +135,6 @@ async def adopt_source_file(name: str, filename: str, req: AdoptSourceFileReques
         return await run_sync_transaction(_sync)
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t, episode=req.episode, filename=filename) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 class _ManualSplitBase(BaseModel):
@@ -244,8 +242,6 @@ async def manual_split(name: str, req: ManualSplitRequest, _t: Translator) -> di
         raise HTTPException(
             status_code=_MANUAL_SPLIT_STATUS.get(exc.code, 409), detail=_t(f"manual_split_{exc.code}")
         ) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 class SetSourceFileKindRequest(BaseModel):
@@ -283,8 +279,6 @@ async def set_source_file_kind(
         return await run_sync_transaction(_sync)
     except EpisodeSourceError as exc:
         raise episode_source_http_error(exc, _t, filename=filename) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 class _SourceFileChangeBase(BaseModel):
@@ -329,8 +323,6 @@ async def _run_source_file_change(
         return await run_sync_transaction(_sync)
     except SourceFileChangeError as exc:
         raise source_file_change_http_error(exc, _t) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.put(

@@ -191,6 +191,7 @@ def _read_book(archive: _Archive) -> list[tuple[str | None, bytes]]:
             LookupError,
             ValueError,
             OSError,
+            RuntimeError,
             zipfile.BadZipFile,
             zlib.error,
         ) as exc:

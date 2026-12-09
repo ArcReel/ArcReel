@@ -424,3 +424,125 @@ async def test_root_delegated_child_allows_every_declared_arcreel_tool(monkeypat
         monkeypatch, tmp_path, role="general", permission_mode="full-access", tool_names=tool_names
     )
     assert behaviors == dict.fromkeys(tool_names, "allow")
+
+
+async def test_probe_cli_version_reaps_process_on_cancellation_and_ignores_nonzero_exit(monkeypatch):
+    from server.agent_runtime.drivers.base import probe_cli_version
+
+    waiting = WaitingProcess()
+
+    async def spawn_waiting(*_args, **_kwargs):
+        return waiting
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_waiting)
+    task = asyncio.create_task(probe_cli_version(sys.executable, {}))
+    async with asyncio.timeout(3):
+        await waiting.entered.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert waiting.reaped.is_set()
+
+    class _FailingVersionProc:
+        returncode = 1
+
+        async def communicate(self):
+            return b"", b"Error: unknown option --version\n"
+
+    async def spawn_failing(*_args, **_kwargs):
+        return _FailingVersionProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn_failing)
+    assert await probe_cli_version(sys.executable, {}) is None
+
+
+async def test_session_close_cancellation_still_completes_teardown_and_releases_lease(monkeypatch, tmp_path):
+    from lib.agent.cli_lifecycle import CliLeaseManager
+    from server.agent_runtime.cli_manager import CliLifecycleManager
+
+    leases = CliLeaseManager(data_root=tmp_path)
+    cli_manager = CliLifecycleManager(data_root=tmp_path, leases=leases)
+    lease = leases.acquire(
+        engine_kind="claude_code", executable_path=sys.executable, session_id="s-cancel", version="1.0.0"
+    )
+    temp_dir = tmp_path / "session-temp"
+    temp_dir.mkdir()
+
+    wait_entered = asyncio.Event()
+    allow_exit = asyncio.Event()
+
+    class _SlowExitProc:
+        def __init__(self):
+            self.returncode = None
+            self.stdin = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            self.returncode = -9
+            allow_exit.set()
+
+        async def wait(self):
+            wait_entered.set()
+            await allow_exit.wait()
+            self.returncode = 0
+            return 0
+
+    spec = EngineSessionSpec(
+        session_id="s-cancel",
+        project_name="p",
+        data_root=tmp_path,
+        project_cwd=tmp_path,
+        user_id="u",
+    )
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=sys.executable, cli_manager=cli_manager, limits_cache={})
+    handle._process = _SlowExitProc()
+    handle._cli_lease = lease
+    handle._temp_dir = temp_dir
+
+    close_task = asyncio.create_task(handle.close())
+    async with asyncio.timeout(3):
+        await wait_entered.wait()
+        close_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await close_task
+        allow_exit.set()
+        await handle.close()
+
+    assert not temp_dir.exists()
+    assert not leases.active_versions("claude_code")
+    assert [event async for event in handle.events()] == []
+
+
+async def test_overlong_stderr_line_and_done_failed_task_drain_cleanly(tmp_path):
+    from server.agent_runtime.drivers.base import cancel_and_drain_tasks
+
+    spec = EngineSessionSpec(
+        session_id="s-stderr",
+        project_name="p",
+        data_root=tmp_path,
+        project_cwd=tmp_path,
+        user_id="u",
+    )
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=sys.executable, limits_cache={})
+    stderr = asyncio.StreamReader(limit=64)
+    stderr.feed_data(b"x" * 256)
+    stderr.feed_eof()
+
+    class _StderrOnlyProc:
+        def __init__(self, stream: asyncio.StreamReader):
+            self.stderr = stream
+
+    handle._process = _StderrOnlyProc(stderr)
+    await handle._read_stderr()
+
+    async def _fail() -> None:
+        raise RuntimeError("background boom")
+
+    failed_task = asyncio.create_task(_fail())
+    await asyncio.sleep(0)
+    assert failed_task.done()
+    await cancel_and_drain_tasks([failed_task])

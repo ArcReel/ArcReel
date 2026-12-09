@@ -642,7 +642,7 @@ class EventLogStore:
             return []
         for attempt in range(_MAX_APPEND_RETRY):
             try:
-                return await self.append_once(session_id, entries, client_key)
+                return await self._append_once(session_id, entries, client_key)
             except IntegrityError as exc:
                 unique_violation = _is_unique_violation(exc)
                 client_key_conflict = unique_violation and client_key is not None and _is_client_key_violation(exc)
@@ -658,7 +658,7 @@ class EventLogStore:
                 await asyncio.sleep(delay)
         raise RuntimeError("unreachable")  # pragma: no cover
 
-    async def append_once(
+    async def _append_once(
         self,
         session_id: str,
         entries: list[dict[str, Any]],

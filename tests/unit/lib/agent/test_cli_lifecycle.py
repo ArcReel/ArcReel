@@ -495,3 +495,25 @@ def test_windows_global_npm_prefix_requires_matching_install_directory(tmp_path,
         assert resolved.update_command == (
             ("npm", "install", "-g", "--prefix", str(prefix), "@openai/codex@latest") if path == binary else None
         )
+
+
+def test_login_shell_path_decodes_non_utf8_stderr_without_raising(monkeypatch):
+    import subprocess
+
+    from lib.agent import cli_lifecycle
+
+    monkeypatch.setattr(cli_lifecycle.platform, "system", lambda: "Darwin")
+    monkeypatch.setenv("SHELL", "/bin/zsh")
+
+    def fake_run(*_args, **kwargs):
+        assert not kwargs.get("text")
+        assert kwargs.get("encoding") is None
+        return subprocess.CompletedProcess(
+            args=["/bin/zsh", "-lc", 'printf "%s" "$PATH"'],
+            returncode=0,
+            stdout=b"/opt/homebrew/bin:/usr/bin\n",
+            stderr=b"\xff\xfe non-utf8 rc noise\n",
+        )
+
+    monkeypatch.setattr(cli_lifecycle.subprocess, "run", fake_run)
+    assert cli_lifecycle.get_login_shell_path(force_refresh=True) == "/opt/homebrew/bin:/usr/bin"

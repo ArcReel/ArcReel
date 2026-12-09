@@ -17,7 +17,7 @@ from lib.config.resolver import (
     normalize_project_text_reasoning_effort,
 )
 from lib.db import async_session_factory
-from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError, UnprocessableError
+from lib.infra.api_errors import BadRequestError, NotFoundError, UnprocessableError
 from lib.infra.async_thread import (
     run_noninterruptible_async,
     run_sync_transaction,
@@ -28,7 +28,6 @@ from lib.project import deleted_projects
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
-from lib.project.project_migration_failure import UnsupportedProjectSchemaError
 from lib.prompts.style_templates import is_known_template, resolve_template_prompt
 from lib.script.script_references import annotate_derivative_references
 from lib.speech.narration_config import (
@@ -325,8 +324,6 @@ async def create_project(
     except ValueError as e:
         logger.warning("创建项目参数错误: name=%s (%s)", req.name or req.title, e)
         raise BadRequestError("project_config_invalid") from e
-    except HTTPException, ApiError:
-        raise
 
 
 @router.get("/projects/{name}")
@@ -388,8 +385,6 @@ async def get_project(
         return {**result, "project": {**project, "status": project_status_payload(summary, project, _t)}}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.patch("/projects/{name}", dependencies=[Depends(require_project_migration_ok)])
@@ -415,8 +410,6 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
         if exc.diagnostic is not None:
             raise
         raise HTTPException(status_code=exc.status_code, detail=_t(exc.key, **exc.params)) from exc
-    except HTTPException, ApiError, ModelNotInCatalogError, UnsupportedProjectSchemaError:
-        raise
 
 
 @router.delete("/projects/{name}")
@@ -436,8 +429,6 @@ async def delete_project(name: str, _t: Translator):
         return {"success": True, "message": _t("project_deleted", name=name)}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
-    except HTTPException, ApiError:
-        raise
 
 
 @router.get("/deleted-projects")

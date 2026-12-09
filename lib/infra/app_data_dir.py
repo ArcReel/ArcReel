@@ -25,7 +25,7 @@ from lib.infra.env_init import PROJECT_ROOT
 _ENV_KEYS: tuple[str, ...] = ("ARCREEL_DATA_DIR", "AI_ANIME_PROJECTS")
 
 
-def _resolve_from_env(project_root: Path) -> Path:
+def _configured_path_from_env(project_root: Path) -> Path:
     for env_key in _ENV_KEYS:
         raw = os.environ.get(env_key, "").strip()
         if not raw:
@@ -33,11 +33,8 @@ def _resolve_from_env(project_root: Path) -> Path:
         path = Path(raw)
         if not path.is_absolute():
             path = project_root / path
-        path.mkdir(parents=True, exist_ok=True)
-        return path.resolve()
-    default = (project_root / "projects").resolve()
-    default.mkdir(parents=True, exist_ok=True)
-    return default
+        return path
+    return project_root / "projects"
 
 
 class AppDataDirStore:
@@ -57,17 +54,19 @@ class AppDataDirStore:
             path.mkdir(parents=True, exist_ok=True)
             self._cached_path = path.resolve()
 
-    def resolve(self, *, project_root: Path | None = None) -> Path:
+    def resolve(self, *, project_root: Path | None = None, create: bool = True) -> Path:
         root = PROJECT_ROOT if project_root is None else project_root
         with self._lock:
             if self._cached_path is not None:
                 return self._cached_path
             if self._explicit_dir is not None:
                 path = self._explicit_dir if self._explicit_dir.is_absolute() else root / self._explicit_dir
-                path.mkdir(parents=True, exist_ok=True)
-                self._cached_path = path.resolve()
             else:
-                self._cached_path = _resolve_from_env(root)
+                path = _configured_path_from_env(root)
+            if not create:
+                return path.resolve()
+            path.mkdir(parents=True, exist_ok=True)
+            self._cached_path = path.resolve()
             return self._cached_path
 
 
