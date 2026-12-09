@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cn } from "cn";
 import { ChevronLeft } from "lucide-react";
 
 import { TruncatedText } from "@/components/shared/TruncatedText";
@@ -10,12 +11,18 @@ interface PageHeaderProps {
   subtitle?: string;
   children?: ReactNode;
   actions?: ReactNode;
+  wrapOnNarrow?: boolean;
 }
 
-export function PageHeader({ back, title, subtitle, children, actions }: PageHeaderProps) {
+export function PageHeader({ back, title, subtitle, children, actions, wrapOnNarrow = false }: PageHeaderProps) {
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border pr-6 pl-3 xl:pr-8">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+    <header
+      className={cn(
+        "flex h-14 shrink-0 items-center gap-3 border-b border-border pr-6 pl-3 xl:pr-8",
+        wrapOnNarrow && "max-lg:h-auto max-lg:flex-wrap max-lg:gap-2 max-lg:py-2",
+      )}
+    >
+      <div className={cn("flex min-w-0 flex-1 items-center gap-3", wrapOnNarrow && "max-lg:basis-full")}>
         {back && (
           <>
             <Button variant="ghost" onClick={back.onClick}>
@@ -33,7 +40,16 @@ export function PageHeader({ back, title, subtitle, children, actions }: PageHea
         {subtitle && <TruncatedText text={subtitle} className="text-sm text-muted-foreground" />}
         {children}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && (
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-2",
+            wrapOnNarrow && "max-lg:min-w-0 max-lg:basis-full max-lg:flex-wrap",
+          )}
+        >
+          {actions}
+        </div>
+      )}
     </header>
   );
 }

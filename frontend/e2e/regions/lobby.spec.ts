@@ -251,6 +251,27 @@ defineRegionScenarios("项目大厅", [
 
 defineViewportContracts("项目大厅", [
   {
+    name: "手机窄屏下大厅搜索、筛选与主要操作可达",
+    viewport: { width: 320, height: 720 },
+    path: LOBBY_PATH,
+    api: MANY,
+    ready: manyReady,
+    act: async (page) => {
+      const search = page.getByRole("searchbox", { name: "搜索项目" });
+      await expect(search).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "导入 ZIP…" })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "新建项目" })).toBeInViewport({ ratio: 1 });
+      await search.fill("短片 6");
+      await expect(projectList(page).getByRole("listitem")).toHaveCount(1);
+      await search.clear();
+      await manyReady(page);
+      const filters = page.getByRole("group", { name: "按进度筛选" });
+      await expect(filters).toBeInViewport({ ratio: 1 });
+      await filters.getByRole("button", { name: /制作中/ }).click();
+      await expect(projectList(page).getByRole("listitem")).toHaveCount(6);
+    },
+  },
+  {
     name: "宽屏下项目卡网格排成八列",
     viewport: { width: 2560, height: 1440 },
     path: LOBBY_PATH,

@@ -13,6 +13,7 @@ export function LobbyToolbar({ filter, onFilterChange, counts }: LobbyToolbarPro
   return (
     <div className="sticky top-0 z-sticky flex items-center gap-3 border-b border-border bg-background py-2">
       <ToggleGroup
+        className="max-w-full flex-wrap"
         aria-label={t("lobby_filter_label")}
         size="sm"
         value={[filter]}
