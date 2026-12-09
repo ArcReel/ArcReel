@@ -304,7 +304,7 @@ def _probe_acp_registry_entry(
 
 @router.get("/acp/registry", response_model=AcpRegistryResponse, dependencies=[Depends(reject_embedded_agent)])
 async def list_acp_registry(cli_paths: InstanceCliPaths) -> AcpRegistryResponse:
-    data_root = DataRootLayout.current().root
+    data_root = (await asyncio.to_thread(DataRootLayout.current)).root
     explicit_acp = cli_paths.get("acp")
     entries = list_acp_registry_entries()
     probes = await asyncio.gather(
@@ -542,13 +542,14 @@ def _validate_cli_path_sync(
     *,
     cli_args: list[str] | None,
     allow_bare_command: bool,
-    data_root: Path,
+    data_root: Path | None = None,
 ) -> None:
     if not allow_bare_command and not Path(cleaned).expanduser().is_absolute():
         raise CliPathInvalidError(f"CLI path must be absolute: {cleaned!r}", message_key="cli_path_absolute")
+    resolved_root = data_root if data_root is not None else DataRootLayout.current().root
     validate_literal_argv(
         [cleaned, *(cli_args or [])],
-        data_root=data_root,
+        data_root=resolved_root,
         require_exists=False,
     )
 
@@ -583,7 +584,6 @@ async def _validated_connection_cli_path(
             cleaned,
             cli_args=cli_args,
             allow_bare_command=allow_bare_command,
-            data_root=DataRootLayout.current().root,
         )
     return cleaned
 

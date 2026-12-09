@@ -651,7 +651,7 @@ ROOT_FIXTURE_PATCHED = {
     "lib.catalog.query": frozenset({"factory_snapshot"}),
     "lib.catalog.lifecycle": frozenset({"utc_today"}),
 }
-ROOT_FIXTURE_PATCHED_EXEMPT = frozenset({Path("tests/unit/lib/catalog/test_factory_snapshot.py")})
+ROOT_FIXTURE_PATCHED_EXEMPT = frozenset({Path("tests/integration/lib/catalog/test_factory_snapshot.py")})
 
 
 def _dotted_name(node: ast.expr) -> str | None:

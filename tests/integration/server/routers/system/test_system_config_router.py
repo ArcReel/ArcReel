@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
-from lib.catalog.query import factory_snapshot
+from lib.catalog import query as catalog_query
 from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
@@ -79,7 +79,7 @@ async def test_get_system_config_options_reflect_ready_providers_and_hide_discon
     db_factory, monkeypatch, tmp_path
 ):
     bind_session_factory(monkeypatch, db_factory)
-    data = with_entry_changes(factory_snapshot(), "gemini-vertex", "veo-3.1-generate-001", discontinued=True)
+    data = with_entry_changes(catalog_query.factory_snapshot(), "gemini-vertex", "veo-3.1-generate-001", discontinued=True)
     install_catalog(monkeypatch, data)
     sa_path = tmp_path / "vertex-sa.json"
     sa_path.write_text('{"type":"service_account","project_id":"p"}', encoding="utf-8")

@@ -89,7 +89,9 @@ def test_comfyui_capability_and_audio_derivation():
     with_audio = comfyui_endpoint_definition()
     with_audio["workflow"]["20"] = {"class_type": "VHS_VideoCombine", "inputs": {"audio": ["21", 0]}}
     with_audio["bindings"]["output"] = [{"node": "20", "class_type": "VHS_VideoCombine"}]
-    audio_caps = endpoint_spec_from_row(_row(with_audio)).video_caps_for_model("m", None)  # type: ignore[misc]
+    audio_spec = endpoint_spec_from_row(_row(with_audio))
+    assert audio_spec.video_caps_for_model is not None
+    audio_caps = audio_spec.video_caps_for_model("m", None)
     assert audio_caps.audio_track is VideoAudioMode.ALWAYS_ON
     assert audio_caps.audio_track_for_route("r2v") is VideoAudioMode.ALWAYS_ON
 
