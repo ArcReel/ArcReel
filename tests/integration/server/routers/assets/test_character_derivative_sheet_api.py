@@ -27,7 +27,7 @@ from server.routers.assets import characters
 from server.routers.generation import generate
 from server.routers.projects import versions
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_generation_queue, use_image_read_bucket
+from tests.fakes import use_generation_queue, use_image_read_bucket, use_project_manager
 from tests.integration.server.derivative_sheet_support import (
     RESULT_IMAGE_RGB,
     read_project_json,
@@ -48,8 +48,7 @@ def _client(monkeypatch, pm, bound_db_factory) -> tuple[TestClient, GenerationQu
         return builtin_image_snapshot("dashscope", "qwen-image-2.0")
 
     queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
-    for module in (characters, generate, versions):
-        monkeypatch.setattr(module, "get_project_manager", lambda: pm)
+    use_project_manager(monkeypatch, pm)
     use_image_read_bucket(monkeypatch, _read_bucket)
     use_generation_queue(monkeypatch, queue)
     app = FastAPI()

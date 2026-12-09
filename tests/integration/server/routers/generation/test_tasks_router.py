@@ -51,7 +51,6 @@ def _build_app(
     monkeypatch.setattr(tasks_router, "get_task_queue", lambda: queue)
     if pm is not None:
         use_project_manager(monkeypatch, pm)
-        monkeypatch.setattr(tasks_router, "get_project_manager", lambda: pm)
     app = FastAPI()
     app.state.generation_worker = worker
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
