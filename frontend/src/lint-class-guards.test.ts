@@ -21,8 +21,6 @@ async function guardReports(code: string, filePath: string) {
 }
 
 const literalFixture = (className: string) => `export const cls = ${JSON.stringify(className)};\n`;
-const templateFixture = (className: string) =>
-  `export const cls = (extra: string) => \`${className} \${extra}\`;\n`;
 
 const SOURCE_FILES = [
   "src/lint-fixture/Fixture.tsx",
@@ -138,29 +136,38 @@ describe("类名守卫", () => {
     await eslint.calculateConfigForFile("src/lint-fixture/Fixture.tsx");
   }, 60_000);
 
-  it("reports motion and scroll violations across literal and template strings, and allows safe classes", async () => {
-    const baseFile = "src/lint-fixture/Fixture.tsx";
-    for (const [guard, className] of VIOLATIONS) {
-      expect(await guardReports(literalFixture(className), baseFile)).toContainEqual(
-        expect.stringContaining(GUARD_MESSAGE[guard]),
-      );
-      expect(await guardReports(templateFixture(className), baseFile)).toContainEqual(
-        expect.stringContaining(GUARD_MESSAGE[guard]),
-      );
-    }
+  describe.each(SOURCE_FILES)("%s 的全部守卫与 @shadcn/lint", (filePath) => {
+    it("按所在配置块拦截动效/滚动/丢弃刷新/布局守卫并放行白名单类名", async () => {
+      const violationLines = [
+        ...VIOLATIONS.map(([, cls], i) => `export const vl${i} = ${JSON.stringify(cls)};`),
+        ...VIOLATIONS.map(([, cls], i) => `export const vt${i} = (extra: string) => \`${cls} \${extra}\`;`),
+      ];
+      const [violationResult] = await eslint.lintText(`${violationLines.join("\n")}\n`, { filePath });
+      const byLine = new Map<number, string[]>();
+      for (const msg of violationResult.messages) {
+        if (msg.ruleId !== "no-restricted-syntax") continue;
+        const list = byLine.get(msg.line) ?? [];
+        list.push(msg.message);
+        byLine.set(msg.line, list);
+      }
+      VIOLATIONS.forEach(([guard, cls], idx) => {
+        expect(byLine.get(idx + 1) ?? [], `${filePath} literal ${cls}`).toContainEqual(
+          expect.stringContaining(GUARD_MESSAGE[guard]),
+        );
+        expect(byLine.get(VIOLATIONS.length + idx + 1) ?? [], `${filePath} template ${cls}`).toContainEqual(
+          expect.stringContaining(GUARD_MESSAGE[guard]),
+        );
+      });
 
-    const allowedLiteral = ALLOWED.map((c, i) => `export const a${i} = ${JSON.stringify(c)};`).join("\n");
-    const allowedTemplate = ALLOWED.map((c, i) => `export const t${i} = (x: string) => \`${c} \${x}\`;`).join("\n");
-    expect(await guardReports(`${allowedLiteral}\n${allowedTemplate}\n`, baseFile)).toEqual([]);
+      const allowedLiteral = ALLOWED.map((c, i) => `export const a${i} = ${JSON.stringify(c)};`).join("\n");
+      const allowedTemplate = ALLOWED.map((c, i) => `export const t${i} = (x: string) => \`${c} \${x}\`;`).join("\n");
+      expect(await guardReports(`${allowedLiteral}\n${allowedTemplate}\n`, filePath)).toEqual([]);
 
-    const refreshCode = `declare const store: { refreshProject(): Promise<void> };\nstore.refreshProject();\n`;
-    expect(await guardReports(refreshCode, baseFile)).toEqual([
-      expect.stringContaining("不要丢弃 refreshProject 的结算值"),
-    ]);
-  });
+      const refreshCode = `declare const store: { refreshProject(): Promise<void> };\nstore.refreshProject();\n`;
+      expect(await guardReports(refreshCode, filePath)).toEqual([
+        expect.stringContaining("不要丢弃 refreshProject 的结算值"),
+      ]);
 
-  describe.each(SOURCE_FILES)("%s 的布局守卫与 @shadcn/lint", (filePath) => {
-    it("按所在配置块生效或放宽所有布局守卫并报出原始调色板", async () => {
       for (const guard of ALL_LAYOUT_GUARDS) {
         const { code, message } = LAYOUT_GUARDS[guard];
         const reported = (await guardReports(code, filePath)).some((m) => m.includes(message));

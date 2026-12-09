@@ -20,15 +20,23 @@ vi.mock("../timeline/ShotSplitView", () => ({
     onMoveShot,
     onInsertShot,
     onRemoveShot,
+    durationEndpointFixed,
   }: {
     onGenerateVideo?: (segmentId: string) => void;
     onGenerateStoryboard?: (segmentId: string) => void;
     onMoveShot?: (shotId: string, afterId: string | null) => Promise<boolean>;
     onInsertShot?: (afterId: string | null) => Promise<boolean>;
     onRemoveShot?: (itemId: string) => Promise<boolean>;
+    durationEndpointFixed?: boolean;
   }) => (
     <>
-      <button type="button" onClick={() => onGenerateVideo?.("SEG-1")}>generate-video</button>
+      <button
+        type="button"
+        data-duration-endpoint-fixed={durationEndpointFixed ? "yes" : "no"}
+        onClick={() => onGenerateVideo?.("SEG-1")}
+      >
+        generate-video
+      </button>
       <button type="button" onClick={() => onGenerateStoryboard?.("SEG-2")}>generate-storyboard</button>
       <button type="button" onClick={() => void onInsertShot?.("SEG-1")}>insert</button>
       <button type="button" onClick={() => void onMoveShot?.("SEG-2", null)}>move</button>
@@ -115,5 +123,27 @@ describe("GridImageToVideoCanvas", () => {
     expect(onMoveShot).toHaveBeenCalledWith("SEG-2", null, "scripts/episode_1.json");
     expect(onRemoveShot).toHaveBeenCalledWith("SEG-1", "scripts/episode_1.json");
     expect(onGenerateStoryboard).toHaveBeenCalledWith("SEG-2", "scripts/episode_1.json");
+  });
+
+  it("forwards durationEndpointFixed to grid shot controls", () => {
+    const { rerender } = render(
+      <GridImageToVideoCanvas
+        {...BOARD}
+        projectName="demo" episode={1} hasDraft episodeScript={makeScript()}
+        scriptFile="scripts/episode_1.json" projectData={makeProjectData()}
+        durationEndpointFixed
+      />,
+    );
+    expect(screen.getByRole("button", { name: "generate-video" })).toHaveAttribute("data-duration-endpoint-fixed", "yes");
+
+    rerender(
+      <GridImageToVideoCanvas
+        {...BOARD}
+        projectName="demo" episode={1} hasDraft episodeScript={makeScript()}
+        scriptFile="scripts/episode_1.json" projectData={makeProjectData()}
+        durationEndpointFixed={false}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "generate-video" })).toHaveAttribute("data-duration-endpoint-fixed", "no");
   });
 });

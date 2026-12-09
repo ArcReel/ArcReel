@@ -149,6 +149,9 @@ describe("ShotList 稳定 ID 展示与搜索", () => {
       makeNarrationSegment({ segment_id: "E1S02", pending_authoring: true }),
       makeNarrationSegment({ segment_id: "E1S03", pending_authoring: false }),
     ]);
-    expect(screen.getAllByText("待编写")).toHaveLength(1);
+    const items = screen.getAllByRole("listitem");
+    expect(within(items[0]).queryByText("待编写")).not.toBeInTheDocument();
+    expect(within(items[1]).getByText("待编写")).toBeInTheDocument();
+    expect(within(items[2]).queryByText("待编写")).not.toBeInTheDocument();
   });
 });

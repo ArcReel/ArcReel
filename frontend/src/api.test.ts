@@ -319,6 +319,8 @@ describe("API", () => {
       const requestSpy = vi.spyOn(apiTransport, "request").mockResolvedValue({ task: { task_id: "t1", status: "failed" } } as never);
       const { signal } = new AbortController();
 
+      await API.generateVideo("demo", "seg-1", "vid", "episode_1.json");
+      await API.generateVideo("demo", "seg-1", "vid", "episode_1.json", 8);
       await API.getWorkspace("a b", { episodes: [3, 1, 3], signal });
       await API.getWorkspace("a b", { includeEpisodes: false });
       await API.previewProjectAssetDeletion("demo", "character", "Hero");
@@ -333,6 +335,8 @@ describe("API", () => {
 
       expect(unwrapped).toMatchObject({ task_id: "t1", status: "failed" });
       expect(requestSpy.mock.calls).toEqual([
+        ["/projects/demo/generate/video/seg-1", { method: "POST", body: JSON.stringify({ prompt: "vid", script_file: "episode_1.json", duration_seconds: 4 }) }],
+        ["/projects/demo/generate/video/seg-1", { method: "POST", body: JSON.stringify({ prompt: "vid", script_file: "episode_1.json", duration_seconds: 8 }) }],
         ["/projects/a%20b/workspace?episodes=1&episodes=3", { signal }],
         ["/projects/a%20b/workspace?include_episodes=false", { signal: undefined }],
         ["/projects/demo/characters/Hero?dry_run=true", { method: "DELETE", signal: undefined }],
@@ -413,20 +417,50 @@ describe("API", () => {
       expect(API.getGlobalAssetUrl("regular/path.png")).toBeNull();
     });
 
-    it("handles 204 void on deleteReferenceVideoUnit and sends no query string on precheck/cost-estimate", async () => {
+    it("serializes reference-video unit/batch admission and preview payloads, handles 204 delete, and sends no query string on precheck/cost-estimate", async () => {
       const fetchMock = vi
         .fn()
+        .mockResolvedValueOnce(new Response(JSON.stringify({ task_id: "t-1", deduped: false }), { status: 202 }))
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ decision: "admitted", task_ids: ["t-1"], units: [], deduped: false }), { status: 200 }),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ decision: "admitted", units: [], skipped_unit_ids: [], estimated_cost: null, unpriced_count: 0 }),
+            { status: 200 },
+          ),
+        )
         .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }))
         .mockResolvedValueOnce(new Response(JSON.stringify({}), { status: 200 }))
         .mockResolvedValueOnce(new Response(null, { status: 204 }));
       vi.stubGlobal("fetch", fetchMock);
 
+      const unitRes = await API.generateReferenceVideoUnit("proj", 1, "E1U1", {
+        confirmed_request_duration_seconds: 12,
+      });
+      const batchRes = await API.generateReferenceVideoBatch("proj", 1, {
+        unit_ids: ["E1U1", "E1U2"],
+        confirmed_request_durations: { E1U1: 8 },
+      });
+      const previewRes = await API.previewReferenceVideoBatch("proj", 1, { unit_ids: ["E1U1"] });
       await API.precheckReferenceVideoDuration("proj", 1, "E1U1");
       await API.getCostEstimate("proj");
       await expect(API.deleteReferenceVideoUnit("proj", 1, "E1U1")).resolves.toBeUndefined();
 
-      expect(fetchMock.mock.calls[0][0]).toMatch(/\/units\/E1U1\/duration-precheck$/);
-      expect(fetchMock.mock.calls[1][0]).toMatch(/\/cost-estimate$/);
+      expect(unitRes.task_id).toBe("t-1");
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ confirmed_request_duration_seconds: 12 });
+      expect(batchRes.decision).toBe("admitted");
+      expect(fetchMock.mock.calls[1][0]).toContain("/projects/proj/reference-videos/episodes/1/units/generate-batch");
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({
+        unit_ids: ["E1U1", "E1U2"],
+        confirmed_request_durations: { E1U1: 8 },
+      });
+      expect(previewRes.unpriced_count).toBe(0);
+      expect(fetchMock.mock.calls[2][0]).toContain("/projects/proj/reference-videos/episodes/1/units/generate-batch/preview");
+      expect(fetchMock.mock.calls[2][1].method).toBe("POST");
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body as string)).toEqual({ unit_ids: ["E1U1"] });
+      expect(fetchMock.mock.calls[3][0]).toMatch(/\/units\/E1U1\/duration-precheck$/);
+      expect(fetchMock.mock.calls[4][0]).toMatch(/\/cost-estimate$/);
     });
   });
 
@@ -522,7 +556,11 @@ describe("API", () => {
             detail: "导入包校验失败",
             errors: ["缺少 project.json"],
             warnings: ["extra"],
-            diagnostics: { blocking: [{ code: "validation_error", message: "缺少 project.json" }], auto_fixable: [], warnings: [] },
+            diagnostics: {
+              blocking: [{ code: "validation_error", message: "缺少 project.json" }],
+              auto_fixable: [{ code: "missing_clues_field", message: "segments[0]: 补全缺失字段 clues_in_segment" }],
+              warnings: [{ code: "validation_warning", message: "发现未识别的附加文件/目录：extra" }],
+            },
           },
         }))
         .mockResolvedValueOnce(mockResponse({
@@ -553,6 +591,11 @@ describe("API", () => {
         message: "导入包校验失败",
         errors: ["缺少 project.json"],
         warnings: ["extra"],
+        diagnostics: {
+          blocking: [{ code: "validation_error", message: "缺少 project.json" }],
+          auto_fixable: [{ code: "missing_clues_field", message: "segments[0]: 补全缺失字段 clues_in_segment" }],
+          warnings: [{ code: "validation_warning", message: "发现未识别的附加文件/目录：extra" }],
+        },
       });
       await expect(API.importProject(file)).rejects.toMatchObject({ status: 409, conflict_project_name: "demo" });
       await expect(API.importProject(file)).rejects.toMatchObject({
@@ -617,17 +660,24 @@ describe("API", () => {
         expect((fetchMock.mock.calls[0][1].headers as Headers).get("Authorization")).toBe("Bearer session token");
 
         const start = new File(["start"], "start.png", { type: "image/png" });
+        const end = new File(["end"], "end.png", { type: "image/png" });
         const ref1 = new File(["ref1"], "ref1.png", { type: "image/png" });
         const ref2 = new File(["ref2"], "ref2.png", { type: "image/png" });
         const audio = new File(["audio"], "voice.wav", { type: "audio/wav" });
         const payload = { definition: {}, parameters: { model: "demo" } };
 
-        await API.createTrialRun(payload, { start_image: [start], reference_images: [ref1, ref2], reference_audio_files: [audio] });
+        await API.createTrialRun(payload, {
+          start_image: [start],
+          end_image: [end],
+          reference_images: [ref1, ref2],
+          reference_audio_files: [audio],
+        });
 
         const options = fetchMock.mock.calls[1][1] as RequestInit;
         const form = options.body as FormData;
         expect(JSON.parse(String(form.get("payload")))).toEqual(payload);
         expect(form.getAll("start_image")).toEqual([start]);
+        expect(form.getAll("end_image")).toEqual([end]);
         expect(form.getAll("reference_images")).toEqual([ref1, ref2]);
         expect(form.getAll("reference_audio_files")).toEqual([audio]);
         expect((options.headers as Headers).has("Content-Type")).toBe(false);
