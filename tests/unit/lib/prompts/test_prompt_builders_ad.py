@@ -3,7 +3,7 @@
 import pytest
 
 from lib.prompts import prompt_builders_ad as ad_prompts
-from lib.prompts.prompt_builders_ad import _shot_duration_constraint, build_ad_prompt, nearest_ad_tier
+from lib.prompts.prompt_builders_ad import build_ad_prompt, nearest_ad_tier
 from lib.speech.speech_rate import speech_rate_units_per_second
 
 
@@ -112,9 +112,9 @@ class TestGenericFallback:
 
 class TestDurationConstraint:
     def test_storyboard_path_enumerates_supported_durations(self):
-        constraint = _shot_duration_constraint("storyboard", [17, 23])
-        assert "17" in constraint
-        assert "23" in constraint
+        prompt = _build(generation_mode="storyboard", supported_durations=[17, 23])
+        assert "17" in prompt
+        assert "23" in prompt
 
     def test_storyboard_path_requires_supported_durations(self):
         with pytest.raises(ValueError, match=r"storyboard 路径必须提供 supported_durations"):
@@ -122,7 +122,7 @@ class TestDurationConstraint:
 
     def test_reference_path_cannot_use_storyboard_prompt(self):
         with pytest.raises(ValueError, match="build_ad_reference_prompt"):
-            _shot_duration_constraint("reference_video", None)
+            _build(generation_mode="reference_video", supported_durations=None)
 
     def test_reference_prompt_injects_structural_duration_range(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(ad_prompts, "REFERENCE_UNIT_DURATION_RANGE", (7, 91))

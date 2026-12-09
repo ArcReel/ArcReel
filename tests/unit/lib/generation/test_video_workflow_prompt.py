@@ -14,10 +14,10 @@ import pytest
 from lib.agent.profile_manifest import VALID_CONTENT_MODES, resolve_profile_files_for_mode
 from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE, BatchAdmissionDecision
 from lib.generation.generation_result import (
-    _TASK_FAILURE_ACTIONS,
     GenerationItemState,
     GenerationProblemCode,
 )
+from lib.generation.task_failure import FAILURE_CODE_KEYS
 from lib.workflow.workflow_rules import WORKFLOW_RULES
 from lib.workflow.workflow_state import WorkflowActionType, WorkflowTarget
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
@@ -169,7 +169,7 @@ def test_preexisting_tasks_use_bounded_plan_polling() -> None:
 
 def test_profile_names_no_retired_narrated_video_code() -> None:
     for code in RETIRED_NARRATED_VIDEO_CODES:
-        assert code not in _TASK_FAILURE_ACTIONS
+        assert code not in FAILURE_CODE_KEYS
     content = "\n".join(
         path.read_text(encoding="utf-8") for path in PROFILE.rglob("*") if path.suffix in {".json", ".md", ".py"}
     )

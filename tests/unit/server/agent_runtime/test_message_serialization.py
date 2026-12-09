@@ -1,17 +1,12 @@
-"""Unit tests for message serialization pure functions.
-
-These feed SDK-message data directly to the module functions without
-constructing a SessionManager instance.
-"""
+"""Unit tests for message serialization pure functions."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import pytest
 from pydantic import BaseModel
 
 from server.agent_runtime.message_serialization import (
-    MESSAGE_TYPE_MAP,
-    TASK_MESSAGE_SUBTYPES,
     build_runtime_status_message,
     infer_message_type,
     message_to_dict,
@@ -20,154 +15,97 @@ from server.agent_runtime.message_serialization import (
 
 
 class TextBlock(BaseModel):
-    """Mock SDK TextBlock."""
-
     type: str = "text"
     text: str
 
 
 class ContentMessage(BaseModel):
-    """Mock SDK message with nested content blocks."""
-
     type: str = "assistant"
     content: list[TextBlock]
 
 
 @dataclass
 class DataclassBlock:
-    """Dataclass to test __dict__ serialization."""
-
     kind: str
     value: str
 
 
-class TestSerializeValue:
-    def test_serialize_primitives(self):
-        assert serialize_value(None) is None
-        assert serialize_value(True)
-        assert serialize_value(42) == 42
-        assert serialize_value(3.14) == 3.14
-        assert serialize_value("hello") == "hello"
+class _SlotsObj:
+    __slots__ = ()
 
-    def test_serialize_dict(self):
-        data = {"key": "value", "nested": {"a": 1}}
-        result = serialize_value(data)
-        assert result == {"key": "value", "nested": {"a": 1}}
+    def __str__(self):
+        return "custom-string"
 
-    def test_serialize_list(self):
-        data = [1, "two", {"three": 3}]
-        result = serialize_value(data)
-        assert result == [1, "two", {"three": 3}]
 
-    def test_serialize_pydantic_model(self):
-        block = TextBlock(text="Hello world")
-        result = serialize_value(block)
-        assert result == {"type": "text", "text": "Hello world"}
+class _Event(BaseModel):
+    ts: datetime
 
-    def test_serialize_nested_pydantic(self):
-        """Test nested Pydantic models are fully serialized."""
-        msg = ContentMessage(
-            content=[
-                TextBlock(text="First block"),
-                TextBlock(text="Second block"),
-            ]
-        )
-        result = serialize_value(msg)
 
-        assert isinstance(result, dict)
-        assert result["type"] == "assistant"
-        assert isinstance(result["content"], list)
-        assert len(result["content"]) == 2
-        assert result["content"][0] == {"type": "text", "text": "First block"}
-        assert result["content"][1] == {"type": "text", "text": "Second block"}
-
-    def test_serialize_dataclass(self):
-        block = DataclassBlock(kind="text", value="content")
-        result = serialize_value(block)
-        assert result == {"kind": "text", "value": "content"}
-
-    def test_serialize_pydantic_with_json_mode_types(self):
-        """Pydantic dump must go through mode='json' (datetime → ISO string)."""
-
-        class Event(BaseModel):
-            ts: datetime
-
-        ts = datetime(2026, 4, 19, 12, 0, 0, tzinfo=UTC)
-        result = serialize_value(Event(ts=ts))
-        assert result == {"ts": "2026-04-19T12:00:00Z"}
-
-    def test_serialize_unknown_object_to_string(self):
-        """Objects without model_dump or __dict__ are converted to string."""
-
-        class CustomObj:
-            __slots__ = ()
-
-            def __str__(self):
-                return "custom-string"
-
-            def __repr__(self):
-                return "custom-string"
-
-        result = serialize_value(CustomObj())
-        assert result == "custom-string"
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, None),
+        (True, True),
+        (42, 42),
+        (3.14, 3.14),
+        ("hello", "hello"),
+        ({"key": "value", "nested": {"a": 1}}, {"key": "value", "nested": {"a": 1}}),
+        ([1, "two", {"three": 3}], [1, "two", {"three": 3}]),
+        (TextBlock(text="Hello world"), {"type": "text", "text": "Hello world"}),
+        (
+            ContentMessage(content=[TextBlock(text="First"), TextBlock(text="Second")]),
+            {"type": "assistant", "content": [{"type": "text", "text": "First"}, {"type": "text", "text": "Second"}]},
+        ),
+        (DataclassBlock(kind="text", value="content"), {"kind": "text", "value": "content"}),
+        (_Event(ts=datetime(2026, 4, 19, 12, 0, 0, tzinfo=UTC)), {"ts": "2026-04-19T12:00:00Z"}),
+        (_SlotsObj(), "custom-string"),
+    ],
+)
+def test_serialize_value(raw, expected):
+    assert serialize_value(raw) == expected
 
 
 class UserMessage:
-    """Mock SDK message whose class name drives type inference."""
-
     def __init__(self, content):
         self.content = content
 
 
 class TaskStartedMessage:
-    """Mock SDK typed-task message whose class name drives subtype injection."""
-
     def __init__(self, info):
         self.info = info
 
 
-class TestInferMessageType:
-    def test_message_type_map_includes_task_messages(self):
-        """TaskMessage subclasses map to 'system' type."""
-        assert MESSAGE_TYPE_MAP["TaskStartedMessage"] == "system"
-        assert MESSAGE_TYPE_MAP["TaskProgressMessage"] == "system"
-        assert MESSAGE_TYPE_MAP["TaskNotificationMessage"] == "system"
-
-    def test_task_message_subtypes(self):
-        """TaskMessage subtypes are correctly defined."""
-        assert TASK_MESSAGE_SUBTYPES["TaskStartedMessage"] == "task_started"
-        assert TASK_MESSAGE_SUBTYPES["TaskProgressMessage"] == "task_progress"
-        assert TASK_MESSAGE_SUBTYPES["TaskNotificationMessage"] == "task_notification"
-
-    def test_infer_returns_none_for_unknown_class(self):
-        assert infer_message_type(object()) is None
+class TaskProgressMessage:
+    def __init__(self, info):
+        self.info = info
 
 
-class TestMessageToDict:
-    def test_infers_type_from_class_name(self):
-        result = message_to_dict(UserMessage("hi"))
-        assert result == {"content": "hi", "type": "user"}
+class TaskNotificationMessage:
+    def __init__(self, info):
+        self.info = info
 
-    def test_injects_task_subtype(self):
-        result = message_to_dict(TaskStartedMessage("x"))
+
+def test_infer_and_convert_message_to_dict():
+    assert infer_message_type(object()) is None
+    assert message_to_dict(UserMessage("hi")) == {"content": "hi", "type": "user"}
+    assert message_to_dict({"type": "custom", "value": 1}) == {"type": "custom", "value": 1}
+
+    for cls, subtype in [
+        (TaskStartedMessage, "task_started"),
+        (TaskProgressMessage, "task_progress"),
+        (TaskNotificationMessage, "task_notification"),
+    ]:
+        result = message_to_dict(cls("x"))
         assert result["type"] == "system"
-        assert result["subtype"] == "task_started"
-
-    def test_preserves_existing_type(self):
-        result = message_to_dict({"type": "custom", "value": 1})
-        assert result == {"type": "custom", "value": 1}
+        assert result["subtype"] == subtype
 
 
-class TestBuildRuntimeStatusMessage:
-    def test_error_status(self):
-        status = build_runtime_status_message("error", "s1")
-        assert status["type"] == "runtime_status"
-        assert status["is_error"] is True
-        assert status["status"] == "error"
-        assert status["subtype"] == "error"
-        assert status["session_id"] == "s1"
-        assert status["uuid"].startswith("runtime-status-")
-
-    def test_non_error_status(self):
-        status = build_runtime_status_message("idle", "s2")
-        assert status["is_error"] is False
+@pytest.mark.parametrize(("status", "is_error"), [("error", True), ("idle", False)])
+def test_build_runtime_status_message(status: str, is_error: bool):
+    msg = build_runtime_status_message(status, "s1")
+    assert msg["type"] == "runtime_status"
+    assert msg["is_error"] is is_error
+    assert msg["status"] == status
+    assert msg["subtype"] == status
+    assert msg["session_id"] == "s1"
+    assert msg["uuid"].startswith("runtime-status-")

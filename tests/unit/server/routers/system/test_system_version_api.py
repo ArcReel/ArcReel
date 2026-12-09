@@ -14,7 +14,6 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.dependencies import get_config_service
 from server.http.i18n import get_translator
 from server.routers.system import system_config
-from server.routers.system.system_config import _parse_version
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
 from tests.http_capture import capture_http
@@ -105,44 +104,30 @@ class TestSystemVersionApi:
         assert body["update_check_error"] == "检查更新失败，请稍后重试"
         assert "502" not in body["update_check_error"]
 
-    def test_handles_v_prefixed_tag_as_semver(self):
-        app = _make_app()
+    @pytest.mark.parametrize(
+        ("local_ver", "remote_tag", "expected_has_update"),
+        [
+            ("0.9.0", "v0.9.0", False),
+            ("0.9.9", "v0.10.0", True),
+            ("0.10.0", "v0.10.0-rc1", False),
+            ("0.10.0", "v0.10.0.post1", True),
+            ("0.9.0", "v1.0.0a1", True),
+            ("0.9.0", "weird", False),
+            ("0.9.0", "", False),
+            ("0.9.0", "v", False),
+        ],
+    )
+    def test_semver_comparison_and_unparseable_tags(self, local_ver: str, remote_tag: str, expected_has_update: bool):
+        """常见 release tag、预发布与非法 tag 均不报错，按 semver 判定 has_update。"""
+        app = _make_app(lambda: local_ver)
         with capture_http() as http:
-            http.get(_GITHUB_LATEST).respond(json=_release_body("0.9.0"))
+            http.get(_GITHUB_LATEST).respond(json={"tag_name": remote_tag, "name": remote_tag})
             with TestClient(app) as client:
                 resp = client.get("/api/v1/system/version")
 
         assert resp.status_code == 200
         body = resp.json()
-        assert body["latest"]["version"] == "0.9.0"
-        assert body["has_update"] is False
-        assert body["update_check_error"] is None
-
-    def test_handles_prerelease_tag_without_error(self):
-        """GitHub 真实场景：v0.10.0-rc1 这类 tag 不应触发 update_check_error。"""
-        app = _make_app(lambda: "0.10.0")
-        with capture_http() as http:
-            http.get(_GITHUB_LATEST).respond(json=_release_body("0.10.0-rc1"))
-            with TestClient(app) as client:
-                resp = client.get("/api/v1/system/version")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["has_update"] is False
-        assert body["update_check_error"] is None
-
-    def test_invalid_remote_version_does_not_break_endpoint(self):
-        """远端 tag 解析失败时退化为 has_update=False，不报错。"""
-        app = _make_app()
-        with capture_http() as http:
-            http.get(_GITHUB_LATEST).respond(json={"tag_name": "weird", "name": "weird"})
-            with TestClient(app) as client:
-                resp = client.get("/api/v1/system/version")
-
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["latest"]["version"] == "weird"
-        assert body["has_update"] is False
+        assert body["has_update"] is expected_has_update
         assert body["update_check_error"] is None
 
     def test_returns_500_when_local_version_cannot_be_read(self):
@@ -178,18 +163,8 @@ class TestLoadAppVersion:
 
 
 class TestGetLatestReleaseCache:
-    async def test_cache_hit_within_ttl_skips_http_call(self):
-        """5 分钟 TTL 内重复调用应只命中 HTTP 一次。"""
-        with capture_http(assert_all_called=True) as http:
-            route = http.get(_GITHUB_LATEST).respond(json=_release_body("0.9.1"))
-            first = await system_config._get_latest_release()
-            second = await system_config._get_latest_release()
-
-        assert first == second
-        assert route.call_count == 1
-
     def test_cached_endpoint_response_preserves_fetched_at(self):
-        """端到端：连续两次调用 /system/version 时 checked_at 不变（缓存命中）。"""
+        """端到端：连续两次调用 /system/version 时只命中 HTTP 一次，checked_at 不变。"""
         app = _make_app()
         with capture_http(assert_all_called=True) as http:
             route = http.get(_GITHUB_LATEST).respond(json=_release_body("0.9.1"))
@@ -211,11 +186,7 @@ class TestGetLatestReleaseCache:
         assert second_at > first_at
 
     async def test_status_error_message_drops_query_credentials(self):
-        """4xx 抛的是脱敏后的 HTTPStatusError：请求 URL 上的查询串不进异常消息。
-
-        用跟随重定向的客户端把失败请求引到带签名查询串的下游地址，构造出「失败的那一条请求
-        URL 带着凭证」：裸 raise_for_status 会把整条 URL 写进消息，端点再把它记进 warning 日志。
-        """
+        """4xx 抛的是脱敏后的 HTTPStatusError：请求 URL 上的查询串不进异常消息。"""
         leaky = "https://objects.githubusercontent.com/release?api_key=sk-leaked-gh"
         with capture_http(assert_all_called=True) as http:
             http.get(_GITHUB_LATEST).respond(status_code=302, headers={"Location": leaky})
@@ -228,40 +199,15 @@ class TestGetLatestReleaseCache:
         assert str(exc_info.value) == "401 response for https://objects.githubusercontent.com/release"
         assert exc_info.value.response.status_code == 401
 
-    async def test_http_error_is_not_cached(self):
+    def test_http_error_is_not_cached(self):
         """失败响应不写缓存，下一次调用仍然出站重试。"""
+        app = _make_app()
         with capture_http(assert_all_called=True) as http:
             route = http.get(_GITHUB_LATEST).respond(status_code=500)
-            for _ in range(2):
-                with pytest.raises(httpx2.HTTPStatusError):
-                    await system_config._get_latest_release()
+            with TestClient(app) as client:
+                for _ in range(2):
+                    resp = client.get("/api/v1/system/version")
+                    assert resp.status_code == 200
+                    assert resp.json()["latest"] is None
 
         assert route.call_count == 2
-
-
-class TestParseVersion:
-    @pytest.mark.parametrize(
-        ("raw", "is_valid"),
-        [
-            ("0.9.0", True),
-            ("v0.10.0", True),
-            ("0.10.0", True),
-            ("v1.0.0a1", True),
-            ("0.10.0-rc1", True),
-            ("0.10.0.post1", True),
-            ("invalid", False),
-            ("", False),
-            ("v", False),
-        ],
-    )
-    def test_accepts_realistic_tags(self, raw: str, is_valid: bool):
-        result = _parse_version(raw)
-        if is_valid:
-            assert result is not None, f"expected {raw!r} to parse"
-        else:
-            assert result is None, f"expected {raw!r} to be rejected"
-
-    def test_orders_versions_correctly(self):
-        assert _parse_version("0.10.0") > _parse_version("0.9.9")
-        assert _parse_version("v0.10.0") == _parse_version("0.10.0")
-        assert _parse_version("0.10.0-rc1") < _parse_version("0.10.0")

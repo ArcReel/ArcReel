@@ -3,27 +3,30 @@ import ast
 import pytest
 
 from lib.i18n import MESSAGES, SUPPORTED_LOCALES
-from scripts.audit_capability_codes import _static_str_choices, audit, scan_tree
+from scripts.audit_capability_codes import audit, scan_tree
 
 
 @pytest.mark.parametrize(
-    ("expr", "expected"),
+    ("expr", "expected_codes", "expected_dynamic"),
     [
-        ('"video_duration_invalid"', ["video_duration_invalid"]),
-        ('"a" if cond else "b"', ["a", "b"]),
-        ('"a" if cond else dynamic_code', None),
-        ('dynamic_code if cond else "b"', None),
-        ("dynamic_code", None),
-        ('CODES["a"]', None),
-        ('f"video_{suffix}"', None),
+        ('"video_duration_invalid"', ["video_duration_invalid"], 0),
+        ('"a" if cond else "b"', ["a", "b"], 0),
+        ('"a" if cond else dynamic_code', [], 1),
+        ('dynamic_code if cond else "b"', [], 1),
+        ("dynamic_code", [], 1),
+        ('CODES["a"]', [], 1),
+        ('f"video_{suffix}"', [], 1),
     ],
 )
-def test_static_code_enumeration_rejects_partially_dynamic_expressions(expr, expected):
+def test_static_code_enumeration_rejects_partially_dynamic_expressions(expr, expected_codes, expected_dynamic):
     """只有整个表达式的取值都能穷举时才算字面量，混了动态分支一律记为不可扫描。
 
     条件表达式里但凡有一支是变量，动态那支产出的未登记 code 就绕过了两道漂移守卫。
     """
-    assert _static_str_choices(ast.parse(expr, mode="eval").body) == expected
+    sites = scan_tree(ast.parse(f"VideoCapabilityError({expr})"), "synthetic.py")
+
+    assert sorted(sites.codes) == sorted(expected_codes)
+    assert len(sites.dynamic) == expected_dynamic
 
 
 @pytest.mark.parametrize(

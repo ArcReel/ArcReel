@@ -51,49 +51,30 @@ class TestShouldRetry:
         assert should_retry(ValueError("bad"), BASE_RETRYABLE_ERRORS) is False
         assert should_retry(RuntimeError("crash"), BASE_RETRYABLE_ERRORS) is False
 
-    def test_string_pattern_429(self):
-        exc = RuntimeError("Error code: 429 - rate limited")
-        assert should_retry(exc, ()) is True
-
-    def test_string_pattern_500(self):
-        exc = RuntimeError("HTTP 500 Internal Server Error")
-        assert should_retry(exc, ()) is True
-
-    def test_string_pattern_503(self):
-        exc = RuntimeError("503 Service Unavailable")
-        assert should_retry(exc, ()) is True
-
-    def test_string_pattern_resource_exhausted(self):
-        exc = RuntimeError("RESOURCE_EXHAUSTED: quota exceeded")
-        assert should_retry(exc, ()) is True
+    @pytest.mark.parametrize(
+        ("message", "expected"),
+        [
+            ("Error code: 429 - rate limited", True),
+            ("HTTP 500 Internal Server Error", True),
+            ("502 Bad Gateway", True),
+            ("503 Service Unavailable", True),
+            ("504 Gateway Timeout", True),
+            ("RESOURCE_EXHAUSTED: quota exceeded", True),
+            ("Internal Server Error", True),
+            ("InternalServerError", True),
+            ("Service Unavailable", True),
+            ("Connection timed out", True),
+            ("read timeout", True),
+            ("httpx2.ReadTimeout", True),
+            ("Invalid API key", False),
+        ],
+    )
+    def test_string_pattern_matching(self, message: str, expected: bool):
+        assert should_retry(RuntimeError(message), ()) is expected
 
     def test_all_patterns_covered(self):
         for pattern in RETRYABLE_STATUS_PATTERNS:
-            exc = RuntimeError(f"Error: {pattern}")
-            assert should_retry(exc, ()) is True, f"Pattern '{pattern}' not detected"
-
-    def test_string_pattern_502(self):
-        exc = RuntimeError("502 Bad Gateway")
-        assert should_retry(exc, ()) is True
-
-    def test_string_pattern_504(self):
-        exc = RuntimeError("504 Gateway Timeout")
-        assert should_retry(exc, ()) is True
-
-    def test_case_insensitive_matching(self):
-        assert should_retry(RuntimeError("RESOURCE_EXHAUSTED: quota"), ()) is True
-        assert should_retry(RuntimeError("Internal Server Error"), ()) is True
-        assert should_retry(RuntimeError("InternalServerError"), ()) is True
-        assert should_retry(RuntimeError("Service Unavailable"), ()) is True
-
-    def test_timeout_patterns(self):
-        assert should_retry(RuntimeError("Connection timed out"), ()) is True
-        assert should_retry(RuntimeError("read timeout"), ()) is True
-        assert should_retry(RuntimeError("httpx2.ReadTimeout"), ()) is True
-
-    def test_unrelated_error_message(self):
-        exc = RuntimeError("Invalid API key")
-        assert should_retry(exc, ()) is False
+            assert should_retry(RuntimeError(f"Error: {pattern}"), ()) is True, f"Pattern '{pattern}' not detected"
 
     def test_custom_retryable_errors(self):
         class MyError(Exception):

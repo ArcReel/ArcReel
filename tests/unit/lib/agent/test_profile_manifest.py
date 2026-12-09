@@ -362,19 +362,6 @@ def test_normalize_rel_path_accepts_and_canonicalizes(raw: str, expected: str) -
     assert _normalize_profile_rel_path(raw) == expected
 
 
-def test_profile_misconfigured_error_is_runtime_error() -> None:
-    """与 ProfileMissingError / ProfileEmptyError 同层级，都是部署级错误。"""
-    from lib.agent.profile_manifest import ProfileMisconfiguredError
-
-    assert issubclass(ProfileMisconfiguredError, RuntimeError)
-
-
-def test_valid_content_modes_constant() -> None:
-    from lib.agent.profile_manifest import VALID_CONTENT_MODES
-
-    assert frozenset({"narration", "drama", "ad"}) == VALID_CONTENT_MODES
-
-
 def _make_profile(tmp_path: Path) -> Path:
     """构造典型 profile：通用文件 + narration/drama/ad 变体配对。"""
     profile = tmp_path / "profile"

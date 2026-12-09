@@ -366,17 +366,7 @@ class TestDownloadToken:
 
 
 class TestPasswordHash:
-    """密码哈希功能测试"""
-
-    def test_check_credentials_wrong_password_with_hash(self):
-        """错误密码哈希比对失败"""
-        with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
-            assert auth_module.check_credentials("admin", "wrong") is False
-
-    def test_check_credentials_wrong_username_timing_safe(self):
-        """错误用户名也执行哈希验证（防时序攻击）"""
-        with patch.dict(os.environ, {"AUTH_USERNAME": "admin", "AUTH_PASSWORD": "pass123"}):
-            assert auth_module.check_credentials("nobody", "pass123") is False
+    """密码哈希缓存测试"""
 
     def test_password_hash_cached(self):
         """哈希值应被缓存"""

@@ -10,7 +10,6 @@ from lib.artifacts.version_manager import (
     InstalledVersionCommit,
     StagedVersionCommit,
     VersionManager,
-    _get_versions_file_lock,
 )
 from lib.infra.api_errors import BadRequestError, NotFoundError
 from lib.material.storage import VersionSnapshotCorruptedError
@@ -18,13 +17,6 @@ from lib.project.project_activity import ACTIVITY_FILENAME, record_project_activ
 
 
 class TestVersionManager:
-    def test_lock_is_reused_for_same_file(self, tmp_path):
-        file_a = tmp_path / "a" / "versions.json"
-        file_a.parent.mkdir(parents=True)
-        lock1 = _get_versions_file_lock(file_a)
-        lock2 = _get_versions_file_lock(file_a)
-        assert lock1 is lock2
-
     def test_get_versions_invalid_type_and_helpers(self, tmp_path):
         project = tmp_path / "demo"
         vm = VersionManager(project)

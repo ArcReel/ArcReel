@@ -3,32 +3,29 @@
 import os
 from unittest.mock import patch
 
+import pytest
+
 from server.http.cors_config import resolve_cors_policy
 
 
-class TestCorsOriginsParsing:
-    def test_unset_defaults_to_wildcard_no_credentials(self):
-        with patch.dict(os.environ, {}, clear=True):
-            assert resolve_cors_policy() == (["*"], False)
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("*", (["*"], False)),
+        ("   ", (["*"], False)),
+        ("http://localhost:5173", (["http://localhost:5173"], True)),
+        (
+            " http://a.example.com , http://b.example.com,http://c.example.com ",
+            (["http://a.example.com", "http://b.example.com", "http://c.example.com"], True),
+        ),
+        ("http://a,,http://b,", (["http://a", "http://b"], True)),
+        ("http://localhost:5173, *", (["*"], False)),
+    ],
+)
+def test_cors_origins_parsing(raw: str, expected: tuple[list[str], bool]):
+    assert resolve_cors_policy(raw) == expected
 
-    def test_explicit_wildcard_keeps_credentials_off(self):
-        assert resolve_cors_policy("*") == (["*"], False)
 
-    def test_empty_string_falls_back_to_wildcard(self):
-        assert resolve_cors_policy("   ") == (["*"], False)
-
-    def test_single_origin_enables_credentials(self):
-        assert resolve_cors_policy("http://localhost:5173") == (["http://localhost:5173"], True)
-
-    def test_multiple_origins_parsed_and_stripped(self):
-        origins, credentials = resolve_cors_policy(" http://a.example.com , http://b.example.com,http://c.example.com ")
-        assert origins == ["http://a.example.com", "http://b.example.com", "http://c.example.com"]
-        assert credentials is True
-
-    def test_empty_segments_dropped(self):
-        assert resolve_cors_policy("http://a,,http://b,") == (["http://a", "http://b"], True)
-
-    def test_mixed_wildcard_with_specific_origin_collapses_to_wildcard(self):
-        """`*` 出现在白名单里时，整体降级为通配 + credentials=False，
-        避免 Starlette `RuntimeError` (CORS spec 禁止通配 + credentials 共存)。"""
-        assert resolve_cors_policy("http://localhost:5173, *") == (["*"], False)
+def test_unset_cors_origins_defaults_to_wildcard_no_credentials():
+    with patch.dict(os.environ, {}, clear=True):
+        assert resolve_cors_policy() == (["*"], False)
