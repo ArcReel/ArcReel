@@ -19,7 +19,7 @@ from lib.project.asset_rename import (
     rewrite_payload_references,
 )
 from lib.project.asset_types import ASSET_SPECS
-from lib.project.project_manager import _rename_agnostic_errors
+from lib.project.asset_operations import _rename_agnostic_errors
 from tests.asset_rename_scripts import ad_script, drama_script, make_reference_script, narration_script
 
 

@@ -232,18 +232,17 @@ def isolated_data_root(
     autouse fixture 须声明依赖本 fixture，其间触发的解析才落在临时根上。
     """
     from lib.infra.app_data_dir import reset_for_tests
-    from lib.project.project_manager import reset_project_manager_for_tests
+    from lib.project.project_manager import ProjectManagerStore, bind_project_manager
 
     data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
     request.node.stash[_DATA_ROOT_KEY] = data_root
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
     reset_for_tests()
-    reset_project_manager_for_tests()
     try:
-        yield
+        with bind_project_manager(ProjectManagerStore()):
+            yield
     finally:
         reset_for_tests()
-        reset_project_manager_for_tests()
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"

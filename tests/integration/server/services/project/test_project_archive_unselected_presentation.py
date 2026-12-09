@@ -11,7 +11,7 @@ from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import VersionManager, selected_manual_upload_snapshot
 from lib.infra.app_data_dir import reset_for_tests
-from lib.project.project_manager import ProjectManager, reset_project_manager_for_tests
+from lib.project.project_manager import ProjectManager, bind_project_manager
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.speech.speech_presentation import presentation_artifact_paths
 from server.services.currency import upload_finalize
@@ -64,22 +64,22 @@ def materialized_project(tmp_path: Path, presentation_template: tuple[Path, str]
 async def _upload_e1s01_video(pm: ProjectManager, project_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(pm.data_root))
     reset_for_tests()
-    reset_project_manager_for_tests()
     source = project_path.parent.parent / "upload" / "clip.mp4"
     make_test_video(source, duration_sec=1.0, fps=10)
     target = project_path / "videos" / "scene_E1S01.mp4"
-    with source.open("rb") as stream:
-        staged = await upload_finalize.stage_uploaded_video_stream(stream, target, max_bytes=50 * 1024 * 1024)
-    await upload_finalize.finalize_shot_video_upload(
-        project_name="demo",
-        script_file="episode_1.json",
-        shot_id="E1S01",
-        project_path=project_path,
-        video_rel="videos/scene_E1S01.mp4",
-        staged_video=staged,
-        versions=VersionManager(project_path),
-        original_filename="clip.mp4",
-    )
+    with bind_project_manager(pm):
+        with source.open("rb") as stream:
+            staged = await upload_finalize.stage_uploaded_video_stream(stream, target, max_bytes=50 * 1024 * 1024)
+        await upload_finalize.finalize_shot_video_upload(
+            project_name="demo",
+            script_file="episode_1.json",
+            shot_id="E1S01",
+            project_path=project_path,
+            video_rel="videos/scene_E1S01.mp4",
+            staged_video=staged,
+            versions=VersionManager(project_path),
+            original_filename="clip.mp4",
+        )
     history = VersionManager(project_path).get_versions("videos", "E1S01")
     assert selected_manual_upload_snapshot(history, "videos") is not None
 

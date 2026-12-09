@@ -8,9 +8,10 @@ import asyncio
 import logging
 import threading
 import uuid
-from collections.abc import AsyncGenerator, Callable, Collection
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
 from lib.backends.backend_runtime import install_provider_job_id_store
@@ -63,23 +64,83 @@ def text_task_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     return {key: value for key, value in (payload or {}).items() if key not in _LEGACY_TEXT_PAYLOAD_KEYS}
 
 
-def _text_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not task_type.startswith("text_"):
-        return None
-    return text_task_request_facts(payload)
-
-
-def _render_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def _render_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     """渲染任务的整个载荷就是请求（剪辑时间线、修订与版本）；同一产物身份不同请求不去重。"""
-    return dict(payload or {}) if is_render_task_type(task_type) else None
+    return dict(payload or {})
 
 
-def _voice_sample_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def _voice_sample_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     """声音样例按音色与台词区分候选请求；不同参数不静默去重到在途旧候选。"""
-    if task_type != "voice_sample":
-        return None
     data = payload or {}
     return {"voice": data.get("voice"), "prompt": data.get("prompt")}
+
+
+def _reference_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
+    from lib.script.reference_video.request_projection import ReferenceRequestOptions
+
+    return ReferenceRequestOptions.from_payload(payload or {}).to_payload()
+
+
+class TaskType(StrEnum):
+    """生成任务队列的全部合法任务类型。"""
+
+    STORYBOARD = "storyboard"
+    GRID = "grid"
+    TTS = "tts"
+    VIDEO = "video"
+    REFERENCE_VIDEO = "reference_video"
+    CHARACTER = "character"
+    SCENE = "scene"
+    PROP = "prop"
+    PRODUCT = "product"
+    CHARACTER_DERIVATIVE = "character_derivative"
+    IMAGE_EDIT = "image_edit"
+    VOICE_SAMPLE = "voice_sample"
+    TEXT_EPISODE_PLAN = "text_episode_plan"
+    TEXT_EPISODE_SCRIPT = "text_episode_script"
+    TEXT_DRAMA_SCRIPT_PLAN = "text_drama_script_plan"
+    TEXT_NARRATION_SCRIPT_PLAN = "text_narration_script_plan"
+    TEXT_REFERENCE_SCRIPT_PLAN = "text_reference_script_plan"
+    RENDER_FINAL_CUT = "render_final_cut"
+    RENDER_JIANYING_DRAFT = "render_jianying_draft"
+
+
+type DedupeFactExtractor = Callable[[dict[str, Any] | None], dict[str, Any]]
+
+DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor | None] = {
+    TaskType.STORYBOARD: None,
+    TaskType.GRID: None,
+    TaskType.TTS: None,
+    TaskType.VIDEO: None,
+    TaskType.REFERENCE_VIDEO: _reference_request_facts,
+    TaskType.CHARACTER: None,
+    TaskType.SCENE: None,
+    TaskType.PROP: None,
+    TaskType.PRODUCT: None,
+    TaskType.CHARACTER_DERIVATIVE: None,
+    TaskType.IMAGE_EDIT: None,
+    TaskType.VOICE_SAMPLE: _voice_sample_request_facts,
+    TaskType.TEXT_EPISODE_PLAN: text_task_request_facts,
+    TaskType.TEXT_EPISODE_SCRIPT: text_task_request_facts,
+    TaskType.TEXT_DRAMA_SCRIPT_PLAN: text_task_request_facts,
+    TaskType.TEXT_NARRATION_SCRIPT_PLAN: text_task_request_facts,
+    TaskType.TEXT_REFERENCE_SCRIPT_PLAN: text_task_request_facts,
+    TaskType.RENDER_FINAL_CUT: _render_request_facts,
+    TaskType.RENDER_JIANYING_DRAFT: _render_request_facts,
+}
+
+if _missing_dedupe_task_types := set(TaskType) - set(DEDUPE_FACT_EXTRACTORS):
+    raise RuntimeError(
+        f"TaskType members missing from DEDUPE_FACT_EXTRACTORS: {sorted(m.value for m in _missing_dedupe_task_types)}"
+    )
+
+
+def resolve_dedupe_fact_extractor(task_type: str) -> DedupeFactExtractor | None:
+    try:
+        resolved = TaskType(task_type)
+    except ValueError as exc:
+        raise ValueError(f"Unregistered generation task_type for dedupe facts: {task_type!r}") from exc
+    return DEDUPE_FACT_EXTRACTORS[resolved]
 
 
 class ActiveTaskRequestConflict(RuntimeError):
@@ -132,15 +193,6 @@ async def cleanup_fresh_generation_batch(
                 )
     except BaseException as cleanup_failure:
         failure.add_note(f"fresh batch cleanup also failed: {cleanup_failure}")
-
-
-def _reference_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, object] | None:
-    if task_type != "reference_video":
-        return None
-
-    from lib.script.reference_video.request_projection import ReferenceRequestOptions
-
-    return ReferenceRequestOptions.from_payload(payload or {}).to_payload()
 
 
 class DispatchProviderChanged(RuntimeError):
@@ -529,28 +581,11 @@ class GenerationQueue:
                 execution_model, _video_generation_type = derived
                 provider_id = execution_model.provider_id
 
-        requested_facts = _reference_request_facts(task_type, payload)
-        text_request_facts = _text_request_facts(task_type, payload)
-        render_request_facts = _render_request_facts(task_type, payload)
-        voice_sample_request_facts = _voice_sample_request_facts(task_type, payload)
+        dedupe_extractor = resolve_dedupe_fact_extractor(task_type)
+        requested_facts = dedupe_extractor(payload) if dedupe_extractor is not None else None
 
         def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
-            if requested_facts is not None and _reference_request_facts(task_type, existing_payload) != requested_facts:
-                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
-            if (
-                text_request_facts is not None
-                and _text_request_facts(task_type, existing_payload) != text_request_facts
-            ):
-                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
-            if (
-                render_request_facts is not None
-                and _render_request_facts(task_type, existing_payload) != render_request_facts
-            ):
-                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
-            if (
-                voice_sample_request_facts is not None
-                and _voice_sample_request_facts(task_type, existing_payload) != voice_sample_request_facts
-            ):
+            if dedupe_extractor is not None and dedupe_extractor(existing_payload) != requested_facts:
                 raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
 
         if task_type == "image_edit" and resource_type is None:
