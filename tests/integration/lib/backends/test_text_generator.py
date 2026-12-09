@@ -1,16 +1,23 @@
 """Tests for TextGenerator wrapper."""
 
-from dataclasses import dataclass
-from unittest.mock import AsyncMock
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.backends.providers import CallPurpose
-from lib.backends.text_backends.base import TextGenerationRequest, TextGenerationResult, TextOutputTruncatedError
+from lib.backends.text_backends.base import (
+    TextCapability,
+    TextGenerationRequest,
+    TextGenerationResult,
+    TextOutputTruncatedError,
+)
 from lib.backends.text_generator import TextGenerator
 from lib.billing.ledger import Ledger
+from lib.billing.metering import RequestTokens
 from lib.db.models.api_call import ApiCall
 
 
@@ -22,7 +29,6 @@ class _Wired:
     session_factory: async_sessionmaker[AsyncSession]
 
     async def stored_calls(self, project_name: str | None = None) -> list[ApiCall]:
-        """按 id 升序读回落库的 api_calls 行。"""
         stmt = select(ApiCall).order_by(ApiCall.id)
         if project_name is not None:
             stmt = stmt.where(ApiCall.project_name == project_name)
@@ -35,31 +41,42 @@ async def wired(db_factory):
     return _Wired(ledger=Ledger(session_factory=db_factory), session_factory=db_factory)
 
 
-def _make_backend(provider="gemini", model="gemini-3-flash-preview"):
-    backend = AsyncMock()
-    backend.name = provider
-    backend.model = model
-    backend.generate = AsyncMock(
-        return_value=TextGenerationResult(
+@dataclass
+class _FakeTextBackend:
+    name: str = "gemini"
+    model: str = "gemini-3-flash-preview"
+    result: TextGenerationResult | None = None
+    error: BaseException | None = None
+    handler: Callable[[TextGenerationRequest], Awaitable[TextGenerationResult]] | None = None
+    requests: list[TextGenerationRequest] = field(default_factory=list)
+
+    @property
+    def capabilities(self) -> set[TextCapability]:
+        return {TextCapability.TEXT_GENERATION}
+
+    async def generate(self, request: TextGenerationRequest) -> TextGenerationResult:
+        self.requests.append(request)
+        if self.handler is not None:
+            return await self.handler(request)
+        if self.error is not None:
+            raise self.error
+        if self.result is not None:
+            return self.result
+        return TextGenerationResult(
             text="生成的文本",
-            provider=provider,
-            model=model,
+            provider=self.name,
+            model=self.model,
             input_tokens=100,
             output_tokens=50,
         )
-    )
-    return backend
 
 
 class TestTextGenerator:
     async def test_generate_records_usage_on_success(self, wired):
-        backend = _make_backend()
+        backend = _FakeTextBackend()
         gen = TextGenerator(backend, wired.ledger, "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION)
 
-        result = await gen.generate(
-            TextGenerationRequest(prompt="测试"),
-            project_name="demo",
-        )
+        result = await gen.generate(TextGenerationRequest(prompt="测试"), project_name="demo")
 
         assert result.text == "生成的文本"
         assert result.input_tokens == 100
@@ -76,15 +93,11 @@ class TestTextGenerator:
         assert item.cost_amount == pytest.approx((100 * 0.50 + 50 * 3.00) / 1_000_000)
 
     async def test_generate_records_usage_on_failure(self, wired):
-        backend = _make_backend()
-        backend.generate = AsyncMock(side_effect=RuntimeError("API 超时"))
+        backend = _FakeTextBackend(error=RuntimeError("API 超时"))
         gen = TextGenerator(backend, wired.ledger, "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION)
 
         with pytest.raises(RuntimeError, match="API 超时"):
-            await gen.generate(
-                TextGenerationRequest(prompt="测试"),
-                project_name="demo",
-            )
+            await gen.generate(TextGenerationRequest(prompt="测试"), project_name="demo")
 
         calls = await wired.stored_calls("demo")
         assert len(calls) == 1
@@ -94,7 +107,7 @@ class TestTextGenerator:
         assert "API 超时" in item.error_message
 
     async def test_generate_without_project_name(self, wired):
-        backend = _make_backend()
+        backend = _FakeTextBackend()
         gen = TextGenerator(backend, wired.ledger, "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION)
 
         result = await gen.generate(TextGenerationRequest(prompt="工具箱调用"))
@@ -102,8 +115,7 @@ class TestTextGenerator:
         assert result.text == "生成的文本"
         calls = await wired.stored_calls()
         assert len(calls) == 1
-        item = calls[0]
-        assert item.project_name == ""
+        assert calls[0].project_name == ""
 
 
 class TestOutputTokenCeiling:
@@ -122,7 +134,7 @@ class TestOutputTokenCeiling:
         ],
     )
     async def test_request_carries_effective_ceiling(self, wired, registered, requested, sent):
-        backend = _make_backend()
+        backend = _FakeTextBackend()
         gen = TextGenerator(
             backend,
             wired.ledger,
@@ -133,13 +145,12 @@ class TestOutputTokenCeiling:
 
         await gen.generate(TextGenerationRequest(prompt="测试", max_output_tokens=requested))
 
-        assert backend.generate.await_args.args[0].max_output_tokens == sent
+        assert backend.requests[-1].max_output_tokens == sent
         assert gen.planning_output_budget == (min(registered, 64000) if registered else 8192)
 
     async def test_truncation_reports_the_resolved_provider(self, wired):
-        backend = _make_backend()
-        backend.generate = AsyncMock(
-            side_effect=TextOutputTruncatedError(provider="openai", model="my-model", output_tokens=8192)
+        backend = _FakeTextBackend(
+            error=TextOutputTruncatedError(provider="openai", model="my-model", output_tokens=8192)
         )
         gen = TextGenerator(backend, wired.ledger, "custom-7", purpose=CallPurpose.EPISODE_PLANNING, custom_model=True)
 
@@ -151,9 +162,8 @@ class TestOutputTokenCeiling:
         assert caught.value.custom_model is True
 
     async def test_truncated_free_text_raises_only_when_the_caller_needs_it_whole(self, wired):
-        backend = _make_backend()
-        backend.generate = AsyncMock(
-            return_value=TextGenerationResult(
+        backend = _FakeTextBackend(
+            result=TextGenerationResult(
                 text='{"segments": [', provider="openai", model="my-model", output_tokens=8192, truncated=True
             )
         )
@@ -172,17 +182,12 @@ class TestOutputTokenCeiling:
 
 
 async def test_cancellation_after_a_completed_request_settles_at_zero(wired):
-    import asyncio
-
-    from lib.billing.metering import RequestTokens
-
-    backend = _make_backend()
-
-    async def cancel_during_fallback(request):
+    async def cancel_during_fallback(request: TextGenerationRequest) -> TextGenerationResult:
+        assert request.on_usage is not None
         request.on_usage(RequestTokens(input_tokens=100, output_tokens=50))
         raise asyncio.CancelledError()
 
-    backend.generate.side_effect = cancel_during_fallback
+    backend = _FakeTextBackend(handler=cancel_during_fallback)
     generator = TextGenerator(backend, wired.ledger, "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION)
     with pytest.raises(asyncio.CancelledError):
         await generator.generate(TextGenerationRequest(prompt="q"), "demo")

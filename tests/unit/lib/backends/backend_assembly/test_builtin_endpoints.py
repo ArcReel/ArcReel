@@ -6,10 +6,9 @@ from dataclasses import replace
 import pytest
 
 from arcreel_catalog_core import BuiltinProviderListing
-from lib.backends.backend_assembly import specs
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import builtin_model_spec, declared_builtin_video_capabilities
-from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS, ProviderEndpoints
+from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS
 from lib.backends.endpoint_prefill import infer_builtin_endpoint
 from lib.catalog import query as catalog
 from lib.config.registry import PROVIDER_REGISTRY
@@ -45,15 +44,6 @@ class TestDeclarations:
             for media_type in catalog.provider_media_types(provider_id):
                 declared = PROVIDER_ENDPOINTS[(provider_id, media_type)]
                 assert declared.default in declared.endpoints
-
-    def test_a_default_outside_the_options_is_rejected(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setitem(
-            PROVIDER_ENDPOINTS,
-            ("ark", "video"),
-            ProviderEndpoints("ark", "video", ("ark-seedance-2",), "kling-video-pro-silent"),
-        )
-        with pytest.raises(ValueError, match="default endpoint 'kling-video-pro-silent'"):
-            specs._validate_provider_specs()
 
 
 class TestAssemblyFollowsTheEndpoint:

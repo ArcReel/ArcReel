@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -158,6 +157,18 @@ class TestCandidatesAndExecutionReadTheSameResult:
             _gate(caps, tmp_path, reference_images=_images(tmp_path, 1))
         assert exc.value.code == "video_reference_images_unsupported"
 
+    def test_grok_lite_is_not_an_r2v_candidate(self):
+        """xAI 只给 1.5 与经典版写了参考生视频；lite 带参考图被供应商拒收，不进 r2v 桶。"""
+        lite = catalog.get_model("grok", "grok-imagine-video-1.5-lite")
+        v15 = catalog.get_model("grok", "grok-imagine-video-1.5")
+        classic = catalog.get_model("grok", "grok-imagine-video")
+        assert lite is not None
+        assert v15 is not None
+        assert classic is not None
+        assert builtin_model_buckets("grok", "grok-imagine-video-1.5-lite", lite) == frozenset({"i2v"})
+        assert "r2v" in builtin_model_buckets("grok", "grok-imagine-video-1.5", v15)
+        assert "r2v" in builtin_model_buckets("grok", "grok-imagine-video", classic)
+
     def test_custom_override_replaces_the_whole_dimension(self, tmp_path: Path):
         """Vidu Q3 Pro 的条目不接受参考图；用户覆盖上限 3 后候选列出参考生视频，执行时按 3 校验。"""
         assert "r2v" not in custom_model_buckets(endpoint="vidu-video-q3-turbo", model_id="viduq3-pro")
@@ -214,16 +225,17 @@ class TestComfyuiDoesNotReadEntries:
         assert two_sided_video_capabilities(endpoint="ce-7", model_id=model_id, endpoint_spec=spec) == channel
 
 
+class _FakeTierDelegate:
+    def video_capabilities_for_tier(self, service_tier: str, resolution: str | None = None) -> VideoCapabilities:
+        return VideoCapabilities(first_frame=True, last_frame=True, max_reference_images=4)
+
+
 class TestCustomBackendTierPath:
     """自定义供应商的执行层能力：按档位解析的通道声明同样与条目两侧求值，再叠加覆盖。"""
 
     @staticmethod
     def _backend(*, overrides=None) -> CustomVideoBackend:
-        delegate = AsyncMock()
-        delegate.video_capabilities_for_tier = MagicMock(
-            return_value=VideoCapabilities(first_frame=True, last_frame=True, max_reference_images=4)
-        )
-        return CustomVideoBackend(provider_id="p", delegate=delegate, model="m").with_video_capabilities(
+        return CustomVideoBackend(provider_id="p", delegate=_FakeTierDelegate(), model="m").with_video_capabilities(
             VideoCapabilities(),
             overrides=overrides,
             entry_facts=VideoFacts(last_frame=False, max_reference_images=2),

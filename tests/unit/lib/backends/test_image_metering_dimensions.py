@@ -4,9 +4,9 @@ import base64
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
 
 import pytest
+from google.genai import types
 from PIL import Image
 
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
@@ -15,10 +15,38 @@ from lib.backends.gemini_shared import RateLimiter
 from lib.backends.image_backends.base import ImageGenerationRequest, ImageRequestFacts, ReferenceImage
 from lib.backends.image_usage import estimate_builtin_image_usage
 from lib.catalog import query as catalog
-from tests.fakes import bounded_poll_clock, patched_genai_client
+from lib.video_runtime.builtin import build_builtin_backend
+from tests.fakes import bounded_poll_clock, captured_grok_clients, captured_vertex_credentials, patched_genai_client
 from tests.http_capture import capture_http
 
 _PROVIDERS = sorted(provider for provider, media in PROVIDER_SPEC_REGISTRY if media == "image")
+
+
+class _FakeGrokImageClient:
+    class _ImageService:
+        async def sample(self, **_kwargs):
+            return SimpleNamespace(respect_moderation=True, url="https://cdn.test/image.png")
+
+    def __init__(self) -> None:
+        self.image = self._ImageService()
+
+
+class _FakeGeminiClient:
+    def __init__(self, image_bytes: bytes) -> None:
+        response = types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(
+                    content=types.Content(
+                        parts=[types.Part(inline_data=types.Blob(mime_type="image/png", data=image_bytes))]
+                    )
+                )
+            ]
+        )
+
+        async def _generate_content(**_kwargs):
+            return response
+
+        self.aio = SimpleNamespace(models=SimpleNamespace(generate_content=_generate_content))
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)
@@ -33,39 +61,12 @@ async def test_every_listed_image_model_reports_all_price_dimensions(
     ref = tmp_path / "ref.png"
     ref.write_bytes(image_bytes)
     encoded = base64.b64encode(image_bytes).decode()
-    sdk = SimpleNamespace(
-        image=SimpleNamespace(
-            sample=AsyncMock(
-                return_value=SimpleNamespace(
-                    respect_moderation=True,
-                    url="https://cdn.test/image.png",
-                )
-            )
-        )
-    )
-    from google.genai import types
 
     vertex = tmp_path / "vertex.json"
     vertex.write_text('{"project_id": "test"}')
-    gemini = SimpleNamespace(
-        aio=SimpleNamespace(
-            models=SimpleNamespace(
-                generate_content=AsyncMock(
-                    return_value=types.GenerateContentResponse(
-                        candidates=[
-                            types.Candidate(
-                                content=types.Content(
-                                    parts=[
-                                        types.Part(inline_data=types.Blob(mime_type="image/png", data=image_bytes)),
-                                    ]
-                                )
-                            )
-                        ]
-                    ),
-                )
-            )
-        )
-    )
+    gemini_client = _FakeGeminiClient(image_bytes)
+    grok_client = _FakeGrokImageClient()
+
     credentials: dict[str, str | None] = {"api_key": "sk-test", "credentials_path": str(vertex)}
     if provider != "grok":
         credentials["base_url"] = "https://api.test"
@@ -82,9 +83,9 @@ async def test_every_listed_image_model_reports_all_price_dimensions(
             )
             estimate = estimate_builtin_image_usage(provider, facts)
             with (
-                patch("xai_sdk.AsyncClient", return_value=sdk),
-                patched_genai_client(gemini),
-                patch("google.oauth2.service_account.Credentials.from_service_account_file"),
+                captured_grok_clients("lib.backends.image_backends.grok", grok_client),
+                patched_genai_client(gemini_client),
+                captured_vertex_credentials(),
                 capture_http() as router,
                 bounded_poll_clock(),
             ):
@@ -106,9 +107,7 @@ async def test_every_listed_image_model_reports_all_price_dimensions(
                         "data": {
                             "task_id": "t-1",
                             "task_status": "succeed",
-                            "task_result": {
-                                "images": [{"url": "https://cdn.test/image.png"}],
-                            },
+                            "task_result": {"images": [{"url": "https://cdn.test/image.png"}]},
                         },
                     }
                 else:
@@ -116,7 +115,6 @@ async def test_every_listed_image_model_reports_all_price_dimensions(
                 router.post(url__regex=r"https://.*").respond(200, json=response)
                 router.get("https://cdn.test/image.png").respond(200, content=image_bytes)
                 router.get(url__regex=r"https://.*").respond(200, json=response)
-                from lib.video_runtime.builtin import build_builtin_backend
 
                 backend = build_builtin_backend(
                     spec,

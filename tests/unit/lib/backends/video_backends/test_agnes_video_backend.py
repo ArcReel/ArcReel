@@ -129,58 +129,87 @@ class TestCapabilities:
         assert caps.audio_track is audio_track
 
 
-class TestNumFramesAndSize:
+class TestNumFramesAndSizeAtHttpBoundary:
     @pytest.mark.parametrize(
         ("duration", "expected_frames"),
         [(1, 25), (3, 73), (5, 121), (10, 241), (18, 433), (30, 721)],
     )
-    def test_duration_to_num_frames_aligns_to_8n_plus_1(self, duration: int, expected_frames: int):
-        from lib.backends.video_backends.agnes import _duration_to_num_frames
+    async def test_duration_maps_to_8n_plus_1_num_frames_on_submit(
+        self, tmp_path: Path, duration: int, expected_frames: int
+    ):
+        with _agnes_api() as routes:
+            routes.submit.mock(return_value=_queued("t-frames"))
+            routes.poll.mock(return_value=_json(_completed("t-frames", seconds=str(duration))))
+            routes.download.mock(return_value=httpx2.Response(200, content=b"mp4"))
 
-        frames = _duration_to_num_frames(duration)
-        assert frames == expected_frames
-        assert (frames - 1) % 8 == 0
+            backend = AgnesVideoBackend(api_key="k", model="agnes-video-v2.0", base_url=_BASE_URL)
+            await backend.generate(
+                _request(tmp_path, duration_seconds=duration, resolution="720p", aspect_ratio="9:16")
+            )
 
-    def test_resolve_size_portrait_explicit_hw(self):
-        from lib.backends.video_backends.agnes import _resolve_size
+        body = _sent_payload(routes)
+        assert body["num_frames"] == expected_frames
+        assert (body["num_frames"] - 1) % 8 == 0
+        assert (body["width"], body["height"]) == (720, 1280)
+        assert body["width"] % 8 == 0
+        assert body["height"] % 8 == 0
 
-        width, height = _resolve_size("720p", "9:16")
-        assert (width, height) == (720, 1280)
-        assert width % 8 == 0
-        assert height % 8 == 0
 
+class TestDurationBillingAtHttpBoundary:
+    """实际计费时长必须取顶层 seconds（或二次查询 seconds），绝不读 processing wall-time usage.duration_seconds。"""
 
-class TestDurationCoercion:
     @pytest.mark.parametrize(
-        ("value", "expected"),
+        ("poll_extra", "expected_duration"),
         [
-            (10, 10),
-            ("10.0", 10),
-            ("9.6", 10),
-            ("9.4", 9),
-            (4.5, 5),
-            (0, None),
-            ("0", None),
-            (-3, None),
-            ("abc", None),
-            (None, None),
+            ({"seconds": "8.0", "usage": {"duration_seconds": 184}}, 8),
+            ({"seconds": "7"}, 7),
+            ({"seconds": 10}, 10),
+            ({"seconds": "10.0"}, 10),
+            ({"seconds": "9.6"}, 10),
+            ({"seconds": "9.4"}, 9),
+            ({"seconds": 4.5}, 5),
+            ({"usage": {"duration_seconds": 184}}, 5),
+            ({"seconds": "0", "usage": {"duration_seconds": 184}}, 5),
+            ({"seconds": -3}, 5),
+            ({"seconds": "abc"}, 5),
+            ({"seconds": None}, 5),
         ],
     )
-    def test_coerce_duration(self, value: object, expected: int | None):
-        from lib.backends.video_backends.agnes import _coerce_duration
+    async def test_extracts_top_level_seconds_and_ignores_usage_wall_time(
+        self, tmp_path: Path, poll_extra: dict, expected_duration: int
+    ):
+        with _agnes_api() as routes:
+            routes.submit.mock(return_value=_queued("t-dur"))
+            routes.poll.mock(return_value=_json(_completed("t-dur", **poll_extra)))
+            routes.download.mock(return_value=httpx2.Response(200, content=b"mp4"))
 
-        assert _coerce_duration(value) == expected
+            backend = AgnesVideoBackend(api_key="k", model="agnes-video-v2.0", base_url=_BASE_URL)
+            result = await backend.generate(_request(tmp_path, duration_seconds=5))
 
-    def test_extract_duration_reads_top_level_seconds_not_usage(self):
-        from lib.backends.video_backends.agnes import _extract_duration_seconds
+        assert result.duration_seconds == expected_duration
 
-        assert _extract_duration_seconds({"seconds": "8.0", "usage": {"duration_seconds": 184}}, None, fallback=5) == 8
-        assert _extract_duration_seconds({"seconds": "7"}, None, fallback=5) == 7
-        assert _extract_duration_seconds({"usage": {"duration_seconds": 184}}, None, fallback=5) == 5
-        assert _extract_duration_seconds({"seconds": "0"}, None, fallback=5) == 5
-        assert _extract_duration_seconds({}, None, fallback=5) == 5
-        assert _extract_duration_seconds({}, {"seconds": "8.0"}, fallback=5) == 8
-        assert _extract_duration_seconds({}, {}, fallback=5) == 5
+    async def test_falls_back_to_query_seconds_when_poll_omits_seconds(self, tmp_path: Path):
+        with _agnes_api(base_url=_GATEWAY_BASE_URL) as routes:
+            routes.submit.mock(return_value=_queued("t-qdur"))
+            routes.poll.mock(
+                return_value=_json(
+                    {
+                        "task_id": "t-qdur",
+                        "video_id": "vid-qdur",
+                        "status": "completed",
+                        "usage": {"duration_seconds": 184},
+                    }
+                )
+            )
+            routes.query.mock(
+                return_value=_json({"video_id": "vid-qdur", "seconds": "8.0", "url": "https://cdn.agnes/out.mp4"})
+            )
+            routes.download.mock(return_value=httpx2.Response(200, content=b"mp4"))
+
+            backend = AgnesVideoBackend(api_key="k", model="agnes-video-v2.0", base_url=_GATEWAY_BASE_URL)
+            result = await backend.generate(_request(tmp_path, duration_seconds=5))
+
+        assert result.duration_seconds == 8
 
 
 class TestTextToVideo:
@@ -814,27 +843,32 @@ class TestRegistration:
 
 
 class TestPollErrorRedaction:
-    """轮询与成片查询的 4xx 异常消息会经 str(exc) 落进 task.error_message 与日志；按 query
-    传的凭证渲染在 raise_for_status 写进消息的那条 URL 里，须先脱敏再抛。"""
+    """轮询与成片查询的 4xx 异常消息须先剥除 URL query 中的凭证再抛。"""
 
-    async def test_poll_4xx_message_drops_query_credentials(self):
+    @staticmethod
+    def _forbidden_with_query_secret(req: httpx2.Request) -> httpx2.Response:
+        req.url = req.url.copy_merge_params({"api_key": "SECRETKEY"})
+        return httpx2.Response(403, json={"message": "forbidden"})
+
+    async def test_poll_4xx_message_drops_query_credentials(self, tmp_path: Path):
         backend = AgnesVideoBackend(api_key="k", model="agnes-video-v2.0", base_url=_BASE_URL)
         with _agnes_api() as routes:
-            routes.poll.mock(return_value=_json({"message": "forbidden"}, 403))
-            async with httpx2.AsyncClient(params={"api_key": "SECRETKEY"}) as client:
-                with pytest.raises(httpx2.HTTPStatusError) as excinfo:
-                    await backend._poll_once(client, "task-1")
+            routes.poll.mock(side_effect=self._forbidden_with_query_secret)
+            with pytest.raises(httpx2.HTTPStatusError) as excinfo:
+                await backend.resume_video("task-1", _request(tmp_path))
 
+        assert "SECRETKEY" in str(excinfo.value.request.url)
         assert "SECRETKEY" not in str(excinfo.value)
         assert excinfo.value.response.status_code == 403
 
     async def test_video_query_4xx_message_drops_query_credentials(self, tmp_path: Path):
         backend = AgnesVideoBackend(api_key="k", model="agnes-video-v2.0", base_url=_BASE_URL)
         with _agnes_api() as routes:
-            routes.query.mock(return_value=_json({"message": "forbidden"}, 403))
-            async with httpx2.AsyncClient(params={"api_key": "SECRETKEY"}) as client:
-                with pytest.raises(httpx2.HTTPStatusError) as excinfo:
-                    await backend._query_video(client, "vid-1", _request(tmp_path))
+            routes.poll.mock(return_value=_json({"task_id": "task-1", "video_id": "vid-1", "status": "completed"}))
+            routes.query.mock(side_effect=self._forbidden_with_query_secret)
+            with pytest.raises(httpx2.HTTPStatusError) as excinfo:
+                await backend.resume_video("task-1", _request(tmp_path))
 
+        assert "SECRETKEY" in str(excinfo.value.request.url)
         assert "SECRETKEY" not in str(excinfo.value)
         assert excinfo.value.response.status_code == 403

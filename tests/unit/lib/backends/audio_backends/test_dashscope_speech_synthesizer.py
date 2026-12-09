@@ -230,7 +230,7 @@ class TestCustomProviderEndpoint:
 
     def test_wraps_this_backend_with_model_voices(self):
         backend = self._build()
-        assert isinstance(backend._delegate, DashScopeSpeechSynthesizerBackend)
+        assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
         assert [v.id for v in backend.list_voices()] == [v.id for v in voices_for_model("qwen-audio-3.1-tts-plus")]
 
     async def test_path_override_applies_to_speech_synthesizer_request(self, tmp_path: Path):

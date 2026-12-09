@@ -9,19 +9,9 @@ from lib.backends.artifact_download_guard import (
     ArtifactDestinationRejectedError,
     ArtifactTooLargeError,
 )
-from lib.backends.image_backends.base import (
-    ImageCapability,
-    ImageGenerationRequest,
-    ImageGenerationResult,
-    ReferenceImage,
-    download_image_to_path,
-)
+from lib.backends.image_backends import ImageCapabilityError
+from lib.backends.image_backends.base import ReferenceImage, download_image_to_path
 from tests.http_capture import capture_http
-
-
-def test_image_capability_is_str_enum():
-    assert ImageCapability.TEXT_TO_IMAGE == "text_to_image"
-    assert ImageCapability.IMAGE_TO_IMAGE == "image_to_image"
 
 
 def test_reference_image_carries_only_the_path():
@@ -30,24 +20,12 @@ def test_reference_image_carries_only_the_path():
     assert [f.name for f in fields(ref)] == ["path"]
 
 
-def test_image_generation_request_defaults():
-    req = ImageGenerationRequest(prompt="hello", output_path=Path("/tmp/out.png"))
-    assert req.aspect_ratio == "9:16"
-    assert req.image_size is None
-    assert req.reference_images == []
-    assert req.project_name is None
-    assert req.seed is None
-
-
-def test_image_generation_result():
-    result = ImageGenerationResult(
-        image_path=Path("/tmp/out.png"),
-        provider="grok",
-        model="grok-imagine-image",
-    )
-    assert result.image_uri is None
-    assert result.seed is None
-    assert result.usage_tokens is None
+def test_image_capability_error_carries_code_params_and_str():
+    err = ImageCapabilityError("image_endpoint_mismatch_no_i2i", model="dall-e-3")
+    assert isinstance(err, RuntimeError)
+    assert err.code == "image_endpoint_mismatch_no_i2i"
+    assert err.params == {"model": "dall-e-3"}
+    assert str(err) == "image_endpoint_mismatch_no_i2i"
 
 
 async def test_download_image_writes_the_response_body(tmp_path: Path):

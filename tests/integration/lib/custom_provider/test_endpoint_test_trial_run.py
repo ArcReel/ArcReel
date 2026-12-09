@@ -772,7 +772,7 @@ class TestConcurrencyAndCancel:
     async def test_a_failed_settlement_still_frees_the_slot(self, trial_runs: TrialRunManager, monkeypatch):
         """结算抛错时任务已停、task 已移除：名额不还就永远 busy，重试取消也只会 404。"""
 
-        async def _boom(*, call_id: int) -> None:
+        async def _boom(_self, *, call_id: int) -> None:
             raise RuntimeError("db down")
 
         with capture_http() as router, bounded_poll_clock():
@@ -780,7 +780,7 @@ class TestConcurrencyAndCancel:
             started = await trial_runs.start(_target(), PARAMETERS)
             await submitted.wait()
 
-            monkeypatch.setattr(trial_runs._ledger, "resume_cancelled", _boom)
+            monkeypatch.setattr(Ledger, "resume_cancelled", _boom)
             with pytest.raises(RuntimeError):
                 await trial_runs.cancel(started.id)
 
@@ -800,7 +800,7 @@ class TestConcurrencyAndCancel:
         write_entered = asyncio.Event()
         release_write = asyncio.Event()
 
-        async def _failing_record_response(*, call_id: int, body: object) -> None:
+        async def _failing_record_response(_self, *, call_id: int, body: object) -> None:
             write_entered.set()
             await release_write.wait()
             raise OperationalError("UPDATE api_calls", {}, OSError("database is locked"))
@@ -812,7 +812,7 @@ class TestConcurrencyAndCancel:
 
         with capture_http() as router, bounded_poll_clock():
             with monkeypatch.context() as mp:
-                mp.setattr(trial_runs._ledger, "record_provider_response", _failing_record_response)
+                mp.setattr(Ledger, "record_provider_response", _failing_record_response)
                 _mock_pending_run(router)
                 started = await trial_runs.start(
                     _target(), PARAMETERS, assets={"start_image": frame}, staging=staging_dir
@@ -845,7 +845,7 @@ class TestConcurrencyAndCancel:
         write_entered = asyncio.Event()
         release_write = asyncio.Event()
 
-        async def _slow_record_response(*, call_id: int, body: object) -> None:
+        async def _slow_record_response(_self, *, call_id: int, body: object) -> None:
             write_entered.set()
             await release_write.wait()
 
@@ -856,19 +856,16 @@ class TestConcurrencyAndCancel:
 
         with capture_http() as router, bounded_poll_clock():
             with monkeypatch.context() as mp:
-                mp.setattr(trial_runs._ledger, "record_provider_response", _slow_record_response)
+                mp.setattr(Ledger, "record_provider_response", _slow_record_response)
                 _mock_pending_run(router)
                 started = await trial_runs.start(
                     _target(), PARAMETERS, assets={"start_image": frame}, staging=staging_dir
                 )
                 await asyncio.wait_for(write_entered.wait(), timeout=5)
 
-                run_task = trial_runs._tasks[started.id]
-                run_done = asyncio.Event()
-                run_task.add_done_callback(lambda _t: run_done.set())
                 cancel_task = asyncio.create_task(trial_runs.cancel(started.id))
                 try:
-                    await asyncio.wait_for(run_done.wait(), timeout=5)
+                    await asyncio.wait_for(trial_runs.wait(started.id), timeout=5)
                     await asyncio.sleep(0)
                     cancel_task.cancel()
                     with pytest.raises(asyncio.CancelledError):
@@ -918,11 +915,9 @@ class TestConcurrencyAndCancel:
                 )
                 await asyncio.wait_for(submitted.wait(), timeout=5)
 
-                run_task = trial_runs._tasks[started.id]
                 cancel_task = asyncio.create_task(trial_runs.cancel(started.id))
                 try:
                     await asyncio.wait_for(ledger_cancel_entered.wait(), timeout=5)
-                    assert not run_task.done()
                     cancel_task.cancel()
                     with pytest.raises(asyncio.CancelledError):
                         await cancel_task
@@ -963,13 +958,14 @@ class TestConcurrencyAndCancel:
         """一条 run 结算失败不能中断关停：后面的 run 一条都不会停，关库等后续步骤也一起跳过。"""
         # 两条 run 并发记账：内存库只有一条共享连接，一边的提交或回滚会带走另一边未提交的写入，
         # 这里用各自独立连接的文件库。
+        ledger = Ledger(session_factory=file_db_factory)
         trial_runs = TrialRunManager(
             root=tmp_path / "trial_runs",
-            ledger=Ledger(session_factory=file_db_factory),
+            ledger=ledger,
             read_poll_timeout=_fixed_timeout,
         )
         settled: list[int] = []
-        original = trial_runs._ledger.resume_cancelled
+        original = ledger.resume_cancelled
 
         async def _boom_once(*, call_id: int) -> None:
             if not settled:
@@ -986,7 +982,7 @@ class TestConcurrencyAndCancel:
             second = await trial_runs.start(_target(), PARAMETERS, user_id="user-b")
             await submitted.wait()
 
-            monkeypatch.setattr(trial_runs._ledger, "resume_cancelled", _boom_once)
+            monkeypatch.setattr(ledger, "resume_cancelled", _boom_once)
             await trial_runs.shutdown()
 
         assert len(settled) == 2

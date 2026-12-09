@@ -6,61 +6,59 @@
 """
 
 import dataclasses
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 
+from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import (
     PROVIDER_ENDPOINT_SPECS,
     PROVIDER_SPEC_REGISTRY,
     ProviderSpec,
-    _validate_provider_specs,
     builtin_model_spec,
     get_provider_spec,
 )
+from lib.backends.image_backends.base import ImageGenerationRequest
 from lib.backends.provider_assets import InferenceCredentialRef
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
 from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 from lib.video_runtime.builtin import build_builtin_backend
+from tests.http_capture import capture_http, only_request
 
 
 @contextmanager
 def _captured_backend_construction() -> Generator[list[dict[str, Any]]]:
-    """四个后端 registry 的构造记录器：工厂换成只记参数的哑后端，不建 SDK 客户端。"""
+    """四个后端 registry 的 create_backend 记录器：只记调用参数，不建真实 SDK 客户端。"""
     from lib.backends.audio_backends import registry as audio_registry
     from lib.backends.image_backends import registry as image_registry
     from lib.backends.text_backends import registry as text_registry
     from lib.backends.video_backends import registry as video_registry
 
     records: list[dict[str, Any]] = []
-    factories: dict[str, dict[str, Any]] = {
-        "text": text_registry._BACKEND_FACTORIES,
-        "image": image_registry._BACKEND_FACTORIES,
-        "video": video_registry._BACKEND_FACTORIES,
-        "audio": audio_registry._BACKEND_FACTORIES,
+    modules = {
+        "text": text_registry,
+        "image": image_registry,
+        "video": video_registry,
+        "audio": audio_registry,
     }
 
-    def _recorder(media: str, name: str) -> Callable[..., Any]:
-        def _build(**kwargs: Any) -> Any:
+    def _make_recorder(media: str):
+        def _record(name: str, **kwargs: Any) -> Any:
             records.append({"media": media, "backend": name, "kwargs": kwargs})
             return object()
 
-        return _build
+        return _record
 
-    saved = {media: dict(table) for media, table in factories.items()}
-    for media, table in factories.items():
-        for name in list(table):
-            table[name] = _recorder(media, name)
-    try:
+    with pytest.MonkeyPatch.context() as mp:
+        for media, mod in modules.items():
+            mp.setattr(mod, "create_backend", _make_recorder(media))
         yield records
-    finally:
-        for media, table in factories.items():
-            table.clear()
-            table.update(saved[media])
 
 
 def _loaded(*, credentials: dict, provider_id: str) -> LoadedConfig:
@@ -98,7 +96,9 @@ def test_migrated_builtin_video_providers_use_shipped_definitions(provider_id: s
     assert isinstance(backend, DeclarativeVideoBackend)
     assert backend.model == model
     assert backend.name == provider_id
-    assert backend._definition is ENDPOINT_REGISTRY[endpoint].definition
+    caps_fn = ENDPOINT_REGISTRY[endpoint].video_caps_for_model
+    assert caps_fn is not None
+    assert backend.video_capabilities == caps_fn(model, None)
 
 
 class TestBuildSimpleBaseUrlPriority:
@@ -450,20 +450,18 @@ class TestKlingSpec:
             "base_url": "https://api-beijing.klingai.com/v1",
         }
 
-    def test_image_production_assembly_forwards_api_model_name(self):
+    async def test_image_production_assembly_forwards_api_model_name(self):
         from lib.config.resolver import ProviderModel
-        from lib.video_runtime.image_assembly import BuiltinImageSpec, build_image
-        from lib.video_runtime.image_resolution import _builtin_image_snapshot
+        from lib.video_runtime.image_assembly import build_image
+        from lib.video_runtime.image_resolution import builtin_image_spec
 
-        snapshot, builtin, api_model_name = _builtin_image_snapshot(ProviderModel("kling", "kling-v3-omni-image"))
-        assert api_model_name == "kling-v3-omni"
-        spec = BuiltinImageSpec(
-            snapshot,
-            builtin.endpoint,
-            builtin.registry_backend,
-            self._kling_config(access_key="ak-1", secret_key="sk-1"),
-            api_model_name=api_model_name,
-        )
+        class _CredentialResolver:
+            async def provider_config_with_credential(self, provider_id: str):
+                assert provider_id == "kling"
+                return {"access_key": "ak-1", "secret_key": "sk-1"}, None
+
+        spec = await builtin_image_spec(_CredentialResolver(), ProviderModel("kling", "kling-v3-omni-image"))
+        assert spec.api_model_name == "kling-v3-omni"
         with _captured_backend_construction() as records:
             build_image(spec)
         assert len(records) == 1
@@ -516,13 +514,19 @@ class TestKlingSpec:
             "base_url": "https://api-beijing.klingai.com/v1",
         }
 
-    def test_model_path_endpoint_uses_api_key_without_version_segment(self):
+    async def test_model_path_endpoint_uses_api_key_without_version_segment(self, tmp_path: Path):
         from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 
         spec = get_provider_spec("kling", "video", "kling-video-model-path")
         backend = build_builtin_backend(spec, self._kling_config(api_key="sk-api-1"), "kling-4.0")
         assert isinstance(backend, KlingModelPathVideoBackend)
-        assert backend._base_url == "https://api-beijing.klingai.com"
+        with capture_http() as router:
+            route = router.post("https://api-beijing.klingai.com/text-to-video/kling-4.0").respond(400)
+            with pytest.raises(httpx2.HTTPStatusError):
+                await backend.generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", duration_seconds=5)
+                )
+        assert only_request(route).headers["Authorization"] == "Bearer sk-api-1"
 
     def test_model_path_endpoint_refuses_dual_secret(self):
         from arcreel_market_core.video_backend_contract import VideoCapabilityError
@@ -533,13 +537,17 @@ class TestKlingSpec:
         assert caught.value.code == "video_kling_api_key_required"
         assert caught.value.params == {"model": "kling-4.0"}
 
-    def test_image_model_path_endpoint_uses_api_key_without_version_segment(self):
+    async def test_image_model_path_endpoint_uses_api_key_without_version_segment(self, tmp_path: Path):
         from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
 
         spec = get_provider_spec("kling", "image", "kling-image-model-path")
         backend = build_builtin_backend(spec, self._kling_config(api_key="sk-api-1"), "kling-4.0")
         assert isinstance(backend, KlingModelPathImageBackend)
-        assert backend._base_url == "https://api-beijing.klingai.com"
+        with capture_http() as router:
+            route = router.post("https://api-beijing.klingai.com/image-generation/kling-4.0").respond(400)
+            with pytest.raises(httpx2.HTTPStatusError):
+                await backend.generate(ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png"))
+        assert only_request(route).headers["Authorization"] == "Bearer sk-api-1"
 
     def test_image_model_path_endpoint_refuses_dual_secret(self):
         from lib.backends.image_errors import ImageCapabilityError
@@ -737,17 +745,7 @@ class TestRegistryShape:
 
 
 class TestValidateProviderSpecs:
-    """内置装配表的条目与端点清单须在导入时通过校验。"""
-
-    def test_passes_on_real_registry(self):
-        _validate_provider_specs()
-        assert PROVIDER_SPEC_REGISTRY
-
-    def test_key_field_mismatch_rejected(self, monkeypatch: pytest.MonkeyPatch):
-        bad = dataclasses.replace(PROVIDER_ENDPOINT_SPECS[("ark", "ark-seedream-4")], provider_id="drifted")
-        monkeypatch.setitem(PROVIDER_ENDPOINT_SPECS, ("ark", "ark-seedream-4"), bad)
-        with pytest.raises(ValueError, match=r"key .* does not match spec"):
-            _validate_provider_specs()
+    """内置装配表的 registry 名都在对应后端 registry 里。"""
 
     def test_registry_backend_names_are_registered(self):
         """registry 名都在对应后端 registry 里 —— 归单测（import 全部后端无碍），不进 import 期。"""

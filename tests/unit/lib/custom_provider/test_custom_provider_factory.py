@@ -5,9 +5,9 @@ endpoints 模块内的真实后端类换成记录型工厂：工厂的产出就�
 """
 
 from collections.abc import Generator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
 
 import httpx2
 import pytest
@@ -19,6 +19,7 @@ from lib.backends.provider_assets import InferenceCredentialRef
 from lib.backends.text_backends.base import TextGenerationRequest
 from lib.backends.video_backends.ark import SEEDANCE_BACKENDS
 from lib.backends.video_backends.dashscope import DASHSCOPE_VIDEO_BACKENDS
+from lib.custom_provider import endpoints as endpoints_module
 from lib.custom_provider.backends import (
     CustomAudioBackend,
     CustomImageBackend,
@@ -43,6 +44,13 @@ _ENDPOINT_BACKEND_CLASSES = (
 )
 
 
+class _DummyDelegate:
+    """工厂记录模式下返回给包装层的占位 delegate。"""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.model = kwargs.get("model") or kwargs.get("image_model") or ""
+
+
 @contextmanager
 def _endpoint_backends() -> Generator[list[dict[str, Any]]]:
     """endpoints 模块各后端类的构造记录器：记类名与构造参数，不建 SDK 客户端。"""
@@ -51,52 +59,49 @@ def _endpoint_backends() -> Generator[list[dict[str, Any]]]:
     def _recorder(cls_name: str):
         def _build(**kwargs: Any) -> Any:
             records.append({"backend": cls_name, "kwargs": kwargs})
-            return MagicMock()
+            return _DummyDelegate(**kwargs)
 
         return _build
 
-    with ExitStack() as stack:
+    from lib.backends.video_backends.kling import KLING_BACKENDS
+    from lib.backends.video_backends.vidu import VIDU_BACKENDS
+
+    with pytest.MonkeyPatch.context() as mp:
         for cls_name in _ENDPOINT_BACKEND_CLASSES:
-            stack.enter_context(patch(f"lib.custom_provider.endpoints.{cls_name}", _recorder(cls_name)))
-        seedance = {key: _recorder(backend.__name__) for key, backend in SEEDANCE_BACKENDS.items()}
-        stack.enter_context(patch("lib.custom_provider.endpoints.SEEDANCE_BACKENDS", seedance))
+            mp.setattr(endpoints_module, cls_name, _recorder(cls_name))
+        mp.setattr(
+            endpoints_module,
+            "SEEDANCE_BACKENDS",
+            {key: _recorder(backend.__name__) for key, backend in SEEDANCE_BACKENDS.items()},
+        )
         for mapping_name, backends in (
             ("KLING_IMAGE_BACKENDS", KLING_IMAGE_BACKENDS),
             ("SEEDREAM_BACKENDS", SEEDREAM_BACKENDS),
             ("DASHSCOPE_IMAGE_BACKENDS", DASHSCOPE_IMAGE_BACKENDS),
         ):
-            stack.enter_context(
-                patch(
-                    f"lib.custom_provider.endpoints.{mapping_name}",
-                    {key: _recorder(backend.__name__) for key, backend in backends.items()},
-                )
+            mp.setattr(
+                endpoints_module,
+                mapping_name,
+                {key: _recorder(backend.__name__) for key, backend in backends.items()},
             )
-        from lib.backends.video_backends.kling import KLING_BACKENDS
-        from lib.backends.video_backends.vidu import VIDU_BACKENDS
-
         for name, backends, label in (
             ("VIDU_BACKENDS", VIDU_BACKENDS, "ViduVideoBackend"),
             ("KLING_BACKENDS", KLING_BACKENDS, "KlingVideoBackend"),
         ):
-            stack.enter_context(
-                patch(f"lib.custom_provider.endpoints.{name}", {key: _recorder(label) for key in backends})
-            )
-
-        dashscope = {key: _recorder(backend.__name__) for key, backend in DASHSCOPE_VIDEO_BACKENDS.items()}
-        stack.enter_context(patch("lib.custom_provider.endpoints.DASHSCOPE_VIDEO_BACKENDS", dashscope))
+            mp.setattr(endpoints_module, name, {key: _recorder(label) for key in backends})
+        mp.setattr(
+            endpoints_module,
+            "DASHSCOPE_VIDEO_BACKENDS",
+            {key: _recorder(backend.__name__) for key, backend in DASHSCOPE_VIDEO_BACKENDS.items()},
+        )
         yield records
 
 
-def _make_provider(*, base_url: str = "https://api.example.com/v1", api_key: str = "sk-test") -> MagicMock:
-    p = MagicMock()
-    p.base_url = base_url
-    p.api_key = api_key
-    p.provider_id = "custom-42"
-    p.id = 42
-    return p
+def _make_provider(*, base_url: str = "https://api.example.com/v1", api_key: str = "sk-test") -> SimpleNamespace:
+    return SimpleNamespace(base_url=base_url, api_key=api_key, provider_id="custom-42", id=42)
 
 
-def _built(provider: MagicMock, model_id: str, endpoint: str, **kwargs: Any) -> tuple[Any, dict[str, Any]]:
+def _built(provider: Any, model_id: str, endpoint: str, **kwargs: Any) -> tuple[Any, dict[str, Any]]:
     """跑一次工厂，返回 (包装层结果, 唯一一条 delegate 构造记录)。"""
     with _endpoint_backends() as records:
         result = create_custom_backend(provider=provider, model_id=model_id, endpoint=endpoint, **kwargs)

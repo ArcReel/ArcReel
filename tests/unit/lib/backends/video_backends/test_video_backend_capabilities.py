@@ -7,7 +7,7 @@ from arcreel_market_core.video_backend_contract import (
 )
 
 
-class TestVideoCapabilities:
+class TestVideoCapabilitiesDefaults:
     def test_defaults(self):
         caps = VideoCapabilities()
         assert caps.text_to_video is True
@@ -17,26 +17,6 @@ class TestVideoCapabilities:
         assert caps.reference_audio_mode is ReferenceAudioMode.NONE
         assert caps.max_reference_audio_count == 0
         assert caps.first_frame_ratio_adaptive_only is False
-
-    def test_first_frame_ratio_adaptive_only_declared(self):
-        caps = VideoCapabilities(first_frame_ratio_adaptive_only=True)
-        assert caps.first_frame_ratio_adaptive_only is True
-
-    def test_first_last(self):
-        caps = VideoCapabilities(last_frame=True)
-        assert caps.last_frame is True
-
-    def test_custom_values(self):
-        caps = VideoCapabilities(
-            last_frame=True,
-            max_reference_images=9,
-            reference_audio_mode=ReferenceAudioMode.DIRECT,
-            max_reference_audio_count=3,
-        )
-        assert caps.last_frame is True
-        assert caps.max_reference_images == 9
-        assert caps.reference_audio_mode is ReferenceAudioMode.DIRECT
-        assert caps.max_reference_audio_count == 3
 
 
 class TestGrokVideoCapabilities:
