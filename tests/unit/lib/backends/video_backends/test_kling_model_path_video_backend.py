@@ -180,6 +180,7 @@ class TestWirePayloadAndValidation:
         assert "a girl on the train" not in log_text
         assert payload["contents"][1]["url"] not in log_text
 
+    @pytest.mark.parametrize("prefer_image_url", [False, True])
     @pytest.mark.parametrize(
         ("overrides_kind", "expected_code"),
         [
@@ -191,7 +192,7 @@ class TestWirePayloadAndValidation:
         ],
     )
     async def test_unsendable_inputs_refused_before_submit(
-        self, tmp_path: Path, overrides_kind: str, expected_code: str
+        self, tmp_path: Path, overrides_kind: str, expected_code: str, prefer_image_url: bool
     ):
         overrides: dict[str, Any] = {}
         model = "kling-4.0"
@@ -215,7 +216,7 @@ class TestWirePayloadAndValidation:
 
         with capture_http() as router:
             with pytest.raises(VideoCapabilityError) as caught:
-                await _backend(model).generate(_request(tmp_path, **overrides))
+                await _backend(model).with_prefer_image_url(prefer_image_url).generate(_request(tmp_path, **overrides))
             assert router.calls.call_count == 0
         assert caught.value.code == expected_code
 

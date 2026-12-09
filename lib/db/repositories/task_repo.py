@@ -4,7 +4,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Collection
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, String, case, cast, func, literal, select, text, update
 from sqlalchemy import bindparam as sa_bindparam
@@ -735,39 +735,23 @@ class TaskRepository(BaseRepository):
 
     async def _mark_failed_running(self, *, task_id: str, error_message: str) -> int:
         """单点：将 running task 标 failed；返回受影响行数。不 commit。"""
-        now = utc_now()
-        update_result = await self.session.execute(
-            update(Task)
-            .where(Task.task_id == task_id, Task.status == "running")
-            .values(
-                status="failed",
-                error_message=bound_reason(error_message, FAILURE_MESSAGE_LIMIT),
-                finished_at=now,
-                updated_at=now,
-            )
+        return await self._mark_failed_from_status(
+            task_id=task_id, error_message=error_message, expected_status="running"
         )
-        affected = rowcount(update_result)
-        if affected == 0:
-            return 0
-
-        await self.session.flush()
-        res = await self.session.execute(select(Task).where(Task.task_id == task_id))
-        failed_task = res.scalar_one()
-        self._record_terminal_event(
-            task_id=task_id,
-            project_name=failed_task.project_name,
-            status="failed",
-            task_type=failed_task.task_type,
-            episode=_task_episode(failed_task),
-        )
-        return affected
 
     async def _mark_failed_queued_dep(self, *, task_id: str, error_message: str) -> int:
         """级联专用：将 queued 依赖 task 标 failed；返回受影响行数。不 commit。"""
+        return await self._mark_failed_from_status(
+            task_id=task_id, error_message=error_message, expected_status="queued"
+        )
+
+    async def _mark_failed_from_status(
+        self, *, task_id: str, error_message: str, expected_status: Literal["running", "queued"]
+    ) -> int:
         now = utc_now()
         update_result = await self.session.execute(
             update(Task)
-            .where(Task.task_id == task_id, Task.status == "queued")
+            .where(Task.task_id == task_id, Task.status == expected_status)
             .values(
                 status="failed",
                 error_message=bound_reason(error_message, FAILURE_MESSAGE_LIMIT),

@@ -57,6 +57,7 @@ from server.agent_runtime.drivers.base import (
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
     fail_pending_futures,
+    iter_json_object_lines,
     shutdown_subprocess,
     terminate_subprocess,
 )
@@ -969,21 +970,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait(None)
             return
         try:
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    logger.warning("Skipping invalid JSON line from ACP agent")
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-
+            async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="ACP agent"):
                 if "method" in frame and "id" in frame and frame["id"] is not None:
                     task_key = str(frame["id"])
                     if not self._closed and task_key not in self._incoming_tasks:

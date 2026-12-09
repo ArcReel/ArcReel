@@ -23,6 +23,26 @@ from server.agent_runtime.driver import (
 logger = logging.getLogger(__name__)
 
 
+async def iter_json_object_lines(
+    stream: asyncio.StreamReader, *, logger: logging.Logger, label: str
+) -> AsyncIterator[dict[str, Any]]:
+    """Yield JSON object frames, skipping CLI chatter and malformed JSON lines."""
+    while True:
+        raw = await stream.readline()
+        if not raw:
+            return
+        line = raw.decode("utf-8", errors="replace").strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            frame = json.loads(line)
+        except json.JSONDecodeError:
+            logger.warning("Skipping invalid JSON line from %s", label)
+            continue
+        if isinstance(frame, dict):
+            yield frame
+
+
 async def terminate_subprocess(proc: asyncio.subprocess.Process, *, grace_seconds: float = 2.0) -> None:
     """Terminate a child process gracefully, escalating to SIGKILL on timeout."""
     if proc.returncode is None:
