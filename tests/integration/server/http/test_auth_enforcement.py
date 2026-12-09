@@ -55,20 +55,19 @@ _PARAM_PLACEHOLDERS = {"path": "x/y.png"}
 # module 级：整个文件共用一套认证环境；私有缓存在进出时清空，不污染其它测试模块。
 @pytest.fixture(scope="module", autouse=True)
 def auth_env():
-    auth_module._cached_token_secret = None
-    auth_module._cached_password_hash = None
-    with patch.dict(
-        os.environ,
-        {
-            "AUTH_ENABLED": "true",
-            "AUTH_USERNAME": "testuser",
-            "AUTH_PASSWORD": "testpass",
-            "AUTH_TOKEN_SECRET": "test-auth-coverage-secret-key-at-least-32-bytes",
-        },
+    with (
+        auth_module.bind_auth_runtime(),
+        patch.dict(
+            os.environ,
+            {
+                "AUTH_ENABLED": "true",
+                "AUTH_USERNAME": "testuser",
+                "AUTH_PASSWORD": "testpass",
+                "AUTH_TOKEN_SECRET": "test-auth-coverage-secret-key-at-least-32-bytes",
+            },
+        ),
     ):
         yield
-    auth_module._cached_token_secret = None
-    auth_module._cached_password_hash = None
 
 
 @pytest.fixture(scope="module")

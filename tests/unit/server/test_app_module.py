@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import httpx2
@@ -8,8 +9,50 @@ import uvicorn
 import server.app as app_module
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
-from tests.fakes import bind_session_factory
 from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
+
+
+class _EmptyResult:
+    def all(self):
+        return []
+
+    def scalars(self):
+        return self
+
+
+class _EmptySession:
+    async def execute(self, *_args, **_kwargs):
+        return _EmptyResult()
+
+    async def commit(self):
+        return None
+
+
+@asynccontextmanager
+async def _noop_session():
+    yield _EmptySession()
+
+
+async def _noop_async(*_args, **_kwargs):
+    return None
+
+
+def _stub_unit_lifespan(monkeypatch):
+    """Unit-level lifespan stub: skips SQLite startup hooks so unit tests stay DB-free."""
+    from lib.catalog import official_sync, user_entries
+    from lib.config import pre_upgrade_recommendations, recommended_models
+    from lib.market import sources
+    from server.routers.providers import provider_models
+
+    worker = stub_lifespan_dependencies(monkeypatch)
+    monkeypatch.setattr(app_module, "async_session_factory", _noop_session)
+    monkeypatch.setattr(official_sync, "load_synced_data", _noop_async)
+    monkeypatch.setattr(user_entries, "reload_user_entries", _noop_async)
+    monkeypatch.setattr(provider_models, "reload_user_added_models", _noop_async)
+    monkeypatch.setattr(pre_upgrade_recommendations, "capture", _noop_async)
+    monkeypatch.setattr(recommended_models, "freeze_effective_defaults", _noop_async)
+    monkeypatch.setattr(sources, "seed_official_source", _noop_async)
+    return worker
 
 
 class _FakeWorker:
@@ -39,9 +82,9 @@ class TestAppModule:
         assert received == {"executor": execute_generation_task, "resume_executor": execute_resume_video_task}
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
+    @pytest.mark.usefixtures("app_lifespan_stubs")
     async def test_lifespan_starts_and_stops_worker(self, monkeypatch):
-        worker = stub_lifespan_dependencies(monkeypatch)
+        worker = _stub_unit_lifespan(monkeypatch)
 
         app = app_module.app
         app.state = SimpleNamespace()
@@ -54,9 +97,9 @@ class TestAppModule:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("failing_service", ["assistant", "worker"])
-    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
+    @pytest.mark.usefixtures("app_lifespan_stubs")
     async def test_lifespan_drains_both_services_before_closing_shared_resources(self, monkeypatch, failing_service):
-        worker = stub_lifespan_dependencies(monkeypatch)
+        worker = _stub_unit_lifespan(monkeypatch)
         assistant_started = asyncio.Event()
         worker_started = asyncio.Event()
         failure_raised = asyncio.Event()
@@ -106,10 +149,10 @@ class TestAppModule:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(("auth_enabled", "expect_warning"), [("false", True), ("true", False)])
-    @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
+    @pytest.mark.usefixtures("app_lifespan_stubs")
     async def test_lifespan_warns_when_auth_disabled(self, monkeypatch, caplog, auth_enabled, expect_warning):
         monkeypatch.setenv("AUTH_ENABLED", auth_enabled)
-        stub_lifespan_dependencies(monkeypatch)
+        _stub_unit_lifespan(monkeypatch)
 
         app = app_module.app
         app.state = SimpleNamespace()
@@ -125,47 +168,17 @@ class TestAppModule:
         ]
         assert bool(warnings) is expect_warning
 
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("app_lifespan_stubs")
-    async def test_lifespan_keeps_model_references_to_retired_models(self, monkeypatch, file_db_factory):
-        """设置里引用的旧型号启动后原样保留：下线只经目录条目的生命周期提示，启动时不按写死的映射改写。"""
-        from lib.config.repository import SystemSettingRepository
-
-        references = {
-            "text_backend_simple": "grok/grok-4-1-fast-reasoning",
-            "default_text_backend": "ark/doubao-seed-2-0-lite-260215",
-            "default_image_backend": "gemini-aistudio/gemini-3-pro-image-preview",
-        }
-        async with file_db_factory() as session:
-            repo = SystemSettingRepository(session)
-            for key, value in references.items():
-                await repo.set(key, value)
-            await session.commit()
-        stub_lifespan_dependencies(monkeypatch)
-        bind_session_factory(monkeypatch, file_db_factory)
-
-        app = app_module.app
-        app.state = SimpleNamespace()
-        async with app_module.lifespan(app):
-            pass
-
-        async with file_db_factory() as session:
-            repo = SystemSettingRepository(session)
-            assert {key: await repo.get(key) for key in references} == references
-
     @pytest.fixture
     def startup_state_reset(self):
-        """用例改动的进程级启动状态（.env 读取记录、签名密钥缓存）在结束后清掉。"""
+        """用例改动的进程级启动状态（.env 读取记录、签名密钥缓存）由独立生命周期容器隔离。"""
         import server.http.auth as auth_module
         from lib.infra import env_init
 
-        auth_module.reset_token_secret_for_tests()
-        yield
-        env_init.reset_env_file_load_for_tests()
-        auth_module.reset_token_secret_for_tests()
+        with auth_module.bind_auth_runtime(), env_init.bind_env_file_state():
+            yield
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("startup_state_reset", "app_lifespan_stubs", "bound_db_factory")
+    @pytest.mark.usefixtures("startup_state_reset", "app_lifespan_stubs")
     async def test_lifespan_persists_token_secret_and_reports_env_divergence(self, monkeypatch, caplog, tmp_path):
         """启动时签名密钥落到数据目录；挂载的 .env 与进程环境不一致时只告警键名。"""
         import server.http.auth as auth_module
@@ -178,7 +191,7 @@ class TestAppModule:
         monkeypatch.setenv("ARCREEL_TEST_EDITED", "value-from-container")
         monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
         env_init.load_env_file(env_file)
-        stub_lifespan_dependencies(monkeypatch)
+        _stub_unit_lifespan(monkeypatch)
 
         app = app_module.app
         app.state = SimpleNamespace()

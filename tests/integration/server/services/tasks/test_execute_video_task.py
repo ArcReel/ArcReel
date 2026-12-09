@@ -45,6 +45,39 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
 )
 
 
+async def _seed_running_video_task(db_factory, task_id: str, *, resource_id: str = "E1S01") -> None:
+    from lib.db.base import utc_now
+    from lib.db.models.task import Task
+
+    now = utc_now()
+    async with db_factory() as session:
+        session.add(
+            Task(
+                task_id=task_id,
+                user_id="default",
+                project_name="demo",
+                task_type="video",
+                media_type="video",
+                resource_id=resource_id,
+                status="running",
+                source="webui",
+                queued_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+
+async def _load_video_checkpoint(db_factory, task_id: str) -> tuple[object, str | None]:
+    from sqlalchemy import select
+
+    from lib.db.models.task import Task
+
+    async with db_factory() as session:
+        task = (await session.execute(select(Task).where(Task.task_id == task_id))).scalar_one()
+        return task.execution_checkpoint_json, task.provider_id
+
+
 class TestGenerationTasks:
     async def test_execute_video_task_rechecks_audio_switch_from_request_facts(self, monkeypatch, tmp_path):
         project_path = prepare_files(tmp_path)
@@ -168,6 +201,7 @@ class TestGenerationTasks:
         self,
         monkeypatch,
         tmp_path,
+        bound_db_factory,
     ):
         from lib.script.reference_video.execution_checkpoint import StoryboardSubmissionCheckpoint
 
@@ -199,10 +233,8 @@ class TestGenerationTasks:
                 return project_path / "videos" / "scene_E1S01.mp4", 2, "ref", "uri"
 
         fake_generator = _CheckpointingGenerator()
-        fake_queue = type("Queue", (), {})()
-        fake_queue.persist_execution_checkpoint = AsyncMock()
+        await _seed_running_video_task(bound_db_factory, "task-storyboard")
         use_project_manager(monkeypatch, fake_pm)
-        monkeypatch.setattr(generation_tasks, "get_generation_queue", lambda: fake_queue)
         use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator, supported_durations=(4, 8, 12)))
         use_video_thumbnail_extractor(monkeypatch, async_return(None))
 
@@ -219,7 +251,8 @@ class TestGenerationTasks:
             task_id="task-storyboard",
         )
 
-        raw = fake_queue.persist_execution_checkpoint.await_args.args[1]
+        raw, _provider_id = await _load_video_checkpoint(bound_db_factory, "task-storyboard")
+        assert raw is not None
         checkpoint = StoryboardSubmissionCheckpoint.from_json(raw)
         call = fake_generator.video_calls[0]
         assert checkpoint.script_file == "episode_1.json"
@@ -518,6 +551,7 @@ class TestGenerationTasks:
         self,
         monkeypatch,
         tmp_path,
+        bound_db_factory,
     ):
         """A restore that drops the selected claim cannot race a paid video submission."""
 
@@ -551,9 +585,7 @@ class TestGenerationTasks:
             return staged
 
         monkeypatch.setattr(generation_tasks, "stage_provider_media_for_task", _drop_claim_after_staging)
-        fake_queue = type("Queue", (), {})()
-        fake_queue.persist_execution_checkpoint = AsyncMock()
-        monkeypatch.setattr(generation_tasks, "get_generation_queue", lambda: fake_queue)
+        await _seed_running_video_task(bound_db_factory, "task-storyboard-claim-race")
 
         with pytest.raises(ValueError, match="no longer registered"):
             await generation_tasks.execute_video_task(
@@ -564,13 +596,15 @@ class TestGenerationTasks:
             )
 
         assert provider_submissions == []
-        fake_queue.persist_execution_checkpoint.assert_not_awaited()
+        persisted, _ = await _load_video_checkpoint(bound_db_factory, "task-storyboard-claim-race")
+        assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-storyboard-claim-race" / "provider_media").exists()
 
     async def test_video_rejects_storyboard_replaced_after_staging_before_provider(
         self,
         monkeypatch,
         tmp_path,
+        bound_db_factory,
     ):
         from lib.artifacts.artifact_activation import activate_artifact_target_state
 
@@ -626,9 +660,7 @@ class TestGenerationTasks:
             return staged
 
         monkeypatch.setattr(generation_tasks, "stage_provider_media_for_task", _stage_then_replace_and_reactivate)
-        fake_queue = type("Queue", (), {})()
-        fake_queue.persist_execution_checkpoint = AsyncMock()
-        monkeypatch.setattr(generation_tasks, "get_generation_queue", lambda: fake_queue)
+        await _seed_running_video_task(bound_db_factory, "task-legacy-storyboard-race")
 
         with pytest.raises(ValueError, match="changed while it was selected"):
             await generation_tasks.execute_video_task(
@@ -639,7 +671,8 @@ class TestGenerationTasks:
             )
 
         assert provider_submissions == []
-        fake_queue.persist_execution_checkpoint.assert_not_awaited()
+        persisted, _ = await _load_video_checkpoint(bound_db_factory, "task-legacy-storyboard-race")
+        assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-legacy-storyboard-race" / "provider_media").exists()
 
     async def test_execute_video_task_generated_assets_non_dict_is_refused(self, monkeypatch, tmp_path):

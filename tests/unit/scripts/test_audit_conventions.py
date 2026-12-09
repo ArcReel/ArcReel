@@ -588,7 +588,11 @@ def test_reading_patched_functions_inside_test_bodies_is_allowed(repo: Path) -> 
         "    assert lifecycle.utc_today() and query.factory_snapshot() and factory_snapshot()\n"
         "LATER = lambda: query.factory_snapshot()\n",
     )
-    _write(repo, "tests/unit/lib/catalog/test_factory_snapshot.py", "from lib.catalog.query import factory_snapshot\n")
+    _write(
+        repo,
+        "tests/integration/lib/catalog/test_factory_snapshot.py",
+        "from lib.catalog.query import factory_snapshot\n",
+    )
     _write(repo, "lib/catalog/reader.py", "from lib.catalog.query import factory_snapshot\n")
 
     assert _patched_name_hits(repo) == []

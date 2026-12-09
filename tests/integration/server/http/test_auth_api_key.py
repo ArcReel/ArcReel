@@ -5,7 +5,6 @@ API Key 认证分流单元测试
 """
 
 import hashlib
-import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -18,10 +17,9 @@ from tests.fakes import bind_session_factory
 
 @pytest.fixture(autouse=True)
 def clear_cache():
-    """每次测试前清空 API Key 缓存。"""
-    auth_module._api_key_cache.clear()
-    yield
-    auth_module._api_key_cache.clear()
+    """每次测试绑定全新的认证运行时容器。"""
+    with auth_module.bind_auth_runtime():
+        yield
 
 
 @pytest.fixture
@@ -79,8 +77,11 @@ class TestApiKeyCache:
         assert hit
         assert payload is None
 
-    def test_cache_expired_entry(self):
-        auth_module._api_key_cache["hash_expired"] = ({"sub": "test"}, time.monotonic() - 1)
+    def test_cache_expired_entry(self, monkeypatch):
+        now = 1000.0
+        monkeypatch.setattr(auth_module.time, "monotonic", lambda: now)
+        auth_module._set_api_key_cache("hash_expired", {"sub": "test"})
+        now += auth_module.API_KEY_CACHE_TTL + 1.0
         hit, _ = auth_module._get_cached_api_key_payload("hash_expired")
         assert not hit
 

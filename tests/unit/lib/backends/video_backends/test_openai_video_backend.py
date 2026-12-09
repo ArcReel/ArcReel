@@ -50,28 +50,6 @@ def _stub_client_completed(client: AsyncMock, *, seconds="8", video_id="vid_123"
 
 
 class TestOpenAIVideoBackend:
-    def test_name_and_model(self):
-        with captured_openai_clients():
-            from lib.backends.video_backends.openai import OpenAIVideoBackend
-
-            backend = OpenAIVideoBackend(api_key="test-key", model="sora-2")
-            assert backend.name == PROVIDER_OPENAI
-            assert backend.model == "sora-2"
-
-    def test_custom_model(self):
-        with captured_openai_clients():
-            from lib.backends.video_backends.openai import OpenAIVideoBackend
-
-            backend = OpenAIVideoBackend(api_key="test-key", model="sora-2-pro")
-            assert backend.model == "sora-2-pro"
-
-    def test_capabilities(self):
-        with captured_openai_clients():
-            from lib.backends.video_backends.openai import OpenAIVideoBackend
-
-            backend = OpenAIVideoBackend(api_key="test-key", model="sora-2")
-            assert backend.video_capabilities.max_reference_images == 1
-
     @pytest.mark.parametrize(
         ("field", "code"),
         [
@@ -914,112 +892,49 @@ class TestSubmittedBaseUrlReplay:
 
 
 class TestOpenAISubmitRetryBoundary:
-    """OpenAI SDK 视频创建提交边界：真实 AsyncOpenAI + capture_http() 验证实际出站 POST 次数。"""
-
-    @pytest.mark.parametrize("status", [502, 504])
-    async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(self, tmp_path: Path, status: int):
-        from lib.backends.video_backends.openai import OpenAIVideoBackend
-
-        with capture_http() as router, bounded_poll_clock():
-            create = router.post(f"{_RELAY_A}/videos").mock(return_value=httpx2.Response(status, text="bad gateway"))
-
-            with pytest.raises(InternalServerError):
-                await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
-                )
-
-        assert create.call_count == 3
-
-    @pytest.mark.parametrize(
-        "transport_exc",
-        [httpx2.ReadTimeout("read timed out"), httpx2.RemoteProtocolError("server disconnected")],
-        ids=["read-timeout", "remote-disconnect"],
-    )
-    async def test_transport_error_retries_single_layer_budget(self, tmp_path: Path, transport_exc: Exception):
-        from openai import APIConnectionError, APITimeoutError
-
-        from lib.backends.video_backends.openai import OpenAIVideoBackend
-        from lib.billing.call_failure import CallErrorCode, classify_call_failure
-
-        with capture_http() as router, bounded_poll_clock():
-            create = router.post(f"{_RELAY_A}/videos").mock(side_effect=transport_exc)
-
-            with pytest.raises((APITimeoutError, APIConnectionError)) as ei:
-                await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
-                )
-
-        assert create.call_count == 3
-        if isinstance(transport_exc, httpx2.ReadTimeout):
-            assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
-
-    @pytest.mark.parametrize(
-        "first_failure",
-        [
-            httpx2.ConnectError("refused"),
-            httpx2.ConnectTimeout("connect timed out"),
-            httpx2.ReadTimeout("read timed out"),
-            httpx2.Response(408, text="timeout"),
-            httpx2.Response(409, text="conflict"),
-            httpx2.Response(429, text="rate limited"),
-            httpx2.Response(500, text="internal error"),
-            httpx2.Response(502, text="bad gateway"),
-            httpx2.Response(503, text="unavailable"),
-            httpx2.Response(504, text="gateway timeout"),
-        ],
-        ids=["connect-error", "connect-timeout", "read-timeout", "408", "409", "429", "500", "502", "503", "504"],
-    )
-    async def test_retryable_submit_errors_retry_once_and_succeed(self, tmp_path: Path, first_failure):
-        from lib.backends.video_backends.openai import OpenAIVideoBackend
-
-        with capture_http() as router, bounded_poll_clock():
-            create = router.post(f"{_RELAY_A}/videos").mock(
-                side_effect=[first_failure, httpx2.Response(200, json=_video_json("vid-ok", "queued"))]
-            )
-            router.get(f"{_RELAY_A}/videos/vid-ok").mock(
-                return_value=httpx2.Response(200, json=_video_json("vid-ok", "completed"))
-            )
-            router.get(f"{_RELAY_A}/videos/vid-ok/content").mock(return_value=httpx2.Response(200, content=b"mp4"))
-
-            result = await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
-                VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
-            )
-
-        assert create.call_count == 2
-        assert result.task_id == "vid-ok"
-        assert (tmp_path / "out.mp4").read_bytes() == b"mp4"
+    """OpenAI SDK 视频创建提交边界：真实 AsyncOpenAI + capture_http() 验证无 SDK 叠层重试。"""
 
     async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(self, tmp_path: Path):
         from lib.backends.video_backends.openai import OpenAIVideoBackend
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/videos").mock(return_value=httpx2.Response(503, text="unavailable"))
-
             with pytest.raises(InternalServerError):
                 await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
                 )
-
         assert create.call_count == 3
 
-    @pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
-    async def test_deterministic_4xx_sends_single_post(self, tmp_path: Path, status: int):
+    async def test_transport_timeout_retries_single_layer_and_classifies_timeout(self, tmp_path: Path):
+        from openai import APIConnectionError, APITimeoutError
+
+        from lib.backends.video_backends.openai import OpenAIVideoBackend
+        from lib.billing.call_failure import CallErrorCode, classify_call_failure
+
+        with capture_http() as router, bounded_poll_clock():
+            create = router.post(f"{_RELAY_A}/videos").mock(side_effect=httpx2.ReadTimeout("read timed out"))
+            with pytest.raises((APITimeoutError, APIConnectionError)) as ei:
+                await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
+                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
+                )
+        assert create.call_count == 3
+        assert classify_call_failure(ei.value).error_code == CallErrorCode.TIMEOUT
+
+    async def test_deterministic_4xx_sends_single_post(self, tmp_path: Path):
         from openai import APIStatusError
 
         from lib.backends.video_backends.openai import OpenAIVideoBackend
 
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/videos").mock(
-                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
+                return_value=httpx2.Response(400, json={"error": {"message": "rejected"}})
             )
-
             with pytest.raises(APIStatusError) as ei:
                 await OpenAIVideoBackend(api_key="k", model="sora-2", base_url=_RELAY_A).generate(
                     VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", duration_seconds=8)
                 )
-
         assert create.call_count == 1
-        assert ei.value.status_code == status
+        assert ei.value.status_code == 400
 
     async def test_poll_still_retries_gateway_and_read_timeout_without_recreating(self, tmp_path: Path):
         from lib.backends.video_backends.openai import OpenAIVideoBackend

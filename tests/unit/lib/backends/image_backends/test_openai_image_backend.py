@@ -64,28 +64,31 @@ def _make_mock_image_response(
 
 
 class TestOpenAIImageBackend:
-    def test_name_and_model(self):
-        with captured_openai_clients():
+    @pytest.mark.parametrize(
+        ("image_size", "expected_quality"),
+        [("512px", "low"), ("1K", "medium"), ("2K", "high"), ("4K", "high"), ("UNKNOWN", None)],
+    )
+    async def test_quality_propagated_from_image_size_to_usage_dimensions(
+        self, tmp_path: Path, image_size: str, expected_quality: str | None
+    ):
+        b64_data = base64.b64encode(b"img").decode()
+        with capture_http() as router:
+            route = router.post("https://api.openai.com/v1/images/generations").respond(
+                json={"created": 0, "data": [{"b64_json": b64_data}]}
+            )
             from lib.backends.image_backends.openai import OpenAIImageBackend
 
-            backend = OpenAIImageBackend(api_key="test-key")
-            assert backend.name == PROVIDER_OPENAI
-            assert backend.model == "gpt-image-2.6-flare"
-
-    def test_custom_model(self):
-        with captured_openai_clients():
-            from lib.backends.image_backends.openai import OpenAIImageBackend
-
-            backend = OpenAIImageBackend(api_key="test-key", model="custom-image-model")
-            assert backend.model == "custom-image-model"
-
-    def test_capabilities(self):
-        with captured_openai_clients():
-            from lib.backends.image_backends.openai import OpenAIImageBackend
-
-            backend = OpenAIImageBackend(api_key="test-key")
-            assert ImageCapability.TEXT_TO_IMAGE in backend.capabilities
-            assert ImageCapability.IMAGE_TO_IMAGE in backend.capabilities
+            result = await OpenAIImageBackend(api_key="test-key").generate(
+                ImageGenerationRequest(prompt="test", output_path=tmp_path / "out.png", image_size=image_size)
+            )
+        body = request_json(only_request(route))
+        assert result.usage is not None
+        if expected_quality is None:
+            assert "quality" not in body
+            assert "quality" not in result.usage.dimensions
+        else:
+            assert body["quality"] == expected_quality
+            assert result.usage.dimensions["quality"] == expected_quality
 
     async def test_text_to_image(self, tmp_path: Path):
         """T2I 路径应调用 images.generate()。"""

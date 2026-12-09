@@ -30,6 +30,42 @@ from tests.integration.server.services.tasks.reference_video_tasks_support impor
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
+async def _seed_running_ref_tasks(*task_ids: str, resource_id: str = "E1U1") -> None:
+    from lib.db import get_async_session_factory
+    from lib.db.base import utc_now
+    from lib.db.models.task import Task
+
+    now = utc_now()
+    async with get_async_session_factory()() as session:
+        for idx, task_id in enumerate(task_ids):
+            session.add(
+                Task(
+                    task_id=task_id,
+                    user_id="u1",
+                    project_name="demo",
+                    task_type="reference_video",
+                    media_type="video",
+                    resource_id=resource_id if idx == 0 else f"{resource_id}#{idx}",
+                    status="running",
+                    source="webui",
+                    queued_at=now,
+                    updated_at=now,
+                )
+            )
+        await session.commit()
+
+
+async def _load_ref_checkpoint(task_id: str) -> tuple[Any, str | None]:
+    from sqlalchemy import select
+
+    from lib.db import get_async_session_factory
+    from lib.db.models.task import Task
+
+    async with get_async_session_factory()() as session:
+        task = (await session.execute(select(Task).where(Task.task_id == task_id))).scalar_one()
+        return task.execution_checkpoint_json, task.provider_id
+
+
 def _wire_locked_script(fake_pm: MagicMock) -> None:
     """让 fake_pm.locked_script 产出磁盘上的真实剧本 dict。
 
@@ -235,12 +271,7 @@ async def test_execute_reference_video_task_passes_planned_duration_when_endpoin
         return True
 
     use_video_thumbnail_extractor(monkeypatch, _fake_extract)
-    persisted: dict[str, Any] = {}
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock(
-        side_effect=lambda task_id, raw, provider_id: persisted.update(raw=raw)
-    )
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-endpoint-fixed")
 
     result = await rvt.execute_reference_video_task(
         "demo",
@@ -252,7 +283,9 @@ async def test_execute_reference_video_task_passes_planned_duration_when_endpoin
 
     assert result["resource_id"] == "E1U1"
     assert fake_generator.generate_video_async.await_args.kwargs["duration_seconds"] == 3
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(persisted["raw"])
+    raw, _provider_id = await _load_ref_checkpoint("task-endpoint-fixed")
+    assert raw is not None
+    checkpoint = ReferenceSubmissionCheckpoint.from_json(raw)
     assert checkpoint.duration_seconds == 3
     assert checkpoint.artifact_duration_tiers == (3,)
 
@@ -715,9 +748,7 @@ async def test_execute_reference_video_task_rechecks_audio_switch_for_latest_mod
         has_audio_track=True,
         audio_switch_controllable=False,
     )
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-1")
 
     with pytest.raises(ValueError, match="video_audio_switch_not_supported"):
         await rvt.execute_reference_video_task(
@@ -728,7 +759,7 @@ async def test_execute_reference_video_task_rechecks_audio_switch_for_latest_mod
             task_id="task-1",
         )
     fake_generator.generate_video_async.assert_not_awaited()
-    fake_queue.persist_execution_checkpoint.assert_not_awaited()
+    assert (await _load_ref_checkpoint("task-1"))[0] is None
 
 
 @pytest.mark.asyncio
@@ -1358,9 +1389,7 @@ async def test_execute_reference_video_task_rechecks_formal_sheet_claim_before_p
         backend_model="doubao-seedance-2-0-260128",
         supported_durations=(3,),
     )
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-reference-claim-race")
 
     with pytest.raises(ValueError, match="no longer registered"):
         await rvt.execute_reference_video_task(
@@ -1372,7 +1401,7 @@ async def test_execute_reference_video_task_rechecks_formal_sheet_claim_before_p
         )
 
     assert provider_submissions == []
-    fake_queue.persist_execution_checkpoint.assert_not_awaited()
+    assert (await _load_ref_checkpoint("task-reference-claim-race"))[0] is None
 
 
 @pytest.mark.asyncio
@@ -1417,9 +1446,7 @@ async def test_execute_reference_video_task_blocks_an_unmigrated_project_before_
         backend_model="doubao-seedance-2-0-260128",
         supported_durations=(3,),
     )
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-reference-unmigrated-project")
 
     with pytest.raises(ProjectMigrationError, match=f"did not reach v{CURRENT_PROJECT_SCHEMA_VERSION}"):
         await rvt.execute_reference_video_task(
@@ -1431,7 +1458,7 @@ async def test_execute_reference_video_task_blocks_an_unmigrated_project_before_
         )
 
     assert provider_submissions == []
-    fake_queue.persist_execution_checkpoint.assert_not_awaited()
+    assert (await _load_ref_checkpoint("task-reference-unmigrated-project"))[0] is None
 
 
 @pytest.mark.asyncio
@@ -1472,9 +1499,7 @@ async def test_execute_reference_video_task_rejects_a_replaced_sheet_before_prov
         backend_model="doubao-seedance-2-0-260128",
         supported_durations=(3,),
     )
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-reference-sheet-bytes-race")
 
     with pytest.raises(ValueError, match="changed since it was selected"):
         await rvt.execute_reference_video_task(
@@ -1486,7 +1511,7 @@ async def test_execute_reference_video_task_rejects_a_replaced_sheet_before_prov
         )
 
     assert provider_submissions == []
-    fake_queue.persist_execution_checkpoint.assert_not_awaited()
+    assert (await _load_ref_checkpoint("task-reference-sheet-bytes-race"))[0] is None
 
 
 @pytest.mark.asyncio
@@ -1525,9 +1550,7 @@ async def test_execute_reference_video_task_refuses_a_script_outside_the_episode
         backend_model="doubao-seedance-2-0-260128",
         supported_durations=(3,),
     )
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-unbound-script")
 
     with pytest.raises(ValueError, match="is not bound to episode"):
         await rvt.execute_reference_video_task(
@@ -1539,7 +1562,7 @@ async def test_execute_reference_video_task_refuses_a_script_outside_the_episode
         )
 
     fake_generator.generate_video_async.assert_not_awaited()
-    fake_queue.persist_execution_checkpoint.assert_not_awaited()
+    assert (await _load_ref_checkpoint("task-unbound-script"))[0] is None
 
 
 @pytest.mark.asyncio
@@ -1989,9 +2012,7 @@ async def test_execute_reference_video_task_requests_planned_tier_regardless_of_
         supported_durations=(4, 8, 12),
         seen_lane_requests=seen_lane_requests,
     )
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-planned-tier")
 
     await rvt.execute_reference_video_task(
         "demo",
@@ -2008,7 +2029,8 @@ async def test_execute_reference_video_task_requests_planned_tier_regardless_of_
     )
 
     assert captured["duration_seconds"] == 8
-    raw_checkpoint = fake_queue.persist_execution_checkpoint.await_args.args[1]
+    raw_checkpoint, _ = await _load_ref_checkpoint("task-planned-tier")
+    assert raw_checkpoint is not None
     checkpoint = ReferenceSubmissionCheckpoint.from_dict(raw_checkpoint)
     assert checkpoint.duration_seconds == 8
     assert "narration" not in raw_checkpoint
@@ -2056,9 +2078,7 @@ async def test_execute_reference_video_task_persists_effective_duration_when_rou
         supported_durations=(4, 8, 12),
     )
 
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-1")
 
     payload = {"script_file": "scripts/episode_1.json"}
     await rvt.execute_reference_video_task(
@@ -2069,8 +2089,9 @@ async def test_execute_reference_video_task_persists_effective_duration_when_rou
         task_id="task-1",
     )
 
-    fake_queue.persist_execution_checkpoint.assert_awaited_once()
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(fake_queue.persist_execution_checkpoint.await_args.args[1])
+    raw, _ = await _load_ref_checkpoint("task-1")
+    assert raw is not None
+    checkpoint = ReferenceSubmissionCheckpoint.from_json(raw)
     assert checkpoint.duration_seconds == 8
     assert payload == {"script_file": "scripts/episode_1.json"}
 
@@ -2112,9 +2133,7 @@ async def test_execute_reference_video_task_persists_duration_when_unchanged(
         supported_durations=(3, 8, 12),
     )
 
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock()
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-1")
 
     await rvt.execute_reference_video_task(
         "demo",
@@ -2124,7 +2143,9 @@ async def test_execute_reference_video_task_persists_duration_when_unchanged(
         task_id="task-1",
     )
 
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(fake_queue.persist_execution_checkpoint.await_args.args[1])
+    raw, _ = await _load_ref_checkpoint("task-1")
+    assert raw is not None
+    checkpoint = ReferenceSubmissionCheckpoint.from_json(raw)
     assert checkpoint.duration_seconds == 3
 
 
@@ -2150,7 +2171,10 @@ async def test_execute_reference_video_task_persists_execution_identity(
     events: list[str] = []
 
     async def _fake_generate_video_async(**kwargs):
+        assert (await _load_ref_checkpoint("task-1"))[0] is None
         await kwargs["before_submit"]()
+        assert (await _load_ref_checkpoint("task-1"))[0] is not None
+        events.append("checkpoint")
         events.append("provider_submit")
         out = proj_dir / "reference_videos" / "E1U1.mp4"
         await write_backend_output(out, b"\x00")
@@ -2168,13 +2192,7 @@ async def test_execute_reference_video_task_persists_execution_identity(
         supported_durations=(3, 8, 12),
     )
 
-    fake_queue = MagicMock()
-
-    async def _persist_checkpoint(*_args, **_kwargs):
-        events.append("checkpoint")
-
-    fake_queue.persist_execution_checkpoint = AsyncMock(side_effect=_persist_checkpoint)
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-1")
 
     await rvt.execute_reference_video_task(
         "demo",
@@ -2184,10 +2202,9 @@ async def test_execute_reference_video_task_persists_execution_identity(
         task_id="task-1",
     )
 
-    fake_queue.persist_execution_checkpoint.assert_awaited_once()
-    task_id, raw, provider_id = fake_queue.persist_execution_checkpoint.await_args.args
+    raw, provider_id = await _load_ref_checkpoint("task-1")
+    assert raw is not None
     checkpoint = ReferenceSubmissionCheckpoint.from_json(raw)
-    assert task_id == "task-1"
     assert provider_id == "ark-agent-plan"
     assert checkpoint.provider_id == "ark-agent-plan"
     assert checkpoint.provider_model_id == "doubao-seedance-1-5-pro-251215"
@@ -2242,6 +2259,8 @@ async def test_execute_reference_video_task_stages_actual_request_and_checkpoint
         assert all(Path(path).parent.name == "provider_media" for path in kwargs["reference_images"])
         submitted_visual_bases[staged_task_ids.pop()] = kwargs["visual_basis_digest"]
         submitted["checkpoint_metadata"] = await kwargs["before_submit"]()
+        assert (await _load_ref_checkpoint(kwargs["task_id"]))[0] is not None
+        events.append("checkpoint")
         events.append("provider_submit")
         out = proj_dir / "reference_videos" / "E1U1.mp4"
         await write_backend_output(out, b"paid-video")
@@ -2259,15 +2278,7 @@ async def test_execute_reference_video_task_stages_actual_request_and_checkpoint
         supported_durations=(3, 8, 12),
     )
 
-    persisted: dict[str, Any] = {}
-
-    async def _persist_checkpoint(task_id: str, raw: str, provider_id: str) -> None:
-        events.append("checkpoint")
-        persisted.update(task_id=task_id, raw=raw, provider_id=provider_id)
-
-    fake_queue = MagicMock()
-    fake_queue.persist_execution_checkpoint = AsyncMock(side_effect=_persist_checkpoint)
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: fake_queue)
+    await _seed_running_ref_tasks("task-baseline", "task-submit", "task-cancel")
     use_video_thumbnail_extractor(monkeypatch, AsyncMock(return_value=False))
 
     await rvt.execute_reference_video_task(
@@ -2293,9 +2304,10 @@ async def test_execute_reference_video_task_stages_actual_request_and_checkpoint
     assert events == ["checkpoint", "provider_submit"]
     assert result["resource_id"] == "E1U1"
     assert submitted_visual_bases["task-submit"] != submitted_visual_bases["task-baseline"]
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(persisted["raw"])
-    assert persisted["task_id"] == "task-submit"
-    assert persisted["provider_id"] == "ark"
+    raw_submit, provider_submit = await _load_ref_checkpoint("task-submit")
+    assert raw_submit is not None
+    checkpoint = ReferenceSubmissionCheckpoint.from_json(raw_submit)
+    assert provider_submit == "ark"
     assert checkpoint.script_file == "scripts/episode_1.json"
     assert checkpoint.provider_id == "ark"
     assert checkpoint.provider_model_id == "doubao-seedance-2-0-260128"
@@ -2405,18 +2417,6 @@ def _provider_asset_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     return proj_dir
 
 
-def _capturing_queue(monkeypatch: pytest.MonkeyPatch, rvt) -> dict[str, str]:
-    persisted: dict[str, str] = {}
-
-    async def _persist(task_id: str, raw: str, _provider_id: str) -> None:
-        persisted[task_id] = raw
-
-    queue = MagicMock()
-    queue.persist_execution_checkpoint = AsyncMock(side_effect=_persist)
-    monkeypatch.setattr(rvt, "get_generation_queue", lambda: queue)
-    return persisted
-
-
 @pytest.mark.asyncio
 async def test_selected_provider_assets_reach_request_and_checkpoint_without_changing_the_artifact_basis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2427,7 +2427,7 @@ async def test_selected_provider_assets_reach_request_and_checkpoint_without_cha
     from server.services.tasks import reference_video_tasks as rvt
 
     proj_dir = _provider_asset_project(tmp_path, monkeypatch)
-    persisted = _capturing_queue(monkeypatch, rvt)
+    await _seed_running_ref_tasks("task-plain", "task-asset")
     submitted: dict[str, dict[str, Any]] = {}
     seen_sources: list[list[Any]] = []
     use_assets = False
@@ -2465,8 +2465,12 @@ async def test_selected_provider_assets_reach_request_and_checkpoint_without_cha
         ("characters/张三.png", "张三"),
         ("scenes/酒馆.png", "酒馆"),
     ]
-    plain = ReferenceSubmissionCheckpoint.from_json(persisted["task-plain"])
-    asset = ReferenceSubmissionCheckpoint.from_json(persisted["task-asset"])
+    raw_plain, _ = await _load_ref_checkpoint("task-plain")
+    raw_asset, _ = await _load_ref_checkpoint("task-asset")
+    assert raw_plain is not None
+    assert raw_asset is not None
+    plain = ReferenceSubmissionCheckpoint.from_json(raw_plain)
+    asset = ReferenceSubmissionCheckpoint.from_json(raw_asset)
     assert [s.sha256 for s in seen_sources[-1]] == [m.sha256 for m in asset.media if m.role == "reference_image"]
 
     assert submitted["task-plain"]["reference_image_asset_uris"] is None
@@ -2504,7 +2508,7 @@ async def test_unusable_provider_asset_link_fails_before_submission(
     from server.services.tasks import reference_video_tasks as rvt
 
     proj_dir = _provider_asset_project(tmp_path, monkeypatch)
-    persisted = _capturing_queue(monkeypatch, rvt)
+    await _seed_running_ref_tasks("task-wait")
     pending = ProviderAssetLink(id=7, state="processing", selected=True)
     expected_error = ReferenceProjectionBlockedError if unusable_from_call == 1 else ProviderAssetLinkUnavailableError
     calls = 0
@@ -2529,7 +2533,7 @@ async def test_unusable_provider_asset_link_fails_before_submission(
     assert calls == unusable_from_call
     assert excinfo.value.code == "provider_asset_link_processing"
     assert fake_generator.generate_video_async.await_count == 0
-    assert persisted == {}
+    assert (await _load_ref_checkpoint("task-wait"))[0] is None
     assert not (proj_dir / ".arcreel" / "tasks" / "task-wait" / "provider_media").exists()
     rendered = render_failure(encode_task_failure_message(excinfo.value), _, make_display_names())
     assert rendered is not None
@@ -2557,7 +2561,7 @@ async def test_input_image_rejection_names_the_reference_image_and_points_to_upl
     from server.services.tasks import reference_video_tasks as rvt
 
     _provider_asset_project(tmp_path, monkeypatch)
-    _capturing_queue(monkeypatch, rvt)
+    await _seed_running_ref_tasks("task-rejected")
 
     async def _rejected(**kwargs):
         await kwargs["before_submit"]()

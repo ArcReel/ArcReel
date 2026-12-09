@@ -29,7 +29,7 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
 from lib.episode.episode_sources import discover_sources
-from lib.infra.content_digest import reset_file_digest_cache_for_tests
+from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import migrate_project_with_verdict
@@ -753,23 +753,35 @@ def test_video_swapped_after_admission_is_judged_by_the_newer_observation(
     os.utime(project_path / MANIFEST_FILENAME, ns=(0, 0))
     outside = tmp_path / "outside.mp4"
     shutil.copyfile(project_path / video_path, outside)
-    original_inspect = ProjectArtifactManifestAdapter.inspect_artifact
-    swapped: list[str] = []
+    formal = project_path / video_path
+    original_open = os.open
+    original_close = os.close
+    first_video_fd: int | None = None
+    swapped = False
 
-    def _inspect_then_swap(self: ProjectArtifactManifestAdapter, relative_path: str) -> Any:
-        observation = original_inspect(self, relative_path)
-        if relative_path == video_path and not swapped:
-            swapped.append(relative_path)
-            formal = project_path / video_path
+    def _observe_open(target: Any, *args: Any, **kwargs: Any) -> int:
+        nonlocal first_video_fd
+        fd = original_open(target, *args, **kwargs)
+        if first_video_fd is None and not swapped and Path(os.fsdecode(target)).name == formal.name:
+            first_video_fd = fd
+        return fd
+
+    def _close_then_swap(fd: int) -> None:
+        nonlocal first_video_fd, swapped
+        original_close(fd)
+        if fd == first_video_fd and not swapped:
+            first_video_fd = None
+            swapped = True
             formal.unlink()
             if swap == "symlinked":
                 formal.symlink_to(outside)
-        return observation
 
     resolver = ArtifactCurrencyResolver(project_path)
-    monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact", _inspect_then_swap)
+    monkeypatch.setattr(os, "open", _observe_open)
+    monkeypatch.setattr(os, "close", _close_then_swap)
 
     assert resolver.compare(key, artifact_path=video_path).status is expected
+    assert swapped
 
 
 def test_verified_versions_parses_do_not_grow_with_the_episode_count(
@@ -880,7 +892,7 @@ def test_unchanged_video_is_current_without_reading_any_video_content(
 
     pm, project_path = _make_project(tmp_path, "narration")
     video, snapshot = _registered_video_files(pm, project_path)
-    reset_file_digest_cache_for_tests()
+    set_file_digest_cache(FileDigestCache())
 
     reads = _count_content_reads(monkeypatch, video, snapshot)
     counts = _video_counts(pm)
@@ -909,7 +921,7 @@ def test_a_same_size_rewrite_within_the_manifest_timestamp_is_still_caught(tmp_p
     pm, project_path = _make_project(tmp_path, "narration")
     video, _snapshot = _registered_video_files(pm, project_path)
     recorded = video.stat()
-    reset_file_digest_cache_for_tests()
+    set_file_digest_cache(FileDigestCache())
     os.utime(project_path / MANIFEST_FILENAME, ns=(recorded.st_atime_ns, recorded.st_mtime_ns))
 
     video.write_bytes(b"X" * recorded.st_size)

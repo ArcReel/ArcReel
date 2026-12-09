@@ -11,12 +11,9 @@ import server.http.auth as auth_module
 
 @pytest.fixture(autouse=True)
 def isolated_auth_env():
-    """Clear cached secret/password hash per-test so env tweaks take effect."""
-    auth_module._cached_token_secret = None
-    auth_module._cached_password_hash = None
-    yield
-    auth_module._cached_token_secret = None
-    auth_module._cached_password_hash = None
+    """Bind a fresh auth runtime per test so env tweaks take effect cleanly."""
+    with auth_module.bind_auth_runtime():
+        yield
 
 
 class TestIsAuthEnabled:

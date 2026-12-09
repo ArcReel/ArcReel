@@ -52,9 +52,8 @@ def isolated_log_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("ARCREEL_LOG_DIR", raising=False)
     monkeypatch.delenv("ARCREEL_LOG_FILE_DISABLED", raising=False)
-    app_data_dir_mod.reset_for_tests()
-    yield tmp_path / "data" / "logs"
-    app_data_dir_mod.reset_for_tests()
+    with app_data_dir_mod.bind_app_data_dir(tmp_path / "data"):
+        yield tmp_path / "data" / "logs"
 
 
 def test_file_handler_registered_by_default(isolated_log_dir: Path) -> None:
@@ -161,7 +160,7 @@ def test_disabled_env_accepts_aliases(isolated_log_dir: Path, monkeypatch: pytes
 def isolated_data_dir(tmp_path: Path, isolated_log_dir: Path) -> Path:
     """数据根为 tmp_path/data，旧日志位置为 tmp_path/root/logs（代码目录下的 ``logs``，
     Docker 旧卷挂载点同此），经 ``legacy_dir`` 传给迁移。"""
-    (tmp_path / "data").mkdir()
+    (tmp_path / "data").mkdir(exist_ok=True)
     (tmp_path / "root").mkdir()
     return tmp_path
 
@@ -330,8 +329,7 @@ def test_migrate_noop_when_legacy_absent(isolated_data_dir: Path) -> None:
 def test_migrate_noop_when_paths_equal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """数据根就是代码目录时新旧位置相同，原样保留。"""
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path))
-    app_data_dir_mod.reset_for_tests()
-    try:
+    with app_data_dir_mod.bind_app_data_dir(tmp_path):
         logs = tmp_path / "logs"
         logs.mkdir()
         (logs / "arcreel.log").write_text("hi\n", encoding="utf-8")
@@ -339,8 +337,6 @@ def test_migrate_noop_when_paths_equal(tmp_path: Path, monkeypatch: pytest.Monke
         logging_config.migrate_legacy_log_dir(legacy_dir=logs)
 
         assert (logs / "arcreel.log").read_text(encoding="utf-8") == "hi\n"
-    finally:
-        app_data_dir_mod.reset_for_tests()
 
 
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="directory write bits only bind non-root POSIX")

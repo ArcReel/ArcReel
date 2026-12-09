@@ -1024,12 +1024,11 @@ class TestMediaGenerator:
         release = threading.Event()
         expected = PaidVersionCommit(version=7, selected=True)
 
-        def _blocked_commit(**_kwargs):
+        def _blocked_commit(_staged: Path, _current: Path, _duration: int, _metadata: object) -> PaidVersionCommit:
             started.set()
             assert release.wait(timeout=5)
             return expected
 
-        monkeypatch.setattr(gen, "_commit_video_output_version_sync", _blocked_commit)
         commit_task = asyncio.create_task(
             gen._commit_video_output_version(
                 resource_type="videos",
@@ -1039,6 +1038,7 @@ class TestMediaGenerator:
                 staged_output_path=tmp_path / "staged.mp4",
                 duration_seconds=8,
                 version_metadata={},
+                commit_formal_output=_blocked_commit,
             )
         )
 

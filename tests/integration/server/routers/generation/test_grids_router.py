@@ -1771,3 +1771,27 @@ async def test_upload_grid_image_cancelled_while_staging_leaves_no_staged_file(m
     assert await asyncio.to_thread(staged.wait, 5)
 
     assert set(grids_dir.iterdir()) == before
+
+
+def test_ad_project_rejects_grid_generate_and_regenerate(monkeypatch, tmp_path):
+    """广告/短片项目不开放宫格生视频：generate 与 regenerate 端点均直接返回 400。"""
+    from lib.project.project_manager import ProjectManager
+
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Ad", "Anime", "ad")
+    use_project_manager(monkeypatch, pm)
+
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+    app.include_router(grids.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    register_error_handlers(app)
+    with TestClient(app) as client:
+        gen_resp = client.post(
+            "/api/v1/projects/demo/generate/grid/1",
+            json={"script_file": "episode_1.json"},
+        )
+        regen_resp = client.post("/api/v1/projects/demo/grids/g-1/regenerate")
+
+    assert gen_resp.status_code == 400
+    assert regen_resp.status_code == 400

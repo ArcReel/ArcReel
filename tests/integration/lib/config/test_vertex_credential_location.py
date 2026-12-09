@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from lib.config.resolver import ConfigResolver
 from lib.db import get_async_session
 from lib.db.repositories.credential_repository import CredentialRepository
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from lib.infra.data_root_layout import DataRootLayout
 from server.routers.providers import providers
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
@@ -24,7 +24,7 @@ from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 def layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DataRootLayout:
     data_root = tmp_path / "data"
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(data_root))
     return DataRootLayout.current()
 
 

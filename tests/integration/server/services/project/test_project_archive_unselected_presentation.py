@@ -10,7 +10,7 @@ import pytest
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import VersionManager, selected_manual_upload_snapshot
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from lib.project.project_manager import ProjectManager, reset_project_manager_for_tests
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.speech.speech_presentation import presentation_artifact_paths
@@ -63,7 +63,7 @@ def materialized_project(tmp_path: Path, presentation_template: tuple[Path, str]
 
 async def _upload_e1s01_video(pm: ProjectManager, project_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(pm.data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(pm.data_root))
     reset_project_manager_for_tests()
     source = project_path.parent.parent / "upload" / "clip.mp4"
     make_test_video(source, duration_sec=1.0, fps=10)

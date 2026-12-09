@@ -75,6 +75,22 @@ def configure(data_root: Path) -> None:
     os.environ["AUTH_TOKEN_SECRET"] = "perf-bench-synthetic-secret-0123456789abcdef"
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
+    if "lib.infra.app_data_dir" in sys.modules:
+        from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
+
+        set_app_data_dir_store(AppDataDirStore(data_root))
+    if "lib.infra.content_digest" in sys.modules:
+        from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
+
+        set_file_digest_cache(FileDigestCache())
+    if "server.http.auth" in sys.modules:
+        from server.http.auth import AuthRuntimeState, set_auth_runtime
+
+        set_auth_runtime(AuthRuntimeState())
+    if "server.services.tasks.generation_context" in sys.modules:
+        from server.services.tasks.generation_context import BackendCache, set_backend_cache
+
+        set_backend_cache(BackendCache())
 
 
 def data_root() -> Path:
@@ -432,9 +448,9 @@ def clear_caches() -> None:
     """清掉进程内的读缓存，模拟冷态（不含模块导入与首次初始化，那部分用新进程测）。"""
 
     from lib.artifacts.artifact_manifest import reset_manifest_read_cache_for_tests
-    from lib.infra.content_digest import reset_file_digest_cache_for_tests
+    from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 
-    reset_file_digest_cache_for_tests()
+    set_file_digest_cache(FileDigestCache())
     reset_manifest_read_cache_for_tests()
 
 

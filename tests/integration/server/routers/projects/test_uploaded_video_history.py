@@ -163,7 +163,9 @@ def test_web_upload_video_restore_failure_preserves_formal_state(
             register(manifest, key, artifact_path=artifact_path, basis=basis)
             raise RuntimeError("injected manifest failure after registration")
 
-        monkeypatch.setattr(ArtifactManifest, "register_descriptor", fail_after_manifest_write)
+        monkeypatch.setattr(  # audit-tests: io-fault-injection -- 注入 manifest 登记后失败以验证版本恢复原子回滚
+            ArtifactManifest, "register_descriptor", fail_after_manifest_write
+        )
 
     tracked_files = [script_path, directory / "project.json", current, directory / MANIFEST_FILENAME]
     history_before = vm.sqlite.snapshot()

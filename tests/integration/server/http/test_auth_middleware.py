@@ -15,20 +15,19 @@ import server.http.auth as auth_module
 
 @pytest.fixture(autouse=True)
 def auth_env():
-    """为所有测试设置固定的认证环境变量，测试结束后清理缓存。"""
-    auth_module._cached_token_secret = None
-    auth_module._cached_password_hash = None
-    with patch.dict(
-        os.environ,
-        {
-            "AUTH_USERNAME": "testuser",
-            "AUTH_PASSWORD": "testpass",
-            "AUTH_TOKEN_SECRET": "test-middleware-secret-key-at-least-32-bytes",
-        },
+    """为所有测试设置固定的认证环境变量，测试结束后自动还原认证运行时容器。"""
+    with (
+        auth_module.bind_auth_runtime(),
+        patch.dict(
+            os.environ,
+            {
+                "AUTH_USERNAME": "testuser",
+                "AUTH_PASSWORD": "testpass",
+                "AUTH_TOKEN_SECRET": "test-middleware-secret-key-at-least-32-bytes",
+            },
+        ),
     ):
         yield
-    auth_module._cached_token_secret = None
-    auth_module._cached_password_hash = None
 
 
 @pytest.fixture

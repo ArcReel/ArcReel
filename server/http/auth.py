@@ -11,13 +11,16 @@
 SSE 由前端以 fetch 带 header 消费，与普通受保护端点走同一依赖（见 ``docs/adr/0071``）。
 """
 
+import contextlib
 import hashlib
 import logging
 import os
 import secrets
 import string
+import threading
 import time
 from collections import OrderedDict
+from collections.abc import Generator
 from datetime import UTC
 from pathlib import Path
 from typing import Annotated
@@ -31,6 +34,7 @@ from pydantic import BaseModel, ConfigDict
 from lib import PROJECT_ROOT
 from lib.infra.api_errors import ApiError
 from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +48,6 @@ class CurrentUserInfo(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-
-_cached_token_secret: str | None = None
 
 TOKEN_EXPIRY_SECONDS = 7 * 24 * 3600
 
@@ -83,7 +85,6 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token")
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
 
 _password_hash = PasswordHash.recommended()
-_cached_password_hash: str | None = None
 
 
 def generate_password(length: int = 16) -> str:
@@ -98,21 +99,7 @@ def get_token_secret() -> str:
     显式设置的非空 ``AUTH_TOKEN_SECRET`` 优先；未设置时使用数据目录里持久化的密钥，
     首次使用时生成，重启后沿用，已登录会话不因重启失效。
     """
-    global _cached_token_secret
-
-    env_secret = os.environ.get("AUTH_TOKEN_SECRET")
-    if env_secret:
-        return env_secret
-
-    if _cached_token_secret is None:
-        _cached_token_secret = _load_or_create_persisted_token_secret()
-    return _cached_token_secret
-
-
-def reset_token_secret_for_tests() -> None:
-    """清掉进程内缓存的签名密钥，模拟进程重启。"""
-    global _cached_token_secret
-    _cached_token_secret = None
+    return get_auth_runtime().token_secret()
 
 
 def ensure_token_secret() -> None:
@@ -120,18 +107,20 @@ def ensure_token_secret() -> None:
     get_token_secret()
 
 
-def _load_or_create_persisted_token_secret() -> str:
+def _load_or_create_persisted_token_secret(path: Path | None = None) -> str:
     """读取数据目录里的签名密钥，不存在则生成并以 0600 写入。
 
     读写失败时退回进程内随机密钥，不阻断启动；此时重启后已登录会话失效。
     """
-    path = DataRootLayout.current().auth_token_secret_path
+    secret_path = path if path is not None else DataRootLayout.current().auth_token_secret_path
     try:
-        existing = path.read_text(encoding="utf-8").strip()
+        existing = secret_path.read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         existing = ""
     except OSError:
-        logger.warning("无法读取 JWT 签名密钥文件 %s，本次启动改用临时密钥；请修复后重启或设置 AUTH_TOKEN_SECRET", path)
+        logger.warning(
+            "无法读取 JWT 签名密钥文件 %s，本次启动改用临时密钥；请修复后重启或设置 AUTH_TOKEN_SECRET", secret_path
+        )
         return secrets.token_hex(32)
 
     if existing:
@@ -139,14 +128,14 @@ def _load_or_create_persisted_token_secret() -> str:
 
     secret = secrets.token_hex(32)
     try:
-        _write_owner_only(path, secret)
+        _write_owner_only(secret_path, secret)
     except OSError:
         logger.warning(
             "无法写入 JWT 签名密钥文件 %s，本次启动改用临时密钥，重启后需重新登录；请检查数据目录权限或设置 AUTH_TOKEN_SECRET",
-            path,
+            secret_path,
         )
         return secret
-    logger.info("未设置 AUTH_TOKEN_SECRET，已生成 JWT 签名密钥并保存到 %s", path)
+    logger.info("未设置 AUTH_TOKEN_SECRET，已生成 JWT 签名密钥并保存到 %s", secret_path)
     return secret
 
 
@@ -247,12 +236,8 @@ def verify_download_token(token: str, project_name: str) -> dict:
 
 
 def _get_password_hash() -> str:
-    """获取当前密码的哈希值（缓存）"""
-    global _cached_password_hash
-    if _cached_password_hash is None:
-        raw = os.environ.get("AUTH_PASSWORD", "")
-        _cached_password_hash = _password_hash.hash(raw)
-    return _cached_password_hash
+    """获取当前密码的哈希值（按密码值缓存）"""
+    return get_auth_runtime().password_hash(os.environ.get("AUTH_PASSWORD", ""))
 
 
 def check_credentials(username: str, password: str) -> bool:
@@ -340,8 +325,6 @@ def ensure_auth_password(env_path: str | None = None) -> str:
 
 API_KEY_PREFIX = "arc-"
 API_KEY_CACHE_TTL = 300
-
-_api_key_cache: OrderedDict[str, tuple[dict | None, float]] = OrderedDict()
 _API_KEY_CACHE_MAX = 512
 
 
@@ -352,20 +335,12 @@ def hash_api_key(key: str) -> str:
 
 def invalidate_api_key_cache(key_hash: str) -> None:
     """立即清除指定 key_hash 的缓存条目（key 删除时调用）。"""
-    _api_key_cache.pop(key_hash, None)
+    get_auth_runtime().invalidate_api_key(key_hash)
 
 
 def _get_cached_api_key_payload(key_hash: str) -> tuple[bool, dict | None]:
     """从缓存中查找。返回 (命中, payload 或 None)。命中时将条目移至末尾（LRU）。"""
-    entry = _api_key_cache.get(key_hash)
-    if entry is None:
-        return False, None
-    payload, expiry = entry
-    if time.monotonic() > expiry:
-        _api_key_cache.pop(key_hash, None)
-        return False, None
-    _api_key_cache.move_to_end(key_hash)
-    return True, payload
+    return get_auth_runtime().get_api_key_payload(key_hash)
 
 
 def _set_api_key_cache(key_hash: str, payload: dict | None, expires_at_ts: float | None = None) -> None:
@@ -374,16 +349,7 @@ def _set_api_key_cache(key_hash: str, payload: dict | None, expires_at_ts: float
     正向缓存（payload 非 None）TTL 以 key 实际过期时间为上界，
     避免 key 过期后仍在缓存中通过验证的安全问题。
     """
-    if len(_api_key_cache) >= _API_KEY_CACHE_MAX:
-        _api_key_cache.popitem(last=False)
-    ttl = API_KEY_CACHE_TTL
-    if payload is not None and expires_at_ts is not None:
-        time_to_expiry = expires_at_ts - time.monotonic()
-        if time_to_expiry <= 0:
-            _api_key_cache[key_hash] = (None, time.monotonic() + API_KEY_CACHE_TTL)
-            return
-        ttl = min(ttl, time_to_expiry)
-    _api_key_cache[key_hash] = (payload, time.monotonic() + ttl)
+    get_auth_runtime().set_api_key_payload(key_hash, payload, expires_at_ts=expires_at_ts)
 
 
 async def verify_api_key(token: str) -> dict | None:
@@ -510,3 +476,84 @@ async def reject_embedded_agent(user: CurrentUser) -> None:
     """
     if user.sub == EMBEDDED_AGENT_SUB:
         raise ApiError("creator_only_operation", status_code=403)
+
+
+class AuthRuntimeState:
+    """Owns process-scoped auth caches (persisted JWT secret per data root, password hash, API key LRU)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._token_secrets_by_path: dict[Path, str] = {}
+        self._password_hash_cache: tuple[str, str] | None = None
+        self._api_key_cache: OrderedDict[str, tuple[dict | None, float]] = OrderedDict()
+
+    def token_secret(self) -> str:
+        env_secret = os.environ.get("AUTH_TOKEN_SECRET")
+        if env_secret:
+            return env_secret
+        secret_path = DataRootLayout.current().auth_token_secret_path
+        with self._lock:
+            cached = self._token_secrets_by_path.get(secret_path)
+            if cached is not None:
+                return cached
+            loaded = _load_or_create_persisted_token_secret(secret_path)
+            self._token_secrets_by_path[secret_path] = loaded
+            return loaded
+
+    def password_hash(self, raw_password: str) -> str:
+        with self._lock:
+            if self._password_hash_cache is not None and self._password_hash_cache[0] == raw_password:
+                return self._password_hash_cache[1]
+            hashed = _password_hash.hash(raw_password)
+            self._password_hash_cache = (raw_password, hashed)
+            return hashed
+
+    def invalidate_api_key(self, key_hash: str) -> None:
+        with self._lock:
+            self._api_key_cache.pop(key_hash, None)
+
+    def get_api_key_payload(self, key_hash: str) -> tuple[bool, dict | None]:
+        with self._lock:
+            entry = self._api_key_cache.get(key_hash)
+            if entry is None:
+                return False, None
+            payload, expiry = entry
+            if time.monotonic() > expiry:
+                self._api_key_cache.pop(key_hash, None)
+                return False, None
+            self._api_key_cache.move_to_end(key_hash)
+            return True, payload
+
+    def set_api_key_payload(self, key_hash: str, payload: dict | None, expires_at_ts: float | None = None) -> None:
+        with self._lock:
+            if len(self._api_key_cache) >= _API_KEY_CACHE_MAX:
+                self._api_key_cache.popitem(last=False)
+            ttl = API_KEY_CACHE_TTL
+            if payload is not None and expires_at_ts is not None:
+                time_to_expiry = expires_at_ts - time.monotonic()
+                if time_to_expiry <= 0:
+                    self._api_key_cache[key_hash] = (None, time.monotonic() + API_KEY_CACHE_TTL)
+                    return
+                ttl = min(ttl, time_to_expiry)
+            self._api_key_cache[key_hash] = (payload, time.monotonic() + ttl)
+
+
+_AUTH_RUNTIME_SLOT = "auth"
+
+
+def get_auth_runtime() -> AuthRuntimeState:
+    """Return the active :class:`AuthRuntimeState` container."""
+    return get_runtime_container(_AUTH_RUNTIME_SLOT, AuthRuntimeState)
+
+
+def set_auth_runtime(state: AuthRuntimeState) -> AuthRuntimeState:
+    """Install *state* as the active auth runtime and return the previous one."""
+    return set_runtime_container(_AUTH_RUNTIME_SLOT, state, AuthRuntimeState)
+
+
+@contextlib.contextmanager
+def bind_auth_runtime(state: AuthRuntimeState | None = None) -> Generator[AuthRuntimeState]:
+    """Bind an isolated :class:`AuthRuntimeState` for the duration of the block."""
+    next_state = state if state is not None else AuthRuntimeState()
+    with bind_runtime_containers({_AUTH_RUNTIME_SLOT: next_state}):
+        yield next_state

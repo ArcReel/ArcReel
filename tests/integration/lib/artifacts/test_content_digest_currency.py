@@ -12,7 +12,7 @@ from typing import IO, Any
 
 import pytest
 
-from lib.infra.content_digest import reset_file_digest_cache_for_tests
+from lib.infra.content_digest import FileDigestCache, bind_file_digest_cache, set_file_digest_cache
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_state import WorkflowStateService
@@ -29,8 +29,9 @@ STORYBOARD = "storyboards/scene_E1S01.png"
 
 
 @pytest.fixture(autouse=True)
-def fresh_digest_cache() -> None:
-    reset_file_digest_cache_for_tests()
+def fresh_digest_cache():
+    with bind_file_digest_cache():
+        yield
 
 
 def _age(path: Path, *, seconds: int = 3600) -> None:
@@ -62,7 +63,7 @@ def _storyboard_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
     _register_produced_artifacts(project_path)
     _age(project_path / SHEET)
     _age(project_path / STORYBOARD)
-    reset_file_digest_cache_for_tests()
+    set_file_digest_cache(FileDigestCache())
     return pm, project_path
 
 

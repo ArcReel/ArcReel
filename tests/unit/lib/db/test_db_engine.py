@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from lib.db.engine import get_database_url, is_sqlite_backend
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 
 _DB_FILE_SUFFIXES = ("", "-wal", "-shm")
 
@@ -17,7 +17,7 @@ def default_sqlite(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     data_root = tmp_path / "data"
     data_root.mkdir()
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(data_root))
     return data_root
 
 

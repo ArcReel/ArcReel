@@ -11,21 +11,17 @@ from unittest.mock import patch
 import pytest
 
 import lib.speech.audio_utils as audio_utils_module
-from lib.infra.ffmpeg import reset_for_tests
+from lib.infra.ffmpeg import FfmpegRuntime, bind_ffmpeg_runtime
 from tests.factories import make_test_video_with_audio_tail, run_bundled_ffmpeg, wav_bytes
 
 
 @contextmanager
 def _bundled_ffmpeg_unavailable() -> Generator[None]:
-    reset_for_tests()
     with (
         tempfile.TemporaryDirectory() as binaries_dir,
-        patch("lib.infra.ffmpeg.importlib.resources.files", return_value=Path(binaries_dir)),
+        bind_ffmpeg_runtime(FfmpegRuntime(binaries_dir=Path(binaries_dir))),
     ):
-        try:
-            yield
-        finally:
-            reset_for_tests()
+        yield
 
 
 def _synthesized_bytes(name: str, *args: str) -> bytes:

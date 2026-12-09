@@ -823,7 +823,11 @@ class ResponseCompressionMiddleware:
         await responder(scope, receive, send)
 
 
+from server.runtime_scope import RuntimeScopeMiddleware
+
 app.add_middleware(ResponseCompressionMiddleware)
+app.add_middleware(RuntimeScopeMiddleware)
+app.state._runtime_scope_middleware_attached = True
 
 
 # 挂载条件必须检查 index.html 而非目录：app.frontend 在启动期校验 fallback 文件，

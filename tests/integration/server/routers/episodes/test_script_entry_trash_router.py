@@ -285,7 +285,9 @@ def test_a_failure_while_moving_the_media_leaves_the_script_media_and_trash_unto
     def broken_detach(self: VersionManager, resources: object) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(VersionManager, "detach_resources", broken_detach)
+    monkeypatch.setattr(  # audit-tests: io-fault-injection -- 注入磁盘满 IO 失败以验证废纸篓与剧本零落盘
+        VersionManager, "detach_resources", broken_detach
+    )
     with http:
         removed = http.delete("/api/v1/projects/demo/script-items/E1S02?script_file=episode_1.json")
         records = http.get("/api/v1/projects/demo/trash").json()["records"]

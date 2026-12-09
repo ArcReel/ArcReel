@@ -42,9 +42,9 @@ from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import TASK_WORKER_LEASE_TTL_SEC, GenerationQueue
 from lib.generation.generation_worker import GenerationWorker
 from lib.generation.task_failure import parse_failure
-from lib.infra.app_data_dir import app_data_dir
+from lib.infra.app_data_dir import bind_app_data_dir
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.services.tasks.generation_context import invalidate_backend_cache
+from server.services.tasks.generation_context import bind_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.factories import custom_endpoint_definition
@@ -225,6 +225,8 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
         self.stack = ExitStack()
         try:
             self.root = Path(self.stack.enter_context(TemporaryDirectory(dir=directory)))
+            self.stack.enter_context(bind_app_data_dir(self.root / "appdata"))
+            self.stack.enter_context(bind_backend_cache())
             self.runner = self.stack.enter_context(asyncio.Runner())
             self.run = self.runner.run
 
@@ -237,10 +239,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             self.project_dir = configure_chain_project(self.factory, self.root, self.patch)
             bind_session_factory(self.patch, self.factory)
-            app_data_dir.cache_clear()
-            self.stack.callback(app_data_dir.cache_clear)
-            invalidate_backend_cache()
-            self.stack.callback(invalidate_backend_cache)
 
             self.queue = GenerationQueue(session_factory=self.factory)
             self.job_id_store = _FaultableJobIdStore(self.queue)
