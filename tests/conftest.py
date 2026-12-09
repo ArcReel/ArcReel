@@ -225,25 +225,38 @@ def isolated_data_root(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """每个用例默认使用一个逻辑独占的临时数据根，按需由生产代码创建并在通过时回收。
+    """每个用例默认使用一个逻辑独占的临时数据根与隔离运行时容器，按需由生产代码创建并在通过时回收。
 
-    ``app_data_dir()`` 与 ``get_project_manager()`` 在进程内缓存，用例前后都清掉，
-    用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
-    autouse fixture 须声明依赖本 fixture，其间触发的解析才落在临时根上。
+    数据根、文件摘要缓存、.env 状态、目录与同步状态、版本缓存，以及已加载的鉴权与后端实例缓存均由
+    各自生命周期容器持有并在用例结束时自动还原；``get_project_manager()`` 缓存仍由 #4411 接管前暂保留清理。
     """
-    from lib.infra.app_data_dir import reset_for_tests
-    from lib.project.project_manager import reset_project_manager_for_tests
+    import contextlib
+    import sys
 
+    from lib.app_version import app_version
+    from lib.project.project_manager import reset_project_manager_for_tests
+    from lib.runtime_scope import bind_lib_runtime
+
+    # 预热代码树静态版本号，避免异步用例在事件循环上首次读 pyproject.toml。
+    app_version()
     data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
     request.node.stash[_DATA_ROOT_KEY] = data_root
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
     reset_project_manager_for_tests()
-    try:
-        yield
-    finally:
-        reset_for_tests()
-        reset_project_manager_for_tests()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(bind_lib_runtime())
+        if "server.http.auth" in sys.modules:
+            from server.http.auth import bind_auth_runtime
+
+            stack.enter_context(bind_auth_runtime())
+        if "server.services.tasks.generation_context" in sys.modules:
+            from server.services.tasks.generation_context import bind_backend_cache
+
+            stack.enter_context(bind_backend_cache())
+        try:
+            yield
+        finally:
+            reset_project_manager_for_tests()
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"

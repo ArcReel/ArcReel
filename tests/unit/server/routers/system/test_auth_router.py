@@ -19,15 +19,16 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 @pytest.fixture
 def auth_router_client():
     """创建测试客户端，设置固定的认证环境变量"""
-    auth_module._cached_token_secret = None
-    auth_module._cached_password_hash = None
-    with patch.dict(
-        os.environ,
-        {
-            "AUTH_USERNAME": "testuser",
-            "AUTH_PASSWORD": "testpass",
-            "AUTH_TOKEN_SECRET": "test-router-secret-key-at-least-32-bytes-long",
-        },
+    with (
+        auth_module.bind_auth_runtime(),
+        patch.dict(
+            os.environ,
+            {
+                "AUTH_USERNAME": "testuser",
+                "AUTH_PASSWORD": "testpass",
+                "AUTH_TOKEN_SECRET": "test-router-secret-key-at-least-32-bytes-long",
+            },
+        ),
     ):
         app = FastAPI()
         app.include_router(auth_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)

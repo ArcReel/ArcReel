@@ -31,7 +31,7 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import assets
 from server.routers.system import usage
-from server.services.tasks.generation_context import reset_backend_cache_for_tests
+from server.services.tasks.generation_context import bind_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.auth_deps import AUTH_DEPENDENCIES
@@ -80,9 +80,8 @@ def configure_storyboard_image_model(monkeypatch):
             await session.commit()
         return f"{provider.provider_id}/{model_id}", model_id
 
-    reset_backend_cache_for_tests()
-    yield configure
-    reset_backend_cache_for_tests()
+    with bind_backend_cache():
+        yield configure
 
 
 class FakePM:

@@ -156,10 +156,9 @@ def project_env(monkeypatch, tmp_path: Path):
 
 @pytest.fixture(autouse=True)
 def clean_backend_cache():
-    """每个用例前后清空 backend 实例缓存与 per-key 锁（锁绑定事件循环的原因见 ``reset_backend_cache_for_tests``）。"""
-    generation_context.reset_backend_cache_for_tests()
-    yield
-    generation_context.reset_backend_cache_for_tests()
+    """每个用例使用独立的 BackendCache 容器，隔离实例与每事件循环的 per-key 锁。"""
+    with generation_context.bind_backend_cache():
+        yield
 
 
 @pytest.fixture
@@ -753,7 +752,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(db_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
 
         async def _get(model_id: str | None):
             project = {"image_provider_t2i": f"ark/{model_id}" if model_id else "ark"}
@@ -813,7 +812,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(patched_session_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
 
         async def _get(model_id: str | None):
             project = {"image_provider_t2i": f"{provider_id}/{model_id or 'missing-model'}"}
@@ -865,7 +864,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(patched_session_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
 
         t2i = await generation_context._image_backend_for(
             await runtime.resolve({"image_provider_t2i": f"{provider_id}/missing-model"}, None, bucket="t2i")
@@ -898,7 +897,7 @@ class TestBackendCache:
             db_factory, [{"model_id": "workflow", "endpoint": f"ce-{endpoint_id}", "is_default": True}]
         )
         runtime = ImageRuntime(
-            ConfigResolver(db_factory), capture_generation=generation_context._backend_cache.generation
+            ConfigResolver(db_factory), capture_generation=generation_context.get_backend_cache().generation
         )
         project = {"image_provider_t2i": f"{provider}/workflow"}
 
@@ -947,7 +946,7 @@ class TestBackendCache:
 
         use_image_assembler(monkeypatch, _assemble)
         resolver = ConfigResolver(db_factory)
-        runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
         model_id = "ep-image-endpoint"
         try:
             for endpoint in ("ark-seedream-3", "ark-seedream-4"):
@@ -1029,7 +1028,7 @@ class TestBackendCache:
         assert reads == 5
         for _ in range(3):
             generation_context.invalidate_backend_cache()
-            assert not generation_context._backend_cache._locks
+            assert not generation_context.get_backend_cache()._locks
             await execute()
 
 
@@ -1150,7 +1149,7 @@ class TestImageQuality:
         _with_qualities(monkeypatch)
 
         async def _sent(resolution: str, quality: str) -> dict:
-            generation_context.reset_backend_cache_for_tests()
+            generation_context.invalidate_backend_cache()
             project = {
                 f"image_provider_{generation_type}": "openai/gpt-image-2",
                 "model_settings": {"openai/gpt-image-2": {"resolution": resolution, "quality": quality}},
@@ -1216,7 +1215,7 @@ class TestImageQuality:
         key = f"{provider_id}/gpt-image-2"
 
         async def _sent(resolution: str, quality: str, *, refs: bool) -> dict:
-            generation_context.reset_backend_cache_for_tests()
+            generation_context.invalidate_backend_cache()
             project = {
                 "image_provider_t2i": key,
                 "image_provider_i2i": key,

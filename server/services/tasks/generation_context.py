@@ -1,7 +1,9 @@
 """生成任务的调用通道与执行事实（ADR 0049）。"""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import contextlib
+import threading
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -47,7 +49,7 @@ rate_limiter = get_shared_rate_limiter()
 _CacheKey = tuple[str, str, str | None, str | None, str | None]
 
 
-class _BackendCache:
+class BackendCache:
     """Backend 实例缓存：按 (media_type, provider_name, model, 任务类型桶, 内置调用端点) 复用实例，避免每次任务重建 API 客户端。
 
     桶进 key 是因为它参与构造：自定义供应商的默认模型按桶分槽，同一 (media_type, provider,
@@ -100,21 +102,44 @@ class _BackendCache:
         self._locks.clear()
 
 
-_backend_cache = _BackendCache()
+_cache_state_lock = threading.RLock()
+_active_backend_cache = BackendCache()
+
+
+def get_backend_cache() -> BackendCache:
+    """Return the active :class:`BackendCache` container."""
+    with _cache_state_lock:
+        return _active_backend_cache
+
+
+def set_backend_cache(cache: BackendCache) -> BackendCache:
+    """Install *cache* as the active backend cache and return the previous one."""
+    global _active_backend_cache
+    with _cache_state_lock:
+        previous = _active_backend_cache
+        _active_backend_cache = cache
+        return previous
+
+
+@contextlib.contextmanager
+def bind_backend_cache(cache: BackendCache | None = None) -> Generator[BackendCache]:
+    """Bind an isolated :class:`BackendCache` for the duration of the block."""
+    next_cache = cache if cache is not None else BackendCache()
+    previous = set_backend_cache(next_cache)
+    try:
+        yield next_cache
+    finally:
+        set_backend_cache(previous)
 
 
 def invalidate_backend_cache() -> None:
     """清空 Backend 实例缓存。在供应商配置变更、官方目录同步装入新数据后调用。"""
-    _backend_cache.invalidate()
-
-
-def reset_backend_cache_for_tests() -> None:
-    _backend_cache.invalidate()
+    get_backend_cache().invalidate()
 
 
 async def _video_backend_for(target: VideoTarget):
     snapshot = target.snapshot
-    return await _backend_cache.get_or_create(
+    return await get_backend_cache().get_or_create(
         ("video", snapshot.provider_id, snapshot.model_id, None, None),
         lambda: assemble_video(target.spec),
         generation=target.generation,
@@ -124,7 +149,7 @@ async def _video_backend_for(target: VideoTarget):
 
 async def _image_backend_for(target: ImageTarget):
     snapshot = target.snapshot
-    return await _backend_cache.get_or_create(
+    return await get_backend_cache().get_or_create(
         ("image", snapshot.provider_id, snapshot.model_id, None, None),
         lambda: assemble_image(target.spec),
         generation=target.generation,
@@ -133,7 +158,7 @@ async def _image_backend_for(target: ImageTarget):
 
 
 async def _audio_backend_for_target(target: AudioTarget):
-    return await _backend_cache.get_or_create(
+    return await get_backend_cache().get_or_create(
         ("audio", target.provider_id, target.model_id, None, target.spec.endpoint),
         lambda: assemble_audio(target.spec),
         generation=target.generation,
@@ -326,7 +351,7 @@ async def resolve_generation_context(
     image_target: ImageTarget | None = None
     target: VideoTarget | None = None
     video_limits = None
-    generation = _backend_cache.generation()
+    generation = get_backend_cache().generation()
     async with resolver.session(snapshot_settings=isinstance(video, VideoLaneRequest)) as r:
         if image is not None:
             image_runtime = ImageRuntime(r, capture_generation=lambda: generation, rate_limiter=rate_limiter)

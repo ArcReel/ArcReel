@@ -71,15 +71,14 @@ def test_every_entry_survives_a_user_copy_round_trip():
         assert parse_entry(dump_entry(entry)) == entry, entry.key
 
 
-def test_reset_for_tests_reloads_snapshot_and_index():
+def test_new_catalog_runtime_reloads_snapshot_and_index():
     before = catalog.factory_snapshot()
     provider_id = next(pid for pid in PROVIDER_REGISTRY if catalog.list_models(pid))
     models = catalog.list_models(provider_id)
 
-    catalog.reset_for_tests()
-
-    assert catalog.factory_snapshot() is not before
-    assert catalog.list_models(provider_id) == models
+    with catalog.bind_catalog_runtime():
+        assert catalog.factory_snapshot() is not before
+        assert catalog.list_models(provider_id) == models
 
 
 async def test_every_recommended_model_is_callable_and_assembles(db_factory, tmp_path: Path):

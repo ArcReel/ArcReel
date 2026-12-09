@@ -5,6 +5,7 @@
 ``sha256-v1:`` 前缀、要不要连带文件长度）由各薄包装表达，读字节与哈希的循环只此一处。
 """
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -14,7 +15,7 @@ import stat
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 HASH_ALGORITHM = "sha256-v1"
@@ -115,10 +116,10 @@ def file_version(identity: FileIdentity) -> str:
     return "-".join(format(part, "x") for part in identity)
 
 
-class _FileDigestCache:
+class FileDigestCache:
     """进程内、有容量上限的文件摘要缓存（LRU）；线程安全，调用方可能在工作线程里取摘要。"""
 
-    def __init__(self, capacity: int) -> None:
+    def __init__(self, capacity: int = FILE_DIGEST_CACHE_CAPACITY) -> None:
         self._capacity = capacity
         self._entries: OrderedDict[FileIdentity, str] = OrderedDict()
         self._lock = threading.Lock()
@@ -146,13 +147,40 @@ class _FileDigestCache:
             return len(self._entries)
 
 
-_FILE_DIGEST_CACHE = _FileDigestCache(FILE_DIGEST_CACHE_CAPACITY)
+_cache_state_lock = threading.RLock()
+_active_digest_cache = FileDigestCache(FILE_DIGEST_CACHE_CAPACITY)
+
+
+def get_file_digest_cache() -> FileDigestCache:
+    """Return the active :class:`FileDigestCache` container."""
+    with _cache_state_lock:
+        return _active_digest_cache
+
+
+def set_file_digest_cache(cache: FileDigestCache) -> FileDigestCache:
+    """Install *cache* as the active file-digest cache and return the previous one."""
+    global _active_digest_cache
+    with _cache_state_lock:
+        previous = _active_digest_cache
+        _active_digest_cache = cache
+        return previous
+
+
+@contextlib.contextmanager
+def bind_file_digest_cache(cache: FileDigestCache | None = None) -> Generator[FileDigestCache]:
+    """Bind an isolated :class:`FileDigestCache` for the duration of the block."""
+    next_cache = cache if cache is not None else FileDigestCache()
+    previous = set_file_digest_cache(next_cache)
+    try:
+        yield next_cache
+    finally:
+        set_file_digest_cache(previous)
 
 
 def cached_file_digest(file_stat: os.stat_result) -> str | None:
     """按 stat 标识取已缓存的内容摘要；标识没见过或已变则返回 ``None``。"""
 
-    return _FILE_DIGEST_CACHE.get(file_identity(file_stat))
+    return get_file_digest_cache().get(file_identity(file_stat))
 
 
 def remember_file_digest(file_stat: os.stat_result, hexdigest: str) -> None:
@@ -163,13 +191,7 @@ def remember_file_digest(file_stat: os.stat_result, hexdigest: str) -> None:
 
     if time.time_ns() - file_stat.st_mtime_ns < FILE_DIGEST_RACY_WINDOW_NS:
         return
-    _FILE_DIGEST_CACHE.put(file_identity(file_stat), hexdigest)
-
-
-def reset_file_digest_cache_for_tests() -> None:
-    """清空文件摘要缓存（测试隔离用）。"""
-
-    _FILE_DIGEST_CACHE.clear()
+    get_file_digest_cache().put(file_identity(file_stat), hexdigest)
 
 
 def sha256_file_with_size(path: Path) -> tuple[str, int]:
@@ -250,18 +272,21 @@ __all__ = [
     "FILE_DIGEST_RACY_WINDOW_NS",
     "HASH_ALGORITHM",
     "PREFIXED_DIGEST_RE",
+    "FileDigestCache",
     "FileIdentity",
+    "bind_file_digest_cache",
     "cached_file_digest",
     "canonical_json",
     "canonical_json_bytes",
     "canonical_json_digest",
     "digest_stream",
     "file_identity",
+    "get_file_digest_cache",
     "prefixed",
     "prefixed_canonical_json_digest",
     "prefixed_sha256_file",
     "remember_file_digest",
-    "reset_file_digest_cache_for_tests",
+    "set_file_digest_cache",
     "sha256_file",
     "sha256_file_with_size",
     "unprefixed",

@@ -72,8 +72,7 @@ async def test_project_quality_reaches_formal_image_request(tmp_path, db_factory
         (project_path / "grids" / f"{record.id}.json").write_text(json.dumps(record.to_dict()))
 
     output = solid_png_bytes((20, 200, 90))
-    generation_context.reset_backend_cache_for_tests()
-    try:
+    with generation_context.bind_backend_cache():
         with capture_http() as router:
             route = router.post("https://api.openai.com/v1/images/generations").respond(
                 200, json={"data": [{"b64_json": base64.b64encode(output).decode()}]}
@@ -89,8 +88,6 @@ async def test_project_quality_reaches_formal_image_request(tmp_path, db_factory
         assert body["size"] == "1008x1792"
         assert result["version"] == (1 if grid else 2)
         assert (project_path / result["file_path"]).read_bytes() == output
-    finally:
-        generation_context.reset_backend_cache_for_tests()
 
 
 _QUALITIES = ("low", "medium", "high")
@@ -128,11 +125,12 @@ async def relay_project(tmp_path, db_factory, monkeypatch):
     seed.script["segments"] = [seed.script["segments"][0]]
     persist_active_fake_project(seed)
     use_project_manager(monkeypatch, ProjectManager(tmp_path))
-    generation_context.reset_backend_cache_for_tests()
-    official_sync.reset_for_tests()
-    yield provider_db_id
-    generation_context.reset_backend_cache_for_tests()
-    official_sync.reset_for_tests()
+    with (
+        generation_context.bind_backend_cache(),
+        catalog.bind_catalog_runtime(),
+        official_sync.bind_official_sync_state(),
+    ):
+        yield provider_db_id
 
 
 async def _sent_image_request(base_url: str = _RELAY) -> httpx2.Request:
@@ -297,7 +295,8 @@ async def test_official_sync_refreshes_worker_lanes_only_when_applied(file_db_fa
             assert finished["status"] == "succeeded"
     finally:
         running.cancel()
-        official_sync.reset_for_tests()
+        catalog.install_synced_data(None)
+        official_sync.set_official_sync_state(official_sync.OfficialSyncState())
 
 
 async def test_sync_rebuilds_cached_image_model_facts_and_builtin_video_entry(relay_project, db_factory, monkeypatch):
@@ -323,13 +322,13 @@ async def test_sync_rebuilds_cached_image_model_facts_and_builtin_video_entry(re
         from lib.video_runtime.image_resolution import ImageRuntime
         from lib.video_runtime.resolution import VideoRuntime
 
-        image_runtime = ImageRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        image_runtime = ImageRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
         image = await generation_context._image_backend_for(
             await image_runtime.resolve(
                 {"image_provider_t2i": f"{make_provider_id(relay_project)}/relay-image"}, None, bucket="t2i"
             )
         )
-        runtime = VideoRuntime(resolver, capture_generation=generation_context._backend_cache.generation)
+        runtime = VideoRuntime(resolver, capture_generation=generation_context.get_backend_cache().generation)
         video = await generation_context._video_backend_for(
             await runtime.materialized(ProviderModel("grok", "grok-imagine-video"))
         )

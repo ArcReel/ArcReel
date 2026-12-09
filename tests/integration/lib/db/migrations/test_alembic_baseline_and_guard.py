@@ -31,7 +31,7 @@ from lib.db import (
     upgrade_source,
 )
 from lib.db.models import register_models
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
 
 pytestmark = pytest.mark.uses_db
@@ -527,7 +527,7 @@ async def test_production_init_db_and_cli_refuse_delete_mode_sqlite_with_zero_wr
         assert not (tmp_path / "unversioned_delete.db-shm").exists()
     finally:
         await close_db()
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore())
         set_default_database_access_guard(previous_guard)
 
 
@@ -554,7 +554,7 @@ async def test_production_init_db_and_cli_refuse_legacy_dotfile_without_renaming
     sha_before = _file_sha256(legacy_path)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore())
 
     previous_guard = set_default_database_access_guard(None)
     await close_db()
@@ -584,7 +584,7 @@ async def test_production_init_db_and_cli_refuse_legacy_dotfile_without_renaming
         assert _file_sha256(legacy_path) == sha_before
     finally:
         await close_db()
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore())
         set_default_database_access_guard(previous_guard)
 
 
@@ -725,7 +725,7 @@ async def test_preflight_wal_mode_and_interrupted_legacy_adoption_create_no_side
 
         monkeypatch.setenv("ARCREEL_DATA_DIR", str(wal_dir))
         monkeypatch.delenv("DATABASE_URL", raising=False)
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore())
         await close_db()
         with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
             await init_db()
@@ -757,7 +757,7 @@ async def test_preflight_wal_mode_and_interrupted_legacy_adoption_create_no_side
         wal_before = (interrupted_dir / "arcreel.db-wal").read_bytes()
         db_before = (interrupted_dir / ".arcreel.db").read_bytes()
         monkeypatch.setenv("ARCREEL_DATA_DIR", str(interrupted_dir))
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore())
         await close_db()
         with pytest.raises(UnsupportedDatabaseUpgradeError, match="legacy_in_wal"):
             await init_db()
@@ -789,7 +789,7 @@ async def test_preflight_wal_mode_and_interrupted_legacy_adoption_create_no_side
             c3.close()
 
         monkeypatch.setenv("ARCREEL_DATA_DIR", str(adopt_ok_dir))
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore())
         await close_db()
         await init_db()
         await close_db()
@@ -805,7 +805,7 @@ async def test_preflight_wal_mode_and_interrupted_legacy_adoption_create_no_side
             c_check.close()
     finally:
         await close_db()
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore())
         set_default_database_access_guard(previous_guard)
 
 
@@ -864,5 +864,5 @@ async def test_init_db_sqlite_url_uri_semantics_match_driver(
             await init_db()
     finally:
         await close_db()
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore())
         set_default_database_access_guard(previous_guard)

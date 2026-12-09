@@ -4,12 +4,12 @@ import asyncio
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 import lib.infra.thumbnail as thumbnail_module
-from lib.infra.ffmpeg import reset_for_tests
+from lib.infra.ffmpeg import FfmpegRuntime, bind_ffmpeg_runtime
 from tests.fakes import HangingProcess
 
 _INPUT_INFO = b"Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'file:fake.mp4':\n"
@@ -28,25 +28,19 @@ def bundled_ffmpeg(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     binaries_dir = tmp_path_factory.mktemp("bundled-ffmpeg")
     executable = binaries_dir / "ffmpeg-v7"
     executable.touch()
-    reset_for_tests()
-    with (
-        patch("lib.infra.ffmpeg.importlib.resources.files", return_value=binaries_dir),
-        patch("lib.infra.ffmpeg.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"ffmpeg v7\n")),
-    ):
-        try:
-            yield str(executable)
-        finally:
-            reset_for_tests()
+    runtime = FfmpegRuntime(
+        binaries_dir=binaries_dir,
+        run_version=lambda _exe: subprocess.CompletedProcess([], 0, b"ffmpeg v7\n"),
+    )
+    with bind_ffmpeg_runtime(runtime):
+        yield str(executable)
 
 
 @pytest.fixture
 def ffmpeg_unavailable(tmp_path: Path) -> Iterator[MagicMock]:
-    reset_for_tests()
-    with patch("lib.infra.ffmpeg.importlib.resources.files", return_value=tmp_path) as resources:
-        try:
-            yield resources
-        finally:
-            reset_for_tests()
+    resources = MagicMock(return_value=tmp_path)
+    with bind_ffmpeg_runtime(FfmpegRuntime(binaries_dir=resources)):
+        yield resources
 
 
 def _is_probe(args: tuple[str, ...]) -> bool:

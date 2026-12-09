@@ -1,0 +1,185 @@
+"""Dual-data-root in-process isolation and cold-start perf harness verification.
+
+Verifies all 9 refactored lifecycle-owned containers produce zero cross-read leakage
+when switching between two separate data roots in the same process, and confirms
+``scripts/perf/harness.py::clear_caches()`` truly drops file-digest caches to cold state.
+"""
+
+import asyncio
+import logging
+import os
+import subprocess
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from arcreel_catalog_core import CatalogEntry, TextFacts
+from lib import app_version
+from lib.catalog import official_sync
+from lib.catalog import query as catalog
+from lib.infra import app_data_dir, content_digest, env_init, ffmpeg
+from lib.infra.data_root_layout import DataRootLayout
+from scripts.perf import harness as perf_harness
+from server.http import auth
+from server.runtime_scope import bind_server_runtime
+from server.services.tasks import generation_context
+from tests.catalog_support import catalog_of
+
+
+def _aged_file(path: Path, payload: bytes) -> Path:
+    path.write_bytes(payload)
+    aged_ns = time.time_ns() - 3600 * 1_000_000_000
+    os.utime(path, ns=(aged_ns, aged_ns))
+    return path
+
+
+def test_dual_data_root_switching_has_zero_cross_read_leakage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Switching between Root A and Root B in one process leaks zero state across all 9 containers."""
+    monkeypatch.delenv("AUTH_TOKEN_SECRET", raising=False)
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    env_a = tmp_path / "a.env"
+    env_a.write_text("ARCREEL_SCOPE_KEY=from-file-a\n", encoding="utf-8")
+    monkeypatch.setenv("ARCREEL_SCOPE_KEY", "from-env")
+
+    bins_a = tmp_path / "bins-a"
+    bins_a.mkdir()
+    (bins_a / "ffmpeg-a").touch()
+    bins_b = tmp_path / "bins-b"
+    bins_b.mkdir()
+
+    pyproject_a = tmp_path / "pyproject-a.toml"
+    pyproject_a.write_text('[project]\nname = "arcreel"\nversion = "1.1.0"\n', encoding="utf-8")
+    pyproject_b = tmp_path / "pyproject-b.toml"
+    pyproject_b.write_text('[project]\nname = "arcreel"\nversion = "2.2.0"\n', encoding="utf-8")
+
+    entry_a = CatalogEntry(maker="acme", name="alpha", media_type="text", display_name="Alpha", facts=TextFacts())
+    synced_a = catalog_of((entry_a,), {"agnes": ("acme/alpha",)})
+
+    file_a = _aged_file(tmp_path / "media-a.bin", b"payload-a")
+    key_hash = auth.hash_api_key("arc-scope-a-only")
+
+    with bind_server_runtime(
+        data_dir=root_a,
+        app_version_store=app_version.AppVersionStore(pyproject_path=pyproject_a),
+        ffmpeg_runtime=ffmpeg.FfmpegRuntime(
+            binaries_dir=bins_a,
+            run_version=lambda _exe: subprocess.CompletedProcess([], 0, b"ffmpeg version a\n"),
+        ),
+    ):
+        assert app_data_dir.app_data_dir() == root_a.resolve()
+        assert DataRootLayout.current().root == root_a.resolve()
+        token_a = auth.create_token("alice")
+        secret_a = auth.get_token_secret()
+        assert auth.verify_token(token_a) is not None
+        auth.get_auth_runtime().set_api_key_payload(key_hash, {"sub": "apikey:a", "via": "apikey"})
+        assert auth.get_auth_runtime().get_api_key_payload(key_hash)[0] is True
+
+        env_init.load_env_file(env_a)
+        assert env_init.get_env_file_state().last_load.diverged_keys == ("ARCREEL_SCOPE_KEY",)
+
+        catalog.install_synced_data(synced_a)
+        assert catalog.synced_data() is synced_a
+        official_sync.get_official_sync_state().set(official_sync.SyncStatus(datetime.now(UTC), "err-a"))
+        assert official_sync.sync_status().last_error == "err-a"
+
+        assert app_version.app_version() == "1.1.0"
+        assert ffmpeg.ffmpeg_status().available is True
+        assert ffmpeg.ffmpeg_status().version == "ffmpeg version a"
+
+        backend_a = asyncio.run(
+            generation_context.get_backend_cache().get_or_create(
+                ("image", "openai", "m", None, None),
+                lambda: _async_value("backend-a"),
+            )
+        )
+        assert backend_a == "backend-a"
+
+        digest_a = content_digest.sha256_file(file_a)
+        assert content_digest.cached_file_digest(file_a.stat()) == digest_a
+
+        # Switch to Root B nested inside the same process: zero leakage from Root A.
+        with bind_server_runtime(
+            data_dir=root_b,
+            app_version_store=app_version.AppVersionStore(pyproject_path=pyproject_b),
+            ffmpeg_runtime=ffmpeg.FfmpegRuntime(binaries_dir=bins_b),
+        ):
+            assert app_data_dir.app_data_dir() == root_b.resolve()
+            assert DataRootLayout.current().root == root_b.resolve()
+
+            secret_b = auth.get_token_secret()
+            assert secret_b != secret_a
+            assert auth.verify_token(token_a) is None
+            token_b = auth.create_token("bob")
+            assert auth.verify_token(token_b)["sub"] == "bob"
+            assert auth.get_auth_runtime().get_api_key_payload(key_hash) == (False, None)
+
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, logger=env_init.__name__):
+                env_init.warn_if_env_diverges_from_file()
+            assert [r for r in caplog.records if r.name == env_init.__name__] == []
+
+            assert catalog.synced_data() is None
+            assert official_sync.sync_status() == official_sync.SyncStatus()
+            assert app_version.app_version() == "2.2.0"
+            assert ffmpeg.ffmpeg_status().available is False
+
+            backend_b = asyncio.run(
+                generation_context.get_backend_cache().get_or_create(
+                    ("image", "openai", "m", None, None),
+                    lambda: _async_value("backend-b"),
+                )
+            )
+            assert backend_b == "backend-b"
+            assert content_digest.cached_file_digest(file_a.stat()) is None
+
+        # Exiting Root B cleanly restores Root A's active containers.
+        assert app_data_dir.app_data_dir() == root_a.resolve()
+        assert auth.verify_token(token_a)["sub"] == "alice"
+        assert catalog.synced_data() is synced_a
+        assert app_version.app_version() == "1.1.0"
+        assert content_digest.cached_file_digest(file_a.stat()) == digest_a
+
+
+async def _async_value(value: str) -> str:
+    return value
+
+
+def test_perf_harness_clear_caches_forces_true_cold_digest_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``scripts/perf/harness.py::clear_caches()`` drops the digest cache so cold reads actually re-hash."""
+    target = _aged_file(tmp_path / "clip.mp4", b"video-frame-bytes" * 64)
+    hashes: list[int] = []
+    original_digest_stream = content_digest.digest_stream
+
+    def _counting_stream(read, *, collect_content: bool = False):
+        result = original_digest_stream(read, collect_content=collect_content)
+        hashes.append(result[1])
+        return result
+
+    monkeypatch.setattr(content_digest, "digest_stream", _counting_stream)
+
+    # First read: cold miss (hashes once), second read: warm hit (no new hash).
+    first = content_digest.sha256_file(target)
+    second = content_digest.sha256_file(target)
+    assert first == second
+    assert len(hashes) == 1
+
+    # Clearing caches via perf harness must drop the digest cache so next read is genuinely cold.
+    perf_harness.clear_caches()
+    assert content_digest.cached_file_digest(target.stat()) is None
+    third = content_digest.sha256_file(target)
+    assert third == first
+    assert len(hashes) == 2
+
+    # Subsequent warm read hits cache again.
+    fourth = content_digest.sha256_file(target)
+    assert fourth == first
+    assert len(hashes) == 2

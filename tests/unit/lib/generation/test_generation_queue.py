@@ -29,10 +29,10 @@ class TestGenerationQueue:
         tmp_path,
         monkeypatch,
     ):
-        from lib.infra.app_data_dir import reset_for_tests
+        from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 
         monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "app-data"))
-        reset_for_tests()
+        set_app_data_dir_store(AppDataDirStore(tmp_path / "app-data"))
         lock_contended = observe_file_lock_contention(monkeypatch)
         async with (
             asyncio.TaskGroup() as tasks,

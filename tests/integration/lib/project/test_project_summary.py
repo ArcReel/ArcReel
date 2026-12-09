@@ -29,7 +29,7 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
 from lib.episode.episode_sources import discover_sources
-from lib.infra.content_digest import reset_file_digest_cache_for_tests
+from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import migrate_project_with_verdict
@@ -880,7 +880,7 @@ def test_unchanged_video_is_current_without_reading_any_video_content(
 
     pm, project_path = _make_project(tmp_path, "narration")
     video, snapshot = _registered_video_files(pm, project_path)
-    reset_file_digest_cache_for_tests()
+    set_file_digest_cache(FileDigestCache())
 
     reads = _count_content_reads(monkeypatch, video, snapshot)
     counts = _video_counts(pm)
@@ -909,7 +909,7 @@ def test_a_same_size_rewrite_within_the_manifest_timestamp_is_still_caught(tmp_p
     pm, project_path = _make_project(tmp_path, "narration")
     video, _snapshot = _registered_video_files(pm, project_path)
     recorded = video.stat()
-    reset_file_digest_cache_for_tests()
+    set_file_digest_cache(FileDigestCache())
     os.utime(project_path / MANIFEST_FILENAME, ns=(recorded.st_atime_ns, recorded.st_mtime_ns))
 
     video.write_bytes(b"X" * recorded.st_size)

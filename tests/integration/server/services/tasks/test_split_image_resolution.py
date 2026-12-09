@@ -120,8 +120,7 @@ async def test_split_t2i_and_i2i_models_read_their_own_resolutions_in_estimation
     script = pm.load_script("demo", "episode_1.json")
     resolver = ConfigResolver(db_factory)
 
-    generation_context.reset_backend_cache_for_tests()
-    try:
+    with generation_context.bind_backend_cache():
         plan = plan_storyboard_image_batch(
             project=project,
             script=script,
@@ -190,8 +189,6 @@ async def test_split_t2i_and_i2i_models_read_their_own_resolutions_in_estimation
         edit_body = request_json(only_request(edit_route))
         assert edit_body["model"] == _I2I_MODEL
         assert edit_body["resolution"] == "4K"
-    finally:
-        generation_context.reset_backend_cache_for_tests()
 
 
 async def test_unset_i2i_resolution_keeps_provider_default_in_estimation_and_execution(
@@ -207,8 +204,7 @@ async def test_unset_i2i_resolution_keeps_provider_default_in_estimation_and_exe
     project = pm.load_project("demo")
     resolver = ConfigResolver(db_factory)
 
-    generation_context.reset_backend_cache_for_tests()
-    try:
+    with generation_context.bind_backend_cache():
         t2i_estimate = await estimate_image_batch_cost(
             project, ["t2i"], aspect_ratio="9:16", resolver=resolver, session_factory=db_factory
         )
@@ -233,5 +229,3 @@ async def test_unset_i2i_resolution_keeps_provider_default_in_estimation_and_exe
         i2i_body = request_json(only_request(i2i_route))
         assert i2i_body["model"] == _I2I_MODEL
         assert "resolution" not in i2i_body
-    finally:
-        generation_context.reset_backend_cache_for_tests()

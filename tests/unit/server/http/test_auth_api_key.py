@@ -18,10 +18,9 @@ from tests.fakes import bind_session_factory
 
 @pytest.fixture(autouse=True)
 def clear_cache():
-    """每次测试前清空 API Key 缓存。"""
-    auth_module._api_key_cache.clear()
-    yield
-    auth_module._api_key_cache.clear()
+    """每次测试绑定全新的认证运行时容器。"""
+    with auth_module.bind_auth_runtime():
+        yield
 
 
 @pytest.fixture
@@ -80,7 +79,7 @@ class TestApiKeyCache:
         assert payload is None
 
     def test_cache_expired_entry(self):
-        auth_module._api_key_cache["hash_expired"] = ({"sub": "test"}, time.monotonic() - 1)
+        auth_module.get_auth_runtime().set_api_key_raw("hash_expired", {"sub": "test"}, time.monotonic() - 1)
         hit, _ = auth_module._get_cached_api_key_payload("hash_expired")
         assert not hit
 

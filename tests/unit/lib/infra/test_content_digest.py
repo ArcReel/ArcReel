@@ -15,7 +15,9 @@ from lib.infra.content_digest import (
     CHUNK_BYTES,
     FILE_DIGEST_RACY_WINDOW_NS,
     HASH_ALGORITHM,
+    FileDigestCache,
     TextModeDigest,
+    bind_file_digest_cache,
     canonical_json,
     canonical_json_bytes,
     canonical_json_digest,
@@ -23,7 +25,6 @@ from lib.infra.content_digest import (
     prefixed,
     prefixed_canonical_json_digest,
     prefixed_sha256_file,
-    reset_file_digest_cache_for_tests,
     sha256_file,
     sha256_file_with_size,
     unprefixed,
@@ -154,8 +155,9 @@ def test_text_mode_digest_folds_across_chunk_boundaries(chunks: tuple[bytes, ...
 
 
 @pytest.fixture(autouse=True)
-def fresh_digest_cache() -> None:
-    reset_file_digest_cache_for_tests()
+def fresh_digest_cache():
+    with bind_file_digest_cache():
+        yield
 
 
 @pytest.fixture
@@ -244,7 +246,7 @@ def test_rewrite_within_the_racy_window_is_never_served_stale(tmp_path: Path, ha
 
 
 def test_cache_is_bounded_and_evicts_the_least_recently_used() -> None:
-    cache = content_digest._FileDigestCache(capacity=2)
+    cache = FileDigestCache(capacity=2)
     first, second, third = ((1, inode, 4, 0) for inode in (1, 2, 3))
     cache.put(first, "first")
     cache.put(second, "second")

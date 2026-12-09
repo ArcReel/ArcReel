@@ -9,10 +9,9 @@ import lib.infra.ffmpeg as ffmpeg_module
 
 
 @pytest.fixture(autouse=True)
-def reset_ffmpeg_status():
-    ffmpeg_module.reset_for_tests()
-    yield
-    ffmpeg_module.reset_for_tests()
+def fresh_ffmpeg_runtime():
+    with ffmpeg_module.bind_ffmpeg_runtime():
+        yield
 
 
 def test_resolves_the_bundled_binary_without_system_ffmpeg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

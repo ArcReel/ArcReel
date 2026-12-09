@@ -87,10 +87,8 @@ async def http_client() -> AsyncGenerator[httpx2.AsyncClient]:
 @pytest.fixture(autouse=True)
 def _catalog_state(monkeypatch: pytest.MonkeyPatch):
     install_catalog(monkeypatch, SNAPSHOT)
-    yield
-    official_sync.reset_for_tests()
-    catalog.install_user_entries(())
-    catalog.install_user_added_models(())
+    with catalog.bind_catalog_runtime(), official_sync.bind_official_sync_state():
+        yield
 
 
 async def _sync(
@@ -121,13 +119,13 @@ async def test_newer_dataset_is_applied_as_a_batch(db_factory, http_client) -> N
     assert status.last_success_at is not None
     assert status.last_error is None
 
-    official_sync.reset_for_tests()
-    assert catalog.official_data() is SNAPSHOT
-    async with db_factory() as session:
-        await official_sync.load_synced_data(session)
-    assert catalog.official_data().dataset_version == UPSTREAM.dataset_version
-    assert catalog.get_entry(_key("legacy")).display_name == "Legacy"
-    assert official_sync.sync_status().last_success_at == status.last_success_at
+    with catalog.bind_catalog_runtime(), official_sync.bind_official_sync_state():
+        assert catalog.official_data() is SNAPSHOT
+        async with db_factory() as session:
+            await official_sync.load_synced_data(session)
+        assert catalog.official_data().dataset_version == UPSTREAM.dataset_version
+        assert catalog.get_entry(_key("legacy")).display_name == "Legacy"
+        assert official_sync.sync_status().last_success_at == status.last_success_at
 
 
 async def test_retained_entry_keeps_its_lifecycle_after_upstream_deletes_it(db_factory, http_client) -> None:
@@ -144,13 +142,13 @@ async def test_retained_entry_keeps_its_lifecycle_after_upstream_deletes_it(db_f
         assert (entry.shutdown_date, entry.successor) == (date(2026, 1, 15), "acme/chat")
 
     assert_retained()
-    official_sync.reset_for_tests()
-    async with db_factory() as session:
-        await official_sync.load_synced_data(session)
-    assert_retained()
-    with pytest.raises(ModelDiscontinuedError) as excinfo:
-        catalog.require_callable(PROVIDER, "retired", "text")
-    assert (excinfo.value.params["shutdown_date"], excinfo.value.params["successor"]) == ("2026-01-15", "acme/chat")
+    with catalog.bind_catalog_runtime(), official_sync.bind_official_sync_state():
+        async with db_factory() as session:
+            await official_sync.load_synced_data(session)
+        assert_retained()
+        with pytest.raises(ModelDiscontinuedError) as excinfo:
+            catalog.require_callable(PROVIDER, "retired", "text")
+        assert (excinfo.value.params["shutdown_date"], excinfo.value.params["successor"]) == ("2026-01-15", "acme/chat")
 
 
 async def test_unparseable_data_is_rejected_and_local_catalog_unchanged(db_factory, http_client) -> None:

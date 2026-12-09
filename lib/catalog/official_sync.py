@@ -16,7 +16,8 @@ import contextlib
 import json
 import logging
 import os
-from collections.abc import Awaitable, Callable
+import threading
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -66,7 +67,54 @@ class SyncStatus:
     last_error: str | None = None
 
 
-_status: list[SyncStatus] = [SyncStatus()]
+class OfficialSyncState:
+    """Owns official catalog sync status for one runtime lifecycle."""
+
+    def __init__(self, status: SyncStatus | None = None) -> None:
+        self._lock = threading.RLock()
+        self._status: SyncStatus = status if status is not None else SyncStatus()
+
+    def get(self) -> SyncStatus:
+        with self._lock:
+            return self._status
+
+    def set(self, status: SyncStatus) -> None:
+        with self._lock:
+            self._status = status
+
+    def set_error(self, error: str) -> None:
+        with self._lock:
+            self._status = replace(self._status, last_error=error)
+
+
+_state_lock = threading.RLock()
+_active_state = OfficialSyncState()
+
+
+def get_official_sync_state() -> OfficialSyncState:
+    """Return the active :class:`OfficialSyncState` container."""
+    with _state_lock:
+        return _active_state
+
+
+def set_official_sync_state(state: OfficialSyncState) -> OfficialSyncState:
+    """Install *state* as the active official-sync state and return the previous one."""
+    global _active_state
+    with _state_lock:
+        previous = _active_state
+        _active_state = state
+        return previous
+
+
+@contextlib.contextmanager
+def bind_official_sync_state(state: OfficialSyncState | None = None) -> Generator[OfficialSyncState]:
+    """Bind an isolated :class:`OfficialSyncState` for the duration of the block."""
+    next_state = state if state is not None else OfficialSyncState()
+    previous = set_official_sync_state(next_state)
+    try:
+        yield next_state
+    finally:
+        set_official_sync_state(previous)
 
 
 def _status_of(row: CatalogOfficialSync) -> SyncStatus:
@@ -75,12 +123,7 @@ def _status_of(row: CatalogOfficialSync) -> SyncStatus:
 
 
 def sync_status() -> SyncStatus:
-    return _status[0]
-
-
-def reset_for_tests() -> None:
-    _status[0] = SyncStatus()
-    catalog.install_synced_data(None)
+    return get_official_sync_state().get()
 
 
 def _parse_stored(content: bytes) -> CatalogData:
@@ -92,7 +135,7 @@ async def load_synced_data(session: AsyncSession) -> None:
     row = await session.get(CatalogOfficialSync, _ROW_ID)
     if row is None:
         return
-    _status[0] = _status_of(row)
+    get_official_sync_state().set(_status_of(row))
     if row.catalog is None:
         return
     try:
@@ -138,7 +181,7 @@ async def _record(
             row.last_success_at = utc_now()
         row.last_error = error
         await session.commit()
-        _status[0] = _status_of(row)
+        get_official_sync_state().set(_status_of(row))
 
 
 async def sync_once(
@@ -179,7 +222,7 @@ async def _sync_loop(
             await sync_once(session_factory, http_client, on_applied)
         except Exception as exc:
             logger.warning("官方同步异常，等下一轮", exc_info=True)
-            _status[0] = replace(_status[0], last_error=(str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])
+            get_official_sync_state().set_error((str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])
         # 抓取建立连接时，关停的取消可能被 anyio 吞掉、这一轮照常跑完；在这里生效，免得带着取消请求睡满一整天
         raise_if_cancel_absorbed()
         await asyncio.sleep(SYNC_INTERVAL_SECONDS)

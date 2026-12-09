@@ -155,14 +155,12 @@ class TestAppModule:
 
     @pytest.fixture
     def startup_state_reset(self):
-        """用例改动的进程级启动状态（.env 读取记录、签名密钥缓存）在结束后清掉。"""
+        """用例改动的进程级启动状态（.env 读取记录、签名密钥缓存）由独立生命周期容器隔离。"""
         import server.http.auth as auth_module
         from lib.infra import env_init
 
-        auth_module.reset_token_secret_for_tests()
-        yield
-        env_init.reset_env_file_load_for_tests()
-        auth_module.reset_token_secret_for_tests()
+        with auth_module.bind_auth_runtime(), env_init.bind_env_file_state():
+            yield
 
     @pytest.mark.asyncio
     @pytest.mark.usefixtures("startup_state_reset", "app_lifespan_stubs", "bound_db_factory")
