@@ -1809,3 +1809,49 @@ def test_batch_inspect_lifecycle_fd_cleanup_nesting_and_fallbacks(
         assert not swapped_obs.present
         assert swapped_obs.blocker is not None
     assert opened_fds == set()
+
+
+def test_put_entry_skips_full_serialization_and_rewrite_when_entry_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import lib.artifacts.manifest_storage as manifest_storage_mod
+
+    project = tmp_path / "project"
+    (project / "videos").mkdir(parents=True)
+    (project / "videos" / "E1S01.mp4").write_bytes(b"video-bytes")
+    adapter = ProjectArtifactManifestAdapter(project)
+    key = ArtifactKey.episode_video(1, "E1S01")
+    entry = ArtifactManifestEntry(
+        artifact_path="videos/E1S01.mp4",
+        basis_digest=ArtifactBasis.build("video", kind_version=1, inputs={"episode": 1}).digest,
+    )
+    assert adapter.put_entry(key, entry) is True
+
+    manifest_path = project / MANIFEST_FILENAME
+    stat_before = manifest_path.stat()
+    bytes_before = manifest_path.read_bytes()
+
+    serialize_calls = 0
+    real_serialize = manifest_storage_mod.serialize_manifest
+
+    def counting_serialize(entries):
+        nonlocal serialize_calls
+        serialize_calls += 1
+        return real_serialize(entries)
+
+    monkeypatch.setattr(manifest_storage_mod, "serialize_manifest", counting_serialize)
+
+    assert adapter.put_entry(key, entry) is False
+    assert serialize_calls == 0
+    stat_after = manifest_path.stat()
+    assert (stat_after.st_ino, stat_after.st_mtime_ns) == (stat_before.st_ino, stat_before.st_mtime_ns)
+    assert manifest_path.read_bytes() == bytes_before
+
+    updated_entry = ArtifactManifestEntry(
+        artifact_path="videos/E1S01.mp4",
+        basis_digest=ArtifactBasis.build("video", kind_version=1, inputs={"episode": 2}).digest,
+    )
+    assert adapter.put_entry(key, updated_entry) is True
+    assert serialize_calls == 1
+    assert adapter.get_entry(key) == updated_entry

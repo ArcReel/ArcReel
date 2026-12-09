@@ -10,7 +10,8 @@ import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { ToastOverlay } from "@/components/layout/ToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
-import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { LeaveGuardProvider, useHasUnsavedChanges } from "@/components/shared/edit-unit/LeaveGuard";
+import { registerUnsavedChangesProbe } from "@/utils/leave-guard-bridge";
 import { useTrackReturnTo } from "@/components/shared/page-shell/return-to";
 import {
   buildDemoProjectData,
@@ -238,9 +239,16 @@ function StudioWorkspace() {
 }
 
 
+function LeaveGuardBridge() {
+  const hasUnsavedChanges = useHasUnsavedChanges();
+  useEffect(() => registerUnsavedChangesProbe(hasUnsavedChanges), [hasUnsavedChanges]);
+  return null;
+}
+
 export function AppRoutes() {
   return (
     <LeaveGuardProvider>
+      <LeaveGuardBridge />
       <ConfigStatusLoader />
       <ReturnToTracker />
       <OnboardingChunkPreloader />

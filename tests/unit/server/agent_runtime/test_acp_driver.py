@@ -6,7 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 import pytest
 
@@ -18,7 +18,6 @@ from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import EngineConnectionError, EngineSessionSpec
 from server.agent_runtime.drivers.acp import (
     AcpEngineDriver,
-    AcpSessionHandle,
     _select_permission_option_id,
     build_acp_mcp_servers,
     negotiate_acp_capabilities,
@@ -235,24 +234,122 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """关闭时取消待答审批：子进程不读 stdin 导致写回阻塞，取消回复限时放弃，不拖住 close()。"""
-    handle = AcpSessionHandle(spec=_make_spec(tmp_path), cli_manager=cast(CliLifecycleManager, object()))
-    entered = asyncio.Event()
+    from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
 
-    async def pending_approval(_params: dict[str, object]) -> dict[str, object]:
+    entered = asyncio.Event()
+    stalled_cancel_write = asyncio.Event()
+
+    class _FakeStdin:
+        def __init__(self, stdout: asyncio.StreamReader) -> None:
+            self._stdout = stdout
+            self._closing = False
+            self._buffer = bytearray()
+
+        def is_closing(self) -> bool:
+            return self._closing
+
+        def write(self, data: bytes) -> None:
+            self._buffer.extend(data)
+            while b"\n" in self._buffer:
+                raw_line, _, rest = self._buffer.partition(b"\n")
+                self._buffer = bytearray(rest)
+                msg = json.loads(raw_line.decode("utf-8"))
+                method = msg.get("method")
+                if method == "initialize":
+                    self._push(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": msg["id"],
+                            "result": {"protocolVersion": 1, "agentCapabilities": {"permissions": True}},
+                        }
+                    )
+                elif method == "session/new":
+                    self._push({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": "acp-sess-1"}})
+                    self._push(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 7,
+                            "method": "session/request_permission",
+                            "params": {
+                                "options": [{"optionId": "once", "kind": "allow_once", "name": "Allow once"}],
+                                "toolCall": {"title": "Write file", "kind": "write"},
+                            },
+                        }
+                    )
+                elif msg.get("id") == 7 and isinstance(msg.get("result"), dict):
+                    stalled_cancel_write.set()
+
+        def _push(self, payload: dict[str, object]) -> None:
+            self._stdout.feed_data((json.dumps(payload) + "\n").encode("utf-8"))
+
+        async def drain(self) -> None:
+            if stalled_cancel_write.is_set():
+                await asyncio.Event().wait()
+
+        def close(self) -> None:
+            self._closing = True
+
+        async def wait_closed(self) -> None:
+            return None
+
+    class _FakeProcess:
+        def __init__(self) -> None:
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.stdin = _FakeStdin(self.stdout)
+            self.returncode: int | None = None
+            self.pid = 424242
+            self._exited = asyncio.Event()
+
+        def terminate(self) -> None:
+            self._finish()
+
+        def kill(self) -> None:
+            self._finish()
+
+        def _finish(self) -> None:
+            if self.returncode is None:
+                self.returncode = 0
+                self.stdout.feed_eof()
+                self.stderr.feed_eof()
+                self._exited.set()
+
+        async def wait(self) -> int:
+            await self._exited.wait()
+            return self.returncode or 0
+
+    fake_proc = _FakeProcess()
+
+    async def fake_create_subprocess_exec(*_args: object, **_kwargs: object) -> _FakeProcess:
+        return fake_proc
+
+    async def pending_approval(_req: ApprovalRequest) -> ApprovalResolution:
         entered.set()
         await asyncio.Event().wait()
-        return {}
+        return ApprovalResolution(decision="deny")
 
-    async def stalled_write(_req_id: object, _result: dict[str, object]) -> None:
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(handle, "_handle_permission_request", pending_approval)
-    monkeypatch.setattr(handle, "_send_rpc_result", stalled_write)
-    task = asyncio.create_task(
-        handle._handle_incoming_request({"id": 7, "method": "session/request_permission", "params": {}})
+    exe = _make_executable(tmp_path / "bin" / "fake-acp")
+    spec = _make_spec(
+        tmp_path,
+        permission_mode="approval-required",
+        connection=AgentConnection(
+            id=1,
+            display_name="Local ACP",
+            engine_kind="acp",
+            auth_mode="subscription",
+            billing_mode="subscription",
+            preset_id=ACP_CUSTOM_PRESET_ID,
+            cli_path=str(exe),
+            cli_args=["--stdio"],
+        ),
     )
-    await entered.wait()
-    task.cancel()
+    spec.on_approval = pending_approval
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    driver = AcpEngineDriver(cli_manager=CliLifecycleManager())
+    handle = await driver.open_session(spec)
+    await handle.start()
+    await asyncio.wait_for(entered.wait(), timeout=2)
     async with asyncio.timeout(5):
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await handle.close()
+    assert stalled_cancel_write.is_set()

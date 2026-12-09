@@ -9,7 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { CapabilityKey, CatalogEntryHit, NewCatalogEntry, ProviderModelItem } from "@/types";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
-import { FactField } from "./ProviderModelEntryInfo";
+import { FactField } from "./FactField";
 import { PriceEditor } from "./price-editor/PriceEditor";
 import { isPriceTableValid, priceForSave, priceTableOf, type PriceTable } from "./price-editor/priceTable";
 import { MEDIA_LABEL_KEY } from "./providerModelDisplay";

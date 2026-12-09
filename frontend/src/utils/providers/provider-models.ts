@@ -1,8 +1,8 @@
 import type { TFunction } from "i18next";
 import { API } from "@/api";
-import type { EndpointConstraints } from "@/stores/endpoint-catalog-store";
 import type {
   CustomProviderInfo,
+  EndpointConstraints,
   MediaType,
   ProviderInfo,
   VideoAudioControl,

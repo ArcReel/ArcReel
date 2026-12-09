@@ -667,7 +667,11 @@ class ProjectArtifactManifestAdapter:
     def put_entry(self, key: ArtifactKey, entry: ArtifactManifestEntry) -> bool:
         with self._locked() as root_fd:
             entries, original_bytes = self._load_unlocked(root_fd)
-            entries[key.encode()] = entry
+            encoded = key.encode()
+            current = entries.get(encoded)
+            if current is not None and same_entry_records({encoded: current}, {encoded: entry}):
+                return False
+            entries[encoded] = entry
             new_bytes = serialize_manifest(entries)
             if original_bytes == new_bytes:
                 return False

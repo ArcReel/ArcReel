@@ -1,4 +1,22 @@
-import type { ModelConfigValue } from "./ModelConfigSection";
+export interface ModelConfigValue {
+  videoBackend: string;
+  videoProviderI2V: string;
+  videoProviderR2V: string;
+  imageBackendDefault: string;
+  imageBackendT2I: string;
+  imageBackendI2I: string;
+  textBackendDefault: string;
+  textBackendSimple: string;
+  textBackendComplex: string;
+  textReasoningEffortSimple?: string;
+  textReasoningEffortComplex?: string;
+  defaultDuration: number | null;
+  videoResolution: string | null;
+  videoResolutions?: Record<string, string | null>;
+  imageResolution: string | null;
+  imageResolutions?: Record<string, string | null>;
+  imageQuality: string | null;
+}
 
 export type ModelChannel = "video" | "image" | "text";
 

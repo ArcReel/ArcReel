@@ -1064,3 +1064,77 @@ async def test_manual_reference_video_uses_admitted_speech_and_rejects_replan(tm
         await service.materialize_unit(
             project_name="demo", resource_type="reference_videos", resource_id="E1S01", variant=variant
         )
+
+
+async def test_materialize_unit_skips_disk_rewrite_when_presentation_and_subtitles_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server.services.presentation.presentation_read_model as read_model_mod
+    from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
+
+    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+
+    async def probe(path: Path) -> float | None:
+        return 4.5 if path.suffix == ".wav" else 6.25
+
+    service = PresentationReadModelService(pm, duration_probe=probe)
+    first = await service.materialize_unit(
+        project_name="demo",
+        resource_type="videos",
+        resource_id="E1S01",
+        variant="post_production",
+    )
+    assert first.subtitle_artifact_path is not None
+    assert first.presentation_artifact_path is not None
+
+    subtitle_file = project_path / first.subtitle_artifact_path
+    presentation_file = project_path / first.presentation_artifact_path
+    manifest_file = project_path / MANIFEST_FILENAME
+
+    assert subtitle_file.read_bytes() == json.dumps(
+        first.presentation.subtitle_artifact_dict(), ensure_ascii=False, indent=2
+    ).encode("utf-8")
+    assert presentation_file.read_bytes() == json.dumps(first.to_dict(), ensure_ascii=False, indent=2).encode("utf-8")
+
+    before_stats = {
+        path: (path.stat().st_ino, path.stat().st_mtime_ns)
+        for path in (subtitle_file, presentation_file, manifest_file)
+    }
+
+    written_paths: list[Path] = []
+    real_write_bytes = read_model_mod.atomic_write_bytes
+
+    def tracking_write_bytes(path: Path, data: bytes, *, journal: bool = True) -> None:
+        written_paths.append(path)
+        real_write_bytes(path, data, journal=journal)
+
+    monkeypatch.setattr(read_model_mod, "atomic_write_bytes", tracking_write_bytes)
+
+    second = await service.materialize_unit(
+        project_name="demo",
+        resource_type="videos",
+        resource_id="E1S01",
+        variant="post_production",
+    )
+    assert second == first
+    assert written_paths == []
+    for path, expected_stat in before_stats.items():
+        current = path.stat()
+        assert (current.st_ino, current.st_mtime_ns) == expected_stat
+
+    script_path = project_path / "scripts" / "episode_1.json"
+    script = json.loads(script_path.read_text(encoding="utf-8"))
+    script["segments"][0]["novel_text"] = "更新后的旁白字幕。"
+    _write_json(script_path, script)
+
+    third = await service.materialize_unit(
+        project_name="demo",
+        resource_type="videos",
+        resource_id="E1S01",
+        variant="post_production",
+    )
+    assert [cue.text for cue in third.presentation.subtitles] == ["更新后的旁白字幕。"]
+    assert set(written_paths) == {subtitle_file, presentation_file}
+    assert json.loads(subtitle_file.read_text(encoding="utf-8")) == third.presentation.subtitle_artifact_dict()
+    assert json.loads(presentation_file.read_text(encoding="utf-8")) == third.to_dict()

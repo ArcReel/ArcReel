@@ -1,11 +1,6 @@
 {
   "comment": "只减不增历史存量基线（Wave 2 #4413 清退）：仅涵盖 PRIVATE-PATCH 与 INTEG-CORE-MOCK；禁止新增条目或调大计数，已修复条目必须同步删减（否则触发 BASELINE-STALE / BASELINE-GROWTH）。",
   "entries": {
-    "INTEG-CORE-MOCK tests/integration/server/services/project/test_project_archive_service.py::lib.artifacts.artifact_manifest.ProjectArtifactManifestAdapter.delete_entry": 1,
-    "INTEG-CORE-MOCK tests/integration/server/services/project/test_project_archive_service.py::lib.project.project_manager.ProjectManager.sync_agent_profile": 2,
-    "PRIVATE-PATCH tests/integration/server/services/project/test_project_archive_service.py::service._copy_visible_tree": 3,
-    "PRIVATE-PATCH tests/integration/server/services/project/test_script_review.py::svc._resolve_supported_durations": 1,
-    "PRIVATE-PATCH tests/unit/server/agent_runtime/test_acp_driver.py::handle._handle_permission_request": 1,
-    "PRIVATE-PATCH tests/unit/server/agent_runtime/test_acp_driver.py::handle._send_rpc_result": 1
+    "PRIVATE-PATCH tests/integration/server/services/project/test_script_review.py::svc._resolve_supported_durations": 1
   }
 }

@@ -27,7 +27,13 @@ import { ResolutionPicker } from "./ResolutionPicker";
 import { LayeredModelFields, useGenerationTypeBucketLabels, type LayeredSubField } from "./LayeredModelFields";
 import { degradeSubFieldsToSaved, effectiveModel, executingImageModel, executingVideoModel } from "./model-layers";
 import { TextTierFields } from "./TextTierFields";
-import { CHANNEL_MODEL_FIELDS, channelOverridden, countModelOverrides, type ModelChannel } from "./model-overrides";
+import {
+  CHANNEL_MODEL_FIELDS,
+  channelOverridden,
+  countModelOverrides,
+  type ModelChannel,
+  type ModelConfigValue,
+} from "./model-overrides";
 import { videoOptionMetaRenderer } from "./video-option-meta";
 import { VideoModelSpecBar } from "./VideoModelSpecBar";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
@@ -37,25 +43,7 @@ import type { AutoBackendsResponse, ModelCandidatesResponse } from "@/types/syst
 
 const EMPTY_CUSTOM_PROVIDERS: CustomProviderInfo[] = [];
 
-export interface ModelConfigValue {
-  videoBackend: string;
-  videoProviderI2V: string;
-  videoProviderR2V: string;
-  imageBackendDefault: string;
-  imageBackendT2I: string;
-  imageBackendI2I: string;
-  textBackendDefault: string;
-  textBackendSimple: string;
-  textBackendComplex: string;
-  textReasoningEffortSimple?: string;
-  textReasoningEffortComplex?: string;
-  defaultDuration: number | null;
-  videoResolution: string | null;
-  videoResolutions?: Record<string, string | null>;
-  imageResolution: string | null;
-  imageResolutions?: Record<string, string | null>;
-  imageQuality: string | null;
-}
+export type { ModelConfigValue };
 
 export interface ModelConfigSectionProps {
   value: ModelConfigValue;

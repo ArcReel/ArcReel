@@ -1,7 +1,7 @@
 
 import type { CostBreakdown } from "./cost";
 import type { DurationExclusionReason, VideoCapabilityProblem } from "../project";
-import type { PlanNewAsset, RenderedPromptPreview } from "../projects/script";
+import type { PlanNewAsset, RenderedPromptPreview } from "../projects/script-shared";
 import type {
   AdmissionProblem,
   WorkflowAdmission,

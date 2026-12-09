@@ -610,22 +610,6 @@ class VideoBucketCapabilityError(ValueError):
         super().__init__(message)
 
 
-class VideoSupportedDurationsError(ValueError):
-    """能力合成时模型行的时长档位声明缺失（``missing``）。
-
-    ``provider_id`` / ``model_id`` 是收敛后的有效身份。消费方按 ``kind`` 映射到各自路线的问题码，
-    不解析 ``str(exc)``；消息文本保持原样，供 log 与仍按 ``ValueError`` 捕获的调用方使用。
-    """
-
-    kind: Literal["missing"]
-
-    def __init__(self, kind: Literal["missing"], *, provider_id: str, model_id: str, message: str):
-        self.kind = kind
-        self.provider_id = provider_id
-        self.model_id = model_id
-        super().__init__(message)
-
-
 class ImageBucketCapabilityError(ValueError):
     """图片解析闸报错：解析出的模型缺所属任务类型桶（t2i / i2i）要求的能力。
 

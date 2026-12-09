@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { MentionKind } from "@/components/canvas/reference/asset-colors";
+import type { MentionKind } from "@/utils/asset-colors";
 import {
   LINE_BREAK_RE,
   MENTION_RE,
