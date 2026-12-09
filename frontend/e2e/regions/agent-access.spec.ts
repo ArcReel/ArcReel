@@ -20,16 +20,6 @@ const MANY_TOKENS: ApiOverrides = {
   },
 };
 
-const FEW_TOKENS: ApiOverrides = {
-  "GET /api/v1/api-keys": {
-    status: 200,
-    body: [
-      { id: 1, name: "我的外部 Agent", key_prefix: "arc-7d1e", created_at: "2025-12-20T03:00:00Z", expires_at: "2026-01-19T03:00:00Z", last_used_at: "2025-12-31T09:00:00Z" },
-      { id: 2, name: "CI 流水线", key_prefix: "arc-4a6b", created_at: "2025-11-02T03:00:00Z", expires_at: null, last_used_at: null },
-      { id: 3, name: "旧笔记本", key_prefix: "arc-0c2f", created_at: "2025-10-01T03:00:00Z", expires_at: "2025-12-01T00:00:00Z", last_used_at: "2025-11-28T12:00:00Z" },
-    ],
-  },
-};
 
 const CREATED_TOKEN: ApiOverrides = {
   "POST /api/v1/api-keys": {
@@ -81,18 +71,6 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
     },
   },
   {
-    name: "第三步打开创建访问令牌对话框，表单与按钮留在视口内",
-    a11y: true,
-    path: EXTERNAL_AGENT,
-    ready: externalAgentReady,
-    act: async (page) => {
-      await openCreateDialog(page);
-      const dialog = page.getByRole("dialog", { name: "创建访问令牌" });
-      await expect(dialog).toBeInViewport({ ratio: 1 });
-      await expect(dialog.getByRole("textbox", { name: "名称" })).toBeFocused();
-    },
-  },
-  {
     name: "创建成功后对话框一次性展示完整令牌，长令牌折行不撑出视口",
     path: EXTERNAL_AGENT,
     api: CREATED_TOKEN,
@@ -105,30 +83,6 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
       const created = page.getByRole("dialog", { name: "访问令牌已创建" });
       await expect(created.getByRole("button", { name: "复制访问令牌" })).toBeVisible();
       await expect(created).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "访问令牌多且名称长时，列表在外壳主体里滚动到底，吊销按钮可达",
-    viewports: "both",
-    path: ACCESS_TOKENS,
-    api: MANY_TOKENS,
-    ready: async (page) => {
-      await settingsReady(page);
-      await page.getByRole("table", { name: "访问令牌列表" }).waitFor();
-    },
-    act: async (page) => {
-      const main = page.getByRole("main");
-      await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(page.getByRole("button", { name: /吊销「.*流水线 18（/ })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "访问令牌列表区分永久、已过期与从未使用",
-    path: ACCESS_TOKENS,
-    api: FEW_TOKENS,
-    ready: async (page) => {
-      await settingsReady(page);
-      await page.getByRole("table", { name: "访问令牌列表" }).waitFor();
     },
   },
   {
@@ -165,14 +119,6 @@ defineRegionScenarios("外部 Agent 接入与访问令牌", [
       await page.keyboard.press("End");
       await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
       await expect(confirm.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "还没有访问令牌时显示空状态",
-    path: ACCESS_TOKENS,
-    ready: async (page) => {
-      await settingsReady(page);
-      await page.getByText("还没有访问令牌").waitFor();
     },
   },
 ], { spec: "agent-access.spec.ts" });

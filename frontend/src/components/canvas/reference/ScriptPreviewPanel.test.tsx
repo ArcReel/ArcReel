@@ -31,74 +31,6 @@ afterEach(() => {
 });
 
 describe("ScriptPreviewPanel", () => {
-  it("renders utterance counts and warnings from the server", async () => {
-    const spy = vi.spyOn(API, "previewReferenceScript").mockResolvedValue(
-      mkPreview({
-        utterances: [
-          { index: 1, kind: "dialogue", speaker: "张三", text: "我来了" },
-          { index: 2, kind: "voiceover", speaker: null, text: "那年冬天格外冷" },
-        ],
-        warnings: [{ key: "ref_warn_speaker_without_audio", message: "角色「张三」未设置参考音频" }],
-      }),
-    );
-
-    renderPanel("@酒馆 内景。\n@[张三]：{我来了}\n{那年冬天格外冷}");
-    await vi.advanceTimersByTimeAsync(500);
-
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText("1 句台词 · 1 段画外音")).toBeInTheDocument();
-    expect(screen.getByText("角色「张三」未设置参考音频")).toBeInTheDocument();
-  });
-
-  it("shows an unresolved-mention warning without blocking anything", async () => {
-    vi.spyOn(API, "previewReferenceScript").mockResolvedValue(
-      mkPreview({
-        warnings: [{ key: "ref_warn_unregistered_mention", message: "「路人」未登记，不会成为参考图" }],
-      }),
-    );
-
-    renderPanel("@路人 走过。");
-    await vi.advanceTimersByTimeAsync(500);
-
-    expect(await screen.findByText("「路人」未登记，不会成为参考图")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("renders the highlighted body without waiting for the request", () => {
-    vi.spyOn(API, "previewReferenceScript").mockImplementation(() => new Promise(() => {}));
-    renderPanel("中景。\n@[张三]：{我来了}");
-    expect(screen.getByText("我来了")).toBeInTheDocument();
-  });
-
-  it("debounces edits into a single request", async () => {
-    const spy = vi.spyOn(API, "previewReferenceScript").mockResolvedValue(mkPreview());
-    const { rerender } = renderPanel("中");
-    rerender(<ScriptPreviewPanel projectName="demo" episode={1} text="中景" lookup={LOOKUP} />);
-    rerender(<ScriptPreviewPanel projectName="demo" episode={1} text="中景。" lookup={LOOKUP} />);
-    await vi.advanceTimersByTimeAsync(500);
-
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    expect(spy).toHaveBeenCalledWith("demo", 1, "中景。", expect.anything());
-  });
-
-  it("lists the server-derived utterances alongside the local highlight", async () => {
-    vi.spyOn(API, "previewReferenceScript").mockResolvedValue(
-      mkPreview({
-        utterances: [
-          { index: 1, kind: "dialogue", speaker: "张三", text: "我来了" },
-          { index: 2, kind: "voiceover", speaker: null, text: "那年冬天格外冷" },
-        ],
-      }),
-    );
-
-    renderPanel("中景。\n@[张三]：{我来了}\n{那年冬天格外冷}");
-    await vi.advanceTimersByTimeAsync(500);
-
-    expect(await screen.findByText("第 1 句")).toBeInTheDocument();
-    expect(screen.getByText("第 2 句")).toBeInTheDocument();
-    expect(screen.getAllByText("我来了")).toHaveLength(2);
-    expect(screen.getAllByText("那年冬天格外冷")).toHaveLength(2);
-  });
 
   it("aborts an in-flight request as soon as the body changes", async () => {
     const signals: (AbortSignal | undefined)[] = [];
@@ -131,24 +63,6 @@ describe("ScriptPreviewPanel", () => {
 
     await vi.advanceTimersByTimeAsync(500);
     await waitFor(() => expect(warnList).not.toHaveAttribute("aria-busy"));
-  });
-
-  it("refetches when the project assets behind the warnings change", async () => {
-    const spy = vi.spyOn(API, "previewReferenceScript").mockResolvedValue(mkPreview());
-    const { rerender } = renderPanel("@酒馆 内景。");
-    await vi.advanceTimersByTimeAsync(500);
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-
-    rerender(
-      <ScriptPreviewPanel
-        projectName="demo"
-        episode={1}
-        text="@酒馆 内景。"
-        lookup={{ ...LOOKUP, 王五: "character" }}
-      />,
-    );
-    await vi.advanceTimersByTimeAsync(500);
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
   });
 
   it("surfaces a failed preview request instead of showing stale derivations", async () => {

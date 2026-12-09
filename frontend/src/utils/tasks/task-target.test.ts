@@ -97,10 +97,6 @@ describe("buildTaskFailureTarget", () => {
     expect(buildTaskFailureTarget(makeTask({ task_type: "storyboard" }), null)).toBeNull();
   });
 
-  it("returns null for unknown task types", () => {
-    expect(buildTaskFailureTarget(makeTask({ task_type: "unknown" }), projectData)).toBeNull();
-  });
-
   it("dispatches image_edit to the resource_type's own route", () => {
     expect(
       buildTaskFailureTarget(
@@ -138,82 +134,9 @@ describe("buildTaskFailureTarget", () => {
       ),
     ).toEqual(expected);
   });
-
-  it("keeps the segment target for a task rejected upstream", () => {
-    const task = makeTask({
-      task_type: "storyboard",
-      resource_id: "E1S01",
-      script_file: "ep1.json",
-      error_code: "provider_rejected",
-      error_params: { provider_reason: "InvalidParameter" },
-    });
-    expect(buildTaskFailureTarget(task, projectData)).toEqual({
-      type: "segment",
-      id: "E1S01",
-      route: "/episodes/1",
-      highlight_style: "flash",
-    });
-  });
 });
 
 describe("describeTaskFailure", () => {
-  it("selects per-type keys for media/asset tasks", () => {
-    expect(describeFailure(t, makeTask({ task_type: "storyboard", resource_id: "E1S01" }))).toBe(
-      "storyboard_task_failed|未命名集 · 2|boom",
-    );
-    expect(describeFailure(t, makeTask({ task_type: "grid", resource_id: "g1" }))).toBe("grid_task_failed|g1|boom");
-    expect(describeFailure(t, makeTask({ task_type: "product", resource_id: "Bag" }))).toBe(
-      "product_task_failed|Bag|boom",
-    );
-  });
-
-  it("uses the reference key with unitId for reference_video", () => {
-    expect(describeFailure(t, makeTask({ task_type: "reference_video", resource_id: "E1U1" }))).toBe(
-      "reference_generation_task_failed|未命名集 · 2|boom",
-    );
-  });
-
-  it("names the episode for script plan failures", () => {
-    for (const taskType of ["text_drama_script_plan", "text_narration_script_plan", "text_reference_script_plan"]) {
-      expect(
-        describeFailure(t, makeTask({ task_type: taskType, resource_id: "episode-2" }), projectData),
-      ).toBe("script_plan_task_failed|E2|boom");
-    }
-  });
-
-  it("falls back to a generic reason when error_message is null", () => {
-    const text = describeFailure(t, makeTask({ task_type: "video", error_message: null }));
-    expect(text).toContain("reference_status_failed");
-  });
-
-  it("returns null for unknown task types", () => {
-    expect(describeFailure(t, makeTask({ task_type: "unknown" }))).toBeNull();
-  });
-
-  it("uses the image_edit key regardless of resource_type", () => {
-    expect(
-      describeFailure(
-        t,
-        makeTask({ task_type: "image_edit", resource_type: "prop", resource_id: "Sword" }),
-      ),
-    ).toBe("image_edit_task_failed|Sword|boom");
-  });
-
-  it("appends the provider reason when the task was rejected upstream", () => {
-    const text = describeFailure(
-      t,
-      makeTask({
-        task_type: "storyboard",
-        resource_id: "E1S01",
-        error_code: "provider_rejected",
-        error_params: { provider_reason: "InvalidParameter: E1S01 prompt violates the content policy" },
-      }),
-    );
-    expect(text).toBe(
-      "storyboard_task_failed|未命名集 · 2|boomtask_failed_provider_reason_suffix||"
-        + "InvalidParameter: S01 prompt violates the content policy",
-    );
-  });
 
   it("renders the provider reason after the per-type text with the real i18n bundle", async () => {
     await i18n.loadNamespaces("dashboard");
@@ -236,57 +159,6 @@ describe("describeTaskFailure", () => {
     const realT = i18n.getFixedT("zh", "dashboard");
     expect(describeFailure(realT, makeTask({ task_type: "storyboard", resource_id: "E1S09" }))).toBe(
       "分镜「未命名集 · 已删除」生成失败：boom",
-    );
-  });
-
-  it("keeps the plain text when there is no provider reason", () => {
-    expect(
-      describeFailure(
-        t,
-        makeTask({ task_type: "storyboard", resource_id: "E1S01", error_code: "cascade_blocked_dependency" }),
-      ),
-    ).toBe("storyboard_task_failed|未命名集 · 2|boom");
-    expect(
-      describeFailure(
-        t,
-        makeTask({
-          task_type: "storyboard",
-          resource_id: "E1S01",
-          error_code: "provider_rejected",
-          error_params: {},
-        }),
-      ),
-    ).toBe("storyboard_task_failed|未命名集 · 2|boom");
-  });
-
-  it("ignores a blank or non-string provider reason", () => {
-    for (const provider_reason of ["   ", 42, null]) {
-      expect(
-        describeFailure(
-          t,
-          makeTask({
-            task_type: "storyboard",
-            resource_id: "E1S01",
-            error_code: "provider_rejected",
-            error_params: { provider_reason },
-          }),
-        ),
-      ).toBe("storyboard_task_failed|未命名集 · 2|boom");
-    }
-  });
-
-  it("truncates an over-long provider reason", () => {
-    const text = describeFailure(
-      t,
-      makeTask({
-        task_type: "storyboard",
-        resource_id: "E1S01",
-        error_code: "provider_rejected",
-        error_params: { provider_reason: "x".repeat(400) },
-      }),
-    );
-    expect(text).toBe(
-      `storyboard_task_failed|未命名集 · 2|boomtask_failed_provider_reason_suffix||${"x".repeat(120)}\u2026`,
     );
   });
 

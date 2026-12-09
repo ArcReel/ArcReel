@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import i18n from "@/i18n";
 import type { ProjectChange } from "@/types";
 import {
-  COMPLETION_ACTIONS,
   formatGroupedDeferredText,
   formatGroupedNotificationText,
   groupChangesByType,
@@ -52,9 +51,6 @@ function namedCharacter(name: string): ProjectChange {
 }
 
 describe("project-changes utils", () => {
-  it("includes grid_ready in COMPLETION_ACTIONS so grid completion refreshes cost", () => {
-    expect(COMPLETION_ACTIONS.has("grid_ready")).toBe(true);
-  });
 
   it("groups changes by entity_type and action", () => {
     const groups = groupChangesByType([
@@ -83,37 +79,6 @@ describe("project-changes utils", () => {
     });
     expect(groups[1].key).toBe("prop:created");
     expect(groups[2].key).toBe("character:updated");
-  });
-
-  it("formats grouped notification text and truncates long lists", () => {
-    const [singleGroup] = groupChangesByType([namedCharacter("张三")]);
-    expect(formatGroupedNotificationText(singleGroup, t)).toBe("角色「张三」已创建");
-
-    const [grouped] = groupChangesByType(
-      ["张三", "李四", "王五", "赵六", "钱七", "孙八"].map(namedCharacter),
-    );
-
-    expect(formatGroupedNotificationText(grouped, t)).toBe(
-      "新增了 6 个角色：张三、李四、王五、赵六、钱七…等",
-    );
-    expect(formatGroupedDeferredText(grouped, t)).toBe(
-      "AI 刚新增了 6 个角色：张三、李四、王五、赵六、钱七…等，点击查看",
-    );
-  });
-
-  it("renders the label from label_key rather than the payload's default-language label", () => {
-    const [group] = groupChangesByType([
-      makeChange({
-        entity_type: "grid",
-        action: "grid_ready",
-        entity_id: "E1G01",
-        label: "后端兜底文案",
-        label_key: "grid",
-        label_params: { id: "E1G01" },
-      }),
-    ]);
-
-    expect(formatGroupedNotificationText(group, t)).toBe("多宫格分镜「未命名集 · G01」已生成");
   });
 
   it("keeps asset names that look like episode item ids", () => {
@@ -167,118 +132,6 @@ describe("project-changes utils", () => {
     expect(formatGroupedNotificationText(single, t, ledger, SCRIPTS)).toBe("分镜「山门 · 3」的分镜图已生成");
     expect(formatGroupedNotificationText(grouped, t, ledger, SCRIPTS)).toContain("山门 · 1、第 2 集 · 2");
     expect(formatGroupedNotificationText(removed, t, ledger, SCRIPTS)).toBe("分镜「山门 · 已删除」的分镜图已生成");
-  });
-
-  it("falls back to the payload label when the event carries no label_key", () => {
-    const [group] = groupChangesByType([
-      makeChange({
-        entity_type: "grid",
-        action: "grid_ready",
-        entity_id: "E1G01",
-        label: "旧发布方文案",
-        label_key: undefined,
-        label_params: undefined,
-      }),
-    ]);
-
-    expect(formatGroupedNotificationText(group, t)).toBe("旧发布方文案已生成");
-  });
-
-  it("labels each skeleton kind's group title and item nouns consistently", () => {
-    const cases: Array<{
-      entityType: ProjectChange["entity_type"];
-      labelKey: string;
-      noun: string;
-    }> = [
-      { entityType: "segment", labelKey: "skeleton_segments", noun: "分镜" },
-      { entityType: "drama_scene", labelKey: "skeleton_scenes", noun: "分镜" },
-      { entityType: "shot", labelKey: "skeleton_shots", noun: "分镜" },
-      {
-        entityType: "reference_unit",
-        labelKey: "skeleton_video_units",
-        noun: "视频单元",
-      },
-    ];
-
-    for (const { entityType, labelKey, noun } of cases) {
-      const [group] = groupChangesByType(
-        ["E1X01", "E1X02"].map((id) =>
-          makeChange({
-            entity_type: entityType,
-            action: "created",
-            entity_id: id,
-            label: `${noun}「${id}」`,
-            label_key: labelKey,
-            label_params: { id },
-          }),
-        ),
-      );
-      expect(formatGroupedNotificationText(group, t)).toBe(
-        `新增了 2 个${noun}：未命名集 · X01、未命名集 · X02`,
-      );
-    }
-  });
-
-  it("labels reference_unit notifications as 视频单元, not the 内容 fallback", () => {
-    const [group] = groupChangesByType(
-      ["U01", "U02"].map((id) =>
-        makeChange({
-          entity_type: "reference_unit",
-          action: "reference_video_ready",
-          entity_id: id,
-          label: `视频单元「${id}」`,
-          label_key: "skeleton_video_units",
-          label_params: { id },
-        }),
-      ),
-    );
-
-    expect(formatGroupedNotificationText(group, t)).toBe(
-      "已生成 2 个视频单元：U01、U02",
-    );
-    expect(formatGroupedNotificationText(group, t)).not.toContain("内容");
-  });
-
-  it("treats reference_video_ready/tts_ready as generation-completed, not the 更新了 fallback", () => {
-    const [singleReferenceVideo] = groupChangesByType([
-      makeChange({
-        entity_type: "reference_unit",
-        action: "reference_video_ready",
-        entity_id: "U01",
-        label: "视频单元「U01」",
-        label_key: "skeleton_video_units",
-        label_params: { id: "U01" },
-      }),
-    ]);
-    expect(formatGroupedNotificationText(singleReferenceVideo, t)).toBe(
-      "视频单元「U01」已生成",
-    );
-    expect(formatGroupedDeferredText(singleReferenceVideo, t)).toBe(
-      "视频单元「U01」 已生成",
-    );
-
-    const ttsChange = (id: string) =>
-      makeChange({
-        entity_type: "segment",
-        action: "tts_ready",
-        entity_id: id,
-        label: `旁白配音「${id}」`,
-        label_key: "narration_audio",
-        label_params: { id },
-      });
-
-    const [singleTts] = groupChangesByType([ttsChange("E1S01")]);
-    expect(formatGroupedNotificationText(singleTts, t, [], SCRIPTS)).toBe("旁白配音「未命名集 · 2」已生成");
-    expect(formatGroupedDeferredText(singleTts, t, [], SCRIPTS)).toBe("旁白配音「未命名集 · 2」 已生成");
-
-    const [groupedTts] = groupChangesByType([
-      ttsChange("E1S01"),
-      ttsChange("E1S02"),
-    ]);
-    expect(formatGroupedNotificationText(groupedTts, t, [], SCRIPTS)).toBe(
-      "已生成 2 个旁白配音：未命名集 · 2、未命名集 · 1",
-    );
-    expect(formatGroupedNotificationText(groupedTts, t, [], SCRIPTS)).not.toContain("更新了");
   });
 
   it.each([

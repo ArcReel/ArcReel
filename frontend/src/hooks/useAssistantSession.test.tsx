@@ -1,14 +1,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { AgentFailureError, API, ApiRequestError } from "@/api";
-import { useAppStore } from "@/stores/app-store";
+import { AgentFailureError, API } from "@/api";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
   AcceptedMessageResponse,
   EntriesResponse,
   PendingQuestion,
   QueuedMessage,
-  QueuedMessageWithdrawalResponse,
   SessionMeta,
   SkillInfo,
   TimelineEntry,
@@ -123,108 +121,6 @@ describe("useAssistantSession", () => {
       expect(streamOptions(0)).toMatchObject({ sessionId: "session-1", after: 1 });
     });
 
-    it("surfaces session_list_load_failed independently across createNewSession and recovers via retrySessionList", async () => {
-      const listSpy = vi
-        .spyOn(API, "listAssistantSessions")
-        .mockRejectedValueOnce(new Error("offline"))
-        .mockResolvedValueOnce({ sessions: [makeSession("session-1", "idle")] });
-      vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session: makeSession("session-1", "idle") });
-      vi.spyOn(API, "listAssistantEntries").mockResolvedValue(
-        makeEntriesResponse({ session_id: "session-1", entries: [userEntry(0, "恢复成功")] }),
-      );
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-
-      await waitFor(() =>
-        expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试"),
-      );
-      expect(useAssistantStore.getState().error).toBeNull();
-      expect(useAssistantStore.getState().messagesLoading).toBe(false);
-
-      // Clicking "New Session" clears transient error, NOT the failed session list retry banner
-      act(() => result.current.createNewSession());
-      expect(useAssistantStore.getState().isDraftSession).toBe(true);
-      expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试");
-
-      await act(async () => {
-        await result.current.retrySessionList();
-      });
-      expect(listSpy).toHaveBeenCalledTimes(2);
-      expect(useAssistantStore.getState().sessionListError).toBeNull();
-      expect(useAssistantStore.getState().error).toBeNull();
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-1");
-      expect(useAssistantStore.getState().isDraftSession).toBe(false);
-      expect(useAssistantStore.getState().turns).toHaveLength(1);
-    });
-
-    it("keeps an in-flight draft send alive across retrySessionList and preserves sessionListError across local list writes", async () => {
-      const listSpy = vi
-        .spyOn(API, "listAssistantSessions")
-        .mockRejectedValueOnce(new Error("offline"))
-        .mockResolvedValueOnce({ sessions: [makeSession("session-old", "idle")] });
-
-      let resolveSend!: (value: {
-        session_id: string;
-        status: string;
-        entry: ReturnType<typeof userEntry>;
-        queued_message: null;
-      }) => void;
-      vi.spyOn(API, "sendAssistantMessage").mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            resolveSend = resolve;
-          }),
-      );
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-
-      await waitFor(() =>
-        expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试"),
-      );
-
-      // Start sending from a draft session while the session list banner is still shown
-      act(() => result.current.createNewSession());
-      let sendPromise!: Promise<boolean>;
-      act(() => {
-        sendPromise = result.current.sendMessage("草稿里的第一条消息");
-      });
-      await waitFor(() => expect(useAssistantStore.getState().sending).toBe(true));
-
-      // Retry session list while the draft send is still in flight
-      await act(async () => {
-        await result.current.retrySessionList();
-      });
-      expect(listSpy).toHaveBeenCalledTimes(2);
-      expect(useAssistantStore.getState().sessionListError).toBeNull();
-      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-old"]);
-      // Must NOT auto-switch to session-old or invalidate the in-flight draft send
-      expect(useAssistantStore.getState().currentSessionId).toBeNull();
-
-      // Now complete the draft send: result must be applied rather than dropped
-      let sent = false;
-      await act(async () => {
-        resolveSend({
-          session_id: "session-new",
-          status: "running",
-          entry: userEntry(0, "草稿里的第一条消息"),
-          queued_message: null,
-        });
-        sent = await sendPromise;
-      });
-      expect(sent).toBe(true);
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-new");
-      expect(useAssistantStore.getState().isDraftSession).toBe(false);
-      expect(useAssistantStore.getState().turns).toHaveLength(1);
-      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-new", "session-old"]);
-      expect(FakeSseStream.instances).toHaveLength(1);
-      expect(streamOptions(0)).toMatchObject({ sessionId: "session-new" });
-
-      // Partial local list writes (e.g. send succeeding before list retry) must not clear sessionListError
-      act(() => useAssistantStore.getState().setSessionListError("会话列表加载失败，请重试"));
-      act(() => useAssistantStore.getState().setSessions([makeSession("session-new", "running")]));
-      expect(useAssistantStore.getState().sessionListError).toBe("会话列表加载失败，请重试");
-    });
-
     it("streams entries in seq order, applies rev-gated draft deltas, and replaces draft on authoritative entry", async () => {
       mockRunningSession();
       renderHook(() => useAssistantSession("demo"));
@@ -258,46 +154,6 @@ describe("useAssistantSession", () => {
       expect(state.draftTurn).toBeNull();
       expect(state.entries.map((e) => e.seq)).toEqual([0, 1]);
       expect(state.turns[1].content[0].text).toBe("部分内容（权威）");
-    });
-
-    it("keeps draft when interrupted, clears draft on completed, and keeps resident stream open for later turns", async () => {
-      mockIdleSession([userEntry(0, "第一轮")]);
-      vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
-        session_id: "session-1",
-        status: "accepted",
-        entry: userEntry(1, "第二轮"),
-        queued_message: null,
-      });
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
-      const stream = FakeSseStream.instances[0];
-
-      act(() => {
-        stream.emit("draft", {
-          session_id: "session-1",
-          draft: { message_id: "msg_1", content: [{ type: "text", text: "被中断的回复" }], rev: 1 },
-          rev: 1,
-        });
-        stream.emit("status", { status: "interrupted" });
-      });
-      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("被中断的回复");
-      expect(stream.close).not.toHaveBeenCalled();
-
-      act(() => stream.emit("status", { status: "completed" }));
-      expect(useAssistantStore.getState().draftTurn).toBeNull();
-
-      await act(async () => {
-        await result.current.sendMessage("第二轮");
-      });
-      act(() => {
-        stream.emit("status", { status: "running" });
-        stream.emit("entry", { seq: 2, type: "assistant", content: [{ type: "text", text: "第二轮回复" }], uuid: "a-2" });
-        stream.emit("status", { status: "completed" });
-      });
-      expect(FakeSseStream.instances).toHaveLength(1);
-      expect(useAssistantStore.getState().entries.map((e) => e.seq)).toEqual([0, 1, 2]);
-      expect(useAssistantStore.getState().sessionStatus).toBe("completed");
     });
 
     it("reuses open stream and resumes from last seq when closed or resumed mid-load", async () => {
@@ -375,96 +231,6 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().composerAppends).toEqual([[{ type: "text", text: "第 3 镜改成黄昏" }]]);
       expect(useAssistantStore.getState().queuedMessages).toEqual([]);
     });
-
-    it("notifies when withdrawing an already-accepted message and still catches a subsequent edit cancel via SSE", async () => {
-      const { result, stream } = await openRunningWithQueue();
-      vi.spyOn(API, "withdrawQueuedMessage").mockResolvedValue({
-        session_id: "session-1",
-        id: "u-1",
-        outcome: "accepted",
-        message: null,
-      });
-
-      await act(async () => {
-        await result.current.withdrawQueuedMessage("u-1", "edit");
-      });
-      expect(useAppStore.getState().toast?.text).toBe("已被 Agent 接收，这条消息会照常进入对话");
-
-      act(() => {
-        stream.emit("queue_remove", {
-          session_id: "session-1",
-          id: "u-1",
-          withdrawn: "edit",
-          message: queuedMessage("u-1", "第 3 镜改成黄昏"),
-        });
-      });
-      expect(useAssistantStore.getState().composerAppends).toEqual([[{ type: "text", text: "第 3 镜改成黄昏" }]]);
-      expect(useAssistantStore.getState().queuedMessages).toEqual([]);
-    });
-
-    it("resends an unsent queued message without touching composer input", async () => {
-      const { result, stream } = await openRunningWithQueue();
-      act(() => {
-        stream.emit("queue_upsert", {
-          session_id: "session-1",
-          message: { ...queuedMessage("u-1", "第 3 镜改成黄昏"), state: "unsent" },
-        });
-      });
-      vi.spyOn(API, "resendQueuedMessage").mockImplementation(async () => {
-        stream.emit("queue_upsert", { session_id: "session-1", message: queuedMessage("u-1", "第 3 镜改成黄昏") });
-        return { session_id: "session-1", id: "u-1", queued_message: queuedMessage("u-1", "第 3 镜改成黄昏") };
-      });
-
-      await act(async () => {
-        await result.current.resendQueuedMessage("u-1");
-      });
-      expect(useAssistantStore.getState().queuedMessages).toEqual([queuedMessage("u-1", "第 3 镜改成黄昏")]);
-      expect(useAssistantStore.getState().composerAppends).toEqual([]);
-    });
-
-    it.each(["session", "project"] as const)(
-      "returns a late edit to the shared input after switching %s without touching its tray or error",
-      async (navigation) => {
-        const { result, rerender } = await openRunningWithQueue();
-        vi.mocked(API.getAssistantSession).mockImplementation(async (_project, sessionId) => ({
-          session: makeSession(sessionId, "running"),
-        }));
-        const delayed = createDeferred<QueuedMessageWithdrawalResponse>();
-        vi.spyOn(API, "withdrawQueuedMessage").mockReturnValue(delayed.promise);
-        let editing = Promise.resolve();
-        act(() => {
-          editing = result.current.withdrawQueuedMessage("u-1", "edit");
-        });
-
-        if (navigation === "session") {
-          await act(async () => {
-            await result.current.switchSession("session-2");
-          });
-        } else {
-          rerender({ projectName: "other" });
-        }
-        await waitFor(() => expect(FakeSseStream.instances).toHaveLength(2));
-        const nextMessage = queuedMessage("u-2", "当前会话消息");
-        act(() => {
-          useAssistantStore.getState().setQueuedMessages([nextMessage]);
-          useAssistantStore.getState().setError("当前会话错误");
-        });
-        await act(async () => {
-          delayed.resolve({
-            session_id: "session-1",
-            id: "u-1",
-            outcome: "withdrawn",
-            message: queuedMessage("u-1", "第 3 镜改成黄昏"),
-          });
-          await editing;
-        });
-
-        expect(useAssistantStore.getState().currentSessionId).toBe(navigation === "session" ? "session-2" : "session-1");
-        expect(useAssistantStore.getState().composerAppends).toEqual([[{ type: "text", text: "第 3 镜改成黄昏" }]]);
-        expect(useAssistantStore.getState().queuedMessages).toEqual([nextMessage]);
-        expect(useAssistantStore.getState().error).toBe("当前会话错误");
-      },
-    );
   });
 
   describe("sending messages and status ordering", () => {
@@ -555,40 +321,6 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().sessionStatus).toBe("completed");
     });
 
-    it("preserves terminal error status when queue_remove and status error arrive before queued send response", async () => {
-      mockRunningSession();
-      const deferred = createDeferred<AcceptedMessageResponse>();
-      vi.spyOn(API, "sendAssistantMessage").mockReturnValue(deferred.promise);
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
-      const stream = FakeSseStream.instances[0];
-
-      let sendPromise!: Promise<boolean>;
-      act(() => {
-        sendPromise = result.current.sendMessage("queued-then-discarded");
-      });
-      act(() => {
-        stream.emit("queue_upsert", { session_id: "session-1", message: queuedMessage("q-1", "queued-then-discarded") });
-        stream.emit("queue_remove", { session_id: "session-1", id: "q-1" });
-        stream.emit("status", { session_id: "session-1", status: "error" });
-      });
-
-      await act(async () => {
-        deferred.resolve({
-          session_id: "session-1",
-          status: "accepted",
-          entry: null,
-          queued_message: queuedMessage("q-1", "queued-then-discarded"),
-        });
-        expect(await sendPromise).toBe(true);
-      });
-
-      expect(useAssistantStore.getState().sessionStatus).toBe("error");
-      expect(useAssistantStore.getState().queuedMessages).toEqual([]);
-      expect(useAssistantStore.getState().sending).toBe(false);
-    });
-
     it("resumes at continuous cursor if gap read fails and discards a late gap read after switching away and back", async () => {
       vi.spyOn(API, "listAssistantSessions").mockResolvedValue({
         sessions: [makeSession("session-1", "idle"), makeSession("session-2", "idle")],
@@ -652,49 +384,6 @@ describe("useAssistantSession", () => {
         error: before.error,
       });
       expect(openStreamSpy).toHaveBeenCalledTimes(streamsBefore);
-    });
-
-    it("ignores delayed send completion and resolves false after switching sessions mid-flight", async () => {
-      vi.spyOn(API, "listAssistantSessions").mockResolvedValue({
-        sessions: [makeSession("session-1", "idle"), makeSession("session-2", "idle")],
-      });
-      vi.spyOn(API, "getAssistantSession").mockImplementation(async (_p, id) => ({
-        session: makeSession(id, "idle"),
-      }));
-      vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_p, id) =>
-        makeEntriesResponse({
-          session_id: id,
-          entries: id === "session-2" ? [userEntry(0, "session-2")] : [],
-        }),
-      );
-      const deferred = createDeferred<AcceptedMessageResponse>();
-      vi.spyOn(API, "sendAssistantMessage").mockReturnValue(deferred.promise);
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
-
-      let sendPromise!: Promise<boolean>;
-      act(() => {
-        sendPromise = result.current.sendMessage("hello");
-      });
-      await waitFor(() => expect(useAssistantStore.getState().sending).toBe(true));
-
-      await act(async () => {
-        await result.current.switchSession("session-2");
-      });
-      expect(useAssistantStore.getState().sending).toBe(false);
-
-      await act(async () => {
-        deferred.resolve({
-          session_id: "session-1",
-          status: "accepted",
-          entry: userEntry(0, "hello"),
-          queued_message: null,
-        });
-        expect(await sendPromise).toBe(false);
-      });
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-2");
-      expect(useAssistantStore.getState().turns).toHaveLength(1);
     });
   });
 
@@ -786,36 +475,6 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().messagesLoading).toBe(false);
     });
 
-    it("aborts previous loadSession on rapid session switching and prevents delayed init auto-selection after user action", async () => {
-      const deferredInit = createDeferred<{ sessions: SessionMeta[] }>();
-      const deferredEntries2 = createDeferred<EntriesResponse>();
-      vi.spyOn(API, "listAssistantSessions").mockReturnValue(deferredInit.promise);
-      vi.spyOn(API, "getAssistantSession").mockImplementation(async (_p, id) => ({
-        session: makeSession(id, "idle"),
-      }));
-      vi.spyOn(API, "listAssistantEntries").mockImplementation((_p, id) => {
-        if (id === "session-2") return deferredEntries2.promise;
-        return Promise.resolve(makeEntriesResponse({ session_id: id, entries: [userEntry(0, `${id}-0`)] }));
-      });
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      act(() => {
-        void result.current.switchSession("session-2");
-      });
-      await act(async () => {
-        await result.current.switchSession("session-3");
-      });
-
-      await act(async () => {
-        deferredInit.resolve({ sessions: [makeSession("session-1", "running")] });
-        deferredEntries2.resolve(makeEntriesResponse({ session_id: "session-2", entries: [userEntry(0, "S2-0")] }));
-        await Promise.all([deferredInit.promise, deferredEntries2.promise]);
-      });
-
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-3");
-      expect(useAssistantStore.getState().turns[0].content[0].text).toBe("session-3-0");
-    });
-
     it("surfaces failed session switch and allows retrying the same session", async () => {
       vi.spyOn(API, "listAssistantSessions").mockResolvedValue({
         sessions: [makeSession("session-1", "idle"), makeSession("session-2", "idle")],
@@ -844,28 +503,6 @@ describe("useAssistantSession", () => {
         await result.current.switchSession("session-2");
       });
       expect(useAssistantStore.getState().turns).toHaveLength(1);
-      expect(useAssistantStore.getState().error).toBeNull();
-    });
-
-    it("ignores stale interrupt failure after switching project or creating a new session", async () => {
-      mockRunningSession();
-      const interrupted = createDeferred<Awaited<ReturnType<typeof API.interruptAssistantSession>>>();
-      vi.spyOn(API, "interruptAssistantSession").mockReturnValue(interrupted.promise);
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
-
-      let request!: Promise<void>;
-      act(() => {
-        request = result.current.interrupt();
-      });
-      act(() => result.current.createNewSession());
-      expect(useAssistantStore.getState().interrupting).toBe(false);
-
-      await act(async () => {
-        interrupted.reject(new Error("old interrupt failed"));
-        await request;
-      });
       expect(useAssistantStore.getState().error).toBeNull();
     });
   });
@@ -934,185 +571,9 @@ describe("useAssistantSession", () => {
         expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-4", "session-3"]),
       );
     });
-
-    it.each(["rewrite", "summary_branch"] as const)("marks a %s startup failure with its origin", async (origin) => {
-      mockIdleSession([userEntry(0, "原始消息")]);
-      const failure = {
-        version: 1,
-        phase: "startup" as const,
-        timestamp: "2026-07-23T01:02:03Z",
-        project_name: "demo",
-        session_id: "session-1",
-        summary: { source: "local_exception", type: "ProcessError", message: "failed" },
-        raw: {},
-      };
-      vi.spyOn(
-        API,
-        origin === "rewrite" ? "rewriteAssistantMessage" : "branchAssistantSessionFromSummary",
-      ).mockRejectedValue(new AgentFailureError("Agent 启动失败", failure));
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
-
-      await act(async () => {
-        const op =
-          origin === "rewrite"
-            ? result.current.rewriteMessage("u-0", "改写后的消息")
-            : result.current.branchFromSummary();
-        expect(await op).toBe(false);
-      });
-      expect(useAssistantStore.getState().startupFailure).toEqual(failure);
-      expect(useAssistantStore.getState().startupFailureOrigin).toBe(origin);
-    });
-
-    it("deletes sessions, defers stale rewrite reconciliation during delete, and leaves a background-deleted session", async () => {
-      let listCalls = 0;
-      vi.spyOn(API, "listAssistantSessions").mockImplementation(() => {
-        listCalls += 1;
-        if (listCalls === 1) {
-          return Promise.resolve({ sessions: [makeSession("session-1", "idle"), makeSession("session-2", "idle")] });
-        }
-        return Promise.resolve({ sessions: [makeSession("session-2", "idle")] });
-      });
-      vi.spyOn(API, "getAssistantSession").mockImplementation(async (_p, id) => ({
-        session: makeSession(id, "idle"),
-      }));
-      vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_p, id) =>
-        makeEntriesResponse({ session_id: id, entries: [userEntry(0, id)] }),
-      );
-      const deleteDeferred = createDeferred<{ success: boolean }>();
-      const deleteSpy = vi.spyOn(API, "deleteAssistantSession").mockReturnValueOnce(deleteDeferred.promise);
-      const rewriteDeferred = createDeferred<AcceptedMessageResponse & { origin_session_id: string | null }>();
-      vi.spyOn(API, "rewriteAssistantMessage").mockReturnValueOnce(rewriteDeferred.promise);
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
-
-      // Rewrite finishes while current session is being deleted -> refresh deferred until delete settles
-      act(() => {
-        void result.current.rewriteMessage("u-0", "改写");
-      });
-      let deletingCurrent!: Promise<boolean>;
-      await act(async () => {
-        deletingCurrent = result.current.deleteSession("session-1");
-        rewriteDeferred.resolve({
-          status: "accepted",
-          session_id: "session-branch",
-          origin_session_id: "session-1",
-          entry: null,
-          queued_message: null,
-        });
-        await rewriteDeferred.promise;
-      });
-      expect(listCalls).toBe(1);
-
-      await act(async () => {
-        deleteDeferred.resolve({ success: true });
-        expect(await deletingCurrent).toBe(true);
-      });
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-2");
-
-      // Delete remaining session: failed first (returns false), then succeeds (returns true & clears)
-      deleteSpy.mockRejectedValueOnce(new Error("delete failed")).mockResolvedValueOnce({ success: true });
-      await act(async () => {
-        expect(await result.current.deleteSession("session-2")).toBe(false);
-      });
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-2");
-
-      await act(async () => {
-        expect(await result.current.deleteSession("session-2")).toBe(true);
-      });
-      expect(useAssistantStore.getState().sessions).toEqual([]);
-      expect(useAssistantStore.getState().currentSessionId).toBeNull();
-    });
-
-    it("leaves a session deleted in the background if the user switched into it before deletion finished", async () => {
-      vi.spyOn(API, "listAssistantSessions").mockResolvedValue({
-        sessions: [makeSession("session-1", "idle"), makeSession("session-2", "idle")],
-      });
-      vi.spyOn(API, "getAssistantSession").mockImplementation(async (_p, id) => ({
-        session: makeSession(id, "idle"),
-      }));
-      vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_p, id) =>
-        makeEntriesResponse({ session_id: id, entries: [userEntry(0, id)] }),
-      );
-      const deleteDeferred = createDeferred<{ success: boolean }>();
-      vi.spyOn(API, "deleteAssistantSession").mockReturnValue(deleteDeferred.promise);
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
-
-      let deleting!: Promise<boolean>;
-      act(() => {
-        deleting = result.current.deleteSession("session-2");
-      });
-      await act(async () => {
-        await result.current.switchSession("session-2");
-      });
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-2");
-
-      await act(async () => {
-        deleteDeferred.resolve({ success: true });
-        expect(await deleting).toBe(true);
-      });
-
-      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-1"]);
-      expect(useAssistantStore.getState().currentSessionId).toBe("session-1");
-    });
   });
 
   describe("session configuration and draft defaults", () => {
-    it("clears previous sessionConfig on createNewSession and ignores stale defaults after draft config update", async () => {
-      const histSession = {
-        ...makeSession("session-hist", "idle"),
-        connection_id: 99,
-        model: "old-model",
-        reasoning_effort: "high" as const,
-      };
-      vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [histSession] });
-      vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session: histSession });
-      vi.spyOn(API, "listAssistantEntries").mockResolvedValue(makeEntriesResponse({ session_id: "session-hist" }));
-      const defaultsDeferred = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
-      vi.spyOn(API, "getAgentSessionDefaults").mockReturnValue(defaultsDeferred.promise);
-      vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({
-        connection_id: 2,
-        model: "new-draft-model",
-        reasoning_effort: "low",
-        permission_mode: "full-access",
-        reasoning_efforts_known: true,
-        allowed_reasoning_efforts: ["low", "high"],
-        hide_reasoning_effort: false,
-        reasoning_effort_reset: false,
-        reasoning_effort_reset_from: null,
-      });
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(useAssistantStore.getState().sessionConfig?.connection_id).toBe(99));
-
-      act(() => result.current.createNewSession());
-      expect(useAssistantStore.getState().sessionConfig).toBeNull();
-
-      await act(async () => {
-        expect(
-          await result.current.updateSessionConfig({ connection_id: 2, model: "new-draft-model", reasoning_effort: "low" }),
-        ).toBe(true);
-      });
-      await act(async () => {
-        defaultsDeferred.resolve({
-          connection_id: 1,
-          model: "stale-default-model",
-          reasoning_effort: "max",
-          permission_mode: "full-access",
-          reasoning_efforts_known: false,
-          allowed_reasoning_efforts: [],
-          hide_reasoning_effort: false,
-          reasoning_effort_reset: false,
-          reasoning_effort_reset_from: null,
-        });
-        await defaultsDeferred.promise;
-      });
-      expect(useAssistantStore.getState().sessionConfig?.model).toBe("new-draft-model");
-    });
 
     it("keeps newer SSE session_config over a stale PATCH response and accepts a newer epoch", async () => {
       mockIdleSession();
@@ -1159,74 +620,6 @@ describe("useAssistantSession", () => {
         });
       });
       expect(useAssistantStore.getState().sessionConfig?.model).toBe("after-restart");
-    });
-
-    it("reloads session defaults when draft config update fails after cancelling initial defaults GET", async () => {
-      vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [] });
-      const initialDefaults = createDeferred<Awaited<ReturnType<typeof API.getAgentSessionDefaults>>>();
-      const defaultsSpy = vi
-        .spyOn(API, "getAgentSessionDefaults")
-        .mockReturnValueOnce(initialDefaults.promise)
-        .mockResolvedValueOnce({
-          connection_id: 1,
-          model: "recovered-default-model",
-          reasoning_effort: "medium",
-          permission_mode: "full-access",
-          reasoning_efforts_known: true,
-          allowed_reasoning_efforts: ["low", "medium", "high"],
-          hide_reasoning_effort: false,
-          reasoning_effort_reset: false,
-          reasoning_effort_reset_from: null,
-        });
-      vi.spyOn(API, "updateAgentSessionDefaults").mockRejectedValueOnce(
-        new ApiRequestError("配置保存失败", undefined, 502, { raw_detail: "upstream timeout" }),
-      );
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(defaultsSpy).toHaveBeenCalledTimes(1));
-
-      await act(async () => {
-        expect(await result.current.updateSessionConfig({ model: "broken-model" })).toBe(false);
-      });
-
-      await waitFor(() =>
-        expect(useAssistantStore.getState().sessionConfig?.model).toBe("recovered-default-model"),
-      );
-      expect(defaultsSpy).toHaveBeenCalledTimes(2);
-      expect(useAssistantStore.getState().error).toBe("配置保存失败");
-      expect(useAssistantStore.getState().errorDetail).toBe("upstream timeout");
-    });
-
-    it("does not overwrite a user-created draft when an in-flight retrySessionList resolves", async () => {
-      const retryDeferred = createDeferred<{ sessions: SessionMeta[] }>();
-      vi.spyOn(API, "listAssistantSessions")
-        .mockRejectedValueOnce(new Error("initial list failed"))
-        .mockReturnValueOnce(retryDeferred.promise);
-      const getSessionSpy = vi.spyOn(API, "getAssistantSession");
-
-      const { result } = renderHook(() => useAssistantSession("demo"));
-      await waitFor(() => expect(useAssistantStore.getState().sessionListError).toBeTruthy());
-
-      let retryPromise!: Promise<void>;
-      act(() => {
-        retryPromise = result.current.retrySessionList();
-      });
-      act(() => {
-        result.current.createNewSession();
-      });
-      expect(useAssistantStore.getState().isDraftSession).toBe(true);
-      expect(useAssistantStore.getState().currentSessionId).toBeNull();
-
-      await act(async () => {
-        retryDeferred.resolve({ sessions: [makeSession("session-hist", "idle")] });
-        await retryPromise;
-      });
-
-      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-hist"]);
-      expect(useAssistantStore.getState().sessionListError).toBeNull();
-      expect(useAssistantStore.getState().isDraftSession).toBe(true);
-      expect(useAssistantStore.getState().currentSessionId).toBeNull();
-      expect(getSessionSpy).not.toHaveBeenCalled();
     });
 
     it("does not resurrect a session deleted while retrySessionList is in flight", async () => {

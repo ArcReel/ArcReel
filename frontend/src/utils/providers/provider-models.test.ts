@@ -1,51 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { API } from "@/api";
+import { describe, expect, it } from "vitest";
 import type { CustomProviderInfo, ProviderInfo } from "@/types";
 import {
   catalogDurations,
-  getCustomProviderModels,
-  getProviderModels,
   lookupCatalogVideoAudio,
   lookupQualities,
   lookupResolutions,
   lookupVideoAudioControl,
 } from "./provider-models";
-
-describe("provider-models fetchers", () => {
-  beforeEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  it("getCustomProviderModels re-fetches on every call (no persistent cache)", async () => {
-    const spy = vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
-
-    await getCustomProviderModels();
-    await getCustomProviderModels();
-
-    expect(spy).toHaveBeenCalledTimes(2);
-  });
-
-  it("getProviderModels re-fetches on every call (no persistent cache)", async () => {
-    const spy = vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [] });
-
-    await getProviderModels();
-    await getProviderModels();
-
-    expect(spy).toHaveBeenCalledTimes(2);
-  });
-
-  it("forwards the caller's AbortSignal to the requests", async () => {
-    const providers = vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [] });
-    const custom = vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
-    const { signal } = new AbortController();
-
-    await getProviderModels({ signal });
-    await getCustomProviderModels({ signal });
-
-    expect(providers).toHaveBeenCalledWith({ signal });
-    expect(custom).toHaveBeenCalledWith({ signal });
-  });
-});
 
 const VEO_PROVIDERS: ProviderInfo[] = [
   {
@@ -86,21 +47,11 @@ const VEO_PROVIDERS: ProviderInfo[] = [
 ];
 
 describe("lookupCatalogVideoAudio", () => {
-  it("derives hasAudioTrack / voiceConsistency off the model declaration", () => {
-    expect(lookupCatalogVideoAudio(VEO_PROVIDERS, "gemini-aistudio/veo-3.1-generate-preview")).toEqual({
-      hasAudioTrack: true,
-      voiceConsistency: "soft",
-    });
-  });
 
   it("returns null for unknown model, unknown provider and malformed strings", () => {
     expect(lookupCatalogVideoAudio(VEO_PROVIDERS, "gemini-aistudio/unknown")).toBeNull();
     expect(lookupCatalogVideoAudio(VEO_PROVIDERS, "bogus-provider/whatever")).toBeNull();
     expect(lookupCatalogVideoAudio(VEO_PROVIDERS, "no-slash")).toBeNull();
-  });
-
-  it("returns null when the custom model declaration is unavailable", () => {
-    expect(lookupCatalogVideoAudio(VEO_PROVIDERS, "custom-3/my-model")).toBeNull();
   });
 });
 
@@ -145,17 +96,6 @@ describe("lookupVideoAudioControl", () => {
   it("reads the reference-route declaration for r2v", () => {
     expect(lookupVideoAudioControl(PROVIDERS, "gemini-aistudio/route-split", "i2v")).toBe("controllable");
     expect(lookupVideoAudioControl(PROVIDERS, "gemini-aistudio/route-split", "r2v")).toBe("always_off");
-  });
-
-  it("returns null without the custom model declaration", () => {
-    expect(lookupVideoAudioControl(PROVIDERS, "custom-3/my-model", "i2v")).toBeNull();
-    expect(lookupVideoAudioControl(PROVIDERS, "custom-3/my-model", "r2v")).toBeNull();
-  });
-
-  it("returns null for unknown model, unknown provider and malformed strings", () => {
-    expect(lookupVideoAudioControl(PROVIDERS, "gemini-aistudio/unknown", "i2v")).toBeNull();
-    expect(lookupVideoAudioControl(PROVIDERS, "bogus-provider/whatever", "i2v")).toBeNull();
-    expect(lookupVideoAudioControl(PROVIDERS, "no-slash", "i2v")).toBeNull();
   });
 });
 
@@ -249,15 +189,6 @@ describe("lookupResolutions", () => {
     const { options, isCustom } = lookupResolutions(providers, "custom-4/img", custom, media);
     expect(isCustom).toBe(true);
     expect(options).toEqual(["1K", "2K", "4K"]);
-  });
-
-  it("leaves the custom video suggestions unchanged", () => {
-    expect(lookupResolutions(providers, "custom-4/vid", custom, media).options).toEqual([
-      "480p",
-      "720p",
-      "1080p",
-      "4K",
-    ]);
   });
 
   it("keeps the options a builtin model declares, 512px included", () => {

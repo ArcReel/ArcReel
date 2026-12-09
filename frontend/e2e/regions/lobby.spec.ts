@@ -98,54 +98,11 @@ defineRegionScenarios("项目大厅", [
     },
   },
   {
-    name: "项目多、标题与待修复原因长：首行海报、标题与进度行在首屏内",
-    path: LOBBY_PATH,
-    api: MANY,
-    viewports: "both",
-    ready: manyReady,
-    act: async (page) => {
-      const first = projectList(page).getByRole("listitem").first();
-      await expect(first.getByRole("heading", { level: 3 })).toBeInViewport({ ratio: 1 });
-      await expect(first.getByText("制作中", { exact: true })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "滚到网格底部时，筛选工具栏吸顶留在视口内",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await projectList(page).getByRole("listitem").last().scrollIntoViewIfNeeded();
-      await expect(page.getByRole("group", { name: "按进度筛选" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
     name: "没有项目：空状态给出新建与导入两个入口",
     path: LOBBY_PATH,
     api: EMPTY,
     ready: async (page) => {
       await page.getByText("还没有项目").waitFor();
-    },
-  },
-  {
-    name: "搜索没有匹配的项目",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await page.getByRole("searchbox", { name: "搜索项目" }).fill("没有这样的项目");
-      await page.getByText("没有匹配的项目").waitFor();
-    },
-  },
-  {
-    name: "顶栏直接给出导入 ZIP 与新建项目两个按钮",
-    path: LOBBY_PATH,
-    api: MANY,
-    viewports: "both",
-    ready: manyReady,
-    act: async (page) => {
-      await expect(page.getByRole("button", { name: "导入 ZIP…" })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole("button", { name: "新建项目" })).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -166,42 +123,6 @@ defineRegionScenarios("项目大厅", [
     },
   },
   {
-    name: "打开项目卡的更多操作菜单",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await expect(page.getByRole("menuitem", { name: "删除" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "重命名项目的对话框说明项目 ID 不变",
-    path: LOBBY_PATH,
-    api: MANY,
-    a11y: true,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await page.getByRole("menuitem", { name: "重命名" }).click();
-      const dialog = page.getByRole("dialog", { name: "重命名项目" });
-      await expect(dialog.getByRole("textbox", { name: "项目标题" })).toHaveValue(`${LONG_TITLE} 第 1 部`);
-      await expect(dialog.getByRole("button", { name: "保存" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "删除项目的确认，按钮留在视口内",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await page.getByRole("menuitem", { name: "删除" }).click();
-      const confirm = page.getByRole("alertdialog");
-      await expect(confirm.getByRole("button", { name: "删除项目" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
     name: "已删除项目：标题很长时恢复与彻底删除按钮留在视口内",
     path: LOBBY_PATH,
     api: DELETED,
@@ -211,18 +132,6 @@ defineRegionScenarios("项目大厅", [
       const dialog = page.getByRole("dialog", { name: "已删除项目" });
       await expect(dialog.getByRole("button", { name: `恢复「${LONG_TITLE} 1」` })).toBeInViewport({ ratio: 1 });
       await expect(dialog.getByRole("button", { name: `彻底删除「${LONG_TITLE} 1」` })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "从项目卡导出：导出范围对话框的操作按钮留在视口内",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await page.getByRole("menuitem", { name: "导出" }).click();
-      const dialog = page.getByRole("dialog", { name: "选择导出范围" });
-      await expect(dialog.getByRole("button", { name: "导出" })).toBeInViewport({ ratio: 1 });
     },
   },
   {

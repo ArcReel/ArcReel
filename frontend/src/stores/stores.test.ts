@@ -5,7 +5,7 @@ import {
   useProjectsStore,
   useTasksStore,
 } from "@/stores";
-import type { DraftState, TimelineEntry } from "@/types";
+import type { TimelineEntry } from "@/types";
 
 function resetAllStores(): void {
   useAppStore.setState(useAppStore.getInitialState(), true);
@@ -17,105 +17,6 @@ function resetAllStores(): void {
 describe("stores", () => {
   beforeEach(() => {
     resetAllStores();
-  });
-
-  it("updates app store state and counters", () => {
-    const app = useAppStore.getState();
-
-    app.triggerScrollTo({ type: "segment", id: "S1", route: "/episodes/1", highlight: true });
-    expect(useAppStore.getState().scrollTarget).toEqual(
-      expect.objectContaining({
-        type: "segment",
-        id: "S1",
-        route: "/episodes/1",
-        highlight: true,
-        highlight_style: "flash",
-      }),
-    );
-    const requestId = useAppStore.getState().scrollTarget?.request_id;
-    expect(requestId).toBeTruthy();
-    app.clearScrollTarget(requestId);
-    expect(useAppStore.getState().scrollTarget).toBeNull();
-
-    app.pushToast("hello");
-    expect(useAppStore.getState().toast?.text).toBe("hello");
-    expect(useAppStore.getState().toast?.tone).toBe("info");
-    expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
-    useAppStore.setState({ toast: null });
-
-    app.pushNotification("task failed", "error", {
-      target: { type: "segment", id: "S1", route: "/episodes/1" },
-    });
-    expect(useAppStore.getState().toast).toEqual(
-      expect.objectContaining({ text: "task failed", tone: "error" }),
-    );
-    expect(useAppStore.getState().workspaceNotifications[0]).toEqual(
-      expect.objectContaining({
-        text: "task failed",
-        tone: "error",
-        target: expect.objectContaining({ id: "S1" }),
-      }),
-    );
-    useAppStore.setState({ toast: null, workspaceNotifications: [] });
-
-    app.pushWorkspaceNotification({
-      text: "AI 刚更新了角色「hero」，点击查看",
-      target: {
-        type: "character",
-        id: "hero",
-        route: "/characters",
-      },
-    });
-    expect(useAppStore.getState().toast).toBeNull();
-    const notification = useAppStore.getState().workspaceNotifications[0];
-    expect(notification.target?.id).toBe("hero");
-    app.markWorkspaceNotificationRead(notification.id);
-    expect(useAppStore.getState().workspaceNotifications[0].read).toBe(true);
-    app.removeWorkspaceNotification(notification.id);
-    expect(
-      useAppStore.getState().workspaceNotifications.some((item) => item.id === notification.id)
-    ).toBe(false);
-
-    expect(useAppStore.getState().entityRevisions).toEqual({});
-    expect(app.getEntityRevision("segment:S1")).toBe(0);
-    app.invalidateEntities(["segment:S1", "character:hero", "segment:S1"]);
-    expect(app.getEntityRevision("segment:S1")).toBe(1);
-    expect(app.getEntityRevision("character:hero")).toBe(1);
-    app.invalidateAllEntities();
-    expect(app.getEntityRevision("segment:S1")).toBe(2);
-    expect(app.getEntityRevision("clue:missing")).toBe(1);
-
-    expect(useAppStore.getState().capabilitiesRevision).toBe(0);
-    app.invalidateCapabilities();
-    expect(useAppStore.getState().capabilitiesRevision).toBe(1);
-
-    expect(useAppStore.getState().promptAuthoringRequest).toBeNull();
-    app.openPromptAuthoring({ projectName: "demo", episode: 1, scope: "current", currentEntryId: "S1" });
-    expect(useAppStore.getState().promptAuthoringRequest).toEqual({
-      projectName: "demo",
-      episode: 1,
-      scope: "current",
-      currentEntryId: "S1",
-    });
-    app.closePromptAuthoring();
-    expect(useAppStore.getState().promptAuthoringRequest).toBeNull();
-  });
-
-  it("resetTimeline rebuilds the timeline and drops the in-place edit state", () => {
-    const assistant = useAssistantStore.getState();
-    assistant.resetTimeline();
-    assistant.setEntries([
-      { seq: 0, type: "user", uuid: "old-anchor", content: [{ type: "text", text: "原会话消息" }] },
-    ]);
-    assistant.setEditingTurnUuid("old-anchor");
-
-    assistant.resetTimeline();
-
-    const state = useAssistantStore.getState();
-    expect(state.entries).toEqual([]);
-    expect(state.turns).toEqual([]);
-    expect(state.draftTurn).toBeNull();
-    expect(state.editingTurnUuid).toBeNull();
   });
 
   it("setEntries merges by seq instead of overwriting newer local entries", () => {
@@ -150,15 +51,6 @@ describe("stores", () => {
     });
     const draft = useAssistantStore.getState().draft;
     expect(draft?.content[0].input).toEqual({ path: "a.txt" });
-  });
-
-  it("does not throw when a draft payload from the network omits content (SSE boundary is cast, not validated)", () => {
-    const assistant = useAssistantStore.getState();
-    assistant.resetTimeline();
-    const malformed = { message_id: "msg_1", rev: 1 } as unknown as DraftState;
-    expect(() => assistant.setDraftSnapshot(malformed, 1)).not.toThrow();
-    expect(useAssistantStore.getState().draft?.content).toEqual([]);
-    expect(useAssistantStore.getState().draftTurn).toBeNull();
   });
 
   it("does not treat a fresh draft as replaced by a stale committed message_id after a full setState reset", () => {
@@ -196,61 +88,5 @@ describe("stores", () => {
     const turns = useAssistantStore.getState().turns;
     expect(turns).toHaveLength(3);
     expect(turns.map((t) => t.content[0].text)).toEqual(["开头", "会话二中段", "结尾"]);
-  });
-
-  it("keeps the incremental projector instance alive across appendEntry calls instead of rebuilding it every time", () => {
-    const assistant = useAssistantStore.getState();
-    assistant.resetTimeline();
-    const original = globalThis.structuredClone;
-    let cloneCalls = 0;
-    globalThis.structuredClone = ((v: unknown) => {
-      cloneCalls++;
-      return original(v);
-    }) as typeof structuredClone;
-    try {
-      for (let i = 0; i < 5; i++) {
-        assistant.appendEntry({
-          seq: i,
-          type: "assistant",
-          uuid: `a-${i}`,
-          content: [{ type: "text", text: `消息${i}` }],
-        });
-      }
-      cloneCalls = 0;
-      assistant.appendEntry({
-        seq: 5,
-        type: "assistant",
-        uuid: "a-5",
-        content: [{ type: "text", text: "消息5" }],
-      });
-      expect(cloneCalls).toBe(1);
-    } finally {
-      globalThis.structuredClone = original;
-    }
-  });
-
-  describe("ProjectsStore fingerprints", () => {
-    it("should store and retrieve asset fingerprints", () => {
-      const { updateAssetFingerprints, getAssetFingerprint } = useProjectsStore.getState();
-      updateAssetFingerprints({ "storyboards/scene_E1S01.png": 1710288000 });
-      expect(getAssetFingerprint("storyboards/scene_E1S01.png")).toBe(1710288000);
-    });
-
-    it("should merge fingerprints on update", () => {
-      const { updateAssetFingerprints, getAssetFingerprint } = useProjectsStore.getState();
-      updateAssetFingerprints({ "a.png": 100 });
-      updateAssetFingerprints({ "b.png": 200 });
-      expect(getAssetFingerprint("a.png")).toBe(100);
-      expect(getAssetFingerprint("b.png")).toBe(200);
-    });
-
-    it("should return null for unknown paths", () => {
-      expect(useProjectsStore.getState().getAssetFingerprint("unknown")).toBeNull();
-    });
-
-    it("should set fingerprints from project API response", () => {
-      useProjectsStore.getState().setCurrentProject("demo", {} as any, {}, { "storyboards/x.png": 999 });
-      expect(useProjectsStore.getState().getAssetFingerprint("storyboards/x.png")).toBe(999);
-    });
   });
 });

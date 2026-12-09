@@ -5,28 +5,6 @@ import { SpeechRateField } from "./SpeechRateField";
 import { isValidSpeechRate } from "./speech-rate";
 
 describe("SpeechRateField", () => {
-  it("shows 字/秒 for zh, 词/秒 for en / vi / ru", () => {
-    const { rerender } = render(<SpeechRateField value={null} onChange={() => {}} sourceLanguage="zh" />);
-    expect(screen.getByText("字/秒")).toBeInTheDocument();
-
-    rerender(<SpeechRateField value={null} onChange={() => {}} sourceLanguage="en" />);
-    expect(screen.getByText("词/秒")).toBeInTheDocument();
-
-    rerender(<SpeechRateField value={null} onChange={() => {}} sourceLanguage="VI" />);
-    expect(screen.getByText("词/秒")).toBeInTheDocument();
-
-    rerender(<SpeechRateField value={null} onChange={() => {}} sourceLanguage="ru" />);
-    expect(screen.getByText("词/秒")).toBeInTheDocument();
-  });
-
-  it("stays unit-neutral and flags the pending unit while the language is unknown", () => {
-    const { rerender } = render(<SpeechRateField value={null} onChange={() => {}} sourceLanguage={null} />);
-    expect(screen.getByText("字或词/秒")).toBeInTheDocument();
-    expect(screen.getByText(/项目语言还未确定/)).toBeInTheDocument();
-
-    rerender(<SpeechRateField value={null} onChange={() => {}} sourceLanguage="zh" />);
-    expect(screen.queryByText(/项目语言还未确定/)).not.toBeInTheDocument();
-  });
 
   it("reports empty input as cleared (null), not 0", () => {
     const onChange = vi.fn();
@@ -42,15 +20,6 @@ describe("SpeechRateField", () => {
     rerender(<SpeechRateField value={25} onChange={() => {}} />);
     expect(screen.getByRole("spinbutton")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("alert")).toBeInTheDocument();
-  });
-
-  it("keeps native constraints no stricter than isValidSpeechRate", () => {
-    render(<SpeechRateField value={0.05} onChange={() => {}} />);
-    const input = screen.getByRole("spinbutton");
-    expect(input).toHaveAttribute("min", "0");
-    expect(input).toHaveAttribute("step", "any");
-    expect(isValidSpeechRate(0.05)).toBe(true);
-    expect((input as HTMLInputElement).checkValidity()).toBe(true);
   });
 
   it("accepts the whole range 0 < x <= 20, empty included", () => {

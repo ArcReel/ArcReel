@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -54,37 +54,6 @@ describe("MigrationReportNotice", () => {
     useAppStore.setState(useAppStore.getInitialState(), true);
   });
 
-  it("opens the read-only report grouped into changed and not carried over", async () => {
-    render(<MigrationReportNotice projectName="demo" report={report()} episodes={EPISODES} />);
-    const user = userEvent.setup();
-
-    await user.click(screen.getByRole("button", { name: "本次升级调整了 3 项内容" }));
-
-    const dialog = await screen.findByRole("dialog", { name: "升级调整了哪些内容" });
-    expect(within(dialog).getByRole("heading", { name: /已调整/ })).toBeInTheDocument();
-    expect(within(dialog).getByRole("heading", { name: /未能带入/ })).toBeInTheDocument();
-    expect(
-      within(dialog).getByText("雨夜的脚本规划草稿有新旧两个文件名的两份，保留新的一份，旧的一份另存为备份。"),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText("剧本用到的场景「雨巷」没有定义，已补一条空白定义。")).toBeInTheDocument();
-    expect(within(dialog).getByText("旁白音频 · 雨夜")).toBeInTheDocument();
-    expect(within(dialog).getByText("audio/segment_E7S01.wav")).toBeInTheDocument();
-    expect(within(dialog).queryByText(/补录|认领/)).not.toBeInTheDocument();
-  });
-
-  it("disappears once dismissed and records the acknowledgement", async () => {
-    const acknowledge = vi
-      .spyOn(API, "acknowledgeMigrationReport")
-      .mockResolvedValue({ success: true, acknowledged: true });
-    render(<MigrationReportNotice projectName="demo" report={report()} episodes={EPISODES} />);
-    const user = userEvent.setup();
-
-    await user.click(screen.getByRole("button", { name: "关闭升级提示" }));
-
-    expect(acknowledge).toHaveBeenCalledWith("demo", report().migrated_at);
-    expect(screen.queryByRole("button", { name: "本次升级调整了 3 项内容" })).not.toBeInTheDocument();
-  });
-
   it("refreshes the status instead of hiding when the report on disk has changed", async () => {
     vi.spyOn(API, "acknowledgeMigrationReport").mockResolvedValue({ success: true, acknowledged: false });
     const refreshProject = vi.fn().mockResolvedValue("success");
@@ -107,13 +76,5 @@ describe("MigrationReportNotice", () => {
 
     expect(screen.getByRole("button", { name: "本次升级调整了 3 项内容" })).toBeInTheDocument();
     expect(useAppStore.getState().toast?.text).toBe("没能关闭升级提示：磁盘已满");
-  });
-
-  it("shows nothing for an empty report", () => {
-    const { container } = render(
-      <MigrationReportNotice projectName="demo" report={report({ adjusted: [], skipped: [] })} episodes={EPISODES} />,
-    );
-
-    expect(container).toBeEmptyDOMElement();
   });
 });

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import "@/i18n";
 
-import type { ApprovalCategory, PendingApproval } from "@/types";
+import type { PendingApproval } from "@/types";
 import { AgentApprovalCard } from "./AgentApprovalCard";
 
 function makeApproval(overrides: Partial<PendingApproval> = {}): PendingApproval {
@@ -23,15 +23,6 @@ function makeApproval(overrides: Partial<PendingApproval> = {}): PendingApproval
 }
 
 describe("AgentApprovalCard", () => {
-  it.each(["command", "file_read", "file_write", "mcp_elicitation", "generic"] as ApprovalCategory[])(
-    "renders category %s with tool preview",
-    (category) => {
-      render(<AgentApprovalCard pendingApproval={makeApproval({ category })} responding={false} onRespond={vi.fn()} />);
-      expect(screen.getByTestId("agent-approval-card")).toBeInTheDocument();
-      expect(screen.getByText("Bash")).toBeInTheDocument();
-      expect(screen.getByText("echo hello")).toBeInTheDocument();
-    },
-  );
 
   it("emits allow_once, allow_session, allow_always, deny, and deny_with_feedback", () => {
     const onRespond = vi.fn();

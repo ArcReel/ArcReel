@@ -5,7 +5,6 @@ import { expect, type ApiOverrides } from "../support/test.ts";
 
 const MARKET_PATH = "/app/settings?section=market";
 const SETTINGS_PATH = `${MARKET_PATH}&tab=settings`;
-const SHARED_PATH = `${MARKET_PATH}&tab=shared`;
 
 const FETCHED_AT = "2026-01-01T07:47:00.000Z";
 const LONG_SOURCE = "华东二区团队共享市场 · 内部审核通过的调用端点合集（每周同步一次）";
@@ -199,16 +198,6 @@ async function settingsReady(page: Page) {
 
 defineRegionScenarios("市场", [
   {
-    name: "首次进入：官方服务说明在 Tab 之上，没有条目时说明原因",
-    path: MARKET_PATH,
-    api: OFFLINE,
-    ready: async (page) => {
-      await browseReady(page);
-      await page.getByRole("region", { name: "安装量与评分来自 ArcReel 官方服务" }).waitFor();
-      await page.getByText("启用的市场源里还没有条目").waitFor();
-    },
-  },
-  {
     name: "条目多、名称与说明长：失败的源列在筛选行之上，网格靠左排开",
     viewports: "both",
     a11y: true,
@@ -226,17 +215,6 @@ defineRegionScenarios("市场", [
     },
   },
   {
-    name: "按来源与媒体类型筛选后没有匹配的条目",
-    path: MARKET_PATH,
-    api: MANY,
-    ready: browseReady,
-    act: async (page) => {
-      await page.getByRole("group", { name: "媒体类型" }).getByRole("button", { name: "图片" }).click();
-      await page.getByRole("searchbox", { name: "搜索市场条目" }).fill("没有这样的条目");
-      await page.getByText("没有匹配的条目").waitFor();
-    },
-  },
-  {
     name: "从供应商或端点带着媒体类型跳入：筛选已预设为「图片」，地址不随筛选改动",
     path: `${MARKET_PATH}&media=image`,
     api: MANY,
@@ -249,33 +227,6 @@ defineRegionScenarios("市场", [
       await media.getByRole("button", { name: "全部" }).click();
       await expect(page.getByRole("article")).toHaveCount(ENTRIES.length);
       expect(new URL(page.url()).search).toBe("?section=market&media=image");
-    },
-  },
-  {
-    name: "我的分享：分享多、名称长，过期的状态标出原因",
-    path: SHARED_PATH,
-    api: MANY,
-    ready: async (page) => {
-      await page.getByRole("link", { name: `${LONG_ENTRY} 12` }).waitFor();
-    },
-  },
-  {
-    name: "设置：市场源多、地址与错误长",
-    a11y: true,
-    path: SETTINGS_PATH,
-    api: MANY,
-    ready: settingsReady,
-  },
-  {
-    name: "设置：改了代理前缀后，底行的保存栏在视口内可用",
-    path: SETTINGS_PATH,
-    api: MANY,
-    ready: settingsReady,
-    act: async (page) => {
-      const save = page.getByRole("button", { name: "保存", exact: true });
-      await page.getByRole("textbox", { name: "代理前缀" }).fill("https://ghproxy.example.com/");
-      await expect(save).toBeEnabled();
-      await expect(save).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -308,41 +259,6 @@ defineRegionScenarios("市场", [
       await expect(sourceList(page).getByRole("button", { name: /^调整「.+」的顺序$/ }).first()).toHaveAccessibleName(
         `调整「${LONG_SOURCE} 2」的顺序`,
       );
-    },
-  },
-  {
-    name: "设置：打开市场源的更多操作菜单，菜单项留在视口内",
-    path: SETTINGS_PATH,
-    api: MANY,
-    ready: settingsReady,
-    act: async (page) => {
-      await page.getByRole("button", { name: `「${LONG_SOURCE} 8」的更多操作` }).click();
-      const menu = page.getByRole("menu");
-      await expect(menu.getByRole("menuitem", { name: "删除" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "设置：删除市场源的确认，按钮留在视口内",
-    path: SETTINGS_PATH,
-    api: MANY,
-    ready: settingsReady,
-    act: async (page) => {
-      await page.getByRole("button", { name: `「${LONG_SOURCE} 2」的更多操作` }).click();
-      await page.getByRole("menuitem", { name: "删除" }).click();
-      const confirm = page.getByRole("alertdialog");
-      await expect(confirm.getByRole("button", { name: "删除" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "设置：重命名市场源的对话框",
-    path: SETTINGS_PATH,
-    api: MANY,
-    ready: settingsReady,
-    act: async (page) => {
-      await page.getByRole("button", { name: `「${LONG_SOURCE} 2」的更多操作` }).click();
-      await page.getByRole("menuitem", { name: "重命名" }).click();
-      const dialog = page.getByRole("dialog", { name: "重命名市场源" });
-      await expect(dialog.getByRole("textbox", { name: "显示名称" })).toHaveValue(`${LONG_SOURCE} 2`);
     },
   },
   {

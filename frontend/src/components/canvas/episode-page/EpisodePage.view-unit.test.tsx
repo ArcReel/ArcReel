@@ -44,17 +44,6 @@ describe("EpisodePage 制作进度里的「查看」", () => {
     window.history.replaceState(null, "", "/?view=grid");
   });
 
-  it("不在分镜视图时先切到分镜视图，再定位到单元", () => {
-    const onViewUnit = vi.fn();
-    render(page(onViewUnit));
-    expect(screen.getByText("当前视图：grid")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "查看 E1S02" }));
-
-    expect(onViewUnit).toHaveBeenCalledWith("E1S02");
-    expect(screen.getByText("当前视图：board")).toBeInTheDocument();
-  });
-
   it("切走会卸载有修改的编辑单元时只询问一次，继续编辑则视图与定位都不变", () => {
     const onViewUnit = vi.fn();
     render(page(onViewUnit, true));

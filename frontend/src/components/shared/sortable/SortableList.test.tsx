@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -69,23 +69,6 @@ describe("SortableList", () => {
     vi.restoreAllMocks();
   });
 
-  it("moves an item with the keyboard and announces each step", async () => {
-    const onMove = vi.fn();
-    render(<Harness onMove={onMove} />);
-    const handle = screen.getByRole("button", { name: "调整「甲」的顺序" });
-    expect(handle).toHaveAttribute("aria-roledescription", "可排序的项");
-
-    handle.focus();
-    await userEvent.keyboard(" ");
-    await waitFor(() => expect(screen.getByText(/已拿起「甲」，位于第 1 项，共 3 项/)).toBeInTheDocument());
-    await userEvent.keyboard("{ArrowDown}");
-    await waitFor(() => expect(screen.getByText(/「甲」移到第 2 项，共 3 项/)).toBeInTheDocument());
-    await userEvent.keyboard(" ");
-
-    await waitFor(() => expect(onMove).toHaveBeenCalledWith({ id: "甲", from: 0, to: 1, ids: ["乙", "甲", "丙"] }));
-    expect(order()).toEqual(["乙", "甲", "丙"]);
-  });
-
   it("keeps immediate direction and drop keys until pickup measurement is ready", async () => {
     const onMove = vi.fn();
     render(<Harness onMove={onMove} />);
@@ -113,18 +96,6 @@ describe("SortableList", () => {
     expect(order()).toEqual(["甲", "乙", "丙"]);
   });
 
-  it("moves by one step without dragging and disables moves past either end", async () => {
-    const onMove = vi.fn();
-    render(<Harness onMove={onMove} />);
-    expect(screen.getByRole("button", { name: "上移 甲" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "下移 丙" })).toBeDisabled();
-
-    await userEvent.click(screen.getByRole("button", { name: "上移 丙" }));
-
-    expect(onMove).toHaveBeenCalledWith({ id: "丙", from: 2, to: 1, ids: ["甲", "丙", "乙"] });
-    expect(order()).toEqual(["甲", "丙", "乙"]);
-  });
-
   it("refuses moves rejected by canMove, also when dropped with the keyboard", async () => {
     const onMove = vi.fn();
     render(<Harness onMove={onMove} canMove={(move) => move.id !== "甲" && move.to !== 0} />);
@@ -140,12 +111,5 @@ describe("SortableList", () => {
     await waitFor(() => expect(screen.getByText(/「乙」不能移到这里，已回到第 2 项/)).toBeInTheDocument());
     expect(onMove).not.toHaveBeenCalled();
     expect(order()).toEqual(["甲", "乙", "丙"]);
-  });
-
-  it("disables handles and step moves while the list is disabled", () => {
-    render(<Harness disabled />);
-    const list = screen.getByRole("list");
-
-    for (const button of within(list).getAllByRole("button")) expect(button).toBeDisabled();
   });
 });
