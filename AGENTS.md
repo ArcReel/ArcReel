@@ -24,5 +24,5 @@ uv run python scripts/gate.py backend frontend     # 或直接点名域；各域
 
 - **产品与术语**：产品边界与设计原则见 `PRODUCT.md`；领域与界面规范用词见 `GLOSSARY.md`。
 - **架构**：模块边界、扩展供应商与工作流阶段见 `website/docs/dev/architecture.md`。
-- **文档维护**：改动可观察行为或项目约定时同步更新相关文档及译文；调整领域术语、ADR 或文档结构前读 `docs/agents/domain.md`。
+- **文档维护**：改动可观察行为或项目约定时同步更新相关文档及译文；调整领域术语、ADR、公开文档或文档结构前读 `docs/agents/domain.md`。
 - **议题与分诊**：GitHub Issues，Spec/ticket 约定见 `docs/agents/issue-tracker.md`，标签状态机见 `docs/agents/triage-labels.md`。
