@@ -22,6 +22,7 @@ from arcreel_catalog_core import (
     dump_entry,
     parse_entry,
 )
+from lib.capabilities.duration_input import duration_input_limit_error
 from lib.catalog import query as catalog
 from lib.db.repositories.catalog_user_entry_repo import CatalogUserEntryRepository
 
@@ -81,6 +82,11 @@ class _Unset(Enum):
 UNSET: Final = _Unset.UNSET
 
 
+def _check_duration_input(facts: Mapping[str, object]) -> None:
+    if error := duration_input_limit_error(facts):
+        raise EntryEditRejected("duration_input_limit", **error)
+
+
 def edited_entry(
     current: CatalogEntry,
     *,
@@ -97,6 +103,7 @@ def edited_entry(
     if display_name is not None:
         raw["display_name"] = display_name.strip()
     if facts is not None:
+        _check_duration_input(facts)
         raw["facts"] = {**cast("dict[str, object]", raw["facts"]), **facts}
     if price is None:
         raw.pop("price", None)
@@ -134,6 +141,7 @@ def new_entry(
         raise EntryEditRejected("catalog_entry_invalid", field="maker")
     if not name:
         raise EntryEditRejected("catalog_entry_invalid", field="name")
+    _check_duration_input(facts or {})
     raw: dict[str, object] = {
         "maker": maker,
         "name": name,

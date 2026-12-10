@@ -406,6 +406,7 @@ MESSAGES = {
     "builtin_model_official_settings": '"{model}" là mô hình được liệt kê chính thức, chỉ có thể bật hoặc tắt; các thiết lập khác do phía chính thức duy trì',
     "provider_model_setting_not_applicable": 'Mô hình "{model}" của nhà cung cấp tích hợp không có thiết lập "{setting}"',
     "provider_model_entry_mismatch": 'Thông tin mô hình của "{model}" đã thay đổi. Hãy mở lại rồi thử lại',
+    "duration_input_limit": "{field} cho phép tối đa {max_count} thời lượng. Mỗi giá trị phải là số giây nguyên dương không vượt quá {max_seconds}.",
     "catalog_entry_invalid": 'Giá trị "{field}" trong thông tin mô hình không hợp lệ. Hãy sửa rồi lưu lại',
     "catalog_entry_no_official": "Dữ liệu chính thức không có thông tin của mô hình này nên không thể khôi phục",
     "catalog_entry_exists": "Danh mục mô hình đã có mô hình này, hãy chọn trực tiếp.",

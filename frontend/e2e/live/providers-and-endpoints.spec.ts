@@ -175,3 +175,54 @@ test("custom provider CRUD, real connectivity probe, model discovery, reload rea
   const listed = (await (await request.get(`${API}/custom-providers`)).json()) as { providers: { id: number }[] };
   expect(listed.providers.some((item) => item.id === provider.id)).toBe(false);
 });
+
+test("manually added video model keeps its duration range through reload and re-edit", async ({ page, request, baseURL }) => {
+  await post(request, `${API}/onboarding/seen`, {});
+  const provider = await post<{ id: number }>(request, `${API}/custom-providers`, {
+    display_name: "Duration Relay",
+    discovery_format: "openai",
+    base_url: `${baseURL}/__playwright/relay`,
+    api_key: "live-relay-key",
+    models: [],
+  });
+  const name = "HappyWan-live";
+  const modelPath = `${API}/providers/custom-${provider.id}/models/${name}`;
+  const savedFacts = async () => {
+    const response = await request.get(modelPath);
+    await expect(response).toBeOK();
+    const model = (await response.json()) as { entry: { facts: Record<string, unknown> } | null };
+    return model.entry?.facts;
+  };
+  const expected = Array.from({ length: 44 }, (_, i) => i + 2);
+  await page.goto(`/app/settings?section=providers&custom=${provider.id}`);
+  const models = page.getByRole("region", { name: "模型" });
+  await models.getByRole("button", { name: "添加模型" }).click();
+  await page.getByRole("button", { name: "手动填写", exact: true }).click();
+  const manual = page.getByRole("dialog", { name: "手动填写模型信息" });
+  await manual.getByLabel("模型厂商").fill("live");
+  await manual.getByLabel("模型名称", { exact: true }).fill(name);
+  await manual.getByRole("button", { name: "视频", exact: true }).click();
+  await manual.getByLabel("「可选时长」的值").fill("2-45");
+  await manual.getByLabel("「分辨率」的值").fill("720p");
+  const confirm = manual.getByRole("button", { name: "确定" });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  const durations = page.getByRole("textbox", { name: "「可选时长」的值" });
+  await expect(durations).toHaveValue("2-45");
+  expect(await savedFacts()).toMatchObject({ durations: expected });
+
+  await page.reload();
+  await models.getByRole("button", { name: new RegExp(name) }).click();
+  await expect(durations).toHaveValue("2-45");
+  await durations.fill("2-30,31-45");
+  await page.getByRole("textbox", { name: "720p的可选时长" }).fill("2-45");
+  await page.getByRole("dialog").getByRole("button", { name: "保存", exact: true }).click();
+  await expect.poll(savedFacts).toMatchObject({
+    durations: expected,
+    duration_constraints: { by_resolution: { "720p": expected } },
+  });
+  await page.reload();
+  await models.getByRole("button", { name: new RegExp(name) }).click();
+  await expect(durations).toHaveValue("2-45");
+  await expect(page.getByRole("textbox", { name: "720p的可选时长" })).toHaveValue("2-45");
+});

@@ -1,7 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import "@/i18n";
+import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import { ManualEntryDialog } from "./ManualEntryDialog";
 
@@ -22,5 +23,17 @@ describe("ManualEntryDialog", () => {
     expect(confirm).toBeEnabled();
     await user.click(confirm);
     expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ maker: "acme", name: "relay-x", media_type: "image" }));
+  });
+
+  it("keeps an invalid typed duration when the model's suggested durations arrive", async () => {
+    const hints = createDeferred<Awaited<ReturnType<typeof API.getNewEntryHints>>>();
+    vi.spyOn(API, "getNewEntryHints").mockReturnValue(hints.promise);
+    render(<ManualEntryDialog open onOpenChange={vi.fn()} initialName="relay-x" mediaType="video" onConfirm={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("模型厂商"), { target: { value: "acme" } });
+    fireEvent.change(screen.getByLabelText("「可选时长」的值"), { target: { value: "8-2" } });
+
+    await act(async () => hints.resolve({ existing: null, durations: [4, 8] }));
+    expect(screen.getByLabelText("「可选时长」的值")).toHaveValue("8-2");
+    expect(screen.getByRole("button", { name: "确定" })).toBeDisabled();
   });
 });

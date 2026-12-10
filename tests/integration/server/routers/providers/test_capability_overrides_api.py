@@ -527,3 +527,20 @@ def test_video_override_rejection_reports_specific_guidance(capability_client):
     )
     assert invalid_type.status_code == 422
     assert "bool" in invalid_type.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"durations": list(range(1, 1026))},
+        {"duration_constraints": {"by_resolution": {"720p": list(range(1, 1026))}}},
+        {"duration_constraints": {"with_reference_images": [2**53]}},
+    ],
+    ids=["too-many-tiers", "too-many-resolution-tiers", "inexact-seconds"],
+)
+def test_rejects_unrepresentable_duration_overrides(capability_client, overrides):
+    response = _post_provider(
+        capability_client, [_video_model(endpoint="newapi-video", capability_overrides=overrides)]
+    )
+    assert response.status_code == 422
+    assert next(iter(overrides)) in response.json()["detail"]

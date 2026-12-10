@@ -406,6 +406,7 @@ MESSAGES = {
     "builtin_model_official_settings": '"{model}" is an officially listed model. You can only enable or disable it; its other settings are maintained officially',
     "provider_model_setting_not_applicable": 'Built-in provider model "{model}" has no "{setting}" setting',
     "provider_model_entry_mismatch": 'The model information for "{model}" has changed. Reopen it and try again',
+    "duration_input_limit": "{field} accepts up to {max_count} durations. Each must be a positive whole number of seconds up to {max_seconds}.",
     "catalog_entry_invalid": 'The value of "{field}" in the model information is invalid. Fix it and save again',
     "catalog_entry_no_official": "There is no official information for this model to restore",
     "catalog_entry_exists": "The model catalog already has this model. Select it instead.",
