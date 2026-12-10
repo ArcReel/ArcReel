@@ -9,7 +9,7 @@ import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
-import type { AgentMemorySearchHit } from "@/types/agent-memory";
+import type { AgentMemorySearchHit } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
 import type { MemoryEditorLayout } from "./MemoryFileEditor";

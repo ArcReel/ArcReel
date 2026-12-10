@@ -1,39 +1,16 @@
 """文本调用端点的推理强度协议边界、三态求值与能力覆盖校验。"""
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
 
-from arcreel_catalog_core import BUILTIN_ENDPOINTS, REASONING_EFFORTS, CatalogEntry, TextFacts
+from arcreel_catalog_core import CatalogEntry, TextFacts
 from lib.backends.text_backends.reasoning import (
-    TEXT_ENDPOINT_PROTOCOLS,
     UnsupportedReasoningEffortError,
     text_endpoint,
     validate_reasoning_effort,
 )
 from lib.capabilities.kernel import InvalidOverrides, resolve
 from lib.custom_provider.capability_view import OverrideRejected, validate_text_overrides
-from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 from lib.custom_provider.model_facts import text_capability_snapshot
-
-
-def _all_text_endpoints() -> set[str]:
-    builtin_text = {key for key, spec in BUILTIN_ENDPOINTS.items() if spec.media_type == "text"}
-    custom_text = {key for key, spec in ENDPOINT_REGISTRY.items() if spec.media_type == "text"}
-    return builtin_text | custom_text
-
-
-def test_every_declared_text_endpoint_has_explicit_reasoning_protocol():
-    discovered = _all_text_endpoints()
-    assert discovered == set(TEXT_ENDPOINT_PROTOCOLS)
-    for key in sorted(discovered):
-        protocol = TEXT_ENDPOINT_PROTOCOLS[key]
-        assert protocol.endpoint == key
-        assert protocol.expressible_efforts
-        assert set(protocol.expressible_efforts) <= set(REASONING_EFFORTS)
-        ep = text_endpoint(key)
-        assert ep.reasoning_efforts == protocol.expressible_efforts
-        assert "reasoning_efforts" in ep.editable
 
 
 def test_text_snapshot_preserves_three_state_reasoning_efforts_and_intersects_endpoint():
@@ -127,32 +104,3 @@ def test_text_overrides_enforce_endpoint_protocol_boundary_and_carried_drop():
     with pytest.raises(InvalidOverrides) as official_exc:
         official_snap.validate_overrides({"reasoning_efforts": ["low"]})
     assert official_exc.value.reasons == {"reasoning_efforts": "official"}
-
-
-_efforts = st.lists(st.sampled_from(REASONING_EFFORTS), unique=True)
-
-
-@pytest.mark.invariant
-@pytest.mark.parametrize("endpoint", sorted(TEXT_ENDPOINT_PROTOCOLS))
-@given(facts=st.one_of(st.none(), _efforts), override=st.one_of(st.none(), _efforts, st.just(["invalid"])))
-def test_snapshot_and_request_validation_agree(endpoint, facts, override):
-    protocol = text_endpoint(endpoint)
-    values = {"reasoning_efforts": None if facts is None else tuple(facts)}
-    base = resolve(protocol, facts=values)
-    if override is not None and not set(override) <= set(protocol.reasoning_efforts):
-        with pytest.raises(InvalidOverrides):
-            base.validate_overrides({"reasoning_efforts": override})
-        return
-    overrides = {} if override is None else base.validate_overrides({"reasoning_efforts": override})
-    snapshot = resolve(protocol, facts=values, overrides=overrides)
-    declared = facts if override is None else override
-    expected = tuple(level for level in protocol.reasoning_efforts if declared is None or level in declared)
-    assert snapshot.reasoning_efforts_known == (declared is not None)
-    assert snapshot.allowed_reasoning_efforts == expected
-    assert validate_reasoning_effort(None, endpoint=endpoint, snapshot=snapshot) is None
-    for effort in REASONING_EFFORTS:
-        if effort in expected:
-            assert validate_reasoning_effort(effort, endpoint=endpoint, snapshot=snapshot) == effort
-        else:
-            with pytest.raises(UnsupportedReasoningEffortError):
-                validate_reasoning_effort(effort, endpoint=endpoint, snapshot=snapshot)

@@ -1,6 +1,6 @@
 import { Landmark, Package, ShoppingBag, User, type LucideIcon } from "lucide-react";
-import type { AssetType } from "@/types/asset";
-import type { AssetSheetType } from "@/types/asset-sheet";
+import type { AssetType } from "@/types/assets/asset";
+import type { AssetSheetType } from "@/types/assets/asset-sheet";
 
 export const ASSET_TYPES: readonly AssetType[] = ["character", "scene", "prop"];
 

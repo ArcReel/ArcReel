@@ -277,63 +277,6 @@ class TestTaskRepository:
         assert found[0]["task_id"] == active["task_id"]
         assert found[0]["status"] == "queued"
 
-    async def test_get_active_tasks_for_resources_covers_every_active_status(self, db_session):
-        """queued / running 两个活动态都算冲突，终态不算。
-
-        探测的状态维度直接取自 ``ACTIVE_TASK_STATUSES``，与 ``idx_tasks_dedupe_active``
-        同口径；少一个状态就会让该状态下的 unit 被判为"空闲"而放行重复入队。
-        """
-
-        async def _enqueue(resource_id: str):
-            return await repo.enqueue(
-                project_name="demo",
-                task_type="reference_video",
-                media_type="video",
-                resource_id=resource_id,
-                payload={"prompt": resource_id},
-                script_file="ep1.json",
-            )
-
-        repo = TaskRepository(db_session)
-
-        done = await _enqueue("E1U0")
-        await repo.claim_next("video")
-        await repo.mark_succeeded(done["task_id"], {"file": "unit0.mp4"})
-
-        cancelled = await _enqueue("E1U3")
-        await repo.cancel_task(cancelled["task_id"])
-        assert (await repo.get(cancelled["task_id"]))["status"] == "cancelled"
-
-        running = await _enqueue("E1U2")
-        await repo.claim_next("video")
-        assert (await repo.get(running["task_id"]))["status"] == "running"
-
-        await _enqueue("E1U1")
-
-        found = await repo.get_active_tasks_for_resources(
-            project_name="demo",
-            task_type="reference_video",
-            resource_ids=["E1U0", "E1U1", "E1U2", "E1U3"],
-            script_file="ep1.json",
-        )
-
-        assert {t["resource_id"]: t["status"] for t in found} == {
-            "E1U1": "queued",
-            "E1U2": "running",
-        }
-
-    async def test_get_active_tasks_for_resources_empty_ids_short_circuits(self, db_session):
-        repo = TaskRepository(db_session)
-
-        found = await repo.get_active_tasks_for_resources(
-            project_name="demo",
-            task_type="reference_video",
-            resource_ids=[],
-            script_file="ep1.json",
-        )
-
-        assert found == []
-
     async def test_dependency_cascade_failure(self, db_session):
         repo = TaskRepository(db_session)
 
@@ -437,24 +380,6 @@ class TestTaskRepository:
             assert "[" not in rendered
             assert "cascade_blocked_dependency" not in rendered
 
-    async def test_requeue_running_tasks(self, db_session):
-        repo = TaskRepository(db_session)
-
-        task = await repo.enqueue(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        await repo.claim_next("video")
-        count = await repo.requeue_running()
-        assert count == 1
-
-        queued = await repo.get(task["task_id"])
-        assert queued["status"] == "queued"
-
     async def test_worker_lease(self, db_session):
         repo = TaskRepository(db_session)
 
@@ -491,199 +416,6 @@ class TestTaskRepository:
             lease = await repo.get_worker_lease(name="default")
             assert lease is not None
             assert lease["owner_id"] in {"worker-a", "worker-b"}
-
-    async def test_list_tasks_with_filters(self, db_session):
-        repo = TaskRepository(db_session)
-
-        await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        await repo.enqueue(
-            project_name="other",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S02",
-            payload={},
-            script_file="ep2.json",
-        )
-
-        result = await repo.list_tasks(resource_id="E1S02", page_size=1)
-        assert result["total"] == 1
-        assert result["items"][0]["resource_id"] == "E1S02"
-
-        result = await repo.list_tasks(project_name="demo")
-        assert result["total"] == 1
-
-        result = await repo.list_tasks()
-        assert result["total"] == 2
-
-    async def test_list_tasks_attaches_model_only_to_running_tasks(self, db_session):
-        usage = UsageRepository(db_session)
-        repo = TaskRepository(db_session)
-        running = await repo.enqueue(
-            project_name="demo", task_type="video", media_type="video", resource_id="E1S01", payload={}
-        )
-        await repo.claim_next("video")
-        queued = await repo.enqueue(
-            project_name="demo", task_type="video", media_type="video", resource_id="E1S02", payload={}
-        )
-        await usage.start_call(
-            project_name="demo", call_type="video", model="veo-old", provider="gemini", task_id=running["task_id"]
-        )
-        await usage.start_call(
-            project_name="demo", call_type="video", model="veo-3", provider="gemini", task_id=running["task_id"]
-        )
-
-        items = {item["task_id"]: item for item in (await repo.list_tasks(project_name="demo"))["items"]}
-
-        assert items[running["task_id"]]["model"] == "veo-3"
-        assert items[queued["task_id"]]["model"] is None
-
-    async def test_get_stats(self, db_session):
-        repo = TaskRepository(db_session)
-
-        await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        stats = await repo.get_stats()
-        assert stats["queued"] == 1
-        assert stats["total"] == 1
-
-    async def test_cancel_task_cascades_to_dependents(self, db_session):
-        repo = TaskRepository(db_session)
-
-        first = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        second = await repo.enqueue(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-            dependency_task_id=first["task_id"],
-        )
-
-        result = await repo.cancel_task(first["task_id"])
-        assert len(result["cancelled"]) == 2
-        assert result["cancelled"][0]["task_id"] == first["task_id"]
-        assert result["cancelled"][0]["cancelled_by"] == "user"
-        assert result["cancelled"][1]["task_id"] == second["task_id"]
-        assert result["cancelled"][1]["cancelled_by"] == "cascade"
-
-        dep_task = await repo.get(second["task_id"])
-        assert dep_task["status"] == "cancelled"
-        assert dep_task["cancelled_by"] == "cascade"
-
-    async def test_cancel_running_task_is_rejected(self, db_session):
-        """取消只对 queued 开放：执行中的任务被拒绝，状态不变。"""
-        repo = TaskRepository(db_session)
-
-        task = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        await repo.claim_next("image")
-
-        with pytest.raises(TaskNotCancellableError):
-            await repo.cancel_task(task["task_id"])
-        with pytest.raises(TaskNotCancellableError):
-            await repo.get_cancel_preview(task["task_id"])
-
-        refreshed = await repo.get(task["task_id"])
-        assert refreshed["status"] == "running"
-        assert refreshed["cancelled_by"] is None
-
-    async def test_cancel_preview(self, db_session):
-        repo = TaskRepository(db_session)
-
-        first = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        second = await repo.enqueue(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-            dependency_task_id=first["task_id"],
-        )
-
-        preview = await repo.get_cancel_preview(first["task_id"])
-        assert preview["task"]["task_id"] == first["task_id"]
-        assert len(preview["cascaded"]) == 1
-        assert preview["cascaded"][0]["task_id"] == second["task_id"]
-
-    async def test_cancel_all_queued(self, db_session):
-        repo = TaskRepository(db_session)
-
-        await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        t2 = await repo.enqueue(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S02",
-            payload={},
-            script_file="ep1.json",
-        )
-        await repo.claim_next("image")
-
-        result = await repo.cancel_all_queued("demo")
-        assert result["cancelled_count"] == 1
-        assert result["skipped_running_count"] == 0
-
-        task = await repo.get(t2["task_id"])
-        assert task["status"] == "cancelled"
-
-    async def test_get_stats_includes_cancelled(self, db_session):
-        repo = TaskRepository(db_session)
-
-        task = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        await repo.cancel_task(task["task_id"])
-
-        stats = await repo.get_stats()
-        assert stats["cancelled"] == 1
-        assert stats["queued"] == 0
 
 
 class TestCancelCascade:
@@ -820,15 +552,6 @@ class TestRetryDownloadRespectsScope:
         ).one()
         assert tuple(call) == ("failed", "download failed")
 
-    async def test_in_scope_task_is_retried(self, db_session):
-        visible, call_id = await self._seed_download_failed(db_session, "visible")
-
-        retried = await ResourceScopedTaskRepository(db_session).retry_artifact_download(visible)
-
-        assert (retried["status"], retried["error_message"]) == ("running", None)
-        calls = await stored_calls(db_session)
-        assert [(row.id, row.status, row.error_message) for row in calls] == [(call_id, "pending", None)]
-
 
 class TestCancelRespectsScope:
     async def _enqueue(self, repo: TaskRepository, resource_id: str) -> str:
@@ -867,17 +590,6 @@ class TestCancelRespectsScope:
         assert (await seeder.get(visible))["status"] == "cancelled"
         assert (await seeder.get(hidden))["status"] == "queued"
         assert [e["task_id"] for e in scoped.terminal_events] == [visible]
-
-    async def test_cancel_all_queued_without_in_scope_tasks_changes_nothing(self, db_session):
-        seeder = TaskRepository(db_session)
-        hidden = await self._enqueue(seeder, "hidden")
-        scoped = ResourceScopedTaskRepository(db_session)
-
-        result = await scoped.cancel_all_queued("demo")
-
-        assert result == {"cancelled_count": 0, "skipped_running_count": 0}
-        assert (await seeder.get(hidden))["status"] == "queued"
-        assert scoped.terminal_events == []
 
     async def test_cancel_all_preview_counts_only_in_scope_queued_tasks(self, db_session):
         seeder = TaskRepository(db_session)

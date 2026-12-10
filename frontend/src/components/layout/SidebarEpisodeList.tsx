@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { EpisodeMeta } from "@/types";
 import type { GenerationRoute } from "@/utils/generation-mode";
-import { episodeMoveCheck } from "@/utils/episode-order";
+import { episodeMoveCheck } from "@/utils/projects/episode-order";
 import { stepAnchor } from "@/utils/move-anchor";
 
 import { EpisodeCard } from "./EpisodeCard";

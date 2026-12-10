@@ -9,7 +9,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import type { MediaType } from "@/types/custom-provider";
+import type { MediaType } from "@/types/providers/custom-provider";
 import {
   conditionText,
   conditionValueText,

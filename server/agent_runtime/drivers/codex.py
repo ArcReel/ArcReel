@@ -12,7 +12,7 @@ import sys
 import tomllib
 import uuid
 import webbrowser
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -42,11 +42,22 @@ from server.agent_runtime.driver import (
     EngineCapabilities,
     EngineCLINotFoundError,
     EngineConnectionError,
+    EngineError,
     EngineInputNotSentError,
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+)
+from server.agent_runtime.drivers.base import (
+    SubprocessSessionHandleBase,
+    cancel_and_drain_tasks,
+    close_subprocess_stdin,
+    fail_pending_futures,
+    iter_json_object_lines,
+    probe_cli_version,
+    shutdown_subprocess,
+    terminate_subprocess,
 )
 from server.agent_runtime.drivers.claude_code import ISOLATED_MCP_STDIO_LAUNCHER_ARGS
 from server.agent_runtime.message_serialization import utc_now_iso
@@ -276,7 +287,7 @@ def _discover_configured_mcp_names(codex_home: Path | None, project_cwd: Path) -
     for path in candidates:
         if not path.is_file():
             continue
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
             parsed = tomllib.loads(path.read_text(encoding="utf-8"))
             servers = parsed.get("mcp_servers")
             if isinstance(servers, dict):
@@ -483,35 +494,11 @@ def _codex_tool_result_text(item: Mapping[str, Any]) -> tuple[str, bool]:
     return json.dumps(item, ensure_ascii=False), is_error
 
 
-async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
-    try:
-        async with asyncio.timeout(2):
-            await proc.wait()
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        with contextlib.suppress(Exception):
-            await proc.wait()
+_terminate_process = terminate_subprocess
 
 
 async def _probe_version(cli_path: str, env: dict[str, str]) -> str | None:
-    proc = await asyncio.create_subprocess_exec(
-        cli_path,
-        "--version",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
-    try:
-        async with asyncio.timeout(5.0):
-            stdout, _ = await proc.communicate()
-        return stdout.decode("utf-8", errors="replace").strip() or None
-    except BaseException:
-        await _terminate_process(proc)
-        return None
+    return await probe_cli_version(cli_path, env, timeout_seconds=5.0)
 
 
 def _extract_oauth_callback_expectation(authorize_url: str) -> tuple[int | None, str | None, str | None]:
@@ -563,8 +550,11 @@ class _CodexOAuthLoginProcess:
     reader_task: asyncio.Task[None] | None = None
 
 
-class CodexSessionHandle:
+class CodexSessionHandle(SubprocessSessionHandleBase):
     """Live JSON-RPC session driving one ``codex app-server --stdio`` subprocess."""
+
+    engine_label = "Codex"
+    stderr_log_prefix = "codex"
 
     def __init__(
         self,
@@ -588,6 +578,7 @@ class CodexSessionHandle:
         self._rpc_id = 0
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._current_model: str | None = spec.model.strip() if spec.model and spec.model.strip() else None
@@ -790,17 +781,21 @@ class CodexSessionHandle:
 
         is_oauth = self._spec.connection is not None and self._spec.connection.auth_mode == "oauth"
         if is_oauth:
-            with contextlib.suppress(Exception):
+            try:
                 acct_resp = await self._rpc_call("account/read", {"refreshToken": False}, deadline_seconds=10.0)
                 ref, _label, _tier = _account_ref_from_codex_account(acct_resp.get("account"))
                 if ref is not None:
                     self._account_ref = ref
-            with contextlib.suppress(Exception):
+            except EngineError, OSError, TimeoutError, ValueError, KeyError, TypeError:
+                logger.debug("codex account/read skipped during session start", exc_info=True)
+            try:
                 limits_resp = await self._rpc_call("account/rateLimits/read", None, deadline_seconds=10.0)
                 windows = _parse_codex_rate_limits(limits_resp)
                 acct_key = self._account_ref or self._spec.verified_account_ref
                 if acct_key and windows:
                     self._limits_cache[acct_key] = windows
+            except EngineError, OSError, TimeoutError, ValueError, KeyError, TypeError:
+                logger.debug("codex account/rateLimits/read skipped during session start", exc_info=True)
 
         thread_config: dict[str, Any] = {}
         if self._spec.role == "review":
@@ -846,18 +841,6 @@ class CodexSessionHandle:
         if not self._engine_thread_id:
             raise EngineConnectionError("Codex app-server did not return a thread id")
 
-    async def _write_json_line(self, payload: dict[str, Any]) -> None:
-        data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        async with self._write_lock:
-            proc = self._process
-            if proc is None or proc.stdin is None or proc.stdin.is_closing() or proc.returncode is not None:
-                raise EngineInputNotSentError("Codex CLI stdin is closed")
-            try:
-                proc.stdin.write(data)
-            except (BrokenPipeError, ConnectionResetError) as exc:
-                raise EngineInputNotSentError("Codex CLI stdin rejected input") from exc
-            await proc.stdin.drain()
-
     async def _rpc_call(
         self,
         method: str,
@@ -880,48 +863,13 @@ class CodexSessionHandle:
         finally:
             self._pending_rpc.pop(req_id, None)
 
-    async def _read_stderr(self) -> None:
-        proc = self._process
-        if proc is None or proc.stderr is None:
-            return
-        try:
-            while True:
-                raw = await proc.stderr.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                if not line:
-                    continue
-                if self._spec.on_stderr is not None:
-                    self._spec.on_stderr(line)
-                else:
-                    logger.debug("codex stderr: %s", redact_diagnostic_text(line))
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.debug("codex stderr reader exited", exc_info=True)
-
     async def _read_stdout(self) -> None:
         proc = self._process
         if proc is None or proc.stdout is None:
             self._event_queue.put_nowait(None)
             return
         try:
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    logger.warning("Skipping invalid JSON line from Codex app-server")
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-
+            async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Codex app-server"):
                 if "id" in frame and "method" not in frame:
                     self._handle_rpc_response(frame)
                     continue
@@ -951,9 +899,7 @@ class CodexSessionHandle:
         self._server_req_tasks.pop(req_key, None)
 
     def _fail_pending_rpc(self, exc: BaseException) -> None:
-        for fut in list(self._pending_rpc.values()):
-            if not fut.done():
-                fut.set_exception(exc)
+        fail_pending_futures(self._pending_rpc, exc)
 
     def _handle_rpc_response(self, frame: dict[str, Any]) -> None:
         raw_id = frame.get("id")
@@ -1192,7 +1138,7 @@ class CodexSessionHandle:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(EngineError, OSError, RuntimeError):
                 await self._write_json_line(
                     {
                         "jsonrpc": "2.0",
@@ -1525,50 +1471,24 @@ class CodexSessionHandle:
             "model": self._current_model or "codex",
         }
 
-    async def events(self) -> AsyncIterator[dict[str, Any]]:
-        while True:
-            item = await self._event_queue.get()
-            if item is None:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item
-
     async def close(self, *, interrupt_first: bool = False) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if interrupt_first and self._active_turn_id is not None:
-            with contextlib.suppress(Exception):
-                async with asyncio.timeout(3.0):
-                    await self.interrupt()
+        async def _do_close() -> None:
+            try:
+                try:
+                    if interrupt_first and self._active_turn_id is not None:
+                        await self._interrupt_best_effort(timeout_seconds=3.0)
+                finally:
+                    await cancel_and_drain_tasks(list(self._server_req_tasks.values()))
+                    self._server_req_tasks.clear()
 
-        for task in self._server_req_tasks.values():
-            if not task.done():
-                task.cancel()
-        if self._server_req_tasks:
-            await asyncio.gather(*self._server_req_tasks.values(), return_exceptions=True)
-        self._server_req_tasks.clear()
+                    await shutdown_subprocess(self._process, terminate_grace=2.0)
+                    await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            finally:
+                self._fail_pending_rpc(EngineConnectionError("Codex session closed"))
+                self._event_queue.put_nowait(None)
+                await self._release_cli_lease()
 
-        proc = self._process
-        if proc is not None:
-            if proc.stdin is not None and not proc.stdin.is_closing():
-                with contextlib.suppress(Exception):
-                    proc.stdin.close()
-            await _terminate_process(proc)
-
-        for reader in (self._stdout_task, self._stderr_task):
-            if reader is not None and not reader.done():
-                reader.cancel()
-                with contextlib.suppress(BaseException):
-                    await reader
-
-        self._fail_pending_rpc(EngineConnectionError("Codex session closed"))
-        self._event_queue.put_nowait(None)
-        if self._cli_lease is not None:
-            lease = self._cli_lease
-            self._cli_lease = None
-            await self._cli_manager.release_lease(lease)
+        await self._run_close_once(_do_close)
 
 
 async def _run_codex_rpc_probe(
@@ -1635,9 +1555,7 @@ async def _run_codex_rpc_probe(
             codex_home = str(init_res.get("codexHome") or "") or None
             return acct_res, limits_res, codex_home
     finally:
-        if proc.stdin is not None and not proc.stdin.is_closing():
-            with contextlib.suppress(Exception):
-                proc.stdin.close()
+        close_subprocess_stdin(proc)
         await _terminate_process(proc)
 
 
@@ -1716,7 +1634,8 @@ class CodexDriver:
         cli_version = await _probe_version(resolved, env)
         try:
             acct_res, limits_res, reported_home = await _run_codex_rpc_probe(resolved, env=env)
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError, RuntimeError) as exc:
+            logger.debug("Codex RPC auth probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
                 engine_kind="codex",
                 cli_installed=True,
@@ -1853,7 +1772,7 @@ class CodexDriver:
                                 if isinstance(user_code, str) and user_code.strip():
                                     state.user_code = user_code.strip()
                                 if mode == "browser" and state.authorize_url:
-                                    with contextlib.suppress(Exception):
+                                    with contextlib.suppress(OSError, webbrowser.Error):
                                         await asyncio.to_thread(webbrowser.open, state.authorize_url)
                             ready.set()
                             continue

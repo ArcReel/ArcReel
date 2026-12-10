@@ -1,5 +1,5 @@
 
-import type { VoiceConsistencyTier } from "@/types/provider";
+import type { VoiceConsistencyTier } from "@/types/providers/provider";
 import type { NarrationDelivery } from "@/types/workflow";
 import type { GenerationRoute } from "@/utils/generation-mode";
 

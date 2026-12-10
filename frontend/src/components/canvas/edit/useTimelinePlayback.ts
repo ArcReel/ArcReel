@@ -316,7 +316,10 @@ export function useTimelinePlayback(
       unlocked.current.add(media);
       const attempt = media.play();
       media.pause();
-      void attempt?.catch(() => {});
+      void attempt?.catch((err: unknown) => {
+        // 解锁后立刻 pause，浏览器按规范以 AbortError/NotAllowedError 拒绝该次 play Promise
+        console.debug("[timeline-playback] media unlock play rejected", err);
+      });
     }
     const active = element(state.slot);
     if (active) unlocked.current.add(active);

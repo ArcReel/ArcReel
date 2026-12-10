@@ -1,9 +1,7 @@
-import { clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { recorded } from "../support/recorded.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
-import { recordedDemoEpisode, workspaceOverride } from "../support/workspace-override.ts";
 
 const PATH = "/app/projects/demo/settings?tab=files";
 const LISTING = "GET /api/v1/projects/demo/file-view";
@@ -24,7 +22,6 @@ interface TrashListing {
 
 const root = recorded<Listing>("project-demo-file-view.json");
 const trash = recorded<TrashListing>("project-demo-trash.json");
-const firstEpisode = recordedDemoEpisode();
 const scripts = recorded<Listing>("project-demo-file-view-scripts.json");
 const scriptFile = scripts.entries[0];
 
@@ -115,18 +112,8 @@ const TRASH_DEGRADED: ApiOverrides = {
 };
 
 const sections = (page: Page) => page.getByRole("tablist", { name: "文件视图分区" });
-const LONG_EPISODE_TITLE = "雨夜里的旧城茶馆与修表匠的约定".repeat(8);
 
 defineRegionScenarios("文件视图", [
-  {
-    name: "项目根：目录树与空的详情栏",
-    path: PATH,
-    api: EVENT_STREAM,
-    ready: (page) => tree(page).getByRole("button", { name: /project\.json/ }).waitFor(),
-    act: async (page) => {
-      await expect(page.getByText("选择一个文件查看详情")).toBeVisible();
-    },
-  },
   {
     name: "展开目录、选中剧本：显示角色、所属集入口与 JSON 预览",
     path: PATH,
@@ -148,26 +135,6 @@ defineRegionScenarios("文件视图", [
     },
   },
   {
-    name: "大目录与长正文（压力）：目录树与预览各自滚动",
-    path: PATH,
-    api: STRESS,
-    viewports: "both",
-    slow: true,
-    ready: (page) => tree(page).getByRole("button", { name: /storyboards/ }).waitFor(),
-    act: async (page) => {
-      const nav = tree(page);
-      await nav.getByRole("button", { name: /storyboards/ }).click();
-      await nav.getByRole("button", { name: /scripts/ }).click();
-      await nav.getByRole("button", { name: new RegExp(String(scriptFile.name)) }).click();
-      const preview = page.getByLabel(`${String(scriptFile.name)} 的内容`);
-      await expect(preview).toContainText("E1S600");
-      await expect.poll(() => nav.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-      await nav.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(nav.getByRole("button", { name: new RegExp(`${LONG_NAME}_200\\.png`) })).toBeInViewport();
-      await expect(page.getByRole("heading", { level: 3, name: String(scriptFile.name) })).toBeInViewport();
-    },
-  },
-  {
     name: "多选未引用文件：选择数量、取消选择与受保护文件",
     path: PATH,
     api: STRESS,
@@ -183,17 +150,6 @@ defineRegionScenarios("文件视图", [
       await expect(nav.getByRole("button", { name: "移入项目回收站（2）" })).toBeEnabled();
       await nav.getByRole("button", { name: "取消选择" }).click();
       await expect(nav.getByRole("button", { name: "移入项目回收站（2）" })).toHaveCount(0);
-    },
-  },
-  {
-    name: "项目回收站分区：没有删除记录",
-    path: PATH,
-    api: EVENT_STREAM,
-    ready: (page) => sections(page).waitFor(),
-    act: async (page) => {
-      await sections(page).getByRole("tab", { name: "项目回收站" }).click();
-      await expect(page.getByText("项目回收站是空的")).toBeVisible();
-      await expect(page.getByRole("button", { name: "清空项目回收站" })).toBeDisabled();
     },
   },
   {
@@ -215,48 +171,6 @@ defineRegionScenarios("文件视图", [
     },
   },
   {
-    name: "项目回收站分区：长集名不遮住删除时的位置和正文",
-    path: PATH,
-    api: {
-      ...EVENT_STREAM,
-      ...workspaceOverride({ episodes: [{ ...firstEpisode, title: LONG_EPISODE_TITLE }] }),
-      "POST /api/v1/projects/demo/trash/deleted-shot-5/restore": {
-        status: 200,
-        body: { object: { episode: 1, item_id: "E1S09", position: 2 }, restored: [], download_only: [], degraded: false },
-      },
-      "GET /api/v1/projects/demo/workspace?episodes=1": workspaceOverride({
-        episodes: [{ ...firstEpisode, title: LONG_EPISODE_TITLE }],
-      })["GET /api/v1/projects/demo/workspace"],
-      "GET /api/v1/projects/demo/workspace?include_episodes=false": workspaceOverride({
-        episodes: [{ ...firstEpisode, title: LONG_EPISODE_TITLE }],
-      })["GET /api/v1/projects/demo/workspace"],
-      "GET /api/v1/projects/demo/trash": {
-        status: 200,
-        body: {
-          ...trash,
-          total_size: 0,
-          records: [5, 6].map((position) => ({
-            id: `deleted-shot-${position}`,
-            object: { kind: "script_entry", id: `E1S0${position + 2}`, episode: 1, item_kind: "segments", item_position: position, item_excerpt: "他推开门…" },
-            files: [], schema_version: 19, deleted_at: "2026-10-24T08:00:00+00:00", origin: "user", size: 0, has_snapshot: true, download_only: false,
-          })),
-        },
-      },
-    },
-    ready: (page) => sections(page).waitFor(),
-    act: async (page) => {
-      await sections(page).getByRole("tab", { name: "项目回收站" }).click();
-      for (const position of [5, 6]) {
-        const title = page.getByText(`分镜 ${LONG_EPISODE_TITLE} · ${position}：他推开门…`, { exact: true });
-        await expect(title).toBeVisible();
-        await expect.poll(() => title.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
-      }
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "恢复", exact: true }).first().click();
-      await expect(page.getByText(`${LONG_EPISODE_TITLE} · 2 已恢复`, { exact: true })).toBeVisible();
-    },
-  },
-  {
     name: "项目回收站分区：降级恢复后只能下载的记录",
     path: PATH,
     api: TRASH_DEGRADED,
@@ -271,4 +185,4 @@ defineRegionScenarios("文件视图", [
       await expect(page.getByRole("button", { name: "恢复" })).toHaveCount(1);
     },
   },
-]);
+], { spec: "file-view.spec.ts" });

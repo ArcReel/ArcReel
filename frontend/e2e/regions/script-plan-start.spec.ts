@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -344,7 +346,7 @@ defineRegionScenarios("脚本规划起步态", [
       await expect(page.getByRole("button", { name: "AI 规划", exact: true })).toHaveCount(0);
     },
   },
-]);
+], { spec: "script-plan-start.spec.ts" });
 
 const replanDialog = (page: Page) => page.getByRole("dialog", { name: "AI 规划脚本" });
 
@@ -396,4 +398,4 @@ defineRegionScenarios("重新规划与内容确认", [
       await waitForEntrance(listbox);
     },
   },
-]);
+], { spec: "script-plan-start.spec.ts" });

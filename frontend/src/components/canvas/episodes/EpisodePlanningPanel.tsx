@@ -6,7 +6,7 @@ import { Bot, CheckCircle2, Loader2, Sparkles } from "lucide-react";
 import { API } from "@/api";
 import { EPISODE_PLANNING_SLOTS, enqueueEpisodePlanning } from "@/actions/generation";
 import { prefillAssistant } from "@/components/shared/prefill-assistant";
-import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/TextTaskProgress";
+import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/task-status/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

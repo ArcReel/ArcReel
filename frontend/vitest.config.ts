@@ -11,6 +11,7 @@ const DOM_TESTS = [
   "src/components/pages/settings/endpoints/use-trial-run.test.ts",
   "src/components/pages/settings/useRowIds.test.ts",
   "src/components/usage/use-task-cancellation.test.ts",
+  "src/hooks/assistant-session/protocol.test.ts",
   "src/onboarding/read-only-mode.test.ts",
   "src/onboarding/tour.test.ts",
   "src/stores/app-store.test.ts",
@@ -18,6 +19,7 @@ const DOM_TESTS = [
   "src/theme.test.ts",
   "src/utils/download.test.ts",
   "src/utils/safe-url.test.ts",
+  "src/utils/storage.test.ts",
 ];
 
 // 这两份用例改写 window.location、把 fetch 替身挂到全局：vmThreads 的 VM context 不允许

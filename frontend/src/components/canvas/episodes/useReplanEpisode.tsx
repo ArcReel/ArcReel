@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { isResourceBusy } from "@/stores/tasks-store";
-import type { ReplanPreview } from "@/types/episodes-view";
+import type { ReplanPreview } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
 import { episodeDisplayName } from "@/utils/episode-display";
 

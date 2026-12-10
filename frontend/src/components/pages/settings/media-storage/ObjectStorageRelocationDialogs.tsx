@@ -28,7 +28,7 @@ import type {
   ObjectStorageSettings,
   ObjectStorageUnrecoverableItem,
 } from "@/types";
-import { errMsg } from "@/utils/async";
+import { errMsg, reportNonAbortError } from "@/utils/async";
 import { copyText } from "@/utils/clipboard";
 
 const holderKeys = new Map([
@@ -139,7 +139,8 @@ export function RelocationDialog({
       try {
         const next = await API.getObjectStorageRelocationStatus({ signal: controller.signal });
         if (!controller.signal.aborted) setProgress(next);
-      } catch {
+      } catch (err) {
+        reportNonAbortError("object-storage:relocation-status", err, controller.signal);
         return;
       } finally {
         if (!controller.signal.aborted) {

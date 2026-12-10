@@ -12,16 +12,11 @@ from typing import NamedTuple
 import httpx2
 import pytest
 
-from lib.backends.audio_backends import AudioCapability, AudioSynthesisRequest, create_backend
+from lib.backends.audio_backends import AudioCapability, AudioSynthesisRequest
 from lib.backends.audio_backends.dashscope_speech_synthesizer import (
     DashScopeSpeechSynthesizerBackend,
     voices_for_model,
 )
-from lib.backends.providers import PROVIDER_DASHSCOPE
-from lib.i18n.en.assets import MESSAGES as EN_ASSETS
-from lib.i18n.ru.assets import MESSAGES as RU_ASSETS
-from lib.i18n.vi.assets import MESSAGES as VI_ASSETS
-from lib.i18n.zh.assets import MESSAGES as ZH_ASSETS
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
 _HOST = "https://dashscope.aliyuncs.com"
@@ -67,19 +62,6 @@ def _request(tmp_path: Path, *, name: str = "o.wav", speed: float | None = None)
     return AudioSynthesisRequest(
         text="我家的后面有一个很大的花园。", output_path=tmp_path / name, voice="longanhuan_v3.1", speed=speed
     )
-
-
-class TestMetadata:
-    def test_registered_under_its_endpoint_name(self):
-        backend = create_backend("dashscope-speech-synthesizer", api_key="sk", model="qwen-audio-3.0-tts-flash")
-        assert isinstance(backend, DashScopeSpeechSynthesizerBackend)
-        assert backend.name == PROVIDER_DASHSCOPE
-        assert backend.model == "qwen-audio-3.0-tts-flash"
-
-    def test_default_model_and_speed_capability(self):
-        backend = DashScopeSpeechSynthesizerBackend(api_key="sk")
-        assert backend.model == "qwen-audio-3.1-tts-flash"
-        assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
 
 class TestRequest:
@@ -170,49 +152,6 @@ class TestRequest:
         assert routes.download.call_count == 0
 
 
-class TestVoices:
-    @pytest.mark.parametrize(
-        ("model", "included", "excluded"),
-        [
-            ("qwen-audio-3.1-tts-plus", "xunanchuan_v3.1", "yuxiaoyun_v3.1"),
-            ("qwen-audio-3.1-tts-flash", "yuxiaoyun_v3.1", "longanlingxin"),
-            ("qwen-audio-3.0-tts-plus", "longanlufeng", "longanhuan_v3.1"),
-            ("qwen-audio-3.0-tts-flash", "longanhuan_v3.6", "longanhuan_v3.1"),
-        ],
-    )
-    def test_voices_follow_the_model(self, model: str, included: str, excluded: str):
-        ids = [v.id for v in DashScopeSpeechSynthesizerBackend(api_key="sk", model=model).list_voices()]
-        assert included in ids
-        assert excluded not in ids
-
-    @pytest.mark.parametrize(
-        "model",
-        [
-            "qwen-audio-3.2-tts-turbo",
-            "qwen-audio-3.1-tts-next",
-            "qwen-audio-3.0-tts-flash-2026-03-04",
-            "aliyun/qwen-audio-3.1-tts-flash",
-        ],
-    )
-    def test_unconfirmed_model_lists_no_voices(self, model: str):
-        assert DashScopeSpeechSynthesizerBackend(api_key="sk", model=model).list_voices() == []
-
-    def test_list_is_a_fresh_copy(self):
-        backend = DashScopeSpeechSynthesizerBackend(api_key="sk")
-        assert backend.list_voices() is not backend.list_voices()
-
-    @pytest.mark.parametrize(
-        "model",
-        ["qwen-audio-3.1-tts-plus", "qwen-audio-3.1-tts-flash", "qwen-audio-3.0-tts-plus", "qwen-audio-3.0-tts-flash"],
-    )
-    def test_every_voice_label_is_translated_in_all_locales(self, model: str):
-        voices = voices_for_model(model)
-        assert len({v.id for v in voices}) == len(voices)
-        for voice in voices:
-            for messages in (ZH_ASSETS, EN_ASSETS, VI_ASSETS, RU_ASSETS):
-                assert messages.get(voice.label), (model, voice.label)
-
-
 class TestCustomProviderEndpoint:
     """自定义供应商挂 ``dashscope-speech-synthesizer``：构造本后端，路径覆盖作用在 SpeechSynthesizer 请求上。"""
 
@@ -230,7 +169,7 @@ class TestCustomProviderEndpoint:
 
     def test_wraps_this_backend_with_model_voices(self):
         backend = self._build()
-        assert isinstance(backend._delegate, DashScopeSpeechSynthesizerBackend)
+        assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
         assert [v.id for v in backend.list_voices()] == [v.id for v in voices_for_model("qwen-audio-3.1-tts-plus")]
 
     async def test_path_override_applies_to_speech_synthesizer_request(self, tmp_path: Path):

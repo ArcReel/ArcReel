@@ -1,8 +1,9 @@
 """Task queue ORM models."""
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, UserOwnedMixin
@@ -19,9 +20,9 @@ class Task(UserOwnedMixin, Base):
     resource_id: Mapped[str] = mapped_column(String, nullable=False)
     resource_type: Mapped[str | None] = mapped_column(String)
     script_file: Mapped[str | None] = mapped_column(String)
-    payload_json: Mapped[str | None] = mapped_column(Text)
+    payload_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String, nullable=False)
-    result_json: Mapped[str | None] = mapped_column(Text)
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     error_message: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String, nullable=False, server_default="webui")
     dependency_task_id: Mapped[str | None] = mapped_column(String)
@@ -31,8 +32,8 @@ class Task(UserOwnedMixin, Base):
     provider_id: Mapped[str | None] = mapped_column(String)
     provider_job_id: Mapped[str | None] = mapped_column(String)
     provider_endpoint: Mapped[str | None] = mapped_column(String)
-    submitted_base_url: Mapped[str | None] = mapped_column(String)
-    execution_checkpoint_json: Mapped[str | None] = mapped_column(Text)
+    submitted_base_url: Mapped[str | None] = mapped_column(Text)
+    execution_checkpoint_json: Mapped[Any | None] = mapped_column(JSON)
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -64,11 +65,11 @@ class GenerationBatch(UserOwnedMixin, Base):
     batch_id: Mapped[str] = mapped_column(String, primary_key=True)
     project_name: Mapped[str] = mapped_column(String, nullable=False)
     operation: Mapped[str] = mapped_column(String, nullable=False)
-    requested_json: Mapped[str] = mapped_column(Text, nullable=False)
-    blocked_json: Mapped[str] = mapped_column(Text, nullable=False)
+    requested_json: Mapped[Any] = mapped_column(JSON, nullable=False)
+    blocked_json: Mapped[list[Any]] = mapped_column(JSON, nullable=False)
     source: Mapped[str] = mapped_column(String, nullable=False)
     submission_state: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="submitting", server_default="submitted"
+        String, nullable=False, default="submitting", server_default="submitted"
     )
     origin_session_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     origin_tool_call_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -91,5 +92,5 @@ class WorkerLease(Base):
 
     name: Mapped[str] = mapped_column(String, primary_key=True)
     owner_id: Mapped[str] = mapped_column(String, nullable=False)
-    lease_until: Mapped[float] = mapped_column(Float, nullable=False)
+    lease_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

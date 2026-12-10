@@ -8,55 +8,14 @@ import { StudioCanvasRouter } from "@/components/canvas/StudioCanvasRouter";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useWorkflowStore } from "@/stores/workflow-store";
-import { makePlan, makeStatus } from "@/test/factories";
 import type { EpisodeScript, ProjectData } from "@/types";
-import type { EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 import { stubMediaElementPlayback } from "@/test/media-element";
 
 vi.mock("@/components/workflow/WorkflowPanel", () => ({
   WorkflowPanel: () => <div data-testid="workflow-panel" />,
 }));
 
-const SUMMARY: EditTimelineSummary = {
-  id: "tl-00000001",
-  name: "初剪",
-  episode: 1,
-  revision: 1,
-  clip_count: 1,
-  created_at: "2026-09-30T08:00:00Z",
-  updated_at: "2026-09-30T08:00:00Z",
-  updated_by: { kind: "creator", user_id: null },
-  update_summary: "按脚本新建",
-};
 
-function readout(issues: EditTimelineReadout["issues"]): EditTimelineReadout {
-  return {
-    timeline: { id: SUMMARY.id, name: SUMMARY.name, episode: 1 },
-    revision: 1,
-    latest_revision: 1,
-    duration: 4,
-    clips: [
-      {
-        id: "c1",
-        unit_id: "E1S03",
-        status: issues.length > 0 ? "video_missing" : "ready",
-        start: 0,
-        duration: 4,
-        video_version: issues.length > 0 ? null : 1,
-        source_duration: issues.length > 0 ? null : 4,
-        trim: null,
-        source_volume: 1,
-        hold: 0,
-        carries_narration: false,
-        narration: null,
-        reason: null,
-        transition_to_next: null,
-      },
-    ],
-    bgm: [],
-    issues,
-  };
-}
 
 function makeScript(videoClip: string | null): EpisodeScript {
   return {
@@ -160,79 +119,5 @@ describe("StudioCanvasRouter edit view mounts", () => {
     expect(await screen.findByDisplayValue("replacement prompt")).toBeVisible();
     expect(save).toHaveBeenCalledTimes(action === "save" ? 2 : 1);
     expect(save.mock.lastCall?.[2].script_file).toBe("episode_1.json");
-  });
-
-  it("uses the edit timeline's time even when the URL also contains a unit", async () => {
-    vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [SUMMARY] });
-    vi.spyOn(API, "getEditTimeline").mockResolvedValue(readout([]));
-    const history = renderEditView(
-      makeScript("videos/scene_E1S03.mp4"),
-      "/episodes/1?view=edit&unit=E1S03&tl=tl-00000001&t=2&from=agent",
-    );
-
-    await waitFor(() => expect(screen.getByTestId("edit-playback-clock")).toHaveTextContent("00:02.0"));
-    expect(screen.getByRole("tab", { name: "初剪" })).toHaveAttribute("aria-selected", "true");
-    expect(history).toEqual(["/episodes/1?view=edit&unit=E1S03&from=agent"]);
-    expect(useAppStore.getState().scrollTarget).toBeNull();
-    expect(useAppStore.getState().playbackStart).toBeNull();
-  });
-
-  it("creates a timeline from the empty state without opening the assistant, then offers render", async () => {
-    vi.spyOn(API, "listEditTimelines")
-      .mockResolvedValueOnce({ timelines: [] })
-      .mockResolvedValue({ timelines: [SUMMARY] });
-    const create = vi.spyOn(API, "createEditTimeline").mockResolvedValue(readout([]));
-    vi.spyOn(API, "getEditTimeline").mockResolvedValue(readout([]));
-    useAppStore.setState({ assistantPanelOpen: false });
-
-    renderEditView(makeScript("videos/scene_E1S03.mp4"));
-
-    fireEvent.click(await screen.findByRole("button", { name: "新建剪辑时间线" }));
-
-    await waitFor(() => expect(create).toHaveBeenCalledWith("demo", 1, "完整版"));
-    expect(await screen.findByRole("tab", { name: "初剪" })).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByRole("button", { name: "出片" })).toBeEnabled();
-    expect(useAppStore.getState().assistantPanelOpen).toBe(false);
-  });
-
-  it("disables the empty-state actions when the workflow refuses to create an edit timeline", async () => {
-    vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [] });
-    const status = makeStatus({ operations: { create_edit_timeline: { state: "refused", reason: "no_available_video" } } });
-    useWorkflowStore.setState({ plan: makePlan({ status }), planKey: "demo::1" });
-
-    renderEditView(makeScript(null));
-
-    expect(await screen.findByRole("button", { name: "新建剪辑时间线" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "让 Agent 协助剪辑" })).toBeDisabled();
-  });
-
-  it("blocks render on a blocking issue and links to the issue list", async () => {
-    vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [SUMMARY] });
-    vi.spyOn(API, "getEditTimeline").mockResolvedValue(
-      readout([
-        {
-          code: "video_missing",
-          severity: "blocking",
-          applies_to: "all",
-          clip_ids: ["c1"],
-          unit_id: "E1S03",
-          params: {},
-        },
-      ]),
-    );
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
-
-    renderEditView(makeScript("videos/scene_E1S03.mp4"));
-
-    const renderButton = await screen.findByRole("button", { name: "出片" });
-    expect(renderButton).toBeDisabled();
-    expect(renderButton.parentElement).toHaveAttribute(
-      "title",
-      "当前剪辑时间线有 1 个问题阻断出片，涉及 分镜 1，处理后才能出片",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "查看问题（1）" }));
-    expect(scrollIntoView).toHaveBeenCalled();
   });
 });

@@ -19,7 +19,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
-import type { AgentMemoryScope } from "@/types/agent-memory";
+import type { AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 import { formatShortDateTime } from "@/utils/date-format";
 

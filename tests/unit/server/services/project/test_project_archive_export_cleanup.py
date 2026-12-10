@@ -48,7 +48,9 @@ async def test_export_preparation_failure_cleans_snapshot(
         elif failure_point == "validation":
             monkeypatch.setattr(service.validator, "validate_project_tree", fail)
         else:
-            monkeypatch.setattr(project_archive, "snapshot_preserved_artifact_manifest", fail)
+            monkeypatch.setattr(
+                "server.services.project.archive.export_pipeline.snapshot_preserved_artifact_manifest", fail
+            )
 
         try:
             with pytest.raises(error_type) as caught:

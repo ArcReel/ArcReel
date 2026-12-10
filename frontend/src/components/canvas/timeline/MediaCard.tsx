@@ -8,14 +8,14 @@ import { usePlaybackStart } from "@/hooks/usePlaybackStart";
 import { useProjectsStore } from "@/stores/projects-store";
 import { AspectFrame } from "@/components/canvas/shared/AspectFrame";
 import { PreviewableImageFrame } from "@/components/canvas/shared/PreviewableImageFrame";
-import { PresentationPlayer } from "@/components/shared/PresentationPlayer";
+import { PresentationPlayer } from "@/components/shared/media/PresentationPlayer";
 import {
   UPLOAD_IMAGE_ACCEPT,
   UPLOAD_VIDEO_ACCEPT,
   UploadIconButton,
 } from "@/components/canvas/shared/UploadIconButton";
 import { useDemoWorkbench } from "@/onboarding/use-demo-workbench";
-import { formatCost } from "@/utils/cost-format";
+import { formatCost } from "@/utils/providers/cost-format";
 import type { CostBreakdown } from "@/types";
 import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisodeItem";
 import { ImageEditButton } from "./ImageEditButton";

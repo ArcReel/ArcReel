@@ -1,19 +1,13 @@
 import { create } from "zustand";
 import { API } from "@/api";
-import type { EndpointDescriptor, ImageCap, MediaType } from "@/types";
+import type { EndpointConstraints, EndpointDescriptor, ImageCap, MediaType } from "@/types";
+import { reportNonAbortError } from "@/utils/async";
 
+export type { EndpointConstraints };
 
 export interface EndpointPath {
   method: string;
   path: string;
-}
-
-export interface EndpointConstraints {
-  sizeFixed: boolean;
-  durationFixed: boolean;
-  durationFrameRateMissing: boolean;
-  durationTierEmpty: boolean;
-  nativeResolution: string | null;
 }
 
 interface EndpointCatalogState {
@@ -110,7 +104,8 @@ export const useEndpointCatalogStore = create<EndpointCatalogState>((set, get) =
         loading: false,
         initialized: true,
       });
-    } catch {
+    } catch (err) {
+      reportNonAbortError("endpoint-catalog:load", err);
       set({ loading: false });
     }
   },

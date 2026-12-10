@@ -16,7 +16,7 @@ import type {
   AgentModelOptionsResponse,
   AgentProviderGroup,
   AgentWireProtocol,
-} from "@/types/agent-connection";
+} from "@/types/agent/agent-connection";
 import {
   ALL_PERMISSION_MODES,
   type AgentModelCapabilitiesResponse,
@@ -24,8 +24,8 @@ import {
   type AgentSessionConfigPatch,
   type PermissionMode,
 } from "@/types";
-import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system";
-import { voidCall } from "@/utils/async";
+import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
+import { reportNonAbortError, voidCall } from "@/utils/async";
 
 const DEFAULT_EFFORT_SENTINEL = "__default__";
 
@@ -107,7 +107,9 @@ function useAgentModelOptions(pickerOpen: boolean): AgentModelOptionsResponse {
           });
         }
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        reportNonAbortError("agent-config-bar:list-options", err, controller.signal);
+      });
   }, []);
 
   useEffect(() => {
@@ -150,7 +152,8 @@ function useCandidateCapabilities(open: boolean, draft: DraftSelection | null) {
       .then((res) => {
         if (!controller.signal.aborted) setEntry({ key: candidateKey, data: res });
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        reportNonAbortError("agent-config-bar:capabilities", err, controller.signal);
         if (!controller.signal.aborted) setEntry({ key: candidateKey, data: null });
       });
     return () => controller.abort();

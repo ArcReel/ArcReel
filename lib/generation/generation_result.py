@@ -733,7 +733,9 @@ def provider_checkpoint_from_task(task: Mapping[str, Any] | None) -> ProviderChe
     provider_job_id = task.get("provider_job_id")
     provider_id = task.get("provider_id")
     submitted = bool(provider_job_id)
-    if not submitted and provider_id is None and not task.get("execution_checkpoint_json"):
+    raw_checkpoint = task.get("execution_checkpoint_json")
+    has_checkpoint = raw_checkpoint not in (None, "")
+    if not submitted and provider_id is None and not has_checkpoint:
         return None
     return ProviderCheckpoint(
         submitted=submitted,

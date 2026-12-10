@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import type { TtsVoiceOption } from "@/types";
-import { voidCall } from "@/utils/async";
+import { reportNonAbortError, voidCall } from "@/utils/async";
 
 export interface TtsModelCapabilities {
   supportsSpeed: boolean;
@@ -27,8 +27,9 @@ export function useTtsModelCapabilities(
         const capabilities = { supportsSpeed: res.supports_speed, voices: res.voices };
         setAnswer({ backend, capabilities });
         notify(backend, capabilities);
-      } catch {
+      } catch (err) {
         // 查不到能力时不置灰、不列音色：语速仍由供应商自行决定是否生效，音色照常手填
+        reportNonAbortError("tts-capabilities", err, controller.signal);
       }
     })());
     return () => controller.abort();

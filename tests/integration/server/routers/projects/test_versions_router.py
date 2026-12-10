@@ -1,0 +1,398 @@
+"""Real-ProjectManager / real-VersionManager integration tests for versions router."""
+
+import builtins
+import json
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
+from lib.artifacts.artifact_manifest import (
+    MANIFEST_FILENAME,
+    ArtifactBasis,
+    ArtifactKey,
+    ArtifactManifest,
+    ArtifactManifestError,
+    ArtifactStatus,
+    ProjectArtifactManifestAdapter,
+)
+from lib.artifacts.version_manager import VersionManager
+from lib.artifacts.visual_artifact_provenance import (
+    build_storyboard_image_visual_basis,
+)
+from lib.project.project_manager import ProjectManager
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import versions
+from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import add_typed_video_version
+from tests.fakes import bind_session_factory, use_project_manager
+
+
+def _make_client(monkeypatch, pm: ProjectManager, db_factory) -> TestClient:
+    bind_session_factory(monkeypatch, db_factory)
+    use_project_manager(monkeypatch, pm)
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+    app.include_router(versions.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    register_error_handlers(app)
+    return TestClient(app)
+
+
+def _create_project(
+    tmp_path: Path,
+    *,
+    content_mode: str = "narration",
+    generation_mode: str = "storyboard",
+    grid_storyboard: bool = False,
+    scripts: dict[str, dict] | None = None,
+) -> tuple[ProjectManager, Path]:
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata(
+        "demo",
+        "Demo",
+        "Anime",
+        content_mode,
+        extras={"generation_mode": generation_mode, "grid_storyboard": grid_storyboard},
+    )
+    project = pm.load_project("demo")
+    if scripts:
+        project["episodes"] = [
+            {"episode": payload["episode"], "script_file": f"scripts/{name}"} for name, payload in scripts.items()
+        ]
+        pm.save_project("demo", project)
+        scripts_dir = pm.get_project_path("demo") / "scripts"
+        for name, payload in scripts.items():
+            (scripts_dir / name).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return pm, pm.get_project_path("demo")
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "resource_id", "project_bucket", "sheet_key", "expected_rel"),
+    [
+        ("characters", "Alice", "characters", "character_sheet", "characters/Alice.png"),
+        ("scenes", "庙宇", "scenes", "scene_sheet", "scenes/庙宇.png"),
+        ("props", "玉佩", "props", "prop_sheet", "props/玉佩.png"),
+        ("products", "保温杯", "products", "product_sheet", "products/保温杯.png"),
+    ],
+)
+def test_get_and_restore_asset_sheet_versions_with_fingerprints(
+    tmp_path, monkeypatch, db_factory, resource_type, resource_id, project_bucket, sheet_key, expected_rel
+):
+    pm, project_path = _create_project(tmp_path)
+    project = pm.load_project("demo")
+    project[project_bucket] = {resource_id: {"description": "desc", sheet_key: expected_rel}}
+    pm.save_project("demo", project)
+
+    current = project_path / expected_rel
+    current.parent.mkdir(parents=True, exist_ok=True)
+    current.write_bytes(b"v1-bytes")
+    vm = VersionManager(project_path)
+    vm.add_version(resource_type, resource_id, "v1", source_file=current)
+    current.write_bytes(b"v2-bytes")
+    vm.add_version(resource_type, resource_id, "v2", source_file=current)
+
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        got = client.get(f"/api/v1/projects/demo/versions/{resource_type}/{resource_id}")
+        assert got.status_code == 200
+        assert got.json()["current_version"] == 2
+
+        restored = client.post(f"/api/v1/projects/demo/versions/{resource_type}/{resource_id}/restore/1")
+        assert restored.status_code == 200
+        body = restored.json()
+        assert body["current_version"] == 1
+        assert body["file_path"] == expected_rel
+        assert isinstance(body["asset_fingerprints"][expected_rel], int)
+
+    assert current.read_bytes() == b"v1-bytes"
+
+
+def test_storyboard_restore_registers_frozen_basis_and_marks_stale_on_prompt_drift(tmp_path, monkeypatch, db_factory):
+    pm, project_path = _create_project(
+        tmp_path,
+        scripts={
+            "episode_1.json": {
+                "episode": 1,
+                "content_mode": "narration",
+                "segments": [
+                    {
+                        "segment_id": "E1S01",
+                        "novel_text": "旁白",
+                        "image_prompt": "old prompt",
+                        "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
+                    }
+                ],
+            }
+        },
+    )
+    current = project_path / "storyboards" / "scene_E1S01.png"
+    current.parent.mkdir(parents=True, exist_ok=True)
+    current.write_bytes(b"old-image")
+    old_basis = build_storyboard_image_visual_basis(
+        resource_id="E1S01", image_prompt="old prompt", style="Anime", aspect_ratio="9:16"
+    )
+    vm = VersionManager(project_path)
+    old_version = vm.add_version(
+        "storyboards",
+        "E1S01",
+        "old prompt",
+        source_file=current,
+        artifact_image_basis=old_basis.to_evidence_dict(),
+    )
+    current.write_bytes(b"new-image")
+    vm.add_version("storyboards", "E1S01", "new prompt", source_file=current)
+    script = pm.load_script("demo", "episode_1.json")
+    script["segments"][0]["image_prompt"] = "new prompt"
+    pm.save_script("demo", script, "episode_1.json", validate=False)
+
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        resp = client.post(f"/api/v1/projects/demo/versions/storyboards/E1S01/restore/{old_version}")
+        assert resp.status_code == 200
+
+    key = ArtifactKey.episode_storyboard(1, "E1S01")
+    entry = ProjectArtifactManifestAdapter(project_path).get_entry(key)
+    assert entry is not None
+    assert entry.basis_digest == old_basis.digest
+    assert (
+        ArtifactCurrencyResolver(project_path).compare(key, artifact_path="storyboards/scene_E1S01.png").status
+        is ArtifactStatus.STALE
+    )
+
+
+def test_restore_rolls_back_media_pointer_metadata_and_holds_lock_on_manifest_failure(
+    tmp_path, monkeypatch, db_factory
+):
+    pm, project_path = _create_project(
+        tmp_path,
+        scripts={
+            "episode_1.json": {
+                "episode": 1,
+                "content_mode": "narration",
+                "segments": [
+                    {
+                        "segment_id": "E1S01",
+                        "novel_text": "旁白",
+                        "image_prompt": "画面",
+                        "generated_assets": {
+                            "storyboard_image": "storyboards/old.png",
+                            "video_clip": None,
+                        },
+                    }
+                ],
+            }
+        },
+    )
+    current = project_path / "storyboards" / "scene_E1S01.png"
+    current.parent.mkdir(parents=True, exist_ok=True)
+    current.write_bytes(b"old")
+    vm = VersionManager(project_path)
+    old_v = vm.add_version("storyboards", "E1S01", "old", source_file=current)
+    current.write_bytes(b"new")
+    vm.add_version("storyboards", "E1S01", "new", source_file=current)
+    history_before = vm.get_versions("storyboards", "E1S01")
+
+    manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project_path))
+    manifest.register(
+        ArtifactKey.episode_storyboard(1, "E1S01"),
+        artifact_path="storyboards/scene_E1S01.png",
+        basis=ArtifactBasis.build("test/sb", kind_version=1, inputs={}),
+    )
+    manifest.register(
+        ArtifactKey.episode_script(1),
+        artifact_path="scripts/episode_1.json",
+        basis=ArtifactBasis.build("test/script", kind_version=1, inputs={}),
+    )
+
+    registration_started = threading.Event()
+    release_registration = threading.Event()
+    edit_started = threading.Event()
+    edit_finished = threading.Event()
+    real_replace = os.replace
+    failed_once = False
+
+    def _fail_manifest_replace(src, dst, **kwargs):
+        nonlocal failed_once
+        if not failed_once and Path(dst).name == MANIFEST_FILENAME:
+            failed_once = True
+            registration_started.set()
+            assert release_registration.wait(timeout=5)
+            raise OSError("manifest commit failed")
+        return real_replace(src, dst, **kwargs)
+
+    use_project_manager(monkeypatch, pm)
+    monkeypatch.setattr(os, "replace", _fail_manifest_replace)
+
+    def _restore() -> None:
+        versions._restore_non_typed_version(
+            versions=vm,
+            resource_type="storyboards",
+            project_name="demo",
+            resource_id="E1S01",
+            version=old_v,
+            current_file=current,
+            file_path="storyboards/scene_E1S01.png",
+            project_path=project_path,
+        )
+
+    def _concurrent_edit() -> None:
+        edit_started.set()
+        pm.update_scene_asset("demo", "episode_1.json", "E1S01", "video_clip", "videos/concurrent.mp4")
+        edit_finished.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        restore_future = pool.submit(_restore)
+        assert registration_started.wait(timeout=5)
+        edit_future = pool.submit(_concurrent_edit)
+        assert edit_started.wait(timeout=5)
+        assert not edit_finished.wait(timeout=0.1)
+        release_registration.set()
+        with pytest.raises(ArtifactManifestError, match="manifest commit failed"):
+            restore_future.result(timeout=5)
+        edit_future.result(timeout=5)
+
+    assert current.read_bytes() == b"new"
+    assert vm.get_versions("storyboards", "E1S01") == history_before
+    assert vm.get_current_version("storyboards", "E1S01") == 2
+    assets = pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]
+    assert assets["storyboard_image"] == "storyboards/old.png"
+    assert assets["video_clip"] == "videos/concurrent.mp4"
+
+
+def test_storyboard_cross_episode_sync_orphan_and_transient_sibling_io(tmp_path, monkeypatch, db_factory):
+    pm, project_path = _create_project(
+        tmp_path,
+        scripts={
+            "episode_1.json": {
+                "episode": 1,
+                "content_mode": "narration",
+                "segments": [{"segment_id": "E1S01", "generated_assets": {"storyboard_image": None}}],
+            },
+            "episode_2.json": {
+                "episode": 2,
+                "content_mode": "narration",
+                "segments": [{"segment_id": "E2S01", "generated_assets": {"storyboard_image": None}}],
+            },
+        },
+    )
+    sb = project_path / "storyboards" / "scene_E1S01.png"
+    sb.parent.mkdir(parents=True, exist_ok=True)
+    sb.write_bytes(b"sb-v1")
+    vm = VersionManager(project_path)
+    vm.add_version("storyboards", "E1S01", "v1", source_file=sb)
+
+    orphan = project_path / "storyboards" / "scene_ORPHAN.png"
+    orphan.write_bytes(b"orphan")
+    vm.add_version("storyboards", "ORPHAN", "v1", source_file=orphan)
+    orphan_key = ArtifactKey.episode_storyboard(1, "ORPHAN")
+    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
+        orphan_key,
+        artifact_path="storyboards/scene_ORPHAN.png",
+        basis=ArtifactBasis.build("test/orphan", kind_version=1, inputs={}),
+    )
+
+    ep2_path = (project_path / "scripts" / "episode_2.json").resolve()
+    real_open = builtins.open
+    ep2_reads = 0
+
+    def _flaky_ep2_open(file, mode="r", *args, **kwargs):
+        nonlocal ep2_reads
+        try:
+            resolved = Path(file).resolve()
+        except TypeError, OSError:
+            resolved = None
+        if resolved == ep2_path and str(mode) == "r":
+            ep2_reads += 1
+            if ep2_reads == 1:
+                raise OSError("transient flock timeout")
+        return real_open(file, mode, *args, **kwargs)
+
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        orphan_resp = client.post("/api/v1/projects/demo/versions/storyboards/ORPHAN/restore/1")
+        assert orphan_resp.status_code == 200
+        assert ProjectArtifactManifestAdapter(project_path).get_entry(orphan_key) is None
+
+        monkeypatch.setattr(builtins, "open", _flaky_ep2_open)
+        sync_resp = client.post("/api/v1/projects/demo/versions/storyboards/E1S01/restore/1")
+        monkeypatch.setattr(builtins, "open", real_open)
+
+    assert sync_resp.status_code == 200
+    assert pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]["storyboard_image"] == (
+        "storyboards/scene_E1S01.png"
+    )
+    assert pm.load_script("demo", "episode_2.json")["segments"][0]["generated_assets"]["storyboard_image"] is None
+
+
+def test_typed_video_and_reference_video_restore_clears_stale_uri_and_preserves_legacy_signature(
+    tmp_path, monkeypatch, db_factory
+):
+    pm, project_path = _create_project(
+        tmp_path,
+        scripts={
+            "episode_1.json": {
+                "episode": 1,
+                "title": "E1",
+                "content_mode": "narration",
+                "segments": [
+                    {
+                        "segment_id": "E1S01",
+                        "novel_text": "t",
+                        "duration_seconds": 5,
+                        "generated_assets": {
+                            "storyboard_image": "storyboards/scene_E1S01.png",
+                            "video_clip": "videos/scene_E1S01.mp4",
+                            "video_uri": "https://stale-provider-uri",
+                            "video_thumbnail": "thumbnails/scene_E1S01.jpg",
+                            "status": "completed",
+                        },
+                    }
+                ],
+                "video_units": [
+                    {
+                        "unit_id": "E1U1",
+                        "generated_assets": {
+                            "video_clip": "reference_videos/E1U1.mp4",
+                            "video_uri": "https://stale",
+                            "video_thumbnail": "reference_videos/thumbnails/E1U1.jpg",
+                            "source_signature": "signature-of-current-product",
+                            "status": "completed",
+                        },
+                    }
+                ],
+            }
+        },
+    )
+    sb_thumb = project_path / "thumbnails" / "scene_E1S01.jpg"
+    sb_thumb.parent.mkdir(parents=True, exist_ok=True)
+    sb_thumb.write_bytes(b"jpg")
+    ref_thumb = project_path / "reference_videos" / "thumbnails" / "E1U1.jpg"
+    ref_thumb.parent.mkdir(parents=True, exist_ok=True)
+    ref_thumb.write_bytes(b"jpg")
+
+    add_typed_video_version(project_path, "videos", "E1S01")
+    add_typed_video_version(project_path, "reference_videos", "E1U1")
+
+    with _make_client(monkeypatch, pm, db_factory) as client:
+        v_resp = client.post("/api/v1/projects/demo/versions/videos/E1S01/restore/1")
+        assert v_resp.status_code == 200
+        assert v_resp.json()["asset_fingerprints"]["thumbnails/scene_E1S01.jpg"] == 0
+
+        r_resp = client.post("/api/v1/projects/demo/versions/reference_videos/E1U1/restore/1")
+        assert r_resp.status_code == 200
+        assert r_resp.json()["asset_fingerprints"]["reference_videos/thumbnails/E1U1.jpg"] == 0
+
+    assert not sb_thumb.exists()
+    assert not ref_thumb.exists()
+    script = pm.load_script("demo", "episode_1.json")
+    v_ga = script["segments"][0]["generated_assets"]
+    assert v_ga["video_uri"] is None
+    assert v_ga["video_thumbnail"] is None
+    r_ga = script["video_units"][0]["generated_assets"]
+    assert "video_uri" not in r_ga
+    assert "video_thumbnail" not in r_ga
+    assert r_ga["source_signature"] == "signature-of-current-product"

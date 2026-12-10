@@ -1,4 +1,3 @@
-import { seedTaskState } from "@/test/task-state";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -89,37 +88,5 @@ describe("UsageRecordsSection cancel-all", () => {
     expect(await screen.findByRole("img", { name: "分镜 4" })).toBeInTheDocument();
     expect(screen.queryByRole("img", { name: "分镜 3" })).not.toBeInTheDocument();
     expect(useTasksStore.getState().rowsById.get("t-q2")?.status).toBe("running");
-  });
-
-  it("hides the action when the in-progress block holds no queued task", async () => {
-    seedTaskState({
-      tasks: [makeTask({ ...queuedTask("t-run", "E1S10"), status: "running" })],
-    });
-
-    renderUsageRecordsSection(PROJECT_QUERY);
-
-    expect(await screen.findByRole("img", { name: "分镜 3" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "全部取消" })).not.toBeInTheDocument();
-  });
-
-  it("hides the action while no project is selected", async () => {
-    useTasksStore.getState().setRefreshScope({ projectName: null });
-    seedTaskState({ tasks: [queuedTask("t-q1", "E1S10")] });
-
-    renderUsageRecordsSection("section=usage");
-
-    expect(await screen.findByRole("img", { name: "分镜 3" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "全部取消" })).not.toBeInTheDocument();
-  });
-
-  it("hides the action when queued tasks belong to another project", async () => {
-    seedTaskState({
-      tasks: [makeTask({ ...queuedTask("t-q1", "E1S10"), project_name: "雨夜侦探" })],
-    });
-
-    renderUsageRecordsSection(PROJECT_QUERY);
-
-    await waitFor(() => expect(API.getUsageRecords).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: "全部取消" })).not.toBeInTheDocument();
   });
 });

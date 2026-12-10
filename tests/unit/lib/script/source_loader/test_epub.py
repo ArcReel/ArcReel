@@ -180,6 +180,15 @@ def test_epub_corrupted_toc_entry_degrades_to_index_titles(epub_factory, tmp_pat
     assert "正文一" in result.text
 
 
+def test_epub_encrypted_toc_entry_degrades_to_index_titles(epub_factory, tmp_path):
+    """目录文件带 ZIP 加密位导致 zipfile 抛 RuntimeError 时只退化标题，正文照常抽取。"""
+    src = epub_factory([("第一章 起点", "正文一。")], toc="ncx")
+    encrypted = _mark_member_encrypted(src, tmp_path / "encrypted_ncx.epub", "OEBPS/toc.ncx")
+    result = EpubExtractor().extract(encrypted)
+    assert "# 第 1 章" in result.text
+    assert "正文一" in result.text
+
+
 def test_epub_broken_ncx_falls_back_to_nav_titles(epub_factory, tmp_path):
     src = epub_factory([("第一章 起点", "正文一。")])
     src = _rewrite_members(src, tmp_path / "broken_ncx.epub", replace={"</navMap></ncx>": "</navMap>"})
@@ -393,5 +402,24 @@ def _corrupt_member(src: Path, out: Path, name: str) -> Path:
     payload_start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
     for offset in range(payload_start + 4, min(payload_start + 24, payload_start + info.compress_size)):
         data[offset] ^= 0xFF
+    out.write_bytes(bytes(data))
+    return out
+
+
+def _mark_member_encrypted(src: Path, out: Path, name: str) -> Path:
+    """复制 EPUB 并为指定条目设置 ZIP 加密标志位，令 zipfile.read 抛 RuntimeError。"""
+    data = bytearray(src.read_bytes())
+    with zipfile.ZipFile(src) as zf:
+        info = zf.getinfo(name)
+    # Local file header general-purpose bit flag sits at header_offset + 6
+    data[info.header_offset + 6] |= 0x01
+    # Central directory entry matching this local header offset
+    pos = data.find(b"PK\x01\x02")
+    while pos != -1:
+        local_offset = int.from_bytes(data[pos + 42 : pos + 46], "little")
+        if local_offset == info.header_offset:
+            data[pos + 8] |= 0x01
+            break
+        pos = data.find(b"PK\x01\x02", pos + 4)
     out.write_bytes(bytes(data))
     return out

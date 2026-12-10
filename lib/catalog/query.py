@@ -15,9 +15,10 @@
 :func:`find_entry` 返回 ``arcreel_catalog_core`` 的 ``CatalogEntry``，调用方要的正是条目本身的键、事实与价目表。
 """
 
-import functools
+import contextlib
 import logging
-from collections.abc import Iterable, Mapping
+import threading
+from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, assert_never, cast
@@ -45,6 +46,7 @@ from lib.catalog.composition import ComposedCatalog, EntrySource, compose_catalo
 from lib.catalog.entry_matching import match_entry
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
 from lib.catalog.lifecycle import AVAILABLE, Lifecycle, entry_lifecycle
+from lib.catalog.reload_order import LatestReadWins
 
 logger = logging.getLogger(__name__)
 
@@ -96,18 +98,135 @@ class CatalogModel:
     default_agent_protocol: str | None = None
 
 
-@functools.cache
+class CatalogRuntime:
+    """Owns the catalog snapshot cache, official sync overlay, user overlays, and derived indexes."""
+
+    def __init__(self, *, snapshot_dir: Path | None = None) -> None:
+        self._lock = threading.RLock()
+        self._snapshot_dir = snapshot_dir
+        self._snapshot_cache: tuple[Path, CatalogData] | None = None
+        self._synced: CatalogData | None = None
+        self._official_cache: tuple[CatalogData, CatalogData, CatalogData] | None = None
+        self._user_added: tuple[UserAddedModel, ...] = ()
+        self._user_entries: tuple[tuple[CatalogEntry, ...], frozenset[EntryKey]] = ((), frozenset())
+        self.user_entries_reloads = LatestReadWins()
+        self.user_added_reloads = LatestReadWins()
+        self._composed_cache: tuple[CatalogData, ComposedCatalog] | None = None
+        self._index_cache: tuple[CatalogData, str, dict[str, _ProviderIndex]] | None = None
+
+    def factory_snapshot(self, default_snapshot_dir: Path) -> CatalogData:
+        target_dir = self._snapshot_dir if self._snapshot_dir is not None else default_snapshot_dir
+        with self._lock:
+            if self._snapshot_cache is not None and self._snapshot_cache[0] == target_dir:
+                return self._snapshot_cache[1]
+            loaded = load_catalog(
+                (target_dir / MANIFEST_FILENAME).read_bytes(),
+                (target_dir / CATALOG_FILENAME).read_bytes(),
+            )
+            self._snapshot_cache = (target_dir, loaded)
+            return loaded
+
+    def install_synced_data(self, data: CatalogData | None) -> None:
+        with self._lock:
+            self._synced = data
+            self._official_cache = None
+            self._composed_cache = None
+            self._index_cache = None
+
+    def synced_data(self) -> CatalogData | None:
+        with self._lock:
+            return self._synced
+
+    def official_data(self, snapshot: CatalogData) -> CatalogData:
+        with self._lock:
+            synced = self._synced
+            if synced is None:
+                return snapshot
+            if (
+                self._official_cache is None
+                or self._official_cache[0] is not snapshot
+                or self._official_cache[1] is not synced
+            ):
+                self._official_cache = (snapshot, synced, merge_official(snapshot, synced))
+            return self._official_cache[2]
+
+    def install_user_added_models(self, models: Iterable[UserAddedModel]) -> None:
+        with self._lock:
+            self._user_added = tuple(models)
+            self._index_cache = None
+
+    def install_user_entries(self, entries: Iterable[CatalogEntry], created: Iterable[EntryKey] = ()) -> None:
+        with self._lock:
+            self._user_entries = (tuple(entries), frozenset(created))
+            self._composed_cache = None
+            self._index_cache = None
+
+    def composed_catalog(self, official: CatalogData) -> ComposedCatalog:
+        with self._lock:
+            if self._composed_cache is None or self._composed_cache[0] is not official:
+                self._composed_cache = (official, compose_catalog(official, *self._user_entries))
+            return self._composed_cache[1]
+
+    def provider_index(self, data: CatalogData, current_version: str, provider_id: str) -> _ProviderIndex | None:
+        with self._lock:
+            if self._index_cache is None or self._index_cache[0] is not data or self._index_cache[1] != current_version:
+                if not self._user_added:
+                    built = _cached_pure_index(data, current_version)
+                else:
+                    built = _build_index(data, self._user_added, current_version)
+                self._index_cache = (data, current_version, built)
+            return self._index_cache[2].get(provider_id)
+
+
+_PURE_INDEX_LOCK = threading.RLock()
+_PURE_INDEX_CACHE: list[tuple[CatalogData, str, dict[str, _ProviderIndex]]] = []
+_PURE_INDEX_CACHE_MAX = 2
+
+
+def _cached_pure_index(data: CatalogData, current_version: str) -> dict[str, _ProviderIndex]:
+    """Immutable index cache for pure (zero user-added models) CatalogData instances."""
+    with _PURE_INDEX_LOCK:
+        for idx, (cached_data, cached_version, built) in enumerate(_PURE_INDEX_CACHE):
+            if cached_data is data and cached_version == current_version:
+                if idx != 0:
+                    _PURE_INDEX_CACHE.insert(0, _PURE_INDEX_CACHE.pop(idx))
+                return built
+    built = _build_index(data, (), current_version)
+    with _PURE_INDEX_LOCK:
+        for cached_data, cached_version, existing in _PURE_INDEX_CACHE:
+            if cached_data is data and cached_version == current_version:
+                return existing
+        _PURE_INDEX_CACHE.insert(0, (data, current_version, built))
+        del _PURE_INDEX_CACHE[_PURE_INDEX_CACHE_MAX:]
+    return built
+
+
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_CATALOG_RUNTIME_SLOT = "catalog"
+
+
+def get_catalog_runtime() -> CatalogRuntime:
+    """Return the active :class:`CatalogRuntime` container."""
+    return get_runtime_container(_CATALOG_RUNTIME_SLOT, CatalogRuntime)
+
+
+def set_catalog_runtime(runtime: CatalogRuntime) -> CatalogRuntime:
+    """Install *runtime* as the active catalog runtime and return the previous one."""
+    return set_runtime_container(_CATALOG_RUNTIME_SLOT, runtime, CatalogRuntime)
+
+
+@contextlib.contextmanager
+def bind_catalog_runtime(runtime: CatalogRuntime | None = None) -> Generator[CatalogRuntime]:
+    """Bind an isolated :class:`CatalogRuntime` for the duration of the block."""
+    next_runtime = runtime if runtime is not None else CatalogRuntime()
+    with bind_runtime_containers({_CATALOG_RUNTIME_SLOT: next_runtime}):
+        yield next_runtime
+
+
 def factory_snapshot() -> CatalogData:
-    """随代码打包的出厂快照，进程内只读一次。快照无法通过校验时抛 ``CatalogFormatError``。"""
-    return load_catalog(
-        (SNAPSHOT_DIR / MANIFEST_FILENAME).read_bytes(),
-        (SNAPSHOT_DIR / CATALOG_FILENAME).read_bytes(),
-    )
-
-
-_synced: list[CatalogData | None] = [None]
-
-_official_cache: list[tuple[CatalogData, CatalogData, CatalogData]] = []
+    """随代码打包的出厂快照，按当前生命周期容器只读一次。快照无法通过校验时抛 ``CatalogFormatError``。"""
+    return get_catalog_runtime().factory_snapshot(SNAPSHOT_DIR)
 
 
 def install_synced_data(data: CatalogData | None) -> None:
@@ -115,22 +234,17 @@ def install_synced_data(data: CatalogData | None) -> None:
 
     应用启动时装入已存的数据，每次同步应用新数据集之后再装入；整份替换，读点要么看到旧数据、要么看到新数据。
     """
-    _synced[0] = data
+    get_catalog_runtime().install_synced_data(data)
 
 
 def synced_data() -> CatalogData | None:
     """已装入的官方同步数据；没有同步过、或存的数据读不进来时为 ``None``。"""
-    return _synced[0]
+    return get_catalog_runtime().synced_data()
 
 
 def official_data() -> CatalogData:
     """官方数据：出厂快照与官方同步中数据集版本较新的一份，保留另一份独有的条目；没有同步数据时即出厂快照。"""
-    snapshot, synced = factory_snapshot(), _synced[0]
-    if synced is None:
-        return snapshot
-    if not _official_cache or _official_cache[0][0] is not snapshot or _official_cache[0][1] is not synced:
-        _official_cache[:] = [(snapshot, synced, merge_official(snapshot, synced))]
-    return _official_cache[0][2]
+    return get_catalog_runtime().official_data(factory_snapshot())
 
 
 def _effective_provider_resolutions(
@@ -472,23 +586,13 @@ def _build_index(
     return index
 
 
-_user_added: list[tuple[UserAddedModel, ...]] = [()]
-
-_index_cache: list[tuple[CatalogData, dict[str, _ProviderIndex]]] = []
-
-_user_entries: list[tuple[tuple[CatalogEntry, ...], frozenset[EntryKey]]] = [((), frozenset())]
-
-_composed_cache: list[tuple[CatalogData, ComposedCatalog]] = []
-
-
 def install_user_added_models(models: Iterable[UserAddedModel]) -> None:
     """换上内置供应商下用户添加的模型，之后的查询把它们并进各自供应商的模型清单。
 
     应用启动时与每次写入内置供应商模型表之后由写入方调用。读目录的代码（生成 worker、Agent 会话的工具、
     接口）都跑在应用进程里，进程内替换即对全部读点生效。
     """
-    _user_added[0] = tuple(models)
-    _index_cache.clear()
+    get_catalog_runtime().install_user_added_models(models)
 
 
 def install_user_entries(entries: Iterable[CatalogEntry], created: Iterable[EntryKey] = ()) -> None:
@@ -497,17 +601,12 @@ def install_user_entries(entries: Iterable[CatalogEntry], created: Iterable[Entr
     应用启动时与每次写入用户条目表之后由写入方调用；与 :func:`install_user_added_models` 同理，全部读点都在
     应用进程里，进程内替换即对全部读点生效。``created`` 是其中用户新建的条目身份。
     """
-    _user_entries[0] = (tuple(entries), frozenset(created))
-    _composed_cache.clear()
-    _index_cache.clear()
+    get_catalog_runtime().install_user_entries(entries, created)
 
 
 def composed_catalog() -> ComposedCatalog:
     """合成后的目录：官方数据加上用户修改的条目副本。"""
-    official = official_data()
-    if not _composed_cache or _composed_cache[0][0] is not official:
-        _composed_cache[:] = [(official, compose_catalog(official, *_user_entries[0]))]
-    return _composed_cache[0][1]
+    return get_catalog_runtime().composed_catalog(official_data())
 
 
 def catalog_data() -> CatalogData:
@@ -531,10 +630,7 @@ def get_entry(key: EntryKey) -> CatalogEntry | None:
 
 
 def _provider_index(provider_id: str) -> _ProviderIndex | None:
-    data = catalog_data()
-    if not _index_cache or _index_cache[0][0] is not data:
-        _index_cache[:] = [(data, _build_index(data, _user_added[0], app_version()))]
-    return _index_cache[0][1].get(provider_id)
+    return get_catalog_runtime().provider_index(catalog_data(), app_version(), provider_id)
 
 
 def _indexed_models(provider_id: str) -> dict[str, _IndexedModel]:
@@ -542,26 +638,34 @@ def _indexed_models(provider_id: str) -> dict[str, _IndexedModel]:
     return provider.models if provider is not None else {}
 
 
+def _copy_catalog_model(
+    model: CatalogModel, *, hidden: bool | None = None, default: bool | None = None
+) -> CatalogModel:
+    """Return a copy of *model* with detached mutable collection fields so callers cannot mutate shared index data."""
+    return replace(
+        model,
+        capabilities=list(model.capabilities),
+        supported_durations=list(model.supported_durations),
+        duration_resolution_constraints={k: list(v) for k, v in model.duration_resolution_constraints.items()},
+        reference_image_durations=list(model.reference_image_durations),
+        end_frame_durations=list(model.end_frame_durations),
+        resolutions=list(model.resolutions),
+        reasoning_efforts=list(model.reasoning_efforts) if model.reasoning_efforts is not None else None,
+        agent_protocols=list(model.agent_protocols) if model.agent_protocols is not None else None,
+        hidden=model.hidden if hidden is None else hidden,
+        default=model.default if default is None else default,
+    )
+
+
 def _current_model(indexed: _IndexedModel) -> CatalogModel:
     """索引项在今天的目录信息：条目已下线时标 ``hidden``、去掉默认标记。索引里缓存的是与日期无关的部分。"""
     if not entry_lifecycle(indexed.entry).discontinued:
-        return indexed.model
-    return replace(indexed.model, hidden=True, default=False)
+        return _copy_catalog_model(indexed.model)
+    return _copy_catalog_model(indexed.model, hidden=True, default=False)
 
 
 def _provider_models(provider_id: str) -> dict[str, CatalogModel]:
     return {key: _current_model(indexed) for key, indexed in _indexed_models(provider_id).items()}
-
-
-def reset_for_tests() -> None:
-    """清空出厂快照、同步数据、索引、用户添加模型与用户条目副本的进程级状态，下次查询重新读取快照。"""
-    factory_snapshot.cache_clear()
-    _synced[0] = None
-    _official_cache.clear()
-    _user_added[0] = ()
-    _user_entries[0] = ((), frozenset())
-    _composed_cache.clear()
-    _index_cache.clear()
 
 
 def _indexed_model(provider_id: str, model_id: str, media_type: str | None) -> _IndexedModel | None:
@@ -612,7 +716,7 @@ def require_listed(provider_id: str, model_id: str, media_type: str) -> CatalogM
     indexed = _indexed_model(provider_id, model_id, media_type)
     if indexed is None:
         raise ModelNotInCatalogError(provider_id=provider_id, model_id=model_id, media_type=media_type)
-    return indexed.model
+    return _copy_catalog_model(indexed.model)
 
 
 def reject_discontinued(provider_id: str, model_id: str, media_type: str) -> None:
@@ -690,7 +794,7 @@ def _view(key: str, indexed: _IndexedModel, *, min_app_version_satisfied: bool =
         indexed.official,
         indexed.multiplier,
         price=_effective_price(indexed.entry, indexed.provider_resolutions),
-        base_model=indexed.base_model or indexed.model,
+        base_model=_copy_catalog_model(indexed.base_model or indexed.model),
         capability_overrides=indexed.capability_overrides,
         lifecycle=entry_lifecycle(indexed.entry),
         endpoint=indexed.endpoint if not indexed.official else None,

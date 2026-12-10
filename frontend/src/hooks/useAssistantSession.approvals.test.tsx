@@ -40,6 +40,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.spyOn(API, "openAssistantEntriesStream").mockImplementation((options) => new FakeSseStream(options.onEvent));
   vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ direct_connections: [], provider_groups: [] });
 });
 
 describe("approval cards", () => {

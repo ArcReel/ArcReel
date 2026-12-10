@@ -4,13 +4,13 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
-import { TaskElapsedReadout } from "@/components/shared/TaskElapsedReadout";
-import { TextTaskLongWaitHint, TextTaskPhaseLabel } from "@/components/shared/TextTaskProgress";
+import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
+import { TextTaskLongWaitHint, TextTaskPhaseLabel } from "@/components/shared/task-status/TextTaskProgress";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { useNowTick } from "@/hooks/useNowTick";
 import { isActiveStatus, useTasksStore } from "@/stores/tasks-store";
-import { formatCurrencyAmount } from "@/utils/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
 import {
   MEDIA_META,

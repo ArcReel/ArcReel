@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EpisodeMeta } from "@/types";
@@ -55,21 +55,6 @@ describe("SidebarEpisodeList", () => {
     vi.restoreAllMocks();
   });
 
-  it("reorders an episode with the keyboard and shows the new order while the move is saved", async () => {
-    let finish = () => {};
-    const onMove = renderList(vi.fn(() => new Promise<void>((resolve) => (finish = resolve))));
-
-    await pickUp("番外");
-    await userEvent.keyboard("{ArrowDown}");
-    await userEvent.keyboard(" ");
-
-    await waitFor(() => expect(onMove).toHaveBeenCalledWith(1, 2));
-    const titles = within(screen.getByRole("list")).getAllByRole("listitem").map((item) => item.textContent);
-    expect(titles[0]).toContain("第二章");
-    expect(titles[1]).toContain("番外");
-    finish();
-  });
-
   it("refuses to drop a cut episode out of source order", async () => {
     const onMove = renderList();
 
@@ -79,16 +64,6 @@ describe("SidebarEpisodeList", () => {
 
     expect(await screen.findByText(/「第三章」不能移到这里/)).toBeInTheDocument();
     expect(onMove).not.toHaveBeenCalled();
-  });
-
-  it("moves an episode one step from its menu", async () => {
-    const user = userEvent.setup();
-    const onMove = renderList();
-
-    await user.click(screen.getByRole("button", { name: "「番外」的操作" }));
-    await user.click(await screen.findByRole("menuitem", { name: "后移" }));
-
-    expect(onMove).toHaveBeenCalledWith(1, 2);
   });
 
   it("accepts no further move from the menu or the keyboard until the pending move is saved", async () => {

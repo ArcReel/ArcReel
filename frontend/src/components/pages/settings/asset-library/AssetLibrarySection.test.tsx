@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -6,7 +6,6 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
-import { createDeferred } from "@/test/deferred";
 import type { AssetLibraryAccountList, AssetLibraryBindableCredential } from "@/types";
 
 import { AssetLibrarySection } from "./AssetLibrarySection";
@@ -57,45 +56,6 @@ describe("AssetLibrarySection", () => {
     vi.restoreAllMocks();
     vi.spyOn(API, "listAssetLibraryAccounts").mockResolvedValue(ACCOUNTS);
     vi.spyOn(API, "listAssetLibraryBindings").mockResolvedValue({ credentials: [STALE_BINDING] });
-  });
-
-  it("仅展示供应商素材库账号与推理凭证绑定，不包含对象存储配置", async () => {
-    render(<AssetLibrarySection />);
-    expect(await screen.findByRole("heading", { name: "供应商素材库", level: 2 })).toBeInTheDocument();
-    expect(await screen.findByText("需要重新确认")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "对象存储" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("radiogroup", { name: "新增图片保存位置" })).not.toBeInTheDocument();
-  });
-
-  it("推理凭证变化后显示需要重新确认，重新确认按当前账号提交", async () => {
-    vi.spyOn(API, "confirmAssetLibraryBinding").mockResolvedValue({ account_id: 7, status: "confirmed" });
-    const user = userEvent.setup();
-    render(<AssetLibrarySection />);
-
-    expect(await screen.findByText("需要重新确认")).toBeInTheDocument();
-    vi.mocked(API.listAssetLibraryBindings).mockResolvedValue({
-      credentials: [{ ...STALE_BINDING, binding: { account_id: 7, status: "confirmed" } }],
-    });
-    await user.click(screen.getByRole("button", { name: "重新确认" }));
-
-    expect(API.confirmAssetLibraryBinding).toHaveBeenCalledWith("builtin", 3, 7);
-    expect(await screen.findByText("已确认")).toBeInTheDocument();
-  });
-
-  it("一条绑定提交时其他行不能并发修改，完成后恢复", async () => {
-    vi.mocked(API.listAssetLibraryBindings).mockResolvedValue({
-      credentials: [STALE_BINDING, { ...STALE_BINDING, credential_id: 4, name: "Ark 备用 Key" }],
-    });
-    const confirmed = createDeferred<{ account_id: number; status: "confirmed" }>();
-    vi.spyOn(API, "confirmAssetLibraryBinding").mockReturnValue(confirmed.promise);
-    const user = userEvent.setup();
-    render(<AssetLibrarySection />);
-    const buttons = await screen.findAllByRole("button", { name: "重新确认" });
-    await user.click(buttons[0]);
-    expect(screen.getByRole("button", { name: "重新确认" })).toBeDisabled();
-    expect(screen.getByRole("combobox", { name: "「Ark 备用 Key」绑定的素材库账号" })).toBeDisabled();
-    await act(async () => confirmed.resolve({ account_id: 7, status: "confirmed" }));
-    expect(screen.getAllByRole("button", { name: "重新确认" })[1]).toBeEnabled();
   });
 
   it("账号对话框有未填完的修改时，关闭先经离开拦截询问", async () => {

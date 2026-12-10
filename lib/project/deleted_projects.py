@@ -26,8 +26,10 @@ from lib.db.repositories.project_records import parse_deleted_project_name
 from lib.infra.api_errors import NotFoundError
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout
 from lib.project.project_manager import project_names_lock
-from lib.project.project_migrations.runner import RecordedEpisodeIds, migrate_project_with_verdict
+from lib.project.project_migration_failure import assert_project_dir_schema_compatible
+from lib.project.project_migrations.runner import migrate_project_with_verdict
 from lib.project.project_migrations.staged_swap import tree_size
+from lib.project.project_schema import inspect_project_schema
 from lib.project.project_trash import RETENTION
 from lib.script.source_loader.migration import migrate_project_source_encoding_once
 
@@ -92,6 +94,7 @@ def move_back(layout: DataRootLayout, project_dir: Path, tombstone: str) -> None
     """撤销 :func:`move_in`：记录没能提交时把已删除项目 ``tombstone`` 移回 ``project_dir``；没移走过时什么都不做。"""
     moved = layout.deleted_projects_dir / tombstone
     if moved.is_dir() and not (project_dir.exists() or project_dir.is_symlink()):
+        project_dir.parent.mkdir(parents=True, exist_ok=True)
         moved.rename(project_dir)
 
 
@@ -125,6 +128,7 @@ def list_entries(layout: DataRootLayout) -> list[DeletedProject]:
 def move_out(layout: DataRootLayout, entry_id: str) -> Path:
     """把已删除项目整体移回项目目录，返回恢复后的项目目录：原名空闲则沿用，被占用则加 ``-2``、``-3`` 后缀。"""
     source, name = _require(layout, entry_id)
+    assert_project_dir_schema_compatible(source, allow_missing=False, project_name=name)
     suffix = 1
     while True:
         candidate = name if suffix == 1 else f"{name}-{suffix}"
@@ -135,25 +139,30 @@ def move_out(layout: DataRootLayout, entry_id: str) -> Path:
         with project_names_lock(layout):
             if target.exists() or target.is_symlink():
                 continue
+            layout.projects_dir.mkdir(parents=True, exist_ok=True)
             try:
                 return source.rename(target)
             except FileNotFoundError as exc:
                 raise NotFoundError("deleted_project_not_found", id=entry_id) from exc
 
 
-def migrate_restored(project_dir: Path, *, recorded_episode_ids: RecordedEpisodeIds | None = None) -> None:
+def migrate_restored(project_dir: Path) -> None:
     """对恢复回来的项目走一遍启动时的迁移链：源文编码迁移，再升级到当前 schema。
 
     与启动时一样，迁移失败不抛出：裁决落在项目旁，生成入口据此拒绝工作，界面提示迁移失败。
     目录从墓碑区移回后，Windows 上按绝对路径建的技能 junction 已失效，这里一并重建；重建失败只记日志，
     下次同步 profile 时会再修。
     """
+    status = inspect_project_schema(project_dir)
+    if status.state in {"too_old", "too_new", "invalid"}:
+        migrate_project_with_verdict(project_dir)
+        return
     try:
         refresh_relocated_skill_projections(project_dir)
     except OSError, portalocker.LockException:
         logger.warning("恢复项目后重建技能投影失败 project=%s", project_dir.name, exc_info=True)
     migrate_project_source_encoding_once(project_dir)
-    migrate_project_with_verdict(project_dir, recorded_episode_ids=recorded_episode_ids)
+    migrate_project_with_verdict(project_dir)
 
 
 def purge(layout: DataRootLayout, entry_id: str) -> None:

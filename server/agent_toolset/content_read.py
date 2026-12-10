@@ -1,10 +1,9 @@
 """项目内容读取工具的声明。"""
 
 from server.agent_toolset.declaration import BLOCKED, READ_CHECK, Exempt, ToolDeclaration
-from server.tool_runtime import (
+from server.services.project.content_read import (
     EpisodeScriptRequest,
     ListProjectFilesRequest,
-    NoArguments,
     ProjectFileRequest,
     ScriptPlanContentRequest,
     get_episode_script,
@@ -13,6 +12,7 @@ from server.tool_runtime import (
     list_project_files,
     read_project_file,
 )
+from server.services.runtime import NoArguments
 
 _READ_ONLY_FILE = Exempt("只读：按路径直取项目文件，不经产物清单，也不签发写入凭据；迁移失败时仍须可读，供诊断与修复。")
 

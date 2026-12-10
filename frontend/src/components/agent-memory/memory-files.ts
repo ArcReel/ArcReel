@@ -1,4 +1,4 @@
-import type { AgentMemoryOverview, AgentMemoryScope, AgentMemoryType } from "@/types/agent-memory";
+import type { AgentMemoryOverview, AgentMemoryScope, AgentMemoryType } from "@/types/agent/agent-memory";
 import { parseIsoTimestamp } from "@/utils/date-format";
 
 const WIKI_INDEX_FILENAME = "index.md";

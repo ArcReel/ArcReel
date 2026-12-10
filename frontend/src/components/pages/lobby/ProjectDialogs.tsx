@@ -26,7 +26,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { errMsg } from "@/utils/async";
-import { getProjectDisplayName } from "@/utils/project-display";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
 import type { ProjectSummary } from "@/types";
 import type { ProjectOperation } from "./ProjectCard";
 

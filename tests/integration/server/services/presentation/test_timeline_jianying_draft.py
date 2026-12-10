@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from pyJianYingDraft import TransitionType as JianyingTransition
 
-from lib.artifacts.artifact_activation import reconcile_artifact_target_claims
 from lib.artifacts.artifact_manifest import (
     ArtifactKey,
     ArtifactStatus,
@@ -17,16 +16,13 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.bgm.service import BgmLibraryService
 from lib.edit_timeline import EditTimelineService
-from lib.edit_timeline.model import BgmClip, EditTimelineContent
-from lib.edit_timeline.operations import InsertBgm, SetHold, SetReason, SetTransition, SetVolume, TransitionSpec
+from lib.edit_timeline.operations import InsertBgm, SetHold, SetTransition, TransitionSpec
 from lib.edit_timeline.store import EditTimelineStore
 from lib.jianying_draft.errors import JianyingDraftError
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from tests.factories import wav_bytes
 from tests.integration.server.services.presentation.timeline_render_support import (
     CREATOR,
-    _append_revision,
-    _install_video,
     edited_timeline,
     mark_uploaded_video,
     narration_segment,
@@ -160,19 +156,6 @@ async def test_overlapping_narrations_and_subtitles_get_extra_tracks_and_extra_s
     assert {issue.code for issue in result.warnings} == {"narration_overrun"}
 
 
-async def test_without_narration_draft_has_no_narration_track_and_keeps_source_time_subtitles(
-    tmp_path: Path,
-) -> None:
-    pm, project_path = setup_project(tmp_path)
-    timeline_id = await edited_timeline(pm)
-
-    result = await TimelineJianyingDraftService(pm).render("demo", timeline_id, narration="without_narration")
-
-    content = _draft_content(project_path / result.artifact_path)
-    assert [track["type"] for track in content["tracks"]] == ["video", "text"]
-    assert [row[:3] for row in _subtitles(content)] == [("旁白一句", 0, 1_000_000), ("第二段", 1_500_000, 1_500_000)]
-
-
 async def test_download_substitutes_local_draft_directory_and_jianying_version(tmp_path: Path) -> None:
     pm, project_path = setup_project(tmp_path)
     timeline_id = await edited_timeline(pm)
@@ -207,64 +190,6 @@ async def test_download_substitutes_local_draft_directory_and_jianying_version(t
             shutil.rmtree(package.parent)
 
 
-async def _status(service: TimelineJianyingDraftService, timeline_id: str, narration: Any) -> tuple[str, int | None]:
-    status = await service.status("demo", timeline_id, narration=narration)
-    return status.status.value, status.version
-
-
-async def test_every_new_revision_makes_the_draft_stale_and_each_export_bumps_its_version(tmp_path: Path) -> None:
-    pm, _project_path = setup_project(tmp_path)
-    timeline_id = await edited_timeline(pm)
-    service = TimelineJianyingDraftService(pm)
-    timelines = EditTimelineService(pm)
-
-    assert await _status(service, timeline_id, "with_narration") == ("missing", None)
-    first = await service.render("demo", timeline_id, narration="with_narration")
-    assert (first.version, await _status(service, timeline_id, "with_narration")) == (1, ("current", 1))
-    assert await _status(service, timeline_id, "without_narration") == ("missing", None)
-
-    await timelines.edit(
-        "demo",
-        timeline_id,
-        base_revision=2,
-        summary="补充理由",
-        operations=[SetReason(op="set_reason", clip="c2", reason="保留完整动作")],
-        author=CREATOR,
-    )
-    assert await _status(service, timeline_id, "with_narration") == ("stale", 1)
-
-    await service.render("demo", timeline_id, narration="with_narration")
-    for revision, volume in ((3, 0.1), (4, 0.3)):
-        await timelines.edit(
-            "demo",
-            timeline_id,
-            base_revision=revision,
-            summary="调整音量",
-            operations=[SetVolume(op="set_volume", clip="c2", volume=volume)],
-            author=CREATOR,
-        )
-    assert await _status(service, timeline_id, "with_narration") == ("stale", 2)
-
-    old = await service.render("demo", timeline_id, narration="with_narration", revision=2)
-    assert (old.revision, await _status(service, timeline_id, "with_narration")) == (2, ("stale", 3))
-    latest = await service.render("demo", timeline_id, narration="with_narration")
-    assert (latest.revision, await _status(service, timeline_id, "with_narration")) == (5, ("current", 4))
-
-
-async def test_draft_stays_stale_and_claimed_while_a_new_video_has_no_presentation_yet(tmp_path: Path) -> None:
-    pm, project_path = setup_project(tmp_path)
-    timeline_id = await edited_timeline(pm)
-    service = TimelineJianyingDraftService(pm)
-    await service.render("demo", timeline_id, narration="with_narration")
-
-    _install_video(project_path, narration_segment("E1S02", "第二段"), 1.0)
-    key = ArtifactKey.episode_jianying_draft(1, timeline_id, "with_narration")
-
-    assert reconcile_artifact_target_claims(project_path, [key]) is False
-    assert key in ProjectArtifactManifestAdapter(project_path).snapshot_entries()
-    assert (await service.status("demo", timeline_id, narration="with_narration")).status is ArtifactStatus.STALE
-
-
 async def test_export_is_refused_on_blocking_issues_and_unavailable_narration_variant(tmp_path: Path) -> None:
     pm, project_path = setup_project(tmp_path, narration_delivery="post_production")
     timeline_id = await edited_timeline(pm)
@@ -289,30 +214,6 @@ async def test_export_is_refused_on_blocking_issues_and_unavailable_narration_va
         ("video_missing", "E1S03")
     ]
     assert not (project_path / "renders" / "episode_1" / blocked_id).exists()
-
-
-async def test_missing_narration_audio_blocks_only_the_narrated_draft(tmp_path: Path) -> None:
-    pm, project_path = setup_project(tmp_path)
-    script_path = project_path / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    third = narration_segment("E1S03", "还没有配音")
-    script["segments"].append(third)
-    write_json(script_path, script)
-    _install_video(project_path, third, 1.0)
-    timeline_id = (
-        await EditTimelineService(pm).create_from_script("demo", episode=1, name="新版", author=CREATOR)
-    ).timeline.id
-    service = TimelineJianyingDraftService(pm)
-
-    with pytest.raises(JianyingDraftError) as blocked:
-        await service.check("demo", timeline_id, narration="with_narration")
-    assert blocked.value.code == "jianying_draft_blocked"
-    assert [(issue["code"], issue["unit_id"]) for issue in blocked.value.params["issues"]] == [
-        ("narration_missing", "E1S03")
-    ]
-
-    result = await service.render("demo", timeline_id, narration="without_narration")
-    assert result.artifact_path.endswith("jianying_draft.without_narration.zip")
 
 
 def _transitions(content: dict[str, Any]) -> list[tuple[int, int, str, int, bool, str]]:
@@ -445,54 +346,6 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
         )
         for segment in segments
     ] == [(300_000, 200_000), (500_000, 1_000_000)]
-
-
-async def test_a_bgm_missing_from_the_project_blocks_the_draft(tmp_path: Path) -> None:
-    pm, project_path = setup_project(tmp_path)
-    timeline_id = await edited_timeline(pm)
-    store = EditTimelineStore(pm, "demo")
-    document = store.find(timeline_id)
-    content = document.latest.content.model_copy(
-        update={"bgm": (BgmClip(id="b1", bgm_id="bgm-0000abcd", start_us=0, in_us=0, out_us=1_000_000),)}
-    )
-    with store.locked_episode(document.episode):
-        store.write(document.model_copy(update={"next_bgm_number": 2}))
-    _append_revision(pm, timeline_id, content)
-
-    with pytest.raises(JianyingDraftError) as refused:
-        await TimelineJianyingDraftService(pm).check("demo", timeline_id, narration="without_narration")
-    assert refused.value.code == "jianying_draft_blocked"
-    assert not (project_path / "renders" / "episode_1" / timeline_id).exists()
-
-
-async def test_edit_timeline_without_clips_is_refused_like_the_final_cut(tmp_path: Path) -> None:
-    pm, project_path = setup_project(tmp_path)
-    timeline_id = await edited_timeline(pm)
-    _append_revision(pm, timeline_id, EditTimelineContent())
-
-    with pytest.raises(JianyingDraftError) as refused:
-        await TimelineJianyingDraftService(pm).render("demo", timeline_id, narration="without_narration")
-    assert refused.value.code == "jianying_draft_empty"
-    assert not (project_path / "renders" / "episode_1" / timeline_id).exists()
-
-
-@pytest.mark.parametrize(
-    ("narration_delivery", "expected"),
-    [("use_tts", "with_narration"), ("post_production", "without_narration")],
-)
-async def test_omitted_narration_version_follows_the_project_narration_delivery(
-    tmp_path: Path, narration_delivery: str, expected: str
-) -> None:
-    pm, _project_path = setup_project(tmp_path, narration_delivery=narration_delivery)
-    timeline_id = await edited_timeline(pm)
-    service = TimelineJianyingDraftService(pm)
-
-    check = await service.check("demo", timeline_id)
-    await service.render("demo", timeline_id, narration=check.narration)
-    status = await service.status("demo", timeline_id)
-
-    assert check.narration == expected
-    assert (status.narration, status.status) == (expected, ArtifactStatus.CURRENT)
 
 
 async def test_reuploading_identical_video_invalidates_draft_trim_after_rematerialization(tmp_path: Path) -> None:

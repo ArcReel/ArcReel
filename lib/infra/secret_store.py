@@ -1,6 +1,7 @@
 """Server-side authenticated encryption store for sensitive MCP and OAuth secrets."""
 
 import base64
+import binascii
 import contextlib
 import hashlib
 import os
@@ -30,7 +31,7 @@ def _normalize_fernet_key(raw: str | bytes) -> bytes:
         if len(decoded) == 32:
             Fernet(stripped)
             return stripped
-    except Exception:
+    except ValueError, TypeError, binascii.Error:
         pass
     digest = hashlib.sha256(stripped).digest()
     return base64.urlsafe_b64encode(digest)

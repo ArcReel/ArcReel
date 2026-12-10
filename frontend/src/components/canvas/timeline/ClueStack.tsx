@@ -1,6 +1,6 @@
 import { RefThumbnail } from "./RefThumbnail";
 import type { Prop, Scene } from "@/types";
-import type { AssetKind } from "@/types/reference-video";
+import type { AssetKind } from "@/types/generation/reference-video";
 
 interface ClueStackProps {
   sceneNames: string[];

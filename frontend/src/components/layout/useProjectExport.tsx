@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
-import { ArchiveDiagnosticsDialog } from "@/components/shared/ArchiveDiagnosticsDialog";
+import { ArchiveDiagnosticsDialog } from "@/components/shared/project-diagnostics/ArchiveDiagnosticsDialog";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
 import { triggerBrowserDownload } from "@/utils/download";

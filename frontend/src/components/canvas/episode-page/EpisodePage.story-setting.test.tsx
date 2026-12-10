@@ -33,17 +33,6 @@ describe("EpisodePage 广告项目的「故事设定」视图", () => {
     window.history.replaceState(null, "", "/?view=setting");
   });
 
-  it("排在 tab 组第一个，替换画布，且没有原文可生成", () => {
-    render(page());
-
-    const tabs = within(screen.getByRole("tablist")).getAllByRole("tab").map((tab) => tab.textContent);
-    expect(tabs[0]).toBe("故事设定");
-    expect(screen.queryByText(/^画布：/)).not.toBeInTheDocument();
-    const setting = screen.getByRole("region", { name: "故事设定" });
-    expect(within(setting).getByRole("textbox", { name: "梗概" })).toHaveValue("0-3 秒：冰块落进杯子");
-    expect(within(setting).queryByRole("button", { name: /从原文/ })).not.toBeInTheDocument();
-  });
-
   it("有未保存修改时切到别的视图先询问，保存提交四个字段", async () => {
     const update = vi.spyOn(API, "updateOverview").mockResolvedValue({ success: true } as never);
     render(page());

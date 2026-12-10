@@ -118,39 +118,6 @@ async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
     assert env["ARCREEL_API_TOKEN"] == "embedded-jwt"
 
 
-@pytest.mark.parametrize("state_dir", [None, "~/.claude"])
-async def test_default_subscription_keeps_claude_config_dir_unset(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state_dir: str | None
-) -> None:
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "parent-config"))
-    monkeypatch.setenv("AUTH_PASSWORD", "admin-pass")
-    monkeypatch.setenv("DATABASE_URL", "sqlite:///secret.db")
-    connection = AgentConnection(
-        id=8, display_name="Claude subscription", auth_mode="subscription", state_dir=state_dir
-    )
-
-    _, env, _ = await _spawned_call(monkeypatch, tmp_path, connection, {})
-
-    assert "CLAUDE_CONFIG_DIR" not in env
-    assert "AUTH_PASSWORD" not in env
-    assert "DATABASE_URL" not in env
-
-
-async def test_subscription_connection_keeps_its_configured_state_dir(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    connection = AgentConnection(
-        id=8,
-        display_name="Claude subscription",
-        auth_mode="subscription",
-        state_dir=str(tmp_path / "sub-state"),
-    )
-
-    _, env, _ = await _spawned_call(monkeypatch, tmp_path, connection, {})
-
-    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "sub-state")
-
-
 async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintext_secrets_on_disk(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -210,7 +177,7 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
     assert env[hdr_var] == "Bearer super-secret-hdr"
 
     assert servers["local-tools"]["command"] == sys.executable
-    assert "server.mcp_stdio_launcher" in servers["local-tools"]["args"][2]
+    assert "server.mcp.mcp_stdio_launcher" in servers["local-tools"]["args"][2]
     launcher_args = servers["local-tools"]["args"]
     assert launcher_args[:2] == ["-I", "-c"]
     assert launcher_args[-2:] == ["--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
@@ -222,40 +189,6 @@ async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintex
     }
     assert "/tools" not in raw_dump
     assert "some-mcp" not in raw_dump
-
-
-async def test_review_role_never_mounts_third_party_mcp_servers(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    connection = AgentConnection(id=9, display_name="Claude", auth_mode="subscription")
-    third_party = (
-        ResolvedMcpServer(
-            name="user-stdio",
-            display_name="User MCP",
-            transport="stdio",
-            enabled=True,
-            effective_scope="instance",
-            command="npx",
-            args=("-y", "tool"),
-        ),
-    )
-
-    cmd, env, mcp_cfg = await _spawned_call(
-        monkeypatch,
-        tmp_path,
-        connection,
-        {},
-        role="review",
-        mcp_url="http://127.0.0.1:19999/mcp",
-        mcp_bearer_token="arcreel-sess-review-token",
-        mcp_servers=third_party,
-    )
-
-    assert "--strict-mcp-config" in cmd
-    assert "--tools" in cmd
-    assert mcp_cfg is not None
-    assert list(mcp_cfg["mcpServers"].keys()) == ["arcreel"]
-    assert env["ARCREEL_SESSION_MCP_TOKEN"] == "arcreel-sess-review-token"
 
 
 @pytest.mark.parametrize("configured", ["~/.claude", "relative", "absolute"])

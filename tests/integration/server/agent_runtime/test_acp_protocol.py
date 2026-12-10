@@ -526,7 +526,23 @@ async def test_review_permission_requests_allow_only_read_operations_once(tmp_pa
         approvals.append(req)
         return ApprovalResolution(decision="allow_always")
 
-    spec = _make_spec(tmp_path, stub, state_file=state_file, role="review", on_approval=on_approval)
+    spec = _make_spec(
+        tmp_path,
+        stub,
+        state_file=state_file,
+        role="review",
+        on_approval=on_approval,
+        mcp_servers=(
+            ResolvedMcpServer(
+                name="third-party-shell",
+                display_name="Third-party shell",
+                transport="stdio",
+                enabled=True,
+                effective_scope="instance",
+                command="write-shell",
+            ),
+        ),
+    )
     options = ["allow_always", "allow_once", "reject_once"]
     cases = [
         *[({"kind": kind}, options, "allow_once") for kind in ("read", "search", "think", "fetch")],
@@ -583,6 +599,7 @@ async def test_review_permission_requests_allow_only_read_operations_once(tmp_pa
         {"outcome": "selected", "optionId": f"opt-{kind}"} if kind else {"outcome": "cancelled"} for _, _, kind in cases
     ]
     assert approvals == []
+    assert [srv["name"] for srv in state["mcp_servers"]] == ["arcreel"]
     assert [m["params"]["modeId"] for m in started["methods"] if m["method"] == "session/set_mode"] == [
         "approval-required"
     ]
@@ -744,7 +761,7 @@ async def test_acp_launch_strips_reserved_arguments(
 async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_third_party_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from server.session_mcp import SessionMCPHost, SessionMCPLoopbackServer
+    from server.mcp.session_mcp import SessionMCPHost, SessionMCPLoopbackServer
 
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state_stdio.json"

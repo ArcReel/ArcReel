@@ -41,7 +41,7 @@ from server.services.project.project_state_projection import (
     locate_items,
     script_plan_state_key,
 )
-from server.sse_channel import IDLE, DropSubscriber, SseChannel, empty_stream
+from server.services.sse_channel import IDLE, DropSubscriber, SseChannel, empty_stream
 
 logger = logging.getLogger(__name__)
 

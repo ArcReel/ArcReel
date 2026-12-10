@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 
 import { useAppStore } from "@/stores/app-store";
-import type { PresentationResourceType } from "@/types/presentation";
+import type { PresentationResourceType } from "@/types/generation/presentation";
 
 export function usePlaybackStart(resourceType: PresentationResourceType, resourceId: string) {
   const request = useAppStore((s) => s.playbackStart);

@@ -1,38 +1,82 @@
 ---
 id: upgrade-1.0
-title: 1.0.0-rc 升级迁移指南
+title: 1.0.0 升级迁移指南
 sidebar_position: 10
 ---
 
-# 1.0.0-rc 升级迁移指南 {#upgrade-1-0}
+# 1.0.0 升级迁移指南 {#upgrade-1-0}
 
-ArcReel 1.0.0-rc 完成了多智能体引擎运行时解耦、统一 MCP 服务注册表、`.agents/skills/` 技能基线与双作用域 LLM Wiki 记忆升级。本页说明从旧版本升级到 1.0.0-rc 时的自动迁移行为、历史会话只读归档语义，以及自定义技能的手动迁移步骤。
+ArcReel 1.0.0 完成了统一 API 供应商体系、全站双平面计费、多智能体引擎运行时解耦、统一 MCP 服务注册表、`.agents/skills/` 技能基线与双作用域 LLM Wiki 记忆升级，同步退场旧版 `ArcReel API` 预设，并将直接兼容基线收敛至 **`v0.40.0`（项目结构 `v22`）**。本页说明兼容基线、旧版部署与离线 ZIP 归档的升级步骤、自动迁移行为、历史会话只读归档语义，以及自定义技能的手动迁移步骤。
 
-## 1. 升级前准备 {#before-upgrade}
+## 1. 兼容基线与升级前准备 {#before-upgrade}
+
+### 1.1 最低兼容基线：`v0.40.0`（项目结构 `v22` 与数据库基线 `e9a1c3f4d812`） {#compatibility-baseline}
+
+ArcReel 1.0.0 直接兼容从 **`v0.40.0`（项目结构 `v22`，数据库 Alembic 基线 `e9a1c3f4d812` 及之后已知版本）** 升级。更早版本（项目 `schema_version < 22` / 缺少 `schema_version`，或数据库停留在 `v0.40.0` 之前 / 未纳入 Alembic 管理的旧库）不再在 1.0.0 中原地自动迁移：
+
+- **不兼容版本零破坏拒绝**：数据库停留在 `v0.40.0` 之前或未纳入 Alembic 管理时，启动预检会在任何写库操作前直接拒绝，保持原数据库文件完全不被改动；对于数据库已满足 `v0.40.0` 基线但包含 `< v22` 存量项目或导入 `< v22` ZIP 的场景，扫描与导入入口会在修改该项目的任何文件之前拒绝，保持原项目目录与 ZIP 归档完全不被改动（注：数据库满足基线时启动会照常先完成数据库升级，仅对不兼容项目单独阻断并提示先经 `v0.40.0` 升级）。
+- **当前运行版本低于 `v0.40.0` 的在线实例**：请先升级并启动一次 ArcReel `v0.40.0`，确认数据库已升级至 `v0.40.0`（`e9a1c3f4d812`）且所有项目均已自动迁移至 `schema_version = 22`、工作台可正常打开后，再升级到 1.0.0。
+
+### 1.2 离线旧项目 ZIP 归档（`< v22`）升级步骤 {#offline-zip-upgrade}
+
+如果你手头有在 `v0.40.0` 之前导出的离线项目 `.zip` 归档，不要直接修改包内 `project.json` 的版本号；请使用**隔离的临时 `v0.40.0` 实例**完成一次中转导出，避免污染现有 1.0.0 数据目录与数据库：
+
+1. **准备独立临时目录、数据库与端口**：为临时 `v0.40.0` 实例创建空数据目录（或独立 Docker 数据卷），绑定与当前 1.0.0 不同的本机回环端口（例如 `18000`），并显式指定临时登录密码（账号 `admin`）：
+   - **Docker 方式**：
+     ```bash
+     mkdir -p /tmp/arcreel-v040-upgrade
+     docker run --rm --name arcreel-v040-upgrade \
+       -p 127.0.0.1:18000:1241 \
+       -e AUTH_USERNAME=admin \
+       -e AUTH_PASSWORD=upgrade-temp-pass \
+       -v /tmp/arcreel-v040-upgrade:/app/projects \
+       arcreel/arcreel:0.40.0
+     ```
+   - **源码方式**：将仓库 `v0.40.0` 标签检出至独立临时目录，先安装依赖并构建前端产物（`frontend/dist`），再用干净环境变量启动（隔离数据根与 SQLite 数据库，避免父 shell 中的 `DATABASE_URL`、`AUTH_USERNAME` 或供应商密钥环境变量影响临时实例）：
+     ```bash
+     mkdir -p /tmp/arcreel-v040-upgrade
+     uv sync --frozen && pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
+     env -i PATH="$PATH" HOME="$HOME" \
+       PYTHON_DOTENV_DISABLED=1 \
+       ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade \
+       DATABASE_URL=sqlite+aiosqlite:////tmp/arcreel-v040-upgrade/arcreel.db \
+       AUTH_USERNAME=admin \
+       AUTH_PASSWORD=upgrade-temp-pass \
+       uv run uvicorn server.app:app --host 127.0.0.1 --port 18000
+     ```
+2. **在临时 `v0.40.0` 实例中导入旧 ZIP**：打开 `http://127.0.0.1:18000` 并使用 `admin` / `upgrade-temp-pass` 登录，通过「导入项目」上传旧版 `.zip` 归档，等待 `v0.40.0` 自动完成向 `schema_version = 22` 的迁移，并核对分集、素材与历史版本完整无误。
+3. **重新导出 `v22` ZIP 归档**：在临时 `v0.40.0` 实例中点击项目导出，建议选择「完整归档」（`full`，保留历史版本；若只需当前生效文件可选 `current`），将新生成的 `.zip` 保存到本地。
+4. **导入 1.0.0 并清理临时实例**：停止临时 `v0.40.0` 容器或进程，将新导出的 `v22` `.zip` 归档导入 ArcReel 1.0.0；确认项目在 1.0.0 中正常打开后，再删除 `/tmp/arcreel-v040-upgrade`。
+
+### 1.3 升级前检查清单 {#pre-upgrade-checklist}
 
 1. 完整备份数据根（`projects/`）与数据库（SQLite 的 `arcreel.db` 或 PostgreSQL 转储），详见[备份与恢复](../ops/deployment.md#backup-and-restore)。
-2. 若旧部署曾通过 `CLAUDE_CONFIG_DIR` 将 Claude 会话配置指向自定义目录，升级迁移前请继续保留该环境变量并挂载对应宿主机目录，确保迁移回填程序能定位本地 JSONL 会话文件。
-3. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
+2. 确认当前实例已运行过 `v0.40.0`，数据库处于 `v0.40.0`（`e9a1c3f4d812`）或更新的已知版本，且所有存量项目处于项目结构 `v22`（无待迁移失败记录）。
+3. 若旧部署曾通过 `CLAUDE_CONFIG_DIR` 将 Claude 会话配置指向自定义目录，升级迁移前请继续保留该环境变量并挂载对应宿主机目录，确保迁移回填程序能定位本地 JSONL 会话文件。
+4. 若使用 Docker 部署，对照最新版 `deploy/docker-compose.yml` 补充多引擎状态卷挂载（`claude_data`、`codex_data`、`gemini_data`、`pi_data`），并移除旧版 `seccomp:unconfined`、`apparmor:unconfined` 与 `NET_ADMIN` 配置。
 
 ## 2. 数据库与配置自动迁移 {#database-migration}
 
-启动 1.0.0-rc 后，Alembic 会自动执行一次性升级迁移，不保留旧版 Claude Agent SDK 运行时双栈：
+启动 1.0.0 后，Alembic 会自动执行一次性升级迁移，不保留旧版 Claude Agent SDK 与独立 Agent API 密钥表双栈：
 
-- **100% 保留的数据**：全部项目创作数据、媒体供应商与密钥、对象存储与素材库配置、模型目录、既有项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）。
-- **旧 Agent 凭证自动升级为智能体接入**：原 `agent_anthropic_credentials` 中的配置一次性迁移为新版 Anthropic 协议 `agent_connection`，完整保留主/子/路由模型、系统设置回退值、条目绑定、计价倍率、新会话默认与历史 `agent-<id>` 账单标签；旧表与旧代码路径随即移除。
+- **100% 保留的数据**：全部项目创作数据、内置与自定义供应商凭证、对象存储与素材库配置、模型目录、既有项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）。
+- **统一供应商收敛与 `ArcReel API` 退场**：原 Agent 侧的 API 密钥配置（含旧版 `agent_anthropic_credentials` 与 `1.0.0-rc` 阶段的 `api_key` 智能体接入）会自动迁入对应的内置供应商通道或自定义供应商（与已有生效凭证存在密钥、地址或计费模式冲突时，自动物化为独立自定义供应商，不覆盖既有生效凭证）；已退场的 `ArcReel API` 预设会干净退化为普通自定义供应商，完整保留原显示名、地址、密钥、模型、倍率与计费模式。
+- **全站双平面计费与历史账单可读**：方舟 Agent Plan 等套餐通道的已有内置凭证会自动归入 `subscription` 计费平面（新配置的套餐通道默认倍率为 `1.0`；不计入现金参考花费汇总，改为在套餐平面按目录原价以固定倍率 `1` 展示 API 等价参考估算；迁移不会改写旧版本已显式保存的供应商倍率，如旧实例曾将倍率设为 `0` 且后续在该通道改用按量付费凭证，请在「设置 → 供应商」检查并调回倍率；另若旧版 `ark-agent-plan` 的 Agent API 密钥接入曾保存为 `metered` 且倍率为 `0`，迁移会将其物化为自定义供应商并保留原计费模式与倍率，升级后请同样在「设置 → 供应商」按需改为「套餐 / 订阅」并核对倍率；如在供应商控制台开启超额后付费，超额部分仍由供应商另行出账，见[方舟 Agent Plan 计费说明](./providers.md#capability-matrix)）；迁移在移除旧 API 密钥连接行前会为历史 `agent-<id>` 账单回填非敏感显示名，并将历史裸 `anthropic` 会话调用重标为 `legacy-anthropic` 以区分新内置 `anthropic` 供应商。
+- **直连保留与非默认用户隔离**：既有官方订阅 OAuth 登录与自定义本地 ACP 连接及其 `billing_mode` 均保留在「设置 → ArcReel Agent」；若多用户历史库中存在非默认用户的旧 `api_key` 连接，迁移会跳过跨用户合并并记录告警，随后随 `api_key` 模式退场删除对应旧行（历史账单显示名仍会回填保留，关联会话保持阻断防串用）。请在升级前先行备份数据库与相关密钥，升级后由受影响用户在「设置 → 供应商」重新配置。
 - **LLM Wiki 记忆检索索引自动建立**：已有项目记忆与用户记忆文件保持原位置不变，首次访问或同步时自动刷新 `agent_memory_search_docs` 检索索引（兼容 SQLite 与 PostgreSQL）。
+- **数据库类型统一与回退说明**：1.0.0 移除了数据库中的短 `VARCHAR(N)` 长度上限，并将 JSON 与时间戳列统一为原生 `JSON` 与 UTC `TIMESTAMP WITH TIME ZONE`。升级后若已写入超出旧版 `VARCHAR(N)` 长度的数据，需要回退至 `v0.40.0` 时应直接恢复升级前的数据库备份，不要执行 `alembic downgrade`。
 
 ## 3. 旧版会话的 `legacy_sdk` 只读归档 {#legacy-sdk-archive}
 
-1.0.0-rc 移除了原 Claude SDK JSONL transcript 数据库镜像，不再支持在旧版 SDK 会话上继续发送新消息：
+1.0.0 移除了原 Claude SDK JSONL transcript 数据库镜像，不再支持在旧版 SDK 会话上继续发送新消息：
 
 - 在清理旧 transcript 镜像表前，迁移程序会逐会话完成并校验 `agent_session_event_log` 回填（涵盖数据库模式与本地文件模式历史、子时间线、标题与分支指针）。回填仅扫描当前 `CLAUDE_CONFIG_DIR` 与默认配置路径；若旧部署使用过自定义 `CLAUDE_CONFIG_DIR` 而未继续提供，找不到仅存于旧目录的 JSONL 时可能将会话标为空，导致工作台无法显示其历史。
 - 若某个会话回填校验失败，迁移程序会保留其源记录并标记待检查，绝不静默清空历史对话。
-- 回填校验通过的历史旧版会话在工作台以 `legacy_sdk` 只读归档形态完整展示，可随时回看历史对话与工具结果；如需继续创作，请新建会话并选择任意智能体接入。
+- 回填校验通过的历史旧版会话在工作台以 `legacy_sdk` 只读归档形态完整展示，可随时回看历史对话与工具结果；如需继续创作，请新建会话并选择任意统一供应商文本模型或智能体直连。
 
 ## 4. 项目技能与自定义 `.claude/skills/` 迁移 {#custom-skills-migration}
 
-1.0.0-rc 将项目内置技能与创作指令的单一真相源迁至引擎无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
+1.0.0 将项目内置技能与创作指令的单一真相源迁至引擎无关的 `.agents/skills/` 与 `AGENTS.md`，并为 Claude Code 自动建立单技能相对软链（POSIX）/ NTFS 目录联接（Windows）及 `CLAUDE.md`（`@AGENTS.md`）桥接。
 
 升级打开存量老项目时：
 

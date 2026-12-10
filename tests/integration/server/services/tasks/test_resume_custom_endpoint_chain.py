@@ -52,15 +52,9 @@ from tests.integration.server.services.tasks.video_recovery_support import (
 
 @pytest.fixture(autouse=True)
 def clean_backend_cache():
-    """除清空缓存条目外，同时清空 per-key 锁。
-
-    pytest-asyncio 按测试函数切换独立事件循环，跨测试复用同一缓存 key 时，
-    前一个测试触发过竞争的 ``asyncio.Lock`` 会永久绑定在已关闭的旧循环上，
-    后续测试再次竞争即抛 ``RuntimeError``。清空 locks 不影响被测生产行为。
-    """
-    generation_context.reset_backend_cache_for_tests()
-    yield
-    generation_context.reset_backend_cache_for_tests()
+    """每个用例使用独立的 BackendCache 容器，保证实例与事件循环锁不跨用例泄漏。"""
+    with generation_context.bind_backend_cache():
+        yield
 
 
 @pytest.fixture
@@ -141,7 +135,7 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
             await session.commit()
         await _run_orphan_recovery(session_factory)
         restored = await _load_task_row(session_factory, "T-ce-resume")
-        assert json.loads(restored.result_json) == json.loads(initial.result_json)
+        assert restored.result_json == initial.result_json
 
     async with session_factory() as session:
         call = await session.get(ApiCall, call_id)
@@ -154,7 +148,7 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
 
     row = await _load_task_row(session_factory, "T-ce-resume")
     assert row.status == "succeeded"
-    result = json.loads(row.result_json or "{}")
+    result = row.result_json or {}
     assert result["resource_id"] == "E1S01"
     from lib.artifacts.version_manager import VersionManager
 

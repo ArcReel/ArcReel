@@ -58,20 +58,12 @@ from lib.script.reference_video.execution_checkpoint import (
     stage_provider_media_for_task,
 )
 from lib.script.reference_video.request_projection import ReferenceProjectionBlockedError
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import (
-    characters,
-    end_frames,
-    file_view,
-    files,
-    object_storage,
-    project_trash,
-    projects,
-    scenes,
-    shot_uploads,
-    versions,
-)
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.assets import characters, scenes
+from server.routers.generation import end_frames, shot_uploads
+from server.routers.projects import file_view, files, project_trash, projects, versions
+from server.routers.system import object_storage
 from server.services.tasks import generation_tasks, image_edit_tasks, reference_video_tasks, resume_executor
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (

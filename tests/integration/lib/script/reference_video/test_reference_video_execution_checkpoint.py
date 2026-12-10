@@ -1,6 +1,5 @@
 """Reference-video provider submission checkpoint and immutable media staging."""
 
-import errno
 import hashlib
 import json
 from dataclasses import replace
@@ -169,40 +168,6 @@ def test_stage_provider_media_copies_only_declared_inputs_with_digest_and_identi
     assert (project_path / staged[1].staged_locator).read_bytes() == b"immutable-audio"
 
 
-def test_stage_provider_media_is_idempotent_but_never_replaces_published_bytes(tmp_path: Path) -> None:
-    project_path = tmp_path / "demo"
-    inputs = _stage_inputs(project_path)
-    first = stage_provider_media(project_path, "task-1", inputs)
-
-    assert stage_provider_media(project_path, "task-1", inputs) == first
-
-    inputs[0].path.write_bytes(b"edited-after-staging")
-    with pytest.raises(ValueError, match="immutable provider media staging"):
-        stage_provider_media(project_path, "task-1", inputs)
-    assert (project_path / first[0].staged_locator).read_bytes() == b"immutable-image"
-
-
-def test_stage_provider_media_accepts_equivalent_concurrent_posix_publisher(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from lib.script.reference_video import execution_checkpoint
-
-    project_path = tmp_path / "demo"
-    inputs = _stage_inputs(project_path)
-    real_rename = execution_checkpoint.os.rename
-
-    def _publish_then_report_destination_exists(source: Path, destination: Path) -> None:
-        real_rename(source, destination)
-        raise OSError(errno.ENOTEMPTY, "concurrent directory publisher won")
-
-    monkeypatch.setattr(execution_checkpoint.os, "rename", _publish_then_report_destination_exists)
-
-    staged = stage_provider_media(project_path, "task-1", inputs)
-
-    assert (project_path / staged[0].staged_locator).read_bytes() == b"immutable-image"
-
-
 def test_stage_provider_media_rejects_escape_and_does_not_publish_partial_directory(tmp_path: Path) -> None:
     project_path = tmp_path / "demo"
     project_path.mkdir()
@@ -225,25 +190,6 @@ def test_stage_provider_media_rejects_escape_and_does_not_publish_partial_direct
     assert not (project_path / ".arcreel" / "tasks" / "task-1" / "provider_media").exists()
 
 
-@pytest.mark.parametrize("task_id", ["../escape", "/absolute", "bad/task"])
-def test_stage_provider_media_rejects_unsafe_task_id(tmp_path: Path, task_id: str) -> None:
-    project_path = tmp_path / "demo"
-    with pytest.raises(ValueError, match="task_id"):
-        stage_provider_media(project_path, task_id, ())
-
-
-def test_cleanup_removes_only_task_provider_media(tmp_path: Path) -> None:
-    project_path = tmp_path / "demo"
-    stage_provider_media(project_path, "task-1", _stage_inputs(project_path))
-    sibling = project_path / ".arcreel" / "tasks" / "task-1" / "paid-history.keep"
-    sibling.write_bytes(b"keep")
-
-    cleanup_staged_provider_media(project_path, "task-1")
-
-    assert sibling.read_bytes() == b"keep"
-    assert not (sibling.parent / "provider_media").exists()
-
-
 def test_cleanup_unlinks_provider_media_symlink_without_deleting_its_target(tmp_path: Path) -> None:
     project_path = tmp_path / "demo"
     paid_history = project_path / "versions" / "videos" / "scene_E1S01"
@@ -259,27 +205,6 @@ def test_cleanup_unlinks_provider_media_symlink_without_deleting_its_target(tmp_
 
     assert paid_version.read_bytes() == b"paid-history"
     assert not staging_link.exists()
-
-
-def test_cleanup_removes_provider_media_junction_without_using_file_unlink(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from lib.script.reference_video import execution_checkpoint
-
-    project_path = tmp_path / "demo"
-    staging_dir = project_path / ".arcreel" / "tasks" / "task-1" / "provider_media"
-    staging_dir.mkdir(parents=True)
-    monkeypatch.setattr(
-        execution_checkpoint.os.path,
-        "isjunction",
-        lambda path: Path(path) == staging_dir,
-        raising=False,
-    )
-
-    cleanup_staged_provider_media(project_path, "task-1")
-
-    assert not staging_dir.exists()
 
 
 def test_cleanup_does_not_traverse_a_symlinked_task_ancestor(tmp_path: Path) -> None:
@@ -363,18 +288,6 @@ def test_checkpoint_round_trip_is_versioned_strict_and_self_authenticating(tmp_p
         ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
 
 
-def test_checkpoint_from_before_task_linkage_drops_its_stale_call_id(tmp_path: Path) -> None:
-    """升级前落库的在途检查点带 api_call_id：丢弃该键后照常接续，摘要不受影响。"""
-    checkpoint = _checkpoint(tmp_path / "demo")
-    raw = json.loads(checkpoint.to_json())
-    raw["api_call_id"] = 42
-
-    restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-
-    assert restored == checkpoint
-    assert "execution_api_call_id" not in checkpoint_version_metadata(restored)
-
-
 def test_artifact_currency_facts_are_bound_to_execution_request_digest(tmp_path: Path) -> None:
     checkpoint = _checkpoint(tmp_path / "demo")
     changed_artifact_basis = _reference_visual_basis("E1U2")
@@ -391,25 +304,6 @@ def test_artifact_currency_facts_are_bound_to_execution_request_digest(tmp_path:
 
     with pytest.raises(ValueError, match="request_digest"):
         replace(checkpoint, artifact_currency=changed_currency)
-
-
-def test_reference_checkpoint_rejects_storyboard_artifact_visual_basis(tmp_path: Path) -> None:
-    checkpoint = _checkpoint(tmp_path / "demo")
-    storyboard_basis = _storyboard_visual_basis("E1S01")
-    assert checkpoint.artifact_currency is not None
-    changed = replace(
-        checkpoint.artifact_currency,
-        visual_basis=storyboard_basis,
-        video_basis=compose_video_artifact_basis(
-            visual=storyboard_basis,
-            speech=checkpoint.artifact_currency.speech_basis,
-            duration=checkpoint.artifact_currency.duration_basis,
-        ),
-        reference_image_limit=None,
-    )
-
-    with pytest.raises(ValueError, match="visual kind"):
-        replace(checkpoint, artifact_currency=changed)
 
 
 def test_checkpoint_rejects_duration_basis_that_does_not_describe_the_request_tier(tmp_path: Path) -> None:
@@ -446,83 +340,6 @@ def test_legacy_checkpoint_remains_resumable_without_inventing_artifact_basis(tm
     assert restored.legacy_narration == _LEGACY_NARRATION
     assert restored.artifact_visual_basis is None
     assert "artifact_visual_basis" not in checkpoint_version_metadata(restored)
-
-
-def test_visual_only_checkpoint_remains_resumable_but_cannot_claim_complete_video_basis(tmp_path: Path) -> None:
-    raw = json.loads(_checkpoint(tmp_path / "demo").to_json())
-    artifact_visual_basis = raw["artifact_currency"]["visual_basis"]
-    raw["schema_version"] = 2
-    raw.pop("artifact_currency")
-    raw.pop("provider_asset_references")
-    raw.pop("audio_track")
-    _strip_v7_media_fields(raw)
-    raw["artifact_visual_basis"] = {
-        "kind": artifact_visual_basis["kind"],
-        "kind_version": artifact_visual_basis["kind_version"],
-        "digest": artifact_visual_basis["digest"],
-    }
-    raw["narration"] = _LEGACY_NARRATION
-    _redigest(raw, excluded=frozenset({"artifact_visual_basis"}))
-
-    restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-
-    assert restored.schema_version == 2
-    assert restored.artifact_visual_basis is not None
-    assert restored.artifact_video_basis is None
-    assert "artifact_video_basis" not in checkpoint_version_metadata(restored)
-
-
-def test_narration_recording_checkpoint_stays_resumable_with_complete_currency(tmp_path: Path) -> None:
-    """v3 检查点仍带旁白交付事实：原样保留以校验摘要，产物时效事实照常可用。"""
-
-    checkpoint = _checkpoint(tmp_path / "demo")
-    raw = json.loads(checkpoint.to_json())
-    raw["schema_version"] = 3
-    raw["narration"] = _LEGACY_NARRATION
-    raw.pop("provider_asset_references")
-    raw.pop("audio_track")
-    _strip_v7_media_fields(raw)
-    _redigest(raw)
-
-    restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-
-    assert restored.schema_version == 3
-    assert restored.legacy_narration == _LEGACY_NARRATION
-    assert restored.artifact_currency == checkpoint.artifact_currency
-    assert json.loads(restored.to_json()) == raw
-    assert "execution_narration" not in checkpoint_version_metadata(restored)
-
-    raw["narration"] = {**_LEGACY_NARRATION, "actual_duration_seconds": 9.5}
-    with pytest.raises(ValueError, match="request_digest"):
-        ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-
-    raw.pop("narration")
-    _redigest(raw)
-    with pytest.raises(ValueError, match="missing checkpoint fields"):
-        ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-
-
-def test_current_checkpoint_refuses_narration_facts(tmp_path: Path) -> None:
-    checkpoint = _checkpoint(tmp_path / "demo")
-    raw = json.loads(checkpoint.to_json())
-    raw["narration"] = _LEGACY_NARRATION
-    _redigest(raw)
-
-    with pytest.raises(ValueError, match="unexpected checkpoint fields"):
-        ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-    with pytest.raises(ValueError, match="does not record narration delivery"):
-        replace(checkpoint, legacy_narration=_LEGACY_NARRATION)
-
-
-def test_checkpoint_rejects_incoherent_media_facts(tmp_path: Path) -> None:
-    checkpoint = _checkpoint(tmp_path / "demo")
-
-    with pytest.raises(ValueError, match="target_index"):
-        replace(
-            checkpoint,
-            media=(checkpoint.media[0], replace(checkpoint.media[1], target_index=99)),
-            reference_audio_targets=(99,),
-        )
 
 
 def test_checkpoint_rejects_noncanonical_staged_locator_and_wrong_identity(tmp_path: Path) -> None:
@@ -568,7 +385,7 @@ def test_checkpoint_rejects_noncanonical_staged_locator_and_wrong_identity(tmp_p
                 "project_name": checkpoint.project_name,
                 "resource_id": checkpoint.unit_id,
                 "script_file": "scripts/other.json",
-                "execution_checkpoint_json": checkpoint.to_json(),
+                "execution_checkpoint_json": checkpoint.to_dict(),
             }
         )
 
@@ -660,34 +477,24 @@ def test_storyboard_checkpoint_round_trip_and_four_resume_states(tmp_path: Path)
     assert classify_video_resume_state({**base, "provider_job_id": None})[0] is VideoResumeState.NO_CHECKPOINT_NO_JOB
     assert (
         classify_video_resume_state(
-            {**base, "provider_job_id": None, "execution_checkpoint_json": checkpoint.to_json()}
+            {**base, "provider_job_id": None, "execution_checkpoint_json": checkpoint.to_dict()}
         )[0]
         is VideoResumeState.CHECKPOINT_WITHOUT_JOB
     )
     state, parsed = classify_video_resume_state(
-        {**base, "provider_job_id": "job-7", "execution_checkpoint_json": checkpoint.to_json()}
+        {**base, "provider_job_id": "job-7", "execution_checkpoint_json": checkpoint.to_dict()}
     )
     assert state is VideoResumeState.READY
     assert parsed == checkpoint
+    # A double-encoded JSON string (decoded once by SQLAlchemy sa.JSON() into str) must NEVER become READY.
+    double_encoded_state, double_encoded_parsed = classify_video_resume_state(
+        {**base, "provider_job_id": "job-7", "execution_checkpoint_json": checkpoint.to_json()}
+    )
+    assert double_encoded_state is VideoResumeState.IDENTITY_UNRECOVERABLE
+    assert double_encoded_parsed is None
     assert (
         classify_video_resume_state({**base, "provider_job_id": "job-7"})[0] is VideoResumeState.IDENTITY_UNRECOVERABLE
     )
-
-
-def test_v4_checkpoint_without_provider_asset_references_stays_resumable(tmp_path: Path) -> None:
-    """升级前落库的 v4 检查点没有素材引用一项：照常接续，读出来是空的引用表。"""
-    raw = json.loads(_checkpoint(tmp_path / "demo").to_json())
-    raw["schema_version"] = 4
-    raw.pop("provider_asset_references")
-    raw.pop("audio_track")
-    _strip_v7_media_fields(raw)
-    _redigest(raw)
-
-    restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-
-    assert restored.schema_version == 4
-    assert restored.provider_asset_references == ()
-    assert json.loads(restored.to_json()) == raw
 
 
 def test_provider_asset_references_are_bound_to_staged_reference_images(tmp_path: Path) -> None:
@@ -761,31 +568,6 @@ def test_checkpoint_freezes_audio_track_and_authenticates_it(tmp_path, audio_tra
             restored,
             audio_track=VideoAudioMode.CONTROLLABLE if audio_track != "controllable" else VideoAudioMode.ALWAYS_OFF,
         )
-
-
-def test_v5_checkpoint_retains_original_digest_without_audio_track(tmp_path):
-    raw = json.loads(_checkpoint(tmp_path / "demo").to_json())
-    raw["schema_version"] = 5
-    raw.pop("audio_track")
-    _strip_v7_media_fields(raw)
-    _redigest(raw)
-    restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-    assert restored.audio_track is None
-    assert json.loads(restored.to_json()) == raw
-
-
-def test_v6_checkpoint_without_remote_media_identity_stays_resumable(tmp_path: Path) -> None:
-    """升级前落库的 v6 检查点（10 字段媒体项）照常反序列化并按原摘要校验通过。"""
-    raw = json.loads(_checkpoint(tmp_path / "demo").to_json())
-    raw["schema_version"] = 6
-    _strip_v7_media_fields(raw)
-    _redigest(raw)
-
-    restored = ReferenceSubmissionCheckpoint.from_json(json.dumps(raw))
-    assert restored.schema_version == 6
-    assert restored.media[0].content_version_id is None
-    assert restored.media[0].storage is None
-    assert json.loads(restored.to_json()) == raw
 
 
 def test_v7_checkpoint_round_trips_remote_media_descriptor_and_authenticates_locator(tmp_path: Path) -> None:

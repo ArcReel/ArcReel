@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API } from "@/api";
 import { submitRender } from "@/actions/render";
-import { errMsg } from "@/utils/async";
+import { errMsg, reportNonAbortError } from "@/utils/async";
 import { isTerminalStatus } from "@/types";
 import type { FinalCutStatus, JianyingDraftStatus, RenderKind, RenderOptions, SubtitleMode, TaskItem } from "@/types";
 import type { TimelineNarration } from "@/types/edit-timeline";
@@ -42,6 +42,7 @@ async function findActiveRenderTask(
   projectName: string,
   kind: RenderKind,
   artifact: RenderArtifactView,
+  signal: AbortSignal,
 ): Promise<TaskItem | null> {
   try {
     const pages = await Promise.all(
@@ -59,7 +60,8 @@ async function findActiveRenderTask(
             (!("subtitles" in artifact) || task.payload.subtitles === artifact.subtitles),
         ) ?? null
     );
-  } catch {
+  } catch (err) {
+    reportNonAbortError("render-artifact:list-active-tasks", err, signal);
     return null;
   }
 }
@@ -157,7 +159,7 @@ export function useRenderArtifact(
     void (async () => {
       const loaded = await load(controller.signal);
       if (loaded === null || controller.signal.aborted) return;
-      const active = await findActiveRenderTask(projectName, kind, loaded);
+      const active = await findActiveRenderTask(projectName, kind, loaded, controller.signal);
       if (active === null || controller.signal.aborted) return;
       await follow(() => Promise.resolve(active.task_id), controller.signal);
     })();

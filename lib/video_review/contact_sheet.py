@@ -70,7 +70,7 @@ async def _extract_frames(video_path: Path, indices: list[int]) -> list[Image.Im
     selector = "+".join(f"eq(n\\,{index})" for index in indices)
     scale = f"scale='if(gte(iw,ih),min({_FRAME_EDGE},iw),-2)':'if(gte(iw,ih),-2,min({_FRAME_EDGE},ih))'"
     args = [
-        ffmpeg_executable(),
+        await asyncio.to_thread(ffmpeg_executable),
         "-hide_banner",
         "-nostdin",
         "-nostats",

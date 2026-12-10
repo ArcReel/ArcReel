@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Page } from "@playwright/test";
 import { clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
 import { FIXED_NOW } from "../support/recorded.ts";
@@ -294,7 +296,7 @@ defineRegionScenarios("共享组件：确认阻断项与新增资产", [
       await section.getByRole("heading", { name: "本集新增资产" }).scrollIntoViewIfNeeded();
     },
   },
-]);
+], { spec: "shared-components.spec.ts" });
 
 defineRegionScenarios("共享组件：集页对话框与提示", [
   {
@@ -390,4 +392,4 @@ defineRegionScenarios("共享组件：集页对话框与提示", [
       }
     },
   },
-]);
+], { spec: "shared-components.spec.ts" });

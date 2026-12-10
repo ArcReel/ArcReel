@@ -65,6 +65,7 @@ runs:
             - 'alembic.ini'
             - 'scripts/**'
             - 'agent_runtime_profile/**'
+            - 'evals/**'
             - 'packages/**'
             - 'pyproject.toml'
             - 'uv.lock'

@@ -74,20 +74,53 @@ def library_holder(asset_id: str) -> str:
     return f"{LIBRARY_HOLDER_PREFIX}{asset_id}"
 
 
-_ENTRY_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
+_ENTRY_LOCKS: dict[tuple[int, str], list[Any]] = {}
 
 
-def library_entry_lock(asset_id: str) -> asyncio.Lock:
+class _EntryLock:
+    """Per-entry asyncio.Lock handle that evicts unused entries from ``_ENTRY_LOCKS``."""
+
+    def __init__(self, key: tuple[int, str]) -> None:
+        self._key = key
+
+    def locked(self) -> bool:
+        slot = _ENTRY_LOCKS.get(self._key)
+        return bool(slot[0].locked()) if slot is not None else False
+
+    async def __aenter__(self) -> asyncio.Lock:
+        slot = _ENTRY_LOCKS.get(self._key)
+        if slot is None:
+            slot = [asyncio.Lock(), 0]
+            _ENTRY_LOCKS[self._key] = slot
+        slot[1] += 1
+        try:
+            await slot[0].acquire()
+        except BaseException:
+            slot[1] -= 1
+            if slot[1] == 0 and _ENTRY_LOCKS.get(self._key) is slot:
+                del _ENTRY_LOCKS[self._key]
+            raise
+        return slot[0]
+
+    async def __aexit__(self, *_exc: object) -> None:
+        slot = _ENTRY_LOCKS.get(self._key)
+        if slot is None:
+            return
+        try:
+            slot[0].release()
+        finally:
+            slot[1] -= 1
+            if slot[1] == 0 and _ENTRY_LOCKS.get(self._key) is slot:
+                del _ENTRY_LOCKS[self._key]
+
+
+def library_entry_lock(asset_id: str) -> _EntryLock:
     """同一库条目的换图、覆盖与删除串行进行（单进程部署，见 ADR 0007）。
 
     每次写入在锁内读取条目当前的图片、提交新图，再撤下被它换下的那张；并发的两次换图因此各自撤下真正被换下的图片，
-    不会两次都撤同一张旧图、留下一张已不在条目上却仍持有引用的图片。
+    不会两次都撤同一张旧图、留下一张已不在条目上却仍持有引用的图片。无持有者或等待者时自动从注册表释放。
     """
-    key = (id(asyncio.get_running_loop()), asset_id)
-    lock = _ENTRY_LOCKS.get(key)
-    if lock is None:
-        lock = _ENTRY_LOCKS[key] = asyncio.Lock()
-    return lock
+    return _EntryLock((id(asyncio.get_running_loop()), asset_id))
 
 
 @dataclass(frozen=True)

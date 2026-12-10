@@ -6,8 +6,8 @@ import type { CallType, EpisodeItemRef, UsageRecordStatus, UsageSummary } from "
 import { parseIsoTimestamp } from "@/utils/date-format";
 import { itemIdWithinEpisode } from "@/utils/episode-display";
 import { episodeItemKind, isPositionedItemId, type EpisodeItemKind } from "@/utils/episode-item";
-import { formatElapsedMs } from "@/utils/task-elapsed";
-import type { ElapsedTranslate } from "@/utils/task-elapsed";
+import { formatElapsedMs } from "@/utils/tasks/task-elapsed";
+import type { ElapsedTranslate } from "@/utils/tasks/task-elapsed";
 
 export const MEDIA_META: Record<
   CallType,

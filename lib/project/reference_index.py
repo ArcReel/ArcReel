@@ -366,7 +366,7 @@ class ReferenceIndex:
 
     def _index_manifest(self, project_dir: Path) -> None:
         for key, entry in ProjectArtifactManifestAdapter(project_dir).snapshot_entries().items():
-            owner, role = _manifest_owner(key.kind, key.components, self._item_episodes)
+            owner, role = _manifest_owner(key.kind, key.components)
             self._mark(entry.artifact_path, role, owner)
             if key.kind in {ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_JIANYING_DRAFT}:
                 path = PurePosixPath(entry.artifact_path)
@@ -434,9 +434,7 @@ def _ledger(project: Mapping[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _manifest_owner(
-    kind: ArtifactKind, components: tuple[str | int, ...], item_episodes: Mapping[str, int]
-) -> tuple[FileOwner | None, FileRole]:
+def _manifest_owner(kind: ArtifactKind, components: tuple[str | int, ...]) -> tuple[FileOwner | None, FileRole]:
     if kind is ArtifactKind.ASSET_SHEET:
         return FileOwner("asset", id=str(components[1]), asset_type=str(components[0])), FileRole.REFERENCED
     if kind is ArtifactKind.PROJECT_BGM:

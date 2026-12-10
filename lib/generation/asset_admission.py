@@ -1,6 +1,5 @@
 """Project asset admission and occupancy (ADR 0126)."""
 
-import json
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
@@ -110,8 +109,8 @@ async def require_asset_idle(
     for task_project, task_id, kind, resource_type, resource_id, legacy_payload in await session.execute(query):
         if task_project.strip() != project_name:
             continue
-        if legacy_payload:
-            resource_type = json.loads(legacy_payload).get("resource_type")
+        if isinstance(legacy_payload, dict):
+            resource_type = legacy_payload.get("resource_type")
         active = asset_task_target(kind, resource_type, resource_id)
         if active is None or not target.overlaps(active):
             continue

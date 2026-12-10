@@ -1,7 +1,7 @@
 """成片工具的声明：把剪辑时间线渲染成成片。"""
 
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
-from server.media_tools.final_cuts import (
+from server.services.presentation.final_cuts import (
     RenderFinalCutRequest,
     final_cut_projection,
     final_cut_summary,

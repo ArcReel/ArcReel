@@ -54,5 +54,5 @@ ArcReel 的创作 Agent（内嵌 ArcReel Agent 与通过 `/mcp` 接入的外部 
 
 ## Consequences
 
-- 镜像到 `ArcReel/skills` 的共享技能严禁出现内嵌专属 `.claude/` 路径，所有跨文件引用使用可移植相对路径，由 `tests/unit/test_distributed_skills.py` 与 `scripts/lint_agent_runtime_profile.py` 机械守护。
+- 镜像到 `ArcReel/skills` 的共享技能严禁出现内嵌专属 `.claude/` 路径，所有跨文件引用使用可移植相对路径，外部分发目录的路径禁令与链接可达性由 `tests/unit/test_distributed_skills.py` 守护；`scripts/lint_agent_runtime_profile.py` 另行校验内嵌 profile 按创作类型物化后的 Markdown 指针可达性。
 - `adapt-custom-endpoint` 仍经 [ADR 0069](0069-embedded-agent-http-api-access.md) 与 `.arcreel/settings.json` 服务低频自定义端点适配；其余项目创作主链路全部收归双宿主正式 MCP 工具。

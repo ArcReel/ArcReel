@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CatalogEntryPicker } from "@/components/shared/CatalogEntryPicker";
+import { CatalogEntryPicker } from "@/components/shared/model-config/CatalogEntryPicker";
 import type {
   CapabilityKey,
   CatalogEntryHit,
@@ -28,10 +28,12 @@ import type {
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
+import { FactField } from "./FactField";
 import { ManualEntryDialog } from "./ManualEntryDialog";
 import { capabilityValueText, withoutDroppedResolutions } from "./capabilityValues";
-import { CapabilityValueEditor } from "./ProviderCapabilityOverrides";
 import { PriceEditor } from "./price-editor/PriceEditor";
+
+export { FactField };
 import { isPriceTableValid, priceTableOf, type PriceTable } from "./price-editor/priceTable";
 import { MEDIA_LABEL_KEY } from "./providerModelDisplay";
 import { EDITABLE_FACTS, providerNames, type EntryDraft } from "./providerModelEntry";
@@ -309,41 +311,6 @@ function EntryPrice({
         official={entry.official ? priceTableOf(entry.official.price) : null}
       />
     </section>
-  );
-}
-
-export interface FactFieldProps {
-  dimension: CapabilityKey;
-  value: unknown;
-  resolutions: string[];
-  onChange: (next: unknown) => void;
-  validityKey: string;
-  onValidityChange: (key: string, valid: boolean) => void;
-  official: ReactNode;
-}
-
-export function FactField({ dimension, value, resolutions, onChange, validityKey, onValidityChange, official }: FactFieldProps) {
-  const { t } = useTranslation("dashboard");
-  const [seen, setSeen] = useState({ value, generation: 0 });
-  if (!sameJson(seen.value, value)) setSeen({ value, generation: seen.generation + 1 });
-  const generation = seen.generation;
-
-  const label = t(`pm_cap_${dimension}`);
-  return (
-    <FieldRow label={label} group hint={official}>
-      <CapabilityValueEditor
-        key={generation}
-        dimension={dimension}
-        label={label}
-        value={value}
-        resolutions={resolutions}
-        onChange={(next) => {
-          setSeen((prev) => ({ ...prev, value: next }));
-          onChange(next);
-        }}
-        onValidityChange={(valid) => onValidityChange(validityKey, valid)}
-      />
-    </FieldRow>
   );
 }
 

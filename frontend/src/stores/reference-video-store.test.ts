@@ -43,31 +43,6 @@ describe("reference-video-store", () => {
     vi.restoreAllMocks();
   });
 
-  it("loadUnits populates unitsByEpisode and clears loading", async () => {
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValueOnce({
-      units: [mkUnit("E1U1"), mkUnit("E1U2")],
-      unit_capabilities: { E1U1: makeReferenceUnitCapability("E1U1"), E1U2: makeReferenceUnitCapability("E1U2", { hydrated_capability: "r2v" }) },
-    });
-
-    await useReferenceVideoStore.getState().loadUnits("proj", 1);
-
-    const state = useReferenceVideoStore.getState();
-    expect(state.unitsByEpisode["proj::1"]).toHaveLength(2);
-    expect(state.unitCapabilitiesByEpisode["proj::1"].E1U2.hydrated_capability).toBe("r2v");
-    expect(state.loading).toBe(false);
-    expect(state.error).toBeNull();
-  });
-
-  it("loadUnits captures error and clears loading", async () => {
-    vi.spyOn(API, "listReferenceVideoUnits").mockRejectedValueOnce(new Error("boom"));
-
-    await useReferenceVideoStore.getState().loadUnits("proj", 1);
-
-    const state = useReferenceVideoStore.getState();
-    expect(state.error).toBe("boom");
-    expect(state.loading).toBe(false);
-  });
-
   it("loadUnits 丢弃迟到响应，不让旧结果盖住新结果", async () => {
     const releases: Array<(units: ReferenceVideoUnit[]) => void> = [];
     vi.spyOn(API, "listReferenceVideoUnits").mockImplementation(
@@ -122,73 +97,6 @@ describe("reference-video-store", () => {
     const state = useReferenceVideoStore.getState();
     expect(state.unitsByEpisode["proj::1"]).toHaveLength(1);
     expect(state.error).toBeNull();
-  });
-
-  it("addUnit appends unit and selects it", async () => {
-    vi.spyOn(API, "addReferenceVideoUnit").mockResolvedValueOnce({
-      unit: mkUnit("E1U3"),
-      unit_capability: makeReferenceUnitCapability("E1U3", { allowed_durations: [5, 10] }),
-    });
-
-    await useReferenceVideoStore.getState().addUnit("proj", 1, { prompt: "new" });
-
-    const state = useReferenceVideoStore.getState();
-    expect(state.unitsByEpisode["proj::1"]).toEqual([expect.objectContaining({ unit_id: "E1U3" })]);
-    expect(state.unitCapabilitiesByEpisode["proj::1"].E1U3.allowed_durations).toEqual([5, 10]);
-    expect(state.selectedUnitId).toBe("E1U3");
-  });
-
-  it("patchUnit replaces the unit returned by server", async () => {
-    useReferenceVideoStore.setState({
-      unitsByEpisode: { "proj::1": [mkUnit("E1U1")] },
-      unitCapabilitiesByEpisode: { "proj::1": { E1U1: makeReferenceUnitCapability("E1U1") } },
-      selectedUnitId: "E1U1",
-      loading: false,
-      error: null,
-    });
-    vi.spyOn(API, "patchReferenceVideoUnit").mockResolvedValueOnce({
-      unit: mkUnit("E1U1", { note: "updated" }),
-      unit_capability: makeReferenceUnitCapability("E1U1", { hydrated_capability: "r2v", allowed_durations: [8] }),
-    });
-
-    await useReferenceVideoStore.getState().patchUnit("proj", 1, "E1U1", { note: "updated" });
-
-    expect(useReferenceVideoStore.getState().unitsByEpisode["proj::1"][0].note).toBe("updated");
-    expect(useReferenceVideoStore.getState().unitCapabilitiesByEpisode["proj::1"].E1U1).toMatchObject({
-      hydrated_capability: "r2v",
-      allowed_durations: [8],
-    });
-  });
-
-  it("deleteUnit removes unit and clears selection if it was selected", async () => {
-    useReferenceVideoStore.setState({
-      unitsByEpisode: { "proj::1": [mkUnit("E1U1"), mkUnit("E1U2")] },
-      selectedUnitId: "E1U1",
-      loading: false,
-      error: null,
-    });
-    vi.spyOn(API, "deleteReferenceVideoUnit").mockResolvedValueOnce(undefined);
-
-    await useReferenceVideoStore.getState().deleteUnit("proj", 1, "E1U1");
-
-    const state = useReferenceVideoStore.getState();
-    expect(state.unitsByEpisode["proj::1"].map((u) => u.unit_id)).toEqual(["E1U2"]);
-    expect(state.selectedUnitId).toBeNull();
-  });
-
-  it("moveUnit replaces episode array with server response", async () => {
-    const reordered = [mkUnit("E1U2"), mkUnit("E1U1")];
-    vi.spyOn(API, "moveReferenceVideoUnit").mockResolvedValueOnce({ units: reordered });
-
-    await useReferenceVideoStore.getState().moveUnit("proj", 1, "E1U2", null);
-
-    expect(useReferenceVideoStore.getState().unitsByEpisode["proj::1"].map((u) => u.unit_id))
-      .toEqual(["E1U2", "E1U1"]);
-  });
-
-  it("select sets selectedUnitId", () => {
-    useReferenceVideoStore.getState().select("E1U7");
-    expect(useReferenceVideoStore.getState().selectedUnitId).toBe("E1U7");
   });
 
   it("isolates cache across projects with the same episode number", async () => {

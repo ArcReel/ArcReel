@@ -3,7 +3,7 @@
 模型清单与官方收录模型的全部字段来自目录查询；本地只在内置供应商模型表里记启用状态与用户添加的模型。
 官方收录的模型没有状态行时，条目未下线即为启用。已下线的模型无论启用与否都不作候选（:func:`disabled_builtin_models`），
 仍在供应商模型列表里显示状态。写入后由调用方提交事务，再把用户添加的模型重新装入目录查询
-（``server.routers.provider_models.reload_user_added_models``）。
+（``server.routers.providers.provider_models.reload_user_added_models``）。
 """
 
 from dataclasses import dataclass

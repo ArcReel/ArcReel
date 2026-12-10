@@ -43,6 +43,53 @@ down_revision: str | Sequence[str] | None = "e5f3b9a8c412"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# Freeze the application-owned UTC columns at e5f3b9a8c412 so replay is independent of future ORM changes.
+_UTC_COLUMNS = {
+    "agent_connections": ("created_at", "updated_at"),
+    "agent_memory_search_docs": ("updated_at",),
+    "agent_session_event_log": ("created_at", "updated_at"),
+    "agent_session_user_message_links": ("created_at", "updated_at"),
+    "agent_sessions": ("created_at", "updated_at"),
+    "agent_wakeup_deliveries": ("dispatched_at", "acknowledged_at", "suppressed_at", "created_at", "updated_at"),
+    "api_calls": ("started_at", "finished_at", "created_at", "updated_at"),
+    "api_keys": ("expires_at", "last_used_at", "created_at", "updated_at"),
+    "asset_derivatives": ("created_at", "updated_at"),
+    "asset_library_account": ("created_at", "updated_at"),
+    "asset_library_binding": ("confirmed_at", "created_at", "updated_at"),
+    "assets": ("created_at", "updated_at"),
+    "batches": ("created_at",),
+    "builtin_provider_model": ("created_at", "updated_at"),
+    "catalog_official_sync": ("last_success_at", "created_at", "updated_at"),
+    "catalog_user_entry": ("created_at", "updated_at"),
+    "custom_endpoint": ("created_at", "updated_at"),
+    "custom_provider": ("created_at", "updated_at"),
+    "custom_provider_model": ("created_at", "updated_at"),
+    "external_image_lease": (
+        "signed_at",
+        "expires_at",
+        "outcome_at",
+        "next_attempt_at",
+        "cleaned_at",
+        "created_at",
+        "updated_at",
+    ),
+    "market_installation": ("installed_at",),
+    "market_source": ("fetched_at", "created_at", "updated_at"),
+    "market_submission": ("submitted_at",),
+    "mcp_servers": ("created_at", "updated_at"),
+    "object_storage_connection": ("created_at", "updated_at"),
+    "object_storage_formal_object": ("next_attempt_at", "deleted_at", "created_at", "updated_at"),
+    "object_storage_formal_object_ref": ("created_at", "updated_at"),
+    "object_storage_relay_object": ("url_expires_at", "next_attempt_at", "deleted_at", "created_at", "updated_at"),
+    "provider_asset_link": ("unlinked_at", "submitted_at", "settled_at", "next_check_at", "created_at", "updated_at"),
+    "provider_config": ("updated_at",),
+    "provider_credential": ("created_at", "updated_at"),
+    "system_setting": ("updated_at",),
+    "tasks": ("queued_at", "started_at", "finished_at", "updated_at"),
+    "users": ("created_at", "updated_at"),
+    "worker_lease": ("updated_at",),
+}
+
 _DEFAULT_USER_ID = "default"
 _VALID_PROTOCOLS = frozenset({"anthropic", "openai_responses", "openai_chat", "gemini"})
 _PROTOCOL_DEFAULT_ENGINE = {
@@ -522,7 +569,8 @@ def _ensure_sqlite_ddl_transaction(bind: sa.Connection) -> None:
     if bind.dialect.name != "sqlite":
         return
     raw = getattr(bind.connection, "dbapi_connection", None)
-    if raw is not None and not getattr(raw, "in_transaction", False):
+    inner = getattr(raw, "_connection", None)
+    if raw is not None and not getattr(raw, "in_transaction", False) and not getattr(inner, "in_transaction", False):
         bind.exec_driver_sql("BEGIN")
 
 
@@ -541,10 +589,33 @@ def _effective_builtin_multiplier(bind: sa.Connection, provider_id: str) -> floa
     return 1.0
 
 
+def _normalize_postgres_utc_columns(bind: sa.Connection) -> None:
+    """Older installations stored UTC wall times in timestamp without time zone columns."""
+    drifted = bind.execute(
+        sa.text(
+            "SELECT table_schema, table_name, column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND data_type = 'timestamp without time zone' "
+            "ORDER BY table_name, ordinal_position"
+        )
+    )
+    for schema, table, column in drifted:
+        if column in _UTC_COLUMNS.get(table, ()):
+            quoted_column = bind.dialect.identifier_preparer.quote(column)
+            op.alter_column(
+                table,
+                column,
+                schema=schema,
+                type_=sa.DateTime(timezone=True),
+                postgresql_using=f"{quoted_column} AT TIME ZONE 'UTC'",
+            )
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     now = datetime.now(UTC)
 
+    if bind.dialect.name == "postgresql":
+        _normalize_postgres_utc_columns(bind)
     _ensure_sqlite_ddl_transaction(bind)
 
     op.add_column(

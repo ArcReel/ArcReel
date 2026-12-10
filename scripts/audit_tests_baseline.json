@@ -1,0 +1,6 @@
+{
+  "comment": "只减不增历史存量基线（Wave 2 #4413 清退）：仅涵盖 PRIVATE-PATCH 与 INTEG-CORE-MOCK；禁止新增条目或调大计数，已修复条目必须同步删减（否则触发 BASELINE-STALE / BASELINE-GROWTH）。",
+  "entries": {
+    "PRIVATE-PATCH tests/integration/server/services/project/test_script_review.py::svc._resolve_supported_durations": 1
+  }
+}

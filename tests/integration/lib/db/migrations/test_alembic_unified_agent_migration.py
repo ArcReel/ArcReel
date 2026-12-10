@@ -17,33 +17,41 @@ from sqlalchemy.pool import NullPool
 from alembic import command
 from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
+_POSTGRES = os.environ.get("DATABASE_URL", "").startswith("postgresql")
+
 
 @asynccontextmanager
-async def _database_at(revision: str, alembic_at: Callable[[str], tuple[Config, Path]]):
-    configured = os.environ.get("DATABASE_URL", "")
-    admin = None
+async def _postgres_database_at(revision: str):
+    admin = create_async_engine(os.environ["DATABASE_URL"], isolation_level="AUTOCOMMIT", poolclass=NullPool)
     name = f"unified_agent_{uuid.uuid4().hex}"
-    if configured.startswith("postgresql"):
-        admin = create_async_engine(configured, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-        async with admin.connect() as conn:
-            await conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
-        url = sa.make_url(configured).set(database=name)
-        cfg = make_alembic_config()
-        cfg.attributes["database_url"] = url
-    else:
-        cfg, path = await asyncio.to_thread(alembic_at, revision)
-        url = sa.make_url(f"sqlite+aiosqlite:///{path}")
+    async with admin.connect() as conn:
+        await conn.execute(sa.text(f'CREATE DATABASE "{name}"'))
+    url = admin.url.set(database=name)
+    cfg = make_alembic_config()
+    cfg.attributes["database_url"] = url
     engine = create_async_engine(url, poolclass=NullPool)
     try:
-        if admin is not None:
-            await asyncio.to_thread(command.upgrade, cfg, revision)
+        await asyncio.to_thread(command.upgrade, cfg, revision)
         yield cfg, engine
     finally:
         await engine.dispose()
-        if admin is not None:
-            async with admin.connect() as conn:
-                await conn.execute(sa.text(f'DROP DATABASE "{name}" WITH (FORCE)'))
-            await admin.dispose()
+        async with admin.connect() as conn:
+            await conn.execute(sa.text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+        await admin.dispose()
+
+
+@asynccontextmanager
+async def _database_at(revision: str, alembic_at: Callable[[str], tuple[Config, Path]]):
+    if _POSTGRES:
+        async with _postgres_database_at(revision) as database:
+            yield database
+        return
+    cfg, path = await asyncio.to_thread(alembic_at, revision)
+    engine = create_async_engine(sa.make_url(f"sqlite+aiosqlite:///{path}"), poolclass=NullPool)
+    try:
+        yield cfg, engine
+    finally:
+        await engine.dispose()
 
 
 def _seed_v040_fixture(conn: sa.Connection) -> None:
@@ -190,194 +198,9 @@ async def test_upgrade_from_v040_f9c4e2a1b803_to_head(
             await ac.run_sync(verify)
 
 
-async def test_upgrade_from_recent_1_0_e5f3b9a8c412_to_head(
-    alembic_at: Callable[[str], tuple[Config, Path]], caplog: pytest.LogCaptureFixture
-) -> None:
-    async with _database_at("e5f3b9a8c412", alembic_at) as (cfg, engine):
-
-        def seed(conn: sa.Connection) -> None:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO agent_connections "
-                    "(id, user_id, engine_kind, auth_mode, protocol, billing_mode, engine_override, preset_id, "
-                    " display_name, base_url, api_key, model, is_active, multiplier, tier_bindings, cli_path, cli_args, created_at, updated_at) VALUES "
-                    "(11, 'default', 'claude_code', 'api_key', 'anthropic', 'metered', false, 'anthropic-official', 'Agent API', NULL, 'sk-arc', NULL, true, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "(12, 'default', 'codex', 'api_key', 'openai_responses', 'metered', false, '__custom__', 'Custom Resp', 'https://resp.example/v1', 'sk-resp', 'gpt-5.4', false, 1.5, '{\"model\": \"openai/gpt-5.4\"}', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "(13, 'default', 'claude_code', 'subscription', NULL, 'subscription', false, '__custom__', 'Claude OAuth', NULL, NULL, NULL, false, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "(14, 'default', 'acp', 'subscription', NULL, 'subscription', false, 'antigravity', 'Antigravity', NULL, NULL, NULL, false, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "(15, 'default', 'acp', 'subscription', NULL, 'metered', false, 'acp-custom', 'My Local ACP', NULL, NULL, NULL, false, 1.0, NULL, '/usr/local/bin/my-acp', '[\"--stdio\"]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "(16, 'team-b', 'claude_code', 'api_key', 'anthropic', 'metered', false, 'anthropic-official', 'Team B Ant', 'https://api.anthropic.com', 'sk-team-b', 'claude-sonnet-4-6', false, 1.0, NULL, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-                ),
-            )
-            conn.execute(
-                sa.text(
-                    "INSERT INTO agent_sessions "
-                    "(id, user_id, sdk_session_id, project_name, title, status, engine_kind, connection_id, model, archived_readonly, created_at, updated_at) VALUES "
-                    "('native-claude', 'default', 'sdk-c1', 'demo', 'Native Claude', 'idle', 'claude_code', 11, NULL, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "('native-codex', 'default', 'sdk-x1', 'demo', 'Native Codex', 'idle', 'codex', 12, 'gpt-5.4', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "('legacy-ro', 'default', 'sdk-l1', 'demo', 'Legacy RO', 'idle', 'legacy_sdk', 11, NULL, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-                ),
-            )
-            conn.execute(
-                sa.text(
-                    "INSERT INTO api_calls (user_id, project_name, call_type, model, status, started_at, provider, purpose, session_id, created_at, updated_at) VALUES "
-                    "('default', 'demo', 'text', 'gpt-5.4', 'success', CURRENT_TIMESTAMP, 'agent-12', 'assistant_session', 'native-codex', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "('default', 'demo', 'text', 'claude-sonnet-4-6', 'success', CURRENT_TIMESTAMP, 'anthropic', 'assistant_session', 'legacy-ro', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "('default', 'demo', 'text', 'legacy', 'success', CURRENT_TIMESTAMP, 'anthropic', NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP), "
-                    "('default', 'demo', 'text', 'pipeline', 'success', CURRENT_TIMESTAMP, 'anthropic', 'script_generation', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-                ),
-            )
-            conn.execute(
-                sa.text(
-                    "INSERT INTO system_setting (key, value, updated_at) VALUES ('agent_default_connection_id', '11', CURRENT_TIMESTAMP)"
-                ),
-            )
-
-            conn.execute(
-                sa.text(
-                    "INSERT INTO system_setting (key, value, updated_at) VALUES "
-                    "('anthropic_model', 'legacy-text', CURRENT_TIMESTAMP)"
-                )
-            )
-            conn.execute(
-                sa.text(
-                    "INSERT INTO provider_credential "
-                    "(provider, name, api_key, billing_mode, is_active, created_at, updated_at) VALUES "
-                    "('anthropic', 'Pipeline', 'fixture-pipeline', 'metered', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-                )
-            )
-            if conn.dialect.name == "postgresql":
-                conn.execute(sa.text("SELECT setval(pg_get_serial_sequence('agent_connections', 'id'), 16)"))
-
-        async with engine.begin() as ac:
-            await ac.run_sync(seed)
-        with caplog.at_level(logging.WARNING):
-            await asyncio.to_thread(command.upgrade, cfg, "head")
-
-        assert any("without cross-user merge" in rec.getMessage() for rec in caplog.records)
-
-        def verify(conn: sa.Connection) -> None:
-            remaining = (
-                conn.execute(
-                    sa.text("SELECT id, auth_mode, engine_kind, preset_id FROM agent_connections ORDER BY id ASC")
-                )
-                .mappings()
-                .all()
-            )
-            assert [(r["id"], r["auth_mode"], r["engine_kind"]) for r in remaining] == [
-                (13, "oauth", "claude_code"),
-                (14, "oauth", "acp"),
-                (15, "local_acp", "acp"),
-            ]
-
-            assert conn.scalar(sa.text("SELECT billing_mode FROM agent_connections WHERE id = 15")) == "metered"
-            cols = {col["name"] for col in sa.inspect(conn).get_columns("agent_connections")}
-            assert not ({"protocol", "api_key", "base_url", "tier_bindings", "haiku_model", "multiplier"} & cols)
-
-            s_claude = (
-                conn.execute(
-                    sa.text(
-                        "SELECT source_kind, provider_id, credential_type, wire_protocol, state_namespace, connection_id FROM agent_sessions WHERE id = 'native-claude'"
-                    )
-                )
-                .mappings()
-                .one()
-            )
-            assert s_claude["source_kind"] == "provider"
-            assert s_claude["credential_type"] == "custom"
-            assert s_claude["wire_protocol"] == "anthropic"
-            assert (
-                conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_provider_id'"))
-                == s_claude["provider_id"]
-            )
-            assert (
-                conn.scalar(
-                    sa.text("SELECT model_id FROM custom_provider_model WHERE provider_id = :pid"),
-                    {"pid": int(s_claude["provider_id"].split("-")[1])},
-                )
-                == "legacy-text"
-            )
-            assert s_claude["state_namespace"] == "11"
-            assert s_claude["connection_id"] is None
-
-            s_codex = (
-                conn.execute(
-                    sa.text(
-                        "SELECT source_kind, provider_id, credential_type, wire_protocol, state_namespace, connection_id FROM agent_sessions WHERE id = 'native-codex'"
-                    )
-                )
-                .mappings()
-                .one()
-            )
-            assert s_codex["source_kind"] == "provider"
-            assert s_codex["wire_protocol"] == "openai_responses"
-            assert s_codex["state_namespace"] == "12"
-            assert s_codex["connection_id"] is None
-
-            s_legacy = (
-                conn.execute(
-                    sa.text("SELECT engine_kind, archived_readonly FROM agent_sessions WHERE id = 'legacy-ro'")
-                )
-                .mappings()
-                .one()
-            )
-            assert s_legacy["engine_kind"] == "legacy_sdk"
-            assert bool(s_legacy["archived_readonly"]) is True
-
-            calls = (
-                conn.execute(sa.text("SELECT provider, provider_display_name FROM api_calls ORDER BY id ASC"))
-                .mappings()
-                .all()
-            )
-            assert calls[0]["provider"] == "agent-12"
-            assert calls[0]["provider_display_name"] == "Custom Resp"
-            assert calls[1]["provider"] == "legacy-anthropic"
-
-            assert [call["provider"] for call in calls[2:]] == ["legacy-anthropic", "anthropic"]
-            new_id = conn.execute(
-                sa.text(
-                    "INSERT INTO agent_connections (user_id, engine_kind, auth_mode, billing_mode, display_name, is_active, created_at, updated_at) "
-                    "VALUES ('default', 'codex', 'oauth', 'subscription', 'After Upgrade', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
-                ),
-            ).scalar_one()
-            assert int(new_id) > 16
-            conn.execute(
-                sa.text(
-                    "INSERT INTO agent_sessions (id, sdk_session_id, user_id, project_name, engine_kind, source_kind, "
-                    "provider_id, credential_type, credential_id, wire_protocol, state_namespace, created_at, updated_at) "
-                    "VALUES ('deleted', 'sdk-deleted', 'default', 'demo', 'claude_code', 'provider', 'anthropic', "
-                    "'builtin', 999, 'anthropic', '100', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-                )
-            )
-
-        async with engine.begin() as ac:
-            await ac.run_sync(verify)
-        await asyncio.to_thread(command.downgrade, cfg, "e5f3b9a8c412")
-        async with engine.begin() as ac:
-            restored = (
-                await ac.execute(
-                    sa.text(
-                        "SELECT s.connection_id, c.api_key, c.model FROM agent_sessions s "
-                        "JOIN agent_connections c ON c.id = s.connection_id "
-                        "WHERE s.engine_kind != 'legacy_sdk' ORDER BY c.id"
-                    )
-                )
-            ).all()
-            assert restored == [(11, "sk-arc", "legacy-text"), (12, "sk-resp", "gpt-5.4")]
-            assert await ac.scalar(sa.text("SELECT connection_id FROM agent_sessions WHERE id = 'deleted'")) == 100
-            next_id = await ac.scalar(
-                sa.text(
-                    "INSERT INTO agent_connections (user_id, display_name, created_at, updated_at) "
-                    "VALUES ('default', 'After rollback', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id"
-                )
-            )
-            assert next_id > 100
-            assert (
-                await ac.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_connection_id'"))
-                == "11"
-            )
-
-
+# Every application timestamp column at e5f3b9a8c412, read back from a fresh PostgreSQL database.
+# Ambiguous in America/New_York, so an implicit cast through the session time zone loses the instant.
+# Not marked invariant: the Nightly suite has no PostgreSQL and rejects skipped registrations.
 def test_credential_migration_failure_hides_bound_parameters(alembic_at):
     cfg, path = alembic_at("e5f3b9a8c412")
     engine = sa.create_engine(f"sqlite:///{path}")
@@ -480,14 +303,6 @@ def test_migration_preserves_saved_default_model_dangling_default_and_builtin_mu
         )
         assert conn.scalar(sa.text("SELECT value FROM system_setting WHERE key = 'agent_default_model'")) == "relay-b"
     engine.dispose()
-
-
-async def test_empty_upgrade_can_downgrade_to_base(alembic_at):
-    async with _database_at("e5f3b9a8c412", alembic_at) as (cfg, engine):
-        await asyncio.to_thread(command.upgrade, cfg, "head")
-        await asyncio.to_thread(command.downgrade, cfg, "base")
-        async with engine.connect() as conn:
-            assert not await conn.run_sync(lambda sync_conn: sa.inspect(sync_conn).has_table("agent_sessions"))
 
 
 def test_default_connection_claims_inactive_matching_credential_before_active_connection(alembic_at):

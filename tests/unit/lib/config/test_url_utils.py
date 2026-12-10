@@ -5,7 +5,11 @@ import pytest
 from lib.config.url_utils import (
     InvalidAnthropicBaseUrlError,
     anthropic_endpoint_url,
+    ensure_google_base_url,
+    ensure_openai_base_url,
+    is_official_openai_base_url,
     normalize_anthropic_base_url,
+    normalize_base_url,
     strip_base_url_version,
     validate_anthropic_base_url,
 )
@@ -98,3 +102,78 @@ class TestAnthropicEndpointUrl:
 )
 def test_strip_version_rule_only_strips_ascii_version_suffix(base_url: str, expected: str):
     assert strip_base_url_version(base_url) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, True),
+        ("", True),
+        ("   ", True),
+        ("https://api.openai.com/v1", True),
+        ("https://API.OPENAI.COM/v1/", True),
+        ("https://api.openai.com:443/v1", True),
+        ("https://vllm.internal:8000/v1", False),
+        ("https://relay.example.com/v1", False),
+        ("api.openai.com/v1", False),
+    ],
+)
+def test_is_official_openai_base_url_ignores_env(monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: bool):
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example.com/v1")
+    assert is_official_openai_base_url(raw) is expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, None),
+        ("", None),
+        ("   ", None),
+        ("https://proxy.example.com/v1", "https://proxy.example.com/v1/"),
+        ("https://proxy.example.com/v1/", "https://proxy.example.com/v1/"),
+        ("  https://proxy.example.com/v1  ", "https://proxy.example.com/v1/"),
+        ("https://example.com", "https://example.com/"),
+    ],
+)
+def test_normalize_base_url(raw: str | None, expected: str | None):
+    assert normalize_base_url(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, None),
+        ("", ""),
+        ("https://api.example.com", "https://api.example.com/v1"),
+        ("https://proxy.example.com/api", "https://proxy.example.com/api/v1"),
+        ("https://api.example.com/v1", "https://api.example.com/v1"),
+        ("https://api.example.com/v2", "https://api.example.com/v2"),
+        ("https://api.example.com/", "https://api.example.com/v1"),
+        ("https://api.example.com/v1/", "https://api.example.com/v1"),
+        ("  https://api.example.com  ", "https://api.example.com/v1"),
+        ("https://new.xiaoweiliang.cn", "https://new.xiaoweiliang.cn/v1"),
+        ("https://new.xiaoweiliang.cn/v1", "https://new.xiaoweiliang.cn/v1"),
+    ],
+)
+def test_ensure_openai_base_url(raw: str | None, expected: str | None):
+    assert ensure_openai_base_url(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, None),
+        ("", None),
+        ("https://sub2api.pollochen.com", "https://sub2api.pollochen.com/"),
+        ("https://sub2api.pollochen.com/v1beta", "https://sub2api.pollochen.com/"),
+        ("https://sub2api.pollochen.com/v1", "https://sub2api.pollochen.com/"),
+        ("https://sub2api.pollochen.com/v1alpha", "https://sub2api.pollochen.com/"),
+        ("https://sub2api.pollochen.com/v1beta/", "https://sub2api.pollochen.com/"),
+        ("https://proxy.example.com/api", "https://proxy.example.com/api/"),
+        ("  https://sub2api.pollochen.com  ", "https://sub2api.pollochen.com/"),
+        ("https://generativelanguage.googleapis.com", "https://generativelanguage.googleapis.com/"),
+        ("https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/"),
+    ],
+)
+def test_ensure_google_base_url(raw: str | None, expected: str | None):
+    assert ensure_google_base_url(raw) == expected

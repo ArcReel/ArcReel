@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "r
 import { useLocation } from "wouter";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
-import { ArchiveDiagnosticsDialog } from "@/components/shared/ArchiveDiagnosticsDialog";
+import { ArchiveDiagnosticsDialog } from "@/components/shared/project-diagnostics/ArchiveDiagnosticsDialog";
 import { useAppStore } from "@/stores/app-store";
-import { getProjectDisplayName } from "@/utils/project-display";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
 import type { ImportConflictPolicy, ImportFailureDiagnostics } from "@/types";
 import type { WorkflowMigrationReport } from "@/types/workflow";
 import { ImportConflictDialog } from "./ImportConflictDialog";

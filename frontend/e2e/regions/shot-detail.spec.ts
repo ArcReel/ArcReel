@@ -1,6 +1,9 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { readFileSync } from "node:fs";
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
+import { FROZEN_WORKBENCH_TAG } from "../support/region-triage.ts";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
 import { expect, test, type ApiOverrides } from "../support/test.ts";
 import { RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
@@ -154,7 +157,7 @@ async function boardReady(page: Page) {
   await page.getByRole("heading", { name: "引用" }).waitFor();
 }
 
-test("全项目摘要晚到仍保留当前分镜的提示词草稿", async ({ page, api }) => {
+test("全项目摘要晚到仍保留当前分镜的提示词草稿", { tag: FROZEN_WORKBENCH_TAG }, async ({ page, api }) => {
   api.override(API);
   let release = () => {};
   const delayed = new Promise<void>((resolve) => { release = resolve; });
@@ -461,7 +464,7 @@ defineRegionScenarios("分镜详情", [
       await expect(items.nth(1).getByText("E1S01", { exact: true })).toBeVisible();
     },
   },
-]);
+], { spec: "shot-detail.spec.ts" });
 
 defineViewportContracts("分镜详情", [
   {
@@ -597,4 +600,4 @@ defineViewportContracts("分镜详情", [
       expect((await move).postDataJSON()).toEqual({ script_file: "episode_1.json", after_id: "E1S498" });
     },
   },
-]);
+], { spec: "shot-detail.spec.ts" });

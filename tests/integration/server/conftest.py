@@ -27,10 +27,11 @@ from lib.script.item_ids import (
     raise_item_id_high_water,
 )
 from lib.script.script_skeleton import SKELETONS
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import assets, usage
-from server.services.tasks.generation_context import reset_backend_cache_for_tests
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.assets import assets
+from server.routers.system import usage
+from server.services.tasks.generation_context import bind_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.auth_deps import AUTH_DEPENDENCIES
@@ -79,9 +80,8 @@ def configure_storyboard_image_model(monkeypatch):
             await session.commit()
         return f"{provider.provider_id}/{model_id}", model_id
 
-    reset_backend_cache_for_tests()
-    yield configure
-    reset_backend_cache_for_tests()
+    with bind_backend_cache():
+        yield configure
 
 
 class FakePM:
@@ -340,7 +340,7 @@ async def fake_ctx(
         return await wait_for_task(task_id, queue=queue)
 
     unregister = register_project_change_batch_listener(record_terminal_events)
-    monkeypatch.setattr("server.tool_runtime.wait_for_task", wait_for_worker_task)
+    monkeypatch.setattr("server.services.episodes.text_task_queue.wait_for_task", wait_for_worker_task)
     assert await queue.acquire_or_renew_worker_lease(
         name=worker.lease_name,
         owner_id=worker.owner_id,
@@ -355,16 +355,55 @@ async def fake_ctx(
 
 
 @pytest.fixture
-def active_episode_tasks(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
-    """在途任务检查读到的生成队列：按状态（``queued`` / ``running``）回放写进返回字典的任务。"""
-    from server.routers import episode_management
+def active_episode_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """在途任务检查读到的真实 SQLite 生成队列：按状态（``queued`` / ``running``）写入 Task 行。"""
+    import uuid
 
-    tasks: dict[str, list[dict[str, Any]]] = {}
+    from sqlalchemy import create_engine, delete
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.orm import Session
 
-    class _Queue:
-        async def list_tasks(self, *, project_name: str, status: str, page: int, page_size: int) -> dict[str, Any]:
-            del project_name, page, page_size
-            return {"items": tasks.get(status, [])}
+    from lib.db.base import Base, utc_now
+    from lib.db.models.task import Task
+    from server.routers.episodes import episode_management
 
-    monkeypatch.setattr(episode_management, "get_generation_queue", lambda: _Queue())
-    return tasks
+    db_path = tmp_path / "active_episode_tasks.sqlite3"
+    sync_engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(sync_engine)
+    async_engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    queue = GenerationQueue(session_factory=async_sessionmaker(async_engine, expire_on_commit=False))
+    monkeypatch.setattr(episode_management, "get_generation_queue", lambda: queue)
+
+    class _ActiveTaskTable(dict[str, list[dict[str, Any]]]):
+        def __setitem__(self, status: str, items: list[dict[str, Any]]) -> None:
+            super().__setitem__(status, items)
+            now = utc_now()
+            with Session(sync_engine) as session:
+                session.execute(delete(Task).where(Task.status == status))
+                for item in items:
+                    session.add(
+                        Task(
+                            task_id=item.get("task_id") or f"task-{uuid.uuid4().hex[:8]}",
+                            user_id=item.get("user_id", "default"),
+                            project_name=item.get("project_name", "demo"),
+                            task_type=item.get("task_type", "storyboard"),
+                            media_type=item.get("media_type", "image"),
+                            resource_id=item["resource_id"],
+                            resource_type=item.get("resource_type"),
+                            script_file=item.get("script_file"),
+                            payload_json=item.get("payload") or {},
+                            status=status,
+                            source="webui",
+                            queued_at=now,
+                            updated_at=now,
+                        )
+                    )
+                session.commit()
+
+    store = _ActiveTaskTable()
+    try:
+        yield store
+    finally:
+        sync_engine.dispose()
+        with contextlib.suppress(RuntimeError):
+            asyncio.run(async_engine.dispose())

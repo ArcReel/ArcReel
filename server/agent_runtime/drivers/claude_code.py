@@ -13,7 +13,6 @@ import struct
 import sys
 import tempfile
 import uuid
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -44,11 +43,19 @@ from server.agent_runtime.driver import (
     EngineCapabilities,
     EngineCLINotFoundError,
     EngineConnectionError,
-    EngineInputNotSentError,
+    EngineError,
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+)
+from server.agent_runtime.drivers.base import (
+    SubprocessSessionHandleBase,
+    cancel_and_drain_tasks,
+    fail_pending_futures,
+    iter_json_object_lines,
+    shutdown_subprocess,
+    terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_claude_cli_env
@@ -60,7 +67,7 @@ ISOLATED_MCP_STDIO_LAUNCHER_ARGS = (
     "-I",
     "-c",
     f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
-    "from server.mcp_stdio_launcher import main; raise SystemExit(main())",
+    "from server.mcp.mcp_stdio_launcher import main; raise SystemExit(main())",
 )
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
@@ -364,8 +371,11 @@ class _OAuthLoginProcess:
     reader_task: asyncio.Task[None] | None = None
 
 
-class ClaudeCodeSessionHandle:
+class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
     """Live bidirectional stream-json session driving one ``claude`` CLI subprocess."""
+
+    engine_label = "Claude Code"
+    stderr_log_prefix = "claude"
 
     def __init__(
         self,
@@ -391,6 +401,7 @@ class ClaudeCodeSessionHandle:
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._effective_permission_mode: PermissionMode = self.capabilities.resolve_permission_mode(
@@ -602,18 +613,6 @@ class ClaudeCodeSessionHandle:
             if ref is not None:
                 self._account_ref = ref
 
-    async def _write_json_line(self, payload: dict[str, Any]) -> None:
-        data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        async with self._write_lock:
-            proc = self._process
-            if proc is None or proc.stdin is None or proc.stdin.is_closing() or proc.returncode is not None:
-                raise EngineInputNotSentError("Claude Code CLI stdin is closed")
-            try:
-                proc.stdin.write(data)
-            except (BrokenPipeError, ConnectionResetError) as exc:
-                raise EngineInputNotSentError("Claude Code CLI stdin rejected input") from exc
-            await proc.stdin.drain()
-
     async def _send_control_request(
         self,
         request: dict[str, Any],
@@ -638,48 +637,13 @@ class ClaudeCodeSessionHandle:
         finally:
             self._pending_controls.pop(req_id, None)
 
-    async def _read_stderr(self) -> None:
-        proc = self._process
-        if proc is None or proc.stderr is None:
-            return
-        try:
-            while True:
-                raw = await proc.stderr.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                if not line:
-                    continue
-                if self._spec.on_stderr is not None:
-                    self._spec.on_stderr(line)
-                else:
-                    logger.debug("claude stderr: %s", redact_diagnostic_text(line))
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.debug("claude stderr reader exited", exc_info=True)
-
     async def _read_stdout(self) -> None:
         proc = self._process
         if proc is None or proc.stdout is None:
             self._event_queue.put_nowait(None)
             return
         try:
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    logger.warning("Skipping invalid JSON line from Claude CLI")
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-
+            async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Claude CLI"):
                 sid = frame.get("session_id")
                 if isinstance(sid, str) and sid.strip() and not self._engine_thread_id:
                     self._engine_thread_id = sid.strip()
@@ -769,7 +733,7 @@ class ClaudeCodeSessionHandle:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(EngineError, OSError, RuntimeError):
                 await self._write_json_line(
                     {
                         "type": "control_response",
@@ -881,82 +845,28 @@ class ClaudeCodeSessionHandle:
         )
         return resp or None
 
-    async def events(self) -> AsyncIterator[dict[str, Any]]:
-        while True:
-            item = await self._event_queue.get()
-            if item is None:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item
-
-    def _cleanup_temp_dir(self) -> None:
-        if self._temp_dir is not None:
-            temp_dir, self._temp_dir = self._temp_dir, None
-            shutil.rmtree(temp_dir, ignore_errors=True)  # hard-delete: temp -- 清理会话临时 MCP 配置文件目录
-
     async def close(self, *, interrupt_first: bool = False) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if interrupt_first and self._process is not None and self._process.returncode is None:
-            with contextlib.suppress(Exception):
-                async with asyncio.timeout(3.0):
-                    await self.interrupt()
-
-        for task in self._control_tasks.values():
-            if not task.done():
-                task.cancel()
-        if self._control_tasks:
-            await asyncio.gather(*self._control_tasks.values(), return_exceptions=True)
-        self._control_tasks.clear()
-
-        proc = self._process
-        if proc is not None:
-            if proc.stdin is not None and not proc.stdin.is_closing():
-                with contextlib.suppress(Exception):
-                    proc.stdin.close()
+        async def _do_close() -> None:
             try:
-                async with asyncio.timeout(3.0):
-                    await proc.wait()
-            except TimeoutError:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.terminate()
                 try:
-                    async with asyncio.timeout(2.0):
-                        await proc.wait()
-                except TimeoutError:
-                    with contextlib.suppress(ProcessLookupError):
-                        proc.kill()
-                    with contextlib.suppress(Exception):
-                        await proc.wait()
+                    if interrupt_first and self._process is not None and self._process.returncode is None:
+                        await self._interrupt_best_effort(timeout_seconds=3.0)
+                finally:
+                    await cancel_and_drain_tasks(list(self._control_tasks.values()))
+                    self._control_tasks.clear()
 
-        for reader in (self._stdout_task, self._stderr_task):
-            if reader is not None and not reader.done():
-                reader.cancel()
-                with contextlib.suppress(BaseException):
-                    await reader
+                    await shutdown_subprocess(self._process, close_stdin_wait=3.0, terminate_grace=2.0)
+                    await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            finally:
+                fail_pending_futures(self._pending_controls, EngineConnectionError("Claude Code session closed"))
+                self._event_queue.put_nowait(None)
+                await run_sync_transaction(self._cleanup_temp_dir)
+                await self._release_cli_lease()
 
-        self._fail_pending_controls(EngineConnectionError("Claude Code session closed"))
-        self._event_queue.put_nowait(None)
-        await run_sync_transaction(self._cleanup_temp_dir)
-        if self._cli_lease is not None:
-            lease = self._cli_lease
-            self._cli_lease = None
-            await self._cli_manager.release_lease(lease)
+        await self._run_close_once(_do_close)
 
 
-async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
-    try:
-        async with asyncio.timeout(2):
-            await proc.wait()
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        await proc.wait()
+_terminate_process = terminate_subprocess
 
 
 async def _probe_output(*cmd: str, env: dict[str, str], deadline_seconds: float) -> bytes:
@@ -1033,12 +943,14 @@ class ClaudeCodeDriver:
         try:
             ver_out = await _probe_output(resolved, "--version", env=env, deadline_seconds=5)
             cli_version = ver_out.decode("utf-8", errors="replace").strip() or None
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError) as exc:
+            logger.debug("Claude CLI --version probe failed for %s: %s", resolved, exc)
             cli_version = None
 
         try:
             stdout = await _probe_output(resolved, "auth", "status", "--json", env=env, deadline_seconds=10)
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError) as exc:
+            logger.debug("Claude CLI auth status probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
                 engine_kind="claude_code",
                 cli_installed=True,

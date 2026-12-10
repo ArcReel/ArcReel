@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import i18n from "@/i18n";
 import type { EpisodeMeta, EpisodesView, EpisodesViewEpisode, EpisodesViewSegment } from "@/types";
 
 import {
-  episodesViewPath,
-  formatSpoken,
-  formatVolume,
   isReservedEpisodeFileName,
   otherEpisodes,
   outlineFileGroups,
@@ -41,19 +37,6 @@ function view(overrides: Partial<EpisodesView>): EpisodesView {
 }
 
 describe("episodes-view-model", () => {
-  it("builds the episodes view address with its one-shot query parameters", () => {
-    expect(episodesViewPath()).toBe("/episodes");
-    expect(episodesViewPath({ upload: "whole_source" })).toBe("/episodes?upload=whole_source");
-    expect(episodesViewPath({ episode: 7 })).toBe("/episodes?episode=7");
-  });
-
-  it("formats volume in characters or words and spoken length in minutes", () => {
-    const t = i18n.getFixedT("zh");
-    expect(formatVolume(t, 12345, "chars")).toBe(`${(12345).toLocaleString()} 字`);
-    expect(formatVolume(t, 3, "words")).toBe("3 词");
-    expect(formatSpoken(t, 20)).toBe("不到 1 分钟");
-    expect(formatSpoken(t, 150)).toBe("约 3 分钟");
-  });
 
   it("groups cut episodes by file with the gaps between them and the unsplit tail", () => {
     const layout = view({

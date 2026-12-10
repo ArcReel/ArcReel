@@ -28,6 +28,7 @@ uv run python scripts/gate.py backend frontend     # 或直接点名域；各域
 
 ## Agent skills
 
+- 三处 `skills/` 目录职责：`.agents/skills/` 存放本仓研发与工程协作技能，`agent_runtime_profile/.agents/skills/` 存放内嵌 ArcReel 创作 Agent 的运行时共享技能，`skills/` 存放面向外部宿主发布的 `setup-arcreel-skills` 与开源许可（与前者合并同步至 `ArcReel/skills`）。
 - 找用户与审查裁决：是否找用户按 `escalation` skill，审查发现裁决按 `review-adjudication` skill。
 - 测试与纠偏：新增或修改测试按 `test-audit` 与 `tdd` 守住契约门禁；按需用 `no-comments` 清理冗余注释、用 `correct` / `reflect` 将重复错误固化进结构与技能（`reflect` 仅修改本仓自有文档/技能与 `Pollo3470/skills`，不手改 `skills-lock.json` 跟踪的上游第三方 skill；AFK 编排路由走 `model-routing`）。
 - 议题追踪：GitHub Issues，用 `gh` CLI 操作；Spec 与 ticket 的约定见 `docs/agents/issue-tracker.md`。

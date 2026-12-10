@@ -697,6 +697,8 @@ export default {
   'message_edit_resend_hint': '⌘/Ctrl + Enter',
   'message_rewrite_failed': 'Не удалось изменить сообщение. Попробуйте снова',
   'session_load_failed': 'Не удалось загрузить эту беседу. Выберите её снова, чтобы повторить попытку.',
+  'session_list_load_failed': 'Не удалось загрузить список бесед. Повторите попытку.',
+  'image_message_session_title': 'Сообщение с изображением',
   'agent_failure_startup_title': "Агент не запустился",
   'agent_failure_turn_title': "Ход не завершён",
   'agent_failure_observation_note': 'Это то, что система действительно наблюдала; это не диагноз причины.',

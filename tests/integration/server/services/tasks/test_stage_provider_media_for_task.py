@@ -35,10 +35,11 @@ async def test_provider_media_staging_cleanup_survives_repeated_cancellation(
 
     monkeypatch.setattr(rvt, "stage_provider_media", _delayed_stage)
     task = asyncio.create_task(
-        rvt._stage_provider_media_for_task(
+        rvt.stage_provider_media_for_task(
             project_path,
             "task-double-cancel",
             (ProviderMediaInput(image, "reference_image", "character", "Alice", "sheet"),),
+            stage=rvt.stage_provider_media,
         )
     )
     assert await asyncio.to_thread(staging_started.wait, 5)

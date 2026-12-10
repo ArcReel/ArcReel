@@ -6,13 +6,13 @@ from lib.i18n import _ as translate
 from lib.script.script_plan_patch import EDITABLE_PLAN_FIELDS, PatchScriptPlanRequest, ScriptPlanPatchResult
 from lib.script.storyboard_mentions import render_storyboard_mention_warnings
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, invalid_request_problem
-from server.tool_runtime import (
+from server.services.episodes.script_editing import (
     PatchEpisodeScriptRequest,
     ScriptPatchResult,
-    ToolProblem,
     patch_episode_script,
     patch_script_plan,
 )
+from server.services.runtime import ToolProblem
 
 
 def _script_patch_summary(result: ScriptPatchResult) -> str:

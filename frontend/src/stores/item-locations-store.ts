@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import { API } from "@/api";
 import { isDemoProject } from "@/onboarding/demo-project";
+import { reportNonAbortError } from "@/utils/async";
 import { parseItemIdEpisode } from "@/utils/episode-display";
 import type { ItemLocation } from "@/types";
 
@@ -100,8 +101,8 @@ export const useItemLocationsStore = create<ItemLocationsState>((set, get) => {
         }
       }
       commitItems(projectName, gen, items, requestedIds);
-    } catch {
-      return;
+    } catch (err) {
+      reportNonAbortError("item-locations:locate", err, signal);
     } finally {
       if (gen === generation) {
         for (const id of ids) {

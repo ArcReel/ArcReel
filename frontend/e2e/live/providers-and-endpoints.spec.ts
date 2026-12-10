@@ -1,0 +1,177 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+
+const API = "/api/v1";
+
+test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
+
+async function post<T>(request: APIRequestContext, path: string, data?: unknown): Promise<T> {
+  const response = await request.post(path, { data });
+  expect(response.ok(), await response.text()).toBe(true);
+  return (await response.json()) as T;
+}
+
+function relayVideoEndpointDefinition(name: string) {
+  return {
+    kind: "declarative",
+    schema_version: "1.2.0",
+    meta: { name, author: "e2e-live", version: "1.0.0" },
+    media_type: "video",
+    auth: { headers: { Authorization: "Bearer {{ api_key }}" } },
+    submit: {
+      method: "POST",
+      url: "{{ base_url }}/v1/video/create",
+      body: { model: "{{ model }}", prompt: "{{ prompt }}", duration: "{{ duration }}" },
+      extract: { task_id: ["$.task_id"] },
+    },
+    poll: {
+      method: "GET",
+      url: "{{ base_url }}/v1/video/fetch/{{ task_id }}",
+      extract: { status: ["$.status"], video_url: ["$.video_url"] },
+    },
+    status_map: { pending: "queued", processing: "running", completed: "succeeded", failed: "failed" },
+    capabilities: { text_to_video: true },
+  };
+}
+
+test("custom endpoint CRUD, edit reload readback, and real trial run over relay transport", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  await post(request, `${API}/onboarding/seen`, {});
+
+  const initialName = "Live Relay Video Endpoint";
+  const updatedName = "Live Relay Video Endpoint（已更新）";
+  const created = await post<{ id: number; key: string }>(
+    request,
+    `${API}/custom-endpoints`,
+    relayVideoEndpointDefinition(initialName),
+  );
+  expect(created.key).toMatch(/^ce-\d+$/);
+
+  // Open endpoint editor in UI, rename, save, and verify readback after full reload.
+  await page.goto(`/app/settings?section=endpoints&endpoint=${created.key}`);
+  await expect(page.getByRole("heading", { name: initialName })).toBeVisible();
+  const nameField = page.getByRole("main").getByRole("textbox").first();
+  await nameField.fill(updatedName);
+  const saveReply = page.waitForResponse(
+    (resp) => resp.request().method() === "PUT" && new URL(resp.url()).pathname === `${API}/custom-endpoints/${created.id}`,
+  );
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await saveReply).ok()).toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+
+  // Execute a real endpoint trial run against the loopback relay transport stub.
+  const trialStart = await post<{ id: string }>(request, `${API}/custom-endpoints/trial-runs`, {
+    definition: relayVideoEndpointDefinition(updatedName),
+    parameters: { model: "live-video-1", prompt: "live e2e trial shot", duration_seconds: 5, aspect_ratio: "9:16" },
+    credentials: { base_url: `${baseURL}/__playwright/relay`, api_key: "live-relay-key" },
+  });
+  await expect
+    .poll(async () => {
+      const poll = await request.get(`${API}/custom-endpoints/trial-runs/${trialStart.id}`);
+      await expect(poll).toBeOK();
+      const body = (await poll.json()) as { status: string; has_artifact?: boolean };
+      return `${body.status}:${String(Boolean(body.has_artifact))}`;
+    })
+    .toBe("succeeded:true");
+
+  const artifactResp = await request.get(`${API}/custom-endpoints/trial-runs/${trialStart.id}/artifact`);
+  await expect(artifactResp).toBeOK();
+  expect((await artifactResp.body()).byteLength).toBeGreaterThan(16);
+
+  // Delete the custom endpoint via UI and verify persistence after reload.
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "删除端点" }).click();
+  const confirmDialog = page.getByRole("alertdialog");
+  const deleteReply = page.waitForResponse(
+    (resp) =>
+      resp.request().method() === "DELETE" && new URL(resp.url()).pathname === `${API}/custom-endpoints/${created.id}`,
+  );
+  await confirmDialog.getByRole("button", { name: "删除", exact: true }).click();
+  expect((await deleteReply).ok()).toBe(true);
+
+  await page.reload();
+  const remaining = (await (await request.get(`${API}/custom-endpoints`)).json()) as {
+    endpoints: { id: number }[];
+  };
+  expect(remaining.endpoints.some((item) => item.id === created.id)).toBe(false);
+});
+
+test("custom provider CRUD, real connectivity probe, model discovery, reload readback, and deletion", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  await post(request, `${API}/onboarding/seen`, {});
+  const relayBase = `${baseURL}/__playwright/relay`;
+
+  // Negative & positive connectivity probes against the real relay transport stub.
+  const failedProbe = await post<{ success: boolean }>(request, `${API}/custom-providers/test`, {
+    discovery_format: "openai",
+    base_url: relayBase,
+    api_key: "bad-key",
+  });
+  expect(failedProbe.success).toBe(false);
+
+  const okProbe = await post<{ success: boolean }>(request, `${API}/custom-providers/test`, {
+    discovery_format: "openai",
+    base_url: relayBase,
+    api_key: "live-relay-key",
+  });
+  expect(okProbe.success).toBe(true);
+
+  // Create custom provider and verify UI detail, discovery, edit, reload, and delete.
+  const provider = await post<{ id: number; display_name: string }>(request, `${API}/custom-providers`, {
+    display_name: "Live Relay Gateway",
+    discovery_format: "openai",
+    base_url: relayBase,
+    api_key: "live-relay-key",
+    models: [],
+  });
+
+  await page.goto(`/app/settings?section=providers&custom=${provider.id}`);
+  await expect(page.getByRole("heading", { name: "Live Relay Gateway" })).toBeVisible();
+
+  // Discover models over real HTTP from /__playwright/relay/v1/models and add one via UI.
+  await page.getByRole("region", { name: "模型" }).getByRole("button", { name: "获取模型" }).click();
+  const discoverDialog = page.locator('[role="dialog"][data-slot="dialog-content"]');
+  const modelCheckbox = discoverDialog.getByRole("checkbox", { name: /live-chat-1/ });
+  await expect(modelCheckbox).toBeVisible();
+  if (!(await modelCheckbox.isChecked())) {
+    await modelCheckbox.check();
+  }
+  const addModelsBtn = discoverDialog.getByRole("button", { name: /^添加 \d+ 个模型$/ });
+  await addModelsBtn.click();
+  await expect(discoverDialog).toBeHidden();
+
+  // Update provider display name, save, and verify both name + discovered model survive reload.
+  const updatedName = "Live Relay Gateway Updated";
+  await page.getByRole("main").getByLabel("名称").fill(updatedName);
+  const saveReply = page.waitForResponse(
+    (resp) => resp.request().method() === "PUT" && new URL(resp.url()).pathname === `${API}/custom-providers/${provider.id}`,
+  );
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await saveReply).ok()).toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+  await expect(page.getByRole("region", { name: "模型" }).getByText("live-chat-1").first()).toBeVisible();
+
+  // Delete provider via UI and confirm removal persists after reload.
+  await page.getByRole("main").getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "删除供应商" }).click();
+  const deleteDialog = page.getByRole("alertdialog");
+  const deleteReply = page.waitForResponse(
+    (resp) =>
+      resp.request().method() === "DELETE" && new URL(resp.url()).pathname === `${API}/custom-providers/${provider.id}`,
+  );
+  await deleteDialog.getByRole("button", { name: "删除供应商" }).click();
+  expect((await deleteReply).ok()).toBe(true);
+
+  await page.reload();
+  const listed = (await (await request.get(`${API}/custom-providers`)).json()) as { providers: { id: number }[] };
+  expect(listed.providers.some((item) => item.id === provider.id)).toBe(false);
+});

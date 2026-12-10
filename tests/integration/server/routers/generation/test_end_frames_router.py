@@ -1,0 +1,640 @@
+"""分镜尾帧设置/清除端点测试。
+
+覆盖两条设置通道（上传 / 项目内选图）落到同一快照路径、换图原地覆盖、清除语义、
+越界与缺失拒绝，以及快照与源图的解耦（源图被改写/删除不影响已定尾帧）。
+"""
+
+import asyncio
+import json
+import threading
+from collections.abc import Callable
+from io import BytesIO
+from pathlib import Path
+from typing import NamedTuple
+
+import httpx2
+import portalocker
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from lib.i18n import _ as i18n_message
+from lib.infra.json_io import atomic_write_json
+from lib.project.project_manager import ProjectManager
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.generation import end_frames
+from server.services.currency import upload_finalize
+from server.services.project import end_frame as end_frame_service
+from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.fakes import use_project_manager
+
+pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
+END_FRAME_REL = "end_frames/scene_E1S01.png"
+
+
+class _ScriptIOHooks:
+    """``ProjectManager`` 剧本读写 seam 的可变挂钩。
+
+    缺省透传真实读写；用例把 ``read`` / ``write`` 换成注入实现，即可在「临界区内读盘」与
+    「临界区内写盘」这两个精确位置制造失败与并发交错，无需替换管理器的内部方法。
+    """
+
+    def __init__(self) -> None:
+        self.read: Callable[[Path], dict] | None = None
+        self.write: Callable[[Path, dict], None] | None = None
+
+    @staticmethod
+    def real_read(path: Path) -> dict:
+        if not path.exists():
+            raise FileNotFoundError(f"剧本文件不存在: {path}")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def real_write(path: Path, script: dict) -> None:
+        atomic_write_json(path, script)
+
+    def reader(self, path: Path) -> dict:
+        return self.read(path) if self.read is not None else self.real_read(path)
+
+    def writer(self, path: Path, script: dict) -> None:
+        if self.write is not None:
+            self.write(path, script)
+        else:
+            self.real_write(path, script)
+
+
+def _img_bytes(fmt="JPEG", size=(8, 8), color=(255, 0, 0)):
+    image = Image.new("RGB", size, color)
+    buf = BytesIO()
+    image.save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def _seed_project(tmp_path, hooks: _ScriptIOHooks) -> ProjectManager:
+    pm = ProjectManager(tmp_path / "projects", script_reader=hooks.reader, script_writer=hooks.writer)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    pm.save_script(
+        "demo",
+        {
+            "episode": 1,
+            "title": "E1",
+            "content_mode": "narration",
+            "segments": [
+                {
+                    "segment_id": "E1S01",
+                    "novel_text": "t",
+                    "duration_seconds": 5,
+                    "generated_assets": {"status": "pending"},
+                },
+                {
+                    "segment_id": "E1S02",
+                    "novel_text": "t2",
+                    "duration_seconds": 5,
+                    "generated_assets": {"status": "pending"},
+                },
+            ],
+        },
+        "episode_1.json",
+        validate=False,
+    )
+    return pm
+
+
+def _build_client(pm: ProjectManager, monkeypatch) -> TestClient:
+    """把给定 ProjectManager 接到尾帧路由上，返回可发请求的 TestClient。"""
+    use_project_manager(monkeypatch, pm)
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
+    app.include_router(end_frames.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def script_io(tmp_path) -> _ScriptIOHooks:
+    return _ScriptIOHooks()
+
+
+@pytest.fixture
+def end_frames_client(tmp_path, monkeypatch, script_io):
+    pm = _seed_project(tmp_path, script_io)
+    return _build_client(pm, monkeypatch), pm
+
+
+def _upload(end_frames_client, content: bytes, filename="frame.jpg", shot_id="E1S01", script_file="episode_1.json"):
+    return end_frames_client.post(
+        f"/api/v1/projects/demo/shots/{shot_id}/end-frame/upload?script_file={script_file}",
+        files={"file": (filename, BytesIO(content), "application/octet-stream")},
+    )
+
+
+def _select(end_frames_client, source_path: str, shot_id="E1S01"):
+    return end_frames_client.post(
+        f"/api/v1/projects/demo/shots/{shot_id}/end-frame/select",
+        json={"script_file": "episode_1.json", "source_path": source_path},
+    )
+
+
+def _delete(end_frames_client, shot_id="E1S01"):
+    return end_frames_client.delete(f"/api/v1/projects/demo/shots/{shot_id}/end-frame?script_file=episode_1.json")
+
+
+def _segment(pm: ProjectManager, index: int = 0) -> dict:
+    return pm.load_script("demo", "episode_1.json")["segments"][index]
+
+
+def _write_source_image(pm: ProjectManager, rel: str, content: bytes) -> None:
+    target = pm.get_project_path("demo") / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+
+
+class TestUploadChannel:
+    def test_upload_writes_normalized_png_snapshot_and_field(self, end_frames_client):
+        c, pm = end_frames_client
+        resp = _upload(c, _img_bytes("JPEG"))
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["end_frame_image"] == END_FRAME_REL
+
+        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
+        with Image.open(pm.get_project_path("demo") / END_FRAME_REL) as img:
+            assert img.format == "PNG"
+
+
+class TestSelectChannel:
+    def test_select_project_image_snapshots_to_end_frames(self, end_frames_client):
+        c, pm = end_frames_client
+        _write_source_image(pm, "storyboards/scene_E1S02.png", _img_bytes("PNG", size=(12, 12)))
+
+        resp = _select(c, "storyboards/scene_E1S02.png")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["end_frame_image"] == END_FRAME_REL
+        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
+        with Image.open(pm.get_project_path("demo") / END_FRAME_REL) as img:
+            assert img.format == "PNG"
+            assert img.size == (12, 12)
+
+    def test_traversal_path_rejected(self, end_frames_client):
+        c, pm = end_frames_client
+        resp = _select(c, "../../../etc/passwd")
+        assert resp.status_code == 400
+        assert _segment(pm).get("end_frame_image") is None
+
+    def test_missing_source_returns_404(self, end_frames_client):
+        c, _pm = end_frames_client
+        assert _select(c, "storyboards/scene_E1S99.png").status_code == 404
+
+    def test_oversized_source_image_rejected(self, end_frames_client, monkeypatch):
+        """项目内选图源超过上传通道同一上限时须拒绝（见 read_project_image）。
+
+        专属文案 + 400：选图请求体只是路径字符串，413（请求体过大）语义不适用，
+        与上传通道自身的 413 + upload_too_large 分流（见 test_shot_uploads_router）。
+        """
+        c, pm = end_frames_client
+        monkeypatch.setattr(end_frame_service, "UPLOAD_IMAGE_MAX_BYTES", 16)
+        _write_source_image(pm, "storyboards/scene_E1S02.png", _img_bytes("PNG", size=(64, 64)))
+
+        resp = _select(c, "storyboards/scene_E1S02.png")
+        assert resp.status_code == 400
+        assert resp.json()["detail"] == i18n_message(
+            "end_frame_source_too_large", max_mb=0, path="storyboards/scene_E1 · S02.png"
+        )
+        assert _segment(pm).get("end_frame_image") is None
+
+    def test_source_image_read_is_bounded(self, end_frames_client, monkeypatch):
+        """超限源图不得整读入内存：单次 read 请求的字节数以上限 +1 为界，够判超限即止。"""
+        _c, pm = end_frames_client
+        _write_source_image(pm, "storyboards/scene_E1S02.png", _img_bytes("PNG", size=(64, 64)))
+        project_path = pm.get_project_path("demo")
+        monkeypatch.setattr(end_frame_service, "UPLOAD_IMAGE_MAX_BYTES", 16)
+
+        read_sizes: list[int] = []
+        real_open = Path.open
+
+        class _SpyHandle:
+            def __init__(self, handle) -> None:
+                self._handle = handle
+
+            def read(self, size: int = -1) -> bytes:
+                read_sizes.append(size)
+                return self._handle.read(size)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc_info):
+                return self._handle.__exit__(*exc_info)
+
+        monkeypatch.setattr(Path, "open", lambda self, *a, **kw: _SpyHandle(real_open(self, *a, **kw)))
+
+        with pytest.raises(end_frame_service.EndFrameError):
+            end_frame_service.read_project_image(project_path, "storyboards/scene_E1S02.png")
+
+        assert read_sizes == [17]
+
+
+class TestSnapshotDecoupling:
+    """快照与源图彻底解耦：源图后续被改写或删除都动不到已定尾帧。"""
+
+    def test_source_rewrite_and_delete_leave_end_frame_intact(self, end_frames_client):
+        c, pm = end_frames_client
+        source_rel = "storyboards/scene_E1S02.png"
+        _write_source_image(pm, source_rel, _img_bytes("PNG", size=(12, 12), color=(255, 0, 0)))
+        _select(c, source_rel)
+
+        snapshot = pm.get_project_path("demo") / END_FRAME_REL
+        before = snapshot.read_bytes()
+
+        _write_source_image(pm, source_rel, _img_bytes("PNG", size=(24, 24), color=(0, 0, 255)))
+        (pm.get_project_path("demo") / source_rel).unlink()
+
+        assert snapshot.read_bytes() == before
+        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
+
+
+class _InterleavedResponses(NamedTuple):
+    """`_interleave_across_critical_section` 的两个请求各自的响应。"""
+
+    first: httpx2.Response
+    second: httpx2.Response
+
+
+def _interleave_across_critical_section(
+    script_io: _ScriptIOHooks,
+    first: Callable[[], httpx2.Response],
+    second: Callable[[], httpx2.Response],
+    *,
+    fail_first: bool = False,
+) -> _InterleavedResponses:
+    """让 `first` 停在剧本锁临界区内，确认 `second` 被锁挡在外面后再放行，返回两者的响应。
+
+    在剧本写盘前暂停先到的请求，此时它同时持有剧本锁与项目锁。放行后可让其继续提交或
+    注入写盘失败，两种情况下后到的请求都应等到事务结束才能写入。
+
+    两个请求错开发出还有一层必要性：TestClient 每个请求起独立线程与事件循环，而 FastAPI 对
+    `include_router` 的路由展开是首次匹配时惰性构建、且不加锁；同时发出的两个首请求会撞上
+    半构建的路由表，随机得到路由级 404。此处第二个请求在第一个请求完成路由之后才发出。
+
+    后到的请求用非阻塞方式试取同一把文件锁，只有内核报告竞争才放行先到的请求。
+    """
+    entered_section = threading.Event()
+    resume = threading.Event()
+    contended = threading.Event()
+    gate_lock = threading.Lock()
+    gate_open = True
+
+    def _gated_persist(path: Path, script: dict) -> None:
+        nonlocal gate_open
+        with gate_lock:
+            take_gate, gate_open = gate_open, False
+        if take_gate:
+            entered_section.set()
+            assert resume.wait(timeout=10), "主线程未放行临界区"
+            if fail_first:
+                raise OSError("script write failed")
+        script_io.real_write(path, script)
+
+    script_io.write = _gated_persist
+
+    results: dict[str, httpx2.Response] = {}
+    errors: dict[str, BaseException] = {}
+
+    def _run(key: str, call: Callable[[], httpx2.Response]) -> threading.Thread:
+        def _target() -> None:
+            try:
+                results[key] = call()
+            except Exception as exc:
+                errors[key] = exc
+
+        thread = threading.Thread(target=_target)
+        thread.start()
+        return thread
+
+    lock = portalocker.portalocker.lock
+    lock_names = {".episode_1.json.lock", ".project.json.lock"}
+
+    def observe_contention(handle, flags):
+        if entered_section.is_set() and not resume.is_set() and Path(handle.name).name in lock_names:
+            try:
+                return lock(handle, flags | portalocker.LOCK_NB)
+            except portalocker.AlreadyLocked:
+                contended.set()
+        return lock(handle, flags)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(portalocker.portalocker, "lock", observe_contention)
+        t_first = _run("first", first)
+        t_second = None
+        try:
+            assert entered_section.wait(timeout=10), "先到的请求没能进入剧本锁临界区"
+            t_second = _run("second", second)
+            assert contended.wait(timeout=10), "后到的请求没有遇到锁竞争"
+        finally:
+            resume.set()
+            t_first.join(timeout=10)
+            if t_second is not None:
+                t_second.join(timeout=10)
+    assert not t_first.is_alive(), "先到的请求未在超时内结束"
+    assert not t_second.is_alive(), "后到的请求未在超时内结束"
+    assert not errors, f"请求线程内抛出异常：{errors}"
+    return _InterleavedResponses(first=results["first"], second=results["second"])
+
+
+class TestConcurrentSetClear:
+    """设置与清除并发交错时，字段与快照文件必须同进同退，不留悬空引用。"""
+
+    def test_clear_blocked_until_set_leaves_critical_section(self, end_frames_client, script_io):
+        """设置先进临界区：清除被挡到设置整段完成之后，最终状态是「清除赢」且无残留引用。"""
+        c, pm = end_frames_client
+        snapshot = pm.get_project_path("demo") / END_FRAME_REL
+
+        results = _interleave_across_critical_section(
+            script_io,
+            first=lambda: _upload(c, _img_bytes("PNG")),
+            second=lambda: _delete(c),
+        )
+
+        assert results.first.status_code == 200, results.first.text
+        assert results.second.status_code == 200, results.second.text
+        assert _segment(pm).get("end_frame_image") is None
+        assert not snapshot.exists()
+
+    def test_set_blocked_until_clear_leaves_critical_section(self, end_frames_client, script_io):
+        """清除先进临界区：设置被挡到清除整段完成之后，最终字段非空且快照文件在位。"""
+        c, pm = end_frames_client
+        snapshot = pm.get_project_path("demo") / END_FRAME_REL
+        assert _upload(c, _img_bytes("PNG")).status_code == 200
+
+        results = _interleave_across_critical_section(
+            script_io,
+            first=lambda: _delete(c),
+            second=lambda: _upload(c, _img_bytes("PNG")),
+        )
+
+        assert results.first.status_code == 200, results.first.text
+        assert results.second.status_code == 200, results.second.text
+        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
+        assert snapshot.exists()
+
+
+def _fail_first_persist(script_io: _ScriptIOHooks) -> None:
+    calls = {"n": 0}
+
+    def _boom(path: Path, script: dict) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ValueError("simulated persist failure")
+        script_io.real_write(path, script)
+
+    script_io.write = _boom
+
+
+class TestPersistFailureRestoresSnapshot:
+    """剧本持久化在临界区内失败时，快照文件须回滚到操作前状态，不留悬空引用或静默丢失。"""
+
+    def test_set_failure_restores_previous_snapshot_bytes(self, end_frames_client, script_io):
+        c, pm = end_frames_client
+        _upload(c, _img_bytes("PNG", size=(8, 8)))
+        snapshot = pm.get_project_path("demo") / END_FRAME_REL
+        before = snapshot.read_bytes()
+
+        _fail_first_persist(script_io)
+        resp = _upload(c, _img_bytes("PNG", size=(16, 16)))
+        assert resp.status_code == 500
+
+        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
+        assert snapshot.read_bytes() == before
+
+    def test_set_failure_on_first_write_removes_snapshot(self, end_frames_client, script_io):
+        """此前未设置过尾帧时失败：快照文件此前不存在，须整段撤回而非留下孤儿文件。"""
+        c, pm = end_frames_client
+        snapshot = pm.get_project_path("demo") / END_FRAME_REL
+
+        _fail_first_persist(script_io)
+        resp = _upload(c, _img_bytes("PNG"))
+        assert resp.status_code == 500
+
+        assert _segment(pm).get("end_frame_image") is None
+        assert not snapshot.exists()
+
+    def test_clear_failure_restores_deleted_snapshot(self, end_frames_client, script_io):
+        c, pm = end_frames_client
+        _upload(c, _img_bytes("PNG"))
+        snapshot = pm.get_project_path("demo") / END_FRAME_REL
+        before = snapshot.read_bytes()
+
+        _fail_first_persist(script_io)
+        resp = _delete(c)
+        assert resp.status_code == 500
+
+        assert _segment(pm)["end_frame_image"] == END_FRAME_REL
+        assert snapshot.exists()
+        assert snapshot.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        ("first_clear", "second_clear", "script_file"),
+        [
+            (False, False, "episode_1.json"),
+            (True, False, "episode_1.json"),
+            (True, True, "episode_1.json"),
+            (False, False, "scripts/episode_1.json"),
+        ],
+    )
+    def test_concurrent_request_survives_failed_commit(
+        self, end_frames_client, script_io, first_clear, second_clear, script_file
+    ):
+        client, manager = end_frames_client
+        target = manager.get_project_path("demo") / END_FRAME_REL
+        if first_clear:
+            assert _upload(client, _img_bytes("PNG")).status_code == 200
+        replacement = _img_bytes("PNG", size=(40, 40))
+        results = _interleave_across_critical_section(
+            script_io,
+            first=lambda: (
+                _delete(client) if first_clear else _upload(client, _img_bytes("PNG"), script_file=script_file)
+            ),
+            second=lambda: _delete(client) if second_clear else _upload(client, replacement),
+            fail_first=True,
+        )
+        assert results.first.status_code == 500
+        assert results.second.status_code == 200, results.second.text
+        if second_clear:
+            assert _segment(manager)["end_frame_image"] is None
+            assert not target.exists()
+        else:
+            assert _segment(manager)["end_frame_image"] == END_FRAME_REL
+            assert target.read_bytes() == replacement
+
+    def test_set_failure_restore_uses_bytes_read_inside_critical_section(self, end_frames_client, script_io):
+        c, pm = end_frames_client
+        _upload(c, _img_bytes("PNG", size=(8, 8)))
+        snapshot = pm.get_project_path("demo") / END_FRAME_REL
+
+        calls = {"n": 0}
+        content_at_critical_section_entry = _img_bytes("PNG", size=(56, 56))
+
+        def _load_with_rewrite(path: Path) -> dict:
+            calls["n"] += 1
+            if calls["n"] == 2:
+                snapshot.write_bytes(content_at_critical_section_entry)
+            return script_io.real_read(path)
+
+        script_io.read = _load_with_rewrite
+        _fail_first_persist(script_io)
+
+        resp = _upload(c, _img_bytes("PNG", size=(16, 16)))
+        assert resp.status_code == 500
+
+        assert snapshot.read_bytes() == content_at_critical_section_entry
+
+
+class TestErrorMapping:
+    """领域错误到 HTTP 的映射：三个端点行为一致，不泄漏服务器路径。"""
+
+    def test_oversized_upload_rejected(self, end_frames_client, monkeypatch):
+        c, pm = end_frames_client
+        monkeypatch.setattr(upload_finalize, "UPLOAD_IMAGE_MAX_BYTES", 16)
+        resp = _upload(c, _img_bytes("PNG", size=(64, 64)))
+        assert resp.status_code == 413
+        assert _segment(pm).get("end_frame_image") is None
+
+    def test_traversal_shot_id_rejected_before_write(self, end_frames_client):
+        """剧本里存在越界形状的镜头 id 时，快照路径解析必须拒绝而非写出项目目录。"""
+        _c, pm = end_frames_client
+        script = pm.load_script("demo", "episode_1.json")
+        script["segments"][0]["segment_id"] = "../../../../evil"
+        pm.save_script("demo", script, "episode_1.json", validate=False)
+
+        with pytest.raises(end_frame_service.EndFrameError) as exc:
+            asyncio.run(
+                end_frame_service.set_end_frame_from_bytes(
+                    project_name="demo",
+                    script_file="episode_1.json",
+                    shot_id="../../../../evil",
+                    content=_img_bytes("PNG"),
+                )
+            )
+        assert exc.value.key == "invalid_resource_id"
+
+    def test_illegal_script_file_returns_400(self, end_frames_client):
+        """`load_script` 底层 `_safe_subpath` 对越界 script_file 抛 ValueError，须映射为 400。"""
+        c, pm = end_frames_client
+        resp = c.post(
+            "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=../../../../etc/passwd",
+            files={"file": ("f.png", BytesIO(_img_bytes("PNG")), "application/octet-stream")},
+        )
+        assert resp.status_code == 400
+        assert _segment(pm).get("end_frame_image") is None
+
+    def test_illegal_path_returns_400_on_select_and_clear(self, end_frames_client):
+        """三个端点共用 `_locate_shot`，选图与清除通道同样须落 400 而非 500。"""
+        c, _pm = end_frames_client
+        select_resp = c.post(
+            "/api/v1/projects/demo.evil/shots/E1S01/end-frame/select",
+            json={"script_file": "episode_1.json", "source_path": "storyboards/scene_E1S01.png"},
+        )
+        assert select_resp.status_code == 400
+
+        clear_resp = c.delete(
+            "/api/v1/projects/demo/shots/E1S01/end-frame?script_file=../../../../etc/passwd",
+        )
+        assert clear_resp.status_code == 400
+
+
+def _client_with_project(
+    tmp_path,
+    monkeypatch,
+    *,
+    content_mode,
+    script,
+    project_generation_mode=None,
+    grid_storyboard=None,
+):
+    """构造项目 generation_mode 可控的测试 client，用于覆盖生成模式准入判定。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo", content_mode=content_mode)
+    pm.create_project_metadata("demo", "Demo", "Anime", content_mode)
+
+    project = pm.load_project("demo")
+    if project_generation_mode is not None:
+        project["generation_mode"] = project_generation_mode
+    if grid_storyboard is not None:
+        project["grid_storyboard"] = grid_storyboard
+    project["episodes"] = [{"episode": 1, "title": "E1", "script_file": "scripts/episode_1.json"}]
+    pm.save_project("demo", project)
+    pm.save_script("demo", script, "episode_1.json", validate=False)
+
+    return _build_client(pm, monkeypatch), pm
+
+
+def _assert_reference_video_rejected(resp) -> None:
+    """断言响应是参考生视频专属的拒绝，而非碰巧同为 400 的其他错误。"""
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"] == i18n_message("end_frame_reference_video_unsupported")
+
+
+def _ad_script(shot_id="E1S01") -> dict:
+    return {
+        "episode": 1,
+        "title": "E1",
+        "content_mode": "ad",
+        "shots": [
+            {
+                "shot_id": shot_id,
+                "section": "hook",
+                "duration_seconds": 4,
+                "voiceover_text": "t",
+                "characters_in_shot": [],
+                "image_prompt": "img",
+                "video_prompt": "vid",
+                "generated_assets": {"status": "pending"},
+            }
+        ],
+    }
+
+
+class TestReferenceVideoRejection:
+    """项目生成模式为 reference_video 时，尾帧三端点一律拒绝。
+
+    判定只看 project.json：ad 剧本骨架不携带剧本级 generation_mode 戳（见 script_generator），
+    各创作类型共用这一口径。
+    """
+
+    def test_ad_project_level_reference_video_rejects_all_three_endpoints(self, tmp_path, monkeypatch):
+        c, pm = _client_with_project(
+            tmp_path, monkeypatch, content_mode="ad", script=_ad_script(), project_generation_mode="reference_video"
+        )
+
+        _assert_reference_video_rejected(_upload(c, _img_bytes("PNG"), shot_id="E1S01"))
+        _assert_reference_video_rejected(_select(c, "storyboards/whatever.png", shot_id="E1S01"))
+        _assert_reference_video_rejected(_delete(c, shot_id="E1S01"))
+
+        assert pm.load_script("demo", "episode_1.json")["shots"][0].get("end_frame_image") is None
+
+    def test_ad_storyboard_route_allows_end_frame(self, tmp_path, monkeypatch):
+        c, _pm = _client_with_project(
+            tmp_path,
+            monkeypatch,
+            content_mode="ad",
+            script=_ad_script(),
+            project_generation_mode="storyboard",
+        )
+        assert _upload(c, _img_bytes("PNG"), shot_id="E1S01").status_code == 200
+
+    def test_drama_reference_video_script_rejected(self, tmp_path, monkeypatch):
+        script = {
+            "episode": 1,
+            "title": "E1",
+            "content_mode": "drama",
+            "generation_mode": "reference_video",
+            "video_units": [{"unit_id": "E1S01", "scenes": [], "props": []}],
+        }
+        c, _pm = _client_with_project(
+            tmp_path, monkeypatch, content_mode="drama", script=script, project_generation_mode="reference_video"
+        )
+        _assert_reference_video_rejected(_upload(c, _img_bytes("PNG"), shot_id="E1S01"))

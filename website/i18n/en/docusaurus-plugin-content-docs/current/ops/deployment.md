@@ -265,7 +265,7 @@ Do not paste complete logs directly into a public issue. Remove the following be
 
 ### 5.1 Before Upgrading {#before-upgrade}
 
-1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes (when upgrading from a pre-1.0 release to 1.0.0-rc, also read the [1.0.0-rc Upgrade and Migration Guide](../guide/upgrade-1.0.md));
+1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes (when upgrading from a pre-1.0 release to 1.0.0, also read the [1.0.0 Upgrade and Migration Guide](../guide/upgrade-1.0.md));
 2. Check for breaking changes;
 3. Back up the data root and the database; see [Backup and Restore](#backup-and-restore);
 4. Record the current image version;
@@ -356,30 +356,24 @@ After confirming that the Vertex credentials work in Settings, delete `deploy/lo
 
 ### 5.5 Project Schema Migrations {#project-schema-migrations}
 
-Version 21 moves each project’s version history from `versions/versions.json` into a per-project SQLite database at `versions/history.sqlite3` (in WAL mode), independent of the instance-level SQLite or PostgreSQL database, and keeps a versioned backup beside the original file. If conflicting local version-database files already exist under `versions/` before the upgrade, ArcReel sets them aside under `.kept.v20-<timestamp>` and lists them in the migration report. If migration stops on corrupt history, it preserves the original files and backups so you can repair the history and restart to retry. Project ZIP archives continue to exchange version records as logical `versions/versions.json` payloads: exports generate JSON from a consistent snapshot of the project version database without packaging the live `history.sqlite3`, `-wal`, or `-shm` files, and imports validate and rebuild `versions/history.sqlite3` in a staging directory.
+ArcReel 1.0.0 directly supports project schema **`v22` (`v0.40.0` baseline)**:
 
-ArcReel upgrades project data automatically at startup. [Back up the data root and database](#backup-and-restore) before upgrading, and leave space for the migration. A large project may need a full directory copy, and the first startup can take longer.
-
-When a parent directory of the project or temporary archive extraction directory is accessed through a symbolic link, migration still assigns legacy scripts to the correct episodes and preserves their existing media content. Migration reassigns duplicate reference-video unit IDs in legacy ad projects. In-place migration preserves the readability of existing media references, so paths that were unreadable before migration remain unreadable afterward.
-
-When importing an older project ZIP with an artifact manifest, ArcReel verifies script, subtitle draft, and presentation files before migration. If a file matches its archived digest exactly and retains the same manifest key and path, ArcReel updates the content digest to match the migrated file.
+- **Incompatible project directories and offline ZIP archives (below `v22`, newer than the current schema version, or invalid `schema_version`)**: startup scanning (including encoding normalization, Agent profile sync, and backup cleanup), regular project writes, and archive import reject them **before mutating any file on disk**, leaving original directories, backup files, and ZIP archives untouched. For live deployments below `v22`, upgrade through `v0.40.0` first; for offline legacy ZIP archives, convert and re-export them in an isolated `v0.40.0` instance. See the [1.0.0 Upgrade and Migration Guide](../guide/upgrade-1.0.md#compatibility-baseline).
+- **Per-project version history and archive exchange**: each project stores its version history in a per-project SQLite database at `versions/history.sqlite3` (WAL mode), independent of the instance-level SQLite or PostgreSQL database. Project ZIP archives continue to exchange version records as logical `versions/versions.json` payloads: exports generate JSON from a consistent snapshot of the project version database without packaging live `history.sqlite3`, `-wal`, or `-shm` files, and imports validate and rebuild `versions/history.sqlite3` in a staging directory.
+- **Automatic upgrades and backups**: at startup, ArcReel only runs schema upgrades or pending checkpoint finalization on projects within the supported range (`v22` through the current project schema version). [Back up the data root and database](#backup-and-restore) before upgrading and leave enough free disk space for migrations.
 
 **Review migration results**
 
-- The project message about items adjusted during the upgrade opens a read-only migration report. “Adjusted” lists structural changes and kept copies. “Could not import” lists files preserved in place but left unregistered. Archive imports with these adjustments prompt for confirmation before completing. Cancel to discard that import.
-- When upgrading to project schema v22 or importing an older ZIP, zero-padded or non-canonical episode source filenames under `source/` (such as `episode_01.txt`) are normalized once to the canonical `source/episode_N.txt` path. Existing canonical files stay untouched, provably recreatable or byte-identical redundant aliases are cleaned up, and any other legacy files are preserved as `.kept.v21-<timestamp>` copies listed under “Adjusted” instead of remaining active episode files.
-- When upgrading to project schema v21 or importing an older ZIP, ArcReel moves retired drafts to the project trash on this instance and lists them under “Adjusted”. You can restore the original files within 30 days. If the original path is occupied, the restored file gets a new name. ZIP exports omit trash records.
-- After the v21 upgrade, narration audio currency follows the narration text. The migration preserves existing stale registrations and the model, voice, and speed used for each historical recording. Historical narration recordings moved to the project trash before the upgrade can still be restored and selected. Complete project overrides remain in effect. Incomplete overrides are cleared so generation uses the global narration settings.
-- After upgrading from an older release, check the global and project default models. ArcReel preserves the previously used models when it can reconstruct the choices. Select a model in Settings if the old choice could not be recovered. When importing an old project ZIP, ArcReel uses the recommendations at import time to fill in old selections. Check the project settings after import.
-- Project-level migration backups sit beside the modified files and end in `.bak.v<starting-version>-<timestamp>`. Copies kept to resolve conflicts end in `.kept.v<starting-version>-<timestamp>`. Project-level backups cover the files involved in the migration. Use the full pre-upgrade backup to restore the entire instance.
+- The project message about items adjusted during the upgrade opens a read-only migration report. “Adjusted” lists structural changes and kept copies. “Could not import” lists files preserved in place but left unregistered. Archive imports with these adjustments prompt for confirmation before completing; cancel to discard that import.
+- After upgrading from an older release, check the global and project default models. ArcReel preserves the previously used models when it can reconstruct the choices; select a model in Settings if the old choice could not be recovered.
+- Project-level migration backups sit beside modified files and end in `.bak.v<starting-version>-<timestamp>`. Copies kept to resolve conflicts end in `.kept.v<starting-version>-<timestamp>`. Project-level backups cover only files touched by the migration; use your full pre-upgrade backup to restore the entire instance.
 
 **Recover from a project migration failure**
 
-1. Keep the project directory, backups, and saved copies. Check the startup log for disk space, permissions, or damaged files. Leave the schema version as recorded.
-2. Resolve the problem and restart the service. ArcReel retries the migration.
-3. If the project directory disappears after a power loss or forced container stop, stop the service. Look next to the project directory for a directory starting with `.<project-name>.v6-rollback-`. If there are several, select the newest by modification time. Rename it to the original project name and start the service. Keep the hidden directories and avoid creating a project with that name until recovery is complete.
+1. Keep the project directory, backups, and saved copies. Check the startup log for disk space, permissions, project schema version, or damaged files. Do not hand-edit `schema_version` in `project.json`.
+2. If the log reports a project schema older than `v22`, open and upgrade the project in ArcReel `v0.40.0` first before switching back to 1.0.0. For disk space or permission issues, fix the problem and restart the service so ArcReel retries the migration.
 
-See the [project data migration reference](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/project-migrations.md) for version-specific behavior.
+See the [project data migration reference](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/project-migrations.md) for implementation conventions.
 
 ### 5.6 Pin a Version {#pin-version}
 
@@ -653,7 +647,7 @@ Certificate configuration depends on your infrastructure. You can use ACME/Let's
 
 ## 8. Container Permissions and Runtime Boundaries {#container-permissions-and-sandbox}
 
-ArcReel 1.0.0-rc targets single-operator and small-team self-hosted deployments and has retired the legacy `bwrap` / `socat` / `sandbox-exec` kernel file sandbox and relaxed container privileges (`seccomp:unconfined`, `apparmor:unconfined`, `NET_ADMIN`). The official Docker Compose setup runs under Docker's default security profiles across Linux, macOS, and Windows.
+ArcReel 1.0.0 targets single-operator and small-team self-hosted deployments and has retired the legacy `bwrap` / `socat` / `sandbox-exec` kernel file sandbox and relaxed container privileges (`seccomp:unconfined`, `apparmor:unconfined`, `NET_ADMIN`). The official Docker Compose setup runs under Docker's default security profiles across Linux, macOS, and Windows.
 
 Runtime safety relies on the following explicit controls:
 
@@ -668,7 +662,7 @@ Production recommendations:
 - Do not mount the Docker socket into the container;
 - Do not mount unnecessary host directories;
 - Restrict access to administrative pages and enable authentication plus HTTPS on remote hosts;
-- For team-shared instances, prefer Upstream API Key connections rather than sharing a single personal OAuth subscription;
+- For team-shared instances, prefer metered unified provider API keys rather than sharing a single personal OAuth subscription;
 - Keep ArcReel, managed agent CLIs, and base images up to date;
 - Treat project input from unknown sources with caution.
 
@@ -723,7 +717,7 @@ If the container has just started, check whether database migrations are still r
 
 ### Agent Requests Fail {#agent-request-fails}
 
-- Verify the Agent connection (OAuth sign-in state or upstream API key);
+- Verify unified provider credentials and direct Agent connections (OAuth sign-in state or local ACP);
 - Check the Base URL and model name;
 - Check the network and proxy;
 - Check whether the provider is rate-limiting requests;
