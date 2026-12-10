@@ -268,7 +268,7 @@ Agent 派发子智能体时，可以要求子智能体在隔离的 worktree 中�
 
 ### Windows 本地渲染成片时提示路径过长怎么办？ {#final-cut-path-too-long}
 
-从源码运行时，停止后端，将整个数据目录移到较短的路径（例如 `C:\ArcData`），再把 `ARCREEL_DATA_DIR` 设为新目录的绝对路径。启动后端后重新渲染成片。
+从源码运行时，停止后端，将整个数据目录移到较短的路径（例如 `C:\ArcData`），再把 `ARCREEL_DATA_DIR` 设为新目录的绝对路径。如果显式配置了指向旧数据目录内 SQLite 文件的 `DATABASE_URL`，同步更新 `DATABASE_URL` 指向迁移后的数据库文件；位于数据目录之外的数据库保持不变。启动后端后重新渲染成片。
 
 ### 剪映草稿为什么看不到，或者缺少片段？ {#jianying-draft-issues}
 
