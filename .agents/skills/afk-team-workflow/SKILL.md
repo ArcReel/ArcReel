@@ -28,10 +28,7 @@ Spec 指追踪一组子 issue 的父 issue。两种批次只在下表各项上�
 1. 运行 `bash scripts/batch-poll.sh --repo-root <repo-root>` 加上表的范围参数，再逐个通读 issue 正文与评论，得到真实的验收边界、依赖图、分诊与认领状态。`--ready` 只做机械筛选，调研、评估等不产出代码的 issue 由你剔除。
 2. 确定 **frontier**：开放、未被他人认领、阻塞项已完成的 issue。已分诊的须带 `ready-for-agent`；Spec 或点名批次中的无标签 issue 由你按内容判断能否交给 Agent。`ready-for-human` issue 及其下游留在 frontier 之外。`--ready` 筛选后为空时说明原因并结束。
 3. 把依赖图划成 stage。各角色启动前按 `model-routing` 选模型与 effort，记录 Category 与一句理由：stage-reviewer 与 review-looper 用 `complex`，qa-verifier 用 `standard`，fixer 用 `debug-fix`。stage-reviewer 与 qa-verifier 使用未参与本 stage 实现的干净上下文。
-4. 向用户展示 stage、依赖、模型理由、跳过项及下游影响；`--ready` 批次另列入选与剔除两份清单，由用户确认或删减。同时明确 **UI/交互人审边界**：
-   - 纯后端契约、基础设施与重构 stage：向用户请求自动合并授权（方式按仓库允许的选）；
-   - 涉及面向用户的新交互、核心布局、视觉设计或阻断流程的 stage：开干前先确认交互原型/设计方案已经维护者拍板，且**不请求自动合并**——待 QA 产出双主题、多规格真机截图与证据后暂停交维护者肉眼终审再合并。
-   项目有部署冒烟时按 [deployed-smoke.md](references/deployed-smoke.md) 一并请求预算授权。
+4. 向用户展示 stage、依赖、模型理由、跳过项及下游影响；`--ready` 批次另列入选与剔除两份清单，由用户确认或删减。同时请求全部 stage PR 的合并授权（方式按仓库允许的选）；项目有部署冒烟时按 [deployed-smoke.md](references/deployed-smoke.md) 一并请求预算授权。
 5. 用 `bash scripts/ledger.sh --repo-root <repo-root> --new` 创建账本，它输出本批的 `batch-id`。账本用于留存行为落点供后续按需查阅，记录 Git 与 GitHub 无法重新推导的事实（`authorization`、`decision`、`fault`、`closed`）。
 
 ## 2. 执行
@@ -76,7 +73,6 @@ Spec 指追踪一组子 issue 的父 issue。两种批次只在下表各项上�
    - **检查通过**：该 HEAD 的 required checks 全部通过，且 `mergeable=MERGEABLE`。
    - **QA 覆盖**：没有未解决的失败项。若该 HEAD 相对各验收项上次通过的 commit 仅有无冲突 rebase、测试或文档改动，直接沿用原 QA 结论；波及产品代码时，由你列出受影响的验收项交 qa-verifier 复验，出现失败项时回到第 2 步。
    - **PR 记录是最终结论**：`Closes` 与 QA 结论评论都与最终结论一致。
-   - **UI/交互终审（命中人审边界时）**：已将双主题与目标规格的真机截图及证据路径呈交维护者并获明确批准，未获批不合并。
 
    任一项不成立时处理后重新核对；HEAD 因此改变的，等 review-looper 再次回报。
 4. 以该 `headRefOid` 为 expected head 合并。
@@ -89,7 +85,7 @@ Spec 指追踪一组子 issue 的父 issue。两种批次只在下表各项上�
 2. 已有 issue 移除 `ready-for-agent`、添加 `ready-for-human` 并写明原因，把暂停范围移出当前 stage。
 3. 用户决定继续：恢复标签；Spec gap 先建 issue 并挂为 sub-issue，再重新编排。用户决定保留暂停时保持挂起。
 
-可吸收的运行故障、reviewer 重复噪声与无需找用户的裁决由你处理并记账；阻断 green HEAD 且无法自行恢复的故障按上文暂停。同一类坏写法在批次内反复返工时，追问「仓库里哪份旧代码、旧测试或旧文档诱导了它」（Derek 之问），能就地清除毒源的纳入当前 stage，跨范围的记入 `follow-up`。review-looper 硬停汇报后，由你裁决未决事项，交给新 looper 接力：给出延长的 `rounds`，裁定驳回的发现随委派交它回复。
+可吸收的运行故障、reviewer 重复噪声与无需找用户的裁决由你处理并记账；阻断 green HEAD 且无法自行恢复的故障按上文暂停。review-looper 硬停汇报后，由你裁决未决事项，交给新 looper 接力：给出延长的 `rounds`，裁定驳回的发现随委派交它回复。
 
 ## 4. 收尾
 
