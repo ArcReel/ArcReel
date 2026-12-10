@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { useAutoFocus } from "@/hooks/useAutoFocus";
 import { errMsg, voidPromise } from "@/utils/async";
 import { useLocation, useSearch } from "wouter";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useAuthStore } from "@/stores/auth-store";
 import { safeReturnPath } from "@/utils/safe-url";
-import { BRAND } from "@/branding";
+import { BRAND, getDocsPageUrl } from "@/branding";
 import type { LoginResponse, ErrorResponse } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -115,6 +115,25 @@ export function LoginPage() {
             {loading ? t("auth:logging_in") : t("auth:login")}
           </Button>
         </form>
+
+        <div className="flex flex-col gap-2 border-t pt-4 text-xs leading-relaxed text-muted-foreground">
+          <p>
+            <Trans
+              t={t}
+              i18nKey="auth:first_login_hint"
+              components={{ code: <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground" /> }}
+            />
+          </p>
+          <a
+            href={getDocsPageUrl(i18n.language, "guide/faq#default-login")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="focus-ring inline-flex w-fit items-center gap-1 rounded-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {t("auth:first_login_help")}
+            <ExternalLink className="size-3.5" aria-hidden />
+          </a>
+        </div>
       </div>
     </div>
   );

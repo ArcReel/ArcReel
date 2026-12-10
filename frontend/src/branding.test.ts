@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getDocsUrl } from "@/branding";
+import { getDocsPageUrl, getDocsUrl } from "@/branding";
 
 describe("branding docs URL", () => {
   afterEach(() => {
@@ -33,6 +33,15 @@ describe("branding docs URL", () => {
     expect(getDocsUrl("en", "https://docs.example.com/")).toBe("https://docs.example.com/en/");
     expect(getDocsUrl("zh", "   ")).toBe("https://docs.arc-reel.com/");
     expect(getDocsUrl("en", "///")).toBe("https://docs.arc-reel.com/en/");
+  });
+
+  it("appends a docs page path under the locale root", () => {
+    expect(getDocsPageUrl("zh", "/guide/faq#default-login", "https://docs.example.com/")).toBe(
+      "https://docs.example.com/guide/faq#default-login",
+    );
+    expect(getDocsPageUrl("vi", "guide/faq#default-login", "https://docs.example.com")).toBe(
+      "https://docs.example.com/en/guide/faq#default-login",
+    );
   });
 
   it("supports VITE_BRAND_DOCS_URL override and falls back when empty", async () => {
