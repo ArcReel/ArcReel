@@ -867,6 +867,7 @@ MESSAGES = {
     "final_cut_narration_version_corrupted": "The narration audio file of version {version} used by video unit {unit_id} is damaged, so the final cut can't be rendered. You can choose another narration version for this unit or regenerate the narration.",
     "final_cut_empty": "The edit timeline has no clips to render",
     "final_cut_ffmpeg_unavailable": "The bundled ffmpeg is unavailable, so the final cut cannot be rendered",
+    "final_cut_path_too_long": "The final cut render path is too long. Move the ArcReel data directory to a shorter path and render again.",
     "final_cut_render_failed": "Rendering the final cut failed; please try again",
     "final_cut_acceptance_failed": "The rendered final cut failed acceptance; please try again",
     "final_cut_render_in_progress": "A final-cut render with different parameters is already queued or running for this edit timeline ({task_id}); submit again after it finishes",

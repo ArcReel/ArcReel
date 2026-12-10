@@ -266,6 +266,10 @@ When an imported project has the same name as an existing one, choosing **Overwr
 
 For disaster recovery, use the full-instance backup approach described above and save the project directory, database, and required credentials together.
 
+### What if the final cut render path is too long on Windows? {#final-cut-path-too-long}
+
+If you run ArcReel from source, stop the backend, move the entire data directory to a shorter path such as `C:\ArcData`, and set `ARCREEL_DATA_DIR` to its new absolute path. Restart the backend and render the final cut again.
+
 ### Why is my Jianying draft missing or missing clips? {#jianying-draft-issues}
 
 Check the selected edit timeline and Jianying version. After extraction, the timeline's folder should sit directly in your Jianying draft directory. If the draft is still missing or exporting is blocked, see [Jianying export troubleshooting](./jianying-export.md#troubleshooting).

@@ -869,6 +869,7 @@ MESSAGES = {
     "final_cut_narration_version_corrupted": "Tệp âm thanh thuyết minh phiên bản {version} mà đơn vị video {unit_id} đang dùng đã bị hỏng, nên không thể xuất video thành phẩm. Bạn có thể chọn phiên bản thuyết minh khác cho đơn vị này hoặc tạo lại thuyết minh.",
     "final_cut_empty": "Dòng thời gian dựng không có đoạn nào để kết xuất",
     "final_cut_ffmpeg_unavailable": "Không dùng được ffmpeg đi kèm, nên không thể kết xuất video thành phẩm",
+    "final_cut_path_too_long": "Đường dẫn kết xuất video thành phẩm quá dài. Hãy chuyển thư mục dữ liệu ArcReel sang đường dẫn ngắn hơn rồi kết xuất lại.",
     "final_cut_render_failed": "Kết xuất video thành phẩm thất bại, vui lòng thử lại",
     "final_cut_acceptance_failed": "Video thành phẩm vừa kết xuất không đạt kiểm tra, vui lòng thử lại",
     "final_cut_render_in_progress": "Dòng thời gian dựng này đã có một tác vụ kết xuất với tham số khác đang chờ hoặc đang chạy ({task_id}); hãy gửi lại sau khi tác vụ đó kết thúc",

@@ -31,6 +31,8 @@ from lib.edit_timeline.operations import (
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.basis import FinalCutVariant, final_cut_key
 from lib.final_cut.errors import FinalCutError
+from lib.final_cut.ffmpeg_render import render_plan_to_file
+from lib.final_cut.render_plan import OutputProfile, RenderClip, plan_render
 from lib.final_cut.service import FinalCutService
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.infra.media_probe import probe_media
@@ -120,6 +122,29 @@ def _status(render_project: ProjectManager, timeline_id: str, artifact_path: str
     project_dir = render_project.get_project_path("demo")
     resolver = active_artifact_currency_resolver(project_dir, render_project.load_project("demo"))
     return resolver.compare(final_cut_key(1, timeline_id, VARIANT), artifact_path=artifact_path).status
+
+
+async def test_ffmpeg_reports_an_overlong_output_name_as_a_render_path_error(tmp_path: Path) -> None:
+    source = tmp_path / "input.mp4"
+    make_test_clip(source, size="32x32", fps=5, seconds=1, tone=False)
+    clip = RenderClip(
+        clip_id="c1",
+        unit_id="E1U1",
+        video_path=source,
+        source_in_us=0,
+        source_duration_us=1_000_000,
+        hold_us=0,
+        source_volume=1,
+        has_audio=False,
+        transition_to_next=None,
+        media_duration_us=1_000_000,
+    )
+    plan = plan_render([clip], OutputProfile(width=32, height=32, fps=5))
+
+    with pytest.raises(FinalCutError) as caught:
+        await render_plan_to_file(ffmpeg_executable(), plan, tmp_path / ("x" * 256 + ".mp4"), tmp_path)
+
+    assert caught.value.code == "final_cut_path_too_long"
 
 
 @pytest.mark.usefixtures("media")
