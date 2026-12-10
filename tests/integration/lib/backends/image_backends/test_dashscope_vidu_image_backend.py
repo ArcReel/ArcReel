@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 import httpx2
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from PIL import Image
 
@@ -533,6 +533,7 @@ async def test_kling_single_image_contract(
         ("ratio", "image_reference_image_aspect_ratio_out_of_range"),
         ("bytes", "image_reference_image_size_exceeded"),
         ("format", "image_reference_image_format_unsupported"),
+        ("heic", "image_reference_image_format_unsupported"),
     ],
 )
 async def test_kling_rejects_invalid_inputs_before_paid_submission(
@@ -546,6 +547,8 @@ async def test_kling_rejects_invalid_inputs_before_paid_submission(
         fmt="WEBP" if case == "format" else "PNG",
         size=(299, 300) if case == "small" else (900, 300) if case == "ratio" else (300, 300),
     )
+    if case == "heic":
+        path = Path(__file__).parents[4] / "fixtures/provider_contracts/320x240.heic"
     refs = [ReferenceImage(path=str(path))] * (11 if case == "count" else 1)
     descriptor = _remote_descriptor(tmp_path / "remote.handle", 30 * 1024 * 1024 + 1)
     if case == "bytes":
@@ -579,36 +582,44 @@ async def test_kling_rejects_invalid_inputs_before_paid_submission(
 
 
 @pytest.mark.invariant
-@pytest.mark.parametrize(("resolution", "output_price"), [("2K", 0.4), ("4K", 0.6), ("8K", 1.0)])
+@pytest.mark.parametrize(("resolution", "output_price"), [("1K", None), ("2K", 0.4), ("4K", 0.6), ("8K", 1.0)])
+@example(reference_count=0)
 @given(reference_count=st.integers(min_value=0, max_value=10))
 def test_kling_quote_includes_every_reference_and_resolution_price(
-    resolution: str, output_price: float, reference_count: int
+    resolution: str, output_price: float | None, reference_count: int
 ):
     from arcreel_catalog_core import check_catalog, parse_catalog
     from lib.backends.image_backends.base import ImageRequestFacts
-    from lib.billing.metering import Priced, price_usage
+    from lib.billing.metering import Priced, Unpriced, UnpricedReason
     from lib.custom_provider.endpoints import get_endpoint_spec
     from lib.custom_provider.metering import CustomPriceSource
     from lib.db.repositories.custom_provider_repo import CustomModelPricing
+    from tests.catalog_support import install_catalog
 
     raw = json.loads(
         (Path(__file__).parents[4] / "fixtures" / "provider_contracts" / "dashscope-kling.catalog.json").read_text()
     )
     assert check_catalog(raw) == []
-    entry = parse_catalog(raw).entries[0]
     source = CustomPriceSource(
-        CustomModelPricing(endpoint="dashscope-kling-image"), get_endpoint_spec("dashscope-kling-image")
+        CustomModelPricing(endpoint="dashscope-kling-image", entry_binding="kuaishou/kling-v4-image-generation"),
+        get_endpoint_spec("dashscope-kling-image"),
     )
-    usage = source.image_usage(
-        ImageRequestFacts(
-            model="opaque-relay",
-            aspect_ratio="16:9",
-            image_size=resolution,
-            reference_count=reference_count,
+    facts = ImageRequestFacts(
+        model="opaque-relay", aspect_ratio="16:9", image_size=resolution, reference_count=reference_count
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        install_catalog(patch, parse_catalog(raw))
+        cost = source.price(
+            model=facts.model,
+            media_type="image",
+            requests=[source.image_usage(facts)],
+            provider_multiplier=1,
+            estimate=True,
         )
-    )
-    cost = price_usage(entry.price, usage, estimate=True, multiplier=1.0)
-    assert cost == Priced(pytest.approx(output_price + reference_count * 0.02), "CNY")
+    if output_price is None:
+        assert cost == Unpriced(UnpricedReason.NO_USAGE_ESTIMATE)
+    else:
+        assert cost == Priced(pytest.approx(output_price + reference_count * 0.02), "CNY")
 
 
 def test_kling_endpoint_prefill_matches_standard_v4_only():

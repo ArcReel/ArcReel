@@ -5,7 +5,7 @@ import wave
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from PIL import Image
 
@@ -16,6 +16,7 @@ from lib.backends.video_backends.dashscope import DASHSCOPE_VIDEO_BACKENDS
 from lib.backends.video_capabilities import entry_video_facts, resolve_video_model
 from lib.billing.metering import Priced, price_usage
 from lib.capabilities.kernel import IncompatibleInputsError, RequestConditions
+from lib.custom_provider.capabilities import synthesize_video_capabilities
 from lib.generation.generation_result import GenerationAction, problem_from_task_failure
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -29,7 +30,8 @@ _BASE = "https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1"
 _VIDEO = "https://cdn.example.invalid/happywan.mp4"
 
 
-_CATALOG_PATH = Path(__file__).resolve().parents[4] / "fixtures/provider_contracts/dashscope-happywan.catalog.json"
+_FIXTURES = Path(__file__).resolve().parents[4] / "fixtures/provider_contracts"
+_CATALOG_PATH = _FIXTURES / "dashscope-happywan.catalog.json"
 
 
 def _entry(name: str = "happywan") -> CatalogEntry:
@@ -132,16 +134,43 @@ async def test_invalid_request_is_rejected_without_billable_submission(tmp_path:
         assert router.calls.call_count == 0
 
 
-async def test_reference_audio_combined_duration_is_rejected_before_submit(tmp_path: Path):
-    paths = [_wav(tmp_path / "one.wav", 23), _wav(tmp_path / "two.wav", 23)]
-    entry = _entry()
-    backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](api_key="sk", model="happywan").with_catalog_entry(
-        entry
+@pytest.mark.invariant
+@example(mode="direct", limit=None)
+@example(mode="direct", limit=20)
+@example(mode="none", limit=20)
+@given(mode=st.sampled_from(["direct", "none"]), limit=st.one_of(st.none(), st.integers(min_value=0, max_value=45)))
+def test_unbound_alias_reference_audio_total_respects_endpoint_and_override(mode: str, limit: int | None):
+    overrides: dict[str, object] = {"reference_audio_mode": mode, "max_reference_audio_count": 10}
+    if limit is not None:
+        overrides["max_reference_audio_total_seconds"] = limit
+    caps = synthesize_video_capabilities(
+        endpoint="dashscope-happywan-video", model_id="relay-alias", overrides=overrides
     )
+    if mode == "none":
+        assert caps.max_reference_audio_total_seconds is None
+    else:
+        assert caps.max_reference_audio_total_seconds == (45 if limit is None else limit)
+
+
+@pytest.mark.parametrize("model", ["happywan", "relay-alias"])
+async def test_reference_audio_combined_duration_is_rejected_before_submit(tmp_path: Path, model: str):
+    paths = [_wav(tmp_path / "one.wav", 23), _wav(tmp_path / "two.wav", 23)]
+    backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](api_key="sk", model=model)
+    caps = None
+    if model == "relay-alias":
+        caps = synthesize_video_capabilities(
+            endpoint="dashscope-happywan-video",
+            model_id=model,
+            overrides={"reference_audio_mode": "direct", "max_reference_audio_count": 10},
+        )
+    else:
+        backend = backend.with_catalog_entry(_entry())
     with capture_http() as router:
         with pytest.raises(VideoCapabilityError) as error:
             await backend.generate(
-                VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", reference_audio_files=paths)
+                VideoGenerationRequest(
+                    prompt="p", output_path=tmp_path / "o.mp4", reference_audio_files=paths, video_capabilities=caps
+                )
             )
         assert error.value.code == "video_reference_audio_duration_exceeded"
         assert router.calls.call_count == 0
@@ -149,9 +178,9 @@ async def test_reference_audio_combined_duration_is_rejected_before_submit(tmp_p
 
 @pytest.mark.parametrize("mode", ["frames", "last_frame", "references", "audio_only"])
 async def test_media_mapping_preserves_roles_and_order(tmp_path: Path, mode: str):
-    first, last, ref = (tmp_path / name for name in ("first.png", "last.png", "ref.png"))
-    for path in (first, last, ref):
-        Image.new("RGB", (240, 240), (20, 50, 80)).save(path)
+    first, last = _FIXTURES / "320x240.heic", _FIXTURES / "1024x740.heif"
+    ref = tmp_path / "ref.png"
+    Image.new("RGB", (240, 240), (20, 50, 80)).save(ref)
     audio = _wav(tmp_path / "voice.wav")
     fields = {
         "frames": {"start_image": first, "end_image": last},
@@ -196,6 +225,10 @@ async def test_media_mapping_preserves_roles_and_order(tmp_path: Path, mode: str
     }[mode]
     assert [item["type"] for item in body["input"]["media"]] == expected_roles
     assert all(item["url"].startswith("data:") for item in body["input"]["media"])
+    if mode == "frames":
+        first_frame, last_frame = body["input"]["media"]
+        assert first_frame["url"].startswith("data:image/heic;base64,")
+        assert last_frame["url"].startswith("data:image/heif;base64,")
     assert body["parameters"]["ratio"] == ("adaptive" if mode in {"frames", "last_frame"} else "4:3")
     assert body["parameters"]["reference_task_type"] == ("auto" if mode in {"frames", "last_frame"} else "reference")
     assert body["parameters"]["duration"] == 2
@@ -292,6 +325,24 @@ async def test_invalid_image_dimensions_are_rejected_for_every_slot(tmp_path: Pa
     _assert_structured_failure_renders(error.value, "video_image_constraints_invalid", GenerationAction.FIX_INPUT)
 
 
+@pytest.mark.parametrize("oversized_file", [False, True], ids=["aspect-ratio", "file-size"])
+async def test_local_heic_constraints_reject_before_submit(tmp_path: Path, oversized_file: bool):
+    path = _FIXTURES / "2080x240.heic"
+    if oversized_file:
+        path = tmp_path / "large.heic"
+        with path.open("wb") as image:
+            image.write((_FIXTURES / "320x240.heic").read_bytes())
+            image.truncate(30 * 1024 * 1024 + 1)
+    backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](api_key="sk", model="happywan")
+    with capture_http() as router:
+        with pytest.raises(VideoCapabilityError) as error:
+            await backend.generate(
+                VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", start_image=path)
+            )
+        assert error.value.code == "video_image_constraints_invalid"
+        assert router.calls.call_count == 0
+
+
 @pytest.mark.parametrize(
     ("seconds", "size_bytes", "code"),
     [
@@ -329,8 +380,8 @@ async def test_reference_audio_individual_limits_are_checked_before_submit(
     ],
 )
 async def test_unreadable_local_image_raises_slot_specific_registered_failure(tmp_path: Path, role: str, code: str):
-    corrupt = tmp_path / "broken.png"
-    corrupt.write_bytes(b"not-a-valid-image")
+    corrupt = tmp_path / "broken.heic"
+    corrupt.write_bytes((_FIXTURES / "320x240.heic").read_bytes()[:64])
     fields = {role: [corrupt] if role == "reference_images" else corrupt}
     backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](api_key="sk", model="happywan").with_catalog_entry(
         _entry()

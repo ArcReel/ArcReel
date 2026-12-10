@@ -18,8 +18,10 @@ from pathlib import Path
 
 from PIL import Image
 
+from lib.backends.data_uri import image_mime_from_bytes
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
+from lib.infra.heif import HEIF_MIME_TYPES, decode_heif_dimensions
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +63,14 @@ def inspect_local_image_metadata(path: Path) -> tuple[str, int, int, int] | None
     if not path.is_file():
         return None
     size_bytes = path.stat().st_size
-    with Image.open(path) as image:
-        fmt = (image.format or "").upper()
-        width, height = image.size
-    return fmt, width, height, size_bytes
+    with path.open("rb") as source:
+        mime = image_mime_from_bytes(source.read(12))
+        if mime is not None and mime in HEIF_MIME_TYPES:
+            width, height = decode_heif_dimensions(path)
+            return mime.removeprefix("image/").upper(), width, height, size_bytes
+        source.seek(0)
+        with Image.open(source) as image:
+            return (image.format or "").upper(), *image.size, size_bytes
 
 
 DASHSCOPE_POLL_INTERVAL_SECONDS = 15.0
