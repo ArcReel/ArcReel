@@ -11,10 +11,16 @@ from PIL import Image
 
 from arcreel_catalog_core import CatalogEntry, check_catalog, parse_catalog
 from arcreel_market_core.video_backend_contract import VideoCapabilityError, VideoGenerationRequest
+from lib.backends.endpoint_prefill import infer_builtin_endpoint, infer_endpoint
 from lib.backends.video_backends.dashscope import DASHSCOPE_VIDEO_BACKENDS
 from lib.backends.video_capabilities import entry_video_facts, resolve_video_model
 from lib.billing.metering import Priced, price_usage
 from lib.capabilities.kernel import IncompatibleInputsError, RequestConditions
+from lib.generation.generation_result import GenerationAction, problem_from_task_failure
+from lib.generation.task_failure import render_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
+from lib.i18n import _ as translate_key
+from lib.i18n.display_names import DisplayNames
 from tests.catalog_support import install_catalog
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
@@ -127,13 +133,7 @@ async def test_invalid_request_is_rejected_without_billable_submission(tmp_path:
 
 
 async def test_reference_audio_combined_duration_is_rejected_before_submit(tmp_path: Path):
-    paths = [tmp_path / "one.wav", tmp_path / "two.wav"]
-    for path in paths:
-        with wave.open(str(path), "wb") as audio:
-            audio.setnchannels(1)
-            audio.setsampwidth(2)
-            audio.setframerate(8000)
-            audio.writeframes(b"\x00\x00" * (8000 * 23))
+    paths = [_wav(tmp_path / "one.wav", 23), _wav(tmp_path / "two.wav", 23)]
     entry = _entry()
     backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](api_key="sk", model="happywan").with_catalog_entry(
         entry
@@ -289,6 +289,7 @@ async def test_invalid_image_dimensions_are_rejected_for_every_slot(tmp_path: Pa
             await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", **fields))
         assert error.value.code == "video_image_constraints_invalid"
         assert router.calls.call_count == 0
+    _assert_structured_failure_renders(error.value, "video_image_constraints_invalid", GenerationAction.FIX_INPUT)
 
 
 @pytest.mark.parametrize(
@@ -316,3 +317,67 @@ async def test_reference_audio_individual_limits_are_checked_before_submit(
             )
         assert error.value.code == code
         assert router.calls.call_count == 0
+    _assert_structured_failure_renders(error.value, code, GenerationAction.FIX_INPUT)
+
+
+@pytest.mark.parametrize(
+    ("role", "code"),
+    [
+        ("start_image", "video_start_image_unreadable"),
+        ("end_image", "video_end_image_unreadable"),
+        ("reference_images", "video_reference_images_unreadable"),
+    ],
+)
+async def test_unreadable_local_image_raises_slot_specific_registered_failure(tmp_path: Path, role: str, code: str):
+    corrupt = tmp_path / "broken.png"
+    corrupt.write_bytes(b"not-a-valid-image")
+    fields = {role: [corrupt] if role == "reference_images" else corrupt}
+    backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](api_key="sk", model="happywan").with_catalog_entry(
+        _entry()
+    )
+    with capture_http() as router:
+        with pytest.raises(VideoCapabilityError) as error:
+            await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", **fields))
+        assert error.value.code == code
+        assert router.calls.call_count == 0
+    _assert_structured_failure_renders(error.value, code, GenerationAction.GENERATE_DEPENDENCY)
+
+
+async def test_reference_audio_total_still_rejects_when_known_clips_already_exceed_limit(tmp_path: Path):
+    unprobed = tmp_path / "broken.mp3"
+    unprobed.write_bytes(b"not-audio")
+    paths = [_wav(tmp_path / "a.wav", 23), _wav(tmp_path / "b.wav", 23), unprobed]
+    backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](api_key="sk", model="happywan").with_catalog_entry(
+        _entry()
+    )
+    with capture_http() as router:
+        with pytest.raises(VideoCapabilityError) as error:
+            await backend.generate(
+                VideoGenerationRequest(prompt="p", output_path=tmp_path / "out.mp4", reference_audio_files=paths)
+            )
+        assert error.value.code == "video_reference_audio_duration_exceeded"
+        assert router.calls.call_count == 0
+
+
+def test_happywan_endpoint_prefill_reaches_builtin_and_custom_paths():
+    for model in ("happywan", "happywan-prime", "proxy/happywan-prime"):
+        assert infer_builtin_endpoint("dashscope", "video", model) == "dashscope-happywan-video"
+        assert infer_endpoint(model, "openai", "video") == "dashscope-happywan-video"
+
+
+def _assert_structured_failure_renders(
+    error: VideoCapabilityError, code: str, expected_action: GenerationAction
+) -> None:
+    encoded = encode_task_failure_message(error)
+    assert encoded.startswith(f"[{code}]")
+    problem = problem_from_task_failure(encoded)
+    assert problem.code == code
+    assert problem.action == expected_action
+    for locale in ("zh", "en", "ru", "vi"):
+        rendered = render_failure(
+            encoded,
+            lambda key, loc=locale, **kw: translate_key(key, locale=loc, **kw),
+            DisplayNames(providers={}, models={}, deleted_provider="deleted"),
+        )
+        assert rendered is not None
+        assert code not in rendered

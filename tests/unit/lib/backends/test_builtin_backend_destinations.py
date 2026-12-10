@@ -28,7 +28,11 @@ from lib.backends.image_backends.kling_model_path import KlingModelPathImageBack
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend, MiniMaxImageBackend
 from lib.backends.image_backends.vidu import ViduImageBackend
 from lib.backends.video_backends.agnes import AgnesVideoBackend
-from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend, DashScopeVideoBackend
+from lib.backends.video_backends.dashscope import (
+    DashScopeHappyWanVideoBackend,
+    DashScopePixVerseVideoBackend,
+    DashScopeVideoBackend,
+)
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 from lib.backends.video_backends.vidu import ViduVideoBackend
 from tests.fakes import bounded_poll_clock
@@ -94,6 +98,9 @@ _CALLS: dict[str, Call] = {
         api_key="k", base_url=METADATA_BASE_URL
     ).resume_video("job-1", _video(tmp_path)),
     "dashscope-pixverse-video": lambda tmp_path: DashScopePixVerseVideoBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_video(tmp_path)),
+    "dashscope-happywan-video": lambda tmp_path: DashScopeHappyWanVideoBackend(
         api_key="k", base_url=METADATA_BASE_URL
     ).generate(_video(tmp_path)),
     "vidu-video-q3-turbo": lambda tmp_path: ViduVideoBackend(

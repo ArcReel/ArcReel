@@ -30,6 +30,7 @@ from lib.infra.error_params import (
 
 CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
     {
+        "audio_duration_out_of_range",
         "image_aspect_ratio_not_supported",
         "image_capability_missing_i2i",
         "image_capability_missing_t2i",
@@ -47,12 +48,14 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "image_resolution_not_supported",
         "image_seedream_edits_unavailable",
         "ref_payload_floor_exceeded",
+        "upload_too_large",
         "video_capability_missing_t2v",
         "video_duration_invalid",
         "video_duration_not_supported",
         "video_end_image_requires_start_image",
         "video_end_image_unreadable",
         "video_first_frame_unsupported",
+        "video_image_constraints_invalid",
         "video_kling_api_key_required",
         "video_last_frame_requires_pro",
         "video_last_frame_unsupported",

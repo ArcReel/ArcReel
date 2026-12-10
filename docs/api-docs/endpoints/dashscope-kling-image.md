@@ -7,4 +7,4 @@
 - 输出边界：公共图片接口返回一个产物，无法表达关联组图及可变张数，因此不接入 `result_type=series`、`series_amount`、主体库或 `kling/kling-v4-long-image-generation`。
 - 代码：`arcreel_market_core.dashscope_image_contract::KLING_IMAGE_CONTRACT`、`lib/custom_provider/endpoints.py::ENDPOINT_REGISTRY["dashscope-kling-image"]`、`lib/backends/image_backends/dashscope.py::DashScopeKlingImageBackend`。Vidu 端点继续使用自己的大写分辨率、seed 与输入约束。
 
-目录对接样本见 [`tests/fixtures/dashscope_kling_catalog.json`](../../../tests/fixtures/dashscope_kling_catalog.json)，包含模型条目、价格和百炼清单挂接，已由 catalog-core 校验。官方清单由 `ArcReel/arcreel-catalog` 发布，本仓样本不代表已上架；发布源同步后由正常发版流程刷新出厂快照。
+目录对接样本见 [`tests/fixtures/provider_contracts/dashscope-kling.catalog.json`](../../../tests/fixtures/provider_contracts/dashscope-kling.catalog.json)，包含模型条目、价格和百炼清单挂接，已由 catalog-core 校验。官方清单由 `ArcReel/arcreel-catalog` 发布，本仓样本不代表已上架；发布源同步后由正常发版流程刷新出厂快照。

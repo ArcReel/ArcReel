@@ -771,32 +771,43 @@ class DashScopeHappyWanVideoBackend(DashScopeVideoBackend):
                 if not 2 <= duration <= 45:
                     raise VideoCapabilityError("audio_duration_out_of_range", min_seconds=2, max_seconds=45)
                 total += duration
+        caps = request.video_capabilities or self.video_capabilities
+        total_limit = caps.max_reference_audio_total_seconds
         gate_video_request(
-            caps=request.video_capabilities or self.video_capabilities,
+            caps=caps,
             provider=self.name,
             model=self.model,
             has_image=bool(
                 request.start_image or request.end_image or request.reference_images or request.reference_audio_files
             ),
             reference_audio_files=request.reference_audio_files,
-            reference_audio_total_seconds=total if known else None,
+            reference_audio_total_seconds=(
+                total if (known or (total_limit is not None and total > total_limit)) else None
+            ),
         )
         return await super().generate(request)
 
     def _validate_local_media(self, request: VideoGenerationRequest) -> None:
-        for path in [request.start_image, request.end_image, *(request.reference_images or ())]:
-            if path is None:
-                continue
+        image_slots: list[tuple[str, Path]] = []
+        if request.start_image is not None:
+            image_slots.append(("start", Path(request.start_image)))
+        if request.end_image is not None:
+            image_slots.append(("end", Path(request.end_image)))
+        image_slots.extend(("reference", Path(path)) for path in (request.reference_images or ()))
+        for role, path in image_slots:
+            name = reference_image_name(path)
             try:
-                metadata = inspect_local_image_metadata(Path(path))
+                metadata = inspect_local_image_metadata(path)
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-                raise VideoCapabilityError("invalid_image_file") from exc
+                if role == "start":
+                    raise VideoCapabilityError("video_start_image_unreadable", model=self.model, name=name) from exc
+                if role == "end":
+                    raise VideoCapabilityError("video_end_image_unreadable", model=self.model, name=name) from exc
+                raise VideoCapabilityError("video_reference_images_unreadable", model=self.model, names=name) from exc
             if metadata is None:
-                _, remote_size = external_image_extension_and_size(Path(path))
+                _, remote_size = external_image_extension_and_size(path)
                 if remote_size is not None and remote_size > 30 * 1024 * 1024:
-                    raise VideoCapabilityError(
-                        "video_image_constraints_invalid", model=self.model, name=Path(path).name
-                    )
+                    raise VideoCapabilityError("video_image_constraints_invalid", model=self.model, name=name)
                 continue
             _, width, height, size = metadata
             if (
@@ -805,7 +816,7 @@ class DashScopeHappyWanVideoBackend(DashScopeVideoBackend):
                 or max(width, height) > min(width, height) * 8
                 or size > 30 * 1024 * 1024
             ):
-                raise VideoCapabilityError("video_image_constraints_invalid", model=self.model, name=Path(path).name)
+                raise VideoCapabilityError("video_image_constraints_invalid", model=self.model, name=name)
         for path in request.reference_audio_files or ():
             if Path(path).is_file() and Path(path).stat().st_size > 15 * 1024 * 1024:
                 raise VideoCapabilityError("upload_too_large", max_mb=15)

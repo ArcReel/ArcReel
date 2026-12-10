@@ -515,7 +515,9 @@ async def test_kling_single_image_contract(
     from arcreel_catalog_core import parse_catalog
     from lib.billing.metering import Priced, price_usage
 
-    raw = json.loads((Path(__file__).parents[4] / "fixtures" / "dashscope_kling_catalog.json").read_text())
+    raw = json.loads(
+        (Path(__file__).parents[4] / "fixtures" / "provider_contracts" / "dashscope-kling.catalog.json").read_text()
+    )
     entry = parse_catalog(raw).entries[0]
     expected_cost = {"2k": 0.44, "4k": 0.64, "8k": 1.04}[sent]
     assert price_usage(entry.price, result.usage, multiplier=1.0) == Priced(pytest.approx(expected_cost), "CNY")
@@ -589,7 +591,9 @@ def test_kling_quote_includes_every_reference_and_resolution_price(
     from lib.custom_provider.metering import CustomPriceSource
     from lib.db.repositories.custom_provider_repo import CustomModelPricing
 
-    raw = json.loads((Path(__file__).parents[4] / "fixtures" / "dashscope_kling_catalog.json").read_text())
+    raw = json.loads(
+        (Path(__file__).parents[4] / "fixtures" / "provider_contracts" / "dashscope-kling.catalog.json").read_text()
+    )
     assert check_catalog(raw) == []
     entry = parse_catalog(raw).entries[0]
     source = CustomPriceSource(
@@ -605,3 +609,14 @@ def test_kling_quote_includes_every_reference_and_resolution_price(
     )
     cost = price_usage(entry.price, usage, estimate=True, multiplier=1.0)
     assert cost == Priced(pytest.approx(output_price + reference_count * 0.02), "CNY")
+
+
+def test_kling_endpoint_prefill_matches_standard_v4_only():
+    from lib.backends.endpoint_prefill import infer_builtin_endpoint, infer_endpoint
+
+    assert infer_builtin_endpoint("dashscope", "image", "kling/kling-v4-image-generation") == "dashscope-kling-image"
+    assert infer_endpoint("kling/kling-v4-image-generation", "openai", "image") == "dashscope-kling-image"
+    assert (
+        infer_builtin_endpoint("dashscope", "image", "kling/kling-v4-long-image-generation") != "dashscope-kling-image"
+    )
+    assert infer_endpoint("kling/kling-v4-long-image-generation", "openai", "image") != "dashscope-kling-image"
