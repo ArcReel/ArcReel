@@ -15,7 +15,8 @@ from typing import Any
 import pytest
 
 from lib.artifacts.artifact_currency import active_artifact_currency_resolver
-from lib.artifacts.artifact_manifest import ArtifactStatus
+from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactStatus
+from lib.artifacts.rendered_artifact import commit_rendered_artifact
 from lib.artifacts.version_manager import VersionManager
 from lib.bgm.service import BgmLibraryService
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
@@ -31,6 +32,8 @@ from lib.edit_timeline.operations import (
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.basis import FinalCutVariant, final_cut_key
 from lib.final_cut.errors import FinalCutError
+from lib.final_cut.ffmpeg_render import render_plan_to_file
+from lib.final_cut.render_plan import OutputProfile, RenderClip, plan_render
 from lib.final_cut.service import FinalCutService
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.infra.media_probe import probe_media
@@ -120,6 +123,55 @@ def _status(render_project: ProjectManager, timeline_id: str, artifact_path: str
     project_dir = render_project.get_project_path("demo")
     resolver = active_artifact_currency_resolver(project_dir, render_project.load_project("demo"))
     return resolver.compare(final_cut_key(1, timeline_id, VARIANT), artifact_path=artifact_path).status
+
+
+async def test_ffmpeg_reports_an_overlong_output_name_as_a_render_path_error(tmp_path: Path) -> None:
+    source = tmp_path / "input.mp4"
+    make_test_clip(source, size="32x32", fps=5, seconds=1, tone=False)
+    clip = RenderClip(
+        clip_id="c1",
+        unit_id="E1U1",
+        video_path=source,
+        source_in_us=0,
+        source_duration_us=1_000_000,
+        hold_us=0,
+        source_volume=1,
+        has_audio=False,
+        transition_to_next=None,
+        media_duration_us=1_000_000,
+    )
+    plan = plan_render([clip], OutputProfile(width=32, height=32, fps=5))
+
+    with pytest.raises(FinalCutError) as caught:
+        await render_plan_to_file(ffmpeg_executable(), plan, tmp_path / ("x" * 256 + ".mp4"), tmp_path)
+
+    assert caught.value.code == "final_cut_path_too_long"
+
+
+async def test_commit_rendered_artifact_preserves_render_failure_when_partial_unlink_fails(tmp_path: Path) -> None:
+    project_dir = tmp_path / "project"
+    timeline_id = "tl-00000001"
+    render_dir = project_dir / "renders" / "episode_1" / timeline_id
+
+    async def fail_render(output: Path, workspace: Path) -> None:
+        await asyncio.to_thread((workspace / "stage.txt").write_text, "temp", encoding="utf-8")
+        raise FinalCutError("final_cut_render_failed", "boom")
+
+    async def accept(_output: Path) -> None:
+        raise AssertionError("accept should not run after render failure")
+
+    with pytest.raises(FinalCutError) as caught:
+        await commit_rendered_artifact(
+            project_dir,
+            key=final_cut_key(1, timeline_id, VARIANT),
+            artifact_path=f"renders/episode_1/{timeline_id}/out.{'x' * 220}",
+            basis=ArtifactBasis.build("test/final-cut", kind_version=1, inputs={"id": timeline_id}),
+            render=fail_render,
+            accept=accept,
+        )
+
+    assert caught.value.code == "final_cut_render_failed"
+    assert list(render_dir.iterdir()) == []
 
 
 @pytest.mark.usefixtures("media")

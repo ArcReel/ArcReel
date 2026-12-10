@@ -811,6 +811,7 @@ MESSAGES = {
     "final_cut_narration_version_corrupted": "视频单元 {unit_id} 当前使用的第 {version} 版旁白配音文件已损坏，无法出成片。你可以为此单元选择其他配音版本，或重新生成配音。",
     "final_cut_empty": "剪辑时间线没有可渲染的剪辑片段",
     "final_cut_ffmpeg_unavailable": "随包 ffmpeg 不可用，无法渲染成片",
+    "final_cut_path_too_long": "成片渲染路径过长。请将 ArcReel 数据目录移至更短的路径，再重新渲染。",
     "final_cut_render_failed": "成片渲染失败，请重试",
     "final_cut_acceptance_failed": "渲染出的成片未通过验收，请重试",
     "final_cut_render_in_progress": "这条剪辑时间线已有一个参数不同的成片渲染任务在排队或执行（{task_id}），请等它结束后再提交",

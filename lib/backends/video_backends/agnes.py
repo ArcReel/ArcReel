@@ -378,7 +378,6 @@ class AgnesVideoBackend(
 
     def _build_v25_payload(self, request: VideoGenerationRequest) -> dict:
         """构建 2.5 提交体：mode + 秒数字符串 + 分辨率档位 + Data URI 媒体。"""
-        self._reject_v25_aspect_ratio(request.aspect_ratio)
         size = self._normalize_v25_resolution(request.resolution)
 
         payload: dict = {
@@ -386,7 +385,6 @@ class AgnesVideoBackend(
             "prompt": request.prompt,
             "seconds": str(request.duration_seconds),
             "size": size,
-            "aspect_ratio": request.aspect_ratio,
         }
         if request.seed is not None:
             payload["seed"] = request.seed
@@ -400,15 +398,20 @@ class AgnesVideoBackend(
         if end_image is not None and start_image is None:
             raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
 
-        images = read_video_images(request, self.model)
-        if reference_images:
-            payload["mode"] = _V25_REFERENCE_MODE
-            payload["images"] = [images[Path(p)].data_uri() for p in reference_images]
-        elif start_image is not None:
+        if start_image is not None:
+            images = read_video_images(request, self.model)
             payload["mode"] = _V25_KEYFRAME_MODE
-            payload["first_frame"] = images[Path(start_image)].data_uri()
+            payload["first_frame"] = images[start_image].data_uri()
             if end_image is not None:
-                payload["last_frame"] = images[Path(end_image)].data_uri()
+                payload["last_frame"] = images[end_image].data_uri()
+            return payload
+
+        self._reject_v25_aspect_ratio(request.aspect_ratio)
+        payload["aspect_ratio"] = request.aspect_ratio
+        if reference_images:
+            images = read_video_images(request, self.model)
+            payload["mode"] = _V25_REFERENCE_MODE
+            payload["images"] = [images[path].data_uri() for path in reference_images]
         else:
             payload["mode"] = _V25_TEXT_MODE
 
