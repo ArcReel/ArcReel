@@ -797,3 +797,18 @@ def test_builtin_resolutions_narrow_price_summary_and_unpriced_flag_without_alte
     assert "unpriced" in aux_detail["model"]["flags"]
     assert plan_models["doubao-seedance-4k-aux"]["price"] is None
     assert "unpriced" not in plan_models["doubao-seedance-4k-aux"]["flags"]
+
+
+@pytest.mark.parametrize(
+    ("durations", "status"),
+    [(list(range(6001, 7025)), 201), (list(range(1, 1026)), 422), ([2**53 - 1], 201), ([2**53], 422)],
+    ids=["max-tiers", "too-many-tiers", "max-safe-seconds", "inexact-seconds"],
+)
+def test_manual_catalog_entry_duration_limits(models_client, durations, status):
+    response = models_client.post(
+        "/api/v1/catalog/entries",
+        json={"maker": "relay", "name": "long-video", "media_type": "video", "facts": {"durations": durations}},
+    )
+    assert response.status_code == status
+    if status == 422:
+        assert "durations" in response.json()["detail"]

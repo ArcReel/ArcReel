@@ -14,12 +14,12 @@ applies_to:
 output_schema: lib.project.project_manager:ProjectOverview
 slots:
   source_kind: 源文类型
-  target_language: 输出语言，取项目源语言，缺省为中文
+  target_language: 项目指定的输出语言，未设置时传 null，概述使用源文语言
   source_content: 项目 source 目录下全部源文拼接的正文
 protected: false
 ---
 {{ variant("text/source_overview/task", source_kind) }}
 
-**输出语言**：所有字符串值必须使用 {{ target_language }}；JSON 键名 / 枚举值保持英文。
+**输出语言**：概述使用的语言：{{ target_language or "源文语言" }}。language 填写源文的语言代码，JSON 键名保持英文。
 
 {{ source_content }}

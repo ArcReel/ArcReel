@@ -83,6 +83,7 @@ function ManualEntryForm({
   const [lookup, setLookup] = useState<{ key: string; existing: CatalogEntryHit | null } | null>(null);
 
   const setValidity = useCallback((key: string, valid: boolean) => {
+    if (key === "durations") setDurationsTouched(true);
     setInvalidKeys((prev) => {
       if (prev.has(key) === !valid) return prev;
       const next = new Set(prev);
@@ -225,10 +226,7 @@ function ManualEntryForm({
               dimension={key}
               value={facts[key]}
               resolutions={resolutions}
-              onChange={(next) => {
-                if (key === "durations") setDurationsTouched(true);
-                setFacts((prev) => ({ ...prev, [key]: next }));
-              }}
+              onChange={(next) => setFacts((prev) => ({ ...prev, [key]: next }))}
               validityKey={key}
               onValidityChange={setValidity}
               official={

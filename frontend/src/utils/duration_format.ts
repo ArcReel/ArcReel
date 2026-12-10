@@ -1,12 +1,11 @@
-
-const MAX_RANGE_SPAN = 30;
-const MAX_SINGLE_VALUE = 60;
+// Same expanded-list budget as lib/capabilities/duration_input.py.
+const MAX_DURATION_VALUES = 1024;
 
 export type DurationParseErrorCode =
-  | "empty_after_split"
+  | "empty_segment"
   | "non_positive"
-  | "exceeds_max"
-  | "range_too_large"
+  | "unsafe_integer"
+  | "too_many_values"
   | "range_inverted"
   | "unparseable";
 
@@ -24,38 +23,25 @@ export function parseDurationInput(text: string): number[] | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
 
-  const segments = trimmed.split(",").map((s) => s.trim()).filter(Boolean);
-  if (segments.length === 0) {
-    throw new DurationParseError("empty_after_split", { input: trimmed });
-  }
+  const segments = trimmed.split(",", MAX_DURATION_VALUES + 1);
   const result = new Set<number>();
-
-  for (const seg of segments) {
-    if (/^\d+$/.test(seg)) {
-      const n = parseInt(seg, 10);
-      if (n <= 0) throw new DurationParseError("non_positive", { seg });
-      if (n > MAX_SINGLE_VALUE) {
-        throw new DurationParseError("exceeds_max", { seg, max: MAX_SINGLE_VALUE });
-      }
-      result.add(n);
-      continue;
+  let remaining = MAX_DURATION_VALUES;
+  for (const raw of segments) {
+    const seg = raw.trim();
+    if (!seg) throw new DurationParseError("empty_segment");
+    const match = /^(\d+)(?:-(\d+))?$/.exec(seg);
+    if (!match) throw new DurationParseError("unparseable", { seg });
+    const lo = Number(match[1]);
+    const hi = Number(match[2] ?? match[1]);
+    if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi)) {
+      throw new DurationParseError("unsafe_integer", { max: Number.MAX_SAFE_INTEGER });
     }
-    const m = /^(\d+)-(\d+)$/.exec(seg);
-    if (m) {
-      const lo = parseInt(m[1], 10);
-      const hi = parseInt(m[2], 10);
-      if (lo <= 0 || hi <= 0) throw new DurationParseError("non_positive", { seg });
-      if (hi < lo) throw new DurationParseError("range_inverted", { seg });
-      if (hi - lo > MAX_RANGE_SPAN) {
-        throw new DurationParseError("range_too_large", { seg, max_span: MAX_RANGE_SPAN });
-      }
-      if (hi > MAX_SINGLE_VALUE) {
-        throw new DurationParseError("exceeds_max", { seg, max: MAX_SINGLE_VALUE });
-      }
-      for (let i = lo; i <= hi; i++) result.add(i);
-      continue;
-    }
-    throw new DurationParseError("unparseable", { seg });
+    if (lo === 0 || hi === 0) throw new DurationParseError("non_positive", { seg });
+    if (hi < lo) throw new DurationParseError("range_inverted", { seg });
+    const count = hi - lo + 1;
+    if (count > remaining) throw new DurationParseError("too_many_values", { max: MAX_DURATION_VALUES });
+    remaining -= count;
+    for (let i = 0; i < count; i++) result.add(lo + i);
   }
 
   return [...result].sort((a, b) => a - b);

@@ -391,6 +391,7 @@ MESSAGES = {
     "builtin_model_official_settings": "「{model}」是官方收录的模型，只能启用或停用，其他设置由官方维护",
     "provider_model_setting_not_applicable": "内置供应商的模型「{model}」没有「{setting}」这项设置",
     "provider_model_entry_mismatch": "「{model}」对应的模型信息已经变化，请重新打开后再修改",
+    "duration_input_limit": "「{field}」最多可填 {max_count} 个时长，每项须为不超过 {max_seconds} 的正整数秒数。",
     "catalog_entry_invalid": "模型信息里「{field}」的取值不合法，请修改后再保存",
     "catalog_entry_no_official": "官方数据里没有这个模型的信息，无法恢复",
     "catalog_entry_exists": "模型目录中已有这个模型，请直接选择。",

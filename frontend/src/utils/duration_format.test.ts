@@ -4,7 +4,6 @@ import {
   isContinuousIntegerRange,
   compactRangeFormat,
   formatDurationsLabel,
-  DurationParseError,
 } from "./duration_format";
 
 describe("parseDurationInput", () => {
@@ -29,56 +28,28 @@ describe("parseDurationInput", () => {
     expect(parseDurationInput("   ")).toBeNull();
   });
 
-  const expectErr = (input: string, code: string) => {
-    expect(() => parseDurationInput(input)).toThrow(DurationParseError);
-    let caught: DurationParseError | null = null;
-    try {
-      parseDurationInput(input);
-    } catch (e) {
-      caught = e as DurationParseError;
-    }
-    expect(caught).toBeInstanceOf(DurationParseError);
-    expect(caught!.code).toBe(code);
-  };
-
-  it("仅含分隔符的输入抛 empty_after_split", () => {
-    for (const c of [",", ", ,", " , , ", ",,,"]) {
-      expectErr(c, "empty_after_split");
-    }
+  it.each([
+    [",", "empty_segment"],
+    ["4,,6", "empty_segment"],
+    ["4, abc", "unparseable"],
+    ["10-3", "range_inverted"],
+    ["0-5", "non_positive"],
+    ["-3", "unparseable"],
+    ["1.5", "unparseable"],
+    ["4--6", "unparseable"],
+    ["9007199254740992", "unsafe_integer"],
+    ["1-999999999", "too_many_values"],
+    ["1-1024, 2048", "too_many_values"],
+    [Array(1025).fill("5").join(","), "too_many_values"],
+  ])("rejects invalid input %#", (input, code) => {
+    expect(() => parseDurationInput(input)).toThrowError(expect.objectContaining({ code }));
   });
 
-  it("非法片段抛带 code 的 DurationParseError", () => {
-    expectErr("abc", "unparseable");
-    expectErr("4, abc", "unparseable");
-    expectErr("10-3", "range_inverted");
-    expectErr("0-5", "non_positive");
-    expectErr("-3", "unparseable");
-    expectErr("4--6", "unparseable");
-  });
-
-  it("拒绝过大区间", () => {
-    expectErr("1-100", "range_too_large");
-  });
-
-  it("拒绝超出单值上限 60 秒", () => {
-    expectErr("99999", "exceeds_max");
-    expectErr("4, 100", "exceeds_max");
-    expect(() => parseDurationInput("4-99")).toThrow(DurationParseError);
-    let caught: DurationParseError | null = null;
-    try {
-      parseDurationInput("4-99");
-    } catch (e) {
-      caught = e as DurationParseError;
-    }
-    expect(["range_too_large", "exceeds_max"]).toContain(caught!.code);
-  });
-
-  it("60 作为单值仍合法", () => {
-    expect(parseDurationInput("60")).toEqual([60]);
-  });
-
-  it("1-30 作为区间仍合法", () => {
-    expect(parseDurationInput("1-30")).toHaveLength(30);
+  it("accepts up to 1024 expanded values, including whole seconds above 60", () => {
+    expect(parseDurationInput("6001-7024")).toEqual(Array.from({ length: 1024 }, (_, i) => 6001 + i));
+    expect(parseDurationInput("9007199254740990-9007199254740991, 120")).toEqual([
+      120, 9007199254740990, 9007199254740991,
+    ]);
   });
 });
 
@@ -124,8 +95,10 @@ describe("compactRangeFormat", () => {
     expect(compactRangeFormat([])).toBe("");
   });
 
-  it("往返一致：parse → compact", () => {
-    expect(compactRangeFormat(parseDurationInput("3-5, 7-10, 12")!)).toBe("3-5, 7-10, 12");
+  it("reopens adjacent ranges as one editable range", () => {
+    const compact = compactRangeFormat(parseDurationInput("2-30,31-45")!);
+    expect(compact).toBe("2-45");
+    expect(parseDurationInput(compact)).toEqual(Array.from({ length: 44 }, (_, i) => i + 2));
   });
 });
 

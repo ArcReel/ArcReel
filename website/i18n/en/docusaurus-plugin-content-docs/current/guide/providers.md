@@ -127,6 +127,8 @@ Disabling the last video model on a custom provider stops new video submissions 
 
 You can edit the display name, capabilities, durations, resolutions, maximum output length, and prices. Set prices by billing item, currency, and condition. A missing price or condition can show as Unpriced in usage records.
 
+Enter durations in whole positive seconds. Separate individual values or inclusive ranges with commas, for example `2-45, 60, 90-120`. Each list accepts up to 1024 values after expansion, including duplicates. The same rule applies separately to each resolution, reference-image, or end-frame duration list. After saving, consecutive values appear as a range.
+
 When a text model has a registered maximum output length, ArcReel uses the lower of that value and 64,000 tokens for the request limit and episode planning budget. Without a registered limit, requests use the upstream default, except that Anthropic Messages requests specify 16,384 tokens. Episode planning uses an 8,192-token estimate in this case. If a multi-episode batch is truncated and the window has attempts left, ArcReel halves the target episode count and retries once. If truncation persists, check the registered output length or choose a model with a higher output limit.
 
 When you save changes to official data, the catalog entry uses your values and official sync does not overwrite them. Use official values one at a time or choose Restore official data for the whole entry. If official data later includes a model you added by hand, choose Use official data to switch. Both actions immediately replace your changes. Check the affected providers before confirming.
