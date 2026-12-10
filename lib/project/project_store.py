@@ -57,6 +57,7 @@ from lib.project.project_schema import (
     parse_project_schema_version,
     project_dir_has_supported_schema,
 )
+from lib.project.source_language import project_source_language
 from lib.project.task_project_claim import ensure_task_project_claim
 from lib.speech.narration_config import (
     NARRATION_CONFIG_FIELDS,
@@ -87,7 +88,7 @@ class ProjectOverview(BaseModel):
     genre: str = Field(description="题材类型，如：古装宫斗、现代悬疑、玄幻修仙")
     theme: str = Field(description="核心主题，如：复仇与救赎、成长与蜕变")
     world_setting: str = Field(description="时代背景和世界观设定，100-200字")
-    language: Literal["zh", "en", "vi", "ru"] = Field(description="小说源语言代码")
+    language: Literal["zh", "en", "vi", "ru"] = Field(description="源文的语言代码")
 
 
 @contextmanager
@@ -1072,10 +1073,7 @@ class ProjectStore(AgentProfileSync):
         )
 
         source_kind = project_overview_source_kind(project_data)
-        raw_source_language = project_data.get("source_language")
-        target_language = (
-            raw_source_language if isinstance(raw_source_language, str) and raw_source_language.strip() else "中文"
-        )
+        target_language = project_source_language(project_data)
         prompt = build_overview_prompt(source_content, source_kind=source_kind, target_language=target_language)
 
         result = await generator.generate(
@@ -1093,7 +1091,7 @@ class ProjectStore(AgentProfileSync):
 
         def _mutate(project: dict) -> None:
             project["overview"] = overview_dict
-            if project.get("source_language") == raw_source_language:
+            if target_language is None and project_source_language(project) is None:
                 project["source_language"] = overview_dict["language"]
 
         await run_sync_transaction(self.update_project, project_name, _mutate)

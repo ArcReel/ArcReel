@@ -45,7 +45,7 @@ _TARGET_VOLUME_UNSET_LINE = "- 每集目标体量：未设置，请按短视频�
 
 
 def _expected_planning_prompt(
-    target_volume_line: str, *, content_mode: str = "narration", source_kind: str = "novel"
+    target_volume_line: str, *, content_mode: str, source_kind: str, output_language: str
 ) -> str:
     """完整锁住目标体量三种来源之外的既有 planning prompt。"""
     screenplay = source_kind == "screenplay"
@@ -62,6 +62,7 @@ def _expected_planning_prompt(
         "",
         "# 项目信息",
         f"- 创作类型：{'剧情演绎（drama）' if content_mode == 'drama' else '旁白/解说（narration）'}",
+        f"- 标题、钩子、故事节点和下集预告的输出语言：{output_language}。",
         target_volume_line,
         f"- 本批最多规划 {64 if content_mode == 'drama' else 160} 集",
         "",
@@ -81,7 +82,11 @@ def _expected_planning_prompt(
         lines.append(
             "- 每一集另给出 story_beats（本集故事节点列表，按顺序）"
             "与 next_episode_teaser（下集预告语；最后一集若后续未知可为 null）"
-            + ("；剧本已写明本集节点 / 下集预告时照搬其原文，未写明再自行提炼。" if screenplay else "。")
+            + (
+                "；剧本已写明本集节点 / 下集预告时沿用原文，语言不同时译为输出语言。未写明时自行提炼。"
+                if screenplay
+                else "。"
+            )
         )
     lines += [
         "- 各集按顺序排列，end_anchor 位置必须严格递增（范围连续、不重叠、不留空洞）。",
@@ -570,13 +575,23 @@ class TestPlan:
         assert [e["source_range"]["source_file"] for e in eps] == ["source/novel.txt", "source/novel2.txt"]
 
     @pytest.mark.parametrize(
-        ("content_mode", "source_kind"), [("narration", "novel"), ("drama", "novel"), ("drama", "screenplay")]
+        ("content_mode", "source_kind", "project_language", "output_language"),
+        [
+            ("narration", "novel", None, "源文语言"),
+            ("drama", "novel", "vi", "vi"),
+            ("drama", "screenplay", "en", "en"),
+        ],
     )
     async def test_plan_prompt_locks_each_content_mode_and_source_kind(
-        self, tmp_path: Path, content_mode: str, source_kind: str
+        self, tmp_path: Path, content_mode: str, source_kind: str, project_language: str | None, output_language: str
     ):
-        """创作类型与源文类型的组合各自逐字锁住开篇句、切分规则、未设目标体量措辞与原文片段标题。"""
-        project_dir = _write_project(tmp_path, content_mode=content_mode, source_kinds=(source_kind,))
+        """规划请求传递项目语言、原文摘抄规则与每种创作类型的切分要求。"""
+        project_dir = _write_project(
+            tmp_path,
+            content_mode=content_mode,
+            source_kinds=(source_kind,),
+            extra={"source_language": project_language} if project_language else None,
+        )
         draft = {"title": "古玉藏诀", "hook": "剑诀来历成谜", "end_anchor": ANCHOR_EP1}
         if content_mode == "drama":
             draft |= {"story_beats": ["李恒获得古玉"], "next_episode_teaser": None}
@@ -585,7 +600,10 @@ class TestPlan:
         await EpisodePlanner(project_dir, generator=fake).plan()
 
         assert fake.requests[0].prompt == _expected_planning_prompt(
-            _TARGET_VOLUME_UNSET_LINE, content_mode=content_mode, source_kind=source_kind
+            _TARGET_VOLUME_UNSET_LINE,
+            content_mode=content_mode,
+            source_kind=source_kind,
+            output_language=output_language,
         )
 
 

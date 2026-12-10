@@ -1,3 +1,4 @@
+import asyncio
 import json
 import shutil
 from pathlib import Path
@@ -9,7 +10,7 @@ from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, 
 from lib.backends.providers import CallPurpose
 from lib.project.project_manager import ProjectManager
 from lib.script.script_structure_validator import ScriptStructureValidationError
-from tests.fakes import use_text_generator
+from tests.fakes import FakeTextGenerator, use_text_generator
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -298,23 +299,69 @@ class TestProjectManager:
         assert ep1_entry["title"] == "第一集原标题"
         assert ep1_entry["script_file"] == "scripts/episode_1.json"
 
-    @pytest.mark.parametrize("lang", ["zh", "en", "vi"])
+    @pytest.mark.parametrize(
+        ("lang", "source"),
+        [
+            ("en", "The last train leaves at dawn."),
+            ("zh", "末班列车在黎明出发。"),
+            ("vi", "Chuyến tàu cuối cùng rời ga lúc bình minh."),
+            ("ru", "Последний поезд уходит на рассвете."),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_generate_overview_source_language_synced(self, tmp_path, monkeypatch, lang):
+    async def test_first_overview_uses_and_records_source_language(self, tmp_path, monkeypatch, lang, source):
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo")
-        _write(pm.get_project_path("demo") / "source" / "1.txt", "source body")
+        _write(pm.get_project_path("demo") / "source" / "1.txt", source)
+        response = {"synopsis": source, "genre": "", "theme": "", "world_setting": "", "language": lang}
+        generator = FakeTextGenerator(json.dumps(response))
+        use_text_generator(monkeypatch, generator.create)
 
-        async def _fake_create_backend(*args, **kwargs):
-            return _FakeTextBackend(language=lang), SimpleNamespace(
+        overview = await pm.generate_overview("demo")
+
+        (request,) = generator.requests
+        assert source in request.prompt
+        assert "概述使用的语言：源文语言" in request.prompt
+        assert "language 填写源文的语言代码" in request.prompt
+        assert overview["language"] == lang
+        assert pm.load_project("demo")["source_language"] == lang
+
+    @pytest.mark.parametrize("when", ["before", "during"])
+    @pytest.mark.asyncio
+    async def test_overview_preserves_explicit_project_language(self, tmp_path, monkeypatch, when):
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo")
+        _write(pm.get_project_path("demo") / "source" / "1.txt", "The last train leaves at dawn.")
+
+        def choose_vietnamese():
+            pm.update_project("demo", lambda project: project.update(source_language="vi"))
+
+        if when == "before":
+            choose_vietnamese()
+
+        class OverviewBackend(_FakeTextBackend):
+            async def generate(self, request):
+                if when == "during":
+                    await asyncio.to_thread(choose_vietnamese)
+                return await super().generate(request)
+
+        backend = OverviewBackend(language="en")
+
+        async def create_backend(*args, **kwargs):
+            return backend, SimpleNamespace(
                 provider_id="gemini-aistudio", max_output_tokens=None, is_custom=False, reasoning_effort=None
             )
 
-        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", _fake_create_backend)
+        monkeypatch.setattr("lib.backends.text_generator.resolve_and_assemble_text", create_backend)
+
         overview = await pm.generate_overview("demo")
-        assert overview["language"] == lang
-        assert pm.load_project("demo")["source_language"] == lang
+
+        assert overview["language"] == "en"
+        assert pm.load_project("demo")["source_language"] == "vi"
+        assert backend.last_request is not None
+        assert ("概述使用的语言：vi" if when == "before" else "概述使用的语言：源文语言") in backend.last_request.prompt
 
     @pytest.mark.asyncio
     async def test_generate_overview_invalid_language_raises(self, tmp_path, monkeypatch):
