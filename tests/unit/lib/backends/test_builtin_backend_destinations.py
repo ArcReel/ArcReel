@@ -18,7 +18,11 @@ from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSpeechSynthesizerBackend
 from lib.backends.image_backends.agnes import AgnesImageBackend
 from lib.backends.image_backends.base import ImageGenerationRequest
-from lib.backends.image_backends.dashscope import DashScopeImageBackend, DashScopeViduImageBackend
+from lib.backends.image_backends.dashscope import (
+    DashScopeImageBackend,
+    DashScopeKlingImageBackend,
+    DashScopeViduImageBackend,
+)
 from lib.backends.image_backends.kling import KlingImageBackend
 from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend, MiniMaxImageBackend
@@ -57,6 +61,9 @@ _CALLS: dict[str, Call] = {
         _image(tmp_path)
     ),
     "dashscope-vidu-image": lambda tmp_path: DashScopeViduImageBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_image(tmp_path)),
+    "dashscope-kling-image": lambda tmp_path: DashScopeKlingImageBackend(
         api_key="k", base_url=METADATA_BASE_URL
     ).generate(_image(tmp_path)),
     "kling-image": lambda tmp_path: KlingImageBackend(

@@ -710,6 +710,8 @@ MESSAGES = {
     "image_reference_images_unreadable": "У модели {model} есть отсутствующие или нечитаемые референсы; генерация прервана: {names}; проверьте пути к референсам",
     "image_reference_image_format_unsupported": "Модель {model} не поддерживает формат референса {name} (только {supported}); конвертируйте изображение и повторите попытку",
     "image_reference_image_aspect_ratio_out_of_range": "Модель {model} требует соотношение сторон референса {name} в диапазоне {min_ratio}–{max_ratio}; обрежьте или замените изображение",
+    "image_reference_image_size_exceeded": "Модель {model} ограничивает размер каждого референса до {max_mb} МБ; сожмите или замените изображение",
+    "image_reference_image_too_small": "Модель {model} требует, чтобы обе стороны референса {name} были не менее {min_edge} пикселей; выберите изображение большего размера",
     "image_reference_images_total_size_exceeded": "Модель {model} ограничивает суммарный размер всех референсов до {max_mb} МБ; сожмите изображения или уменьшите число референсов",
     "image_resolution_not_supported": "Модель {model} не поддерживает разрешение {resolution} (только {supported}); выберите поддерживаемое разрешение",
     "image_aspect_ratio_not_supported": "Модель {model} не поддерживает соотношение сторон {aspect_ratio} (только {supported}); выберите поддерживаемое соотношение сторон",

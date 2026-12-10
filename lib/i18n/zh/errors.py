@@ -657,6 +657,8 @@ MESSAGES = {
     "image_reference_images_unreadable": "模型 {model} 有参考图缺失或无法读取，已中止生成：{names}；请检查参考图路径",
     "image_reference_image_format_unsupported": "模型 {model} 不支持参考图 {name} 的格式（仅支持 {supported}）；请转换格式后重试",
     "image_reference_image_aspect_ratio_out_of_range": "模型 {model} 要求参考图 {name} 的宽高比在 {min_ratio}～{max_ratio} 之间；请裁切或更换参考图",
+    "image_reference_image_size_exceeded": "模型 {model} 要求每张参考图不超过 {max_mb} MB；请压缩图片或更换参考图",
+    "image_reference_image_too_small": "模型 {model} 要求参考图 {name} 的宽和高均不小于 {min_edge} 像素；请更换参考图",
     "image_reference_images_total_size_exceeded": "模型 {model} 要求全部参考图总大小不超过 {max_mb} MB；请压缩图片或减少参考图数量",
     "image_resolution_not_supported": "模型 {model} 不支持 {resolution} 分辨率（仅支持 {supported}）；请选择支持的分辨率",
     "image_aspect_ratio_not_supported": "模型 {model} 不支持 {aspect_ratio} 比例（仅支持 {supported}）；请选择支持的比例",

@@ -1,0 +1,78 @@
+{
+  "dataset_version": "2026-12-10T00:00:00Z",
+  "entries": [
+    {
+      "maker": "kuaishou",
+      "name": "kling-v4-image-generation",
+      "media_type": "image",
+      "display_name": "可灵 V4 图像生成",
+      "release_date": "2026-12-05",
+      "facts": {
+        "text_to_image": true,
+        "image_to_image": true,
+        "resolutions": [
+          "2K",
+          "4K",
+          "8K"
+        ],
+        "max_reference_images": 10
+      },
+      "price": {
+        "currency": "CNY",
+        "meters": [
+          {
+            "meter": "input_images",
+            "dims": [],
+            "rows": [
+              {
+                "when": {},
+                "price": 0.02
+              }
+            ]
+          },
+          {
+            "meter": "output_images",
+            "dims": [
+              "resolution"
+            ],
+            "rows": [
+              {
+                "when": {
+                  "resolution": "2K"
+                },
+                "price": 0.4
+              },
+              {
+                "when": {
+                  "resolution": "4K"
+                },
+                "price": 0.6
+              },
+              {
+                "when": {
+                  "resolution": "8K"
+                },
+                "price": 1.0
+              }
+            ],
+            "defaults": {
+              "resolution": "2K"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "builtin_providers": {
+    "dashscope": {
+      "models": [
+        {
+          "api_model_name": "kling/kling-v4-image-generation",
+          "entry": "kuaishou/kling-v4-image-generation",
+          "endpoint": "dashscope-kling-image",
+          "min_app_version": "0.40.1"
+        }
+      ]
+    }
+  }
+}

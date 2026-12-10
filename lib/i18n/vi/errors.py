@@ -715,6 +715,8 @@ MESSAGES = {
     "image_reference_images_unreadable": "Mô hình {model} có ảnh tham chiếu bị thiếu hoặc không đọc được; đã hủy tạo: {names}; hãy kiểm tra đường dẫn ảnh tham chiếu",
     "image_reference_image_format_unsupported": "Mô hình {model} không hỗ trợ định dạng của ảnh tham chiếu {name} (chỉ hỗ trợ {supported}); hãy chuyển đổi định dạng rồi thử lại",
     "image_reference_image_aspect_ratio_out_of_range": "Mô hình {model} yêu cầu tỷ lệ khung hình của ảnh tham chiếu {name} nằm trong khoảng {min_ratio}–{max_ratio}; hãy cắt hoặc thay ảnh",
+    "image_reference_image_size_exceeded": "Mô hình {model} giới hạn mỗi ảnh tham chiếu ở {max_mb} MB; hãy nén hoặc thay ảnh",
+    "image_reference_image_too_small": "Mô hình {model} yêu cầu cả hai cạnh của ảnh tham chiếu {name} ít nhất {min_edge} pixel; hãy chọn ảnh lớn hơn",
     "image_reference_images_total_size_exceeded": "Mô hình {model} giới hạn tổng dung lượng tất cả ảnh tham chiếu tối đa {max_mb} MB; hãy nén ảnh hoặc giảm số lượng ảnh tham chiếu",
     "image_resolution_not_supported": "Mô hình {model} không hỗ trợ độ phân giải {resolution} (chỉ hỗ trợ {supported}); hãy chọn một độ phân giải được hỗ trợ",
     "image_aspect_ratio_not_supported": "Mô hình {model} không hỗ trợ tỷ lệ khung hình {aspect_ratio} (chỉ hỗ trợ {supported}); hãy chọn một tỷ lệ được hỗ trợ",

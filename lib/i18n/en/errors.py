@@ -713,6 +713,8 @@ MESSAGES = {
     "image_reference_images_unreadable": "Model {model} has reference images that are missing or unreadable; generation aborted: {names}; check the reference image paths",
     "image_reference_image_format_unsupported": "Model {model} does not support the format of reference image {name} (only {supported}); convert the image and try again",
     "image_reference_image_aspect_ratio_out_of_range": "Model {model} requires reference image {name} to have an aspect ratio between {min_ratio} and {max_ratio}; crop or replace the image",
+    "image_reference_image_size_exceeded": "Model {model} limits each reference image to {max_mb} MB; compress or replace the image",
+    "image_reference_image_too_small": "Model {model} requires both sides of reference image {name} to be at least {min_edge} pixels; choose a larger image",
     "image_reference_images_total_size_exceeded": "Model {model} limits the combined size of all reference images to {max_mb} MB; compress the images or use fewer references",
     "image_resolution_not_supported": "Model {model} does not support {resolution} resolution (only {supported}); choose a supported resolution",
     "image_aspect_ratio_not_supported": "Model {model} does not support aspect ratio {aspect_ratio} (only {supported}); choose a supported aspect ratio",

@@ -41,6 +41,8 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "image_reference_image_format_unsupported",
         "image_reference_images_exceeded",
         "image_reference_images_total_size_exceeded",
+        "image_reference_image_size_exceeded",
+        "image_reference_image_too_small",
         "image_reference_images_unreadable",
         "image_resolution_not_supported",
         "image_seedream_edits_unavailable",

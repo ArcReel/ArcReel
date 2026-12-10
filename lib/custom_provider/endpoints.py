@@ -37,8 +37,8 @@ from lib.backends.image_backends.dashscope import (
     ASYNC_IMAGE_ENDPOINT as DASHSCOPE_ASYNC_IMAGE_PATH,
 )
 from lib.backends.image_backends.dashscope import (
+    DASHSCOPE_ASYNC_IMAGE_BACKENDS,
     DASHSCOPE_IMAGE_BACKENDS,
-    DashScopeViduImageBackend,
 )
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.kling import KLING_IMAGE_BACKENDS
@@ -838,8 +838,8 @@ def _build_dashscope_image(
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
-def _build_dashscope_vidu_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+def _build_dashscope_async_image(
+    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
 ) -> CustomImageBackend:
     layer = path_override_layer(
         _DASHSCOPE_ASYNC_IMAGE_REQUESTS,
@@ -848,7 +848,7 @@ def _build_dashscope_vidu_image(
         dashscope_native_base_url(provider.base_url),
         model_id,
     )
-    delegate = DashScopeViduImageBackend(
+    delegate = DASHSCOPE_ASYNC_IMAGE_BACKENDS[endpoint](
         api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer
     )
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
@@ -1159,18 +1159,21 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         )
         for key, backend_class in DASHSCOPE_IMAGE_BACKENDS.items()
     },
-    "dashscope-vidu-image": EndpointSpec(
-        key="dashscope-vidu-image",
-        media_type="image",
-        family="dashscope",
-        display_name_key="endpoint_dashscope_vidu_image_display",
-        request_method="POST",
-        request_path_template=f"/api/v1{DASHSCOPE_ASYNC_IMAGE_PATH}",
-        image_capabilities=DashScopeViduImageBackend.CHANNEL_CAPABILITIES,
-        build_backend=_build_dashscope_vidu_image,
-        requests=_DASHSCOPE_ASYNC_IMAGE_REQUESTS,
-        metering_backend=DashScopeViduImageBackend,
-    ),
+    **{
+        key: EndpointSpec(
+            key=key,
+            media_type="image",
+            family="dashscope",
+            display_name_key=f"endpoint_{key.replace('-', '_')}_display",
+            request_method="POST",
+            request_path_template=f"/api/v1{DASHSCOPE_ASYNC_IMAGE_PATH}",
+            image_capabilities=backend_class.CHANNEL_CAPABILITIES,
+            build_backend=partial(_build_dashscope_async_image, endpoint=key),
+            requests=_DASHSCOPE_ASYNC_IMAGE_REQUESTS,
+            metering_backend=backend_class,
+        )
+        for key, backend_class in DASHSCOPE_ASYNC_IMAGE_BACKENDS.items()
+    },
     "openai-tts": EndpointSpec(
         key="openai-tts",
         media_type="audio",

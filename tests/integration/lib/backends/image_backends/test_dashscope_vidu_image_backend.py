@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 import httpx2
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from PIL import Image
 
 from lib.backends.external_image_inputs import (
@@ -428,3 +430,178 @@ class TestViduFailureRetryAndPricing:
         assert dl_route.call_count == 2
         assert result.image_path.read_bytes() == b"recovered"
         assert fake_url_supply.outcomes[-1] == (("vidu-lease-2",), "settled")
+
+
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize(("resolution", "sent"), [("2K", "2k"), ("4K", "4k"), ("8K", "8k"), (None, "2k")])
+async def test_kling_single_image_contract(
+    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, resolution, sent, custom: bool
+):
+    from lib.backends.image_backends.registry import create_backend
+    from lib.custom_provider.endpoints import ProviderConnectionSnapshot, get_endpoint_spec
+
+    refs = [_make_image(tmp_path / f"kling-ref-{i}.png", size=(300, 300)) for i in range(2)]
+    backend = (
+        get_endpoint_spec("dashscope-kling-image").build_backend(
+            ProviderConnectionSnapshot(None, "relay-test", MAAS_HOST, "sk-test"), "relay-kling"
+        )
+        if custom
+        else create_backend("dashscope-kling-image", api_key="sk-test", model="relay-kling", wan3_base_url=MAAS_HOST)
+    )
+    with capture_http() as router, bounded_poll_clock():
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp("kling-job"))
+        poll = router.get(f"{MAAS_HOST}/api/v1/tasks/kling-job").mock(
+            side_effect=[
+                _poll_resp("RUNNING"),
+                httpx2.Response(
+                    200,
+                    json={
+                        "output": {
+                            "task_status": "SUCCEEDED",
+                            "choices": [
+                                {
+                                    "message": {
+                                        "content": [
+                                            {
+                                                "type": "image",
+                                                "image": IMAGE_DOWNLOAD_URL,
+                                                "watermark_image": "https://unused.invalid/w.png",
+                                            }
+                                        ]
+                                    }
+                                }
+                            ],
+                        },
+                        "usage": {"image_count": 1, "input_image_count": 2, "SR": sent, "credits_consumed": 99},
+                    },
+                ),
+            ]
+        )
+        router.get(IMAGE_DOWNLOAD_URL).respond(200, content=b"kling-image")
+        result = await backend.generate(
+            ImageGenerationRequest(
+                prompt="Combine <<<image_1>>> and <<<image_2>>>",
+                output_path=tmp_path / "kling.png",
+                reference_images=[ReferenceImage(path=str(p)) for p in refs],
+                image_size=resolution,
+                aspect_ratio="21:9",
+                seed=42,
+            )
+        )
+    assert submit.call_count == 1
+    assert poll.call_count == 2
+    request = submit.calls[0].request
+    assert request.headers["X-DashScope-Async"] == "enable"
+    assert poll.calls[0].request.headers["Authorization"] == "Bearer sk-test"
+    body = json.loads(request.content)
+    assert body["model"] == "relay-kling"
+    assert body["parameters"] == {"resolution": sent, "aspect_ratio": "21:9", "n": 1, "watermark": False}
+    assert body["input"]["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"text": "Combine <<<image_1>>> and <<<image_2>>>"},
+                {"image": "https://signed.example.invalid/media/1-kling-ref-0.png?sig=ok"},
+                {"image": "https://signed.example.invalid/media/2-kling-ref-1.png?sig=ok"},
+            ],
+        }
+    ]
+    assert result.image_path.read_bytes() == b"kling-image"
+    assert result.seed is None
+    assert result.usage is not None
+    assert result.usage.quantities == {"output_images": 1, "input_images": 2}
+    assert result.usage.dimensions == {"resolution": sent.upper()}
+
+    from arcreel_catalog_core import parse_catalog
+    from lib.billing.metering import Priced, price_usage
+
+    raw = json.loads((Path(__file__).parents[4] / "fixtures" / "dashscope_kling_catalog.json").read_text())
+    entry = parse_catalog(raw).entries[0]
+    expected_cost = {"2k": 0.44, "4k": 0.64, "8k": 1.04}[sent]
+    assert price_usage(entry.price, result.usage, multiplier=1.0) == Priced(pytest.approx(expected_cost), "CNY")
+
+
+@pytest.mark.parametrize(
+    ("case", "code"),
+    [
+        ("count", "image_reference_images_exceeded"),
+        ("resolution", "image_resolution_not_supported"),
+        ("aspect", "image_aspect_ratio_not_supported"),
+        ("small", "image_reference_image_too_small"),
+        ("ratio", "image_reference_image_aspect_ratio_out_of_range"),
+        ("bytes", "image_reference_image_size_exceeded"),
+        ("format", "image_reference_image_format_unsupported"),
+    ],
+)
+async def test_kling_rejects_invalid_inputs_before_paid_submission(
+    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, case: str, code: str
+):
+    from lib.backends.image_backends.dashscope import DashScopeKlingImageBackend
+
+    path = tmp_path / "ref.png"
+    _make_image(
+        path,
+        fmt="WEBP" if case == "format" else "PNG",
+        size=(299, 300) if case == "small" else (900, 300) if case == "ratio" else (300, 300),
+    )
+    refs = [ReferenceImage(path=str(path))] * (11 if case == "count" else 1)
+    descriptor = _remote_descriptor(tmp_path / "remote.handle", 30 * 1024 * 1024 + 1)
+    if case == "bytes":
+        refs = [ReferenceImage(path=str(descriptor.handle_path))]
+    backend = DashScopeKlingImageBackend(api_key="k", wan3_base_url=MAAS_HOST)
+    with frozen_image_descriptors({descriptor.handle_path: descriptor}), capture_http() as router:
+        submit = router.post(SUBMIT_URL).mock(return_value=_submit_resp())
+        with pytest.raises(ImageCapabilityError) as exc:
+            await backend.generate(
+                ImageGenerationRequest(
+                    prompt="test",
+                    output_path=tmp_path / "out.png",
+                    reference_images=refs,
+                    image_size="1K" if case == "resolution" else "2K",
+                    aspect_ratio="1:8" if case == "aspect" else "1:1",
+                )
+            )
+    assert exc.value.code == code
+    encoded = encode_task_failure_message(exc.value)
+    assert encoded.startswith(f"[{code}]")
+    for locale in ("zh", "en", "ru", "vi"):
+        rendered = render_failure(
+            encoded,
+            lambda key, loc=locale, **kw: translate_key(key, locale=loc, **kw),
+            DisplayNames(providers={}, models={}, deleted_provider="deleted"),
+        )
+        assert rendered is not None
+        assert code not in rendered
+    assert submit.call_count == 0
+    assert fake_url_supply.issued_paths == []
+
+
+@pytest.mark.invariant
+@pytest.mark.parametrize(("resolution", "output_price"), [("2K", 0.4), ("4K", 0.6), ("8K", 1.0)])
+@given(reference_count=st.integers(min_value=0, max_value=10))
+def test_kling_quote_includes_every_reference_and_resolution_price(
+    resolution: str, output_price: float, reference_count: int
+):
+    from arcreel_catalog_core import check_catalog, parse_catalog
+    from lib.backends.image_backends.base import ImageRequestFacts
+    from lib.billing.metering import Priced, price_usage
+    from lib.custom_provider.endpoints import get_endpoint_spec
+    from lib.custom_provider.metering import CustomPriceSource
+    from lib.db.repositories.custom_provider_repo import CustomModelPricing
+
+    raw = json.loads((Path(__file__).parents[4] / "fixtures" / "dashscope_kling_catalog.json").read_text())
+    assert check_catalog(raw) == []
+    entry = parse_catalog(raw).entries[0]
+    source = CustomPriceSource(
+        CustomModelPricing(endpoint="dashscope-kling-image"), get_endpoint_spec("dashscope-kling-image")
+    )
+    usage = source.image_usage(
+        ImageRequestFacts(
+            model="opaque-relay",
+            aspect_ratio="16:9",
+            image_size=resolution,
+            reference_count=reference_count,
+        )
+    )
+    cost = price_usage(entry.price, usage, estimate=True, multiplier=1.0)
+    assert cost == Priced(pytest.approx(output_price + reference_count * 0.02), "CNY")

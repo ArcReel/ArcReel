@@ -23,6 +23,7 @@
 - [dashscope-tts](dashscope-tts.md)
 - [dashscope-video](dashscope-video.md)
 - [dashscope-vidu-image](dashscope-vidu-image.md)
+- [dashscope-kling-image](dashscope-kling-image.md)
 - [dashscope-wan-image](dashscope-wan-image.md)
 - [dashscope-wan3-video](dashscope-wan3-video.md)
 - [gemini-generate](gemini-generate.md)
