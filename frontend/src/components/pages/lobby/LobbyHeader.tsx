@@ -101,7 +101,7 @@ export function LobbyHeader({ query, onQueryChange, onCreate, onImport, importin
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />
         <span className="text-base font-medium">{BRAND.name}</span>
       </div>
-      <InputGroup className="max-w-80 lg:ml-3">
+      <InputGroup className="max-w-80">
         <InputGroupAddon>
           <Search aria-hidden />
         </InputGroupAddon>
