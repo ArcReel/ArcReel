@@ -19,7 +19,7 @@ import os
 import re
 import shutil
 from collections.abc import Awaitable, Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -158,10 +158,9 @@ def _create_workspace(workspace: Path) -> None:
 
 
 def _discard(output: Path, workspace: Path) -> None:
-    try:
+    with suppress(OSError):
         output.unlink(missing_ok=True)  # hard-delete: temp -- 未被采纳的渲染输出
-    finally:
-        shutil.rmtree(workspace, ignore_errors=True)  # hard-delete: temp -- 渲染工作目录
+    shutil.rmtree(workspace, ignore_errors=True)  # hard-delete: temp -- 渲染工作目录
 
 
 async def commit_rendered_artifact[AcceptanceT](
