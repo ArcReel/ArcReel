@@ -1,9 +1,7 @@
 """剪辑时间线工具的声明：查询（列表/详情/修订/BGM）、生命周期管理（新建/改名/回滚）与批量编辑。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
-from server.media_tools.edit_timelines import (
+from server.services.presentation.edit_timelines import (
     EditTimelineRequest,
     GetTimelineRequest,
     ManageTimelineRequest,
@@ -27,6 +25,7 @@ GET_TIMELINE = ToolDeclaration(
     migration=BLOCKED,
     domain_key="edit_timeline",
     handler=get_timeline,
+    read_only=True,
     summary=timeline_query_summary,
     projection=timeline_query_projection,
 )

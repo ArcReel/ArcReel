@@ -1,7 +1,5 @@
 """内置供应商模型表的读写。"""
 
-from __future__ import annotations
-
 from sqlalchemy import delete, select
 
 from lib.db.models.builtin_provider_model import BuiltinProviderModelState

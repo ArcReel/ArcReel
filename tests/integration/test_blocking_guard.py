@@ -16,8 +16,6 @@
 - 永久豁免清单里的条目放行。不同会话范围的清单完整性由同目录的豁免测试覆盖。
 """
 
-from __future__ import annotations
-
 import re
 import subprocess
 import textwrap
@@ -36,10 +34,12 @@ from pathlib import Path
 
 import asyncpg
 import blocking_vendor
+import httpx2
 import portalocker
 
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
+from lib.infra.httpx_shared import default_ssl_context
 
 
 async def read_or_default(path: Path) -> str:
@@ -109,6 +109,16 @@ async def read_versions(project_dir: Path) -> dict:
 async def connect_unreachable_postgres() -> None:
     with contextlib.suppress(OSError):
         await asyncpg.connect("postgresql://arcreel@127.0.0.1:1/arcreel", timeout=5)
+
+
+async def construct_httpx2_client() -> None:
+    async with httpx2.AsyncClient(trust_env=False, verify=default_ssl_context(trust_env=False)):
+        pass
+
+
+async def construct_bare_httpx2_client() -> None:
+    async with httpx2.AsyncClient(trust_env=False):
+        pass
 
 
 async def measured_noop() -> None:
@@ -246,6 +256,24 @@ async def test_postgres_connect():
     await samples.connect_unreachable_postgres()
 
 
+async def test_httpx2_linux_default_ssl_context(monkeypatch):
+    import httpcore2._ssl as httpcore2_ssl
+
+    from lib.infra import httpx_shared
+
+    monkeypatch.setattr(httpcore2_ssl.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(httpx_shared.platform, "system", lambda: "Linux")
+    await samples.construct_httpx2_client()
+    await samples.construct_httpx2_client()
+
+
+async def test_httpx2_bare_linux_client_triggers_guard(monkeypatch):
+    import httpcore2._ssl as httpcore2_ssl
+
+    monkeypatch.setattr(httpcore2_ssl.platform, "system", lambda: "Linux")
+    await samples.construct_bare_httpx2_client()
+
+
 def _held_lock():
     # 一把已被持有、不再释放的锁：样本带超时去拿，护栏一定看到它被占用，结果不取决于线程交错。
     lock = threading.Lock()
@@ -366,6 +394,15 @@ def test_blocking_driven_by_the_test_itself_is_not_a_violation(probe_run):
 
 def test_postgres_driver_connection_setup_is_not_charged_to_the_caller(probe_run):
     assert _outcomes(probe_run.stdout)["test_postgres_connect"] == "PASSED", probe_run.stdout
+
+
+def test_httpx2_linux_default_ssl_context_is_not_charged_to_the_caller(probe_run):
+    outcomes = _outcomes(probe_run.stdout)
+    assert outcomes["test_httpx2_linux_default_ssl_context"] == "PASSED", probe_run.stdout
+    assert outcomes["test_httpx2_bare_linux_client_triggers_guard"] == "FAILED", probe_run.stdout
+    assert "lib/blocking_samples.py::construct_bare_httpx2_client" in _failure_section(
+        probe_run.stdout, "test_httpx2_bare_linux_client_triggers_guard"
+    )
 
 
 def test_coverage_waiting_for_its_own_data_lock_is_not_charged_to_the_measured_code(probe_run):

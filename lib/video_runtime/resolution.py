@@ -1,7 +1,5 @@
 """视频目标的配置读取、能力快照与通道装配（ADR 0049）。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -254,7 +252,7 @@ async def _read_bucket_or_fail(
         return await VideoRuntime(resolver).read_bucket(project, generation_type)
     except (VideoBucketCapabilityError, ModelNotInCatalogError) as exc:
         return VideoRequestFactsFailure(exc.code, tuple(exc.params.items()))
-    except (ValueError, SQLAlchemyError):
+    except ValueError, SQLAlchemyError:
         return VideoRequestFactsFailure(route_failure_code(route, "unavailable"), (("capability", generation_type),))
 
 

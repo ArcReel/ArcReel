@@ -9,7 +9,7 @@ import {
   TRANSCODED_IMAGE_MIME_TYPE,
   transcodeImageToJpeg,
   type TranscodeResult,
-} from "@/utils/image-transcode";
+} from "@/utils/media/image-transcode";
 
 export const MAX_ATTACHED_IMAGES = 5;
 

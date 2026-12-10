@@ -11,9 +11,8 @@
 设计见 ``docs/adr/0012-reference-compression-conservative-ceiling.md``。
 """
 
-from __future__ import annotations
-
 import contextlib
+import logging
 import shutil
 import tempfile
 from collections.abc import Generator
@@ -25,6 +24,8 @@ from pathlib import Path
 from PIL import Image
 
 from lib.infra.image_utils import compress_image_bytes
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_TOTAL_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_SINGLE_MAX_BYTES = 4 * 1024 * 1024
@@ -202,7 +203,8 @@ def _try_read_image(source: Path) -> bytes | None:
                 img.seek(index)
                 img.load()
         return raw
-    except Exception:
+    except (OSError, ValueError, IndexError, EOFError, Image.DecompressionBombError, SyntaxError, TypeError) as exc:
+        logger.debug("passthrough unreadable reference image %s: %s", source, exc)
         return None
 
 

@@ -6,7 +6,7 @@ import { Bot, CheckCircle2, Loader2, RotateCcw, Sparkles, X } from "lucide-react
 import { ApiRequestError } from "@/api";
 import { enqueueAdScript, promptAuthoringResourceId } from "@/actions/generation";
 import { ScriptOverwriteConfirmDialog } from "@/components/shared/ScriptOverwriteConfirmDialog";
-import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/TextTaskProgress";
+import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/task-status/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

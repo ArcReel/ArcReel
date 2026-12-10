@@ -5,8 +5,6 @@
 关闭时照样报告。先后完成的写、同一任务里嵌套的 session 不算并发。
 """
 
-from __future__ import annotations
-
 import asyncio
 
 import pytest

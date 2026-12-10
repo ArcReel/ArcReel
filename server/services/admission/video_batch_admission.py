@@ -10,11 +10,10 @@ Both entries evaluate the same request options once — any confirmed request ti
 so the two cannot reach different conclusions about the same project.
 """
 
-from __future__ import annotations
-
 import asyncio
 import functools
 import json
+import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -739,7 +738,8 @@ async def _storyboard_external_url_slots(
     bucket = video_bucket_for_generation_mode(project.get("generation_mode"))
     try:
         target = await VideoRuntime(resolver).bucket(project, bucket)
-    except Exception:
+    except (ValueError, LookupError, RuntimeError) as exc:
+        logging.getLogger(__name__).debug("storyboard external URL slot check skipped for bucket=%s: %s", bucket, exc)
         return frozenset()
     return frozenset(slot for slot in ("start_image", "end_image") if video_spec_uses_image_url(target.spec, slot))
 

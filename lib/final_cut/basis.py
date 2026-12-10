@@ -15,12 +15,11 @@
 :func:`resolve_final_cut_inputs` 与 :func:`final_cut_basis`。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey
 from lib.artifacts.rendered_artifact import timeline_renders_dir
@@ -97,6 +96,11 @@ def final_cut_key(episode: int, timeline_id: str, variant: FinalCutVariant) -> A
 def final_cut_artifact_path(episode: int, timeline_id: str, variant: FinalCutVariant) -> str:
     """成片的正式路径；每个产物身份只保留这一份最新文件。"""
     return f"{timeline_renders_dir(episode, timeline_id)}/final_cut.{variant.slug}.mp4"
+
+
+def final_cut_download_url(project_name: str, artifact_path: str, version: int) -> str:
+    """成片的下载地址；``v`` 随版本变化，旧版本的缓存不会遮住新文件。"""
+    return f"/api/v1/files/{quote(project_name, safe='')}/{quote(artifact_path)}?v={version}"
 
 
 def video_resource_type_for(script_kind: str) -> str:
@@ -324,6 +328,7 @@ __all__ = [
     "current_video",
     "final_cut_artifact_path",
     "final_cut_basis",
+    "final_cut_download_url",
     "final_cut_key",
     "output_profile_for_project",
     "resolve_final_cut_inputs",

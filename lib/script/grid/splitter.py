@@ -1,7 +1,5 @@
 """Grid image splitter utilities."""
 
-from __future__ import annotations
-
 import numpy as np
 from PIL import Image
 

@@ -1,9 +1,7 @@
 """项目回收站工具的声明：删除未引用文件或历史版本（只进回收站）、列出与恢复删除记录（ADR 0107）。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, Exempt, ToolDeclaration
-from server.media_tools.project_trash import (
+from server.services.project.trash_service import (
     DeleteProjectFileRequest,
     RestoreTrashRecordRequest,
     delete_project_file,
@@ -12,13 +10,13 @@ from server.media_tools.project_trash import (
     restore_trash_record,
     restore_trash_record_summary,
 )
-from server.tool_runtime import NoArguments
+from server.services.runtime import NoArguments
 
 DELETE_PROJECT_FILE = ToolDeclaration(
     name="delete_project_file",
     description=(
         "将未引用文件或非当前历史版本移入项目回收站（30 天内可用 restore_trash_record 恢复；仅在创作者明确要求时删除）。"
-        "被引用文件或当前版本会被拒绝；彻底删除仅限 Web 文件视图。"
+        "被引用文件或当前版本会被拒绝；彻底删除仅限 Web「项目设置 → 项目文件」。"
     ),
     request_model=DeleteProjectFileRequest,
     migration=BLOCKED,
@@ -34,6 +32,7 @@ LIST_TRASH_RECORDS = ToolDeclaration(
     migration=Exempt("只读：删除记录在项目私有区，不读写产物清单、不签发写入凭据；迁移失败时仍须可查。"),
     domain_key="trash_records",
     handler=list_trash_records,
+    read_only=True,
 )
 
 RESTORE_TRASH_RECORD = ToolDeclaration(

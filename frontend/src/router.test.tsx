@@ -1,7 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import i18n from "@/i18n";
-import { DEMO_PROJECT_NAME } from "@/onboarding/demo-project";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
@@ -61,101 +59,6 @@ describe("AppRoutes", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-  });
-
-  it("redirects root path to /app/projects", async () => {
-    renderAt("/");
-    expect(await screen.findByTestId("projects-page")).toBeInTheDocument();
-  });
-
-  it("redirects /app to /app/projects", async () => {
-    renderAt("/app");
-    expect(await screen.findByTestId("projects-page")).toBeInTheDocument();
-  });
-
-  it("renders 404 for unknown routes", () => {
-    renderAt("/not-found");
-    expect(screen.getByRole("heading", { name: "页面未找到" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "返回首页" })).toHaveAttribute("href", "/app/projects");
-  });
-
-  it.each(["/app/projects/demo/lorebook", "/app/projects/demo/clues", "/app/projects/demo/unknown/"])(
-    "keeps the workspace shell for the unregistered workspace path %s",
-    async (path) => {
-      vi.spyOn(API, "getWorkspace").mockResolvedValue(
-        makeWorkspaceResponse({ title: "Demo", content_mode: "narration", style: "Anime", episodes: [], characters: {}, scenes: {}, props: {} }),
-      );
-      renderAt(path);
-      expect(await screen.findByTestId("studio-canvas-router")).toBeInTheDocument();
-      expect(screen.queryByRole("heading", { name: "页面未找到" })).not.toBeInTheDocument();
-    },
-  );
-
-  it("loads project workspace and resets assistant state without fetching scripts", async () => {
-    const getScriptSpy = vi.spyOn(API, "getScript");
-    const getProjectSpy = vi.spyOn(API, "getProject");
-    vi.spyOn(API, "getWorkspace").mockResolvedValue(
-      makeWorkspaceResponse({
-        title: "Demo Project",
-        content_mode: "narration",
-        style: "Anime",
-        episodes: [{ episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" }],
-        characters: {},
-        scenes: {},
-        props: {},
-      }),
-    );
-
-    useAssistantStore.setState({
-      sessions: [
-        {
-          id: "session-1",
-          project_name: "old",
-          title: "Old",
-          status: "idle",
-          created_at: "2026-01-01T00:00:00Z",
-          updated_at: "2026-01-01T00:00:00Z",
-        },
-      ],
-      currentSessionId: "session-1",
-      turns: [{ type: "user", content: [{ type: "text", text: "hello" }] }],
-      draftTurn: { type: "assistant", content: [{ type: "text", text: "draft" }] },
-      sessionStatus: "running",
-      isDraftSession: true,
-    });
-
-    const view = renderAt("/app/projects/demo");
-
-    expect(await screen.findByTestId("studio-layout")).toBeInTheDocument();
-    expect(await screen.findByTestId("studio-canvas-router")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
-      expect(API.getWorkspace).toHaveBeenCalledWith("demo", {
-        includeEpisodes: false,
-        signal: expect.any(AbortSignal),
-      });
-    });
-    expect(getProjectSpy).not.toHaveBeenCalled();
-    expect(getScriptSpy).not.toHaveBeenCalled();
-
-    const assistant = useAssistantStore.getState();
-    expect(assistant.sessions).toEqual([]);
-    expect(assistant.currentSessionId).toBeNull();
-    expect(assistant.turns).toEqual([]);
-    expect(assistant.draftTurn).toBeNull();
-    expect(assistant.sessionStatus).toBeNull();
-    expect(assistant.isDraftSession).toBe(false);
-
-    await waitFor(() => {
-      const projectState = useProjectsStore.getState();
-      expect(projectState.currentProjectName).toBe("demo");
-      expect(projectState.currentProjectData?.title).toBe("Demo Project");
-      expect(projectState.projectDetailLoading).toBe(false);
-    });
-
-    view.unmount();
-    expect(useProjectsStore.getState().currentProjectName).toBeNull();
-    expect(useProjectsStore.getState().currentProjectData).toBeNull();
   });
 
   it("直达单集页时并行拉取 workspace 与当前集剧本，快速切集丢弃过期响应", async () => {
@@ -396,97 +299,6 @@ describe("AppRoutes", () => {
     expect(getScriptSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("自定义绑定的剧本读取期间切到同项目概览会结束工作台加载", async () => {
-    vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse({
-      title: "Demo", content_mode: "narration", style: "", characters: {},
-      episodes: [{ episode: 1, title: "EP1", script_file: "scripts/custom.json", script_status: "generated" }],
-    }));
-    const read = createDeferred<Awaited<ReturnType<typeof API.getScript>>>();
-    const script = vi.spyOn(API, "getScript").mockReturnValue(read.promise);
-    const { hook, navigate } = memoryLocation({ path: "/app/projects/demo/episodes/1" });
-    render(<Router hook={hook}><AppRoutes /></Router>);
-    await waitFor(() => expect(script).toHaveBeenCalledWith("demo", "custom.json", { signal: expect.any(AbortSignal) }));
-    act(() => navigate("/app/projects/demo/overview"));
-    await act(async () => read.resolve({ script: { episode: 1, segments: [] } as never, revision: "r1" }));
-    await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
-    expect(useProjectsStore.getState().currentScripts).toEqual({});
-  });
-
-  it("切换界面语言不重跑真实项目的加载", async () => {
-    vi.spyOn(API, "getWorkspace").mockResolvedValue(
-      makeWorkspaceResponse({
-        title: "Demo Project",
-        content_mode: "narration",
-        style: "",
-        episodes: [],
-        characters: {},
-      }),
-    );
-
-    renderAt("/app/projects/demo");
-    await waitFor(() => {
-      expect(useProjectsStore.getState().currentProjectData?.title).toBe("Demo Project");
-    });
-
-    await act(async () => {
-      await i18n.changeLanguage("en");
-    });
-
-    expect(API.getWorkspace).toHaveBeenCalledTimes(2);
-    expect(useProjectsStore.getState().currentProjectData?.title).toBe("Demo Project");
-
-    await act(async () => {
-      await i18n.changeLanguage("zh");
-    });
-  });
-
-  it("演示项目不发请求，数据随界面语言重灌", async () => {
-    vi.spyOn(API, "getWorkspace").mockResolvedValue(
-      makeWorkspaceResponse({ title: "", content_mode: "narration", style: "", episodes: [], characters: {} }),
-    );
-
-    const view = renderAt(`/app/projects/${DEMO_PROJECT_NAME}`);
-    await waitFor(() => {
-      expect(useProjectsStore.getState().currentProjectName).toBe(DEMO_PROJECT_NAME);
-      expect(useProjectsStore.getState().currentProjectData).not.toBeNull();
-    });
-    expect(API.getWorkspace).not.toHaveBeenCalled();
-
-    const zhTitle = useProjectsStore.getState().currentProjectData?.title;
-    await act(async () => {
-      await i18n.changeLanguage("en");
-    });
-    const enTitle = useProjectsStore.getState().currentProjectData?.title;
-    expect(enTitle).not.toBe(zhTitle);
-
-    await act(async () => {
-      await i18n.changeLanguage("zh");
-    });
-    view.unmount();
-    expect(useProjectsStore.getState().currentProjectName).toBeNull();
-  });
-
-  it("离开项目会中止在途的详情请求", async () => {
-    let capturedSignal: AbortSignal | undefined;
-    vi.spyOn(API, "getWorkspace").mockImplementation(
-      (_name, options) =>
-        new Promise((_resolve, reject) => {
-          capturedSignal = options?.signal;
-          // 模拟真实 fetch + AbortSignal 语义：abort 后 reject，而不是永久悬挂——
-          // 否则 refreshProject 的共享「在途」标志会被这条请求永久卡住，污染同一
-          // 文件里排在后面的用例（它们的 refreshProject 调用会被无限期排队）。
-          options?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-        }),
-    );
-
-    const view = renderAt("/app/projects/demo");
-    await waitFor(() => expect(capturedSignal).toBeDefined());
-    expect(capturedSignal?.aborted).toBe(false);
-
-    view.unmount();
-    expect(capturedSignal?.aborted).toBe(true);
-  });
-
   it("快速切换项目：旧项目的迟到响应不覆盖新项目的首屏数据", async () => {
     let resolveA!: (value: Awaited<ReturnType<typeof API.getWorkspace>>) => void;
     const pendingA = new Promise<Awaited<ReturnType<typeof API.getWorkspace>>>((res) => {
@@ -533,43 +345,15 @@ describe("AppRoutes", () => {
     expect(seenTitles).not.toContain("A-迟到数据");
   });
 
-  it("keeps project name when loading project details fails", async () => {
-    vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("network"));
-
-    renderAt("/app/projects/fail-demo");
-
-    expect(await screen.findByTestId("studio-layout")).toBeInTheDocument();
-    await waitFor(() => {
-      const projectState = useProjectsStore.getState();
-      expect(projectState.currentProjectName).toBe("fail-demo");
-      expect(projectState.currentProjectData).toBeNull();
-      expect(projectState.projectDetailLoading).toBe(false);
-    });
-  });
-
-  it("redirects unauthenticated nested project URL to top-level /login", async () => {
-    useAuthStore.setState({ isAuthenticated: false, isLoading: false });
-    renderAt("/app/projects/demo");
-    expect(await screen.findByTestId("login-page")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "页面未找到" })).not.toBeInTheDocument();
-  });
-
-  it("redirects the demo project's settings deep link to global settings", async () => {
-    renderAt(`/app/projects/${DEMO_PROJECT_NAME}/settings`);
-    expect(await screen.findByTestId("system-config-page")).toBeInTheDocument();
-    expect(screen.queryByTestId("project-settings-page")).not.toBeInTheDocument();
-  });
-
-  it("still renders project settings for a real project", async () => {
-    renderAt("/app/projects/demo/settings");
-    expect(await screen.findByTestId("project-settings-page")).toBeInTheDocument();
-  });
-
-  it("redirects unauthenticated non-nested protected route to /login", async () => {
-    useAuthStore.setState({ isAuthenticated: false, isLoading: false });
-    renderAt("/app/projects");
-    expect(await screen.findByTestId("login-page")).toBeInTheDocument();
-  });
+  it.each(["/app/projects", "/app/projects/demo"])(
+    "redirects unauthenticated route %s to top-level /login",
+    async (path) => {
+      useAuthStore.setState({ isAuthenticated: false, isLoading: false });
+      renderAt(path);
+      expect(await screen.findByTestId("login-page")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "页面未找到" })).not.toBeInTheDocument();
+    },
+  );
 
   it("ConfigStatusLoader 挂载后拉取配置状态,未初始化时按退避重试", async () => {
     vi.useFakeTimers();

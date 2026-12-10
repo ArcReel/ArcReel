@@ -1,8 +1,6 @@
 """远端素材的后台维护：启动时结算中断的正式提交，之后定期重试删除待删除的正式对象，并按小时重算各项目的对象引用、
 回收失去全部引用的对象、清理闲置的本地工作文件。"""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging

@@ -1,7 +1,5 @@
 """引用模型的设置字段名：全局 ``system_settings`` 与项目 ``project.json`` 各自哪些键的值是 ``provider/model``。"""
 
-from __future__ import annotations
-
 TEXT_BACKEND_SETTING_KEYS: tuple[str, ...] = (
     "default_text_backend",
     "text_backend_simple",

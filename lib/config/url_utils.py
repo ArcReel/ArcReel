@@ -1,11 +1,9 @@
 """URL 归一化工具函数。"""
 
-from __future__ import annotations
-
 import re
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 
 OFFICIAL_OPENAI_HOSTNAME = "api.openai.com"
 OFFICIAL_OPENAI_BASE_URL = f"https://{OFFICIAL_OPENAI_HOSTNAME}/v1"
@@ -133,8 +131,8 @@ def validate_anthropic_base_url(raw: str) -> str:
         has_userinfo = bool(parsed.username or parsed.password)
         host = parsed.hostname
         _ = parsed.port
-        httpx.URL(normalized)
-    except (ValueError, httpx.InvalidURL) as exc:
+        httpx2.URL(normalized)
+    except (ValueError, httpx2.InvalidURL) as exc:
         raise InvalidAnthropicBaseUrlError("base_url is not a parsable URL") from exc
     if has_userinfo:
         raise InvalidAnthropicBaseUrlError("base_url must not carry userinfo")
@@ -148,6 +146,21 @@ def anthropic_endpoint_url(base_url: str, path_suffix: str) -> str:
 
     与 Claude CLI 内置 SDK 同样按字符串拼接：``base_url`` 已经过 :func:`validate_anthropic_base_url`
     （无 query / fragment、无尾斜杠），逐字拼接才能让探测、模型发现与运行时请求的是同一个
-    字符串；经 ``httpx.URL`` 解码再回写 path 会把 ``%2F`` 这类已转义的分隔符还原成真实分隔符。
+    字符串；经 ``httpx2.URL`` 解码再回写 path 会把 ``%2F`` 这类已转义的分隔符还原成真实分隔符。
     """
     return base_url.rstrip("/") + path_suffix
+
+
+ANTHROPIC_API_VERSION = "2023-06-01"
+
+
+def anthropic_auth_headers(api_key: str, *, bearer: bool = False) -> dict[str, str]:
+    """构造 Anthropic 协议请求头；默认 ``x-api-key``，401 重试时切换为 ``Authorization: Bearer``。"""
+    headers: dict[str, str] = {"anthropic-version": ANTHROPIC_API_VERSION}
+    cleaned = api_key.strip()
+    if cleaned:
+        if bearer:
+            headers["Authorization"] = f"Bearer {cleaned}"
+        else:
+            headers["x-api-key"] = cleaned
+    return headers

@@ -6,8 +6,8 @@ import type { CallType, EpisodeItemRef, UsageRecordStatus, UsageSummary } from "
 import { parseIsoTimestamp } from "@/utils/date-format";
 import { itemIdWithinEpisode } from "@/utils/episode-display";
 import { episodeItemKind, isPositionedItemId, type EpisodeItemKind } from "@/utils/episode-item";
-import { formatElapsedMs } from "@/utils/task-elapsed";
-import type { ElapsedTranslate } from "@/utils/task-elapsed";
+import { formatElapsedMs } from "@/utils/tasks/task-elapsed";
+import type { ElapsedTranslate } from "@/utils/tasks/task-elapsed";
 
 export const MEDIA_META: Record<
   CallType,
@@ -235,7 +235,7 @@ const DELETED_PROJECT = /^(.+)#deleted-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2
 
 export function usageProjectLabel(
   name: string,
-  t: (key: string, params?: Record<string, string>) => string,
+  t: TFunction,
   language: string,
   title?: string | null,
 ): string {

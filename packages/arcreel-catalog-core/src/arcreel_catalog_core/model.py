@@ -5,8 +5,6 @@
 官方收录的供应商模型，以及按媒体类型指定的默认模型。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -179,6 +177,8 @@ class BuiltinProviderModel:
     min_app_version: str | None = None
     endpoint: str | None = None
     resolutions: tuple[str, ...] | None = None
+    agent_protocols: tuple[str, ...] | None = None
+    default_agent_protocol: str | None = None
 
 
 @dataclass(frozen=True)

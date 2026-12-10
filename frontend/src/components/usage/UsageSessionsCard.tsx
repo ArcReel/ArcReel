@@ -11,7 +11,7 @@ import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-ti
 import type { UsageAgentSession, UsageAgentSessionRecord, UsageSummary } from "@/types";
 import { USAGE_PAGE_SIZE } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
-import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
+import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
 import { UsagePager } from "./UsagePager";
 import {
@@ -185,7 +185,18 @@ export function UsageSessionsCard({
                         {formatTokenAmount(session.input_tokens + session.output_tokens, i18n.language, t)}
                       </td>
                       <td className="num px-2 py-2 text-right text-xs whitespace-nowrap">
-                        {costText(session.cost)}
+                        {Object.keys(session.cost).length > 0 ? (
+                          costText(session.cost)
+                        ) : (session.subscription_calls ?? 0) > 0 ? (
+                          <span className="text-muted-foreground">
+                            {t("usage_subscription_badge")}
+                            {session.api_equivalent_cost && Object.keys(session.api_equivalent_cost).length > 0
+                              ? ` (${costText(session.api_equivalent_cost)})`
+                              : ""}
+                          </span>
+                        ) : (
+                          DASH
+                        )}
                         {session.unpriced_calls > 0 && (
                           <span className="block text-muted-foreground">{t("usage_session_partly_unpriced")}</span>
                         )}
@@ -340,7 +351,17 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
                 </td>
                 <td className="num px-2 py-1.5 text-right">{show(record.output_tokens)}</td>
                 <td className="num px-2 py-1.5 text-right whitespace-nowrap">
-                  {record.cost_amount === null ? (
+                  {record.billing_mode === "subscription" ? (
+                    <span className="whitespace-normal text-muted-foreground">
+                      {t("usage_subscription_badge")}
+                      {record.api_equivalent_cost != null && (
+                        <span className="block">
+                          {t("usage_subscription_api_equivalent")}{" "}
+                          {formatCurrencyAmount(record.currency, record.api_equivalent_cost, { maximumFractionDigits: 4 })}
+                        </span>
+                      )}
+                    </span>
+                  ) : record.cost_amount === null ? (
                     <HintedText hint={t(unpricedReasonKey(record.unpriced_reason))}>
                       {t("usage_cost_unpriced")}
                     </HintedText>

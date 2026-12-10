@@ -5,8 +5,6 @@
 把关，合规结果进程内 LRU 缓存。跨源同 slug 的条目并列，不归并。
 """
 
-from __future__ import annotations
-
 import logging
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
@@ -16,7 +14,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
-import httpx
+import httpx2
 
 from arcreel_market_core.market.fetch import (
     INDEX_MAX_BYTES,
@@ -138,7 +136,7 @@ class MarketEntryService:
         self,
         session_factory: AsyncSessionFactory,
         *,
-        http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+        http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
         icon_cache_size: int = ICON_CACHE_SIZE,
     ) -> None:
         self._session_factory = session_factory

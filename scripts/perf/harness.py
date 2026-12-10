@@ -4,8 +4,6 @@
 所以本模块的 lib / server 导入一律放在函数体内。
 """
 
-from __future__ import annotations
-
 import asyncio
 import builtins
 import contextvars
@@ -69,7 +67,7 @@ def configure(data_root: Path) -> None:
         sentinel.touch()
     profile = data_root / "profile"
     profile.mkdir(exist_ok=True)
-    (profile / "CLAUDE.md").touch()
+    (profile / "AGENTS.md").touch()
     os.environ["ARCREEL_DATA_DIR"] = str(data_root)
     os.environ["ARCREEL_PROFILE_DIR"] = str(profile)
     os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{data_root / 'perf.db'}"
@@ -77,6 +75,30 @@ def configure(data_root: Path) -> None:
     os.environ["AUTH_TOKEN_SECRET"] = "perf-bench-synthetic-secret-0123456789abcdef"
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
+    if "lib.infra.app_data_dir" in sys.modules:
+        from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
+
+        set_app_data_dir_store(AppDataDirStore(data_root))
+    if "lib.infra.content_digest" in sys.modules:
+        from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
+
+        set_file_digest_cache(FileDigestCache())
+    if "lib.artifacts.manifest_read_cache" in sys.modules:
+        from lib.artifacts.manifest_read_cache import ManifestReadCache, set_manifest_read_cache
+
+        set_manifest_read_cache(ManifestReadCache())
+    if "lib.project.project_store" in sys.modules:
+        from lib.project.project_store import ProjectManagerStore, set_project_manager_store
+
+        set_project_manager_store(ProjectManagerStore())
+    if "server.http.auth" in sys.modules:
+        from server.http.auth import AuthRuntimeState, set_auth_runtime
+
+        set_auth_runtime(AuthRuntimeState())
+    if "server.services.tasks.generation_context" in sys.modules:
+        from server.services.tasks.generation_context import BackendCache, set_backend_cache
+
+        set_backend_cache(BackendCache())
 
 
 def data_root() -> Path:
@@ -109,21 +131,22 @@ def commit_video(unit_id: str, video_kb: int, script_file: str, *, register: boo
     current.parent.mkdir(parents=True, exist_ok=True)
     staged = current.parent / f".{unit_id}.upload.mp4"
     staged.write_bytes(os.urandom(video_kb * 1024))
+
+    def _register_artifact() -> None:
+        register_current_resource_artifact(
+            path,
+            resource_type="reference_videos",
+            resource_id=unit_id,
+            script_file=script_file,
+        )
+
     VersionManager(path).commit_staged_version(
         "reference_videos",
         unit_id,
         "",
         staged_file=staged,
         current_file=current,
-        on_commit=functools.partial(
-            register_current_resource_artifact,
-            path,
-            resource_type="reference_videos",
-            resource_id=unit_id,
-            script_file=script_file,
-        )
-        if register
-        else None,
+        on_commit=_register_artifact if register else None,
         source=MANUAL_UPLOAD_VERSION_SOURCE,
     )
 
@@ -299,6 +322,7 @@ def build(
 
     def _confirm(project: dict[str, Any]) -> None:
         for n, rev in revisions.items():
+            assert rev is not None
             script_review.apply_confirmation(project, n, rev, "2026-10-01T00:00:00Z")
 
     pm.update_project(PROJECT, _confirm)
@@ -308,34 +332,17 @@ def build(
 CONTENT_FACT_FIELDS = ("content_digest", "content_size", "content_mtime_ns")
 
 
-def downgrade_to_v17() -> None:
-    """把构建好的项目退回 schema 17 的形态：抹掉清单条目与版本记录上的内容指纹。
+def prepare_exchange_history() -> None:
+    """将当前 v22 项目的 SQLite 版本历史导出为逻辑 ``versions/versions.json`` 并移除数据库文件，供启动迁移激活基准测量。"""
 
-    启动迁移会为存量视频补录内容指纹。基准测量整条迁移链的耗时，并校验补录数量。
-    """
-
-    from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
-    from lib.artifacts.version_manager import VERSION_CONTENT_DIGEST, VersionManager
+    from lib.artifacts.version_manager import VersionManager
     from lib.infra.json_io import atomic_write_json
 
     path = project_path()
-    manifest = json.loads((path / MANIFEST_FILENAME).read_text(encoding="utf-8"))
-    for entry in manifest["entries"].values():
-        for field in CONTENT_FACT_FIELDS:
-            entry.pop(field, None)
-    atomic_write_json(path / MANIFEST_FILENAME, manifest)
     manager = VersionManager(path)
     versions = manager.sqlite.snapshot()
-    for bucket in versions.values():
-        for resource in bucket.values():
-            for record in resource["versions"]:
-                record.pop(VERSION_CONTENT_DIGEST, None)
     atomic_write_json(manager.versions_file, versions)
     manager.sqlite.path.unlink()
-    project = json.loads((path / "project.json").read_text(encoding="utf-8"))
-    project["schema_version"] = 17
-    project["default_text_backend"] = "ark"
-    atomic_write_json(path / "project.json", project)
 
 
 def video_fact_coverage() -> dict[str, int]:
@@ -352,43 +359,18 @@ def video_fact_coverage() -> dict[str, int]:
 def run_startup_migration() -> dict[str, Any]:
     """按服务启动的方式跑一遍项目迁移并计时。先清进程内缓存，模拟新进程；操作系统页缓存仍是热的。"""
 
-    from lib.config import pre_upgrade_recommendations
-    from lib.config.repository import SystemSettingRepository
-    from lib.db import async_session_factory, upgrade_source
     from lib.project.project_migrations import run_project_migrations
-    from lib.project.project_migrations.v19_to_v20_bare_provider_models import (
-        install_bare_provider_models,
-        installed_bare_provider_models,
-    )
     from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
-    async def capture():
-        await ensure_db()
-        async with async_session_factory() as session:
-            await SystemSettingRepository(session).insert_if_absent(
-                upgrade_source.SOURCE_SETTING_KEY, json.dumps({"revision": "f6d2a8c4b931"})
-            )
-            await session.commit()
-            return await pre_upgrade_recommendations.capture(session)
-
-    previous = installed_bare_provider_models()
-    recommendations = asyncio.run(capture())
     clear_caches()
     t = time.perf_counter()
-    install_bare_provider_models(recommendations.model)
-    try:
-        summary = run_project_migrations(data_root() / "projects")
-    finally:
-        install_bare_provider_models(previous)
+    summary = run_project_migrations(data_root() / "projects")
     elapsed = time.perf_counter() - t
     if summary.migrated != [PROJECT]:
         raise SystemExit(f"startup migration did not migrate {PROJECT}: {summary}")
     migrated = json.loads((project_path() / "project.json").read_bytes())
-    if (
-        migrated["schema_version"] != CURRENT_PROJECT_SCHEMA_VERSION
-        or migrated["default_text_backend"] != "ark/doubao-seed-2-1-lite-260915"
-    ):
-        raise ValueError("unexpected migration result for synthetic v17 project")
+    if migrated["schema_version"] != CURRENT_PROJECT_SCHEMA_VERSION:
+        raise ValueError("unexpected migration result for synthetic v22 project")
     return {"target_schema": CURRENT_PROJECT_SCHEMA_VERSION, "startup_migration_s": elapsed, **video_fact_coverage()}
 
 
@@ -425,10 +407,10 @@ def ensure_project(
             video_ratio=video_ratio,
             distribution=distribution,
         )
-        downgrade_to_v17()
+        prepare_exchange_history()
         migration = run_startup_migration()
         print(
-            f"startup migration v17->v{migration['target_schema']}: {migration['startup_migration_s']:.1f}s, "
+            f"startup migration v{migration['target_schema']}: {migration['startup_migration_s']:.1f}s, "
             f"video entries with content facts {migration['with_facts']}/{migration['videos']}",
             flush=True,
         )
@@ -453,13 +435,11 @@ def ensure_project(
 async def ensure_db() -> None:
     """建表，并给真实内置供应商配一份假凭证：让报价与能力求值走真实路径（不会发出请求）。"""
 
-    from lib.agent.agent_session_store.models import register_models as register_agent_models
     from lib.db import async_session_factory, get_async_engine
     from lib.db.base import Base
     from lib.db.models import register_models
     from lib.db.repositories.credential_repository import CredentialRepository
 
-    register_agent_models()
     register_models()
     engine = await asyncio.to_thread(get_async_engine)
     async with engine.begin() as conn:
@@ -475,11 +455,11 @@ async def ensure_db() -> None:
 def clear_caches() -> None:
     """清掉进程内的读缓存，模拟冷态（不含模块导入与首次初始化，那部分用新进程测）。"""
 
-    from lib.artifacts.artifact_manifest import reset_manifest_read_cache_for_tests
-    from lib.infra.content_digest import reset_file_digest_cache_for_tests
+    from lib.artifacts.artifact_manifest import ManifestReadCache, set_manifest_read_cache
+    from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 
-    reset_file_digest_cache_for_tests()
-    reset_manifest_read_cache_for_tests()
+    set_file_digest_cache(FileDigestCache())
+    set_manifest_read_cache(ManifestReadCache())
 
 
 def build_app():
@@ -487,9 +467,11 @@ def build_app():
 
     from fastapi import Depends, FastAPI
 
-    from server.auth import get_current_user
-    from server.error_handlers import register_error_handlers
-    from server.routers import auth, cost_estimation, files, projects, reference_videos
+    from server.http.auth import get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.generation import cost_estimation, reference_videos
+    from server.routers.projects import files, projects
+    from server.routers.system import auth
 
     app = FastAPI()
     register_error_handlers(app)
@@ -501,7 +483,7 @@ def build_app():
 
 
 def auth_headers() -> dict[str, str]:
-    from server.auth import create_token
+    from server.http.auth import create_token
 
     return {"Authorization": f"Bearer {create_token('perf')}"}
 
@@ -586,7 +568,7 @@ class Probe:
             actual = original.__get__(manager, VersionManager)
             return timed(actual) if VERSION_WRITE.get() else actual
 
-        VersionManager._lock = property(lock)
+        type.__setattr__(VersionManager, "_lock", property(lock))
 
     def _install_to_thread(self) -> None:
         orig = asyncio.to_thread
@@ -637,7 +619,9 @@ class Probe:
                     yield fd
 
             adapter._locked = _locked
-        portalocker = getattr(am, "portalocker", None)
+        from lib.artifacts import manifest_storage
+
+        portalocker = getattr(manifest_storage, "portalocker", None)
         if portalocker is not None:
             real_lock = portalocker.lock
             probe = self
@@ -654,7 +638,7 @@ class Probe:
                             probe.lock_fail += 1
                         raise
 
-            am.portalocker = _Counting()
+            manifest_storage.portalocker = _Counting()
 
     def _enter(self, name: str) -> None:
         with self.lock:

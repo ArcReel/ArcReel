@@ -1,7 +1,5 @@
 """用户消息身份映射 ORM 模型 — 事件日志条目 ↔ SDK transcript entry。"""
 
-from __future__ import annotations
-
 from sqlalchemy import PrimaryKeyConstraint, String
 from sqlalchemy.orm import Mapped, mapped_column
 

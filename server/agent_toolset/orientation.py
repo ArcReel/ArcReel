@@ -1,12 +1,10 @@
 """定向工具的声明：制作计划、模型能力与统一提示词预览。"""
 
-from __future__ import annotations
-
 from pydantic import BaseModel
 
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from server.agent_toolset.declaration import READ_CHECK, Exempt, ToolDeclaration
-from server.tool_runtime import (
+from server.services.project.orientation import (
     ModelCapabilitiesRequest,
     PromptPreviewRequest,
     get_model_capabilities,
@@ -31,6 +29,7 @@ GET_WORKFLOW_PLAN = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="workflow_plan",
     handler=get_workflow_plan,
+    read_only=True,
 )
 
 GET_MODEL_CAPABILITIES = ToolDeclaration(
@@ -45,6 +44,7 @@ GET_MODEL_CAPABILITIES = ToolDeclaration(
     migration=Exempt("只读：查询模型能力与项目偏好，不读写产物清单、不签发写入凭据；迁移失败时仍须可用。"),
     domain_key="model_capabilities",
     handler=get_model_capabilities,
+    read_only=True,
 )
 
 GET_PROMPT_PREVIEW = ToolDeclaration(
@@ -58,6 +58,7 @@ GET_PROMPT_PREVIEW = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="prompt_preview",
     handler=get_prompt_preview,
+    read_only=True,
 )
 
 ORIENTATION_TOOLS = (GET_WORKFLOW_PLAN, GET_MODEL_CAPABILITIES, GET_PROMPT_PREVIEW)

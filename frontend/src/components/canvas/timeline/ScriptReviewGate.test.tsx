@@ -132,7 +132,7 @@ describe("ScriptReviewGate", () => {
     expect(screen.getByDisplayValue("阿离")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "分镜 1" })).toBeInTheDocument();
     expect(screen.getByText("待确认")).toBeInTheDocument();
-    expect(screen.getByText("确认并继续")).toBeInTheDocument();
+    expect(screen.getByText("确认脚本")).toBeInTheDocument();
   });
 
   it("confirms and reflects the unlocked state", async () => {
@@ -142,9 +142,9 @@ describe("ScriptReviewGate", () => {
       .mockResolvedValue(dramaState(CONFIRMED));
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
-    await waitFor(() => expect(screen.getByText("确认并继续")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("确认脚本")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByText("确认并继续"));
+    fireEvent.click(screen.getByText("确认脚本"));
 
     await waitFor(() => expect(confirm).toHaveBeenCalledWith("p", 1, {}));
     await waitFor(() =>
@@ -242,8 +242,8 @@ describe("ScriptReviewGate", () => {
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
 
-    expect(await screen.findByRole("button", { name: "确认并继续" })).toBeEnabled();
-    expect(screen.queryByText("确认并覆盖正式脚本")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "确认脚本" })).toBeEnabled();
+    expect(screen.queryByText("替换现有脚本")).not.toBeInTheDocument();
   });
 
   it("renders a danger confirm that lists the consequences before overwriting a formal script", async () => {
@@ -275,7 +275,7 @@ describe("ScriptReviewGate", () => {
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
 
-    const button = await screen.findByRole("button", { name: "确认并覆盖正式脚本" });
+    const button = await screen.findByRole("button", { name: "替换现有脚本" });
     expect(screen.getByText("本集已有正式脚本，确认会按脚本规划整份重建它。")).toBeInTheDocument();
 
     fireEvent.click(button);
@@ -307,9 +307,9 @@ describe("ScriptReviewGate", () => {
     );
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
-    fireEvent.click(await screen.findByRole("button", { name: "确认并继续" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认脚本" }));
 
-    expect(await screen.findByRole("button", { name: "确认并覆盖正式脚本" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "替换现有脚本" })).toBeEnabled();
   });
 
   it("keeps the overwrite dialog open with the refreshed list when the formal script changed meanwhile", async () => {
@@ -332,7 +332,7 @@ describe("ScriptReviewGate", () => {
       .mockResolvedValueOnce(dramaState(CONFIRMED));
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
-    fireEvent.click(await screen.findByRole("button", { name: "确认并覆盖正式脚本" }));
+    fireEvent.click(await screen.findByRole("button", { name: "替换现有脚本" }));
     fireEvent.click(await screen.findByRole("button", { name: "覆盖并确认" }));
 
     await waitFor(() => expect(screen.getByRole("alertdialog")).toHaveTextContent("分镜 2（分镜图）"));
@@ -352,7 +352,7 @@ describe("ScriptReviewGate", () => {
     const notice = await screen.findByRole("alert");
     expect(notice).toHaveTextContent("尚未配置可用的视频模型");
     expect(screen.getByRole("link", { name: "前往项目设置" })).toHaveAttribute("href", "/app/projects/p/settings?tab=models");
-    const button = screen.getByRole("button", { name: "确认并继续" });
+    const button = screen.getByRole("button", { name: "确认脚本" });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute("title", expect.stringContaining("尚未配置可用的视频模型"));
   });
@@ -365,7 +365,7 @@ describe("ScriptReviewGate", () => {
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
 
     await screen.findByRole("alert");
-    expect(screen.getByRole("button", { name: "确认并覆盖正式脚本" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "替换现有脚本" })).toBeDisabled();
   });
 
   it("disables the in-dialog confirm when the video model turns out unresolvable after the dialog opened", async () => {
@@ -379,7 +379,7 @@ describe("ScriptReviewGate", () => {
     );
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
-    fireEvent.click(await screen.findByRole("button", { name: "确认并覆盖正式脚本" }));
+    fireEvent.click(await screen.findByRole("button", { name: "替换现有脚本" }));
     expect(await screen.findByRole("button", { name: "覆盖并确认" })).toBeEnabled();
 
     await act(async () => {
@@ -396,7 +396,7 @@ describe("ScriptReviewGate", () => {
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
 
-    const button = await screen.findByRole("button", { name: "确认并继续" });
+    const button = await screen.findByRole("button", { name: "确认脚本" });
     await waitFor(() => expect(capabilities).toHaveBeenCalled());
     await settleCapabilityRequests(capabilities);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -409,7 +409,7 @@ describe("ScriptReviewGate", () => {
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
 
-    const button = await screen.findByRole("button", { name: "确认并继续" });
+    const button = await screen.findByRole("button", { name: "确认脚本" });
     await waitFor(() => expect(capabilities).toHaveBeenCalled());
     await settleCapabilityRequests(capabilities);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -449,7 +449,7 @@ describe("ScriptReviewGate", () => {
     await waitFor(() =>
       expect(screen.getByText(/本集合计 8 秒，比目标 5 秒多 3 秒/)).toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeEnabled();
   });
 
   it("shows no comparison when the project has no target", async () => {
@@ -522,7 +522,7 @@ describe("ScriptReviewGate", () => {
     expect(screen.queryByText("Agent 有一份未完成的修改")).not.toBeInTheDocument();
     expect(screen.getByRole("article")).toHaveClass("border-destructive/45");
 
-    const confirmBtn = screen.getByRole("button", { name: "确认并继续" });
+    const confirmBtn = screen.getByRole("button", { name: "确认脚本" });
     expect(confirmBtn).toBeDisabled();
     expect(confirmBtn).toHaveAttribute("title", expect.stringContaining("2 项确认阻断项"));
 
@@ -539,7 +539,7 @@ describe("ScriptReviewGate", () => {
     expect(await screen.findByText("1 项确认阻断项")).toBeInTheDocument();
     expect(screen.queryByText("分镜 1 的原文为空")).not.toBeInTheDocument();
     expect(screen.getByRole("article")).not.toHaveClass("border-destructive/45");
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeDisabled();
 
     fireEvent.change(screen.getByRole("textbox", { name: "小说原文" }), { target: { value: "补全的完整原文。" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -549,9 +549,9 @@ describe("ScriptReviewGate", () => {
     await waitFor(() => expect(screen.queryByText(/确认阻断项/)).not.toBeInTheDocument());
     expect(screen.getByText("降级提示")).toBeInTheDocument();
     expect(screen.getByText("分镜 1 的原文偏长")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "确认并继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认脚本" }));
     await waitFor(() => expect(confirm).toHaveBeenCalledWith("p", 1, {}));
     expect(await screen.findByRole("button", { name: "已确认" })).toBeDisabled();
 
@@ -572,7 +572,7 @@ describe("ScriptReviewGate", () => {
     expect(screen.getByText("整集层面的确认阻断项")).toBeInTheDocument();
     expect(screen.getByText("脚本规划没有条目。添加至少一条后再确认。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "整集 · 1" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeDisabled();
 
     act(() => useAppStore.getState().setAssistantPanelOpen(false));
     fireEvent.click(screen.getByRole("button", { name: "交给 Agent 处理" }));
@@ -603,7 +603,7 @@ describe("ScriptReviewGate", () => {
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" />);
     expect(await screen.findByText("分镜 1 原文为空")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeDisabled();
 
     act(() => {
       useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
@@ -611,7 +611,7 @@ describe("ScriptReviewGate", () => {
 
     await waitFor(() => expect(screen.getByDisplayValue("agent 增量修复后的台词")).toBeInTheDocument());
     expect(screen.queryByText("分镜 1 原文为空")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeEnabled();
     expect(get).toHaveBeenCalledTimes(2);
   });
 
@@ -664,7 +664,7 @@ describe("ScriptReviewGate", () => {
     expect(screen.getByDisplayValue("我的本地编辑")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("服务端覆盖文案")).not.toBeInTheDocument();
     expect(screen.getByText("脚本规划已在别处更新，当前未保存的修改不会被自动覆盖")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeDisabled();
   });
 
   it("retains unsaved local edits read-only when remote removes the plan until explicitly discarded", async () => {
@@ -681,7 +681,7 @@ describe("ScriptReviewGate", () => {
 
     expect(await screen.findByText("脚本规划已在别处更新，当前未保存的修改不会被自动覆盖")).toBeInTheDocument();
     expect(screen.getByText("我的本地草稿")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确认并继续" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确认脚本" })).toBeDisabled();
     expect(screen.queryByRole("heading", { name: "这一集还没有脚本" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "放弃修改并载入最新" }));
@@ -963,7 +963,7 @@ describe("ScriptReviewGate item fields", () => {
     );
 
     expect(await screen.findByText("当前秒数 6 在当前分辨率下不可用，可选 [4, 8]")).toBeInTheDocument();
-    const confirm = screen.getByRole("button", { name: "确认并继续" });
+    const confirm = screen.getByRole("button", { name: "确认脚本" });
     expect(confirm).toBeDisabled();
     expect(confirm).toHaveAttribute("title", "有分镜的时长不在当前档位内，请改选后再确认");
 
@@ -986,7 +986,7 @@ describe("ScriptReviewGate item fields", () => {
     expect(await durationOptions()).toEqual(["4 秒", "6 秒", "8 秒"]);
     expect(screen.getByText("时长由端点固定：每段成片多长由 workflow 决定。")).toBeInTheDocument();
     expect(screen.getByText("当前秒数 6 不在模型支持范围 [4, 8] 内")).toBeInTheDocument();
-    const confirm = screen.getByRole("button", { name: "确认并继续" });
+    const confirm = screen.getByRole("button", { name: "确认脚本" });
     expect(confirm).toBeDisabled();
 
     await pickDuration("8 秒");
@@ -1093,7 +1093,7 @@ describe("ScriptReviewGate item fields", () => {
 
     render(<ScriptReviewGate projectName="p" episode={1} contentMode="drama" durationOptions={[8]} />);
     const blankButton = await screen.findByRole("button", { name: "从空白开始" });
-    const confirmButton = screen.getByRole("button", { name: "确认并继续" });
+    const confirmButton = screen.getByRole("button", { name: "确认脚本" });
     const replanButton = screen.getByRole("button", { name: "重新规划" });
     const sourceText = screen.getByRole("textbox", { name: "原文锚（仅供追溯，不朗读）" });
 

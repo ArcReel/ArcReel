@@ -8,7 +8,6 @@ GATE_PATHS = (
     "pyproject.toml",
     "scripts/audit_*.py",
     "scripts/lint_*.py",
-    "scripts/source_comments.py",
     "scripts/gate.py",
     "tests/blocking_guard/exemptions.toml",
     "CODING_STANDARDS.md",

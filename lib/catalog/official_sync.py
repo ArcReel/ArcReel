@@ -11,18 +11,17 @@
 注入）。数据集未变化或这一次作废时不调用。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import json
 import logging
 import os
-from collections.abc import Awaitable, Callable
+import threading
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
-import httpx
+import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import (
@@ -68,7 +67,47 @@ class SyncStatus:
     last_error: str | None = None
 
 
-_status: list[SyncStatus] = [SyncStatus()]
+class OfficialSyncState:
+    """Owns official catalog sync status for one runtime lifecycle."""
+
+    def __init__(self, status: SyncStatus | None = None) -> None:
+        self._lock = threading.RLock()
+        self._status: SyncStatus = status if status is not None else SyncStatus()
+
+    def get(self) -> SyncStatus:
+        with self._lock:
+            return self._status
+
+    def set(self, status: SyncStatus) -> None:
+        with self._lock:
+            self._status = status
+
+    def set_error(self, error: str) -> None:
+        with self._lock:
+            self._status = replace(self._status, last_error=error)
+
+
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_OFFICIAL_SYNC_SLOT = "official_sync"
+
+
+def get_official_sync_state() -> OfficialSyncState:
+    """Return the active :class:`OfficialSyncState` container."""
+    return get_runtime_container(_OFFICIAL_SYNC_SLOT, OfficialSyncState)
+
+
+def set_official_sync_state(state: OfficialSyncState) -> OfficialSyncState:
+    """Install *state* as the active official-sync state and return the previous one."""
+    return set_runtime_container(_OFFICIAL_SYNC_SLOT, state, OfficialSyncState)
+
+
+@contextlib.contextmanager
+def bind_official_sync_state(state: OfficialSyncState | None = None) -> Generator[OfficialSyncState]:
+    """Bind an isolated :class:`OfficialSyncState` for the duration of the block."""
+    next_state = state if state is not None else OfficialSyncState()
+    with bind_runtime_containers({_OFFICIAL_SYNC_SLOT: next_state}):
+        yield next_state
 
 
 def _status_of(row: CatalogOfficialSync) -> SyncStatus:
@@ -77,12 +116,7 @@ def _status_of(row: CatalogOfficialSync) -> SyncStatus:
 
 
 def sync_status() -> SyncStatus:
-    return _status[0]
-
-
-def reset_for_tests() -> None:
-    _status[0] = SyncStatus()
-    catalog.install_synced_data(None)
+    return get_official_sync_state().get()
 
 
 def _parse_stored(content: bytes) -> CatalogData:
@@ -94,7 +128,7 @@ async def load_synced_data(session: AsyncSession) -> None:
     row = await session.get(CatalogOfficialSync, _ROW_ID)
     if row is None:
         return
-    _status[0] = _status_of(row)
+    get_official_sync_state().set(_status_of(row))
     if row.catalog is None:
         return
     try:
@@ -116,7 +150,7 @@ def _with_retained(manifest: bytes, content: bytes, current: CatalogData) -> tup
     return merged, json.dumps(raw, ensure_ascii=False).encode()
 
 
-async def _fetch(client: httpx.AsyncClient, url: str, max_bytes: int, proxy_prefix: str) -> bytes:
+async def _fetch(client: httpx2.AsyncClient, url: str, max_bytes: int, proxy_prefix: str) -> bytes:
     response = await fetch_bytes(
         client, url, max_bytes=max_bytes, proxy_prefix=proxy_prefix, deadline_seconds=_FETCH_DEADLINE_SECONDS
     )
@@ -140,12 +174,12 @@ async def _record(
             row.last_success_at = utc_now()
         row.last_error = error
         await session.commit()
-        _status[0] = _status_of(row)
+        get_official_sync_state().set(_status_of(row))
 
 
 async def sync_once(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+    http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """检查一次：数据集版本比本地新时取回并整批应用，随后调用 ``on_applied``。失败只记下原因，本地目录不变。"""
@@ -173,7 +207,7 @@ async def sync_once(
 
 async def _sync_loop(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient],
+    http_client: Callable[[], httpx2.AsyncClient],
     on_applied: Callable[[], Awaitable[None]] | None,
 ) -> None:
     while True:
@@ -181,7 +215,7 @@ async def _sync_loop(
             await sync_once(session_factory, http_client, on_applied)
         except Exception as exc:
             logger.warning("官方同步异常，等下一轮", exc_info=True)
-            _status[0] = replace(_status[0], last_error=(str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])
+            get_official_sync_state().set_error((str(exc) or type(exc).__name__)[:_ERROR_MAX_CHARS])
         # 抓取建立连接时，关停的取消可能被 anyio 吞掉、这一轮照常跑完；在这里生效，免得带着取消请求睡满一整天
         raise_if_cancel_absorbed()
         await asyncio.sleep(SYNC_INTERVAL_SECONDS)
@@ -189,7 +223,7 @@ async def _sync_loop(
 
 def start_official_sync(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+    http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
     on_applied: Callable[[], Awaitable[None]] | None = None,
 ) -> asyncio.Task[None] | None:
     """立即检查一次，之后每天一次；每次装入新数据后调用 ``on_applied``。离线录制设 ARCREEL_SKIP_CATALOG_SYNC=1 跳过网络同步。"""

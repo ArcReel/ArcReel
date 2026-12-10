@@ -1,7 +1,5 @@
 """内容确认按集绑定解析剧本：绑定文件缺席时不拿规范路径上的别集文件当本集产出。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

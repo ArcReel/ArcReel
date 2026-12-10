@@ -1,7 +1,6 @@
 """收集脱敏后的系统诊断信息，供 /system/logs/download 打包。"""
 
-from __future__ import annotations
-
+import logging
 import os
 import platform
 import sys
@@ -31,15 +30,16 @@ def _app_version() -> str:
     except PackageNotFoundError:
         pass
 
-    try:
-        import tomllib
+    import tomllib
 
+    try:
         from lib.infra.env_init import PROJECT_ROOT
 
         with (PROJECT_ROOT / "pyproject.toml").open("rb") as f:
             data = tomllib.load(f)
         return str(data.get("project", {}).get("version", "<unknown>"))
-    except Exception:
+    except (OSError, tomllib.TOMLDecodeError, ValueError) as exc:
+        logging.getLogger(__name__).debug("reading app version from pyproject.toml failed: %s", exc)
         return "<unknown>"
 
 
@@ -109,7 +109,8 @@ def _db_url() -> str:
             ):
                 rebuilt = f"{parsed.scheme}://{rebuilt[len(parsed.scheme) + 1 :]}"
         return rebuilt
-    except Exception:
+    except ValueError as exc:
+        logging.getLogger(__name__).debug("masking database URL failed: %s", exc)
         return raw
 
 
@@ -117,10 +118,8 @@ def _log_level() -> str:
     return os.environ.get("LOG_LEVEL", "INFO")
 
 
-def _sandbox_status() -> str:
-    from server.app import check_sandbox_available
-
-    return "enabled" if check_sandbox_available() else "disabled"
+def _default_agent_engines() -> str:
+    return "<none>"
 
 
 def _providers() -> str:
@@ -149,7 +148,11 @@ def _catalog_sync_error() -> str:
     return sync_status().last_error or "<none>"
 
 
-def collect_diagnostics(*, app_version: Callable[[], object] | None = None) -> str:
+def collect_diagnostics(
+    *,
+    app_version: Callable[[], object] | None = None,
+    agent_engines: Callable[[], object] | None = None,
+) -> str:
     """返回脱敏的 plain-text 诊断报告。任一字段失败用 <unavailable> 占位，整体不抛。"""
     fields: list[tuple[str, Callable[[], object]]] = [
         ("App version", app_version or _app_version),
@@ -158,7 +161,7 @@ def collect_diagnostics(*, app_version: Callable[[], object] | None = None) -> s
         *_DATA_ROOT_FIELDS,
         ("Database URL", _db_url),
         ("Log level", _log_level),
-        ("Sandbox", _sandbox_status),
+        ("Agent engines", agent_engines or _default_agent_engines),
         ("Registered providers", _providers),
         ("Catalog dataset version", _catalog_dataset_version),
         ("Catalog last sync", _catalog_last_sync),

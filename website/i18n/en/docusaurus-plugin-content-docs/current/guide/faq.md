@@ -1,7 +1,7 @@
 ---
 id: faq
 title: Frequently Asked Questions
-sidebar_position: 9
+sidebar_position: 11
 ---
 
 # Frequently Asked Questions {#faq}
@@ -13,18 +13,18 @@ This page covers the most common installation, configuration, production, and tr
 - Media generation depends on third-party model services. Generation speed, availability, content policies, and costs are controlled by providers.
 - Long-form content still requires human review of episode boundaries, character assets, and key plot decisions. ArcReel is designed to empower creators, not eliminate review entirely.
 - Video models differ in their support for reference-image counts, video duration, start and end frames, audio, and regional availability.
-- Native Windows can run parts of the basic workflow, but POSIX capabilities such as the Agent sandbox degrade. Prefer Linux, macOS, WSL2, or Docker.
+- ArcReel runs on Linux, macOS, and Windows; for production deployments, prefer Linux, WSL2, or Docker.
 - Production environments should use PostgreSQL, HTTPS, strong passwords, and regular backups. Do not expose an unprotected port `1241` directly to the public Internet.
 
 ## Installation, deployment, and updates {#install-deploy-update}
 
 ### What is the recommended installation method? Can ArcReel run directly on Windows? {#how-to-install}
 
-For a first installation, follow the [Docker steps in Getting Started](./getting-started.md#deploy-arcreel). On Windows, use WSL2 or Docker Desktop. The Agent sandbox has [limitations on native Windows](../ops/deployment.md#container-permissions-and-sandbox).
+For a first installation, follow the [Docker steps in Getting Started](./getting-started.md#deploy-arcreel). On Windows, you can run natively or use WSL2 / Docker Desktop; see [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox).
 
 ### What should I do if ArcReel does not open after Docker starts, or the container keeps restarting? {#docker-wont-start}
 
-From the active Compose directory, check `docker compose ps` and `docker compose logs arcreel`, then follow [Service Fails to Start](../ops/deployment.md#service-wont-start). For `SANDBOX_UNAVAILABLE` or `SANDBOX_BWRAP_BROKEN`, see [Container Permissions and the Agent Sandbox](../ops/deployment.md#container-permissions-and-sandbox).
+From the active Compose directory, check `docker compose ps` and `docker compose logs arcreel`, then follow [Service Fails to Start](../ops/deployment.md#service-wont-start). See [Container Permissions and Runtime Boundaries](../ops/deployment.md#container-permissions-and-sandbox) for permission modes and per-engine state volumes.
 
 ### What are the default login credentials? What should I do if I forget the password? {#default-login}
 
@@ -48,27 +48,33 @@ Back up first, then follow [Upgrades](../ops/deployment.md#upgrade) to pull the 
 
 ### Where are projects and configuration stored? How do I back them up or migrate them? {#where-is-data}
 
-The default Docker data root is `projects/` under the Compose directory. The same directory contains `.env` and `claude_data/`. If you use PostgreSQL, also back up the database. If you store images in object storage, keep the objects in the bucket. See [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore).
+The default Docker data root is `projects/` under the Compose directory. The same directory contains `.env` and per-engine state directories (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`). If you use PostgreSQL, also back up the database. If you store images in object storage, keep the objects in the bucket. See [Persistent Directories](../ops/deployment.md#sqlite-volumes) and [Backup and Restore](../ops/deployment.md#backup-and-restore).
 
 ## Initial configuration and the Agent {#setup-and-assistant}
 
 ### Which credentials do I need to configure before starting production? {#required-credentials}
 
-Project chat uses an [Agent provider](./providers.md#assistant-providers). Text, image, video, and narration generation use their own [generation model settings](./providers.md#media-and-text-providers). If generation fails, first check which model Project Settings actually selects.
+Configure API keys under Settings → Providers ([Unified Providers](./providers.md#media-and-text-providers)) to cover text, image, video, narration, and ArcReel Agent from one place. If you prefer to drive the Agent with an official OAuth subscription or a local ACP command, configure a [direct Agent connection](./providers.md#assistant-providers) under Settings → ArcReel Agent. If generation fails, first check which model Project Settings actually selects.
 
 ### How do I make the Agent start or resume production? {#start-or-resume-assistant}
 
 Open the Agent on the right side of the project and simply ask it to “start production” or “continue production.” The Agent checks the project's current state, resumes from the first incomplete stage, and waits for confirmation when the screenplay, assets, or storyboards need review.
 
-If the Agent reports that you are not logged in, cannot start, or have no available model, first open Settings and confirm that an Agent credential is saved, its message-call probe succeeds, and it is active. A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID. You do not need to sign in to a Claude web account separately in the Agent panel.
+If the Agent reports that you are not logged in, cannot start, or have no available model, check:
 
-### What should I do about `Failed to start Claude Code`, a startup timeout, or `Control request timeout`? {#assistant-startup-failure}
+- For unified provider models: confirm that a valid credential and at least one supported text model are enabled under Settings → Providers, and that the corresponding engine CLI is installed under Settings → ArcReel Agent.
+- For OAuth subscription direct connections: confirm under Settings → ArcReel Agent that the connection is saved, OAuth is signed in, and the corresponding CLI is installed.
+- For local ACP direct connections: confirm under Settings → ArcReel Agent that the connection is saved and the local ACP command is configured and executable.
 
-These messages mean that the Agent process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
+A model-discovery warning does not necessarily block message calls, but you should verify the actual model ID.
 
-1. Confirm that the Agent credential is active and that the model ID exactly matches an ID actually exposed by the service.
-2. Confirm that the Docker container or server can reach the Agent API and that its proxy, DNS, and TLS configuration works.
-3. Confirm that the Agent sandbox passes its startup checks in Docker, WSL, or the local environment.
+### What should I do about an agent startup failure, startup timeout, or `Control request timeout`? {#assistant-startup-failure}
+
+These messages mean that the underlying agent CLI process did not start normally or could not initialize in time. They do not indicate an error in the screenplay content. Check the following in order:
+
+1. Confirm that the selected unified provider credential and text model are enabled (or that the OAuth / local ACP direct connection is ready), its CLI is installed (Claude Code, Codex, and Antigravity can install managed releases from Settings; Pi must be installed manually or configured via an explicit path), and the model ID matches an ID actually exposed by the service.
+2. Confirm that the Docker container or server can reach the target upstream API or OAuth endpoint and that proxy, DNS, and TLS settings work.
+3. For OAuth connections in Docker, confirm that the engine state volumes (`claude_data/`, `codex_data/`, `gemini_data/`, `pi_data/`) are mounted across container rebuilds.
 4. Download diagnostic logs from the About section of Settings and inspect the specific upstream status code near the time of the error.
 
 A successful connectivity check proves only that a minimal request succeeded. Long sessions may still be affected by quotas, context limits, rate limits, or proxy timeouts.
@@ -224,17 +230,17 @@ A scene asset image is different from a story storyboard image: the scene asset 
 
 ### Does ArcReel support voice-over? {#voice-over-support}
 
-The Web UI currently offers standalone voice-over TTS only for Narration/Commentary. You can preview or generate voice-over segment by segment or for a full episode, then include it in a Jianying draft export. Narration delivery is a project setting. With "TTS narration" the project follows the global model, voice and speed. To keep a specific voice, select “Project override” in the project’s Voice settings. Switching models clears the speed and selects the first suggested voice. Enter a voice ID if the model has no suggestions. Select “Follow global settings” to restore inheritance. With "post-production voiceover" ArcReel does not generate narration audio and you add the voiceover during editing. Switching delivery preserves the project override. Changes to the model, voice or speed apply only to narration tasks submitted afterward. Existing narration audio keeps its current or stale status. If you switch to post-production voiceover and that delivery mode is still active when a task finishes, ArcReel saves the resulting audio only in version history. Some models do not support speed control; the speed input is then unavailable.
+The Web UI currently offers standalone voice-over TTS only for Narration/Commentary. You can preview or generate voice-over segment by segment or for a full episode, then include it in a Jianying draft export. Narration voice-over method is a project setting. With "TTS narration" the project follows the global model, voice and speed. To keep a specific voice, select “Project override” in the project’s Voice settings. Switching models clears the speed and selects the first suggested voice. Enter a voice ID if the model has no suggestions. Select “Follow global settings” to restore inheritance. With "post-production voiceover" ArcReel does not generate narration audio and you add the voiceover during editing. Switching the voice-over method preserves the project override. Changes to the model, voice or speed apply only to narration tasks submitted afterward. Existing narration audio keeps its current or stale status. If you switch to post-production voiceover and that mode is still active when a task finishes, ArcReel saves the resulting audio only in version history. Some models do not support speed control; the speed input is then unavailable.
 
-Built-in speech from the video model, character reference audio, and voice-over TTS are three separate capabilities. By default, character voices are bound by prompt constraint: each character's voice description is written into the prompt and the video model voices it accordingly, so the voice may vary slightly between clips. To have the video model reuse a character's actual voice, set "Character voice binding" to "Reference audio" in project settings and make sure the project uses Reference-to-video mode, the selected video model supports reference audio, and every speaking character has reference audio configured. Storyboard (image-to-video) mode does not support reference audio.
+Built-in speech from the video model, character reference audio, and voice-over TTS are three separate capabilities. By default, character voices use "Text-described voice": each character's voice description is written into the prompt and the video model voices it accordingly, so the voice may vary slightly between clips. To have the video model reuse a character's actual voice, set "Character voice binding" to "Reference audio" in project settings and make sure the project uses Reference-to-video mode, the selected video model supports reference audio, and every speaking character has reference audio configured. Storyboard (image-to-video) mode does not support reference audio.
 
 ## Costs, data, and export {#cost-data-export}
 
 ### Where can I view costs and Tokens? How can I control spending? {#view-and-control-cost}
 
-The project overview estimates image, video, and audio costs. Spent also includes reference costs for text calls. If text generation fails, any usage already metered and priced still counts. In Settings, filter usage records by time range and provider to see individual calls.
+The project overview estimates image, video, and audio costs. Spent also includes reference costs for metered text and Agent calls. If text generation fails, any usage already metered and priced still counts. In Settings → Usage Records, filter by time range and provider to inspect individual calls: **Pay-as-you-go** (`metered`) calls roll into cash reference spend totals, while **Plan / Subscription** (`subscription`, including OAuth subscriptions and plan API keys) calls display as "Included in plan" and are summarized separately by currency as API-equivalent reference estimates without counting toward cash spend. If you enable over-quota postpaid billing in a provider console (such as Ark Agent Plan), calls beyond the plan quota are still billed separately by the provider; see [Provider and Model Configuration · Subscription Plan Billing](./providers.md#capability-matrix).
 
-Estimates are based on the current model's declared prices and the project structure; they are not the provider's final bill. When a model maps to no known model in the model catalog, a provider returns no usage, or the model catalog has no applicable unit price, the call is recorded as "Unpriced" and left out of the totals. Review different currencies separately instead of adding them together. The provider bill is the source of truth for the final amount.
+Estimates are based on the current model's declared prices and the project structure; they are not the provider's final bill. When a metered call maps to no known model in the model catalog, returns no usage, or has no applicable unit price, it is recorded as "Unpriced" and left out of the totals; subscription calls are never marked "Unpriced". Review different currencies separately instead of adding them together. The provider bill is the source of truth for the final amount.
 
 Validate the model, prompts, and reference-image results with a few shots before batch generation. Review each stage before proceeding to prevent an asset error from causing widespread rework. After a generation timeout, check the provider console for an existing task and avoid repeated retries.
 
@@ -242,7 +248,7 @@ There is no fixed “price per minute” that applies to every project. Evaluate
 
 ### Can I recover content I deleted by mistake? {#recover-deleted-content}
 
-Yes. Every deletion inside a project, whether you or the Agent starts it, becomes a deletion record in the project trash and is kept for 30 days. Open the **Project trash** section under **Files** in the workspace, select a record, and click **Restore**. A restore only adds and does not overwrite existing content. If the original name or number is already taken, the restored object gets a new name or number, and the notification states it.
+Yes. Every deletion inside a project, whether you or the Agent starts it, becomes a deletion record in the project trash and is kept for 30 days. Open the **Project trash** section under **Project Settings → Project files**, select a record, and click **Restore**. A restore only adds and does not overwrite existing content. If the original name or number is already taken, the restored object gets a new name or number, and the notification states it.
 
 Deleting a whole project moves it to **Deleted projects** on the project list page. For how each type of object is deleted and restored, restoring after an asset merge, and what the Agent can delete and restore, see [File View and Project Trash](./files-and-trash.md).
 

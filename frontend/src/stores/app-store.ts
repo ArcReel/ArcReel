@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 import type {
   PlaybackStartRequest,
   WorkspaceFocusTarget,
@@ -20,6 +21,15 @@ export interface Toast {
   action?: ToastAction;
 }
 
+export type PromptAuthoringScope = "current" | "pending" | "custom";
+
+export interface PromptAuthoringOpenRequest {
+  projectName: string;
+  episode: number;
+  scope: PromptAuthoringScope;
+  currentEntryId?: string | null;
+}
+
 const PLAYBACK_START_TTL_MS = 8000;
 const ALL_ENTITIES_REVISION_KEY = "__all__";
 
@@ -38,35 +48,20 @@ export function clampAssistantPanelWidth(value: number): number {
 }
 
 function readPersistedAssistantPanelWidth(): number {
-  if (typeof window === "undefined") return ASSISTANT_PANEL_DEFAULT_WIDTH;
-  try {
-    const raw = window.localStorage.getItem(ASSISTANT_PANEL_WIDTH_STORAGE_KEY);
-    if (!raw) return ASSISTANT_PANEL_DEFAULT_WIDTH;
-    const parsed = parseInt(raw, 10);
-    if (Number.isNaN(parsed)) return ASSISTANT_PANEL_DEFAULT_WIDTH;
-    return clampAssistantPanelWidth(parsed);
-  } catch {
-    return ASSISTANT_PANEL_DEFAULT_WIDTH;
-  }
+  const raw = safeLocalStorageGet(ASSISTANT_PANEL_WIDTH_STORAGE_KEY);
+  if (!raw) return ASSISTANT_PANEL_DEFAULT_WIDTH;
+  const parsed = parseInt(raw, 10);
+  if (Number.isNaN(parsed)) return ASSISTANT_PANEL_DEFAULT_WIDTH;
+  return clampAssistantPanelWidth(parsed);
 }
 
 function readPersistedAssistantPanelOpen(): boolean | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(ASSISTANT_PANEL_OPEN_STORAGE_KEY);
-    return raw === "true" ? true : raw === "false" ? false : null;
-  } catch {
-    return null;
-  }
+  const raw = safeLocalStorageGet(ASSISTANT_PANEL_OPEN_STORAGE_KEY);
+  return raw === "true" ? true : raw === "false" ? false : null;
 }
 
 function persistAssistantPanelOpen(open: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(ASSISTANT_PANEL_OPEN_STORAGE_KEY, String(open));
-  } catch {
-    // localStorage 不可用时仅保留内存值
-  }
+  safeLocalStorageSet(ASSISTANT_PANEL_OPEN_STORAGE_KEY, String(open));
 }
 
 interface AppState {
@@ -102,6 +97,13 @@ interface AppState {
   persistAssistantPanelWidth: () => void;
   usagePanelOpen: boolean;
   setUsagePanelOpen: (open: boolean) => void;
+
+  promptAuthoringRequest: PromptAuthoringOpenRequest | null;
+  openPromptAuthoring: (request: PromptAuthoringOpenRequest) => void;
+  closePromptAuthoring: () => void;
+
+  capabilitiesRevision: number;
+  invalidateCapabilities: () => void;
 
   gridsRevision: number;
   invalidateGrids: () => void;
@@ -145,6 +147,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         highlight: true,
         highlight_style: target.highlight_style ?? "flash",
         expires_at: target.expires_at ?? Date.now() + 3000,
+        ...(target.project === undefined ? {} : { project: target.project }),
       },
     }),
   clearScrollTarget: (requestId) =>
@@ -226,19 +229,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAssistantPanelWidth: (width) =>
     set({ assistantPanelWidth: clampAssistantPanelWidth(width) }),
   persistAssistantPanelWidth: () => {
-    if (typeof window === "undefined") return;
     const width = clampAssistantPanelWidth(get().assistantPanelWidth);
-    try {
-      window.localStorage.setItem(
-        ASSISTANT_PANEL_WIDTH_STORAGE_KEY,
-        String(width),
-      );
-    } catch {
-      // localStorage 不可用（隐私模式 / quota exceeded）静默失败，内存值仍生效
-    }
+    safeLocalStorageSet(ASSISTANT_PANEL_WIDTH_STORAGE_KEY, String(width));
   },
   usagePanelOpen: false,
   setUsagePanelOpen: (open) => set({ usagePanelOpen: open }),
+
+  promptAuthoringRequest: null,
+  openPromptAuthoring: (request) => set({ promptAuthoringRequest: request }),
+  closePromptAuthoring: () => set({ promptAuthoringRequest: null }),
+
+  capabilitiesRevision: 0,
+  invalidateCapabilities: () => set((s) => ({ capabilitiesRevision: s.capabilitiesRevision + 1 })),
 
   gridsRevision: 0,
   invalidateGrids: () => set((s) => ({ gridsRevision: s.gridsRevision + 1 })),

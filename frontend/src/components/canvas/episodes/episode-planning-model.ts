@@ -1,5 +1,5 @@
 import type { EpisodesView, TaskItem } from "@/types";
-import { outputTruncationOf, type OutputTruncation } from "@/utils/output-truncation";
+import { outputTruncationOf, type OutputTruncation } from "@/utils/tasks/output-truncation";
 
 const EPISODE_PLAN_TASK_TYPE = "text_episode_plan";
 const CASCADE_FAILURE_CODE = "cascade_blocked_dependency";

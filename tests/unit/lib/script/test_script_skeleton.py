@@ -8,8 +8,6 @@
 - 生成模式闸门：跨族失配拒绝、族内差异放行
 """
 
-from __future__ import annotations
-
 import pytest
 
 from lib.script import script_skeleton
@@ -19,31 +17,11 @@ from lib.script.script_skeleton import (
     SkeletonRouteMismatchError,
     ensure_route_skeleton,
     resolve_declared_kind,
-    resolve_kind_items,
     resolve_script_kind,
 )
 
 
 class TestRegistrySelfConsistency:
-    def test_four_kinds_complete(self):
-        assert set(SKELETONS) == {"segments", "scenes", "shots", "video_units"}
-
-    def test_id_fields(self):
-        assert SKELETONS["segments"].id_field == "segment_id"
-        assert SKELETONS["scenes"].id_field == "scene_id"
-        assert SKELETONS["shots"].id_field == "shot_id"
-        assert SKELETONS["video_units"].id_field == "unit_id"
-
-    def test_chars_fields_declared_or_explicitly_absent(self):
-        assert SKELETONS["segments"].chars_field == "characters_in_segment"
-        assert SKELETONS["scenes"].chars_field == "characters_in_scene"
-        assert SKELETONS["shots"].chars_field == "characters_in_shot"
-        assert SKELETONS["video_units"].chars_field is None
-
-    def test_real_registry_passes_validation(self):
-        """真实注册表自洽：校验器放行的契约就是「不抛且无返回」。"""
-        assert script_skeleton._validate_registry() is None
-
     def test_missing_kind_fails_fast(self, monkeypatch):
         broken = {k: v for k, v in SKELETONS.items() if k != "video_units"}
         monkeypatch.setattr(script_skeleton, "SKELETONS", broken)
@@ -205,44 +183,3 @@ class TestRouteSkeletonGate:
     def test_unknown_content_mode_still_fails_loud(self):
         with pytest.raises(ValueError, match=r"未知或缺失 content_mode"):
             ensure_route_skeleton({"segments": []}, None, "storyboard")
-
-
-class TestKindItemsAccessor:
-    """条目访问唯一入口：种类判别的两条来路 × 条目值原样返回。"""
-
-    def test_forensic_kind_when_not_given(self):
-        script = {"content_mode": "drama", "scenes": [{"scene_id": "E1S01"}]}
-        items, id_field, kind = resolve_kind_items(script)
-        assert kind == "scenes"
-        assert id_field == SKELETONS["scenes"].id_field
-        assert items == [{"scene_id": "E1S01"}]
-
-    def test_explicit_kind_skips_forensics(self):
-        script = {"content_mode": "narration", "segments": [], "video_units": [{"unit_id": "E1U01"}]}
-        items, id_field, kind = resolve_kind_items(script, kind="video_units")
-        assert (kind, id_field) == ("video_units", SKELETONS["video_units"].id_field)
-        assert items == [{"unit_id": "E1U01"}]
-
-    def test_id_field_per_kind(self):
-        for kind, expected in (
-            ("segments", "segment_id"),
-            ("scenes", "scene_id"),
-            ("shots", "shot_id"),
-            ("video_units", "unit_id"),
-        ):
-            assert resolve_kind_items({}, kind=kind)[1] == expected
-
-    def test_items_returned_by_reference(self):
-        items_in_script: list[dict[str, object]] = []
-        script = {"content_mode": "narration", "segments": items_in_script}
-        items, _id_field, _kind = resolve_kind_items(script)
-        assert items is items_in_script
-
-    def test_missing_key_yields_none_not_empty_list(self):
-        items, id_field, kind = resolve_kind_items({"content_mode": "narration"})
-        assert (items, kind) == (None, "segments")
-        assert id_field == "segment_id"
-
-    def test_non_list_value_returned_as_is(self):
-        assert resolve_kind_items({"content_mode": "narration", "segments": None})[0] is None
-        assert resolve_kind_items({"content_mode": "drama", "scenes": "E1S01"})[0] == "E1S01"

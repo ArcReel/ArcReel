@@ -1,7 +1,5 @@
 """内置供应商的异步凭证装载段。"""
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, Any
 
 from lib.backends.backend_assembly.loaded_config import LoadedConfig

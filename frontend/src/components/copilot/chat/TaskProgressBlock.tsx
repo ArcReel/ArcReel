@@ -10,7 +10,7 @@ function taskStatus(block: ContentBlock, sessionDone: boolean): WorkStatus | nul
     case "task_progress":
       return sessionDone ? "stopped" : "running";
     case "task_notification":
-      if (block.task_status === "failed") return "error";
+      if (block.task_status === "failed" || block.task_status === "timeout") return "error";
       return block.task_status === "completed" ? "ok" : "stopped";
     default:
       return null;
@@ -23,11 +23,16 @@ export function TaskProgressBlock({ block }: { block: ContentBlock }) {
   const status = taskStatus(block, sessionDone);
   if (!status) return null;
 
-  const text = (status === "running" || status === "stopped" ? block.description : block.summary || block.description) ?? "";
+  const timeoutSummary =
+    block.task_status === "timeout" && typeof block.timeout_seconds === "number"
+      ? t("delegated_task_timeout_summary", { seconds: block.timeout_seconds })
+      : null;
+  const effectiveSummary = block.summary?.trim() || timeoutSummary || "";
+  const text = (status === "running" || status === "stopped" ? block.description : effectiveSummary || block.description) ?? "";
   const tokens = status === "running" ? block.usage?.total_tokens : undefined;
   const summary = [text, tokens != null ? t("subagent_tokens", { count: tokens }) : ""].filter(Boolean).join(" · ");
   const input = block.description?.trim() ? block.description : "";
-  const output = block.summary?.trim() ? block.summary : "";
+  const output = effectiveSummary;
 
   return (
     <WorkRow icon={BACKGROUND_TASK_ICON} name={t("work_background_task")} summary={summary} status={status}>

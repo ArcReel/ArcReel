@@ -9,15 +9,13 @@
   响应与 OpenAI Images 同形（``data[]`` 的 url / b64_json），用量按 token 拆分回报。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import logging
 from pathlib import Path
 from typing import ClassVar
 
-import httpx
+import httpx2
 
 from arcreel_market_core.aspect_size import (
     IMAGE_TIER_SHORT_EDGE,
@@ -183,7 +181,7 @@ class MiniMaxImageBackend(UrlImageInputMixin):
             ),
         )
 
-    async def _submit(self, payload: dict) -> httpx.Response:
+    async def _submit(self, payload: dict) -> httpx2.Response:
         """单步图像生成 POST，返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担，不含下载。"""
         logger.info(
             "调用 %s 图片 API model=%s body=%s",
@@ -424,7 +422,7 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
         """
         try:
             params = _h3_size_params(facts.image_size, facts.aspect_ratio, facts.model)
-        except (ImageCapabilityError, ValueError):
+        except ImageCapabilityError, ValueError:
             return Usage()
         return Usage(dimensions=_h3_resolution_dimension(params))
 
@@ -511,7 +509,7 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
             for image in read_reference_images((ref.path for ref in request.reference_images), self.model)
         ]
 
-    async def _submit_generation(self, payload: dict) -> httpx.Response:
+    async def _submit_generation(self, payload: dict) -> httpx2.Response:
         """文生图 POST，返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担。"""
         logger.info(
             "调用 %s 图片 API (T2I) model=%s body=%s",
@@ -529,7 +527,7 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
                 provider=PROVIDER_MINIMAX,
             )
 
-    async def _submit_edit_json(self, payload: dict) -> httpx.Response:
+    async def _submit_edit_json(self, payload: dict) -> httpx2.Response:
         """参考图编辑 POST（JSON ``images[].image_url`` 变体），重试由共享执行器 :func:`submit_post` 承担。"""
         images = payload.get("images")
         ref_count = len(images) if isinstance(images, list) else 0
@@ -549,10 +547,10 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
                 provider=PROVIDER_MINIMAX,
             )
 
-    async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> httpx.Response:
+    async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> httpx2.Response:
         """参考图编辑 POST（multipart），返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担。
 
-        只带鉴权头：Content-Type 由 httpx 按 multipart 边界生成，不能沿用 JSON 的固定值。
+        只带鉴权头：Content-Type 由 httpx2 按 multipart 边界生成，不能沿用 JSON 的固定值。
         """
         logger.info(
             "调用 %s 图片 API (I2I) model=%s body=%s",

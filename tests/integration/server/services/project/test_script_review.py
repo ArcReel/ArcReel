@@ -4,8 +4,6 @@
 适用范围、内容编辑后重新等待确认、结构校验。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import threading
@@ -31,7 +29,7 @@ from lib.project.resource_paths import resource_relative_path
 from lib.script import script_review
 from server.agent_toolset.script_authoring import CONFIRM_SCRIPT_REVIEW, GENERATE_EPISODE_SCRIPT
 from server.services.project.script_review import ScriptReviewError, ScriptReviewService
-from server.tool_runtime import TextGenerationResult
+from server.text_generation import TextGenerationResult
 from tests.factories import make_video_request_facts, register_project_sources
 from tests.fakes import FakeConfigResolver, use_artifact_registration
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool

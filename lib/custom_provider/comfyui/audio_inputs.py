@@ -1,7 +1,5 @@
 """按有序绑定填参考音频；已知多输入节点按消费顺序接线，未知欠填形态拒绝。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from typing import Any
 

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import type { Asset } from "@/types/asset";
+import type { Asset } from "@/types/assets/asset";
 import { ApplyToProjectDialog } from "./ApplyToProjectDialog";
 
 const ASSET: Asset = {

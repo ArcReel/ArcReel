@@ -3,14 +3,19 @@
 运行：
     uv run python scripts/generate_style_thumbnails.py
 
-输出：frontend/public/style-thumbnails/<id>.png（1:1，半身像 + 背景）
+输出：frontend/public/style-thumbnails/<id>.png（1:1，半身像 + 背景），
+以及风格卡片实际加载的卡面尺寸派生图 frontend/public/style-thumbnails/cards/<id>.webp（3:4 居中裁切）。
+
+只重建卡面派生图（不调用生成模型）：
+    uv run python scripts/generate_style_thumbnails.py --cards-only
 """
 
-from __future__ import annotations
-
+import argparse
 import asyncio
 import sys
 from pathlib import Path
+
+from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -22,6 +27,9 @@ from lib.db.repositories.credential_repository import CredentialRepository
 from lib.prompts.style_templates import list_template_ids, resolve_template_prompt
 
 OUT_DIR = ROOT / "frontend" / "public" / "style-thumbnails"
+CARD_DIR = OUT_DIR / "cards"
+CARD_SIZE = (360, 480)
+CARD_QUALITY = 80
 
 CONCURRENCY = 4
 
@@ -107,6 +115,16 @@ async def generate_one(
             return (tpl_id, False, f"{type(exc).__name__}: {exc}")
 
 
+def build_card_thumbnails(template_ids: list[str]) -> None:
+    """按风格卡片的 3:4 卡面居中裁切并缩放，输出前端实际加载的 WebP 派生图。"""
+    CARD_DIR.mkdir(parents=True, exist_ok=True)
+    for tpl_id in template_ids:
+        with Image.open(OUT_DIR / f"{tpl_id}.png") as source:
+            card = ImageOps.fit(source.convert("RGB"), CARD_SIZE, method=Image.Resampling.LANCZOS)
+        card.save(CARD_DIR / f"{tpl_id}.webp", "WEBP", quality=CARD_QUALITY, method=6)
+    print(f"卡面派生图：{len(template_ids)} 张 → {CARD_DIR.relative_to(ROOT)}")
+
+
 async def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     template_ids = list_template_ids()
@@ -133,7 +151,13 @@ async def main() -> None:
     print(f"\n完成：成功 {ok} / 失败 {fail} / 共 {len(template_ids)}")
     if fail:
         sys.exit(1)
+    build_card_thumbnails(template_ids)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--cards-only", action="store_true", help="只根据已有缩略图重建卡面派生图")
+    if parser.parse_args().cards_only:
+        build_card_thumbnails(list_template_ids())
+    else:
+        asyncio.run(main())

@@ -1,7 +1,5 @@
 """GrokVideoBackend — xAI Grok 视频生成后端。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable
@@ -147,7 +145,7 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
                         rounded = int(parsed + 0.5)
                         if rounded > 0:
                             actual_duration = rounded
-            except (TypeError, ValueError, OverflowError):
+            except TypeError, ValueError, OverflowError:
                 logger.debug("Grok 回报的 duration 无法解析: %r，回落请求时长 %s 秒", raw_duration, actual_duration)
 
             await download_video(video_url, request.output_path, label="Grok")

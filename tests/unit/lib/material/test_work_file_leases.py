@@ -1,7 +1,5 @@
 """工作文件的使用登记按真实路径比对：数据目录经过符号链接时，登记方与清理方的路径写法不同也认得出同一个文件。"""
 
-from __future__ import annotations
-
 import os
 import time
 from pathlib import Path

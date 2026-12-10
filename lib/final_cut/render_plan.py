@@ -11,8 +11,6 @@
   切点两侧仍按硬切分段。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -49,7 +47,7 @@ def output_profile_for_aspect_ratio(aspect_ratio: str) -> OutputProfile:
     width_part, _, height_part = aspect_ratio.partition(":")
     try:
         ratio = Fraction(int(width_part), int(height_part))
-    except (ValueError, ZeroDivisionError):
+    except ValueError, ZeroDivisionError:
         ratio = Fraction(16, 9)
     if ratio <= 0:
         ratio = Fraction(16, 9)

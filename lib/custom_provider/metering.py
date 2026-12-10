@@ -9,8 +9,6 @@
 结算与预估走同一组函数，两边口径一致。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -124,7 +122,7 @@ def custom_video_usage(
         try:
             usage = metering(model, request, result, entry=entry)
             return _with_video_audio(usage, request, result)
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             logger.debug("调用通道不认得模型 %s 的计量，改按通用口径上报", model, exc_info=True)
     return _with_video_audio(generic_video_usage(request, result), request, result)
 
@@ -154,7 +152,7 @@ def custom_image_estimate(metering_backend: object | None, facts: ImageRequestFa
     if callable(estimate):
         try:
             estimated = estimate(facts)
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             logger.debug("调用通道不认得模型 %s 的预估用量，改按通用口径", facts.model, exc_info=True)
         else:
             usage = estimated if isinstance(estimated, Usage) else None

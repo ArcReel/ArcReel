@@ -1,9 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "lucide-react";
 
-import { DefaultModelSettingsLink } from "@/components/shared/DefaultModelSettingsLink";
-import { OutputTruncationHint } from "@/components/shared/OutputTruncationHint";
-import { TaskFailureDetails } from "@/components/shared/TaskFailureDetails";
+import { DefaultModelSettingsLink } from "@/components/shared/model-config/DefaultModelSettingsLink";
+import { OutputTruncationHint } from "@/components/shared/task-status/OutputTruncationHint";
+import { TaskFailureDetails } from "@/components/shared/task-status/TaskFailureDetails";
 
 import type { PlanningFailure } from "./episode-planning-model";
 

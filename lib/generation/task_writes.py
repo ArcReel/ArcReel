@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
@@ -25,7 +23,7 @@ class TaskWrites:
         for delay in (0.05, 0.2):
             try:
                 return await write()
-            except (DisconnectionError, InterfaceError, OperationalError, PoolTimeout, OSError):
+            except DisconnectionError, InterfaceError, OperationalError, PoolTimeout, OSError:
                 await self.backoff(delay)
         try:
             return await write()

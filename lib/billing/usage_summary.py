@@ -5,8 +5,6 @@
 在 Python 侧聚合还回避了 SQLite 与 PostgreSQL 日期函数的方言差异。
 """
 
-from __future__ import annotations
-
 import math
 from collections import defaultdict
 from collections.abc import Callable
@@ -44,6 +42,12 @@ class UsageSummaryRow:
     segment_id: str | None
     error_code: str | None
     agent: bool = False
+    billing_mode: str = "metered"
+    api_equivalent_cost: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +96,8 @@ class _StatsAccumulator:
     cancelled: int = 0
     unpriced: int = 0
     cost: dict[str, float] = field(default_factory=dict)
+    subscription_calls: int = 0
+    equivalent_cost: dict[str, float] = field(default_factory=lambda: defaultdict(float))
 
     def add(self, row: UsageSummaryRow) -> None:
         if row.status == CallStatus.SUCCESS:
@@ -100,6 +106,11 @@ class _StatsAccumulator:
             self.failed += 1
         elif row.status == CallStatus.CANCELLED:
             self.cancelled += 1
+        if row.billing_mode == "subscription":
+            self.subscription_calls += 1
+            if row.api_equivalent_cost is not None and row.api_equivalent_cost > 0:
+                self.equivalent_cost[row.currency] += row.api_equivalent_cost
+            return
         if row.cost_amount is None:
             self.unpriced += 1
         elif row.cost_amount > 0:
@@ -108,6 +119,9 @@ class _StatsAccumulator:
     @property
     def calls(self) -> int:
         return self.success + self.failed + self.cancelled
+
+    def rounded_equivalent_cost(self) -> dict[str, float]:
+        return {currency: round(amount, _ROUND_DIGITS) for currency, amount in sorted(self.equivalent_cost.items())}
 
     def to_dict(self) -> dict[str, object]:
         decided = self.success + self.failed
@@ -119,6 +133,8 @@ class _StatsAccumulator:
             "success_rate": round(self.success / decided, _ROUND_DIGITS) if decided else None,
             "cost": {currency: round(amount, _ROUND_DIGITS) for currency, amount in sorted(self.cost.items())},
             "unpriced_calls": self.unpriced,
+            "subscription_calls": self.subscription_calls,
+            "api_equivalent_cost": self.rounded_equivalent_cost(),
         }
 
 
@@ -177,7 +193,8 @@ def _daily_buckets(
         if row.status in counts[day]:
             counts[day][row.status] += 1
         if (
-            row.cost_amount is not None
+            row.billing_mode != "subscription"
+            and row.cost_amount is not None
             and row.cost_amount > 0
             and row.currency == primary_currency
             and row.media_type in costs[day]
@@ -227,6 +244,9 @@ def _breakdown_dimension(
             merged.failed += stats.failed
             merged.cancelled += stats.cancelled
             merged.unpriced += stats.unpriced
+            merged.subscription_calls += stats.subscription_calls
+            for currency, amount in stats.equivalent_cost.items():
+                merged.equivalent_cost[currency] += amount
             for currency, amount in stats.cost.items():
                 merged.cost[currency] = merged.cost.get(currency, 0.0) + amount
         result["other"] = {"groups": len(overflow), **merged.to_dict()}
@@ -370,6 +390,46 @@ def _attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
     return sorted(items, key=lambda item: (-_failure_count(item), repr(item)))[:MAX_ATTENTION_ITEMS]
 
 
+def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> dict[str, object]:
+    input_tokens = 0
+    output_tokens = 0
+    cache_read_tokens = 0
+    cache_write_tokens = 0
+    text_calls = 0
+    image_calls = 0
+    video_calls = 0
+    audio_calls = 0
+    for row in rows:
+        if row.billing_mode != "subscription":
+            continue
+        input_tokens += row.input_tokens
+        output_tokens += row.output_tokens
+        cache_read_tokens += row.cache_read_tokens
+        cache_write_tokens += row.cache_write_tokens
+        if row.media_type == "text":
+            text_calls += 1
+        elif row.media_type == "image":
+            image_calls += 1
+        elif row.media_type == "video":
+            video_calls += 1
+        elif row.media_type == "audio":
+            audio_calls += 1
+    media_calls = image_calls + video_calls + audio_calls
+    return {
+        "calls": kpi.subscription_calls,
+        "text_calls": text_calls,
+        "media_calls": media_calls,
+        "image_calls": image_calls,
+        "video_calls": video_calls,
+        "audio_calls": audio_calls,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cache_read_tokens": cache_read_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "api_equivalent_cost": kpi.rounded_equivalent_cost(),
+    }
+
+
 def build_summary(
     rows: list[UsageSummaryRow],
     *,
@@ -392,6 +452,7 @@ def build_summary(
         "range": {"since": window[0].isoformat(), "until": window[1].isoformat()} if window else None,
         "primary_currency": primary_currency,
         "kpi": kpi.to_dict(),
+        "subscription": _subscription_plane(rows, kpi),
         "daily": _daily_buckets(rows, tz=tz, window=window, primary_currency=primary_currency) if window else [],
         "breakdown": _breakdown(rows),
         "attention": _attention(rows),

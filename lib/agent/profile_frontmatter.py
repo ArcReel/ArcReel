@@ -1,7 +1,5 @@
 """Safe parsing and validation for Agent Profile Markdown frontmatter."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any

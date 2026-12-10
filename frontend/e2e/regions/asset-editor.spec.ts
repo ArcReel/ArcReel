@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { loadRecordedResponses, recordedKey } from "../support/recorded.ts";
 import { clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
@@ -259,7 +261,7 @@ defineRegionScenarios("资产详情 Sheet", [
       const sheet = await openSheet(page, "林夕");
       await editDescription(sheet, "二十出头的旧城茶馆老板娘，短发，今天换了一身红衣。");
       await expect(sheet.getByRole("button", { name: "保存并生成" })).toBeVisible();
-      await expect(sheet.getByRole("button", { name: "保存并预览" })).toBeVisible();
+      await expect(sheet.getByRole("button", { name: "保存并查看最终提示词" })).toBeVisible();
       await expect(sheet.getByRole("button", { name: "保存", exact: true })).toBeInViewport({ ratio: 1 });
     },
   },
@@ -513,4 +515,4 @@ defineRegionScenarios("资产详情 Sheet", [
       await expect(row.getByRole("textbox", { name: "「夜行装」的外观变化" })).toBeVisible();
     },
   },
-]);
+], { spec: "asset-editor.spec.ts" });

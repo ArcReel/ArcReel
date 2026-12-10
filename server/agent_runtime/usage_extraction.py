@@ -12,8 +12,6 @@
 记录取流内请求的模型名，只有差额时取 ``model_usage`` 的键。
 """
 
-from __future__ import annotations
-
 import logging
 import math
 from collections.abc import Mapping

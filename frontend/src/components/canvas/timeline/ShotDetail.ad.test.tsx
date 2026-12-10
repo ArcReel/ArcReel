@@ -88,27 +88,31 @@ describe("ShotDetail 广告/短片", () => {
     expect(screen.getByText("速干杯")).toBeInTheDocument();
   });
 
-  it("前移/后移按钮调用 onMoveShot", () => {
+  it("调整顺序菜单调用 onMoveShot", async () => {
     const onMoveShot = vi.fn();
     renderDetail({ onMoveShot, selectedIndex: 1 });
 
-    fireEvent.click(screen.getByRole("button", { name: "前移分镜" }));
+    fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "前移分镜" }));
     expect(onMoveShot).toHaveBeenCalledWith("E1S01", "earlier");
 
-    fireEvent.click(screen.getByRole("button", { name: "后移分镜" }));
+    fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "后移分镜" }));
     expect(onMoveShot).toHaveBeenCalledWith("E1S01", "later");
   });
 
-  it("首个分镜禁用前移、末个分镜禁用后移", () => {
+  it("首个分镜禁用前移、末个分镜禁用后移", async () => {
     const onMoveShot = vi.fn();
     const first = renderDetail({ onMoveShot, selectedIndex: 0 });
-    expect(screen.getByRole("button", { name: "前移分镜" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "后移分镜" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
+    expect(await screen.findByRole("menuitem", { name: "前移分镜" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "后移分镜" })).not.toHaveAttribute("aria-disabled", "true");
     first.unmount();
 
     renderDetail({ onMoveShot, selectedIndex: 2 });
-    expect(screen.getByRole("button", { name: "前移分镜" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "后移分镜" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "调整顺序" }));
+    expect(await screen.findByRole("menuitem", { name: "前移分镜" })).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "后移分镜" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("上游静默更新时：干净草稿跟随新值，脏草稿保留用户输入", () => {
@@ -222,12 +226,11 @@ describe("ShotDetail 广告/短片", () => {
   it("重排请求在途时移动按钮禁用（movePending）", () => {
     const onMoveShot = vi.fn();
     renderDetail({ onMoveShot, movePending: true, selectedIndex: 1 });
-    expect(screen.getByRole("button", { name: "前移分镜" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "后移分镜" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "调整顺序" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "上一镜" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "下一镜" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "上一镜" })).toHaveAccessibleDescription("重排进行中…");
-    expect(screen.getByRole("button", { name: "前移分镜" })).toHaveAccessibleDescription("重排进行中…");
+    expect(screen.getByRole("button", { name: "调整顺序" })).toHaveAccessibleDescription("重排进行中…");
   });
 
   it("新增 / 移除分镜：移除取消不调用，分镜生成在跑时禁止移除", async () => {

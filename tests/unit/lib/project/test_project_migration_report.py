@@ -1,7 +1,5 @@
 """迁移报告：只记调整与没能带入的内容，确认过、未完成或为空的报告不再给出。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

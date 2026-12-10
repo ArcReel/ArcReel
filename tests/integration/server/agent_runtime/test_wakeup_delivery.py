@@ -1,0 +1,584 @@
+"""High-value state-machine tests for persistent wakeup_delivery orchestration.
+
+Covers:
+1. Normal batch terminal wakeup (pending -> dispatched -> acknowledged) with strongly-typed
+   terminal_payload isomorphic to external /mcp polling (script partial, episode cursor, final cut URL).
+2. Empty and all-blocked batches settling immediately on submission_state -> submitted.
+3. Startup reconciliation and session-recovery reconciliation for unconsumed terminal batches.
+4. Per-session serialization lock mutual exclusion against user send, message rewrite, and config switch.
+5. Silent suppression for deleted and branch-superseded sessions.
+6. Crash after dispatch: confirms via event log when recorded, otherwise passively presents
+   terminal result without ever re-dispatching or replaying paid tasks.
+"""
+
+import asyncio
+import sqlite3
+from typing import Any
+
+import pytest
+from sqlalchemy import event as sa_event
+from sqlalchemy import exc as sa_exc
+
+from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
+from lib.generation.generation_batch import (
+    GenerationBatchBlockedItem,
+    GenerationBatchRequestedItem,
+    GenerationBatchRequestSnapshot,
+)
+from lib.generation.generation_queue import GenerationQueue
+from lib.generation.generation_queue_client import TaskSpec, submit_generation_batch
+from lib.generation.generation_result import (
+    GenerationAction,
+    GenerationItemResult,
+    GenerationItemState,
+    GenerationProblem,
+    GenerationSelectionMode,
+    GenerationSkippedItem,
+)
+from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.keyed_locks import KeyedLocks
+from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.wakeup_delivery import (
+    ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT,
+    WakeupDeliveryCoordinator,
+    WakeupDeliveryEnvelope,
+    WakeupDispatchOutcome,
+    wakeup_client_key,
+)
+
+
+class _RecordingDispatcher:
+    def __init__(
+        self,
+        *,
+        outcome: WakeupDispatchOutcome = "acknowledged",
+        error: Exception | None = None,
+        on_dispatch: Any = None,
+    ) -> None:
+        self.envelopes: list[WakeupDeliveryEnvelope] = []
+        self._outcome: WakeupDispatchOutcome = outcome
+        self._error = error
+        self._on_dispatch = on_dispatch
+
+    async def dispatch_wakeup(self, envelope: WakeupDeliveryEnvelope) -> WakeupDispatchOutcome:
+        self.envelopes.append(envelope)
+        if self._on_dispatch is not None:
+            await self._on_dispatch(envelope)
+        if self._error is not None:
+            raise self._error
+        return self._outcome
+
+
+async def _seed_session(meta_store: SessionMetaStore, session_id: str, project_name: str = "demo") -> None:
+    await meta_store.create(project_name, session_id)
+
+
+@pytest.mark.parametrize(
+    ("operation", "task_type", "media_type", "unit_id", "task_result", "expected_kind"),
+    [
+        (
+            "generate_episode_script",
+            "text_episode_script",
+            "text",
+            "episode-1",
+            {
+                "message": "部分完成",
+                "outcome": "partial",
+                "written_ids": ["E1U1"],
+                "failed_units": [{"unit_id": "E1U2", "reason": "rate_limit"}],
+            },
+            "script_authoring",
+        ),
+        (
+            "plan_episodes",
+            "text_episode_plan",
+            "text",
+            "episode-plan",
+            {
+                "message": "规划 2 集",
+                "episodes": [{"episode": 1}, {"episode": 2}],
+                "cursor": {"file": "source/novel.txt", "char_offset": 12000},
+                "source_exhausted": True,
+                "total_planned": 2,
+                "ledger_stats": {"covered_chars": 12000},
+            },
+            "episode_planning",
+        ),
+        (
+            "render_final_cut",
+            "render_final_cut",
+            "render",
+            "tl-1.without_narration.burned_subtitles",
+            {
+                "file_path": "renders/ep1/final_cut.mp4",
+                "final_cut": {
+                    "timeline_id": "tl-1",
+                    "revision": 2,
+                    "version": 4,
+                    "artifact_path": "renders/ep1/final_cut.mp4",
+                },
+            },
+            "final_cut",
+        ),
+    ],
+)
+async def test_batch_terminal_wakeup_delivers_payload_isomorphic_to_batch_polling(
+    db_factory,
+    operation: str,
+    task_type: str,
+    media_type: str,
+    unit_id: str,
+    task_result: dict[str, Any],
+    expected_kind: str,
+) -> None:
+    queue = GenerationQueue(session_factory=db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    locks = KeyedLocks()
+    dispatcher = _RecordingDispatcher()
+    await _seed_session(meta_store, "sess-1")
+
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=locks,
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=db_factory,
+    )
+    coordinator.attach()
+    try:
+        batch, enqueued, _failures = await submit_generation_batch(
+            project_name="demo",
+            operation=operation,
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id=unit_id)],
+            ),
+            blocked=[],
+            specs=[TaskSpec(task_type=task_type, media_type=media_type, resource_id=unit_id, unit_id=unit_id)],
+            source="session_mcp",
+            origin_session_id="sess-1",
+            origin_tool_call_id="call-1",
+            queue=queue,
+        )
+        assert batch.submission_state == "submitted"
+        assert batch.done is False
+        await coordinator.drain()
+        assert dispatcher.envelopes == []
+
+        claimed = await queue.claim_next_task(media_type)
+        assert claimed is not None
+        assert claimed["task_id"] == enqueued[0].task_id
+        assert await queue.mark_task_succeeded(claimed["task_id"], task_result) == 1
+        await coordinator.drain()
+
+        polled = await queue.get_generation_batch(project_name="demo", batch_id=batch.batch_id)
+        assert polled.done is True
+        assert polled.terminal_payload is not None
+        assert polled.terminal_payload.kind == expected_kind
+
+        assert len(dispatcher.envelopes) == 1
+        delivered = dispatcher.envelopes[0]
+        assert delivered.origin_session_id == "sess-1"
+        assert delivered.tool_call_id == "call-1"
+        assert delivered.batch_id == batch.batch_id
+        assert delivered.terminal_payload == polled.terminal_payload.model_dump(mode="json")
+        assert delivered.batch_read_model == polled.model_dump(mode="json")
+
+        async with db_factory() as db:
+            [record] = await WakeupDeliveryRepository(db).list_by_batch(batch.batch_id)
+        assert record.status == "acknowledged"
+        assert record.dispatch_attempt_count == 1
+    finally:
+        await coordinator.stop()
+
+
+async def test_empty_and_all_blocked_batches_trigger_wakeup_only_after_submitted(db_factory) -> None:
+    queue = GenerationQueue(session_factory=db_factory)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    dispatcher = _RecordingDispatcher()
+    await _seed_session(meta_store, "sess-empty")
+
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=db_factory,
+    )
+    coordinator.attach()
+    try:
+        empty_id = await queue.create_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.MISSING_ONLY,
+                requested=[],
+                skipped=[GenerationSkippedItem(unit_id="E1S01")],
+            ),
+            blocked=[],
+            source="session_mcp",
+            origin_session_id="sess-empty",
+            origin_tool_call_id="call-empty",
+        )
+        assert await coordinator.evaluate_batch(empty_id) == []
+        assert dispatcher.envelopes == []
+
+        await queue.mark_generation_batch_submitted(project_name="demo", batch_id=empty_id)
+        await coordinator.drain()
+        assert len(dispatcher.envelopes) == 1
+        assert dispatcher.envelopes[0].batch_id == empty_id
+
+        blocked_item = GenerationBatchBlockedItem(
+            item=GenerationItemResult(
+                unit_id="E1S02",
+                state=GenerationItemState.BLOCKED,
+                problem=GenerationProblem(
+                    code="admission_blocked", detail="no prompt", action=GenerationAction.FIX_INPUT
+                ),
+            ),
+            admission={},
+        )
+        blocked_id = await queue.create_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id="E1S02")],
+            ),
+            blocked=[blocked_item],
+            source="session_mcp",
+            origin_session_id="sess-empty",
+            origin_tool_call_id="call-blocked",
+        )
+        assert await coordinator.evaluate_batch(blocked_id) == []
+        await queue.mark_generation_batch_submitted(project_name="demo", batch_id=blocked_id)
+        await coordinator.drain()
+        assert len(dispatcher.envelopes) == 2
+        assert dispatcher.envelopes[1].batch_id == blocked_id
+        assert dispatcher.envelopes[1].terminal_payload["generation_result"]["blocked"] == ["E1S02"]
+    finally:
+        await coordinator.stop()
+
+
+async def test_startup_and_session_recovery_reconcile_unconsumed_terminal_batches(db_factory) -> None:
+    queue = GenerationQueue(session_factory=db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    await _seed_session(meta_store, "sess-restart")
+    await _seed_session(meta_store, "sess-recover")
+
+    for sid in ("sess-restart", "sess-recover"):
+        _batch, enqueued, _ = await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(
+                selection=GenerationSelectionMode.EXPLICIT,
+                requested=[GenerationBatchRequestedItem(unit_id=f"u-{sid}")],
+            ),
+            blocked=[],
+            specs=[TaskSpec(task_type="storyboard", media_type="image", resource_id=f"u-{sid}", unit_id=f"u-{sid}")],
+            source="session_mcp",
+            origin_session_id=sid,
+            origin_tool_call_id=f"call-{sid}",
+            queue=queue,
+        )
+        claimed = await queue.claim_next_task("image")
+        assert claimed is not None
+        assert claimed["task_id"] == enqueued[0].task_id
+        await queue.mark_task_succeeded(claimed["task_id"], {"file_path": f"storyboards/{sid}.png"})
+
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=db_factory,
+    )
+    session_counts = await coordinator.reconcile_session("sess-recover")
+    assert session_counts["acknowledged"] == 1
+    assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-recover"]
+
+    startup_counts = await coordinator.reconcile_on_startup()
+    assert startup_counts["acknowledged"] == 1
+    assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-recover", "sess-restart"]
+
+    assert (await coordinator.reconcile_on_startup())["acknowledged"] == 0
+    assert len(dispatcher.envelopes) == 2
+
+
+async def test_startup_reconcile_isolates_one_failing_delivery_and_keeps_it_for_retry(db_engine, db_factory) -> None:
+    """一条投递对账失败时，其余会话照常对账；失败的那条保持 pending，下次对账重试。"""
+    queue = GenerationQueue(session_factory=db_factory)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    for sid in ("sess-broken", "sess-healthy"):
+        await _seed_session(meta_store, sid)
+        batch_id = await queue.create_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+            blocked=[],
+            source="session_mcp",
+            origin_session_id=sid,
+            origin_tool_call_id=f"call-{sid}",
+        )
+        await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
+
+    broken_reads = {"enabled": True}
+
+    def _fail_broken_session_read(conn, cursor, statement, parameters, context, executemany) -> None:
+        params = parameters.values() if isinstance(parameters, dict) else parameters or ()
+        if broken_reads["enabled"] and "agent_sessions" in statement and "sess-broken" in params:
+            raise sa_exc.OperationalError(statement, parameters, sqlite3.OperationalError("database is locked"))
+
+    sa_event.listen(db_engine.sync_engine, "before_cursor_execute", _fail_broken_session_read)
+    dispatcher = _RecordingDispatcher()
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=db_factory,
+    )
+
+    counts = await coordinator.reconcile_on_startup()
+    assert counts["failed"] == 1
+    assert counts["acknowledged"] == 1
+    assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-healthy"]
+
+    broken_reads["enabled"] = False
+    retry = await coordinator.reconcile_on_startup()
+    assert retry["acknowledged"] == 1
+    assert [env.origin_session_id for env in dispatcher.envelopes] == ["sess-healthy", "sess-broken"]
+
+
+async def test_wakeup_delivery_serializes_with_shared_per_session_lock(db_factory) -> None:
+    queue = GenerationQueue(session_factory=db_factory)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    shared_locks = KeyedLocks()
+    await _seed_session(meta_store, "sess-lock")
+
+    timeline: list[str] = []
+    wakeup_entered = asyncio.Event()
+    release_wakeup = asyncio.Event()
+
+    async def _slow_dispatch(_env: WakeupDeliveryEnvelope) -> None:
+        timeline.append("wakeup:start")
+        wakeup_entered.set()
+        await release_wakeup.wait()
+        timeline.append("wakeup:end")
+
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=shared_locks,
+        event_log_store=event_log_store,
+        dispatcher=_RecordingDispatcher(on_dispatch=_slow_dispatch),
+        session_factory=db_factory,
+    )
+
+    batch_id = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+        blocked=[],
+        source="session_mcp",
+        origin_session_id="sess-lock",
+        origin_tool_call_id="call-lock",
+    )
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
+
+    wakeup_task = asyncio.create_task(coordinator.evaluate_batch(batch_id))
+    await wakeup_entered.wait()
+
+    async def _contending_operation(name: str) -> None:
+        async with shared_locks.lock_for("sess-lock"):
+            timeline.append(f"{name}:acquired")
+
+    send_task = asyncio.create_task(_contending_operation("send"))
+    rewrite_task = asyncio.create_task(_contending_operation("rewrite"))
+    config_task = asyncio.create_task(_contending_operation("config_switch"))
+    await asyncio.sleep(0.02)
+    assert timeline == ["wakeup:start"]
+
+    release_wakeup.set()
+    await asyncio.gather(wakeup_task, send_task, rewrite_task, config_task)
+    assert timeline[:2] == ["wakeup:start", "wakeup:end"]
+    assert set(timeline[2:]) == {"send:acquired", "rewrite:acquired", "config_switch:acquired"}
+
+
+async def test_deleted_and_superseded_sessions_are_silently_suppressed(db_factory) -> None:
+    queue = GenerationQueue(session_factory=db_factory)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    dispatcher = _RecordingDispatcher()
+    await _seed_session(meta_store, "sess-deleted")
+    await _seed_session(meta_store, "sess-old")
+    await _seed_session(meta_store, "sess-new")
+
+    deleted_batch = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+        blocked=[],
+        source="session_mcp",
+        origin_session_id="sess-deleted",
+    )
+    superseded_batch = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+        blocked=[],
+        source="session_mcp",
+        origin_session_id="sess-old",
+    )
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=deleted_batch)
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=superseded_batch)
+
+    await meta_store.delete("sess-deleted")
+    assert await meta_store.mark_superseded("sess-old", "sess-new") is True
+
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=dispatcher,
+        session_factory=db_factory,
+    )
+    assert await coordinator.evaluate_batch(deleted_batch) == ["suppressed"]
+    assert await coordinator.evaluate_batch(superseded_batch) == ["suppressed"]
+    assert dispatcher.envelopes == []
+
+    async with db_factory() as db:
+        repo = WakeupDeliveryRepository(db)
+        [del_rec] = await repo.list_by_batch(deleted_batch)
+        [sup_rec] = await repo.list_by_batch(superseded_batch)
+    assert (del_rec.status, del_rec.suppression_reason) == ("suppressed", "session_deleted")
+    assert (sup_rec.status, sup_rec.suppression_reason) == ("suppressed", "session_superseded")
+
+
+async def test_crash_after_dispatch_presents_terminal_result_and_never_replays_paid_tasks(db_factory) -> None:
+    queue = GenerationQueue(session_factory=db_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    event_log_store = EventLogStore(session_factory=db_factory)
+    await _seed_session(meta_store, "sess-crash")
+    await _seed_session(meta_store, "sess-confirmed")
+
+    batch, enqueued, _ = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(
+            selection=GenerationSelectionMode.EXPLICIT,
+            requested=[GenerationBatchRequestedItem(unit_id="E1S01")],
+        ),
+        blocked=[],
+        specs=[TaskSpec(task_type="storyboard", media_type="image", resource_id="E1S01", unit_id="E1S01")],
+        source="session_mcp",
+        origin_session_id="sess-crash",
+        origin_tool_call_id="call-paid",
+        queue=queue,
+    )
+    claimed = await queue.claim_next_task("image")
+    assert claimed is not None
+    assert claimed["task_id"] == enqueued[0].task_id
+    await queue.mark_task_succeeded(claimed["task_id"], {"file_path": "storyboards/E1S01.png"})
+
+    crashing_dispatcher = _RecordingDispatcher(error=RuntimeError("engine socket dropped after send"))
+    coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=crashing_dispatcher,
+        session_factory=db_factory,
+    )
+    assert await coordinator.evaluate_batch(batch.batch_id) == ["suppressed"]
+    assert len(crashing_dispatcher.envelopes) == 1
+
+    async with db_factory() as db:
+        [rec] = await WakeupDeliveryRepository(db).list_by_batch(batch.batch_id)
+    assert rec.status == "suppressed"
+    assert rec.suppression_reason == "dispatch_unconfirmed_after_crash"
+    assert rec.dispatch_attempt_count == 1
+    assert len((await queue.list_tasks(project_name="demo"))["items"]) == 1
+
+    entries = await event_log_store.list_after("sess-crash")
+    assert len(entries) == 1
+    assert entries[0]["subtype"] == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT
+    assert entries[0]["batch_id"] == batch.batch_id
+    assert entries[0]["terminal_payload"]["kind"] == "media_generation"
+
+    stranded_batch_id = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+        blocked=[],
+        source="session_mcp",
+        origin_session_id="sess-crash",
+        origin_tool_call_id="call-stranded",
+    )
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=stranded_batch_id)
+    async with db_factory() as db:
+        repo = WakeupDeliveryRepository(db)
+        [stranded] = await repo.list_by_batch(stranded_batch_id)
+        assert await repo.claim_for_dispatch(
+            stranded.delivery_id,
+            terminal_payload={"kind": "media_generation", "operation": "generate_storyboards", "ok": True},
+        )
+
+    confirmed_batch_id = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.MISSING_ONLY, requested=[]),
+        blocked=[],
+        source="session_mcp",
+        origin_session_id="sess-confirmed",
+        origin_tool_call_id="call-confirmed",
+    )
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=confirmed_batch_id)
+    async with db_factory() as db:
+        repo = WakeupDeliveryRepository(db)
+        [confirmed] = await repo.list_by_batch(confirmed_batch_id)
+        assert await repo.claim_for_dispatch(
+            confirmed.delivery_id,
+            terminal_payload={"kind": "media_generation", "operation": "generate_storyboards", "ok": True},
+        )
+    await event_log_store.append(
+        "sess-confirmed",
+        [{"type": "user", "message": {"role": "user", "content": "already received"}}],
+        client_key=wakeup_client_key(confirmed.delivery_id),
+    )
+
+    recovery_dispatcher = _RecordingDispatcher()
+    recovery_coordinator = WakeupDeliveryCoordinator(
+        queue=queue,
+        meta_store=meta_store,
+        session_locks=KeyedLocks(),
+        event_log_store=event_log_store,
+        dispatcher=recovery_dispatcher,
+        session_factory=db_factory,
+    )
+    counts = await recovery_coordinator.reconcile_on_startup()
+    assert counts["suppressed"] == 1
+    assert counts["acknowledged"] == 1
+    assert recovery_dispatcher.envelopes == []
+
+    async with db_factory() as db:
+        repo = WakeupDeliveryRepository(db)
+        assert (await repo.get(stranded.delivery_id)).status == "suppressed"
+        assert (await repo.get(confirmed.delivery_id)).status == "acknowledged"
+    crash_entries = await event_log_store.list_after("sess-crash")
+    assert any(e.get("batch_id") == stranded_batch_id for e in crash_entries)
+    assert len((await queue.list_tasks(project_name="demo"))["items"]) == 1

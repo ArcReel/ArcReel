@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API, ApiRequestError } from "@/api";
 import type { ConnectivityErrorCode, ProviderModelItem, ProviderModelTestResult, TrialRunInfo } from "@/types";
-import { errMsg } from "@/utils/async";
+import { errMsg, isAbortError, reportNonAbortError } from "@/utils/async";
 
 export const MODEL_TEST_BATCH_CONCURRENCY = 3;
 export const MODEL_TEST_POLL_INTERVAL_MS = 2000;
@@ -120,16 +120,10 @@ function rowStateFromTrialRun(run: TrialRunInfo, startedAt: number): ModelTestRo
   };
 }
 
-function isAbortError(err: unknown): boolean {
-  return err instanceof DOMException && err.name === "AbortError";
-}
-
 export function needsBillingConfirmation(
   models: readonly ProviderModelItem[],
-  options: { isBatch?: boolean } = {},
 ): boolean {
-  if (options.isBatch || models.length > 1) return true;
-  return models.some((m) => m.media_type !== "text");
+  return models.length > 0;
 }
 
 export function useModelConnectionTests(
@@ -369,7 +363,9 @@ export function useModelConnectionTests(
           }
           if (!isActive() || isAbortError(err)) return;
           if (trialRunId) {
-            await API.cancelTrialRun(trialRunId).catch(() => undefined);
+            await API.cancelTrialRun(trialRunId).catch((cancelErr: unknown) => {
+              reportNonAbortError("model-connection-test:cancel-trial-run", cancelErr);
+            });
             if (!isActive()) return;
           }
           const diagnostic = err instanceof ApiRequestError ? err.diagnostic : null;

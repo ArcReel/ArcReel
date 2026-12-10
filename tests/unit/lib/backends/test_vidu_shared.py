@@ -1,16 +1,13 @@
 """lib.backends.vidu_shared 单元测试 — 重点校验凭证解析与连接测试的环境变量回退语义。"""
 
-from __future__ import annotations
-
 from collections.abc import Generator
 from contextlib import contextmanager
 
-import httpx
+import httpx2
 import pytest
-import respx
 
 from lib.backends import vidu_shared
-from tests.http_capture import capture_http, only_request
+from tests.http_capture import HttpMockRoute, capture_http, only_request
 
 
 class TestResolveViduApiKey:
@@ -44,13 +41,13 @@ class TestViduConnectionTestKeyResolution:
 
 
 @contextmanager
-def _probe_route(*, status_code: int, body: str = "") -> Generator[respx.Route]:
-    """连接测试探针的出站流：走 respx 在 transport 层拦截。
+def _probe_route(*, status_code: int, body: str = "") -> Generator[HttpMockRoute]:
+    """连接测试探针的出站流：走 capture_http() 在 transport 层拦截。
 
     白名单判定的输入是真实响应的状态码，URL 拼接与 Authorization 头都在断言范围内。
     """
     with capture_http() as router:
-        yield router.get(url__regex=r".*/tasks/0/creations").mock(return_value=httpx.Response(status_code, text=body))
+        yield router.get(url__regex=r".*/tasks/0/creations").mock(return_value=httpx2.Response(status_code, text=body))
 
 
 class TestViduConnectionTestUrl:
@@ -84,10 +81,12 @@ class TestFetchViduTaskErrorRedaction:
     async def test_poll_4xx_message_drops_query_credentials(self):
         with capture_http() as router:
             router.get(url__regex=r"^https://api\.vidu\.cn/ent/v2/tasks/t-1/creations").mock(
-                return_value=httpx.Response(401, json={"detail": "invalid token"})
+                return_value=httpx2.Response(401, json={"detail": "invalid token"})
             )
-            async with httpx.AsyncClient(base_url=vidu_shared.VIDU_BASE_URL, params={"api_key": "SECRETKEY"}) as client:
-                with pytest.raises(httpx.HTTPStatusError) as excinfo:
+            async with httpx2.AsyncClient(
+                base_url=vidu_shared.VIDU_BASE_URL, params={"api_key": "SECRETKEY"}
+            ) as client:
+                with pytest.raises(httpx2.HTTPStatusError) as excinfo:
                     await vidu_shared.fetch_vidu_task(client, "t-1")
 
         assert "SECRETKEY" not in str(excinfo.value)

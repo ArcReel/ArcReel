@@ -1,7 +1,5 @@
 """API Key ORM model."""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import DateTime, Integer, String

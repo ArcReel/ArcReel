@@ -10,8 +10,6 @@
 只有取消照常传播。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import os

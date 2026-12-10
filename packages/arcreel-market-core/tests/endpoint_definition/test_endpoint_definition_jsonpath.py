@@ -1,7 +1,5 @@
 """JSONPath 受限子集解析器：哪些写法进得来、哪些被挡在门外。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.endpoint_definition import DefinitionErrorCode, JsonPathSubsetError, parse_json_path

@@ -3,8 +3,6 @@
 共用项目的视频是没有音轨的黑屏、旁白配音是正弦音，所以画面里有亮像素即烧入了字幕，音频有声即混入了旁白。
 """
 
-from __future__ import annotations
-
 import json
 import subprocess
 from array import array

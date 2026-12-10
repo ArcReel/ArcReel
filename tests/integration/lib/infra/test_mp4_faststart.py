@@ -1,7 +1,5 @@
 """随包 ffmpeg 真实把 moov 在后的视频重封装为 faststart。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.infra.media_probe import MediaProbe, probe_media

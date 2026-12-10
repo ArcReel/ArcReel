@@ -4,8 +4,6 @@
 衍生的本体资产图不可用）预览不可用并带缺口码；超过模型上限时返回与执行器相同的错误。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping
 from pathlib import Path
@@ -72,7 +70,7 @@ async def render_asset_prompt(
 
     try:
         generation_input = await asyncio.to_thread(_assemble)
-    except (ValueError, TypeError, KeyError):
+    except ValueError, TypeError, KeyError:
         return RenderedPrompt(unavailable=UNAVAILABLE_INVALID, is_text_form=True)
     if (refused := generation_input.refusal) is not None:
         refusal = input_refusal_error(refused)

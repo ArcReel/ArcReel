@@ -4,8 +4,6 @@
 使「用哪份输入产出了这份产物」可被证明。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass

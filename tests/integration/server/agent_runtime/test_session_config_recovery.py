@@ -1,0 +1,133 @@
+import asyncio
+from contextlib import aclosing
+
+import pytest
+
+from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
+from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, DriverRegistry
+from server.agent_runtime.event_log import EventLogStore
+from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
+from server.agent_runtime.service import AssistantService
+from server.agent_runtime.session_store import SessionMetaStore
+from tests.unit.server.agent_runtime.cli_process_support import database_event
+
+
+@pytest.fixture
+async def runtime(tmp_path, file_db_factory):
+    await asyncio.to_thread((tmp_path / "projects" / "demo").mkdir, parents=True)
+    driver = FakeEngineDriver()
+    service = AssistantService(
+        project_root=tmp_path,
+        data_root=tmp_path,
+        drivers=DriverRegistry({"claude_code": driver}),
+        meta_store=SessionMetaStore(session_factory=file_db_factory),
+        event_log_store=EventLogStore(session_factory=file_db_factory),
+    )
+    try:
+        yield service, driver
+    finally:
+        await service.shutdown()
+
+
+async def test_new_session_uses_global_permission_when_omitted(runtime, file_db_factory):
+    service, driver = runtime
+    async with file_db_factory() as db:
+        await save_agent_session_defaults(db, AgentSessionConfig(permission_mode="approval-required"))
+        await db.commit()
+    result = await service.send_or_create("demo", "Start")
+    assert driver.opened_specs[-1].permission_mode == "approval-required"
+    assert (await service.meta_store.get(result["session_id"])).permission_mode == "approval-required"
+
+
+async def test_first_send_retains_session_permission_when_inheriting_new_connection(runtime, file_db_factory):
+    service, driver = runtime
+    meta = await service.meta_store.create("demo", "existing", permission_mode="approval-required")
+    async with file_db_factory() as db:
+        repo = AgentConnectionRepository(db)
+        conn = await repo.create(display_name="New connection", auth_mode="oauth", engine_kind="claude_code")
+        await repo.set_active(conn.id)
+        await save_agent_session_defaults(db, AgentSessionConfig(permission_mode="full-access"))
+        await db.commit()
+
+    result = await service.send_or_create("demo", "Continue", session_id=meta.id)
+    assert result["status"] == "accepted"
+    assert driver.opened_specs[-1].permission_mode == "approval-required"
+    persisted = await service.meta_store.get(meta.id)
+    assert persisted.connection_id == conn.id
+    assert persisted.permission_mode == "approval-required"
+
+
+async def test_completed_config_switch_survives_snapshot_read_failure(runtime, file_db_factory):
+    service, _driver = runtime
+    meta = await service.meta_store.create("demo", "existing", model="old")
+    committed = False
+    failed = False
+
+    def on_commit(conn):
+        nonlocal committed
+        committed = True
+
+    def fail_snapshot(conn, cursor, statement, parameters, context, executemany):
+        nonlocal failed
+        if committed and statement.startswith("SELECT") and "FROM agent_sessions " in statement:
+            failed = True
+            raise OSError("snapshot unavailable")
+
+    engine = file_db_factory.kw["bind"].sync_engine
+    with (
+        database_event(engine, "commit", on_commit),
+        database_event(engine, "before_cursor_execute", fail_snapshot),
+    ):
+        result = await service.update_session_config("demo", meta.id, model="new", model_provided=True)
+    assert failed
+    assert result["session"]["model"] == "new"
+    assert result["config_revision"] == 1
+    assert (await service.meta_store.get(meta.id)).model == "new"
+
+
+async def test_reconnect_resolves_approval_answered_during_snapshot_replay(runtime):
+    service, driver = runtime
+
+    start_approvals = asyncio.Event()
+
+    async def ask(ctx: FakeTurnContext):
+        await start_approvals.wait()
+        await asyncio.gather(
+            *(
+                ctx.request_approval(
+                    ApprovalRequest(
+                        approval_id=key, session_id=ctx.spec.session_id, category="file_read", tool_name="Read"
+                    )
+                )
+                for key in ("a", "b")
+            )
+        )
+
+    driver.turn_handler = ask
+    meta = await service.meta_store.create("demo", "approvals", model="model")
+    await service.send_or_create("demo", "Read", session_id=meta.id)
+    async with asyncio.timeout(5):
+        async with aclosing(service.stream_entry_events(meta.id)) as original:
+            registered = set()
+            async for event in original:
+                if event.event == "status":
+                    start_approvals.set()
+                if event.event == "approval":
+                    registered.add(event.data["approval"]["approval_id"])
+                    if registered == {"a", "b"}:
+                        break
+        async with aclosing(service.stream_entry_events(meta.id)) as stream:
+            async for event in stream:
+                if event.event == "approval":
+                    first = event.data["approval"]["approval_id"]
+                    break
+            else:
+                pytest.fail("reconnect stream closed before the first pending approval")
+            other = "b" if first == "a" else "a"
+            await service.respond_approval(meta.id, other, ApprovalResolution(decision="deny"))
+            async for event in stream:
+                if event.event == "approval_resolved" and event.data.get("approval_id") == other:
+                    break
+            else:
+                pytest.fail("reconnect stream closed before resolving the answered approval")

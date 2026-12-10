@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -137,7 +139,7 @@ defineRegionScenarios("多宫格分镜图", [
 
       const first = groupCard(page, 1);
       await expect(first.getByText("未切分", { exact: true })).toBeVisible();
-      await expect(first.getByRole("button", { name: "切分落格" })).toBeEnabled();
+      await expect(first.getByRole("button", { name: "拆分为分镜图" })).toBeEnabled();
       const image = await box(first.getByRole("img", { name: "联合图" }));
       const card = await box(first);
       const view = await box(page.getByRole("tabpanel"));
@@ -163,9 +165,9 @@ defineRegionScenarios("多宫格分镜图", [
       await expect(second.getByRole("button", { name: "第 2 张联合图" })).toHaveAttribute("aria-pressed", "true");
       await expect(second.getByText(LONG_ERROR)).toBeVisible();
       await expect(second.getByText("失败", { exact: true })).toBeVisible();
-      await expect(second.getByRole("button", { name: "切分落格" })).toBeDisabled();
+      await expect(second.getByRole("button", { name: "拆分为分镜图" })).toBeDisabled();
       await expect(second.getByRole("button", { name: "重新生成", exact: true })).toBeEnabled();
       await expect(second.getByRole("button", { name: "上传联合图" })).toBeEnabled();
     },
   },
-]);
+], { spec: "grid-canvas.spec.ts" });

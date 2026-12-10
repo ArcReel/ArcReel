@@ -1,0 +1,53 @@
+{
+  "method": "GET",
+  "path": "/api/v1/agent/protocols",
+  "status": 200,
+  "body": {
+    "protocols": [
+      {
+        "protocol": "anthropic",
+        "default_engine_kind": "claude_code",
+        "supported_engine_kinds": [
+          "claude_code",
+          "pi"
+        ],
+        "available_engine_kinds": [
+          "claude_code",
+          "pi"
+        ]
+      },
+      {
+        "protocol": "openai_responses",
+        "default_engine_kind": "codex",
+        "supported_engine_kinds": [
+          "codex",
+          "pi"
+        ],
+        "available_engine_kinds": [
+          "codex",
+          "pi"
+        ]
+      },
+      {
+        "protocol": "openai_chat",
+        "default_engine_kind": "pi",
+        "supported_engine_kinds": [
+          "pi"
+        ],
+        "available_engine_kinds": [
+          "pi"
+        ]
+      },
+      {
+        "protocol": "gemini",
+        "default_engine_kind": "pi",
+        "supported_engine_kinds": [
+          "pi"
+        ],
+        "available_engine_kinds": [
+          "pi"
+        ]
+      }
+    ]
+  }
+}

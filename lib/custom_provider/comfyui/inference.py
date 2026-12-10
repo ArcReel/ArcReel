@@ -15,8 +15,6 @@ ComfyUI 没有任何官方参数化约定，导出物每个节点只有 ``inputs
 它的多个候选是有序的格子而不是互相竞争的答案，同分全选，列表顺序即参考图序号。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field

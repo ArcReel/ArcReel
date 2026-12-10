@@ -7,8 +7,6 @@ script_plan 与 prompt_authoring 的资产块要让写剧本的模型知道每�
 渲染，措辞只有一份。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterator, Mapping
 from typing import Any
 

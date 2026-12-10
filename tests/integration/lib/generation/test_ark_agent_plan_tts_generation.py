@@ -3,8 +3,6 @@
 旁白配音与角色试音都走 ``MediaGenerator.generate_audio_async``，区别只在资源 ID 与产物所属资源，两种都跑一遍。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import io
@@ -13,7 +11,7 @@ import wave
 from dataclasses import replace
 from functools import partial
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_catalog_core import parse_entry
@@ -142,7 +140,9 @@ async def test_successful_synthesis_becomes_a_version_and_records_billed_charact
     record = await _only_record(session_factory)
     assert (record["status"], record["provider"], record["model"]) == ("success", "ark-agent-plan", _MODEL)
     assert record["usage_tokens"] == 7
-    assert (record["cost_amount"], record["currency"]) == (0, "CNY")
+    assert record["billing_mode"] == "subscription"
+    assert record["cost_amount"] is None
+    assert record["currency"] == "CNY"
 
 
 @pytest.mark.parametrize(("resource_id", "target"), _TARGETS)
@@ -211,14 +211,14 @@ async def test_incomplete_stream_records_a_failed_call_and_keeps_no_version(
     assert "plan-key" not in json.dumps(record) + caplog.text
 
 
-class _ConnectTimeoutLayer(httpx.AsyncBaseTransport):
+class _ConnectTimeoutLayer(httpx2.AsyncBaseTransport):
     """每次发送都在建立连接阶段超时。"""
 
-    def __call__(self, inner: httpx.AsyncBaseTransport, /) -> httpx.AsyncBaseTransport:
+    def __call__(self, inner: httpx2.AsyncBaseTransport, /) -> httpx2.AsyncBaseTransport:
         return self
 
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectTimeout("timed out")
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectTimeout("timed out")
 
 
 @pytest.mark.parametrize(("resource_id", "target"), _TARGETS)

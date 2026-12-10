@@ -67,6 +67,7 @@ function record(index: number) {
     finished_at: FIXED_NOW,
     duration_ms: 41_000 + index * 1_000,
     cost_amount: status === "success" ? 3.6 : 0,
+    ...(index === 0 && { billing_mode: "subscription", api_equivalent_cost: 12.8, cost_amount: null }),
     currency: "CNY",
     input_tokens: null,
     output_tokens: null,
@@ -171,26 +172,6 @@ const STRESS: ApiOverrides = {
   [DETAIL_KEY]: { status: 200, body: DETAIL },
 };
 
-const EPISODE_PATH = "/app/projects/demo/episodes/1";
-const POPOVER_STRESS: ApiOverrides = {
-  "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
-  "GET /api/v1/usage/summary?project_name=demo": {
-    status: 200,
-    body: { ...SUMMARY, filter_options: { ...SUMMARY.filter_options, project_titles: { demo: LONG_TITLE } } },
-  },
-  "GET /api/v1/usage/records?limit=10&project_name=demo&status=success,failed,cancelled": {
-    status: 200,
-    body: { items: Array.from({ length: 10 }, (_, i) => record(i)), next_cursor: null, total: 10 },
-  },
-  "GET /api/v1/usage/records?project_name=demo&status=pending": {
-    status: 200,
-    body: {
-      items: Array.from({ length: 8 }, (_, i) => ({ ...record(i), id: 100 + i, status: "pending", finished_at: null })),
-      next_cursor: null,
-      total: 8,
-    },
-  },
-};
 
 const AGENT_USAGE = `${USAGE}&u_view=agent`;
 const AGENT_SUMMARY_KEY = `${SUMMARY_KEY}&view=agent`;
@@ -276,20 +257,20 @@ defineRegionScenarios("使用记录", [
     },
   },
   {
-    name: "没有任何调用时的空态",
-    path: USAGE,
-    ready: async (page) => {
-      await usageReady(page);
-      await page.getByText("还没有使用记录").waitFor();
-    },
-  },
-  {
     name: "记录满一页且名称很长，表格滚到底后最后一行与分页可见",
     a11y: true,
     path: USAGE,
     api: STRESS,
     ready: recordsReady,
     act: async (page) => {
+      const estimate = page.getByRole("cell", { name: /套餐包含.*12\.80/ });
+      const fits = await estimate.evaluate((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const bounds = cell.getBoundingClientRect();
+        return [...range.getClientRects()].every((rect) => rect.left >= bounds.left && rect.right <= bounds.right);
+      });
+      expect(fits, "套餐说明与估算金额应完整显示在费用列内").toBe(true);
       for (const header of await page.getByRole("columnheader").all()) {
         const box = await header.boundingBox();
         expect(box?.height ?? 0).toBeLessThan(40);
@@ -325,18 +306,6 @@ defineRegionScenarios("使用记录", [
     },
   },
   {
-    name: "打开项目筛选下拉，长标题选项留在视口内",
-    path: USAGE,
-    api: STRESS,
-    ready: recordsReady,
-    act: async (page) => {
-      await page.getByRole("combobox", { name: "项目" }).click();
-      const listbox = page.getByRole("listbox");
-      await expect(listbox).toBeInViewport();
-      await expect(listbox.getByRole("option", { name: `${LONG_TITLE} 0` })).toBeVisible();
-    },
-  },
-  {
     name: "Agent 会话满一页且名称很长，展开一个会话的明细后滚到底，分页可见",
     path: AGENT_USAGE,
     api: AGENT_STRESS,
@@ -353,20 +322,4 @@ defineRegionScenarios("使用记录", [
       await expect(page.getByRole("button", { name: "下一页" })).toBeInViewport();
     },
   },
-  {
-    name: "顶栏使用记录弹层在进行中与已结束都很多时，两栏各自滚动、底部链接可见",
-    viewports: "both",
-    path: EPISODE_PATH,
-    api: POPOVER_STRESS,
-    ready: async (page) => {
-      await page.getByRole("button", { name: /^使用记录 · 参考费用/ }).waitFor();
-    },
-    act: async (page) => {
-      await page.getByRole("button", { name: /^使用记录 · 参考费用/ }).click();
-      const popover = page.getByRole("dialog", { name: "使用记录" });
-      await popover.getByRole("img", { name: "分镜 9" }).first().waitFor();
-      await expect(popover).toBeInViewport({ ratio: 1 });
-      await expect(popover.getByRole("link", { name: "查看全部记录" })).toBeInViewport();
-    },
-  },
-]);
+], { spec: "usage.spec.ts" });

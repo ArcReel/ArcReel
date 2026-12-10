@@ -7,16 +7,14 @@
 两宿主相同。
 """
 
-from __future__ import annotations
-
 import json
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from lib.infra.logging_utils import redact_url_credentials
 from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE
 from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, ToolImage
-from server.tool_runtime import ToolOutcome, ToolProblem
+from server.services.runtime import ToolOutcome, ToolProblem, json_value
 
 
 def _redact_urls_deep(value: Any) -> Any:
@@ -36,20 +34,6 @@ _PROBLEM_SUMMARIES: dict[str, str] = {
         "请按 problem 明细修复后调用 retry_project_migration。"
     ),
 }
-
-
-def json_value(value: Any) -> Any:
-    """把 typed 领域值投影成 JSON 安全值。"""
-    model_dump = getattr(value, "model_dump", None)
-    if callable(model_dump):
-        return model_dump(mode="json")
-    if is_dataclass(value) and not isinstance(value, type):
-        return {key: json_value(item) for key, item in asdict(value).items()}
-    if isinstance(value, dict):
-        return {key: json_value(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [json_value(item) for item in value]
-    return value
 
 
 @dataclass(frozen=True, slots=True)

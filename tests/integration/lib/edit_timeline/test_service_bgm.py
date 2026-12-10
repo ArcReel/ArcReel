@@ -1,7 +1,5 @@
 """剪辑时间线的 BGM 片段：在真实临时项目上经公开服务命令验证增删改、摆放规则、读取形态与乐观并发。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

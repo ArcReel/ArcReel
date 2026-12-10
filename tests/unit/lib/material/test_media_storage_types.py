@@ -1,7 +1,5 @@
 """无版本媒体存储定位值类型与扩展名/路径规范化的单元测试。"""
 
-from __future__ import annotations
-
 import hashlib
 
 import pytest

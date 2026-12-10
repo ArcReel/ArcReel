@@ -10,8 +10,6 @@
 同一项目事务内记录文件及定位的变更，失败时在释放项目锁前回滚。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable

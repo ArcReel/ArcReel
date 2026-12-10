@@ -1,7 +1,5 @@
 """统一日志配置。"""
 
-from __future__ import annotations
-
 import contextlib
 import logging
 import os
@@ -10,26 +8,34 @@ from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, is_project_dir
 from lib.infra.env_init import PROJECT_ROOT
-from lib.infra.logging_utils import redact_diagnostic_text, redact_url_credentials
+from lib.infra.logging_utils import (
+    redact_bearer_and_session_tokens,
+    redact_diagnostic_text,
+    redact_url_credentials,
+)
 
 _HANDLER_ATTR = "_arcreel_logging"
 _FILE_HANDLER_ATTR = "_arcreel_file_logging"
 _DISABLED_TRUTHY = frozenset({"1", "true", "yes"})
-_REDACTED_LOGGERS = ("httpx", "httpcore", "urllib3", "boto3", "botocore", "s3transfer")
+_REDACTED_LOGGERS = ("httpx2", "httpcore2", "mcp", "urllib3", "boto3", "botocore", "s3transfer")
+
+
+def _redact_default_log_text(value: str) -> str:
+    return redact_bearer_and_session_tokens(redact_url_credentials(value))
 
 
 def _sanitize_log_arg(arg: object, *, aggressive: bool) -> object:
-    if isinstance(arg, httpx.URL):
+    if isinstance(arg, httpx2.URL):
         return arg.copy_with(query=None) if arg.query else arg
     if isinstance(arg, str):
-        return redact_diagnostic_text(arg) if aggressive else redact_url_credentials(arg)
+        return redact_diagnostic_text(arg) if aggressive else _redact_default_log_text(arg)
     if isinstance(arg, bytes):
         text = arg.decode("latin-1")
-        cleaned = redact_diagnostic_text(text) if aggressive else redact_url_credentials(text)
+        cleaned = redact_diagnostic_text(text) if aggressive else _redact_default_log_text(text)
         return cleaned.encode("latin-1", errors="replace") if cleaned != text else arg
     if aggressive and isinstance(arg, dict):
         return {k: _sanitize_log_arg(v, aggressive=True) for k, v in arg.items()}
@@ -68,35 +74,37 @@ class _StripUrlQueryFilter(logging.Filter):
             record.args = tuple(_sanitize_log_arg(arg, aggressive=aggressive) for arg in args)
         elif isinstance(args, dict):
             record.args = {k: _sanitize_log_arg(v, aggressive=aggressive) for k, v in args.items()}
-        if aggressive:
+        try:
             message = record.getMessage()
-            cleaned = redact_diagnostic_text(message)
-            if cleaned != message:
-                record.msg = cleaned
-                record.args = ()
-        elif isinstance(record.msg, str):
-            record.msg = redact_url_credentials(record.msg)
+        except Exception:
+            record.msg = "<unformattable log message>"
+            record.args = ()
+            return True
+        cleaned = redact_diagnostic_text(message) if aggressive else _redact_default_log_text(message)
+        if cleaned != message:
+            record.msg = cleaned
+            record.args = ()
         return True
 
 
 class _RedactingFormatter(logging.Formatter):
-    """格式化日志与异常堆栈时兜底脱敏预签名 URL 与公网回源 token。
+    """格式化日志与异常堆栈时兜底脱敏预签名 URL、公网回源 token 与 Bearer 会话令牌。
 
     ``logging.Filter`` 仅能清洗 ``record.msg`` 与 ``record.args``，但 ``Formatter.format``
     会在过滤之后追加 ``exc_info`` / ``stack_info``；在 formatter 出口统一脱敏可防止异常消息中的
-    预签名查询串或回源 token 落盘。
+    预签名查询串、回源 token 或认证头落盘。
     """
 
     def formatException(self, ei: Any) -> str:
-        return redact_url_credentials(super().formatException(ei))
+        return _redact_default_log_text(super().formatException(ei))
 
     def formatStack(self, stack_info: str) -> str:
-        return redact_url_credentials(super().formatStack(stack_info))
+        return _redact_default_log_text(super().formatStack(stack_info))
 
     def format(self, record: logging.LogRecord) -> str:
         _redact_signing_record(record)
         rendered = super().format(record)
-        return redact_diagnostic_text(rendered) if _sdk_record(record) else redact_url_credentials(rendered)
+        return redact_diagnostic_text(rendered) if _sdk_record(record) else _redact_default_log_text(rendered)
 
 
 def _default_log_formatter() -> logging.Formatter:

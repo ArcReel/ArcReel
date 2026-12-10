@@ -1,7 +1,5 @@
 """广告/短片整份生成：结果直接写成正式脚本，本次新增的资产随之登记；违约时不写盘、不落草稿。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

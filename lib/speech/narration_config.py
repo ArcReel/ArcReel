@@ -1,7 +1,5 @@
 """项目旁白交付方式与可选的整组配音覆盖。"""
 
-from __future__ import annotations
-
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass

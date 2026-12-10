@@ -14,8 +14,6 @@
 索引是构建那一刻的只读快照，不取锁；要据此删除的调用方在项目锁内重建一次再判定。
 """
 
-from __future__ import annotations
-
 import errno
 import json
 import os
@@ -131,7 +129,7 @@ def is_infrastructure_path(rel: str) -> bool:
 
     if len(parts) == 2 and parts[0] == "versions" and is_history_database_name(parts[1]):
         return True
-    if parts[0] == ".claude":
+    if parts[0] in {".agents", ".claude"}:
         return False
     if parts[:2] == (ARCREEL_DIRNAME, MEMORY_DIRNAME) or parts == (ARCREEL_DIRNAME,):
         return any(part.startswith(".") for part in parts[2:])
@@ -189,7 +187,10 @@ class ReferenceIndex:
             return self._refs[rel]
         rel = self._storage_path(rel)
         parts = PurePosixPath(rel).parts
-        if rel == self._canonical("CLAUDE.md") or parts[:1] == (".claude",):
+        if rel in {self._canonical("AGENTS.md"), self._canonical("CLAUDE.md")} or parts[:1] in {
+            (".agents",),
+            (".claude",),
+        }:
             return _AGENT_CONFIG
         if parts[:2] == (ARCREEL_DIRNAME, MEMORY_DIRNAME) and len(parts) == 3:
             return FileReference(FileRole.MEMORY, FileOwner("memory", id=parts[2]))
@@ -208,7 +209,7 @@ class ReferenceIndex:
     def _storage_path(self, rel: str) -> str:
         """存储目录用标准拼写识别；只接受文件系统确认属于同一目录的别名。"""
         parts = PurePosixPath(rel).parts
-        for prefix in ("source/raw", "source", ".claude", f"{ARCREEL_DIRNAME}/{MEMORY_DIRNAME}"):
+        for prefix in ("source/raw", "source", ".agents", ".claude", f"{ARCREEL_DIRNAME}/{MEMORY_DIRNAME}"):
             expected = PurePosixPath(prefix).parts
             if self._canonical(prefix) == "/".join(parts[: len(expected)]):
                 return "/".join((*expected, *parts[len(expected) :]))
@@ -253,7 +254,7 @@ class ReferenceIndex:
                     return rel
                 parts.append(actual.name)
                 directory = actual
-        except (FileNotFoundError, NotADirectoryError):
+        except FileNotFoundError, NotADirectoryError:
             return rel
         except OSError as exc:
             if exc.errno != errno.ENAMETOOLONG:
@@ -365,7 +366,7 @@ class ReferenceIndex:
 
     def _index_manifest(self, project_dir: Path) -> None:
         for key, entry in ProjectArtifactManifestAdapter(project_dir).snapshot_entries().items():
-            owner, role = _manifest_owner(key.kind, key.components, self._item_episodes)
+            owner, role = _manifest_owner(key.kind, key.components)
             self._mark(entry.artifact_path, role, owner)
             if key.kind in {ArtifactKind.EPISODE_FINAL_CUT, ArtifactKind.EPISODE_JIANYING_DRAFT}:
                 path = PurePosixPath(entry.artifact_path)
@@ -433,9 +434,7 @@ def _ledger(project: Mapping[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _manifest_owner(
-    kind: ArtifactKind, components: tuple[str | int, ...], item_episodes: Mapping[str, int]
-) -> tuple[FileOwner | None, FileRole]:
+def _manifest_owner(kind: ArtifactKind, components: tuple[str | int, ...]) -> tuple[FileOwner | None, FileRole]:
     if kind is ArtifactKind.ASSET_SHEET:
         return FileOwner("asset", id=str(components[1]), asset_type=str(components[0])), FileRole.REFERENCED
     if kind is ArtifactKind.PROJECT_BGM:

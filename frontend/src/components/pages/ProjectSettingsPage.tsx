@@ -1,40 +1,39 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useLocation, useParams, useSearch } from "wouter";
+import { useParams, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, Bot, Brain, Film, Loader2, Mic, Palette, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { AlertCircle, Brain, Film, FolderTree, Loader2, Mic, Palette, Server, SlidersHorizontal, type LucideIcon } from "lucide-react";
 
 import { API } from "@/api";
-import {
-  PROJECT_SETTINGS_TABS,
-  ROUTE_APP_PROJECTS,
-  projectSettingsPath,
-  type ProjectSettingsTab,
-} from "@/app-routes";
+import { parseProjectSettingsTab, projectSettingsPath, type ProjectSettingsTab } from "@/app-routes";
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProjectMemoryFiles } from "@/components/agent-memory/ProjectMemoryFiles";
+import { McpServersSection } from "@/components/agent-settings/McpServersSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { isValidEpisodeTargetDuration } from "@/components/shared/episode-target-duration";
-import { executingImageModel, executingVideoModel } from "@/components/shared/model-layers";
-import { countModelOverrides } from "@/components/shared/model-overrides";
-import { ModelConfigSection, type ModelConfigValue } from "@/components/shared/ModelConfigSection";
-import { narrationDeliveryProblem } from "@/components/shared/narration-delivery";
+import { isValidEpisodeTargetDuration } from "@/components/shared/model-config/episode-target-duration";
+import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
+import { countModelOverrides } from "@/components/shared/model-config/model-overrides";
+import { ModelConfigSection, type ModelConfigValue } from "@/components/shared/model-config/ModelConfigSection";
+import { narrationDeliveryProblem } from "@/components/shared/model-config/narration-delivery";
+import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { PageHeader } from "@/components/shared/page-shell/PageHeader";
-import { PageShell, PageShellFooter } from "@/components/shared/page-shell/PageShell";
+import { PageShell, PageShellFooter, type ContainerTier } from "@/components/shared/page-shell/PageShell";
 import { PageSidebar, type PageSidebarGroup } from "@/components/shared/page-shell/PageSidebar";
-import { isValidSpeechRate } from "@/components/shared/speech-rate";
+import { useProjectSettingsReturn } from "@/components/shared/page-shell/return-to";
+import { isValidSpeechRate } from "@/components/shared/model-config/speech-rate";
 import { useDisplayNames } from "@/hooks/useDisplayNames";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
+import { useAppStore } from "@/stores/app-store";
 import type { CustomProviderInfo, NarrationDefaultsResponse, ProviderInfo } from "@/types";
-import { errMsg, voidCall } from "@/utils/async";
+import { errMsg, fallbackOnNonAbort, voidCall } from "@/utils/async";
 import { normalizeRoute } from "@/utils/generation-mode";
-import { styleUploadFailureReason } from "@/utils/style-upload-error";
-import { getProjectDisplayName } from "@/utils/project-display";
-import { getCustomProviderModels, getProviderModels } from "@/utils/provider-models";
+import { lazyNamed } from "@/utils/lazy-component";
+import { styleUploadFailureReason } from "@/utils/projects/style-upload-error";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
+import { getCustomProviderModels, getProviderModels } from "@/utils/providers/provider-models";
 
-import { AgentProfileTab } from "./project-settings/AgentProfileTab";
+import { AgentProfileStatusRow } from "./project-settings/AgentProfileStatusRow";
 import { BasicsTab } from "./project-settings/BasicsTab";
 import {
   buildProjectPatch,
@@ -54,24 +53,25 @@ import { TabHeader } from "./project-settings/SettingsBlock";
 import { StyleTab } from "./project-settings/StyleTab";
 import { VoiceTab } from "./project-settings/VoiceTab";
 
+const ProjectFilesView = lazyNamed(() => import("./project-settings/files/FileView"), "FileView");
+
 const TABS: Record<ProjectSettingsTab, { labelKey: string; icon: LucideIcon }> = {
   basics: { labelKey: "project_settings_tab_basics", icon: SlidersHorizontal },
   style: { labelKey: "project_settings_tab_style", icon: Palette },
   models: { labelKey: "project_settings_tab_models", icon: Film },
   voice: { labelKey: "project_settings_tab_voice", icon: Mic },
   memory: { labelKey: "agent_memory_project_title", icon: Brain },
-  agent: { labelKey: "agent_profile_title", icon: Bot },
+  mcp: { labelKey: "settings_mcp_servers", icon: Server },
+  files: { labelKey: "project_settings_tab_files", icon: FolderTree },
 };
 
-const TAB_GROUPS: { id: string; labelKey: string; tabs: ProjectSettingsTab[] }[] = [
+const TAB_GROUPS: { id: string; labelKey?: string; tabs: ProjectSettingsTab[] }[] = [
   { id: "project", labelKey: "project_settings_group_project", tabs: ["basics", "style", "models", "voice"] },
-  { id: "agent", labelKey: "project_settings_group_agent", tabs: ["memory", "agent"] },
+  { id: "agent", labelKey: "project_settings_group_agent", tabs: ["memory", "mcp"] },
+  { id: "files", tabs: ["files"] },
 ];
 
-function parseTab(search: string): ProjectSettingsTab {
-  const value = new URLSearchParams(search).get("tab");
-  return PROJECT_SETTINGS_TABS.find((tab) => tab === value) ?? "basics";
-}
+const parseTab = parseProjectSettingsTab;
 
 interface LoadedSettings {
   source: ProjectSettingsForm;
@@ -96,10 +96,10 @@ async function loadSettings(projectName: string, signal: AbortSignal): Promise<L
   const [configRes, projectRes, providers, customProviders, narrationDefaults, auto] = await Promise.all([
     API.getSystemConfig({ signal }),
     API.getWorkspace(projectName, { signal }),
-    getProviderModels({ signal }).catch(() => [] as ProviderInfo[]),
-    getCustomProviderModels({ signal }).catch(() => [] as CustomProviderInfo[]),
-    API.getNarrationDefaults({ signal }).catch(() => null),
-    API.getAutoBackends({ signal }).catch(() => null),
+    getProviderModels({ signal }).catch(fallbackOnNonAbort("project-settings:provider-models", [] as ProviderInfo[], signal)),
+    getCustomProviderModels({ signal }).catch(fallbackOnNonAbort("project-settings:custom-provider-models", [] as CustomProviderInfo[], signal)),
+    API.getNarrationDefaults({ signal }).catch(fallbackOnNonAbort("project-settings:narration-defaults", null, signal)),
+    API.getAutoBackends({ signal }).catch(fallbackOnNonAbort("project-settings:auto-backends", null, signal)),
   ]);
   const settings = configRes.settings;
   const globals: GlobalModelDefaults = {
@@ -149,12 +149,23 @@ export function ProjectSettingsPage() {
 
 function ProjectSettingsView({ projectName }: { projectName: string }) {
   const { t } = useTranslation("dashboard");
+  const filesTab = parseTab(useSearch()) === "files";
   const [loaded, setLoaded] = useState<LoadedSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadCount, setLoadCount] = useState(0);
+  const [previousFilesTab, setPreviousFilesTab] = useState(filesTab);
+
+  if (filesTab !== previousFilesTab) {
+    setPreviousFilesTab(filesTab);
+    if (!filesTab) {
+      setLoaded(null);
+      setLoadError(null);
+    }
+  }
 
   // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect -- await 后的写入都先检查 controller.signal.aborted，cleanup 中 abort 作废上一轮
   useEffect(() => {
+    if (filesTab) return;
     const controller = new AbortController();
     voidCall(
       (async () => {
@@ -169,7 +180,17 @@ function ProjectSettingsView({ projectName }: { projectName: string }) {
       })(),
     );
     return () => controller.abort();
-  }, [projectName, loadCount]);
+  }, [projectName, loadCount, filesTab]);
+
+  if (filesTab) {
+    return (
+      <SettingsShell projectName={projectName} title={loaded ? projectTitle(loaded, t) : undefined} tier="bleed">
+        <LazyBoundary variant="pane">
+          <ProjectFilesView projectName={projectName} />
+        </LazyBoundary>
+      </SettingsShell>
+    );
+  }
 
   if (loaded) return <LoadedProjectSettings projectName={projectName} loaded={loaded} />;
 
@@ -202,26 +223,32 @@ function ProjectSettingsView({ projectName }: { projectName: string }) {
   );
 }
 
+function projectTitle(loaded: LoadedSettings, t: (key: string) => string) {
+  return getProjectDisplayName(loaded.title, t("untitled_project"));
+}
+
 function SettingsShell({
   projectName,
   title,
   badges,
+  tier = "constrained",
   children,
 }: {
   projectName: string;
   title?: string;
   badges?: Partial<Record<ProjectSettingsTab, ReactNode>>;
+  tier?: ContainerTier;
   children: ReactNode;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const [, navigate] = useLocation();
+  const goBack = useProjectSettingsReturn(projectName);
   const tab = parseTab(useSearch());
 
   const groups = useMemo<PageSidebarGroup[]>(
     () =>
       TAB_GROUPS.map((group) => ({
         id: group.id,
-        label: t(group.labelKey),
+        label: group.labelKey ? t(group.labelKey) : undefined,
         items: group.tabs.map((id) => ({
           id,
           label: t(TABS[id].labelKey),
@@ -239,14 +266,14 @@ function SettingsShell({
         <PageHeader
           back={{
             label: t("common:back"),
-            onClick: () => navigate(`${ROUTE_APP_PROJECTS}/${encodeURIComponent(projectName)}`),
+            onClick: goBack,
           }}
           title={t("project_settings")}
           subtitle={title}
         />
       }
       sidebar={<PageSidebar label={t("project_settings")} groups={groups} activeId={tab} replace />}
-      tier="constrained"
+      tier={tier}
     >
       {children}
     </PageShell>
@@ -310,7 +337,7 @@ function LoadedProjectSettings({ projectName, loaded }: { projectName: string; l
         throw new Error(t(narrationProblem === "model" ? "project_tts_model_required" : "project_narration_voice_required"));
       }
       const res = await API.updateProject(projectName, patch);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       const next = keepSavedStylePreview(deriveForm(res.project, projectName, globals, null), saved);
       const file = pendingStyleUpload(value, saved);
       if (!file) return next;
@@ -455,20 +482,24 @@ function LoadedProjectSettings({ projectName, loaded }: { projectName: string; l
     case "memory":
       content = (
         <div className="flex flex-col gap-6">
+          <AgentProfileStatusRow projectName={projectName} />
           <TabHeader title={t("agent_memory_project_title")} description={t("agent_memory_project_desc")} />
           <ProjectMemoryFiles projectName={projectName} />
         </div>
       );
       break;
-    case "agent":
-      content = <AgentProfileTab projectName={projectName} />;
+    case "mcp":
+      content = <McpServersSection scope="project" scopeId={projectName} />;
+      break;
+    case "files":
+      content = null;
       break;
   }
 
   return (
     <SettingsShell
       projectName={projectName}
-      title={getProjectDisplayName(loaded.title, t("untitled_project"))}
+      title={projectTitle(loaded, t)}
       badges={badges}
     >
       {content}

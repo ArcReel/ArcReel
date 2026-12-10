@@ -13,8 +13,6 @@ schema 的确权程度按型号分两档：happyhorse 与 wan2.7 依据 docs/api
 声明首帧能力，不臆造。wan3.0 的尾帧是上述类推档的一部分，不受这条约束。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from dataclasses import dataclass
@@ -22,7 +20,7 @@ from pathlib import Path
 from types import EllipsisType
 from typing import ClassVar
 
-import httpx
+import httpx2
 from PIL import Image
 
 from arcreel_catalog_core import CatalogEntry
@@ -596,7 +594,7 @@ class DashScopeVideoBackend(
                 item["reference_voice"] = uri
 
     async def _create_task(
-        self, client: httpx.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
+        self, client: httpx2.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
     ) -> str:
         resp = await submit_post(
             lambda: client.post(
@@ -609,7 +607,7 @@ class DashScopeVideoBackend(
         )
         return extract_task_id(resp.json())
 
-    async def _poll_once(self, client: httpx.AsyncClient, task_id: str, base_url: str) -> dict:
+    async def _poll_once(self, client: httpx2.AsyncClient, task_id: str, base_url: str) -> dict:
         resp = await client.get(
             f"{base_url}/tasks/{task_id}",
             headers=dashscope_headers(self._api_key),
@@ -619,7 +617,7 @@ class DashScopeVideoBackend(
 
     async def _poll_and_build(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
         task_id: str,
         request: VideoGenerationRequest,
         *,

@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
 import type { Page } from "@playwright/test";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
@@ -120,7 +122,7 @@ defineRegionScenarios("参考视频工作台", [
     },
     act: async (page: Page) => {
       const selected = page.getByRole("list", { name: "视频单元" }).locator('button[aria-current="true"]');
-      await expect(selected).toHaveAccessibleName(/视频单元 24/);
+      await expect(selected).toHaveAttribute("data-reference-unit", "E1U24");
       await expect(selected).toBeInViewport({ ratio: 1 });
     },
   })),
@@ -178,8 +180,61 @@ defineRegionScenarios("参考视频工作台", [
       await page.keyboard.press("Space");
       expect((await moved).postDataJSON()).toEqual({ after_unit_id: null });
       const first = page.getByRole("list", { name: "视频单元" }).getByRole("listitem").first();
-      await expect(first.getByRole("img", { name: "视频单元 1" })).toBeVisible();
+      await expect(first.getByText("E1U2", { exact: true })).toBeVisible();
+      await expect(first.getByRole("img", { name: /^视频单元 \d+$/ })).toHaveCount(0);
       await expect(first).toContainText("镜头 2：");
+    },
+  },
+  {
+    name: "视频单元列表显示完整稳定 ID、长 ID 折行不溢出并支持统一搜索",
+    path: UNITS_PATH,
+    api: {
+      ...API,
+      [`GET ${UNITS_API}`]: unitsResponse(
+        Array.from({ length: 12 }, (_, i) => ({
+          unit_id: i === 0 ? "E1U1_split_long_suffix_1234567890" : unitId(i + 1),
+          text: i === 1 ? "陈默低头检查青铜罗盘。" : "林夕推开雕花木窗，雨丝斜落石板路。",
+          duration_seconds: i % 2 === 0 ? 8 : 4,
+          note: null,
+        })),
+      ),
+    },
+    viewports: "both",
+    ready: workbenchReady,
+    act: async (page) => {
+      const searchbox = page.getByRole("searchbox", { name: "搜索单元 / 提示词…" });
+      if (!(await searchbox.isVisible())) {
+        await clearAgentOverlay(page);
+        await page.getByRole("button", { name: "展开列表" }).click();
+      }
+      const list = page.getByRole("list", { name: "视频单元" });
+      await expect(list.getByRole("img", { name: /^视频单元 \d+$/ })).toHaveCount(0);
+
+      for (const id of ["E1U1_split_long_suffix_1234567890", "E1U2"]) {
+        const label = list.getByText(id, { exact: true });
+        await expect(label).toBeVisible();
+        expect(await label.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        const idBounds = await box(label);
+        const listBounds = await box(list);
+        expect(idBounds.x).toBeGreaterThanOrEqual(listBounds.x);
+        expect(idBounds.x + idBounds.width).toBeLessThanOrEqual(listBounds.x + listBounds.width);
+      }
+      expect(await list.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+      await searchbox.fill("  e1u12  ");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1U12", { exact: true })).toBeVisible();
+
+      await searchbox.fill("2");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1U2", { exact: true })).toBeVisible();
+
+      await searchbox.fill("青铜罗盘");
+      await expect(list.getByRole("listitem")).toHaveCount(1);
+      await expect(list.getByText("E1U2", { exact: true })).toBeVisible();
+
+      await searchbox.fill("   ");
+      await expect(list.getByRole("listitem")).toHaveCount(12);
     },
   },
   {
@@ -196,7 +251,7 @@ defineRegionScenarios("参考视频工作台", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeFocused();
     },
   },
-]);
+], { spec: "reference-workbench.spec.ts" });
 
 defineViewportContracts("参考视频工作台", [
   {
@@ -215,4 +270,4 @@ defineViewportContracts("参考视频工作台", [
     ready: workbenchReady,
     act: expectHeightFloors,
   },
-]);
+], { spec: "reference-workbench.spec.ts" });

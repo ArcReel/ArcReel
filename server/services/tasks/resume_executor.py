@@ -5,8 +5,6 @@ job 已经在跑，本地分镜图 / 参考图是否存在不该影响接续轮�
 层的 finalize helpers 写回 scene/unit 资产。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from typing import Any

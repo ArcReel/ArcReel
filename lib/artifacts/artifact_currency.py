@@ -4,8 +4,6 @@
 以及由此派生的剧集身份解析与可用性分类。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
@@ -239,7 +237,7 @@ class ArtifactCurrencyResolver:
             return formal == path and selected_manual_upload_snapshot(resource, resource_type) is not None
         try:
             target = parse_typed_media_version_target(resource_type, record)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return False
         return (
             target.episode == key.components[0]

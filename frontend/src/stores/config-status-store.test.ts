@@ -14,13 +14,7 @@ function makeConfigResponse(overrides?: Partial<GetSystemConfigResponse["setting
       text_backend_complex: "",
       video_generate_audio: true,
       video_poll_timeout_seconds: 3600,
-      anthropic_api_key: { is_set: false, masked: null },
-      anthropic_base_url: "",
-      anthropic_model: "",
-      anthropic_default_haiku_model: "",
-      anthropic_default_opus_model: "",
-      anthropic_default_sonnet_model: "",
-      claude_code_subagent_model: "",
+      agent_configured: false,
       agent_session_cleanup_delay_seconds: 300,
       agent_max_concurrent_sessions: 5,
       ...overrides,
@@ -82,7 +76,7 @@ describe("config-status-store", () => {
     );
     vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(
-      makeConfigResponse({ anthropic_api_key: { is_set: true, masked: "sk-ant-***" } }),
+      makeConfigResponse({ agent_configured: true }),
     );
 
     await useConfigStatusStore.getState().fetch();

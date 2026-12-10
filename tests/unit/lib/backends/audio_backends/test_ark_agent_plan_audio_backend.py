@@ -1,13 +1,11 @@
 """方舟 Agent Plan 语音合成的装配与声明；线路协议见 tests/integration/lib/backends/audio_backends/test_ark_agent_plan_tts_protocol.py。"""
 
-from __future__ import annotations
-
 import base64
 import json
 import traceback
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_catalog_core import endpoint_version_floor
@@ -51,7 +49,7 @@ async def test_assembled_backend_posts_to_the_plan_tts_url_with_the_plan_key(tmp
     )
     with capture_http() as router:
         route = router.post("https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional").mock(
-            return_value=httpx.Response(200, text=body, headers={"Content-Type": "application/json"})
+            return_value=httpx2.Response(200, text=body, headers={"Content-Type": "application/json"})
         )
         result = await _backend({"api_key": "plan-key"}).synthesize(
             AudioSynthesisRequest(text="你好", output_path=tmp_path / "o.wav", voice="zh_female_vv_uranus_bigtts")
@@ -79,7 +77,7 @@ async def test_read_timeout_retries_three_times_and_retains_classification_witho
     backend = _backend({"api_key": "plan-key"})
     with capture_http() as router, bounded_poll_clock():
         route = router.post("https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional").mock(
-            side_effect=httpx.ReadTimeout("upstream-private-message plan-key")
+            side_effect=httpx2.ReadTimeout("upstream-private-message plan-key")
         )
         with pytest.raises(BadGatewayError) as caught:
             await backend.synthesize(AudioSynthesisRequest(text="你好", output_path=tmp_path / "o.wav", voice="v"))

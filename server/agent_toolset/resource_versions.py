@@ -1,9 +1,7 @@
 """统一资源版本查看与恢复工具的声明（取代仅限视频的 select_video_version）。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
-from server.media_tools.resource_versions import (
+from server.services.currency.resource_versions import (
     ListResourceVersionsRequest,
     RestoreResourceVersionRequest,
     list_resource_versions,
@@ -22,6 +20,7 @@ LIST_RESOURCE_VERSIONS = ToolDeclaration(
     migration=BLOCKED,
     domain_key="resource_versions",
     handler=list_resource_versions,
+    read_only=True,
     summary=list_resource_versions_summary,
 )
 

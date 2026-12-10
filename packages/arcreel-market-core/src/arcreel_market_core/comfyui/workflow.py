@@ -8,8 +8,6 @@ ComfyUI 的「Export (API)」导出物是「节点 id → 节点」的对象，�
 节点绑定只能落在字面值字段上：连线字段的值在运行时由上游节点产生，往那里填值会被覆盖。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any
 

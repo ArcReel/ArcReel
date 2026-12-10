@@ -53,7 +53,7 @@
     </td>
     <td valign="top">
       <strong>MiniMax H3 Video Generation API | Metaso</strong><br>
-      Metaso offers cost-effective MiniMax H3 video generation: <strong>CNY 0.09/sec at 768P, CNY 0.15/sec at 2K</strong>. Native 2K, synchronized audio and video, an API compatible with the <strong>OpenAI protocol</strong>, and <strong>ComfyUI</strong> support — no GPU deployment required.<br>
+      Metaso offers cost-effective MiniMax H3 video generation backed by 8,000 GPUs — <strong>from CNY 0.01/sec at 768P and CNY 0.016/sec at 1080P</strong>. Supports direct <strong>30-second video</strong> output, an API compatible with the <strong>OpenAI protocol</strong>, and <strong>ComfyUI</strong> — cheaper than local deployment.<br>
       🎁 <a href="https://metaso.cn/minimax-h3/?s=arc">Sign up via ArcReel's exclusive link</a> to claim bonus credits and an exclusive discount.
     </td>
   </tr>
@@ -64,6 +64,16 @@
     <td valign="top">
       <strong>APIMart: Low-cost API for AI image & video generation</strong><br>
       Thanks to APIMart for sponsoring this project! APIMart is a low-cost API platform for AI image & video generation — <strong>GPT-Image-2 from $0.006/image, 160+ images per dollar</strong>. One async API covers both image and video: submit a task, get an ID, fetch results via polling or callback. Batch tens of thousands of images without timeouts, switch models without changing code. Pay-as-you-go with no monthly fee — <a href="https://go.apimart.ai/tw-arcreel">sign up here</a> to get started.
+    </td>
+  </tr>
+  <tr>
+    <td width="200" align="center" valign="top">
+      <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_ArcReel"><img src="docs/assets/sponsors/compshare.png" alt="CompShare (UCloud)" width="180"></a>
+    </td>
+    <td valign="top">
+      <strong>H3 Video Generation Service | CompShare (UCloud)</strong><br>
+      CompShare by UCloud provides cost-effective H3 video generation covering text-to-video, first/last frame, and multi-reference generation. Supports up to <strong>30s video, 4K resolution, and CNY 0.08/sec at 768P</strong>, with API access, enterprise high concurrency, and self-service invoicing.<br>
+      🎁 <a href="https://www.compshare.cn/video-studio?ytag=GPU_YY_YX_git_ArcReel">Sign up via ArcReel's exclusive link</a> to claim free bonus credits.
     </td>
   </tr>
 </table>

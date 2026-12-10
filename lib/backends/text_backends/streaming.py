@@ -1,7 +1,5 @@
 """异步文本协议的流消费、等待边界、复验与逐请求计量。"""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -11,7 +9,7 @@ from contextlib import aclosing, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 
-import httpx
+import httpx2
 from grpc.aio import AioRpcError
 
 from lib.backends.backend_runtime import is_retryable_http_status
@@ -205,11 +203,11 @@ def _transport_failure(exc: Exception) -> tuple[bool, bool]:
     seen = set()
     while candidate is not None and id(candidate) not in seen:
         seen.add(id(candidate))
-        if isinstance(candidate, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)):
+        if isinstance(candidate, (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout, httpx2.ProxyError)):
             return True, False
-        if isinstance(candidate, httpx.TimeoutException):
+        if isinstance(candidate, httpx2.TimeoutException):
             return False, True
-        status = candidate.response.status_code if isinstance(candidate, httpx.HTTPStatusError) else None
+        status = candidate.response.status_code if isinstance(candidate, httpx2.HTTPStatusError) else None
         if status is None:
             for attr in ("status_code", "code"):
                 value = getattr(candidate, attr, None)

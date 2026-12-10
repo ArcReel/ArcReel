@@ -39,17 +39,15 @@ sidebar_position: 1
 
 ### 1.2 准备模型凭据 {#prepare-credentials}
 
-ArcReel 中有两类凭据，职责不同。
+ArcReel 1.0.0 使用**统一供应商**管理全部 HTTP API 密钥，同时为个人订阅与本地工具提供独立的**智能体直连**。
 
-#### Agent 凭据 {#assistant-credentials}
+#### 统一供应商凭据 {#media-and-text-credentials}
 
-Agent（智能体）用于驱动项目对话、内容理解、分集规划、脚本规划（含资产识别）和工作流编排。
+在「设置 → 供应商」配置内置或自定义供应商的密钥即可同时驱动文本、图片、视频、旁白配音（TTS）与 ArcReel Agent。打开[供应商与模型配置](./providers.md#capability-matrix)查看内置厂商的分组与接入方案说明，并在「设置 → 供应商」查看当前版本开放的模型清单。
 
-可使用 Anthropic 官方服务或 ArcReel 支持的兼容服务，并按需配置 Base URL 和模型名称。Agent 只接受 Anthropic Messages 兼容接口，协议要求与外部网关接入见[供应商与模型配置 · Agent 供应商](./providers.md#agent-protocol)。
+#### 智能体直连（可选） {#assistant-credentials}
 
-#### 媒体与文本生成凭据 {#media-and-text-credentials}
-
-为项目准备文本、图片、视频以及可选的旁白配音能力，你可以按需从不同供应商选择模型。打开[供应商与模型配置](./providers.md#capability-matrix)即可查看如何在设置页确认可用模型。
+若希望直接使用 Claude Code、Codex、Antigravity 的官方订阅 OAuth 账号，或接入自定义本地 ACP 命令驱动 ArcReel Agent，可在「设置 → ArcReel Agent」单独配置直连，无需填写 API 密钥。详细说明见[智能体引擎、MCP 与记忆](./agent-engines.md)。
 
 ## 2. 部署 ArcReel {#deploy-arcreel}
 
@@ -115,13 +113,13 @@ http://localhost:1241
 
 随后进入 **设置** 页面。
 
-### 3.1 配置 Agent {#configure-assistant}
+### 3.1 配置统一供应商与默认模型 {#configure-media-providers}
 
-在「设置 → ArcReel Agent」中添加凭证并将其设为生效，按供应商提供的信息填写 API Key、接口地址与模型名称。
+在「设置 → 供应商」添加所需厂商的密钥（同一厂商的不同方案如按量付费与套餐 / 订阅可各自独立配置并声明计费模式），确认启用需要的文本、图片、视频或配音模型，再在「设置 → 默认模型」选择全局默认模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动可供 ArcReel Agent 选用（例如使用服务账号认证的 Vertex AI 不暴露给 Agent）；全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。默认 Docker 镜像未预装 Claude Code、Codex 或 Pi CLI；若准备用供应商文本模型驱动 ArcReel Agent，需先按第 3.2 节确认对应智能体 CLI 已安装并就绪。
 
-### 3.2 配置媒体供应商 {#configure-media-providers}
+### 3.2 确认智能体 CLI 就绪与可选直连设置 {#configure-assistant}
 
-在「设置 → 供应商」添加需要的生成凭证，再在「默认模型」选择文本、图片和视频模型。请先确认所选视频模型支持你要使用的[生成模式](./workflows.md#video-production-routes)，再创建项目。生成配置与 Agent 凭证分别保存。全局与项目的选择顺序见[配置层级](./providers.md#configuration-layers)。
+使用供应商文本模型、官方订阅 OAuth 或托管引擎运行 ArcReel Agent 前，先在「设置 → ArcReel Agent」确认对应智能体 CLI 已安装并就绪（Claude Code、Codex、Antigravity 支持一键安装托管版本，Pi 需自行安装）。以下配置按需选用：添加官方订阅 OAuth 登录或自定义本地 ACP 命令（本地 ACP 使用用户自行提供的可执行命令，不依赖托管 CLI 检查），以及在「新会话默认设置」中选定新会话默认使用的供应商文本模型或直连。
 
 ### 3.3 配置并发和费用 {#configure-concurrency-and-cost}
 
@@ -135,7 +133,7 @@ http://localhost:1241
 
 #### 小说原文 {#source-novel}
 
-上传一个短章节作为整本源文，再规划要制作的集。也可以把一段完整内容用作一集的原文。
+上传一个短章节作为整本原文，再规划要制作的集。也可以把一段完整内容用作一集的原文。
 
 #### 成品剧本 {#source-screenplay}
 
@@ -148,6 +146,8 @@ http://localhost:1241
 ### 4.2 选择创作类型 {#choose-content-mode}
 
 创作类型决定脚本的组织方式，生成模式决定是先出分镜图再生成视频，还是直接使用参考素材生成视频。项目创建后这两项不可更改，选择前建议先查看[模式选择表](./workflows.md#mode-selection-table)。
+
+新建向导分两步：第一步定作品设定，包括项目标题、创作类型、画面比例和生成方式；第二步选画风和目标时长。模型默认跟随全局设置，旁白配音默认采用后期配音（选「TTS 配音」后，未覆盖的模型、音色与语速再继承全局设置）；这些选项默认折叠为一行摘要，需要为本项目单独调整时再展开。
 
 ## 5. 使用 Agent 推进工作流 {#run-workflow-with-assistant}
 
@@ -163,7 +163,7 @@ http://localhost:1241
 
 在「分集」中点击「停止规划」后，可以关闭弹层或离开页面。正在规划的这一段会完成，已规划出的集会保留。重新规划时，点击「停止生成」会保留已生成的候选。之后可以从保留的进度继续。
 
-进入要制作的集。旁白/解说和剧情演绎项目先运行「脚本规划」，再在「内容确认」界面核对分镜时长、台词及本集新增资产，确认无误后点击「确认并继续」转为正式脚本。广告/短片项目会直接生成正式脚本，生成后在工作台检查即可。详细审核要点见[内容结构](./workflows.md#stage-content-structure)。
+进入要制作的集。旁白/解说和剧情演绎项目先运行「脚本规划」，再在「内容确认」界面核对分镜时长、台词及本集新增资产，确认无误后点击「确认脚本」转为正式脚本（已有正式脚本时为「替换现有脚本」）。广告/短片项目会直接生成正式脚本，生成后在工作台检查即可。详细审核要点见[内容结构](./workflows.md#stage-content-structure)。
 
 ### 5.3 角色、场景和道具资产 {#character-scene-prop-assets}
 
@@ -175,9 +175,11 @@ http://localhost:1241
 
 ### 5.5 视频片段 {#video-clips}
 
-先为一个分镜或视频单元试生成视频：分镜图生视频会以选中的分镜图作为起始画面，参考生视频则会使用剧本引用的图片等素材。确认动作、时长和声音符合预期后，再从生成入口提交剩余片段。多宫格分镜和参考图选择见[生成模式](./workflows.md#video-production-routes)。
+先为一个分镜或视频片段试生成视频：分镜图生视频会以选中的分镜图作为起始画面，参考生视频则会使用剧本引用的图片等素材。确认动作、时长和声音符合预期后，再从生成入口提交剩余片段。多宫格分镜和参考图选择见[生成模式](./workflows.md#video-production-routes)。
 
 Agent 回复中的分镜或视频单元链接可以在新标签页打开，也可以复制到地址栏。集页加载后会选中对应单元，并将列表滚动到该单元可见的位置。链接带有时间点时，视频预览会定位到该处。
+
+展开的分镜列表和视频单元列表直接显示每条内容的稳定编号（例如 `E1S01`、`E1U1`），调整顺序后编号保持不变。列表搜索框支持按完整编号、当前顺序位置或正文快速筛选，与 Agent 对话时也可直接引用列表中的编号定位条目。
 
 ### 5.6 旁白和 TTS {#narration-and-tts}
 

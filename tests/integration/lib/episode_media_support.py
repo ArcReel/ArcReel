@@ -1,7 +1,5 @@
 """多集项目夹具：每集一个分镜，分镜图与视频齐备并补录进产物清单。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints

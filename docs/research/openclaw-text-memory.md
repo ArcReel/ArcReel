@@ -1,6 +1,6 @@
 # OpenClaw 记忆机制取样
 
-2026-09-03 查阅了 OpenClaw `2026.8.1` 的固定提交 [`d5912c2`](https://github.com/openclaw/openclaw/tree/d5912c2a0d14f26b745bd4aceb4431e532b6b2cd)，并将文档站中的记忆机制、工作区说明及 AGENTS.md 模板与仓库版本逐一核对。本次取样服务于 [ArcReel #2306](https://github.com/ArcReel/ArcReel/issues/2306) 的设计讨论。ArcReel 实际采用的分层结构与存储路径见 [ADR 0074](../adr/0074-agent-memory-two-level-storage.md) 及 [ADR 0088](../adr/0088-data-root-layered-projects-subdirectory.md)。
+2026-09-03 查阅了 OpenClaw `2026.8.1` 的固定提交 [`d5912c2`](https://github.com/openclaw/openclaw/tree/d5912c2a0d14f26b745bd4aceb4431e532b6b2cd)，并将文档站中的记忆机制、工作区说明及 AGENTS.md 模板与仓库版本逐一核对。本次取样服务于 [ArcReel #2306](https://github.com/ArcReel/ArcReel/issues/2306) 的设计讨论。ArcReel 现行双作用域 LLM Wiki 记忆与存储路径见 [ADR 0137](../adr/0137-dual-scope-llm-wiki-agent-memory.md) 及 [ADR 0088](../adr/0088-data-root-layered-projects-subdirectory.md)。
 
 ## 观察及其设计价值
 

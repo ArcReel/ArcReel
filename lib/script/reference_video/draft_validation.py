@@ -1,7 +1,5 @@
 """按视频单元校验参考生视频的提示词语法与内容约束。"""
 
-from __future__ import annotations
-
 import re
 import unicodedata
 from collections.abc import Collection, Container

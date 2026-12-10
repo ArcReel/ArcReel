@@ -10,8 +10,6 @@
 退役、当下的端点是它协议等价的后继（:data:`RETIRED_ENDPOINT_SUCCESSORS`）。其余情况视为换了协议，拒绝续跑。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 
 BUILTIN_GUARD_PREFIX = "builtin:"

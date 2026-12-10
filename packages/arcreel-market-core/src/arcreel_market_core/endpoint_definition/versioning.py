@@ -7,8 +7,6 @@
 版本约定：加可选字段 / 放宽约束走 minor，删字段 / 改语义走 major。
 """
 
-from __future__ import annotations
-
 import re
 from enum import StrEnum
 

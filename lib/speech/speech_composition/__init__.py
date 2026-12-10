@@ -1,7 +1,5 @@
 """Unified speech ownership for video generation units."""
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass

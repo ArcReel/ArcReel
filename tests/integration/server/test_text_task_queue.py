@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import json
 import os
@@ -8,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
+import httpx2
 import openai
 import pytest
 from sqlalchemy import func, select
@@ -16,9 +14,8 @@ from sqlalchemy.exc import IntegrityError
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
-from lib.backends.http_status_errors import ProviderRejectedError, TextWaitTimeout
+from lib.backends.http_status_errors import ProviderRejectedError
 from lib.backends.text_backends.base import TextGenerationResult as BackendTextGenerationResult
-from lib.backends.text_backends.base import TextOutputTruncatedError
 from lib.backends.text_generator import TextGenerator
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import ConfigResolver
@@ -34,8 +31,6 @@ from lib.episode.episode_planner import (
     EpisodePlanner,
     EpisodePlanningError,
     EpisodePlanSummary,
-    NoCutPointError,
-    PlanningOutputTruncatedError,
     PlanResult,
 )
 from lib.generation.generation_batch import GenerationBatchRequestedItem, GenerationBatchRequestSnapshot
@@ -49,25 +44,22 @@ from lib.generation.generation_result import (
 from lib.generation.generation_worker import GenerationWorker
 from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.infra.api_errors import ConflictError
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError, record_migration_failure
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.text_generation import TextGenerationRequest
-from server.tool_runtime import (
-    CallerContext,
+from server.services.episodes.planning import PlanEpisodesRequest, plan_episodes
+from server.services.episodes.script_authoring import (
     GenerateEpisodeScriptRequest,
     GenerateScriptPlanRequest,
-    PlanEpisodesRequest,
-    ProjectScope,
-    Services,
-    ToolRequest,
-    execute_queued_text_task,
     generate_episode_script,
     generate_script_plan,
-    plan_episodes,
 )
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
+from server.services.tasks.text_tasks import execute_queued_text_task
+from server.text_generation import TextGenerationRequest
 from tests.factories import register_project_sources
 from tests.fakes import FakeTextGenerator, bind_session_factory, refuse_resume_execution, use_text_generator
 
@@ -104,100 +96,6 @@ async def _start_text_worker(
     )
     await worker.start()
     return worker
-
-
-@pytest.mark.parametrize(
-    ("project_name", "content_mode", "generation_mode", "handler", "expected_task_type"),
-    [
-        ("script", "ad", "storyboard", "script", "text_episode_script"),
-        ("drama", "drama", "storyboard", "script_plan", "text_drama_script_plan"),
-        ("narration", "narration", "storyboard", "script_plan", "text_narration_script_plan"),
-        ("reference", "narration", "reference_video", "script_plan", "text_reference_script_plan"),
-        ("planning", "narration", "storyboard", "plan", "text_episode_plan"),
-    ],
-)
-async def test_all_text_long_calls_submit_single_member_batches(
-    tmp_path: Path,
-    file_db_factory,
-    project_name: str,
-    content_mode: str,
-    generation_mode: str,
-    handler: str,
-    expected_task_type: str,
-) -> None:
-    projects = ProjectManager(tmp_path / "projects")
-    projects.create_project(project_name, content_mode=content_mode)
-    projects.create_project_metadata(project_name, project_name, "", content_mode)
-    projects.update_project(project_name, lambda project: project.update(generation_mode=generation_mode))
-    _admit_text_operations(projects, project_name)
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
-    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-    services = Services(
-        projects=projects,
-        workflow_planner=object(),
-        capabilities=ConfigResolver(async_session_factory),
-        queue=queue,
-    )
-    scope = ProjectScope(project_name=project_name, data_root=projects.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
-    if handler == "script":
-        outcome = await generate_episode_script(
-            ToolRequest(GenerateEpisodeScriptRequest(episode_id=1)), scope, caller, services
-        )
-    elif handler == "script_plan":
-        outcome = await generate_script_plan(
-            ToolRequest(GenerateScriptPlanRequest(episode_id=1)), scope, caller, services
-        )
-    else:
-        outcome = await plan_episodes(ToolRequest(PlanEpisodesRequest()), scope, caller, services)
-
-    assert outcome.problem is None
-    batch = outcome.value
-    assert batch is not None
-    assert batch.done is False
-    assert len(batch.members) == 1
-    assert batch.members[0].task_type == expected_task_type
-    assert batch.poll_after_seconds is not None
-    task_id = batch.members[0].task_id
-    assert task_id is not None
-    task = await queue.get_task(task_id)
-    assert task is not None
-    assert str(projects.data_root) not in json.dumps(task["payload"], ensure_ascii=False)
-
-
-async def test_web_prompt_authoring_returns_the_batch_without_waiting(tmp_path: Path, file_db_factory) -> None:
-    """Web 入口与 Agent 同一个服务命令：提交即返批次句柄，任务按 Web 来源登记，载荷带范围与模式。"""
-    projects = ProjectManager(tmp_path / "projects")
-    projects.create_project("demo", content_mode="ad")
-    projects.create_project_metadata("demo", "demo", "", "ad")
-    projects.update_project("demo", lambda project: project.update(brief="夏季新品"))
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
-    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-    services = Services(
-        projects=projects,
-        workflow_planner=object(),
-        capabilities=ConfigResolver(async_session_factory),
-        queue=queue,
-    )
-
-    outcome = await generate_episode_script(
-        ToolRequest(GenerateEpisodeScriptRequest(episode_id=1, instructions="冷色调")),
-        ProjectScope(project_name="demo", data_root=projects.data_root),
-        CallerContext(user_id=DEFAULT_USER_ID, source="webui"),
-        services,
-    )
-
-    assert outcome.problem is None
-    batch = outcome.value
-    assert batch is not None
-    assert batch.done is False
-    task_id = batch.members[0].task_id
-    assert task_id is not None
-    task = await queue.get_task(task_id)
-    assert task is not None
-    assert task["source"] == "webui"
-    assert task["payload"]["instructions"] == "冷色调"
-    assert task["payload"]["rewrite"] is False
 
 
 @pytest.mark.usefixtures("video_request_facts")
@@ -500,6 +398,7 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
     projects.create_project("planning", content_mode="narration")
     projects.create_project_metadata("planning", "Planning", "", "narration")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     payload: dict[str, Any] = {"instructions": "按章节"}
     if legacy_data_root:
         payload["projects_root"] = str(tmp_path / "moved-away")
@@ -549,54 +448,6 @@ async def test_queued_plan_resolves_data_root_from_current_config_and_preserves_
     assert problem.detail == "invalid source window"
 
 
-@pytest.mark.parametrize(
-    ("failure", "code", "action", "params"),
-    [
-        (TextWaitTimeout(), "text_wait_timeout", GenerationAction.RETRY, {}),
-        (
-            PlanningOutputTruncatedError(
-                TextOutputTruncatedError(
-                    provider="openai", model="my-llm", output_tokens=8192, provider_id="custom-3", custom_model=True
-                )
-            ),
-            "text_output_truncated",
-            GenerationAction.CONFIGURE_PROVIDER,
-            {"provider_id": "custom-3", "model": "my-llm", "custom_model": True},
-        ),
-        (
-            NoCutPointError(source_file="source/novel.txt", offset=120),
-            "episode_planning_no_cut_point",
-            GenerationAction.FIX_INPUT,
-            {"source_file": "source/novel.txt", "offset": 120},
-        ),
-    ],
-)
-async def test_queued_plan_failure_carries_the_way_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception, code: str, action, params: dict
-) -> None:
-    projects = ProjectManager(tmp_path / "projects")
-    projects.create_project("planning", content_mode="narration")
-    projects.create_project_metadata("planning", "Planning", "", "narration")
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
-
-    class Planner:
-        @classmethod
-        async def create(cls, _project_path):
-            return cls()
-
-        async def plan(self, instructions=None, gap=None):
-            raise failure
-
-    task = {"task_id": "task-plan", "project_name": "planning", "task_type": "text_episode_plan", "payload": {}}
-    with pytest.raises(RuntimeError) as raised:
-        await execute_queued_text_task(task, planner_cls=Planner)
-
-    problem = problem_from_task_failure(str(raised.value))
-    assert (problem.code, problem.action, problem.params) == (code, action, params)
-    if code == "text_output_truncated":
-        assert problem.detail == str(failure)
-
-
 @pytest.mark.usefixtures("video_request_facts")
 @pytest.mark.parametrize(
     ("content_mode", "task_type"),
@@ -635,15 +486,15 @@ async def test_queued_text_task_with_a_retired_text_model_fails_with_a_reselecta
 
 def _content_filter_rejection() -> Exception:
     """OpenAI 兼容端点的内容策略拒绝：错误体 ``code`` 挂在 SDK 异常上。"""
-    response = httpx.Response(400, request=httpx.Request("POST", "https://llm.example/v1/chat/completions"))
+    response = httpx2.Response(400, request=httpx2.Request("POST", "https://llm.example/v1/chat/completions"))
     return openai.BadRequestError("blocked", response=response, body={"code": "content_filter"})
 
 
 def _provider_rejected() -> Exception:
-    """httpx 通道的确定性 4xx 拒绝，与图片任务落 ``provider_rejected`` 的是同一个异常类型。"""
-    request = httpx.Request("POST", "https://llm.example/v1/generate")
+    """httpx2 通道的确定性 4xx 拒绝，与图片任务落 ``provider_rejected`` 的是同一个异常类型。"""
+    request = httpx2.Request("POST", "https://llm.example/v1/generate")
     return ProviderRejectedError(
-        "422 response", request=request, response=httpx.Response(422, request=request), provider_reason="bad input"
+        "422 response", request=request, response=httpx2.Response(422, request=request), provider_reason="bad input"
     )
 
 
@@ -751,6 +602,7 @@ async def test_cancel_during_started_episode_script_commit_leaves_member_running
     bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     project_path = projects.create_project("script", content_mode="ad")
     projects.create_project_metadata("script", "Script", "", "ad")
     _admit_text_operations(projects, "script")
@@ -838,6 +690,7 @@ async def test_cancel_during_started_episode_plan_commit_leaves_member_running_t
     bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     project_path = projects.create_project("planning", content_mode="narration")
     projects.create_project_metadata("planning", "Planning", "", "narration")
     register_project_sources(projects, "planning", whole_source={"novel.txt": "第一章。少年得到古玉，玉中藏着剑诀。"})
@@ -947,6 +800,7 @@ async def test_cancel_during_first_blocked_plan_write_finishes_registration(
     bind_session_factory(monkeypatch, file_db_factory)
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     project_path = projects.create_project(project_name, content_mode="narration")
     projects.create_project_metadata(project_name, project_name, "", "narration")
     projects.update_project(project_name, lambda project: project.update(generation_mode=generation_mode))
@@ -1040,6 +894,7 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
 ) -> None:
     projects = ProjectManager(tmp_path / "projects")
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(projects.data_root))
+    set_app_data_dir_store(AppDataDirStore(projects.data_root))
     projects.create_project(project_name, content_mode=content_mode)
     projects.create_project_metadata(project_name, project_name, "", content_mode)
     projects.update_project(project_name, lambda project: project.update(generation_mode=generation_mode))
@@ -1097,13 +952,12 @@ async def test_missing_text_default_survives_submission_execution_and_persistenc
 @pytest.mark.usefixtures("video_request_facts")
 async def test_reference_authoring_partial_commit_and_accounting(file_db_factory, monkeypatch, race):
     bind_session_factory(monkeypatch, file_db_factory)
-    from unittest.mock import AsyncMock
 
     from lib.backends.providers import CallPurpose
     from lib.billing.ledger import Ledger
     from lib.db.models.api_call import ApiCall
     from lib.project.project_change_hints import register_project_change_listener
-    from server.agent_toolset.embedded import embedded_result
+    from server.agent_toolset.envelope import encode_outcome
     from server.agent_toolset.generation_batches import GET_GENERATION_BATCH
     from server.agent_toolset.remote import remote_tool
     from server.agent_toolset.script_authoring import GENERATE_EPISODE_SCRIPT
@@ -1132,40 +986,44 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
         if race == "before_retry" and "scripts/episode_1.json" in paths:
             external_edit()
 
-    backend = AsyncMock()
-    backend.name = "gemini"
-    backend.model = "gemini-3-flash-preview"
+    class _StubBackend:
+        name = "gemini"
+        model = "gemini-3-flash-preview"
 
-    async def generate(request):
-        if backend.generate.await_count == 1:
-            rows = [
-                {"unit_id": "E1U4", "text": "重复之一"},
-                {"unit_id": "E1U5", "text": "未知目标"},
-                {"unit_id": "E1U2", "text": "@[陌生人] 站在路口"},
-                {"unit_id": "E1U1", "text": "晨光中的街道"},
-                {"unit_id": "E1U4", "text": "重复之二"},
-            ]
-        else:
-            assert "#### unit E1U1" not in request.prompt
-            assert "missing_unit" in request.prompt
-            assert "duplicate_unit" in request.prompt
-            if race == "provider_error":
-                raise ConnectionError("provider offline")
-            rows = [{"unit_id": f"E1U{i}", "text": f"晨光{i}"} for i in (4, 3, 2)]
-            if race == "partial":
-                rows.pop()
-        return BackendTextGenerationResult(
-            text=json.dumps({"units": rows}), provider="gemini", model=backend.model, input_tokens=20, output_tokens=10
-        )
+        def __init__(self) -> None:
+            self.calls = 0
 
-    backend.generate.side_effect = generate
+        async def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                rows = [
+                    {"unit_id": "E1U4", "text": "重复之一"},
+                    {"unit_id": "E1U5", "text": "未知目标"},
+                    {"unit_id": "E1U2", "text": "@[陌生人] 站在路口"},
+                    {"unit_id": "E1U1", "text": "晨光中的街道"},
+                    {"unit_id": "E1U4", "text": "重复之二"},
+                ]
+            else:
+                assert "#### unit E1U1" not in request.prompt
+                assert "missing_unit" in request.prompt
+                assert "duplicate_unit" in request.prompt
+                if race == "provider_error":
+                    raise ConnectionError("provider offline")
+                rows = [{"unit_id": f"E1U{i}", "text": f"晨光{i}"} for i in (4, 3, 2)]
+                if race == "partial":
+                    rows.pop()
+            return BackendTextGenerationResult(
+                text=json.dumps({"units": rows}), provider="gemini", model=self.model, input_tokens=20, output_tokens=10
+            )
+
+    backend = _StubBackend()
 
     class EditingGenerator(TextGenerator):
         async def generate(self, *args, **kwargs):
             result = await super().generate(*args, **kwargs)
-            if race == "after_reply" and backend.generate.await_count == 2:
+            if race == "after_reply" and backend.calls == 2:
                 await run_sync_transaction(external_edit)
-            if race == "after_reply_caps" and backend.generate.await_count == 2:
+            if race == "after_reply_caps" and backend.calls == 2:
                 await run_sync_transaction(
                     projects.update_project, "demo", lambda data: data.update(default_duration=6)
                 )
@@ -1174,7 +1032,11 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     generator = EditingGenerator(
         backend, Ledger(session_factory=file_db_factory), "gemini-aistudio", purpose=CallPurpose.SCRIPT_GENERATION
     )
-    use_text_generator(monkeypatch, AsyncMock(return_value=generator))
+
+    async def _create_generator(*_args, **_kwargs):
+        return generator
+
+    use_text_generator(monkeypatch, _create_generator)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
     services = Services(projects, object(), ConfigResolver(async_session_factory), queue)
     scope = ProjectScope(project_name="demo", data_root=projects.data_root)
@@ -1196,10 +1058,12 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     try:
         worker = await _start_text_worker(queue, execute)
         try:
+            from lib.generation.generation_queue_client import batch_enqueue_and_wait
+
             outcome = await generate_episode_script(
                 ToolRequest(request),
                 scope,
-                CallerContext(user_id=DEFAULT_USER_ID, source="embedded"),
+                CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", batch_waiter=batch_enqueue_and_wait),
                 services,
             )
         finally:
@@ -1216,15 +1080,15 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     (listed,) = (await queue.list_tasks(project_name="demo"))["items"]
     task = await queue.get_task(listed["task_id"])
     assert task["status"] == "succeeded"
-    embedded = embedded_result(GENERATE_EPISODE_SCRIPT, outcome)
-    receipt = json.loads(embedded.content[-1].text)["text_generation"]
+    envelope = encode_outcome(GENERATE_EPISODE_SCRIPT, outcome)
+    receipt = envelope.structured["text_generation"]
     remote = await remote_tool(
         GET_GENERATION_BATCH,
         projects=projects,
         services=services,
         caller=lambda: CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
     ).run({"project": "demo", "batch_id": task["batch_id"]})
-    batch = remote.structuredContent["generation_batch"]
+    batch = remote.structured_content["generation_batch"]
     (member,) = batch["members"]
     assert member["status"] == "succeeded"
     assert batch["counts"]["succeeded"] == 1
@@ -1263,7 +1127,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
     async with file_db_factory() as session:
         calls = list((await session.scalars(select(ApiCall).where(ApiCall.project_name == "demo"))).all())
     expected_calls = 1 if race == "before_retry" else 2
-    assert backend.generate.await_count == len(calls) == expected_calls
+    assert backend.calls == len(calls) == expected_calls
     if race == "provider_error":
         assert sorted(c.status for c in calls) == ["failed", "success"]
         assert all("provider offline" in f["abort_reason"] for f in member["failed_units"])

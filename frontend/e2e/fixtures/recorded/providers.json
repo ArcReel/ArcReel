@@ -39,7 +39,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemini-3-pro-image": {
             "display_name": "Gemini 3 Pro Image",
@@ -58,7 +62,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.1-flash-image": {
             "display_name": "Gemini 3.1 Flash Image",
@@ -77,7 +83,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "veo-3.1-generate-preview": {
             "display_name": "Veo 3.1",
@@ -97,7 +105,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "veo-3.1-fast-generate-preview": {
             "display_name": "Veo 3.1 Fast",
@@ -117,7 +127,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "veo-3.1-lite-generate-preview": {
             "display_name": "Veo 3.1 Lite",
@@ -136,7 +148,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.8-flash-tts": {
             "display_name": "Gemini 3.8 Flash TTS",
@@ -150,7 +164,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.8-flash-lite-tts": {
             "display_name": "Gemini 3.8 Flash-Lite TTS",
@@ -164,7 +180,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.1-flash-lite": {
             "display_name": "Gemini 3.1 Flash Lite",
@@ -180,7 +198,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemini-3.1-pro-preview": {
             "display_name": "Gemini 3.1 Pro Preview",
@@ -196,7 +218,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemini-3.5-flash-lite": {
             "display_name": "Gemini 3.5 Flash Lite",
@@ -212,7 +238,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemini-3.6-flash": {
             "display_name": "Gemini 3.6 Flash",
@@ -228,7 +258,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemini-3.8-flash": {
             "display_name": "Gemini 3.8 Flash",
@@ -244,7 +278,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemini-4-argon": {
             "display_name": "Gemini 4 Argon",
@@ -260,7 +298,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemma-4-26b-a4b-it": {
             "display_name": "Gemma 4 26B A4B IT",
@@ -276,7 +318,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           },
           "gemma-4-31b-it": {
             "display_name": "Gemma 4 31B IT",
@@ -292,9 +338,24 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "gemini"
+            ],
+            "default_agent_protocol": "gemini"
           }
-        }
+        },
+        "vendor_id": "google",
+        "vendor_name": "Google",
+        "vendor_icon": "gemini",
+        "plan_label": "AI Studio",
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "gemini"
+        ],
+        "default_agent_protocol": "gemini"
       },
       {
         "id": "gemini-vertex",
@@ -331,7 +392,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3-pro-image": {
             "display_name": "Gemini 3 Pro Image",
@@ -350,7 +413,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.1-flash-image": {
             "display_name": "Gemini 3.1 Flash Image",
@@ -369,7 +434,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "veo-3.1-generate-001": {
             "display_name": "Veo 3.1",
@@ -389,7 +456,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "veo-3.1-fast-generate-001": {
             "display_name": "Veo 3.1 Fast",
@@ -408,7 +477,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.8-flash-tts": {
             "display_name": "Gemini 3.8 Flash TTS",
@@ -422,7 +493,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.8-flash-lite-tts": {
             "display_name": "Gemini 3.8 Flash-Lite TTS",
@@ -436,7 +509,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.1-flash-lite": {
             "display_name": "Gemini 3.1 Flash Lite",
@@ -452,7 +527,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.1-pro-preview": {
             "display_name": "Gemini 3.1 Pro Preview",
@@ -468,7 +545,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.5-flash": {
             "display_name": "Gemini 3.5 Flash",
@@ -484,7 +563,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.5-flash-lite": {
             "display_name": "Gemini 3.5 Flash Lite",
@@ -500,7 +581,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.6-flash": {
             "display_name": "Gemini 3.6 Flash",
@@ -516,7 +599,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.7-flash": {
             "display_name": "Gemini 3.7 Flash",
@@ -532,7 +617,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-3.8-flash": {
             "display_name": "Gemini 3.8 Flash",
@@ -548,7 +635,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gemini-4-argon": {
             "display_name": "Gemini 4 Argon",
@@ -564,9 +653,20 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           }
-        }
+        },
+        "vendor_id": "google",
+        "vendor_name": "Google",
+        "vendor_icon": "gemini",
+        "plan_label": "Vertex AI",
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [],
+        "default_agent_protocol": null
       },
       {
         "id": "ark",
@@ -601,7 +701,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-2-1-pro-260915": {
             "display_name": "豆包 Seed 2.1 Pro",
@@ -617,7 +721,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seedream-5-0-pro-260628": {
             "display_name": "Seedream 5.0 Pro",
@@ -632,7 +740,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedream-5-0-flash-260915": {
             "display_name": "Seedream 5.0 Flash",
@@ -647,7 +757,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedream-5-0-lite-260128": {
             "display_name": "Seedream 5.0 Lite",
@@ -662,7 +774,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedream-5-0-260128": {
             "display_name": "Seedream 5.0 Lite",
@@ -677,7 +791,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedream-4-5-251128": {
             "display_name": "Seedream 4.5",
@@ -692,7 +808,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedream-4-0-250828": {
             "display_name": "Seedream 4.0",
@@ -707,7 +825,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedance-2-0-260128": {
             "display_name": "Seedance 2.0",
@@ -737,7 +857,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedance-2-0-fast-260128": {
             "display_name": "Seedance 2.0 Fast",
@@ -765,7 +887,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedance-2-0-mini-260615": {
             "display_name": "Seedance 2.0 Mini",
@@ -793,7 +917,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedance-2-5-260628": {
             "display_name": "Seedance 2.5",
@@ -837,7 +963,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seed-2-0-pro-260215": {
             "display_name": "豆包 Seed 2.0 Pro",
@@ -852,7 +980,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-2-0-code-preview-260215": {
             "display_name": "Seed 2.0 Code",
@@ -868,7 +1000,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-2-0-lite-260428": {
             "display_name": "豆包 Seed 2.0 Lite",
@@ -884,7 +1020,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-2-0-mini-260428": {
             "display_name": "豆包 Seed 2.0 Mini",
@@ -899,7 +1039,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-2-1-pro-260628": {
             "display_name": "Seed 2.1 Pro",
@@ -915,7 +1059,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-2-1-turbo-260628": {
             "display_name": "Seed 2.1 Turbo",
@@ -931,7 +1079,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-character-260628": {
             "display_name": "Seed Character",
@@ -947,7 +1099,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "doubao-seed-evolving": {
             "display_name": "豆包 Seed Evolving",
@@ -963,9 +1119,24 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           }
-        }
+        },
+        "vendor_id": "ark",
+        "vendor_name": "火山方舟",
+        "vendor_icon": "volcengine",
+        "plan_label": "按量计费",
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "openai_chat"
+        ],
+        "default_agent_protocol": "openai_chat"
       },
       {
         "id": "ark-agent-plan",
@@ -999,7 +1170,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "doubao-seedance-2.0": {
             "display_name": "Seedance 2.0",
@@ -1029,7 +1205,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedance-2.0-fast": {
             "display_name": "Seedance 2.0 Fast",
@@ -1057,7 +1235,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedance-2.0-mini": {
             "display_name": "Seedance 2.0 Mini",
@@ -1085,7 +1265,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seed-2.1-lite": {
             "display_name": "豆包 Seed 2.1 Lite",
@@ -1101,7 +1283,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "doubao-seedream-5-0-pro": {
             "display_name": "Seedream 5.0 Pro",
@@ -1116,7 +1303,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedream-5.0-flash": {
             "display_name": "Seedream 5.0 Flash",
@@ -1131,7 +1320,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seedance-2.5": {
             "display_name": "Seedance 2.5",
@@ -1175,7 +1366,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "doubao-seed-evolving": {
             "display_name": "豆包 Seed Evolving",
@@ -1191,7 +1384,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "deepseek-v4-pro": {
             "display_name": "DeepSeek V4 Pro",
@@ -1205,7 +1403,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "glm-5.3-flash": {
             "display_name": "GLM-5.3-Flash",
@@ -1221,7 +1424,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "glm-5.3": {
             "display_name": "GLM-5.3",
@@ -1236,7 +1444,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "kimi-k3": {
             "display_name": "Kimi K3",
@@ -1252,7 +1465,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "deepseek-v4-flash": {
             "display_name": "DeepSeek V4 Flash",
@@ -1266,9 +1484,319 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           }
-        }
+        },
+        "vendor_id": "ark",
+        "vendor_name": "火山方舟",
+        "vendor_icon": "volcengine",
+        "plan_label": "Agent Plan",
+        "default_billing_mode": "subscription",
+        "site_presets": [],
+        "plan_risk_hint": true,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "ark-coding-plan",
+        "display_name": "火山方舟 Coding Plan",
+        "description": "火山方舟面向编程智能体的订阅套餐，支持多款代码与推理模型，按套餐额度计费。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "doubao-seed-evolving": {
+            "display_name": "豆包 Seed Evolving",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "doubao-seed-2.1-pro": {
+            "display_name": "豆包 Seed 2.1 Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "doubao-seed-2.1-lite": {
+            "display_name": "豆包 Seed 2.1 Lite",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "doubao-seed-2.0-mini": {
+            "display_name": "豆包 Seed 2.0 Mini",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4-pro": {
+            "display_name": "DeepSeek V4 Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4-flash": {
+            "display_name": "DeepSeek V4 Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.4": {
+            "display_name": "GLM-5.4",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3": {
+            "display_name": "GLM-5.3",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3-flash": {
+            "display_name": "GLM-5.3-Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-k2.8-preview": {
+            "display_name": "Kimi K2.8 Preview",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4.1-flash": {
+            "display_name": "DeepSeek V4.1 Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-k3.1-pro": {
+            "display_name": "Kimi K3.1 Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4.1-flash-economy": {
+            "display_name": "DeepSeek V4.1 Flash Economy",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "ark",
+        "vendor_name": "火山方舟",
+        "vendor_icon": "volcengine",
+        "plan_label": "Coding Plan",
+        "default_billing_mode": "subscription",
+        "site_presets": [],
+        "plan_risk_hint": true,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
       },
       {
         "id": "grok",
@@ -1303,7 +1831,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "grok-imagine-image": {
             "display_name": "Grok Imagine Image",
@@ -1321,7 +1853,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "grok-imagine-image-2.0": {
             "display_name": "Grok Imagine Image 2.0",
@@ -1339,7 +1873,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "grok-imagine-video": {
             "display_name": "Grok Imagine Video",
@@ -1370,7 +1906,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "grok-imagine-video-1.5": {
             "display_name": "Grok Imagine Video 1.5",
@@ -1402,7 +1940,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "grok-imagine-video-1.5-lite": {
             "display_name": "Grok Imagine Video 1.5 Lite",
@@ -1434,7 +1974,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "grok-4.20-0309-non-reasoning": {
             "display_name": "Grok 4.20 Non-Reasoning",
@@ -1450,7 +1992,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "grok-4.20-0309-reasoning": {
             "display_name": "Grok 4.20 Reasoning",
@@ -1466,7 +2012,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "grok-4.20-multi-agent-0309": {
             "display_name": "Grok 4.20 Multi-Agent",
@@ -1482,7 +2032,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "grok-4.5": {
             "display_name": "Grok 4.5",
@@ -1498,7 +2052,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "grok-4.6": {
             "display_name": "Grok 4.6",
@@ -1514,7 +2072,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "grok-4.7": {
             "display_name": "Grok 4.7",
@@ -1530,7 +2092,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "grok-build-0.1": {
             "display_name": "Grok Build 0.1",
@@ -1546,9 +2112,24 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           }
-        }
+        },
+        "vendor_id": "grok",
+        "vendor_name": "Grok",
+        "vendor_icon": "grok",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "openai_chat"
+        ],
+        "default_agent_protocol": "openai_chat"
       },
       {
         "id": "openai",
@@ -1582,7 +2163,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "o3-pro": {
             "display_name": "o3-pro",
@@ -1598,7 +2184,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-image-2.5-sunburst": {
             "display_name": "GPT Image 2.5 Sunburst",
@@ -1617,7 +2207,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gpt-image-2.5-flare": {
             "display_name": "GPT Image 2.5 Flare",
@@ -1636,7 +2228,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gpt-image-2": {
             "display_name": "GPT Image 2",
@@ -1655,7 +2249,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "gpt-5.3-codex": {
             "display_name": "GPT-5.3-Codex",
@@ -1671,7 +2267,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.4": {
             "display_name": "GPT-5.4",
@@ -1687,7 +2287,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.4-nano": {
             "display_name": "GPT-5.4 Nano",
@@ -1703,7 +2308,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.4-pro": {
             "display_name": "GPT-5.4 Pro",
@@ -1718,7 +2328,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.5": {
             "display_name": "GPT-5.5",
@@ -1734,7 +2348,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.5-pro": {
             "display_name": "GPT-5.5 Pro",
@@ -1750,7 +2369,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.6": {
             "display_name": "GPT-5.6",
@@ -1766,7 +2389,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.6-luna": {
             "display_name": "GPT-5.6 Luna",
@@ -1782,7 +2410,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.6-sol": {
             "display_name": "GPT-5.6 Sol",
@@ -1798,7 +2431,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-5.6-terra": {
             "display_name": "GPT-5.6 Terra",
@@ -1814,7 +2452,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-6-astra": {
             "display_name": "GPT-6 Astra",
@@ -1830,7 +2473,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-6-luna": {
             "display_name": "GPT-6 Luna",
@@ -1846,7 +2494,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-6-sol": {
             "display_name": "GPT-6 Sol",
@@ -1862,7 +2515,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-6.1-sol": {
             "display_name": "GPT-6.1 Sol",
@@ -1878,7 +2536,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           },
           "gpt-6.1-terra": {
             "display_name": "GPT-6.1 Terra",
@@ -1894,9 +2557,424 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_responses"
           }
-        }
+        },
+        "vendor_id": "openai",
+        "vendor_name": "OpenAI",
+        "vendor_icon": "openai",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "openai_responses",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "openai_responses"
+      },
+      {
+        "id": "anthropic",
+        "display_name": "Anthropic",
+        "description": "Anthropic 官方 API 平台，通过原生 Anthropic Messages 协议提供 Claude 系列模型。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "claude-sonnet-5-5": {
+            "display_name": "Claude Sonnet 5.5",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-opus-5-5": {
+            "display_name": "Claude Opus 5.5",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-haiku-5-5": {
+            "display_name": "Claude Haiku 5.5",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-fable-5": {
+            "display_name": "Claude Fable 5",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-fable-5-1": {
+            "display_name": "Claude Fable 5.1",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-fable-5-2": {
+            "display_name": "Claude Fable 5.2",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-opus-4-6": {
+            "display_name": "Claude Opus 4.6",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-opus-4-7": {
+            "display_name": "Claude Opus 4.7",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-opus-4-8": {
+            "display_name": "Claude Opus 4.8",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-opus-5": {
+            "display_name": "Claude Opus 5",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-sonnet-4-6": {
+            "display_name": "Claude Sonnet 4.6",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "claude-sonnet-5": {
+            "display_name": "Claude Sonnet 5",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "anthropic",
+        "vendor_name": "Anthropic",
+        "vendor_icon": "anthropic",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "anthropic"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "deepseek",
+        "display_name": "DeepSeek",
+        "description": "DeepSeek 官方开放平台，支持 OpenAI 与 Anthropic 双协议调用 DeepSeek 系列推理与对话模型。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "deepseek-flash": {
+            "display_name": "DeepSeek V4.1 Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4-pro": {
+            "display_name": "DeepSeek V4 Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4-flash": {
+            "display_name": "DeepSeek V4 Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4-flash-vision-exp": {
+            "display_name": "DeepSeek V4 Flash Vision Exp",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "deepseek-v4.1-flash-1017": {
+            "display_name": "DeepSeek-V4.1-Flash-1017",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "deepseek",
+        "vendor_name": "DeepSeek",
+        "vendor_icon": "deepseek",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
       },
       {
         "id": "vidu",
@@ -1930,7 +3008,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "viduq1": {
             "display_name": "Vidu Q1 Image",
@@ -1946,7 +3026,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "viduq3-turbo": {
             "display_name": "Vidu Q3 Turbo",
@@ -1979,7 +3061,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "viduq3-pro": {
             "display_name": "Vidu Q3 Pro",
@@ -2012,7 +3096,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "viduq3-pro-fast": {
             "display_name": "Vidu Q3 Pro Fast",
@@ -2044,7 +3130,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "viduq3": {
             "display_name": "Vidu Q3 (Reference)",
@@ -2075,7 +3163,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "vidu2.0": {
             "display_name": "Vidu 2.0",
@@ -2094,9 +3184,20 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           }
-        }
+        },
+        "vendor_id": "vidu",
+        "vendor_name": "Vidu",
+        "vendor_icon": "vidu",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [],
+        "default_agent_protocol": null
       },
       {
         "id": "dashscope",
@@ -2132,7 +3233,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3-max": {
             "display_name": "Qwen3 Max",
@@ -2147,7 +3252,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen-long": {
             "display_name": "Qwen Long",
@@ -2161,7 +3270,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen-image-2.0": {
             "display_name": "Qwen Image 2.0",
@@ -2182,7 +3295,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "qwen-image-2.0-pro": {
             "display_name": "Qwen Image 2.0 Pro",
@@ -2203,7 +3318,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "qwen-image-3.0": {
             "display_name": "Qwen Image 3.0",
@@ -2224,7 +3341,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "qwen-image-edit-plus": {
             "display_name": "Qwen Image Edit Plus",
@@ -2244,7 +3363,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "qwen-image-edit-max": {
             "display_name": "Qwen Image Edit Max",
@@ -2264,7 +3385,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "wan2.7-image": {
             "display_name": "万相 2.7 图像",
@@ -2282,7 +3405,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "wan2.7-image-pro": {
             "display_name": "万相 2.7 图像 Pro",
@@ -2301,7 +3426,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "happyhorse-1.1-i2v": {
             "display_name": "HappyHorse 1.1 图生视频",
@@ -2331,7 +3458,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "happyhorse-1.1-t2v": {
             "display_name": "HappyHorse 1.1 文生视频",
@@ -2361,7 +3490,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "happyhorse-1.1-r2v": {
             "display_name": "HappyHorse 1.1 参考生视频",
@@ -2391,7 +3522,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "happyhorse-1.0-i2v": {
             "display_name": "HappyHorse 1.0 图生视频",
@@ -2420,7 +3553,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "happyhorse-1.0-t2v": {
             "display_name": "HappyHorse 1.0 文生视频",
@@ -2449,7 +3584,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "happyhorse-1.0-r2v": {
             "display_name": "HappyHorse 1.0 参考生视频",
@@ -2478,7 +3615,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "wan2.7-i2v": {
             "display_name": "万相 2.7 图生视频",
@@ -2508,7 +3647,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "wan2.7-t2v": {
             "display_name": "万相 2.7 文生视频",
@@ -2538,7 +3679,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "wan2.7-r2v": {
             "display_name": "万相 2.7 参考生视频",
@@ -2568,7 +3711,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "wan3.0-video": {
             "display_name": "万相 3.0 视频",
@@ -2614,7 +3759,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "wan3.0-video-prime": {
             "display_name": "万相 3.0 视频 Prime",
@@ -2660,7 +3807,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "controllable",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "qwen3-tts-flash": {
             "display_name": "Qwen3 TTS Flash",
@@ -2674,7 +3823,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "qwen3.6-max-preview": {
             "display_name": "Qwen3.6 Max Preview",
@@ -2689,7 +3840,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "MiniMax-M2.5": {
             "display_name": "MiniMax-M2.5",
@@ -2703,7 +3858,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.5-flash": {
             "display_name": "Qwen3.5 Flash",
@@ -2719,7 +3878,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.5-plus": {
             "display_name": "Qwen3.5 Plus",
@@ -2735,7 +3898,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.6-flash": {
             "display_name": "Qwen3.6 Flash",
@@ -2751,7 +3918,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.6-plus": {
             "display_name": "Qwen3.6 Plus",
@@ -2767,7 +3938,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.7-flash": {
             "display_name": "Qwen3.7 Flash",
@@ -2783,7 +3958,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.7-max": {
             "display_name": "Qwen3.7 Max",
@@ -2798,7 +3977,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.7-plus": {
             "display_name": "Qwen3.7 Plus",
@@ -2814,7 +3997,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.8-flash": {
             "display_name": "Qwen3.8 Flash",
@@ -2830,7 +4017,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "qwen3.8-max": {
             "display_name": "Qwen3.8 Max",
@@ -2846,7 +4037,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "glm-5": {
             "display_name": "GLM-5",
@@ -2860,7 +4055,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "glm-5.2": {
             "display_name": "GLM-5.2",
@@ -2875,7 +4074,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "glm-5.1": {
             "display_name": "GLM-5.1",
@@ -2890,7 +4093,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "deepseek-v4-pro": {
             "display_name": "DeepSeek V4 Pro",
@@ -2904,7 +4111,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "kimi-k2.6": {
             "display_name": "Kimi K2.6",
@@ -2918,7 +4129,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "glm-5.3": {
             "display_name": "GLM-5.3",
@@ -2933,7 +4148,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "kimi-k3": {
             "display_name": "Kimi K3",
@@ -2949,7 +4168,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "deepseek-v4.1-flash": {
             "display_name": "DeepSeek V4.1 Flash",
@@ -2965,14 +4188,40 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           }
-        }
+        },
+        "vendor_id": "dashscope",
+        "vendor_name": "阿里百炼",
+        "vendor_icon": "bailian",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://dashscope.aliyuncs.com"
+          },
+          {
+            "id": "global",
+            "label": "国际站",
+            "base_url": "https://dashscope-intl.aliyuncs.com"
+          }
+        ],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "openai_chat"
+        ],
+        "default_agent_protocol": "openai_chat"
       },
       {
         "id": "minimax",
         "display_name": "MiniMax",
-        "description": "上海人工智能公司 MiniMax（稀宇科技）的开放平台，提供其多模态模型与海螺视频生成服务。默认连接国内站，海外可将 base_url 切换到国际站。",
+        "description": "上海人工智能公司 MiniMax（稀宇科技）的开放平台，提供其多模态模型与海螺视频生成服务。默认连接国内站，海外可切换到国际站。",
         "status": "unconfigured",
         "media_types": [
           "audio",
@@ -3004,7 +4253,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "MiniMax-M2.7": {
             "display_name": "MiniMax M2.7",
@@ -3019,7 +4273,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "image-01": {
             "display_name": "MiniMax Image 01",
@@ -3037,7 +4296,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "MiniMax-H3": {
             "display_name": "MiniMax H3",
@@ -3065,7 +4326,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "MiniMax-H3-Highspeed": {
             "display_name": "MiniMax H3 Highspeed",
@@ -3092,7 +4355,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "MiniMax-H3-Lite": {
             "display_name": "MiniMax H3 Lite",
@@ -3119,7 +4384,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "MiniMax-H3-Max": {
             "display_name": "MiniMax H3 Max",
@@ -3145,7 +4412,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "MiniMax-Hailuo-2.3": {
             "display_name": "MiniMax Hailuo 2.3",
@@ -3163,7 +4432,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "MiniMax-Hailuo-2.3-Fast": {
             "display_name": "MiniMax Hailuo 2.3 Fast",
@@ -3181,7 +4452,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "speech-2.8-hd": {
             "display_name": "MiniMax Speech 2.8 HD",
@@ -3195,7 +4468,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "speech-2.8-turbo": {
             "display_name": "MiniMax Speech 2.8 Turbo",
@@ -3209,7 +4484,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "MiniMax-M2.5": {
             "display_name": "MiniMax-M2.5",
@@ -3223,7 +4500,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "MiniMax-M2.5-highspeed": {
             "display_name": "MiniMax-M2.5-highspeed",
@@ -3237,7 +4519,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "MiniMax-M2.7-highspeed": {
             "display_name": "MiniMax-M2.7-highspeed",
@@ -3251,7 +4538,12 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           },
           "MiniMax-M3.1-Flash": {
             "display_name": "MiniMax-M3.1-Flash",
@@ -3266,9 +4558,1013 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
           }
-        }
+        },
+        "vendor_id": "minimax",
+        "vendor_name": "MiniMax",
+        "vendor_icon": "minimax",
+        "plan_label": "按量计费",
+        "default_billing_mode": "metered",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://api.minimaxi.com/v1"
+          },
+          {
+            "id": "global",
+            "label": "国际站",
+            "base_url": "https://api.minimax.io/v1"
+          }
+        ],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "minimax-coding-plan",
+        "display_name": "MiniMax Coding Plan",
+        "description": "MiniMax 面向编程与智能体场景的订阅套餐（独立于按量 API Key），支持国内站与国际站切换。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "MiniMax-M4": {
+            "display_name": "MiniMax M4",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "MiniMax-M3": {
+            "display_name": "MiniMax M3",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "MiniMax-M3.1-Flash": {
+            "display_name": "MiniMax-M3.1-Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "minimax",
+        "vendor_name": "MiniMax",
+        "vendor_icon": "minimax",
+        "plan_label": "Coding Plan",
+        "default_billing_mode": "subscription",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://api.minimaxi.com/v1"
+          },
+          {
+            "id": "global",
+            "label": "国际站",
+            "base_url": "https://api.minimax.io/v1"
+          }
+        ],
+        "plan_risk_hint": true,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "zhipu",
+        "display_name": "智谱 GLM",
+        "description": "智谱 AI（BigModel / Z.AI）开放平台，提供 GLM 系列大语言模型按量 API，支持国内站与国际站切换。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "glm-5.4": {
+            "display_name": "GLM-5.4",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3": {
+            "display_name": "GLM-5.3",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3-flash": {
+            "display_name": "GLM-5.3-Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-4.7-flash": {
+            "display_name": "GLM-4.7-Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-4.7-flashx": {
+            "display_name": "GLM-4.7-FlashX",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5": {
+            "display_name": "GLM-5",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.1": {
+            "display_name": "GLM-5.1",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.2": {
+            "display_name": "GLM-5.2",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3-flashx": {
+            "display_name": "GLM-5.3-FlashX",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3-flashx-legal": {
+            "display_name": "GLM-5.3-FlashX-Legal",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5v-turbo": {
+            "display_name": "GLM-5V-Turbo",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "zhipu",
+        "vendor_name": "智谱 GLM",
+        "vendor_icon": "zhipu",
+        "plan_label": "按量计费",
+        "default_billing_mode": "metered",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://open.bigmodel.cn/api/paas/v4"
+          },
+          {
+            "id": "global",
+            "label": "国际站",
+            "base_url": "https://api.z.ai/api/paas/v4"
+          }
+        ],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "zhipu-coding-plan",
+        "display_name": "智谱 GLM Coding Plan",
+        "description": "智谱 GLM Coding Plan 订阅套餐（使用独立 Coding 通道与套餐密钥），支持国内站与国际站切换。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "glm-5.4": {
+            "display_name": "GLM-5.4",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3": {
+            "display_name": "GLM-5.3",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "glm-5.3-flash": {
+            "display_name": "GLM-5.3-Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "zhipu",
+        "vendor_name": "智谱 GLM",
+        "vendor_icon": "zhipu",
+        "plan_label": "Coding Plan",
+        "default_billing_mode": "subscription",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://open.bigmodel.cn/api/coding/paas/v4"
+          },
+          {
+            "id": "global",
+            "label": "国际站",
+            "base_url": "https://api.z.ai/api/coding/paas/v4"
+          }
+        ],
+        "plan_risk_hint": true,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "moonshot",
+        "display_name": "Moonshot / Kimi",
+        "description": "月之暗面（Moonshot AI）开放平台，提供 Kimi 系列长上下文模型按量 API，支持国内站与国际站切换。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "kimi-k3.1-pro": {
+            "display_name": "Kimi K3.1 Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-k3": {
+            "display_name": "Kimi K3",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-k2.6": {
+            "display_name": "Kimi K2.6",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-k2.7-code": {
+            "display_name": "Kimi K2.7 Code",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-k2.7-code-highspeed": {
+            "display_name": "Kimi K2.7 Code HighSpeed",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-k3.1-pro-highspeed": {
+            "display_name": "Kimi K3.1 Pro Highspeed",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "moonshot",
+        "vendor_name": "Moonshot / Kimi",
+        "vendor_icon": "kimi",
+        "plan_label": "按量计费",
+        "default_billing_mode": "metered",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://api.moonshot.cn/v1"
+          },
+          {
+            "id": "global",
+            "label": "国际站",
+            "base_url": "https://api.moonshot.ai/v1"
+          }
+        ],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "kimi-code",
+        "display_name": "Kimi Code",
+        "description": "Kimi Code 面向开发与编程智能体的订阅接入通道，使用专属 Kimi Code 密钥，支持国内站与国际站切换。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "kimi-for-coding": {
+            "display_name": "Kimi K2.8 Preview",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "kimi-for-coding-highspeed": {
+            "display_name": "Kimi K2.7 Code HighSpeed",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "k3.1-pro": {
+            "display_name": "Kimi K3.1 Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "k3.1-pro-highspeed": {
+            "display_name": "Kimi K3.1 Pro Highspeed",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "k3": {
+            "display_name": "Kimi K3",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "k3-256k": {
+            "display_name": "Kimi K3 256K",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_responses",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "moonshot",
+        "vendor_name": "Moonshot / Kimi",
+        "vendor_icon": "kimi",
+        "plan_label": "Kimi Code",
+        "default_billing_mode": "subscription",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://api.kimi.com/coding"
+          },
+          {
+            "id": "global",
+            "label": "国际站",
+            "base_url": "https://api.kimi.ai/coding"
+          }
+        ],
+        "plan_risk_hint": true,
+        "agent_protocols": [
+          "anthropic",
+          "openai_responses",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "xiaomi",
+        "display_name": "小米 MiMo",
+        "description": "小米 MiMo 开放平台，提供 MiMo 系列长上下文与多模态推理模型按量 API。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "mimo-v2.6-pro": {
+            "display_name": "MiMo-V2.6-Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "mimo-v2.6-flash": {
+            "display_name": "MiMo-V2.6-Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "mimo-v2.6-pro-ultraspeed": {
+            "display_name": "MiMo-V2.6-Pro-UltraSpeed",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "xiaomi",
+        "vendor_name": "小米 MiMo",
+        "vendor_icon": "xiaomi",
+        "plan_label": "按量计费",
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
+      },
+      {
+        "id": "xiaomi-token-plan",
+        "display_name": "小米 MiMo Token Plan",
+        "description": "小米 MiMo Token Plan 订阅套餐（独立于按量密钥），支持国内、新加坡与欧洲区域节点切换。",
+        "status": "unconfigured",
+        "media_types": [
+          "text"
+        ],
+        "capabilities": [
+          "structured_output",
+          "text_generation",
+          "vision"
+        ],
+        "credential_count": 0,
+        "models": {
+          "mimo-v2.6-pro": {
+            "display_name": "MiMo-V2.6-Pro",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": true,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          },
+          "mimo-v2.6-flash": {
+            "display_name": "MiMo-V2.6-Flash",
+            "media_type": "text",
+            "capabilities": [
+              "text_generation",
+              "structured_output",
+              "vision"
+            ],
+            "default": false,
+            "supported_durations": [],
+            "resolutions": [],
+            "qualities": [],
+            "audio_track": "always_off",
+            "reference_route_audio_track": "always_off",
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "anthropic",
+              "openai_chat"
+            ],
+            "default_agent_protocol": "anthropic"
+          }
+        },
+        "vendor_id": "xiaomi",
+        "vendor_name": "小米 MiMo",
+        "vendor_icon": "xiaomi",
+        "plan_label": "Token Plan",
+        "default_billing_mode": "subscription",
+        "site_presets": [
+          {
+            "id": "cn",
+            "label": "国内站",
+            "base_url": "https://token-plan-cn.xiaomimimo.com/v1"
+          },
+          {
+            "id": "sgp",
+            "label": "新加坡",
+            "base_url": "https://token-plan-sgp.xiaomimimo.com/v1"
+          },
+          {
+            "id": "ams",
+            "label": "欧洲",
+            "base_url": "https://token-plan-ams.xiaomimimo.com/v1"
+          }
+        ],
+        "plan_risk_hint": true,
+        "agent_protocols": [
+          "anthropic",
+          "openai_chat"
+        ],
+        "default_agent_protocol": "anthropic"
       },
       {
         "id": "kling",
@@ -3301,7 +5597,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "kling-image-o1": {
             "display_name": "可灵图像 O1",
@@ -3319,7 +5617,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "kling-v3-omni-image": {
             "display_name": "可灵 V3-Omni（图像）",
@@ -3338,7 +5638,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "kling-v3": {
             "display_name": "可灵 v3",
@@ -3368,7 +5670,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "kling-v3-omni": {
             "display_name": "可灵 v3 Omni",
@@ -3398,7 +5702,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "kling-v2-6": {
             "display_name": "可灵 v2.6",
@@ -3416,7 +5722,9 @@
             "qualities": [],
             "audio_track": "controllable",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "kling-video-o1": {
             "display_name": "可灵 Video O1",
@@ -3434,9 +5742,20 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           }
-        }
+        },
+        "vendor_id": "kling",
+        "vendor_name": "可灵 Kling",
+        "vendor_icon": "kling",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [],
+        "default_agent_protocol": null
       },
       {
         "id": "agnes",
@@ -3469,7 +5788,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "agnes-2.5-flash": {
             "display_name": "Agnes 2.5 Flash",
@@ -3484,7 +5807,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "agnes-2.5-pro": {
             "display_name": "Agnes 2.5 Pro",
@@ -3499,7 +5826,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "agnes-2.0-flash": {
             "display_name": "Agnes 2.0 Flash",
@@ -3514,7 +5845,11 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [
+              "openai_chat"
+            ],
+            "default_agent_protocol": "openai_chat"
           },
           "agnes-image-2.5-flash": {
             "display_name": "Agnes Image 2.5 Flash",
@@ -3534,7 +5869,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "agnes-image-2.1-flash": {
             "display_name": "Agnes Image 2.1 Flash",
@@ -3552,7 +5889,9 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "agnes-video-2.5-flash": {
             "display_name": "Agnes Video 2.5 Flash",
@@ -3576,7 +5915,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "agnes-video-2.5": {
             "display_name": "Agnes Video 2.5",
@@ -3602,7 +5943,9 @@
             "qualities": [],
             "audio_track": "always_on",
             "reference_route_audio_track": "always_on",
-            "voice_consistency": "soft"
+            "voice_consistency": "soft",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           },
           "agnes-video-v2.0": {
             "display_name": "Agnes Video 2.0",
@@ -3637,9 +5980,22 @@
             "qualities": [],
             "audio_track": "always_off",
             "reference_route_audio_track": "always_off",
-            "voice_consistency": "none"
+            "voice_consistency": "none",
+            "agent_protocols": [],
+            "default_agent_protocol": null
           }
-        }
+        },
+        "vendor_id": "agnes",
+        "vendor_name": "Agnes",
+        "vendor_icon": "agnes",
+        "plan_label": null,
+        "default_billing_mode": "metered",
+        "site_presets": [],
+        "plan_risk_hint": false,
+        "agent_protocols": [
+          "openai_chat"
+        ],
+        "default_agent_protocol": "openai_chat"
       }
     ]
   }

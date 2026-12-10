@@ -1,5 +1,5 @@
-import type { MediaType } from "@/types/custom-provider";
-import type { CatalogPriceTable, PriceDimensionValue } from "@/types/provider";
+import type { MediaType } from "@/types/providers/custom-provider";
+import type { CatalogPriceTable, PriceDimensionValue } from "@/types/providers/provider";
 import { DIMENSIONS, METERS, PRICE_CURRENCIES, PRICE_SERVICE_TIERS } from "./priceVocabulary.generated";
 
 

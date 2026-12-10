@@ -1,16 +1,13 @@
 """ArkVideoBackend — 火山方舟 Ark 视频生成后端。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
-import httpx
+import httpx2
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
@@ -19,7 +16,14 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationRequest,
     VideoGenerationResult,
 )
-from lib.backends.ark_shared import ARK_TRANSPORT_ERRORS, ark_base_url, create_ark_client
+from lib.backends.ark_shared import (
+    ARK_JSON_HEADERS,
+    ARK_TASKS_PATH,
+    ark_base_url,
+    ark_http_client,
+    encode_ark_json_body,
+    resolve_ark_api_key,
+)
 from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
     download_video,
@@ -29,16 +33,19 @@ from lib.backends.backend_runtime import (
     reference_audio_to_data_uri,
     should_retry_download,
     should_retry_poll,
-    submit_sdk,
+    submit_post,
+    summarize_provider_reason,
 )
 from lib.backends.external_image_inputs import (
     ExternalImageUrlSession,
     UrlImageInputMixin,
     external_image_url_session,
 )
+from lib.backends.http_status_errors import ProviderRejectedError, raise_for_status_redacted
 from lib.backends.provider_assets import (
     REFERENCE_IMAGE_ROLE,
     InferenceCredentialRef,
+    InputImageRejectionCode,
     ProviderInputImageRejectedError,
     is_input_image_rejection,
 )
@@ -132,7 +139,7 @@ SEEDANCE_2_5 = SeedanceEndpoint(
 def _retry_ark_download(exc: Exception) -> bool:
     """产物下载共用谓词 ⊕ Ark 特有的「任务已成功但产物未就绪」形态（400 video_not_ready）。"""
     if (
-        isinstance(exc, httpx.HTTPStatusError)
+        isinstance(exc, httpx2.HTTPStatusError)
         and exc.response.status_code == 400
         and "video_not_ready" in str(exc.response.text)
     ):
@@ -178,39 +185,6 @@ def _reference_asset_uris(request: VideoGenerationRequest) -> list[str | None]:
     return list(uris)
 
 
-def _input_image_rejection(
-    request: VideoGenerationRequest, provider_code: object, provider_reason: object
-) -> ProviderInputImageRejectedError | None:
-    """方舟以「输入图片未通过审核」拒绝时的结构化错误；其他错误返回 None。
-
-    方舟的错误不给出被拒图片的位置，所以只有请求里恰好一张图片时才能确定是哪一张：这时点名它，
-    其余情况不猜测。
-    """
-    if not is_input_image_rejection(provider_code):
-        return None
-    refs = request.reference_images or []
-    frames = [image for image in (request.start_image, request.end_image) if image]
-    reference_index = 0 if len(refs) == 1 and not frames else None
-    asset_uris = _reference_asset_uris(request)
-    return ProviderInputImageRejectedError(
-        provider_code=str(provider_code),
-        provider_reason=provider_reason if isinstance(provider_reason, str) and provider_reason else None,
-        reference_index=reference_index,
-        sent_as_asset=reference_index is not None and asset_uris[reference_index] is not None,
-    )
-
-
-def _task_failure(task: Any, request: VideoGenerationRequest) -> str | None:
-    """轮询到的终态失败：输入图片被拒时抛结构化错误，其余失败返回原因文本，未失败返回 None。"""
-    if task.status not in ("failed", "expired"):
-        return None
-    error = getattr(task, "error", None)
-    rejection = _input_image_rejection(request, getattr(error, "code", None), getattr(error, "message", None))
-    if rejection is not None:
-        raise rejection
-    return f"Ark 视频生成失败(status={task.status}): {error or 'Unknown error'}"
-
-
 class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJobIdPersistenceMixin):
     """Ark (火山方舟) 视频生成后端：Seedance 各代端点的公共实现，请求结构与计量的差异由 :attr:`endpoint` 给出。
 
@@ -229,9 +203,8 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         transport_layer: TransportLayer | None = None,
         inference_credential: InferenceCredentialRef | None = None,
     ):
-        self._client = create_ark_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
         self._transport_layer = transport_layer
-        self._api_key = api_key
+        self._api_key = resolve_ark_api_key(api_key)
         self._base_url = ark_base_url(base_url)
         if not model:
             raise ValueError("ArkVideoBackend 需要指定模型")
@@ -324,21 +297,43 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
     def video_capabilities(self) -> VideoCapabilities:
         return self.video_capabilities_for_model(self._model)
 
+    def _raise_for_input_image_rejection(self, request: VideoGenerationRequest, error: object) -> None:
+        """方舟不报告被拒图片的位置。按实发槽位与素材引用选择指引，只有单张参考图可以点名。"""
+        if not isinstance(error, dict) or not is_input_image_rejection(error.get("code")):
+            return
+        asset_uris = _reference_asset_uris(request)
+        all_assets = bool(asset_uris) and all(uri is not None for uri in asset_uris)
+        reference_index = None
+        if request.start_image is not None or request.end_image is not None:
+            code = InputImageRejectionCode.FRAME
+        elif asset_uris and (all_assets or REFERENCE_IMAGE_ROLE in self.provider_asset_roles):
+            code = InputImageRejectionCode.ASSET if all_assets else InputImageRejectionCode.REFERENCE
+            reference_index = 0 if len(asset_uris) == 1 else None
+        else:
+            code = InputImageRejectionCode.PLAIN
+        raise ProviderInputImageRejectedError(
+            provider_code=error["code"],
+            provider_reason=summarize_provider_reason(error.get("message")),
+            reference_index=reference_index,
+            code=code,
+        )
+
+    def _task_failure(self, task: dict, request: VideoGenerationRequest) -> str | None:
+        """轮询到的终态失败：输入图片被拒时抛结构化错误，其余失败返回原因文本，未失败返回 None。"""
+        status = task["status"]
+        if status not in ("failed", "expired"):
+            return None
+        error = task.get("error")
+        self._raise_for_input_image_rejection(request, error)
+        return f"Ark 视频生成失败(status={status}): {error or 'Unknown error'}"
+
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         """生成视频。任务创建和轮询阶段分离重试，避免瞬态错误导致重建任务。"""
         async with external_image_url_session(task_id=request.task_id) as url_session:
             image_content = await self._build_image_content_async(request, url_session)
-            try:
-                url_session.mark_submitting()
-                provider_task_id = await self._create_task(request, image_content=image_content)
-                url_session.mark_submitted()
-            except Exception as exc:
-                body = getattr(exc, "body", None)
-                reason = body.get("message") if isinstance(body, dict) else getattr(exc, "message", None)
-                rejection = _input_image_rejection(request, getattr(exc, "code", None), reason)
-                if rejection is not None:
-                    raise rejection from exc
-                raise
+            url_session.mark_submitting()
+            provider_task_id = await self._create_task(request, image_content=image_content)
+            url_session.mark_submitted()
             await self._persist_provider_job_id(
                 request, provider_task_id, provider=PROVIDER_ARK, endpoint=self._base_url
             )
@@ -347,11 +342,13 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已 submit 的 Ark task：仅 poll + 下载。
 
-        Ark 端 task 不存在/已过期通常表现为 SDK 抛 404 类异常或返回 status='expired'；
+        Ark 端 task 不存在/已过期通常表现为 HTTP 404 或返回 status='expired'；
         本接口在 _poll_until_done 内识别后者，前者由本方法拦截转 ResumeExpiredError。
         """
         try:
             return await self._poll_until_done(job_id, request)
+        except ProviderInputImageRejectedError:
+            raise
         except Exception as exc:
             if _is_ark_not_found(exc):
                 raise ResumeExpiredError(job_id=job_id, provider=PROVIDER_ARK) from exc
@@ -363,7 +360,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         *,
         image_content: list[dict[str, Any]] | None = None,
     ) -> str:
-        """创建 Ark 视频生成任务（按共享提交语义重试，SDK 内建重试已关闭）。"""
+        """创建 Ark 视频生成任务（按共享提交语义重试）。"""
         content: list[dict[str, Any]] = [{"type": "text", "text": request.prompt}]
 
         if image_content is not None:
@@ -408,18 +405,28 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             create_params["seed"] = request.seed
 
         logger.info(
-            "调用 %s 视频 SDK kwargs=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
+            "调用 %s 视频请求参数=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
         )
-        create_result = await submit_sdk(
-            lambda: asyncio.to_thread(
-                self._client.content_generation.tasks.create,
-                **create_params,
-            ),
-            on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
-            transport_errors=ARK_TRANSPORT_ERRORS,
-        )
-        logger.info("Ark 任务已创建: %s", create_result.id)
-        return create_result.id
+        body = await asyncio.to_thread(encode_ark_json_body, create_params)
+        async with ark_http_client(self._base_url, self._api_key, self._transport_layer) as client:
+            try:
+                response = await submit_post(
+                    lambda: client.post(ARK_TASKS_PATH, content=body, headers=ARK_JSON_HEADERS),
+                    provider=self.name,
+                    on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+                    log_response_body=False,
+                )
+            except ProviderRejectedError as exc:
+                self._raise_for_input_image_rejection(request, _ark_error_details(exc.response))
+                raise
+        if request.on_provider_resubmit_unsafe is not None:
+            request.on_provider_resubmit_unsafe()
+        payload = response.json()
+        task_id = payload.get("id") if isinstance(payload, dict) else None
+        if not isinstance(task_id, str) or not task_id:
+            raise ValueError("Ark 视频创建响应缺少任务 ID")
+        logger.info("Ark 任务已创建: %s", task_id)
+        return task_id
 
     @staticmethod
     async def _download_video_with_retry(video_url: str, output_path) -> None:
@@ -518,46 +525,32 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             )
         return content
 
-    @contextmanager
-    def _polling_client(self, request: VideoGenerationRequest) -> Generator[Any]:
-        """轮询用的 SDK client：续跑且提交域名与当下配置不同时，按同一份凭据另建一个绑定提交域名的。
-
-        任务 id 只在创建它的 endpoint 上可查，用户在途改 base_url 后按新域名去轮旧任务会 404，
-        被 ``resume_video`` 误判成过期。提交路径的 ``submitted_base_url`` 恒 None，沿用实例 client。
-        另建的 client 持有独立连接池，轮询结束即关闭。
-        """
-        submitted = request.submitted_base_url
-        if not submitted or ark_base_url(submitted) == self._base_url:
-            yield self._client
-            return
-        client = create_ark_client(api_key=self._api_key, base_url=submitted, transport_layer=self._transport_layer)
-        try:
-            yield client
-        finally:
-            client.close()
-
     async def _poll_until_done(self, task_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """轮询任务状态直到完成，瞬态错误仅重试当次轮询请求。"""
-        with self._polling_client(request) as client:
+        base_url = ark_base_url(request.submitted_base_url or self._base_url)
+        async with ark_http_client(base_url, self._api_key, self._transport_layer) as client:
+
+            async def poll() -> dict:
+                response = await client.get(f"{ARK_TASKS_PATH}/{task_id}")
+                if response.is_client_error:
+                    self._raise_for_input_image_rejection(request, _ark_error_details(response))
+                raise_for_status_redacted(response)
+                return response.json()
+
             result = await poll_with_retry(
-                poll_fn=lambda: asyncio.to_thread(client.content_generation.tasks.get, task_id=task_id),
-                is_done=lambda r: r.status == "succeeded",
-                is_failed=lambda r: _task_failure(r, request),
+                poll_fn=poll,
+                is_done=lambda r: r["status"] == "succeeded",
+                is_failed=lambda r: self._task_failure(r, request),
                 max_wait=request.poll_timeout_seconds,
                 retry_if=_should_retry_ark_poll,
                 label="Ark",
                 on_progress=lambda r, elapsed: logger.info(
-                    "Ark 视频生成中... 状态: %s, 已等待 %d 秒", r.status, int(elapsed)
+                    "Ark 视频生成中... 状态: %s, 已等待 %d 秒", r["status"], int(elapsed)
                 ),
             )
 
-        video_url = result.content.video_url
+        video_url = result["content"]["video_url"]
         await self._download_video_with_retry(video_url, request.output_path)
-
-        seed = getattr(result, "seed", None)
-        usage_tokens = None
-        if hasattr(result, "usage") and result.usage:
-            usage_tokens = getattr(result.usage, "completion_tokens", None)
 
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -565,8 +558,8 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             model=self._model,
             duration_seconds=request.duration_seconds,
             video_uri=video_url,
-            seed=seed,
-            usage_tokens=usage_tokens,
+            seed=result.get("seed"),
+            usage_tokens=(result.get("usage") or {}).get("completion_tokens"),
             task_id=task_id,
             generate_audio=request.generate_audio,
         )
@@ -595,8 +588,20 @@ SEEDANCE_BACKENDS: Mapping[str, type[ArkVideoBackend]] = {
 }
 
 
+def _ark_error_details(response: httpx2.Response) -> dict:
+    try:
+        payload = response.json()
+    except ValueError:
+        return {}
+    if isinstance(payload, dict):
+        error = payload.get("error", payload)
+        if isinstance(error, dict):
+            return error
+    return {}
+
+
 def _should_retry_ark_poll(exc: Exception) -> bool:
-    return should_retry_poll(exc, retry_not_found=False, transport_errors=ARK_TRANSPORT_ERRORS)
+    return should_retry_poll(exc, retry_not_found=False)
 
 
 def _is_ark_not_found(exc: BaseException) -> bool:
@@ -607,8 +612,10 @@ def _is_ark_not_found(exc: BaseException) -> bool:
     ``expired`` 字串保留：Ark 自身 ``_poll_until_done`` 把 status in (failed, expired)
     转成 ``RuntimeError("Ark 任务失败 ... status=expired")``，要靠该字串识别回 ResumeExpiredError。
     """
-    status_code = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-    if status_code == 404:
-        return True
-    msg = str(exc).lower()
+    if isinstance(exc, httpx2.HTTPStatusError):
+        if exc.response.status_code == 404:
+            return True
+        msg = exc.response.text.lower()
+    else:
+        msg = str(exc).lower()
     return "task_not_found" in msg or "tasknotfound" in msg or "expired" in msg

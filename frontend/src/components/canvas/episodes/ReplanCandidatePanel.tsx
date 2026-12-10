@@ -6,7 +6,7 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 
 import { API } from "@/api";
 import { EPISODE_PLANNING_SLOTS, enqueueEpisodeReplanContinue } from "@/actions/generation";
-import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/TextTaskProgress";
+import { TextTaskLongWaitHint, TextTaskProgress } from "@/components/shared/task-status/TextTaskProgress";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";

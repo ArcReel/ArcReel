@@ -14,8 +14,6 @@ ComfyUI 视频模型行的可选时长，它是用户在 workflow 原生时长�
 :func:`comfyui_duration_override` 读取。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field

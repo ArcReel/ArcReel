@@ -4,8 +4,6 @@
 诊断信息与日志严格剥离预签名查询串与访问凭证。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import re
@@ -17,8 +15,9 @@ from typing import Literal
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-import httpx
+import httpx2
 
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.object_storage.client import (
     ObjectStorageClient,
@@ -132,18 +131,18 @@ def failed_step_from_storage_error(step: ProbeStepName, exc: ObjectStorageError)
     )
 
 
-async def _fetch_presigned(url: str, http_client: httpx.AsyncClient | None) -> httpx.Response:
+async def _fetch_presigned(url: str, http_client: httpx2.AsyncClient | None) -> httpx2.Response:
     if http_client is not None:
         return await http_client.get(url)
-    timeout = httpx.Timeout(PROBE_HTTP_TIMEOUT_SECONDS, connect=10.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as ephemeral:
+    timeout = httpx2.Timeout(PROBE_HTTP_TIMEOUT_SECONDS, connect=10.0)
+    async with httpx2.AsyncClient(timeout=timeout, follow_redirects=False, verify=default_ssl_context()) as ephemeral:
         return await ephemeral.get(url)
 
 
 async def probe_connection(
     client: ObjectStorageClient,
     *,
-    http_client: httpx.AsyncClient | None = None,
+    http_client: httpx2.AsyncClient | None = None,
     timeout_factory: Callable[[float], AbstractAsyncContextManager[object]] = asyncio.timeout,
 ) -> ObjectStorageProbeResult:
     """对对象存储连接执行 5 步分级探针并返回完整分项结果。"""
@@ -220,7 +219,7 @@ async def _probe_presigned_get(
     *,
     expected_sha256: str,
     expected_size: int,
-    http_client: httpx.AsyncClient | None,
+    http_client: httpx2.AsyncClient | None,
     timeout_factory: Callable[[float], AbstractAsyncContextManager[object]] = asyncio.timeout,
 ) -> ProbeStepResult:
     try:
@@ -231,7 +230,7 @@ async def _probe_presigned_get(
     try:
         async with timeout_factory(PROBE_HTTP_TIMEOUT_SECONDS):
             response = await _fetch_presigned(presigned_url, http_client)
-    except (TimeoutError, httpx.HTTPError) as exc:
+    except (TimeoutError, httpx2.HTTPError) as exc:
         return ProbeStepResult(
             step="presigned_get",
             status="failed",

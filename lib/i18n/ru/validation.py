@@ -179,6 +179,11 @@ MESSAGES = {
     "arch_import_validation_failed": "Проверка пакета для импорта не пройдена",
     "arch_artifact_activation_failed": "Состояние материалов импортированного проекта несогласовано: {reason}",
     "arch_project_migration_failed": "Данные проекта в архиве нельзя обновить до текущей версии: {reason}",
+    "arch_project_schema_too_old": (
+        "Архив использует схему проекта v{version}, которая старше минимально поддерживаемой "
+        "v{min_version} ({min_app_version}). Сначала импортируйте и обновите проект в ArcReel {min_app_version}, "
+        "экспортируйте его повторно, а затем импортируйте в 1.0.0"
+    ),
     "arch_import_confirmation_required": "При обновлении архива изменилась часть содержимого. Подтвердите импорт",
     "arch_not_a_zip": "Загруженный файл не является допустимым ZIP-архивом",
     "arch_zip_encrypted_entry": "ZIP содержит зашифрованную запись, импорт невозможен: {name}",

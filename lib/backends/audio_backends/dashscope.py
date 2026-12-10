@@ -10,13 +10,11 @@ schema 依据 docs/api-docs/providers/dashscope.md 所列一手官方文档。
 「计费 POST 取 URL → 独立重试下载」流程，子类只换请求路径、请求体、音色表与用量解析。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from lib.backends.artifact_download_guard import (
     AUDIO_ARTIFACT_MAX_BYTES,
@@ -179,7 +177,7 @@ class DashScopeAudioBackend:
         ):
             if resp.status_code >= 400:
                 logger.warning("DashScope 音频下载返回 %s: %s", resp.status_code, safe_url)
-                raise httpx.HTTPStatusError(
+                raise httpx2.HTTPStatusError(
                     f"DashScope 音频下载返回 {resp.status_code}: {safe_url}",
                     request=resp.request,
                     response=await buffered_error_response(resp),

@@ -5,8 +5,6 @@
 执行期拒绝不会因为回执形状不同而各自实现一遍判定。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable
 
 from lib.artifacts.generation_input import (

@@ -9,18 +9,16 @@
 :class:`UnscopedToolDeclaration`（列出、创建项目）。adapter 按声明类型分派。
 """
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
-from server.tool_runtime import (
+from server.services.runtime import (
     CallerContext,
     ProjectScope,
     Services,
@@ -122,6 +120,7 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     handler: ScopedHandler[RequestT, ResultT]
     output_model: type[BaseModel] | None = None
     long_task: bool = False
+    read_only: bool = False
     summary: Callable[[ResultT], str | None] | None = None
     projection: Callable[[ResultT], dict[str, Any]] | None = None
     is_error: Callable[[ResultT], bool] | None = None
@@ -146,6 +145,8 @@ class UnscopedToolDeclaration[RequestT: BaseModel, ResultT]:
     request_model: type[RequestT]
     domain_key: str
     handler: UnscopedHandler[RequestT, ResultT]
+    read_only: bool = False
+    session_policy: Literal["allow", "deny"] = "deny"
     summary: Callable[[ResultT], str] | None = None
 
     @property

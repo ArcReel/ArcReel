@@ -1,13 +1,11 @@
-"""API 格式 MiniMax H3 样本的参考音频与画幅契约；HTTP 全部由 respx 捕获。"""
-
-from __future__ import annotations
+"""API 格式 MiniMax H3 样本的参考音频与画幅契约；HTTP 全部由 capture_http() 捕获。"""
 
 import asyncio
 import json
 from copy import deepcopy
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_market_core.endpoint_definition import AssetData, validate_definition
@@ -136,12 +134,12 @@ async def test_uploaded_audio_bytes_and_workflow_inputs_keep_request_order(defin
     with capture_http() as router, captured_provider_job_ids():
         upload = router.post(f"{BASE}/upload/image").mock(
             side_effect=[
-                httpx.Response(200, json={"name": f"renamed-{i}.wav", "subfolder": "audio"}) for i in range(count)
+                httpx2.Response(200, json={"name": f"renamed-{i}.wav", "subfolder": "audio"}) for i in range(count)
             ]
         )
-        submit = router.post(f"{BASE}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+        submit = router.post(f"{BASE}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
         router.get(f"{BASE}/history/p-1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "p-1": {
@@ -151,7 +149,7 @@ async def test_uploaded_audio_bytes_and_workflow_inputs_keep_request_order(defin
                 },
             )
         )
-        router.get(f"{BASE}/view").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+        router.get(f"{BASE}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
         result = await backend(definition).generate(
             VideoGenerationRequest(
                 prompt="<Audio 1> then <Audio 2>",

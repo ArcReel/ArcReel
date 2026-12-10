@@ -78,6 +78,7 @@ export const i18nReady = i18n
     defaultNS: 'common',
     ns: I18N_NAMESPACES,
     partialBundledLanguages: true,
+    returnEmptyString: true,
     react: { useSuspense: false },
   });
 

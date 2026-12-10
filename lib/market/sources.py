@@ -5,8 +5,6 @@
 ``last_error``，保留上次成功的快照。同一源的并发刷新共享一次请求，但手动刷新不并入在途的自动刷新。网络请求期间不持有数据库会话。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Callable
@@ -14,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
+import httpx2
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,7 +93,7 @@ class MarketSourceService:
         self,
         session_factory: AsyncSessionFactory,
         *,
-        http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+        http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._session_factory = session_factory

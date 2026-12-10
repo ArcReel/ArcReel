@@ -5,8 +5,6 @@
 GitHub API；代理前缀只拼在 ``raw.githubusercontent.com`` 地址前，失败不回退直连。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 from dataclasses import dataclass
@@ -14,7 +12,7 @@ from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 
 from arcreel_market_core.validation_messages import Translator, code_translator
 
@@ -67,7 +65,7 @@ class MarketFetchError(Exception):
 class RawResponse:
     status_code: int
     content: bytes
-    headers: httpx.Headers
+    headers: httpx2.Headers
 
 
 @dataclass(frozen=True)
@@ -89,7 +87,7 @@ def with_proxy_prefix(url: str, proxy_prefix: str) -> str:
 
 
 async def fetch_bytes(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     url: str,
     *,
     max_bytes: int,
@@ -118,7 +116,7 @@ async def fetch_bytes(
 
 
 async def _follow_redirects(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     url: str,
     *,
     max_bytes: int,
@@ -144,17 +142,17 @@ async def _follow_redirects(
                 return RawResponse(status_code=response.status_code, content=content, headers=response.headers)
             finally:
                 await response.aclose()
-        except httpx.InvalidURL as exc:
+        except httpx2.InvalidURL as exc:
             raise MarketTransportError(f"invalid URL: {exc}") from exc
-        except httpx.TimeoutException as exc:
+        except httpx2.TimeoutException as exc:
             raise MarketTransportError(_timed_out(deadline_seconds)) from exc
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             raise MarketTransportError(f"request failed: {type(exc).__name__}") from exc
     raise MarketTransportError(f"too many redirects (limit {MAX_REDIRECTS})")
 
 
 async def fetch_index(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     index_url: str,
     *,
     proxy_prefix: str = "",
@@ -202,7 +200,7 @@ async def fetch_index(
     return FetchedIndex(not_modified=False, document=document, index=index, etag=etag)
 
 
-async def _read_limited(response: httpx.Response, max_bytes: int) -> bytes:
+async def _read_limited(response: httpx2.Response, max_bytes: int) -> bytes:
     too_large = MarketPayloadTooLargeError(f"response exceeds {max_bytes} bytes")
     declared = response.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > max_bytes:

@@ -1,7 +1,5 @@
 """聚合读取的请求合流：同一键同时最多 1 份在算、1 份等待。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Awaitable, Callable, Hashable
 from contextvars import ContextVar

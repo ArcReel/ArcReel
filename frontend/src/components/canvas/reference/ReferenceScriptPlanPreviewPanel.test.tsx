@@ -381,7 +381,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
 
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
-    const button = await screen.findByRole("button", { name: "确认并覆盖正式脚本" });
+    const button = await screen.findByRole("button", { name: "替换现有脚本" });
     expect(screen.queryByRole("button", { name: /确认拆分，继续生成/ })).not.toBeInTheDocument();
 
     fireEvent.click(button);
@@ -422,7 +422,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
       .mockResolvedValueOnce(pendingState(CONFIRMED));
 
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
-    fireEvent.click(await screen.findByRole("button", { name: "确认并覆盖正式脚本" }));
+    fireEvent.click(await screen.findByRole("button", { name: "替换现有脚本" }));
     fireEvent.click(await screen.findByRole("button", { name: "覆盖并确认" }));
 
     await waitFor(() =>
@@ -457,7 +457,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
 
     await screen.findByRole("alert");
-    expect(screen.getByRole("button", { name: "确认并覆盖正式脚本" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "替换现有脚本" })).toBeDisabled();
   });
 
   it("disables the in-dialog confirm when the video model turns out unresolvable after the dialog opened", async () => {
@@ -471,7 +471,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     );
 
     render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
-    fireEvent.click(await screen.findByRole("button", { name: "确认并覆盖正式脚本" }));
+    fireEvent.click(await screen.findByRole("button", { name: "替换现有脚本" }));
     expect(await screen.findByRole("button", { name: "覆盖并确认" })).toBeEnabled();
 
     await act(async () => {

@@ -3,8 +3,6 @@
 产物文件、输入依据与版本记录均落盘，现行和过期由真实产物清单判定。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 
@@ -10,8 +10,8 @@ from lib.artifacts.version_manager import VersionManager
 from lib.project import project_trash
 from lib.project.file_view import move_file_to_trash
 from lib.project.project_manager import ProjectManager
-from server.error_handlers import register_error_handlers
-from server.routers import file_view
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import file_view
 from server.services.currency.video_artifact_currency import VideoArtifactCommitter
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import use_project_manager
@@ -54,7 +54,7 @@ async def test_deletion_preserves_the_video_compensation_target(
             app.include_router(file_view.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
             register_error_handlers(app)
             override_auth(app)
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
                 response = await client.delete("/api/v1/projects/demo/file-view", params={"path": target})
             assert response.status_code == 409, response.text
             assert "所属资源正在更新" in response.json()["detail"]

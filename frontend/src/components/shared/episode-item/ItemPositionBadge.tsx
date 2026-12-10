@@ -7,11 +7,10 @@ interface ItemPositionBadgeProps {
   position: number | null;
   kind: EpisodeItemKind;
   overlay?: boolean;
-  active?: boolean;
   className?: string;
 }
 
-export function ItemPositionBadge({ position, kind, overlay = false, active = false, className }: ItemPositionBadgeProps) {
+export function ItemPositionBadge({ position, kind, overlay = false, className }: ItemPositionBadgeProps) {
   const { t } = useTranslation("common");
   const deleted = position === null;
   const label = deleted ? t("deleted") : t(`item_position_${kind}`, { position });
@@ -21,8 +20,7 @@ export function ItemPositionBadge({ position, kind, overlay = false, active = fa
       aria-label={label}
       className={cn(
         "num inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-sm px-1 text-xs leading-none font-semibold",
-        overlay && "absolute top-0.5 left-0.5 bg-background/85 text-foreground",
-        !overlay && (active ? "bg-primary text-primary-foreground" : "bg-muted text-subtle-foreground"),
+        overlay ? "absolute top-0.5 left-0.5 bg-background/85 text-foreground" : "bg-muted text-subtle-foreground",
         deleted && "font-normal text-muted-foreground",
         className,
       )}

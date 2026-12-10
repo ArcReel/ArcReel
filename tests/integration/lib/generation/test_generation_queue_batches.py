@@ -1,14 +1,12 @@
 """Durable database behavior for generation batches."""
 
-from __future__ import annotations
-
 import asyncio
 
 import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import BatchTask, GenerationBatch
 from lib.db.models.user import User
 from lib.generation.generation_batch import (
@@ -16,14 +14,18 @@ from lib.generation.generation_batch import (
     GenerationBatchRequestedItem,
     GenerationBatchRequestSnapshot,
 )
-from lib.generation.generation_queue import ActiveTaskRequestConflict, GenerationBatchNotFound, GenerationQueue
+from lib.generation.generation_queue import (
+    ActiveTaskRequestConflict,
+    GenerationBatchNotFound,
+    GenerationQueue,
+    cleanup_fresh_generation_batch,
+)
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationItemResult,
     GenerationItemState,
     GenerationProblem,
     GenerationSelectionMode,
-    GenerationSkippedItem,
 )
 
 
@@ -75,6 +77,7 @@ async def test_deduped_task_keeps_original_owner_and_belongs_to_both_batches(
         source="mcp",
     )
     first = await _enqueue(batch_queue, first_batch, "E1S01")
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=first_batch)
 
     second_batch = await batch_queue.create_generation_batch(
         project_name="demo",
@@ -84,6 +87,7 @@ async def test_deduped_task_keeps_original_owner_and_belongs_to_both_batches(
         source="mcp",
     )
     second = await _enqueue(batch_queue, second_batch, "E1S01")
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=second_batch)
 
     assert second == {**first, "deduped": True, "existing_task_id": first["task_id"]}
     task = await batch_queue.get_task(first["task_id"])
@@ -217,6 +221,7 @@ async def test_one_paid_task_can_project_to_every_requested_unit(
         batch_id=batch_id,
         batch_unit_ids=("E1S01", "E1S02"),
     )
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
 
     submitted = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
 
@@ -248,73 +253,6 @@ async def test_one_paid_task_can_project_to_every_requested_unit(
     assert terminal.generation_result.succeeded == ["E1S01"]
     assert terminal.generation_result.failed == ["E1S02"]
     assert terminal.generation_result.items[1].task_state.value == "succeeded"
-
-
-async def test_all_reusable_submission_still_creates_a_terminal_batch(
-    batch_queue: GenerationQueue,
-) -> None:
-    batch_id = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=GenerationBatchRequestSnapshot(
-            selection=GenerationSelectionMode.MISSING_ONLY,
-            requested=[],
-            skipped=[GenerationSkippedItem(unit_id="E1S01")],
-        ),
-        blocked=[],
-        source="mcp",
-    )
-
-    submitted = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-
-    assert submitted.done is True
-    assert [item.unit_id for item in submitted.skipped] == ["E1S01"]
-    assert submitted.generation_result is not None
-    assert [item.unit_id for item in submitted.generation_result.skipped] == ["E1S01"]
-
-
-async def test_terminal_batch_reobserves_artifact_currency_instead_of_echoing_admission(
-    batch_queue: GenerationQueue,
-) -> None:
-    key = ArtifactKey.episode_storyboard(1, "E1S01")
-    batch_id = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=GenerationBatchRequestSnapshot(
-            selection=GenerationSelectionMode.MISSING_ONLY,
-            requested=[
-                GenerationBatchRequestedItem(
-                    unit_id="E1S01",
-                    artifact_key=key.encode(),
-                    artifact_path="storyboards/old.png",
-                    artifact_status=ArtifactStatus.MISSING,
-                )
-            ],
-        ),
-        blocked=[],
-        source="mcp",
-    )
-    task = await _enqueue(batch_queue, batch_id, "E1S01")
-    assert await batch_queue.claim_next_task("image") is not None
-    await batch_queue.mark_task_succeeded(task["task_id"], {"file_path": "storyboards/current.png"})
-
-    class _Resolver:
-        def compare(self, observed_key: ArtifactKey, *, artifact_path: str | None = None):
-            assert observed_key == key
-            assert artifact_path == "storyboards/current.png"
-            return ArtifactComparison(status=ArtifactStatus.STALE, artifact_path="storyboards/current.png")
-
-    without_resolver = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-    with_resolver = await batch_queue.get_generation_batch(
-        project_name="demo",
-        batch_id=batch_id,
-        resolver=_Resolver(),
-    )
-
-    assert without_resolver.generation_result is not None
-    assert without_resolver.generation_result.items[0].artifact_status is None
-    assert with_resolver.generation_result is not None
-    assert with_resolver.generation_result.items[0].artifact_status is ArtifactStatus.STALE
 
 
 async def test_batch_membership_rejects_another_project_or_unrequested_unit(
@@ -445,27 +383,60 @@ async def test_text_dedup_rejects_different_request_facts(batch_queue: Generatio
         )
 
 
-async def test_unassociated_requested_member_is_a_durable_enqueue_failure(
+async def test_interrupted_submission_with_enqueued_members_settles_and_reaches_terminal(
     batch_queue: GenerationQueue,
 ) -> None:
+    """提交中途被中断（如用户停止内嵌轮次）时，已入队成员的批次不再永久停在 submitting。"""
+    batch_id = await batch_queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=_snapshot("E1S01", "E1S02"),
+        blocked=[],
+        source="embedded",
+    )
+    task = await _enqueue(batch_queue, batch_id, "E1S01")
+
+    await cleanup_fresh_generation_batch(
+        batch_queue,
+        project_name="demo",
+        batch_id=batch_id,
+        user_id=DEFAULT_USER_ID,
+        failure=asyncio.CancelledError(),
+    )
+
+    settled = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+    assert settled.submission_state == "submitted"
+    assert settled.done is False
+    assert await batch_queue.claim_next_task("image") is not None
+    await batch_queue.mark_task_succeeded(task["task_id"], {"file_path": "storyboards/E1S01.png"})
+
+    terminal = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+    assert terminal.done is True
+    assert [(member.unit_id, member.status) for member in terminal.members] == [
+        ("E1S01", "succeeded"),
+        ("E1S02", "failed"),
+    ]
+
+
+async def test_interrupted_submission_without_members_is_deleted(batch_queue: GenerationQueue) -> None:
     batch_id = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="generate_storyboards",
         requested=_snapshot("E1S01"),
         blocked=[],
-        source="mcp",
+        source="embedded",
     )
 
-    terminal = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
+    await cleanup_fresh_generation_batch(
+        batch_queue,
+        project_name="demo",
+        batch_id=batch_id,
+        user_id=DEFAULT_USER_ID,
+        failure=asyncio.CancelledError(),
+    )
 
-    assert terminal.done is True
-    assert terminal.counts.failed == 1
-    assert terminal.members[0].problem is not None
-    assert terminal.members[0].problem.code == "generation_enqueue_failed"
-    assert terminal.generation_result is not None
-    assert terminal.generation_result.requested == ["E1S01"]
-    assert terminal.generation_result.failed == ["E1S01"]
-    assert terminal.generation_result.items[0].task_state.value == "not_queued"
+    with pytest.raises(GenerationBatchNotFound):
+        await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
 
 
 async def test_batch_cancel_cancels_queued_members_and_leaves_running_members_to_finish(
@@ -488,6 +459,7 @@ async def test_batch_cancel_cancels_queued_members_and_leaves_running_members_to
     assert claimed["task_id"] == finished["task_id"]
     await batch_queue.mark_task_succeeded(finished["task_id"], {})
     queued = await _enqueue(batch_queue, batch_id, "queued")
+    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
 
     active = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
     assert active.done is False

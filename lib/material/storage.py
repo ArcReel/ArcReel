@@ -15,8 +15,6 @@
 受管快照桶内由版本管理器先行校验。远端内容版本的读取（取回、校验与使用保护）经 ``lib.material.work_files``。
 """
 
-from __future__ import annotations
-
 import re
 import shutil
 import uuid

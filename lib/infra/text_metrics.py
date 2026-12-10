@@ -14,8 +14,6 @@
 - 接口稳定:加新语言时只新增分支,不破调用方。
 """
 
-from __future__ import annotations
-
 import re
 
 _ZH_UNIT_PATTERN = re.compile("[㐀-鿿豈-﫿　-〿＀-￯𠀀-𲎯]")

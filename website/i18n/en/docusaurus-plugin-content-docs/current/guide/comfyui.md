@@ -25,7 +25,7 @@ ArcReel talks to ComfyUI over HTTP and nothing else. Assets are uploaded through
 
 Under Settings → Providers, add a custom provider, choose the `comfyui` protocol, and enter a base URL reachable from the ArcReel server. Leave the API key blank if ComfyUI requires no authentication. If a reverse proxy handles authentication, follow its configuration.
 
-The connectivity check requests `/system_stats`, with `Authorization: Bearer` when an API key is set. A proxy requiring a custom header or query parameter can block that check. Use the endpoint's [Request Preview and Connection Test](#test) to verify the authentication in the endpoint definition.
+Test Connection (free read-only probe) requests `/system_stats`, with `Authorization: Bearer` when an API key is set. A proxy requiring a custom header or query parameter can block that check. Use the endpoint's [Request Preview and Trial Run](#test) to verify the authentication in the endpoint definition.
 
 ComfyUI providers have no model discovery. After importing a workflow, add a model under the provider and choose that endpoint.
 
@@ -38,7 +38,7 @@ ComfyUI's export menu has two entries, and only one of them works here:
 
 Import steps:
 
-1. In Settings → Call Endpoints, import the API workflow JSON.
+1. In Settings → Call Endpoints (the **Advanced / Developer** group at the bottom of the settings sidebar), import the API workflow JSON.
 2. Give the endpoint a descriptive name and confirm whether its media type is image or video.
 3. Review the detected node bindings (see section 3).
 4. Confirm the positive prompt and output node. Both require a target, and two semantic bindings cannot occupy the same field.
@@ -137,12 +137,12 @@ If a branch to be removed reaches the output chain, the request fails with `comf
 
 ArcReel sends the prompt body as written. Use a language and prompt style supported by the model. ArcReel handles `Avoid:` lines separately. With a negative-prompt binding, the exclusions are appended to the node's existing text. Without the binding, ArcReel sends only the prompt body.
 
-## 6. Preview and Connection Test {#test}
+## 6. Preview and Trial Run {#test}
 
 The endpoint detail page offers two test cards that share the same parameters, credentials, and assets — change any of them in between and the two cards no longer describe the same thing:
 
 - **Request Preview** renders the workflow, authentication, and conversions that would be sent to `/prompt`, without contacting ComfyUI. Credentials are masked, and asset fields show a placeholder description rather than the reference name a real upload would return.
-- **Connection Test** is offered for both video and image endpoints. It really uploads assets, submits the workflow, polls execution, and downloads the artifact, so it **occupies the ComfyUI queue and GPU**. Use the preview first to check nodes, dimensions, frame count, seed, and which nodes this request removes.
+- **Trial Run** is offered for both video and image endpoints. It really uploads assets, submits the workflow, polls execution, and downloads the artifact, so it **occupies the ComfyUI queue and GPU**. Use the preview first to check nodes, dimensions, frame count, seed, and which nodes this request removes.
 
 Test runs appear in the ComfyUI queue as `endpoint-test-…`, with a random suffix so repeated tests of the same endpoint do not overwrite each other's uploads. When a run is canceled or times out, ArcReel makes a best-effort attempt to stop it remotely: newer ComfyUI versions support cancellation by job ID; on older ones ArcReel inspects the queue, drops the item if it is still pending, and interrupts execution only after confirming this job is the one currently running — `/interrupt` ignores ids, and guessing wrong would stop someone else's work. A network failure can prevent the remote stop, so check the ComfyUI queue after cancelling.
 
@@ -178,6 +178,6 @@ If a task reports multiple outputs but keeps only one, that is the current chann
 
 ## 9. Cost and Execution Time {#cost}
 
-The ComfyUI provider multiplier defaults to 0, so generation and connection tests record a reference cost of 0. Usage Records still show the number of calls and execution time.
+The ComfyUI provider multiplier defaults to 0, so metered generation and trial runs record a reference cost of 0. Usage Records still show the number of calls and execution time.
 
-To track an estimated cost, set a nonzero provider multiplier and review the catalog entry and price in [Model Settings](./providers.md#model-settings). A call without a matching unit price shows as Unpriced. Account for electricity, GPU time, and queueing separately when running ComfyUI yourself.
+To track an estimated cost for metered calls, set a nonzero provider multiplier (ensuring the product of the provider and model multipliers is nonzero) and review the catalog entry and price in [Model Settings](./providers.md#model-settings). When the product of the provider and model multipliers is 0, a metered call records 0 even without a matching unit price; when the product is nonzero and no unit price matches, it shows as Unpriced. Subscription calls always calculate API-equivalent estimates from catalog list prices at fixed multiplier 1 regardless of provider or model multipliers (including 0), showing "Included in plan" and never marked Unpriced. Account for electricity, GPU time, and queueing separately when running ComfyUI yourself.

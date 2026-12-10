@@ -5,8 +5,6 @@ delivery choice, generate subtitle timing, mix audio, submit provider work, or
 own a second stale store beside :mod:`lib.artifacts.artifact_manifest`.
 """
 
-from __future__ import annotations
-
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass

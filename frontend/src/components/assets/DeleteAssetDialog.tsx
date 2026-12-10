@@ -14,7 +14,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { errMsg } from "@/utils/async";
-import type { Asset } from "@/types/asset";
+import type { Asset } from "@/types/assets/asset";
 
 export function DeleteAssetDialog({
   asset,

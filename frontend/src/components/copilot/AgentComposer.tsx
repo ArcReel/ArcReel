@@ -23,13 +23,13 @@ import {
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal } from "@/types";
+import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
 import { turnImageAttachments, turnPlainText } from "./chat/utils";
 import { QueuedMessageTray } from "./QueuedMessageTray";
-import { SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
+import { isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
 
 export interface AgentComposerHandle {
   send: () => void;
@@ -40,6 +40,8 @@ interface AgentComposerProps {
   disabled: boolean;
   running: boolean;
   sending: boolean;
+  supportsInterrupt?: boolean;
+  supportsQueueWithdrawal?: boolean;
   placeholder: string;
   hidden?: boolean;
   onSend: (text: string, images?: AttachedImage[]) => Promise<boolean>;
@@ -50,14 +52,22 @@ interface AgentComposerProps {
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
 }
 
-function findSlashToken(value: string, cursor: number): { pos: number; filter: string } | null {
+interface SlashToken {
+  pos: number;
+  end: number;
+  filter: string;
+}
+
+function findSlashToken(value: string, cursor: number, skills: readonly SkillInfo[]): SlashToken | null {
   const before = value.slice(0, cursor);
   const pos = before.lastIndexOf("/");
   if (pos < 0) return null;
   const atBoundary = pos === 0 || /\s/.test(before[pos - 1]);
   const filter = before.slice(pos + 1);
-  if (!atBoundary || /\s/.test(filter)) return null;
-  return { pos, filter };
+  if (!atBoundary || /^\s|[\r\n]/.test(filter)) return null;
+  if (isCommittedSlashCommand(filter, skills)) return null;
+  const suffix = value.slice(cursor).match(/^\S* ?/);
+  return { pos, end: cursor + (suffix?.[0].length ?? 0), filter };
 }
 
 function withoutSubmittedText(current: string, submitted: string): string {
@@ -73,6 +83,8 @@ export function AgentComposer({
   disabled,
   running,
   sending,
+  supportsInterrupt = true,
+  supportsQueueWithdrawal = true,
   placeholder,
   hidden,
   onSend,
@@ -92,12 +104,16 @@ export function AgentComposer({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const [slash, setSlash] = useState<{ pos: number; filter: string } | null>(null);
+  const [slash, setSlash] = useState<SlashToken | null>(null);
   const [slashActive, setSlashActive] = useState<string | undefined>();
   const [slashListId, setSlashListId] = useState<string | undefined>();
   const [slashActiveId, setSlashActiveId] = useState<string | undefined>();
   const slashSkills = useSlashCommands(slash?.filter ?? null);
   const slashOpen = slashSkills.length > 0;
+  const closeSlash = useCallback(() => {
+    setSlash(null);
+    setSlashActive(undefined);
+  }, []);
   const handleSlashIds = useCallback((listId: string | undefined, activeId: string | undefined) => {
     setSlashListId(listId);
     setSlashActiveId(activeId);
@@ -118,19 +134,27 @@ export function AgentComposer({
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
   const contextUsage = useAssistantStore((s) => s.contextUsage);
   const switchingConfig = useAssistantStore((s) => s.switchingConfig);
-  const credentialMissing = Boolean(sessionConfig?.credential_missing);
+  const connectionMissing = Boolean(sessionConfig?.connection_missing);
+  const accountChanged = Boolean(sessionConfig?.account_changed);
   const switchBlocked = disabled || running || hasQueuedMessages;
   const switchDisabled = switchBlocked || switchingConfig;
   const attachDisabled = disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
   const hasContent = text.trim().length > 0 || images.length > 0;
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
-  const canSend = !disabled && !switchingConfig && !credentialMissing && !isReading && hasContent && !tooManyImages;
+  const canSend =
+    !disabled &&
+    !switchingConfig &&
+    !connectionMissing &&
+    !accountChanged &&
+    !isReading &&
+    hasContent &&
+    !tooManyImages;
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
   const send = useCallback(() => {
     if (!canSend) return;
     invalidatePendingTranscodes();
-    setSlash(null);
+    closeSlash();
     const submittedText = text;
     const submittedImages = images;
     voidCall(
@@ -140,7 +164,7 @@ export function AgentComposer({
         removeImages(submittedImages.map((image) => image.id));
       }),
     );
-  }, [canSend, images, invalidatePendingTranscodes, onSend, removeImages, text]);
+  }, [canSend, closeSlash, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
@@ -148,13 +172,13 @@ export function AgentComposer({
     return useAssistantStore.subscribe((state, prev) => {
       if (!state.input || state.input === prev.input) return;
       setText(state.input);
-      setSlash(null);
+      closeSlash();
       void Promise.resolve().then(() => {
         useAssistantStore.getState().setInput("");
       });
       requestAnimationFrame(() => textareaRef.current?.focus());
     });
-  }, []);
+  }, [closeSlash]);
 
   useEffect(() => {
     const appendAll = (appends: ContentBlock[][]) => {
@@ -177,15 +201,12 @@ export function AgentComposer({
   const selectSlashCommand = useCallback(
     (command: string) => {
       if (slash) {
-        const rest = text.slice(slash.pos);
-        const tokenEnd = rest.search(/\s/);
-        const after = tokenEnd >= 0 ? text.slice(slash.pos + tokenEnd).trimStart() : "";
-        setText(`${text.slice(0, slash.pos)}${command} ${after}`);
+        setText(`${text.slice(0, slash.pos)}${command} ${text.slice(slash.end)}`);
       }
-      setSlash(null);
+      closeSlash();
       textareaRef.current?.focus();
     },
-    [slash, text],
+    [closeSlash, slash, text],
   );
 
   const moveSlashActive = (step: number) => {
@@ -209,7 +230,7 @@ export function AgentComposer({
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setSlash(null);
+        closeSlash();
         return;
       }
     }
@@ -222,9 +243,9 @@ export function AgentComposer({
   const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = event.target.value;
     setText(value);
-    const token = findSlashToken(value, event.target.selectionStart ?? value.length);
+    const token = findSlashToken(value, event.target.selectionStart ?? value.length, useAssistantStore.getState().skills);
     setSlash(token);
-    if (!token) setSlashActive(undefined);
+    if (!token || token.filter !== slash?.filter) setSlashActive(undefined);
   };
 
   const handlePaste = (event: React.ClipboardEvent) => {
@@ -262,21 +283,27 @@ export function AgentComposer({
         onSendNow={onSendQueuedNow}
         questionPending={Boolean(hidden)}
         editDisabled={sending}
+        supportsQueueWithdrawal={supportsQueueWithdrawal}
       />
       <div hidden={hidden}>
-        {credentialMissing && (
-          <div className="mb-2" data-testid="agent-credential-missing-banner">
+        {connectionMissing && (
+          <div className="mb-2" data-testid="agent-connection-missing-banner">
             <InlineWarning
-              message={t("agent_credential_missing_banner")}
+              message={t("agent_connection_missing_banner")}
               action={
                 switchDisabled
                   ? undefined
                   : {
-                      label: t("agent_credential_missing_action"),
+                      label: t("agent_connection_missing_action"),
                       onClick: () => setPickerOpen(true),
                     }
               }
             />
+          </div>
+        )}
+        {accountChanged && !connectionMissing && (
+          <div className="mb-2" data-testid="agent-account-changed-banner">
+            <InlineWarning message={t("agent_account_changed_banner")} />
           </div>
         )}
         {(attachError || tooManyImages) && (
@@ -333,7 +360,7 @@ export function AgentComposer({
                 composingRef.current = false;
               }}
               onPaste={handlePaste}
-              onBlur={() => setSlash(null)}
+              onBlur={closeSlash}
               placeholder={placeholder}
               aria-label={t("assistant_input")}
               aria-autocomplete="list"
@@ -371,7 +398,7 @@ export function AgentComposer({
                 <Button size="icon-sm" className="ml-auto shrink-0" disabled aria-label={t("send_message_pending")}>
                   <Loader2 aria-hidden className="animate-spin" />
                 </Button>
-              ) : running && !hasContent ? (
+              ) : running && !hasContent && supportsInterrupt ? (
                 <Button variant="outline" size="icon-sm" className="ml-auto shrink-0" onClick={onInterrupt} aria-label={t("stop_session")}>
                   <Square aria-hidden />
                 </Button>
@@ -404,7 +431,7 @@ export function AgentComposer({
           active={slashActive}
           onActiveChange={setSlashActive}
           onSelect={selectSlashCommand}
-          onClose={() => setSlash(null)}
+          onClose={closeSlash}
           onIdsChange={handleSlashIds}
         />
       </div>

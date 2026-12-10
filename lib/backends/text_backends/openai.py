@@ -1,11 +1,9 @@
 """OpenAI Chat Completions 异步流式文本驱动。"""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import AsyncGenerator
 
-import httpx
+import httpx2
 from openai import APIStatusError
 
 from lib.backends.openai_shared import create_openai_client
@@ -58,7 +56,7 @@ class OpenAITextBackend:
             api_key=api_key,
             base_url=base_url,
             transport_layer=transport_layer,
-            timeout=httpx.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
+            timeout=httpx2.Timeout(None, connect=CONNECT_TIMEOUT, pool=CONNECT_TIMEOUT),
         )
         self._provider_name = provider_name
         self._endpoint = endpoint

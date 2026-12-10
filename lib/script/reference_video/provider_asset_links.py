@@ -7,8 +7,6 @@
 核对只产生阻断问题，不改变请求投影的其余事实，也不进入产物时效依据。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
@@ -48,7 +46,7 @@ async def _sources(project_path: Path, assets: Sequence[ResolvedReferenceAsset])
     images = [(asset.path, str(asset.reference.name)) for asset in assets]
     try:
         return await asyncio.to_thread(reference_image_sources, project_path, images)
-    except (OSError, PathTraversalError):
+    except OSError, PathTraversalError:
         return None
 
 

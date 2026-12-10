@@ -8,8 +8,6 @@
 前端据此不弹通知、不触发聚焦跳转，只用来重拉任务列表与受影响的画布数据。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Iterable
 from typing import Any

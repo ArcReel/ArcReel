@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 
+import { CopyButton } from "@/components/shared/CopyButton";
 import { EpisodeItemRefView } from "@/components/shared/episode-item/EpisodeItemRef";
 import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
   ThumbnailPreviewGroup,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { cn } from "cn";
 
 import { providerSettingsPath } from "@/app-routes";
@@ -17,9 +18,10 @@ import { Button } from "@/components/ui/button";
 import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-tip";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { UsageRecordDetail } from "@/types";
-import { formatCurrencyAmount } from "@/utils/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatShortDateTime } from "@/utils/date-format";
-import { itemIdsInEpisodeText } from "@/utils/episode-display";
+import { isPositionedItemId } from "@/utils/episode-item";
+import { itemIdWithinEpisode, itemIdsInEpisodeText } from "@/utils/episode-display";
 import {
   COMFYUI_EXPECTED_SUFFIXES,
   MEDIA_META,
@@ -317,7 +319,14 @@ export function UsageRecordDetailModal({
   }
   const retryAfter = detail?.error_params?.retry_after_seconds;
   const failureStatus = detail?.error_params?.status;
+  const providerErrorCode = detail?.error_params?.error_code;
   const purpose = purposeKey(detail?.purpose ?? null);
+  const segmentId = detail?.segment_id;
+  const unresolved = segmentId && (
+    detail.segment_ref
+      ? detail.segment_ref.item_position === null && isPositionedItemId(segmentId)
+      : itemIdWithinEpisode(segmentId) !== segmentId
+  );
   const target = detail ? targetParts(detail.segment_id, detail.segment_ref ?? null, detail.purpose, t) : null;
 
   return (
@@ -372,6 +381,12 @@ export function UsageRecordDetailModal({
         <DialogBody>
           <ThumbnailPreviewGroup side="top">
             <div className="flex flex-col gap-4">
+            {unresolved && (
+              <div className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+                <span className="min-w-0 break-all">{t("dashboard:usage_target_unresolved", { id: segmentId })}</span>
+                <CopyButton text={segmentId} label={t("dashboard:usage_target_copy_id")} />
+              </div>
+            )}
             {loading && <p className="text-sm text-muted-foreground">{t("common:loading")}</p>}
             {failed && <p className="text-sm text-destructive">{t("dashboard:usage_load_failed")}</p>}
 
@@ -397,6 +412,9 @@ export function UsageRecordDetailModal({
                       )}
                       {typeof failureStatus === "number" && (
                         <Field label={t("dashboard:usage_field_http_status")} value={failureStatus} />
+                      )}
+                      {typeof providerErrorCode === "string" && (
+                        <Field label={t("dashboard:usage_field_provider_error_code")} value={providerErrorCode} />
                       )}
                     </div>
                   </Group>
@@ -460,7 +478,27 @@ export function UsageRecordDetailModal({
                 )}
 
                 <Group title={t("dashboard:usage_col_cost")}>
-                  {detail.cost_amount === null ? (
+                  {detail.billing_mode === "subscription" ? (
+                    <>
+                      <p className="text-xl text-foreground">{t("dashboard:usage_cost_subscription_included")}</p>
+                      {detail.api_equivalent_cost != null && (
+                        <Field
+                          label={t("dashboard:usage_subscription_api_equivalent")}
+                          value={
+                            <>
+                              {formatCurrencyAmount(detail.currency, detail.api_equivalent_cost, {
+                                maximumFractionDigits: 4,
+                              })}
+                              <span className="ml-1 text-muted-foreground">{detail.currency}</span>
+                            </>
+                          }
+                        />
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {t("dashboard:usage_subscription_equivalent_disclaimer")}
+                      </p>
+                    </>
+                  ) : detail.cost_amount === null ? (
                     <>
                       <p className="text-xl text-foreground">{t("dashboard:usage_cost_unpriced")}</p>
                       <Field

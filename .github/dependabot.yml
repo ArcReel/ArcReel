@@ -25,6 +25,8 @@ updates:
           - "version-update:semver-major"
           - "version-update:semver-minor"
           - "version-update:semver-patch"
+      - dependency-name: "packaging"
+        versions: [">=26"]
     groups:
       fastapi-stack:
         patterns:
@@ -49,12 +51,10 @@ updates:
       ai-sdks:
         patterns:
           - "anthropic"
-          - "claude-agent-sdk"
           - "grpcio"
           - "mcp"
           - "google-genai"
           - "openai"
-          - "volcengine-python-sdk*"
           - "xai-sdk"
         update-types:
           - "minor"
@@ -63,6 +63,7 @@ updates:
         patterns:
           - "pyjwt"
           - "pwdlib*"
+          - "cryptography"
         update-types:
           - "minor"
           - "patch"
@@ -92,7 +93,7 @@ updates:
           - "PyYAML"
           - "boto3"
           - "botocore"
-          - "httpx"
+          - "httpx2"
           - "jsonpath-rfc9535"
           - "jsonschema"
           - "packaging"
@@ -114,10 +115,8 @@ updates:
           - "pre-commit"
           - "python-docx"
           - "import-linter"
-          - "respx"
           - "blockbuster"
           - "time-machine"
-          - "tree-sitter*"
         update-types:
           - "minor"
           - "patch"

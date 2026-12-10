@@ -49,6 +49,7 @@ export interface StepAct {
   key: string;
   label: string;
   kind: "agent" | "ai" | "nav" | "danger";
+  emphasis?: "primary" | "secondary";
   intent: StepIntent;
   disabledReason?: string | null;
 }
@@ -80,6 +81,7 @@ export interface NextStepView {
   actionType: WorkflowNextAction["type"];
   title: string;
   detail: string | null;
+  actionHint: string | null;
   instruction: StepInstruction | null;
   primary: StepAct[];
   alternatives: StepAct[];
@@ -450,11 +452,18 @@ function editActs(facts: Facts, ctx: StepListContext): StepAct[] {
   const { t } = ctx;
   const refusal = refusalReason(t, facts.plan.status.operations.create_edit_timeline);
   return [
-    agentAct(t, t("workflow:agent_prefill_create_edit_timeline", { episodeRef: ctx.episodeRef }), t("workflow:act_agent_edit"), refusal),
+    agentAct(
+      t,
+      t("workflow:agent_prefill_create_edit_timeline", { episodeRef: ctx.episodeRef }),
+      t("workflow:act_agent_edit"),
+      refusal,
+      "primary",
+    ),
     {
       key: "create-edit-timeline",
       label: t("workflow:act_create_edit_timeline"),
       kind: "ai",
+      emphasis: "secondary",
       intent: { type: "create_edit_timeline" },
       disabledReason: refusal,
     },
@@ -603,11 +612,18 @@ function ownerRow(facts: Facts, rows: StepRowView[], action: WorkflowNextAction)
   }
 }
 
-function agentAct(t: TFunction, text: string, label?: string, disabledReason?: string | null): StepAct {
+function agentAct(
+  t: TFunction,
+  text: string,
+  label?: string,
+  disabledReason?: string | null,
+  emphasis: "primary" | "secondary" = "primary",
+): StepAct {
   return {
     key: "agent",
     label: label ?? t("workflow:act_agent"),
     kind: "agent",
+    emphasis,
     intent: { type: "agent", text },
     disabledReason,
   };
@@ -618,6 +634,7 @@ function adScriptAct(t: TFunction, disabledReason?: string | null): StepAct {
     key: "ai-generate-script",
     label: t("dashboard:ad_script_generate"),
     kind: "ai",
+    emphasis: "secondary",
     intent: { type: "generate_ad_script" },
     disabledReason,
   };
@@ -637,6 +654,7 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
     actionType: action.type,
     title: t(`workflow:next_title_${action.type}`, { defaultValue: t(`workflow:action_${action.type}`, { defaultValue: t("workflow:action_unknown") }) }),
     detail: null as string | null,
+    actionHint: null as string | null,
     instruction: null as StepInstruction | null,
     primary: [] as StepAct[],
     alternatives: [] as StepAct[],
@@ -663,34 +681,41 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
       return {
         ...base,
         detail: t("workflow:next_detail_prepare_script_plan"),
-        primary: [goPlanScriptAct(t)],
+        primary: [{ ...goPlanScriptAct(t), emphasis: "primary" }],
         alternatives,
       };
     case "start_blank_script":
       return {
         ...base,
         detail: t(`workflow:next_detail_start_blank_script_${facts.unitWordKey}`),
-        primary: [blankScriptAct(t)],
+        primary: [{ ...blankScriptAct(t), emphasis: "primary" }],
         alternatives,
       };
     case "provide_episode_source":
       return {
         ...base,
         detail: t("workflow:next_detail_provide_episode_source"),
-        primary: [provideSourceAct(t)],
+        primary: [{ ...provideSourceAct(t), emphasis: "primary" }],
       };
     case "confirm_script_plan":
       return {
         ...base,
         detail: t("workflow:next_detail_confirm_script_plan"),
         primary: [
-          { key: "go-confirm", label: t("workflow:act_go_confirm"), kind: "nav", intent: { type: "show_surface", surface: "script_plan" } },
+          {
+            key: "go-confirm",
+            label: t("workflow:act_go_confirm"),
+            kind: "nav",
+            emphasis: "primary",
+            intent: { type: "show_surface", surface: "script_plan" },
+          },
         ],
       };
     case "generate_script":
       return {
         ...base,
         detail: t("workflow:next_detail_generate_script"),
+        actionHint: t("workflow:action_hint_ai_and_agent"),
         instruction: { initial: "", persist: null },
         primary: [agentAct(t, t("workflow:agent_prefill_generate_script", { episodeRef })), adScriptAct(t)],
         alternatives,
@@ -701,6 +726,7 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
         ...base,
         title: t("workflow:next_title_generate_script"),
         detail: t("workflow:next_detail_generate_script"),
+        actionHint: t("workflow:action_hint_ai_and_agent"),
         primary: [
           agentAct(t, t("workflow:agent_prefill_generate_script", { episodeRef }), undefined, reason),
           adScriptAct(t, reason),
@@ -719,20 +745,34 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
         ...base,
         title: t(`workflow:next_title_add_script_items_${facts.unitWordKey}`),
         detail: t(`workflow:next_detail_add_script_items_${facts.unitWordKey}`),
+        actionHint: t("workflow:action_hint_agent_only"),
         primary: [agentAct(t, t(`workflow:agent_prefill_add_script_items_${facts.unitWordKey}`, { episodeRef }))],
         alternatives,
       };
     case "author_prompts": {
       const pending = content.pending_authoring_ids.length;
       const primary: StepAct[] = [
-        { key: "agent", label: t("workflow:act_agent"), kind: "agent", intent: { type: "author_prompts_to_agent" } },
+        {
+          key: "agent",
+          label: t("workflow:act_agent"),
+          kind: "agent",
+          emphasis: "primary",
+          intent: { type: "author_prompts_to_agent" },
+        },
       ];
       if (ctx.canAuthorPrompts) {
-        primary.push({ key: "author", label: t("workflow:act_author_prompts"), kind: "ai", intent: { type: "author_prompts" } });
+        primary.push({
+          key: "author",
+          label: t("workflow:act_author_prompts"),
+          kind: "ai",
+          emphasis: "secondary",
+          intent: { type: "author_prompts" },
+        });
       }
       return {
         ...base,
         detail: t("workflow:next_detail_author_prompts", { count: pending }),
+        actionHint: ctx.canAuthorPrompts ? t("workflow:action_hint_ai_and_agent") : t("workflow:action_hint_agent_only"),
         instruction: { initial: ctx.savedPromptInstructions, persist: "prompt_authoring" },
         primary,
       };
@@ -749,7 +789,13 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
         ),
       ];
       if (first && ctx.canViewUnit) {
-        primary.push({ key: "view", label: t("workflow:act_view_unit", { id: ctx.itemLabel(first) }), kind: "nav", intent: { type: "view_unit", unitId: first } });
+        primary.push({
+          key: "view",
+          label: t("workflow:act_view_unit", { id: ctx.itemLabel(first) }),
+          kind: "nav",
+          emphasis: "secondary",
+          intent: { type: "view_unit", unitId: first },
+        });
       }
       return {
         ...base,
@@ -757,6 +803,7 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
           count,
           ids: formatNameList(action.requested_ids.map(ctx.itemLabel), ctx.lang),
         }),
+        actionHint: t("workflow:action_hint_agent_only"),
         primary,
       };
     }
@@ -764,26 +811,28 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
       return {
         ...base,
         detail: t("workflow:next_detail_patch_episode_script"),
+        actionHint: t("workflow:action_hint_agent_only"),
         primary: [agentAct(t, t("workflow:agent_prefill_patch_episode_script", { episodeRef }))],
       };
     case "generate_asset_sheets":
       return {
         ...base,
         detail: t("workflow:next_detail_generate_asset_sheets", { count, names: formatNameList(action.requested_ids, ctx.lang) }),
+        actionHint: t("workflow:action_hint_batch_and_agent"),
         primary: [
-          agentAct(t, t("workflow:agent_prefill_generate_asset_sheets", { episodeRef })),
           {
             key: "batch",
             label: t("workflow:act_asset_batch", { count }),
             kind: "ai",
+            emphasis: "primary",
             intent: { type: "asset_batch", episodeId: ctx.episodeId },
           },
+          agentAct(t, t("workflow:agent_prefill_generate_asset_sheets", { episodeRef }), undefined, null, "secondary"),
         ],
       };
     case "generate_storyboards":
     case "generate_grid":
     case "generate_videos": {
-      const primary = [agentAct(t, t(`workflow:agent_prefill_${action.type}`, { episodeRef }))];
       const batchKind: StoryboardBatchKind | null =
         facts.plan.status.project.generation_mode === "reference_video"
           ? null
@@ -792,17 +841,25 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
             : action.type === "generate_videos"
               ? "videos"
               : null;
-      if (batchKind) {
-        primary.push({
-          key: "batch",
-          label: t(batchKind === "storyboards" ? "dashboard:batch_generate_storyboards" : "dashboard:batch_generate_videos"),
-          kind: "ai",
-          intent: { type: "storyboard_batch", episodeId: ctx.episodeId, kind: batchKind },
-        });
-      }
+      const primary: StepAct[] = batchKind
+        ? [
+            {
+              key: "batch",
+              label: t(
+                batchKind === "storyboards" ? "workflow:act_storyboard_batch" : "workflow:act_video_batch",
+                { count },
+              ),
+              kind: "ai",
+              emphasis: "primary",
+              intent: { type: "storyboard_batch", episodeId: ctx.episodeId, kind: batchKind },
+            },
+            agentAct(t, t(`workflow:agent_prefill_${action.type}`, { episodeRef }), undefined, null, "secondary"),
+          ]
+        : [agentAct(t, t(`workflow:agent_prefill_${action.type}`, { episodeRef }), undefined, null, "primary")];
       return {
         ...base,
         detail: t(`workflow:next_detail_${action.type}`, { count }),
+        actionHint: batchKind ? t("workflow:action_hint_batch_and_agent") : t("workflow:action_hint_agent_only"),
         primary,
         hint: unsheetedAssetsHint(facts, ctx, action.type),
       };
@@ -811,6 +868,7 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
       return {
         ...base,
         detail: t("workflow:next_detail_create_edit_timeline"),
+        actionHint: t("workflow:action_hint_edit_and_agent"),
         instruction: { initial: "", persist: null },
         primary: editActs(facts, ctx),
         alternatives:
@@ -829,6 +887,7 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
               key: "view-planning",
               label: t("workflow:act_view_planning_progress"),
               kind: "nav",
+              emphasis: "primary",
               intent: { type: "route", path: episodesViewPath() },
             },
           ],
@@ -839,21 +898,37 @@ function buildNext(facts: Facts, rows: StepRowView[], ctx: StepListContext): Nex
       return {
         ...base,
         primary: [
-          { key: "settings", label: t("workflow:act_configure_default_model"), kind: "nav", intent: { type: "route", path: `~${settingsSectionPath("default-models")}` } },
+          {
+            key: "settings",
+            label: t("workflow:act_configure_default_model"),
+            kind: "nav",
+            emphasis: "primary",
+            intent: { type: "route", path: `~${settingsSectionPath("default-models")}` },
+          },
         ],
       };
     case "configure_provider":
       return {
         ...base,
         primary: [
-          { key: "settings", label: t("workflow:act_open_settings"), kind: "nav", intent: { type: "route", path: `~${ROUTE_APP_SETTINGS}` } },
+          {
+            key: "settings",
+            label: t("workflow:act_open_settings"),
+            kind: "nav",
+            emphasis: "primary",
+            intent: { type: "route", path: `~${ROUTE_APP_SETTINGS}` },
+          },
         ],
       };
     case "confirm_request_duration":
       return base;
     default:
       return ADMISSION_ACTIONS.has(action.type)
-        ? { ...base, primary: [agentAct(t, t("workflow:agent_prefill_admission", { episodeRef }))] }
+        ? {
+            ...base,
+            actionHint: t("workflow:action_hint_agent_only"),
+            primary: [agentAct(t, t("workflow:agent_prefill_admission", { episodeRef }))],
+          }
         : base;
   }
 }

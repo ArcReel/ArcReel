@@ -1,0 +1,11 @@
+# 纯机械格式化或全仓清理提交列表，用于在 `git blame` 与 GitHub Blame 视图中隐藏噪声提交。
+#
+# 本地启用方式：
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+#
+# 维护约定：
+#   - 仅登记已在 `main` 分支最终落地的完整 40 位 commit SHA，避免登记合入前因 rebase/squash 失效的 SHA。
+#   - 每条 SHA 上方用一行注释写明对应的 issue/PR 与清理内容。
+
+# #4385 / PR #4397：全仓清理 `from __future__ import annotations`
+585bc2a3945feaf37fdf372dfdb0fdcb1a2d7b00

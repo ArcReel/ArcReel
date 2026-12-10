@@ -1,14 +1,11 @@
 """统一外部图片取图租约 ORM model（覆盖对象存储直签、对象存储中转与实例公网单文件回源）。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import DateTime, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, TimestampMixin
-from lib.db.models.object_storage import MAX_BUCKET_LENGTH
 
 
 class ExternalImageLease(TimestampMixin, Base):
@@ -39,29 +36,29 @@ class ExternalImageLease(TimestampMixin, Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    lease_id: Mapped[str] = mapped_column(String(64), nullable=False)
-    holder_kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    holder_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    holder_key: Mapped[str] = mapped_column(String(160), nullable=False)
-    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
-    mode: Mapped[str] = mapped_column(String(16), nullable=False)
-    content_version_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    content_digest: Mapped[str] = mapped_column(String(64), nullable=False)
-    file_ext: Mapped[str] = mapped_column(String(16), nullable=False)
-    content_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    lease_id: Mapped[str] = mapped_column(String, nullable=False)
+    holder_kind: Mapped[str] = mapped_column(String, nullable=False)
+    holder_id: Mapped[str] = mapped_column(String, nullable=False)
+    holder_key: Mapped[str] = mapped_column(String, nullable=False)
+    purpose: Mapped[str] = mapped_column(String, nullable=False)
+    mode: Mapped[str] = mapped_column(String, nullable=False)
+    content_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    content_digest: Mapped[str] = mapped_column(String, nullable=False)
+    file_ext: Mapped[str] = mapped_column(String, nullable=False)
+    content_type: Mapped[str] = mapped_column(String, nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     connection_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    bucket: Mapped[str | None] = mapped_column(String(MAX_BUCKET_LENGTH), nullable=True)
+    bucket: Mapped[str | None] = mapped_column(String, nullable=True)
     object_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     relay_object_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    local_relpath: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    token_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    state: Mapped[str] = mapped_column(String(16), nullable=False, default="preparing")
+    local_relpath: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
+    state: Mapped[str] = mapped_column(String, nullable=False, default="preparing")
     signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cleanup_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_error: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     cleaned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -34,7 +34,7 @@ async def seeded_lifespan(app):
         for resource_id in ("first", "second"):
             row = await worker.queue.enqueue_task(
                 project_name="demo",
-                task_type="render_video",
+                task_type="render_final_cut",
                 media_type="render",
                 resource_id=resource_id,
                 provider_id="render",

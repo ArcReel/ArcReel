@@ -18,7 +18,7 @@ import { BatchAdmissionSummary } from "@/components/workflow/BatchAdmissionSumma
 import { EpisodeItemRef } from "@/components/shared/episode-item/EpisodeItemRef";
 import { hasReferenceOverflow } from "./batch-outcome";
 import { errMsg } from "@/utils/async";
-import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
+import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
 import type { ReferenceBatchPreview } from "@/types";
 
 export type ReferenceBatchSkipReason = "has_video" | "local_write";

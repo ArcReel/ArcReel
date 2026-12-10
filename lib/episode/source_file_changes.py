@@ -23,8 +23,6 @@
 写源文、账本、派生集文件与快照在同一把项目锁内完成，失败时整体撤销。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import logging
@@ -581,7 +579,7 @@ def accept_external_source_change(
         path = pm.get_project_path(project_name) / "source" / filename
         try:
             return _text_digest(normalize_source_text(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             return ""
 
     operation = {"action": "accept_external", "file": filename, "text": current_digest()}

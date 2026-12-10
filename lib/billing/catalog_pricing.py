@@ -10,8 +10,6 @@
 - Agent 会话：模型名按 Agent 凭证档位的条目绑定或名字对应条目，倍率只有 Agent 凭证倍率一级（docs/adr/0102）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 from lib.billing.metering import Cost, Usage, price_requests
@@ -32,6 +30,8 @@ def price_builtin_call(
     media_type: str,
     requests: Sequence[Usage],
     provider_multiplier: float,
+    model_multiplier: float | None = None,
+    entry_binding: str | None = None,
     estimate: bool = False,
 ) -> Cost:
     """一次内置供应商调用的参考费用。
@@ -39,8 +39,22 @@ def price_builtin_call(
     ``requests`` 是这次调用所含各次供应商请求的用量，各自落上下文档、单独计价后相加；``estimate`` 的含义见
     :func:`lib.billing.metering.price_usage`。
     """
+    current_entry = catalog.provider_model_entry(provider, model, media_type) if entry_binding else None
+    current_ref = current_entry.key.ref if current_entry is not None else None
+    if entry_binding and current_ref != entry_binding:
+        return price_custom_call(
+            model=model,
+            media_type=media_type,
+            requests=requests,
+            entry_binding=entry_binding,
+            provider_multiplier=provider_multiplier,
+            model_multiplier=1.0 if model_multiplier is None else model_multiplier,
+            estimate=estimate,
+        )
     target = catalog.provider_model_price(provider, model, media_type)
-    multiplier = provider_multiplier * (target.multiplier if target is not None else 1.0)
+    if model_multiplier is None:
+        model_multiplier = target.multiplier if target is not None else 1.0
+    multiplier = provider_multiplier * model_multiplier
     return price_requests(
         target.price if target is not None else None,
         requests,

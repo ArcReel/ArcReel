@@ -1,15 +1,14 @@
 [project]
 name = "arcreel"
 # managed by release-please — do not bump manually
-version = "0.39.0"
+version = "0.40.0"
 description = "AI video generation workspace"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
-    "claude-agent-sdk>=0.2.177",
-    "fastapi>=0.138.2",
-    "starlette>=1.8.0",
-    "google-genai>=2.34.0",
+    "fastapi>=0.165.0",
+    "starlette>=1.10.0",
+    "google-genai>=3.6.0",
     "Pillow>=12.1.1",
     "pydantic>=2.12.5",
     "pydantic-core>=2.46.4",
@@ -18,13 +17,13 @@ dependencies = [
     "python-multipart>=0.0.22",
     "uvicorn>=0.41.0",
     "pyjwt>=2.12.1",
-    "sqlalchemy[asyncio]>=2.0.48",
+    "cryptography>=51.0.0",
+    "sqlalchemy[asyncio]>=2.1.0",
     "aiosqlite>=0.22.1",
     "asyncpg>=0.31.0",
     "alembic>=1.18.4",
-    "pwdlib[argon2]>=0.3.0",
-    "volcengine-python-sdk[ark]>=5.0.17",
-    "openai>=2.30.0",
+    "pwdlib[argon2]>=0.4.0",
+    "openai>=3.57.0",
     "xai-sdk>=1.20.0",
     "pyjianyingdraft>=0.3.0",
     "charset-normalizer>=3.4.6",
@@ -32,20 +31,20 @@ dependencies = [
     "mammoth>=1.12.0",
     "beautifulsoup4>=4.14.3",
     "lxml>=6.1.0",
-    "packaging>=24.0",
+    "packaging>=25.0",
     "portalocker>=2.10.1",
     "pdf-oxide>=0.3.46",
     "socksio>=1.0.0",
-    "mcp>=1.29.0,<2",
+    "mcp>=2.3.0",
     "jsonschema>=4.26.0",
-    "httpx>=0.28.1",
+    "httpx2>=2.12.0",
     "grpcio>=1.83.0",
     "numpy>=2.5.2",
     "jinja2>=3.1.6",
     "arcreel-market-core",
     "arcreel-catalog-core",
-    "imageio-ffmpeg>=0.6.0",
-    "anthropic>=0.125.0,<1",
+    "imageio-ffmpeg>=0.8.0",
+    "anthropic>=2.0.0",
     "boto3>=1.44.13",
     "botocore>=1.44.13",
 ]
@@ -62,14 +61,11 @@ dev = [
     "import-linter>=2.13",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",
-    "respx>=0.22.0",
     "deptry>=0.24.0",
     "pytest-testmon>=2.2.0",
     "blockbuster>=1.5.29",
     "anyio>=4.14.2",
     "time-machine>=3.6.0",
-    "tree-sitter-language-pack==0.13.0",
-    "tree-sitter>=0.25,<0.27",
     "hypothesis>=6.170.17",
     "coverage>=7.15.4",
     "psutil>=7.2.2",
@@ -126,9 +122,6 @@ exclude_lines = [
 root_packages = ["lib", "server", "arcreel_market_core", "arcreel_catalog_core"]
 include_external_packages = true
 
-# ignore_imports 是存量违规的 baseline，逐条掐的是**违规链的终端边**而非首跳，这样中间模块
-# （project_manager / usage_repo 等）后续新增的反向依赖仍会被契约拦下。
-# 新增条目前先确认该边无法就地清零；清零一条即删一行。
 [[tool.importlinter.contracts]]
 name = "lib.config / lib.backends.*_backends / lib.custom_provider / lib.market 分层契约"
 type = "layers"
@@ -140,14 +133,6 @@ layers = [
     "config",
 ]
 containers = ["lib"]
-ignore_imports = [
-    "lib.billing.multipliers -> lib.custom_provider",
-    "lib.billing.multipliers -> lib.custom_provider.discovery_formats",
-    "lib.db.repositories.usage_repo -> lib.custom_provider",
-    "lib.db.repositories.custom_provider_repo -> lib.custom_provider",
-    "lib.db.repositories.custom_provider_repo -> lib.custom_provider.endpoints",
-    "lib.db.models.custom_provider -> lib.custom_provider",
-]
 
 [[tool.importlinter.contracts]]
 name = "内置端点查询与预填不依赖装配或端点实现"
@@ -186,7 +171,7 @@ type = "forbidden"
 source_modules = ["lib.capabilities"]
 forbidden_modules = [
     "lib.video_runtime", "lib.backends", "lib.config", "lib.db", "lib.generation", "lib.custom_provider", "server",
-    "sqlalchemy", "httpx", "requests", "aiohttp",
+    "sqlalchemy", "httpx", "httpx2", "requests", "aiohttp",
 ]
 
 [[tool.importlinter.contracts]]
@@ -246,40 +231,24 @@ name = "Agent 工具集声明不依赖宿主 SDK"
 type = "forbidden"
 allow_indirect_imports = true
 source_modules = [
-    "server.agent_toolset.content_read",
-    "server.agent_toolset.declaration",
-    "server.agent_toolset.envelope",
-    "server.agent_toolset.episode_planning",
-    "server.agent_toolset.generation_batches",
-    "server.agent_toolset.global_asset_library",
-    "server.agent_toolset.grid_storyboards",
-    "server.agent_toolset.media_generation",
-    "server.agent_toolset.orientation",
-    "server.agent_toolset.project_assets",
-    "server.agent_toolset.project_entry",
-    "server.agent_toolset.repair_channel",
-    "server.agent_toolset.resource_versions",
-    "server.agent_toolset.script_authoring",
-    "server.agent_toolset.script_editing",
-    "server.agent_toolset.toolset",
-    "server.agent_toolset.video_review",
-    "server.agent_toolset.voice_samples",
-    "server.agent_toolset.workflow_completion",
-    "server.media_tools.assets",
-    "server.media_tools.context",
-    "server.media_tools.global_asset_library",
-    "server.media_tools.grid",
-    "server.media_tools.image_edits",
-    "server.media_tools.narration_audio",
-    "server.media_tools.project_assets",
-    "server.media_tools.resource_versions",
-    "server.media_tools.storyboards",
-    "server.media_tools.video_review",
-    "server.media_tools.videos",
-    "server.media_tools.voice_samples",
-    "server.tool_runtime",
+    "server.agent_toolset",
+    "server.http.episode_params",
+    "server.services",
 ]
-forbidden_modules = ["claude_agent_sdk", "mcp"]
+forbidden_modules = ["mcp", "anthropic", "openai", "claude_agent_sdk"]
+# 仅豁免远程 MCP 宿主适配器本身；其余工具声明与服务层包级全覆盖，新增模块不再漏网。
+ignore_imports = [
+    "server.agent_toolset.remote -> mcp",
+]
+
+[[tool.importlinter.contracts]]
+name = "服务端入口层与服务层分层契约（routers / agent_toolset / http → services）"
+type = "layers"
+containers = ["server"]
+layers = [
+    "routers : agent_toolset : http",
+    "services",
+]
 
 [tool.deptry]
 exclude = ["venv", "\\.venv", "\\.direnv", "\\.git", "setup\\.py", "\\.worktrees", "\\.claude/worktrees"]
@@ -290,19 +259,18 @@ DEP002 = [
     "aiosqlite",        # SQLAlchemy 的 sqlite+aiosqlite 异步驱动
     "asyncpg",          # SQLAlchemy 的 postgresql+asyncpg 异步驱动
     "python-multipart", # Starlette 解析 multipart/form-data 的后端
-    "socksio",          # httpx 的 SOCKS 代理传输后端
+    "socksio",
     "lxml",             # BeautifulSoup 的 lxml / lxml-xml 解析器后端
     "pytest-testmon",   # pytest 插件，经 entry point 加载；按改动选测试，用法见 docs/agents/testing.md
 ]
 DEP004 = [
     "psutil",
-    "anyio",          # 回归测试直接构造 httpx 所用的 anyio 取消域
+    "anyio",
     "pytest",
     "coverage",
     "hypothesis",
     "_pytest",        # pytest 的内部模块，根 conftest 复用其选择参数解析器
     "pytest_asyncio", # pytest 的 asyncio 插件，测试内直接用 @pytest_asyncio.fixture（本规则按模块名匹配）
-    "respx",
     "blockbuster",    # 事件循环阻塞检测，tests/blocking_guard 护栏的拦截点来源
     "time_machine",   # scripts/e2e_record_backend.py 的 --perturb 前移系统时钟，核对 e2e 替身与录制日期无关
 ]
@@ -323,10 +291,11 @@ preview = true
 explicit-preview-rules = true
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
-"os.O_NOFOLLOW".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径缺少 `O_NOFOLLOW` 时，打开后校验文件身份」"
-"os.O_DIRECTORY".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径缺少 `O_NOFOLLOW` 时，打开后校验文件身份」"
-"os.O_NONBLOCK".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径缺少 `O_NOFOLLOW` 时，打开后校验文件身份」"
+"os.O_NOFOLLOW".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
+"os.O_DIRECTORY".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
+"os.O_NONBLOCK".msg = "Windows 上不存在。用 getattr(os, \"<名>\", 0) 取值；不可信路径缺少 O_NOFOLLOW 时，见 docs/standards/backend.md「不可信路径、路由点段与外部目录删除的安全边界」"
 "asyncio.create_subprocess_shell".msg = "命令经 shell 解析，Windows 上行为不同且有注入风险。改用 asyncio.create_subprocess_exec 并传 list 参数"
+"__future__.annotations".msg = "Python 3.14+ 已由 PEP 649/749 原生支持延迟求值注解，无需导入 from __future__ import annotations"
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S108", "S607"]
@@ -363,7 +332,7 @@ exclude = [
 venvPath = "."
 venv = ".venv"
 extraPaths = ["."]
-pythonVersion = "3.12"
+pythonVersion = "3.14"
 pythonPlatform = "All"
 
 typeCheckingMode = "standard"
@@ -436,22 +405,4 @@ extraPaths = ["packages/arcreel-catalog-core/tests"]
 [[tool.basedpyright.executionEnvironments]]
 root = "alembic"
 # alembic 模板里的 `from alembic import context` 等运行期注入符号静态不可解析，此域不做闸门
-reportMissingImports = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "scripts"
-reportArgumentType = "none"
-reportReturnType = "none"
-reportAssignmentType = "none"
-reportOptionalMemberAccess = "none"
-reportOptionalSubscript = "none"
-reportOptionalCall = "none"
-reportOptionalOperand = "none"
-reportOptionalIterable = "none"
-reportOperatorIssue = "none"
-reportAttributeAccessIssue = "none"
-reportPossiblyUnboundVariable = "none"
-reportGeneralTypeIssues = "none"
-reportCallIssue = "none"
-reportIndexIssue = "none"
 reportMissingImports = "none"

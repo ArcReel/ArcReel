@@ -1,7 +1,5 @@
 """供应商模型的协议硬边界、能力覆盖与单次求值。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum

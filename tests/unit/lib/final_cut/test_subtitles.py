@@ -1,7 +1,5 @@
 """成片字幕的换行规则：中文按「可用宽度 ÷ 字号」显式换行，英文与越南语交给 libass。"""
 
-from __future__ import annotations
-
 from lib.final_cut.render_plan import output_profile_for_aspect_ratio
 from lib.final_cut.subtitles import BurnedSubtitle, ass_document, subtitle_layout, subtitle_lines, wrap_chinese
 

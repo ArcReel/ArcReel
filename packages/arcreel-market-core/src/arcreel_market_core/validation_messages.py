@@ -9,8 +9,6 @@
 完整的嵌套句子用 ``ValidationMessage``，渲染时都先按同一语言翻译再代入。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any

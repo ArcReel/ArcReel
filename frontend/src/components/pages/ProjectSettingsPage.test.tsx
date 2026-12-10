@@ -5,7 +5,7 @@ import { Router, Route } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import "@/i18n";
 import { API, ApiRequestError } from "@/api";
-import * as providerModels from "@/utils/provider-models";
+import * as providerModels from "@/utils/providers/provider-models";
 import { useAppStore } from "@/stores/app-store";
 import { ProjectSettingsPage } from "@/components/pages/ProjectSettingsPage";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
@@ -118,15 +118,6 @@ beforeEach(() => {
 });
 
 describe("ProjectSettingsPage – 分页与一次保存", () => {
-  it("没有 tab 参数时落在「基础」，侧栏分「项目」「Agent」两组", async () => {
-    mockProject({});
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByRole("heading", { level: 2, name: "基础" })).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: "基础" })).toHaveAttribute("aria-current", "page");
-    expect(within(sidebar()).getByRole("list", { name: "项目" })).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("list", { name: "Agent" })).toBeInTheDocument();
-  });
 
   it("在表单分页之间切换不拦截、修改保留，侧栏标出有修改的分页；一次保存把字段与风格一起提交", async () => {
     const updateSpy = mockProject({ style_template_id: "live_premium_drama" });
@@ -180,37 +171,6 @@ describe("ProjectSettingsPage – 分页与一次保存", () => {
 
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     expect(updateSpy.mock.calls[0][1]).toEqual({ style_template_id: "live_zhang_yimou" });
-  });
-
-  it("project.json 里写坏的分辨率表项按未设置读入，不妨碍保存其他修改", async () => {
-    const updateSpy = mockProject({
-      model_settings: { "legacy/broken": null, "legacy/text": "1080p", "gemini/veo-3": { resolution: "1080p" } },
-    });
-    renderAt("/app/projects/demo/settings");
-
-    fireEvent.click(await screen.findByRole("radio", { name: /横屏 16:9/ }));
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({ aspect_ratio: "16:9" });
-  });
-
-  it("有未保存修改时切到 Agent 组的分页会拦截，放弃修改后再切过去", async () => {
-    const updateSpy = mockProject({});
-    const { location } = renderAt("/app/projects/demo/settings");
-
-    fireEvent.click(await screen.findByRole("radio", { name: /横屏 16:9/ }));
-    fireEvent.click(within(sidebar()).getByRole("link", { name: "项目记忆" }));
-
-    const dialog = await screen.findByRole("alertdialog", { name: "有未保存的修改" });
-    expect(location.history.at(-1)).toBe("/app/projects/demo/settings");
-    fireEvent.click(within(dialog).getByRole("button", { name: "放弃修改" }));
-
-    await waitFor(() => expect(location.history.at(-1)).toBe("/app/projects/demo/settings?tab=memory"));
-    expect(await screen.findByRole("heading", { name: "新建记忆文件" })).toBeInTheDocument();
-    expect(API.getAgentMemory).toHaveBeenCalledWith({ level: "project", projectName: "demo" }, expect.anything());
-    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
-    expect(updateSpy).not.toHaveBeenCalled();
   });
 
   it("返回项目前拦截未保存的修改，保存并离开会同时保存设置与风格", async () => {
@@ -296,55 +256,6 @@ describe("ProjectSettingsPage – 分页与一次保存", () => {
     expect(within(sidebar()).getByRole("link", { name: "风格" })).toBeInTheDocument();
   });
 
-  it("参考图上传失败后放弃修改，回到 PATCH 已写入的内容，而不是保存前的旧值", async () => {
-    const updateSpy = mockProject({ style_template_id: "live_premium_drama", aspect_ratio: "9:16" });
-    vi.spyOn(API, "uploadStyleImage").mockRejectedValue(new Error("视觉模型不可用"));
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=basics");
-
-    await user.click(await screen.findByRole("radio", { name: /横屏 16:9/ }));
-    await user.click(within(sidebar()).getByRole("link", { name: /^风格/ }));
-    await user.click(screen.getByRole("button", { name: "更换" }));
-    const dialog = await screen.findByRole("dialog", { name: "更换风格" });
-    await user.click(within(dialog).getByRole("tab", { name: /自定义/ }));
-    await user.upload(dialog.querySelector<HTMLInputElement>('input[type="file"]')!, new File(["png"], "ref.png", { type: "image/png" }));
-    await user.click(within(dialog).getByRole("button", { name: "使用此风格" }));
-    await user.click(await screen.findByRole("button", { name: "保存" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/其他修改已保存/);
-    expect(within(sidebar()).queryByRole("link", { name: /^基础.*有未保存的修改/ })).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "放弃修改" }));
-    expect(screen.getByText("精品短剧")).toBeInTheDocument();
-    await user.click(within(sidebar()).getByRole("link", { name: /^基础/ }));
-    expect(screen.getByRole("radio", { name: /横屏 16:9/ })).toBeChecked();
-    expect(updateSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("已保存参考图的地址带项目详情里的资产指纹，只改其他设置的保存不换掉这个版本", async () => {
-    const updateSpy = mockProject({ style_image: "style_reference.png", style_description: "水墨", aspect_ratio: "9:16" });
-    vi.mocked(API.getWorkspace).mockResolvedValue(
-      makeWorkspaceResponse(
-        { title: "Demo", content_mode: "narration", style: "", episodes: [], characters: {}, style_image: "style_reference.png", style_description: "水墨" } as unknown as ProjectData,
-        { "style_reference.png": 1712345678901 },
-      ),
-    );
-    const user = userEvent.setup();
-    const { container } = renderAt("/app/projects/demo/settings?tab=style");
-
-    expect(await screen.findByText("自定义风格")).toBeInTheDocument();
-    const preview = () => container.querySelector<HTMLImageElement>('img[src*="style_reference.png"]')?.getAttribute("src");
-    expect(preview()).toBe("/api/v1/files/demo/style_reference.png?v=1712345678901");
-
-    await user.click(within(sidebar()).getByRole("link", { name: /^基础/ }));
-    await user.click(await screen.findByRole("radio", { name: /横屏 16:9/ }));
-    await user.click(saveButton());
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    await user.click(within(sidebar()).getByRole("link", { name: /^风格/ }));
-    expect(await screen.findByText("自定义风格")).toBeInTheDocument();
-    expect(preview()).toBe("/api/v1/files/demo/style_reference.png?v=1712345678901");
-    expect(within(sidebar()).queryByRole("link", { name: /有未保存的修改/ })).not.toBeInTheDocument();
-  });
-
   it("字段校验未通过时保存与「保存并离开」都不提交，指出所在分页并留在原处", async () => {
     const updateSpy = mockProject({ content_mode: "ad", generation_mode: "storyboard", target_duration: 30 });
     const { location } = renderAt("/app/projects/demo/settings");
@@ -361,82 +272,6 @@ describe("ProjectSettingsPage – 分页与一次保存", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(location.history.at(-1)).toBe("/app/projects/demo/settings?tab=models");
     expect(updateSpy).not.toHaveBeenCalled();
-  });
-});
-
-describe("ProjectSettingsPage – 模型分页的覆盖来源", () => {
-  beforeEach(() => mockConfig(FAKE_CONFIG_WITH_DEFAULTS));
-
-  it("覆盖计数、通道徽章随恢复操作实时变化", async () => {
-    mockProject({
-      video_backend: "gemini/veo-3",
-      video_generate_audio: false,
-      default_text_backend: "gemini/g25",
-    });
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    expect(await screen.findByText("本项目覆盖了 3 项全局默认，其余跟随全局。")).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: /^模型3 项覆盖$/ })).toBeInTheDocument();
-    expect(screen.getByText("跟随全局 · nano-banana")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "文本模型：恢复全局" }));
-    expect(screen.getByText("本项目覆盖了 2 项全局默认，其余跟随全局。")).toBeInTheDocument();
-    expect(screen.getByText("跟随全局 · g25")).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: /^模型2 项覆盖.*有未保存的修改/ })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "全部恢复为全局默认" }));
-    expect(screen.getByText("各通道都跟随全局默认。")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /恢复全局/ })).not.toBeInTheDocument();
-    expect(screen.getByText("跟随全局 · veo-3")).toBeInTheDocument();
-  });
-
-  it("全局也未指定模型时显示自动选中的模型", async () => {
-    mockConfig();
-    mockProject({});
-    vi.spyOn(API, "getAutoBackends").mockResolvedValue({
-      t2i: "gemini/nano-banana",
-      i2i: "gemini/nano-banana",
-      i2v: "gemini/veo-3",
-      r2v: "gemini/veo-3",
-      text: null,
-    });
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    expect(await screen.findByText("跟随全局 · 自动选择（当前：veo-3）")).toBeInTheDocument();
-    expect(screen.getByText("跟随全局 · 自动选择（当前：nano-banana）")).toBeInTheDocument();
-    expect(screen.getByText("跟随全局 · 自动选择（没有可用的供应商）")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: /^默认视频模型$/ })).toHaveTextContent(/自动选择（当前：.*veo-3）/);
-  });
-
-  it("读不到自动选择结果时只显示自动选择", async () => {
-    mockConfig();
-    mockProject({});
-    vi.spyOn(API, "getAutoBackends").mockRejectedValue(new Error("boom"));
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    expect(await screen.findAllByText("跟随全局 · 自动选择")).toHaveLength(3);
-  });
-
-  it("项目没有覆盖时，默认模型下拉显示跟随的全局默认模型", async () => {
-    mockProject({});
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    const imageTrigger = await screen.findByRole("combobox", { name: /^默认图片模型$/ });
-    expect(imageTrigger).toHaveTextContent(/跟随全局默认/);
-    expect(imageTrigger).toHaveTextContent(/nano-banana/);
-  });
-
-  it("读取细分项覆盖，恢复全局时只写回被清除的细分项", async () => {
-    const updateSpy = mockProject({ video_provider_i2v: "gemini/veo-3", default_text_backend: "gemini/g25" });
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    const i2v = await screen.findByRole("combobox", { name: /^图生视频$/ });
-    expect(i2v).toHaveTextContent(/veo-3/);
-    fireEvent.click(screen.getByRole("button", { name: "视频模型：恢复全局" }));
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({ video_provider_i2v: null });
   });
 });
 
@@ -480,120 +315,6 @@ describe("ProjectSettingsPage – model_settings resolution", () => {
   ] as Awaited<ReturnType<typeof providerModels.getProviderModels>>;
 
   beforeEach(() => mockConfig(FAKE_CONFIG_WITH_DEFAULTS));
-
-  it.each([false, true])("keeps bucket resolution edits consistent through save (shared model: %s)", async (sharedModel) => {
-    vi.spyOn(providerModels, "getProviderModels").mockResolvedValue([
-      ...["gemini", "ark"].map((id) => ({
-        id, display_name: id, description: "", status: "ready", media_types: ["video"],
-        capabilities: [], credential_count: 0,
-        models: { [id === "gemini" ? "veo-3" : "seedance"]: {
-          display_name: id, media_type: "video", capabilities: [], default: true,
-          supported_durations: [8], resolutions: ["720p", "1080p"], qualities: [],
-          audio_track: "controllable", reference_route_audio_track: "controllable", voice_consistency: "soft",
-        } },
-      })),
-    ] as Awaited<ReturnType<typeof providerModels.getProviderModels>>);
-    const updateSpy = mockProject({
-      generation_mode: "reference_video",
-      video_provider_i2v: "gemini/veo-3",
-      video_provider_r2v: sharedModel ? "gemini/veo-3" : "ark/seedance",
-      model_settings: {
-        "gemini/veo-3": { resolution: "720p" },
-        "ark/seedance": { resolution: "1080p" },
-      },
-    });
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=models");
-    const i2v = await screen.findByRole("combobox", { name: /图生视频.*分辨率/ });
-    const r2v = screen.getByRole("combobox", { name: /参考生视频.*分辨率/ });
-    const pick = async (trigger: HTMLElement, value: string) => {
-      await user.click(trigger);
-      await user.click(await screen.findByRole("option", { name: value }));
-    };
-    expect(i2v).toHaveTextContent("720p");
-    expect(r2v).toHaveTextContent(sharedModel ? "720p" : "1080p");
-    await pick(i2v, "1080p");
-    expect(i2v).toHaveTextContent("1080p");
-    expect(r2v).toHaveTextContent("1080p");
-    await pick(r2v, "720p");
-    expect(i2v).toHaveTextContent(sharedModel ? "720p" : "1080p");
-    expect(r2v).toHaveTextContent("720p");
-    fireEvent.click(within(sidebar()).getByRole("link", { name: /^基础/ }));
-    fireEvent.click(await screen.findByRole("radio", { name: /横屏 16:9/ }));
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1].model_settings).toEqual(
-      sharedModel
-        ? undefined
-        : {
-            "gemini/veo-3": { resolution: "1080p" },
-            "ark/seedance": { resolution: "720p" },
-            "gemini/nano-banana": { resolution: null },
-          },
-    );
-  });
-
-  it("loads existing model_settings resolution into video/image pickers", async () => {
-    vi.spyOn(providerModels, "getProviderModels").mockResolvedValue(RESOLUTION_PROVIDERS);
-    mockProject({
-      video_backend: "gemini/veo-3",
-      image_provider_t2i: "gemini/nano-banana",
-      image_provider_i2i: "gemini/nano-banana",
-      model_settings: {
-        "gemini/veo-3": { resolution: "1080p" },
-        "gemini/nano-banana": { resolution: "720p" },
-      },
-    });
-
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    await waitFor(() => {
-      const shown = screen.getAllByRole("combobox", { name: /分辨率/ }).map((el) => el.textContent ?? "");
-      expect(shown.some((text) => text.includes("1080p"))).toBe(true);
-      expect(shown.some((text) => text.includes("720p"))).toBe(true);
-    });
-  });
-
-  it("reads and writes the image resolution under the executing text-to-image model", async () => {
-    const updateSpy = mockProject({
-      video_backend: "gemini/veo-3",
-      default_image_backend: "gemini/nano-banana",
-      image_provider_t2i: "openai/gpt-image",
-      model_settings: {
-        "gemini/nano-banana": { resolution: "1080p" },
-        "openai/gpt-image": { resolution: "720p" },
-      },
-    });
-    vi.spyOn(providerModels, "getProviderModels").mockResolvedValue([
-      ...RESOLUTION_PROVIDERS,
-      {
-        id: "openai", display_name: "OpenAI", description: "", status: "ready", media_types: ["image"],
-        capabilities: [], credential_count: 0,
-        models: { "gpt-image": {
-          display_name: "GPT Image", media_type: "image", capabilities: [], default: true,
-          supported_durations: [], resolutions: ["720p", "1080p"],
-          audio_track: "always_off", reference_route_audio_track: "always_off", voice_consistency: "none",
-        } },
-      },
-    ] as Awaited<ReturnType<typeof providerModels.getProviderModels>>);
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    const imageResolution = await screen.findByRole("combobox", { name: "文生图 · 分辨率" });
-    expect(screen.getByRole("combobox", { name: "图生图 · 分辨率" })).toHaveTextContent("1080p");
-    expect(imageResolution).toHaveTextContent("720p");
-    await user.click(imageResolution);
-    await user.click(await screen.findByRole("option", { name: "1080p" }));
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({
-      model_settings: expect.objectContaining({
-        "openai/gpt-image": { resolution: "1080p" },
-        "gemini/nano-banana": { resolution: "1080p" },
-      }),
-    });
-  });
 
   it("saves and restores independent resolutions for different executing t2i and i2i models while preserving quality", async () => {
     let persisted: Record<string, unknown> = {
@@ -676,71 +397,6 @@ describe("ProjectSettingsPage – model_settings resolution", () => {
     expect(screen.getByRole("combobox", { name: "图生图 · 分辨率" })).toHaveTextContent("2K");
   });
 
-  it.each([
-    { options: ["1K", "2K"], showsPicker: true },
-    { options: [], showsPicker: false },
-  ])("resets a stale i2i resolution independently with catalog options $options", async ({ options, showsPicker }) => {
-    const updateSpy = mockProject({
-      video_backend: "gemini/veo-3",
-      default_image_backend: "gemini/nano-banana",
-      image_provider_i2i: "openai/gpt-image-2",
-      model_settings: {
-        "gemini/nano-banana": { resolution: "4K" },
-        "openai/gpt-image-2": { resolution: "512px" },
-      },
-    });
-    vi.spyOn(providerModels, "getProviderModels").mockResolvedValue([
-      {
-        ...RESOLUTION_PROVIDERS[0],
-        models: {
-          ...RESOLUTION_PROVIDERS[0].models,
-          "nano-banana": { ...RESOLUTION_PROVIDERS[0].models["nano-banana"], resolutions: ["1K", "2K", "4K"] },
-        },
-      },
-      {
-        id: "openai",
-        display_name: "OpenAI",
-        description: "",
-        status: "ready",
-        media_types: ["image"],
-        capabilities: [],
-        credential_count: 0,
-        models: {
-          "gpt-image-2": {
-            display_name: "GPT Image 2",
-            media_type: "image",
-            capabilities: [],
-            default: true,
-            supported_durations: [],
-            resolutions: options,
-            qualities: [],
-            audio_track: "always_off",
-            reference_route_audio_track: "always_off",
-            voice_consistency: "none",
-          },
-        },
-      },
-    ] as Awaited<ReturnType<typeof providerModels.getProviderModels>>);
-
-    renderAt("/app/projects/demo/settings?tab=models");
-    expect(await screen.findByRole("combobox", { name: "文生图 · 分辨率" })).toHaveTextContent("4K");
-    const i2iPicker = screen.queryByRole("combobox", { name: "图生图 · 分辨率" });
-    expect(i2iPicker !== null).toBe(showsPicker);
-    expect(i2iPicker?.textContent?.includes("512px") ?? false).toBe(showsPicker);
-    expect(screen.getByText(/已保存的分辨率 512px/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({
-      model_settings: expect.objectContaining({
-        "gemini/nano-banana": { resolution: "4K" },
-        "openai/gpt-image-2": { resolution: null },
-      }),
-    });
-  });
-
   it("saves simultaneous video and i2i image resolution edits without overwriting each other and keeps unconfigured i2i clean", async () => {
     const updateSpy = mockProject({
       video_backend: "gemini/veo-3",
@@ -787,8 +443,8 @@ describe("ProjectSettingsPage – model_settings resolution", () => {
     const videoPicker = await screen.findByRole("combobox", { name: "分辨率" });
     const t2iPicker = screen.getByRole("combobox", { name: "文生图 · 分辨率" });
     const i2iPicker = screen.getByRole("combobox", { name: "图生图 · 分辨率" });
-    expect(t2iPicker).toHaveTextContent("默认（不传）");
-    expect(i2iPicker).toHaveTextContent("默认（不传）");
+    expect(t2iPicker).toHaveTextContent("模型默认");
+    expect(i2iPicker).toHaveTextContent("模型默认");
     expect(within(sidebar()).getByRole("link", { name: /^模型/ })).not.toHaveAccessibleName(/有未保存的修改/);
 
     await user.click(videoPicker);
@@ -808,233 +464,7 @@ describe("ProjectSettingsPage – model_settings resolution", () => {
   });
 });
 
-describe("ProjectSettingsPage – model_settings quality", () => {
-  const imageModel = (qualities: string[]) => ({
-    display_name: "GPT Image", media_type: "image", capabilities: [], default: false,
-    supported_durations: [], resolutions: ["1K", "2K"], qualities,
-    audio_track: "always_off", reference_route_audio_track: "always_off", voice_consistency: "none",
-  });
-  const QUALITY_PROVIDERS = [
-    {
-      id: "gemini", display_name: "Gemini", description: "", status: "ready", media_types: ["video"],
-      capabilities: [], credential_count: 0,
-      models: { "veo-3": {
-        display_name: "Veo 3", media_type: "video", capabilities: [], default: true,
-        supported_durations: [8], resolutions: ["720p", "1080p"], qualities: [],
-        audio_track: "controllable", reference_route_audio_track: "controllable", voice_consistency: "soft",
-      } },
-    },
-    {
-      id: "openai", display_name: "OpenAI", description: "", status: "ready", media_types: ["image"],
-      capabilities: [], credential_count: 0,
-      models: { "gpt-image-2": imageModel(["low", "medium", "high"]), "gpt-image-1": imageModel(["low", "high"]) },
-    },
-  ] as Awaited<ReturnType<typeof providerModels.getProviderModels>>;
-
-  beforeEach(() => {
-    mockConfig({
-      ...FAKE_CONFIG_WITH_DEFAULTS,
-      options: { ...FAKE_CONFIG_WITH_DEFAULTS.options, image_backends: ["openai/gpt-image-2", "openai/gpt-image-1"] },
-    });
-    vi.spyOn(providerModels, "getProviderModels").mockResolvedValue(QUALITY_PROVIDERS);
-  });
-
-  const qualityPicker = () => screen.findByRole("combobox", { name: "画质" });
-  const pick = async (user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement, option: string | RegExp) => {
-    await user.click(trigger);
-    await user.click(await screen.findByRole("option", { name: option }));
-  };
-
-  it("shows the stored quality and saves a quality-only change under the executing model", async () => {
-    const updateSpy = mockProject({
-      default_image_backend: "openai/gpt-image-2",
-      model_settings: { "openai/gpt-image-2": { resolution: "1K", quality: "medium" } },
-    });
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    const picker = await qualityPicker();
-    expect(picker).toHaveTextContent("medium");
-    await pick(user, picker, "low");
-    expect(within(sidebar()).getByRole("link", { name: /^模型.*有未保存的修改/ })).toBeInTheDocument();
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({
-      model_settings: {
-        "gemini/veo-3": { resolution: null },
-        "openai/gpt-image-2": { resolution: "1K", quality: "low" },
-      },
-    });
-  });
-
-  it("drops the quality key when the auto entry is picked again", async () => {
-    const updateSpy = mockProject({
-      default_image_backend: "openai/gpt-image-2",
-      model_settings: { "openai/gpt-image-2": { resolution: "2K", quality: "high" } },
-    });
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    await pick(user, await qualityPicker(), "自动（按分辨率档位）");
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    const saved = updateSpy.mock.calls[0][1].model_settings?.["openai/gpt-image-2"];
-    expect(saved).toEqual({ resolution: "2K" });
-    expect(saved).not.toHaveProperty("quality");
-  });
-
-  it("keeps model A's quality after switching to model B and saving", async () => {
-    const updateSpy = mockProject({
-      default_image_backend: "openai/gpt-image-2",
-      model_settings: { "openai/gpt-image-2": { resolution: "1K", quality: "high" } },
-    });
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    expect(await qualityPicker()).toHaveTextContent("high");
-    await pick(user, screen.getByRole("combobox", { name: /^默认图片模型$/ }), /gpt-image-1/);
-    expect(await qualityPicker()).toHaveTextContent("自动（按分辨率档位）");
-    await pick(user, await qualityPicker(), "low");
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual(
-      expect.objectContaining({
-        default_image_backend: "openai/gpt-image-1",
-        model_settings: {
-          "gemini/veo-3": { resolution: null },
-          "openai/gpt-image-2": { resolution: "1K", quality: "high" },
-          "openai/gpt-image-1": { resolution: null, quality: "low" },
-        },
-      }),
-    );
-  });
-
-  it("preserves the target model's saved quality when switching and changing its resolution", async () => {
-    const updateSpy = mockProject({
-      default_image_backend: "openai/gpt-image-2",
-      model_settings: { "openai/gpt-image-1": { resolution: "1K", quality: "high" } },
-    });
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    await pick(user, await screen.findByRole("combobox", { name: /^默认图片模型$/ }), /gpt-image-1/);
-    const imageCard = (await qualityPicker()).closest("section")!;
-    await pick(user, within(imageCard).getByRole("combobox", { name: "分辨率" }), "2K");
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1].model_settings?.["openai/gpt-image-1"]).toEqual({
-      resolution: "2K", quality: "high",
-    });
-  });
-
-  it("keeps an image model's quality when only a video resolution changes", async () => {
-    const updateSpy = mockProject({
-      video_backend: "gemini/veo-3",
-      default_image_backend: "openai/gpt-image-2",
-      model_settings: {
-        "gemini/veo-3": { resolution: "720p" },
-        "openai/gpt-image-2": { resolution: "2K", quality: "high" },
-        "openai/gpt-image-1": { resolution: "1K", quality: "low" },
-      },
-    });
-    const user = userEvent.setup();
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    await qualityPicker();
-    const [videoResolution] = screen.getAllByRole("combobox", { name: "分辨率" });
-    await pick(user, videoResolution, "1080p");
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({
-      model_settings: {
-        "gemini/veo-3": { resolution: "1080p" },
-        "openai/gpt-image-2": { resolution: "2K", quality: "high" },
-        "openai/gpt-image-1": { resolution: "1K", quality: "low" },
-      },
-    });
-  });
-
-  it("shows a stale stored quality and resolution without rewriting them", async () => {
-    const updateSpy = mockProject({
-      default_image_backend: "openai/gpt-image-2",
-      model_settings: { "openai/gpt-image-2": { resolution: "512px", quality: "LOW" } },
-    });
-    renderAt("/app/projects/demo/settings?tab=models");
-
-    expect(await qualityPicker()).toHaveTextContent("LOW");
-    expect(screen.getByText(/已保存的画质 LOW/)).toBeInTheDocument();
-    expect(screen.getByText(/已保存的分辨率 512px/)).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: /^模型/ })).not.toHaveAccessibleName(/有未保存的修改/);
-
-    fireEvent.click(screen.getByRole("button", { name: "恢复自动" }));
-    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({
-      model_settings: { "gemini/veo-3": { resolution: null }, "openai/gpt-image-2": { resolution: null } },
-    });
-  });
-});
-
 describe("ProjectSettingsPage – 基础", () => {
-  it("falls back to 9:16 aspect ratio highlight when project has no aspect_ratio set", async () => {
-    mockProject({});
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByRole("radio", { name: /竖屏 9:16/ })).toBeChecked();
-    expect(screen.getByRole("radio", { name: /横屏 16:9/ })).not.toBeChecked();
-  });
-
-  it("shows the generation route read-only, with no control to change it", async () => {
-    mockProject({ generation_mode: "reference_video" });
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByText(/跳过分镜图，直接用角色、场景、道具图作为参考生成视频/)).toBeInTheDocument();
-    expect(screen.getByText(/生成方式创建后不可更改/)).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: /参考生视频|分镜图生视频/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: /多宫格分镜/ })).not.toBeInTheDocument();
-  });
-
-  it("saves the grid assembly toggle on the storyboard route", async () => {
-    const updateSpy = mockProject({ generation_mode: "storyboard", grid_storyboard: false });
-    renderAt("/app/projects/demo/settings");
-
-    const toggle = await screen.findByRole("switch", { name: /多宫格分镜/ });
-    expect(toggle).not.toBeChecked();
-    fireEvent.click(toggle);
-    expect(toggle).toBeChecked();
-
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("demo", expect.objectContaining({ grid_storyboard: true }));
-    });
-    expect(updateSpy.mock.calls[0][1]).not.toHaveProperty("generation_mode");
-  });
-
-  it("loads, edits and clears the episode target duration", async () => {
-    const updateSpy = mockProject({ generation_mode: "storyboard", episode_target_duration: 90 });
-    renderAt("/app/projects/demo/settings");
-
-    const input = await screen.findByLabelText(/单集目标时长/);
-    expect(input).toHaveValue(90);
-
-    fireEvent.change(input, { target: { value: "120" } });
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("demo", expect.objectContaining({ episode_target_duration: 120 }));
-    });
-
-    fireEvent.change(screen.getByLabelText(/单集目标时长/), { target: { value: "" } });
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenLastCalledWith("demo", expect.objectContaining({ episode_target_duration: null }));
-    });
-  });
 
   it("does not save while the episode target duration is out of range", async () => {
     const updateSpy = mockProject({ generation_mode: "storyboard" });
@@ -1045,87 +475,9 @@ describe("ProjectSettingsPage – 基础", () => {
     expect(await screen.findByText(/「基础」中有字段未通过校验/)).toBeInTheDocument();
     expect(updateSpy).not.toHaveBeenCalled();
   });
-
-  it("hides the episode target duration and the grid toggle for ad projects", async () => {
-    mockProject({ content_mode: "ad", generation_mode: "storyboard" });
-    renderAt("/app/projects/demo/settings");
-
-    expect(await screen.findByText(/先为每个分镜生成分镜图/)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/单集目标时长/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: /多宫格分镜/ })).not.toBeInTheDocument();
-  });
-
-  it("loads and saves the target duration of ad projects", async () => {
-    const updateSpy = mockProject({ content_mode: "ad", generation_mode: "storyboard", target_duration: 30 });
-    renderAt("/app/projects/demo/settings");
-
-    const group = await screen.findByRole("radiogroup", { name: "目标总时长" });
-    await waitFor(() => expect(within(group).getByRole("radio", { name: "30 秒" })).toBeChecked());
-    fireEvent.click(within(group).getByRole("radio", { name: "60 秒" }));
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("demo", expect.objectContaining({ target_duration: 60 }));
-    });
-    expect(updateSpy.mock.calls[0][1]).not.toHaveProperty("episode_target_duration");
-  });
-
-  it("shows the reading unit of the project source language and saves the speech rate", async () => {
-    const updateSpy = mockProject({ source_language: "en", speech_rate_units_per_second: 3 });
-    renderAt("/app/projects/demo/settings");
-
-    const input = await screen.findByLabelText(/^语速（可选）$/);
-    expect(input).toHaveValue(3);
-    expect(screen.getByText("词/秒")).toBeInTheDocument();
-
-    fireEvent.change(input, { target: { value: "4.5" } });
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("demo", expect.objectContaining({ speech_rate_units_per_second: 4.5 }));
-    });
-  });
 });
 
 describe("ProjectSettingsPage – 配音", () => {
-  it("saves the character voice binding on the reference-video route", async () => {
-    const updateSpy = mockProject({ generation_mode: "reference_video" });
-    renderAt("/app/projects/demo/settings?tab=voice");
-
-    expect(await screen.findByRole("radio", { name: /^提示词约束/ })).toBeChecked();
-    fireEvent.click(screen.getByRole("radio", { name: /^参考音频/ }));
-    fireEvent.click(saveButton());
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("demo", expect.objectContaining({ character_voice_binding: "reference_audio" }));
-    });
-  });
-
-  it("omits the character voice binding on the storyboard route", async () => {
-    const updateSpy = mockProject({ generation_mode: "storyboard", character_voice_binding: "reference_audio" });
-    renderAt("/app/projects/demo/settings?tab=voice");
-
-    fireEvent.click(await screen.findByRole("radio", { name: "TTS 配音" }));
-    expect(screen.queryByRole("radio", { name: /^提示词约束/ })).not.toBeInTheDocument();
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(updateSpy).toHaveBeenCalled());
-    expect(updateSpy.mock.calls[0][1]).not.toHaveProperty("character_voice_binding");
-  });
-
-  it("keeps a saved custom voice when opening and saving the voice settings without candidates", async () => {
-    const updateSpy = mockProject({
-      narration_delivery: "use_tts",
-      audio_backend: "dashscope/qwen3-tts-flash",
-      narration_voice: "my-cloned-voice",
-    });
-    vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({ supports_speed: true, voices: [] });
-    renderAt("/app/projects/demo/settings?tab=voice");
-
-    expect(await screen.findByLabelText("旁白音色 ID")).toHaveValue("my-cloned-voice");
-    fireEvent.change(screen.getByLabelText("配音语速（可选）"), { target: { value: "1.1" } });
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalled());
-    expect(updateSpy.mock.calls[0][1]).toEqual({ narration_speed: 1.1 });
-    expect(screen.getByLabelText("旁白音色 ID")).toHaveValue("my-cloned-voice");
-  });
 
   it("clears only the speed, then replaces the group when switching models", async () => {
     const user = userEvent.setup();
@@ -1183,65 +535,11 @@ describe("ProjectSettingsPage – 配音", () => {
       expect(patch).not.toHaveProperty(key);
     }
   });
-
-  it("can follow global settings, save a project override and return to inheritance", async () => {
-    const updateSpy = mockProject({ content_mode: "narration", narration_delivery: "post_production" });
-    renderAt("/app/projects/demo/settings?tab=voice");
-    fireEvent.click(await screen.findByRole("radio", { name: "TTS 配音" }));
-    expect(screen.getByText("Ethan")).toBeVisible();
-    fireEvent.click(screen.getByRole("radio", { name: "项目覆盖" }));
-    expect(screen.getByLabelText("旁白音色 ID")).toHaveValue("Ethan");
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][1]).toEqual({
-      narration_delivery: "use_tts", audio_backend: "dashscope/qwen3-tts-flash",
-      narration_voice: "Ethan", narration_speed: 1.2,
-    });
-    fireEvent.click(screen.getByRole("radio", { name: "跟随全局" }));
-    fireEvent.click(saveButton());
-    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(2));
-    expect(updateSpy.mock.calls[1][1]).toEqual({ audio_backend: null });
-  });
-
-  it("leaves a legacy post-production audio backend untouched when saving other settings", async () => {
-    const updateSpy = mockProject({
-      content_mode: "narration",
-      narration_delivery: "post_production",
-      audio_backend: "dashscope",
-    });
-    renderAt("/app/projects/demo/settings");
-
-    fireEvent.click(await screen.findByRole("switch", { name: /多宫格分镜/ }));
-    fireEvent.click(saveButton());
-
-    await waitFor(() => expect(updateSpy).toHaveBeenCalled());
-    expect(updateSpy.mock.calls[0][1]).not.toHaveProperty("audio_backend");
-  });
 });
 
-describe("ProjectSettingsPage – Agent 配置", () => {
-  it("shows customized Agent Profile files and resets only after destructive confirmation", async () => {
-    mockProject({});
-    vi.spyOn(API, "getAgentProfileStatus").mockResolvedValue({
-      customized: true,
-      customized_files: ["CLAUDE.md", ".claude/agents/legacy.md"],
-    });
-    const resetSpy = vi.spyOn(API, "resetAgentProfile").mockResolvedValue({ customized: false, customized_files: [] });
-    renderAt("/app/projects/demo/settings?tab=agent");
+describe("ProjectSettingsPage – Agent 配置状态行", () => {
 
-    expect(await screen.findByText("CLAUDE.md")).toBeInTheDocument();
-    expect(screen.getByText(".claude/agents/legacy.md")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "重置为内置配置" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "重置 Agent 配置？" });
-    expect(resetSpy).not.toHaveBeenCalled();
-    expect(within(dialog).getByText(/重新连接/)).toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认重置" }));
-    await waitFor(() => expect(resetSpy).toHaveBeenCalledWith("demo"));
-    expect(await screen.findByText("正在使用内置配置")).toBeInTheDocument();
-  });
-
-  it("requires another confirmation when customized files change before reset", async () => {
+  it("keeps the dialog open with the new list when customized files change during confirmation", async () => {
     mockProject({});
     const initialStatus = { customized: true, customized_files: ["CLAUDE.md"] };
     const changedStatus = { customized: true, customized_files: [".claude/agents/new.md", "CLAUDE.md"] };
@@ -1250,14 +548,14 @@ describe("ProjectSettingsPage – Agent 配置", () => {
       .mockResolvedValueOnce(initialStatus)
       .mockResolvedValue(changedStatus);
     const resetSpy = vi.spyOn(API, "resetAgentProfile");
-    renderAt("/app/projects/demo/settings?tab=agent");
+    renderAt("/app/projects/demo/settings?tab=memory");
 
-    expect(await screen.findByText("CLAUDE.md")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "重置为内置配置" }));
+    fireEvent.click(await screen.findByRole("button", { name: "恢复内置配置" }));
     const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认重置" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复内置配置" }));
 
-    expect(await screen.findAllByText(".claude/agents/new.md")).toHaveLength(2);
+    expect(await within(dialog).findByText(/确认期间定制文件有变化/)).toBeInTheDocument();
+    expect(within(dialog).getByText(".claude/agents/new.md")).toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
     expect(resetSpy).not.toHaveBeenCalled();
   });

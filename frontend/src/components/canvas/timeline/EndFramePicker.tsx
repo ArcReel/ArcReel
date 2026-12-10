@@ -9,7 +9,7 @@ import {
   ThumbnailHoverTrigger,
   ThumbnailPreviewGroup,
   useThumbnailPreviewFullscreen,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,7 +23,7 @@ import {
 import { cn } from "cn";
 import { useProjectsStore } from "@/stores/projects-store";
 import { getScriptItems, type EditorContentMode } from "@/utils/script-shape";
-import { stripScriptsPrefix } from "@/utils/task-target";
+import { stripScriptsPrefix } from "@/utils/tasks/task-target";
 import { itemPositionLabel } from "@/utils/episode-display";
 
 interface PickableImage {

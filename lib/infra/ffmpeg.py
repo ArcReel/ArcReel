@@ -5,13 +5,12 @@
 取用它；它不带 ffprobe，媒体探测见 :mod:`lib.infra.media_probe`。
 """
 
-from __future__ import annotations
-
-import functools
+import contextlib
 import importlib.resources
 import logging
 import subprocess
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -71,13 +70,64 @@ def inspect_bundled_ffmpeg(binaries_dir: Path, *, run_version: VersionRunner = _
     return FfmpegStatus(executable, lines[0].strip() if lines else None, None)
 
 
-@functools.cache
+class FfmpegRuntime:
+    """Owns the cached bundled-ffmpeg self-check result for one runtime lifecycle."""
+
+    def __init__(
+        self,
+        *,
+        binaries_dir: Path | Callable[[], Path] | None = None,
+        run_version: VersionRunner | None = None,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._binaries_dir = binaries_dir
+        self._run_version = run_version
+        self._status: FfmpegStatus | None = None
+
+    def status(self) -> FfmpegStatus:
+        with self._lock:
+            if self._status is None:
+                resolved_dir = (
+                    self._binaries_dir()
+                    if callable(self._binaries_dir)
+                    else self._binaries_dir
+                    if self._binaries_dir is not None
+                    else Path(str(importlib.resources.files(binaries)))
+                )
+                runner = _run_version if self._run_version is None else self._run_version
+                self._status = inspect_bundled_ffmpeg(resolved_dir, run_version=runner)
+            return self._status
+
+
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+
+_FFMPEG_RUNTIME_SLOT = "ffmpeg_runtime"
+
+
+def get_ffmpeg_runtime() -> FfmpegRuntime:
+    """Return the active :class:`FfmpegRuntime` container."""
+    return get_runtime_container(_FFMPEG_RUNTIME_SLOT, FfmpegRuntime)
+
+
+def set_ffmpeg_runtime(runtime: FfmpegRuntime) -> FfmpegRuntime:
+    """Install *runtime* as the active ffmpeg runtime and return the previous one."""
+    return set_runtime_container(_FFMPEG_RUNTIME_SLOT, runtime, FfmpegRuntime)
+
+
+@contextlib.contextmanager
+def bind_ffmpeg_runtime(runtime: FfmpegRuntime | None = None) -> Generator[FfmpegRuntime]:
+    """Bind an isolated :class:`FfmpegRuntime` for the duration of the block."""
+    next_runtime = runtime if runtime is not None else FfmpegRuntime()
+    with bind_runtime_containers({_FFMPEG_RUNTIME_SLOT: next_runtime}):
+        yield next_runtime
+
+
 def ffmpeg_status() -> FfmpegStatus:
-    """随包 ffmpeg 的自检结论；首次调用时自检一次，结论在进程内固定。
+    """随包 ffmpeg 的自检结论；首次调用时自检一次，结论在当前生命周期容器内固定。
 
     服务启动时先调用一次，之后的调用只读缓存；成片渲染据此报明不可用原因。
     """
-    return inspect_bundled_ffmpeg(Path(str(importlib.resources.files(binaries))))
+    return get_ffmpeg_runtime().status()
 
 
 def ffmpeg_executable() -> str:
@@ -109,8 +159,3 @@ def log_ffmpeg_status() -> FfmpegStatus:
     else:
         logger.warning("随包 ffmpeg 不可用：%s", status.unavailable_reason)
     return status
-
-
-def reset_for_tests() -> None:
-    """test helper —— 清除进程级自检缓存。"""
-    ffmpeg_status.cache_clear()

@@ -4,8 +4,6 @@
 ``parameters`` 时使用；所有能力档位均取自 ``target.snapshot``，不另起能力常量。
 """
 
-from __future__ import annotations
-
 import functools
 import io
 from collections.abc import Mapping

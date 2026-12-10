@@ -1,7 +1,5 @@
 """分镜首尾帧路径的费用估算集成测试。"""
 
-from __future__ import annotations
-
 from contextlib import asynccontextmanager
 
 import pytest

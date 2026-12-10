@@ -1,6 +1,6 @@
 """自定义供应商调用哪一个模型：请求的模型能否直接使用、默认模型的按桶解析 —— 默认回退与解析期能力闸共用一份过滤。
 
-默认模型是按任务类型桶分槽的：保存期的唯一性检查（``server/routers/custom_providers.py``
+默认模型是按任务类型桶分槽的：保存期的唯一性检查（``server/routers/providers/custom_providers.py``
 ``_check_unique_defaults``）按 image 能力集判互斥，t2i 与 i2i 各设一个默认是放行的，故
 「provider + media_type」只定位到一组候选行，挑哪一行须再带上桶。桶归属一律经
 ``lib.backends.generation_type_buckets.custom_model_buckets`` 判，不在此另写一份能力解读。
@@ -12,8 +12,6 @@
 条目（``lib.custom_provider.model_facts.model_entry``），条目已下线的模型不作默认、不进候选；显式引用了它就报下线错误，
 不回退到默认模型。
 """
-
-from __future__ import annotations
 
 from typing import TYPE_CHECKING
 

@@ -13,8 +13,6 @@
 - 与 Stage 2 外部图片 URL 直签（``GET=0, PUT=0``）的集成。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io
@@ -89,7 +87,7 @@ from lib.material.work_files import (
 from lib.project import deleted_projects
 from lib.project.file_view import list_file_view
 from lib.project.project_manager import ProjectManager
-from server.routers.projects import purge_deleted_project
+from server.routers.projects.projects import purge_deleted_project
 from server.services.project.project_retirement import restore_retired_project, retiring_project
 from tests.fakes import (
     bind_session_factory,
@@ -824,7 +822,7 @@ async def test_project_retirement_restore_and_permanent_delete_for_unversioned_m
     restored_dir = deleted_projects.move_out(layout, tombstone)
     assert restored_dir == layout.projects_dir / "demo"
     assert not tombstone_dir.exists()
-    await restore_retired_project(sessions, tombstone, restored_dir, sdk_config_dir=layout.root / "sdk")
+    await restore_retired_project(sessions, tombstone, restored_dir)
     refs_after_restore = await _all_formal_refs(sessions)
     assert ("demo", loc.content_id, REF_ACTIVE, loc.stored.key) in refs_after_restore
 

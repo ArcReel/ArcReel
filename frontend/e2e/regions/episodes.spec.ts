@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { FIXED_NOW } from "../support/recorded.ts";
@@ -353,7 +355,11 @@ defineRegionScenarios("分集视图", [
       await expectOnlyColumnsScroll(page);
       const text = await box(page.locator("[data-manuscript]"));
       expect(text.width).toBeLessThanOrEqual(641);
-      if (viewport(page).width === 1440) expect(text.width).toBeGreaterThan(600);
+      if (viewport(page).width === 1440) {
+        expect(text.width).toBeGreaterThan(440);
+        await page.getByRole("button", { name: "折叠侧栏" }).click();
+        await expect.poll(async () => (await box(page.locator("[data-manuscript]"))).width).toBeGreaterThan(600);
+      }
       const rail = await box(outline(page));
       expect(rail.width).toBeGreaterThanOrEqual(240);
       expect(rail.width).toBeLessThanOrEqual(300);
@@ -453,4 +459,4 @@ defineRegionScenarios("分集视图", [
       expect(column.width).toBeLessThanOrEqual(400);
     },
   },
-]);
+], { spec: "episodes.spec.ts" });

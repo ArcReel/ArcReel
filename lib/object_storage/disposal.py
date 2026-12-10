@@ -1,7 +1,5 @@
 """连接离开桶之前，按登记定位一次性删除或放弃对象，不扫描桶。"""
 
-from __future__ import annotations
-
 from collections import Counter
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -27,7 +25,7 @@ DISPOSAL_NETWORK_FAILURE_LIMIT = 3
 _OBJECT_STORAGE_CHANGED: LocalFailureCode = "object_storage_changed"
 
 
-def _ingest_links(connection_id: int) -> Select[tuple[int]]:
+def _ingest_links(connection_id: int) -> Select[int]:
     """仅筛选实际依赖该对象存储连接（旧桶）的未定论入库任务，绝不误伤走实例公网回源的租约。"""
     formal_ids = select(FormalObject.id).where(FormalObject.connection_id == connection_id)
     formal_holders = select(FormalObjectRef.project_name).where(FormalObjectRef.object_id.in_(formal_ids))

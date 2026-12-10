@@ -6,8 +6,6 @@
 异常原样上抛，调用方不得在半迁移的布局上继续遍历项目。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging
@@ -19,9 +17,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import NotNullable, or_, select, update
 
-from lib.agent.agent_session_store import AgentSessionEntry, AgentSessionSummary, make_project_key
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.api_call import ApiCall
 from lib.db.models.asset import Asset, AssetDerivative
@@ -38,7 +35,7 @@ class DataRootMigrationContext:
 
     layout: DataRootLayout
     session_factory: AsyncSessionFactory
-    sdk_config_dir: Path
+    sdk_config_dir: Path | None = None
 
 
 MigrationStep = Callable[[DataRootMigrationContext], Awaitable[None]]
@@ -124,84 +121,6 @@ async def _move_projects_into_projects_dir(context: DataRootMigrationContext) ->
         logger.info("数据根布局迁移：%d 个目录移入 %s：%s", len(moved), projects_dir, ", ".join(moved))
 
 
-def _rename_sdk_session_dir(sdk_projects_dir: Path, legacy_key: str, current_key: str) -> None:
-    """SDK 本地会话目录按新键改名；尽力而为，失败只告警。"""
-    legacy_dir = sdk_projects_dir / legacy_key
-    target = sdk_projects_dir / current_key
-    try:
-        if not legacy_dir.is_dir():
-            return
-        if target.exists():
-            logger.warning("数据根布局迁移：SDK 会话目录 %s 已存在，%s 保持原样", target, legacy_dir)
-            return
-        legacy_dir.rename(target)
-    except OSError:
-        logger.warning("数据根布局迁移：SDK 会话目录 %s 改名失败", legacy_dir, exc_info=True)
-
-
-def _moved_project_names(projects_dir: Path) -> set[str]:
-    """``projects/`` 下的项目名：名字合法的目录，加上目录交换中间目录所属的项目（人工改回后成为该项目）。"""
-    names: set[str] = set()
-    for entry in projects_dir.iterdir():
-        if _is_project_named_dir(entry):
-            names.add(entry.name)
-        elif _is_project_swap_dir(entry):
-            names.add(rollback_project_name(entry.name) or staging_project_name(entry.name) or "")
-    names.discard("")
-    return names
-
-
-async def _rewrite_session_store_keys(context: DataRootMigrationContext) -> None:
-    """项目挪进 ``projects/`` 后，Agent 会话存储里按旧项目目录派生的键改写为按新目录派生的键。
-
-    会话存储键由项目目录的绝对路径派生（ADR 0029）。只改写仍在旧键下的记录；新键下已有同一
-    会话时保留两边并告警。SDK 自己的本地会话目录（``ARCREEL_SDK_SESSION_STORE=off`` 时唯一的
-    会话来源）同样按新键改名，失败只告警。
-    """
-    layout = context.layout
-    project_names = sorted(await asyncio.to_thread(_moved_project_names, layout.projects_dir))
-    key_pairs = [
-        (make_project_key(layout.root / name), make_project_key(layout.projects_dir / name)) for name in project_names
-    ]
-    key_pairs = [(legacy, current) for legacy, current in key_pairs if legacy != current]
-    rewritten: set[tuple[str, str]] = set()
-    async with context.session_factory() as session:
-        for legacy_key, current_key in key_pairs:
-            for table in (AgentSessionEntry, AgentSessionSummary):
-                legacy_ids = set(
-                    (await session.scalars(select(table.session_id).where(table.project_key == legacy_key))).all()
-                )
-                if not legacy_ids:
-                    continue
-                conflicting = set(
-                    (
-                        await session.scalars(
-                            select(table.session_id).where(
-                                table.project_key == current_key, table.session_id.in_(legacy_ids)
-                            )
-                        )
-                    ).all()
-                )
-                if conflicting:
-                    logger.warning(
-                        "数据根布局迁移：会话 %s 在新旧存储键下都有记录，旧键 %s 下的记录保持原样",
-                        sorted(conflicting),
-                        legacy_key,
-                    )
-                await session.execute(
-                    update(table)
-                    .where(table.project_key == legacy_key, table.session_id.not_in(conflicting))
-                    .values(project_key=current_key)
-                )
-                rewritten.update((current_key, session_id) for session_id in legacy_ids - conflicting)
-        await session.commit()
-    sdk_projects_dir = context.sdk_config_dir / "projects"
-    for legacy_key, current_key in key_pairs:
-        await asyncio.to_thread(_rename_sdk_session_dir, sdk_projects_dir, legacy_key, current_key)
-    if rewritten:
-        logger.info("数据根布局迁移：%d 个 Agent 会话改用新项目目录的存储键", len(rewritten))
-
-
 _ABSOLUTE_PATH_PREFIX = re.compile(r"^(?:[\\/]|[A-Za-z]:[\\/])")
 
 
@@ -237,7 +156,7 @@ async def _relativize_call_output_paths(context: DataRootMigrationContext) -> No
     async with context.session_factory() as session:
         rows = (
             await session.execute(
-                select(ApiCall.id, ApiCall.project_name, ApiCall.output_path).where(
+                select(ApiCall.id, ApiCall.project_name, NotNullable(ApiCall.output_path)).where(
                     or_(
                         ApiCall.output_path.startswith("/"),
                         ApiCall.output_path.startswith("\\", autoescape=True),
@@ -312,7 +231,9 @@ async def _rename_global_assets_dir(context: DataRootMigrationContext) -> None:
             (AssetDerivative, AssetDerivative.image_path),
         ):
             rows = (
-                await session.execute(select(table.id, column).where(column.startswith(legacy_prefix, autoescape=True)))
+                await session.execute(
+                    select(table.id, NotNullable(column)).where(column.startswith(legacy_prefix, autoescape=True))
+                )
             ).all()
             for row_id, stored in rows:
                 legacy_file = layout.root / stored
@@ -490,7 +411,6 @@ async def _move_vertex_credentials_into_data_root(context: DataRootMigrationCont
 
 _STEPS: tuple[MigrationStep, ...] = (
     _move_projects_into_projects_dir,
-    _rewrite_session_store_keys,
     _relativize_call_output_paths,
     _rename_global_assets_dir,
     _move_user_data_to_users_dir,
@@ -503,7 +423,7 @@ async def migrate_data_root_layout(
     data_root: Path,
     *,
     session_factory: AsyncSessionFactory,
-    sdk_config_dir: Path,
+    sdk_config_dir: Path | None = None,
 ) -> None:
     """把 ``data_root`` 迁到当前布局；完成标记已在时什么都不做。"""
     layout = DataRootLayout(data_root)

@@ -2,7 +2,9 @@
 paths:
   - "lib/**"
   - "server/**"
-  - "packages/*/src/**"
+  - "scripts/**"
+  - "alembic/**"
+  - "packages/**"
 ---
 
 # 后端

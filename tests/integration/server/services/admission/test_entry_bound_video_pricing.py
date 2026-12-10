@@ -5,8 +5,6 @@
 不替换请求事实，不发出网络请求。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

@@ -6,8 +6,7 @@ ffmpeg 以 ``-c copy -f framecrc`` 只解复用、不解码地逐包输出时间
 需要逐帧时刻时（如联系表按帧抽图）经 :func:`probe_video_frame_times`。
 """
 
-from __future__ import annotations
-
+import asyncio
 import re
 from dataclasses import dataclass
 from fractions import Fraction
@@ -160,7 +159,7 @@ async def probe_media(
         OSError: 无法启动 ffmpeg 子进程。
     """
     args = [
-        ffmpeg_executable(),
+        await asyncio.to_thread(ffmpeg_executable),
         "-hide_banner",
         "-nostdin",
         "-nostats",
@@ -241,7 +240,7 @@ async def probe_video_frame_times(
         OSError: 无法启动 ffmpeg 子进程。
     """
     args = [
-        ffmpeg_executable(),
+        await asyncio.to_thread(ffmpeg_executable),
         "-hide_banner",
         "-nostdin",
         "-nostats",

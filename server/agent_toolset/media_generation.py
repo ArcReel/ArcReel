@@ -1,36 +1,34 @@
 """媒体生成与全项目资产图状态工具的声明。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from typing import Any, overload
 
 from pydantic import BaseModel
 
 from server.agent_toolset.declaration import BLOCKED, READ_CHECK, ScopedHandler, ToolDeclaration
-from server.media_tools.assets import (
+from server.services.assets.asset_sheets import (
     AssetSheetStatusRequest,
     GenerateAssetsRequest,
     asset_sheet_status_summary,
     generate_assets,
     get_asset_sheet_status,
 )
-from server.media_tools.context import (
+from server.services.media.batch_submission import (
     GenerationToolValue,
     generation_is_error,
     generation_structured,
     generation_summary,
 )
-from server.media_tools.image_edits import EditImagesRequest, edit_images
-from server.media_tools.narration_audio import GenerateNarrationAudioRequest, generate_narration_audio
-from server.media_tools.storyboards import (
+from server.services.media.image_edits import EditImagesRequest, edit_images
+from server.services.media.narration_audio import GenerateNarrationAudioRequest, generate_narration_audio
+from server.services.media.storyboards import (
     GenerateStoryboardsRequest,
     ManageEndFrameRequest,
     generate_storyboards,
     manage_end_frame,
     manage_end_frame_summary,
 )
-from server.media_tools.videos import GenerateVideosRequest, generate_videos
+from server.services.media.videos import GenerateVideosRequest, generate_videos
 
 
 @overload
@@ -91,6 +89,7 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="asset_sheet_status",
     handler=get_asset_sheet_status,
+    read_only=True,
     summary=asset_sheet_status_summary,
 )
 

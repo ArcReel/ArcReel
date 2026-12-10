@@ -22,9 +22,14 @@ import type { ContentBlock, EpisodeMeta, ItemLocation, TodoItem } from "@/types"
 import { episodeDisplayName, episodeItemLabel, type ProjectScripts } from "@/utils/episode-display";
 import { isLocatableItemId } from "@/utils/episode-item";
 import { ARCREEL_TOOL_SUMMARIES } from "./arcreel-tool-summaries";
+import {
+  SUMMARY_ENUM_KEYS,
+  type SummaryEnumKey,
+  type SummaryFormat,
+  type ToolInput,
+} from "./work-label-types";
 
-
-export type ToolInput = Record<string, unknown>;
+export type { SummaryFormat, ToolInput };
 
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
@@ -78,75 +83,6 @@ function fileName(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
-const SUMMARY_ENUM_KEYS = {
-  media_type: {
-    image: "tool_summary_media_type_image",
-    video: "tool_summary_media_type_video",
-    grid: "tool_summary_media_type_grid",
-    audio: "tool_summary_media_type_audio",
-  },
-  file_scope: {
-    all: "tool_summary_file_scope_all",
-    source: "tool_summary_file_scope_source",
-  },
-  provider_assets_view: {
-    links: "tool_summary_provider_assets_view_links",
-    library: "tool_summary_provider_assets_view_library",
-  },
-  timeline_view: {
-    list: "tool_summary_timeline_view_list",
-    detail: "tool_summary_timeline_view_detail",
-    revisions: "tool_summary_timeline_view_revisions",
-    bgm: "tool_summary_timeline_view_bgm",
-  },
-  timeline_action: {
-    create: "tool_summary_timeline_action_create",
-    rename: "tool_summary_timeline_action_rename",
-    restore_revision: "tool_summary_timeline_action_restore_revision",
-    delete: "tool_summary_timeline_action_delete",
-  },
-  episode_action: {
-    create: "tool_summary_episode_action_create",
-    delete: "tool_summary_episode_action_delete",
-    move: "tool_summary_episode_action_move",
-    start_blank_script: "tool_summary_episode_action_start_blank_script",
-  },
-  cost_view: {
-    estimate: "tool_summary_cost_view_estimate",
-    usage: "tool_summary_cost_view_usage",
-  },
-  end_frame_action: {
-    select: "tool_summary_end_frame_action_select",
-    remove: "tool_summary_end_frame_action_remove",
-  },
-} as const;
-
-export type SummaryEnumGroup = keyof typeof SUMMARY_ENUM_KEYS;
-type SummaryEnumKey = {
-  [G in SummaryEnumGroup]: (typeof SUMMARY_ENUM_KEYS)[G][keyof (typeof SUMMARY_ENUM_KEYS)[G]];
-}[SummaryEnumGroup];
-
-export interface SummaryFormat {
-  text: (value: unknown) => string;
-  enumLabel: (group: SummaryEnumGroup, value: unknown) => string;
-  path: (value: unknown) => string;
-  episode: (value: unknown) => string;
-  script: (value: unknown) => string;
-  item: (value: unknown) => string;
-  items: (value: unknown) => string;
-  list: (value: unknown) => string;
-  assetType: (value: unknown) => string;
-  quote: (value: unknown) => string;
-  arrow: (from: unknown, to: unknown) => string;
-  revision: (value: unknown) => string;
-  version: (value: unknown) => string;
-  count: (key: "tool_summary_grids" | "tool_summary_operations", value: unknown) => string;
-  projectFields: (input: ToolInput) => string;
-  record: (value: unknown) => Record<string, unknown>;
-  field: (value: unknown, key: string) => unknown[];
-  join: (...parts: string[]) => string;
-}
-
 export function createSummaryFormat(
   t: TFunction,
   episodes: EpisodeRefs,
@@ -169,7 +105,8 @@ export function createSummaryFormat(
     text: str,
     enumLabel: (group, value) => {
       const token = str(value);
-      const key = token ? (SUMMARY_ENUM_KEYS[group] as Partial<Record<string, SummaryEnumKey>>)[token] : undefined;
+      const keys: Partial<Record<string, SummaryEnumKey>> = SUMMARY_ENUM_KEYS[group];
+      const key = Object.hasOwn(keys, token) ? keys[token] : undefined;
       return key ? t(`dashboard:${key}`) : "";
     },
     path: (value) => str(value).split("/").slice(-2).join("/"),
@@ -233,6 +170,10 @@ const BUILTIN_TOOLS: Record<string, { key: string; icon: LucideIcon }> = {
   WebSearch: { key: "tool_builtin_web_search", icon: Globe },
   WebFetch: { key: "tool_builtin_web_fetch", icon: Globe },
   TodoWrite: { key: "tool_builtin_todo_write", icon: ListChecks },
+  TaskCreate: { key: "tool_builtin_task_create", icon: ListChecks },
+  TaskUpdate: { key: "tool_builtin_task_update", icon: ListChecks },
+  TaskList: { key: "tool_builtin_task_list", icon: ListChecks },
+  TaskGet: { key: "tool_builtin_task_get", icon: ListChecks },
   AskUserQuestion: { key: "tool_builtin_ask_user_question", icon: MessageCircleQuestion },
 };
 
@@ -265,6 +206,27 @@ function builtinSummary(name: string, input: ToolInput, t: TFunction, f: Summary
       const completed = todos.filter((todo) => todo.status === "completed").length;
       return todos.length > 0 ? t("dashboard:tool_summary_todo", { completed, total: todos.length }) : "";
     }
+    case "TaskCreate":
+      return (
+        f.text(input.subject) ||
+        f.text(input.title) ||
+        f.text(input.activeForm) ||
+        f.text(input.description)
+      );
+    case "TaskUpdate": {
+      const taskId = f.text(input.taskId);
+      return f.join(
+        f.text(input.subject) || f.text(input.activeForm),
+        f.enumLabel("task_status", input.status) || f.text(input.status),
+        taskId ? `#${taskId}` : "",
+      );
+    }
+    case "TaskGet": {
+      const taskId = f.text(input.taskId);
+      return taskId ? `#${taskId}` : "";
+    }
+    case "TaskList":
+      return "";
     case "AskUserQuestion":
       return f.join(...f.field(input.questions, "question").map(str));
     case "BashOutput":

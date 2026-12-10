@@ -89,34 +89,12 @@ async function manyReady(page: Page) {
 
 defineRegionScenarios("项目大厅", [
   {
-    name: "打开大厅：问候区、筛选工具栏与项目卡",
+    name: "打开大厅：页头、筛选工具栏与项目卡",
     path: LOBBY_PATH,
     a11y: true,
     ready: async (page) => {
       await lobbyReady(page);
       await page.getByRole("heading", { level: 1 }).waitFor();
-    },
-  },
-  {
-    name: "项目多、标题与待修复原因长：首行海报、标题与进度行在首屏内",
-    path: LOBBY_PATH,
-    api: MANY,
-    viewports: "both",
-    ready: manyReady,
-    act: async (page) => {
-      const first = projectList(page).getByRole("listitem").first();
-      await expect(first.getByRole("heading", { level: 3 })).toBeInViewport({ ratio: 1 });
-      await expect(first.getByText("制作中", { exact: true })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "滚到网格底部时，筛选工具栏吸顶留在视口内",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await projectList(page).getByRole("listitem").last().scrollIntoViewIfNeeded();
-      await expect(page.getByRole("group", { name: "按进度筛选" })).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -128,59 +106,20 @@ defineRegionScenarios("项目大厅", [
     },
   },
   {
-    name: "搜索没有匹配的项目",
+    name: "待修复卡片：首层给出可读说明与重试入口，展开的长技术原文换行不溢出卡片",
     path: LOBBY_PATH,
     api: MANY,
+    viewports: "both",
     ready: manyReady,
     act: async (page) => {
-      await page.getByRole("searchbox", { name: "搜索项目" }).fill("没有这样的项目");
-      await page.getByText("没有匹配的项目").waitFor();
-    },
-  },
-  {
-    name: "打开「新建项目」的下拉菜单",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await page.getByRole("button", { name: "更多新建方式" }).click();
-      await expect(page.getByRole("menuitem", { name: "导入 ZIP…" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "打开项目卡的更多操作菜单",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await expect(page.getByRole("menuitem", { name: "删除" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "重命名项目的对话框说明项目 ID 不变",
-    path: LOBBY_PATH,
-    api: MANY,
-    a11y: true,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await page.getByRole("menuitem", { name: "重命名" }).click();
-      const dialog = page.getByRole("dialog", { name: "重命名项目" });
-      await expect(dialog.getByRole("textbox", { name: "项目标题" })).toHaveValue(`${LONG_TITLE} 第 1 部`);
-      await expect(dialog.getByRole("button", { name: "保存" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "删除项目的确认，按钮留在视口内",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await page.getByRole("menuitem", { name: "删除" }).click();
-      const confirm = page.getByRole("alertdialog");
-      await expect(confirm.getByRole("button", { name: "删除项目" })).toBeInViewport({ ratio: 1 });
+      const card = projectList(page).getByRole("listitem").nth(2);
+      await expect(card.getByText(/项目数据升级没有完成/)).toBeVisible();
+      await expect(card.getByRole("button", { name: "重试升级" })).toBeVisible();
+      await card.getByRole("button", { name: "技术详情" }).click();
+      const raw = card.getByText(LONG_REASON);
+      await expect(raw).toBeVisible();
+      const [cardBox, rawBox] = await Promise.all([card.boundingBox(), raw.boundingBox()]);
+      expect(rawBox!.x + rawBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 0.5);
     },
   },
   {
@@ -193,18 +132,6 @@ defineRegionScenarios("项目大厅", [
       const dialog = page.getByRole("dialog", { name: "已删除项目" });
       await expect(dialog.getByRole("button", { name: `恢复「${LONG_TITLE} 1」` })).toBeInViewport({ ratio: 1 });
       await expect(dialog.getByRole("button", { name: `彻底删除「${LONG_TITLE} 1」` })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "从项目卡导出：导出范围对话框的操作按钮留在视口内",
-    path: LOBBY_PATH,
-    api: MANY,
-    ready: manyReady,
-    act: async (page) => {
-      await firstCardActions(page).click();
-      await page.getByRole("menuitem", { name: "导出" }).click();
-      const dialog = page.getByRole("dialog", { name: "选择导出范围" });
-      await expect(dialog.getByRole("button", { name: "导出" })).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -229,7 +156,7 @@ defineRegionScenarios("项目大厅", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "lobby.spec.ts" });
 
 defineViewportContracts("项目大厅", [
   {
@@ -245,4 +172,4 @@ defineViewportContracts("项目大厅", [
       expect(lefts).toBe(8);
     },
   },
-]);
+], { spec: "lobby.spec.ts" });

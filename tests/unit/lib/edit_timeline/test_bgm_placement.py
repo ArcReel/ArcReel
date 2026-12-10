@@ -1,7 +1,5 @@
 """BGM 轨的摆放：截到时间线末尾、截断处淡出与淡入淡出收进片段时长。"""
 
-from __future__ import annotations
-
 from lib.edit_timeline.bgm import place_bgm
 from lib.edit_timeline.model import BgmClip
 

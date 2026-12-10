@@ -1,7 +1,5 @@
 """``python -m arcreel_market_core`` 命令行：退出码即 CI 判定，诊断逐行可定位。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

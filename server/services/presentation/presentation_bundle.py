@@ -1,7 +1,5 @@
 """Editable download bundles backed by the shared presentation read model."""
 
-from __future__ import annotations
-
 import asyncio
 import json
 import shutil

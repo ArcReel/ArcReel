@@ -37,7 +37,10 @@ import {
   ROUTE_APP_ASSETS,
   ROUTE_APP_PROJECTS,
   ROUTE_APP_SETTINGS,
+  WORKSPACE_ROUTE_FILES,
   WORKSPACE_ROUTE_SETTINGS,
+  projectSettingsPath,
+  projectWorkspacePath,
 } from "@/app-routes";
 
 const SystemConfigPage = lazyNamed(() => import("@/components/pages/SystemConfigPage"), "SystemConfigPage");
@@ -110,6 +113,12 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+
+function LegacyProjectFilesRedirect() {
+  const { projectName = "" } = useParams<{ projectName: string }>();
+  const to = isDemoProject(projectName) ? projectWorkspacePath(projectName) : projectSettingsPath(projectName, "files");
+  return <Redirect to={to} replace />;
+}
 
 function parseWorkspaceEpisode(location: string): number | null {
   const match = /^\/episodes\/(\d+)(?:\/|$)/.exec(location);
@@ -273,6 +282,10 @@ export function AppRoutes() {
               必须排在下面通用的项目设置路由之前，wouter 按声明顺序匹配。 */}
           <Route path={`${ROUTE_APP_PROJECTS}/${DEMO_PROJECT_NAME}/${WORKSPACE_ROUTE_SETTINGS}`}>
             <Redirect to={ROUTE_APP_SETTINGS} />
+          </Route>
+
+          <Route path={`${ROUTE_APP_PROJECTS}/:projectName/${WORKSPACE_ROUTE_FILES}`}>
+            <LegacyProjectFilesRedirect />
           </Route>
 
           <Route path={`${ROUTE_APP_PROJECTS}/:projectName/${WORKSPACE_ROUTE_SETTINGS}`}>

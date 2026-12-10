@@ -1,7 +1,5 @@
 """项目目录绝对路径改写为项目内相对路径的拼写覆盖。"""
 
-from __future__ import annotations
-
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from lib.project.project_path_text import project_path_spellings, relativize_project_paths

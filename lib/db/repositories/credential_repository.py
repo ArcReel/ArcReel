@@ -1,9 +1,8 @@
 """Provider credential repository."""
 
-from __future__ import annotations
-
 from sqlalchemy import func, select, update
 
+from lib.config.registry import PROVIDER_REGISTRY, VALID_BILLING_MODES
 from lib.config.url_utils import normalize_base_url
 from lib.db.models.credential import ProviderCredential
 from lib.db.repositories.base import BaseRepository
@@ -26,9 +25,16 @@ class CredentialRepository(BaseRepository):
         base_url: str | None = None,
         access_key: str | None = None,
         secret_key: str | None = None,
+        billing_mode: str | None = None,
     ) -> ProviderCredential:
         """创建凭证。若为该供应商的第一条，自动设为生效。"""
         is_first = not await self.has_active_credential(provider)
+        resolved_billing = billing_mode
+        if resolved_billing is None:
+            meta = PROVIDER_REGISTRY.get(provider)
+            resolved_billing = meta.default_billing_mode if meta is not None else "metered"
+        if resolved_billing not in VALID_BILLING_MODES:
+            raise ValueError(f"invalid billing_mode: {resolved_billing!r}")
         cred = ProviderCredential(
             provider=provider,
             name=name,
@@ -37,6 +43,7 @@ class CredentialRepository(BaseRepository):
             base_url=normalize_base_url(base_url),
             access_key=access_key,
             secret_key=secret_key,
+            billing_mode=resolved_billing,
             is_active=is_first,
         )
         self.session.add(cred)
@@ -80,7 +87,7 @@ class CredentialRepository(BaseRepository):
         """批量统计每个供应商的凭证数量；没有凭证的供应商不出现在结果里。"""
         stmt = select(ProviderCredential.provider, func.count()).group_by(ProviderCredential.provider)
         result = await self.session.execute(stmt)
-        return dict(result.tuples().all())
+        return dict(result.all())
 
     async def activate(self, cred_id: int, provider: str) -> None:
         """激活指定凭证，同时取消同供应商的其他生效标记。"""
@@ -101,10 +108,11 @@ class CredentialRepository(BaseRepository):
         base_url: str | _Unset | None = _UNSET,
         access_key: str | _Unset | None = _UNSET,
         secret_key: str | _Unset | None = _UNSET,
+        billing_mode: str | None = None,
     ) -> None:
         """更新凭证字段。省略参数（保持 _UNSET）表示不修改；api_key/base_url/access_key/
         secret_key 显式传 None 会清空该字段——凭证切组时用于清空另一组的旧值（见
-        ``ProviderMeta.credential_groups``）。name/credentials_path 无清空语义，
+        ``ProviderMeta.credential_groups``）。name/credentials_path/billing_mode 无清空语义，
         传 None 等同不修改。
         """
         cred = await self.get_by_id(cred_id)
@@ -122,6 +130,10 @@ class CredentialRepository(BaseRepository):
             cred.access_key = access_key
         if not isinstance(secret_key, _Unset):
             cred.secret_key = secret_key
+        if billing_mode is not None:
+            if billing_mode not in VALID_BILLING_MODES:
+                raise ValueError(f"invalid billing_mode: {billing_mode!r}")
+            cred.billing_mode = billing_mode
 
     async def delete(self, cred_id: int) -> None:
         """删除凭证。若删除的是生效凭证，自动将最早的另一条设为生效。"""

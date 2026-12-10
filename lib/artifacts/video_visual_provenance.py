@@ -6,8 +6,6 @@ not canonical visual-content bases for the Artifact Manifest. That separate
 contract lives in :mod:`lib.artifacts.visual_artifact_provenance`.
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast

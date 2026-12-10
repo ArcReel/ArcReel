@@ -2,11 +2,9 @@
 
 用例默认读测试目录数据（``tests/fixtures/catalog.json``，由根 conftest 装入），不读出厂快照：出厂快照随发版刷新成
 目录数据仓库的最新数据，测试断言的模型与取值不能跟着变。这份数据归测试所有，用例需要的数据变化改这份文件，或用
-本模块的 ``with_*``、``catalog_of`` 在用例内构造。只有 ``tests/unit/lib/catalog/test_factory_snapshot.py`` 读出厂快照，
+本模块的 ``with_*``、``catalog_of`` 在用例内构造。只有 ``tests/integration/lib/catalog/test_factory_snapshot.py`` 读出厂快照，
 核对它本身的格式与可加载性。
 """
-
-from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
@@ -26,12 +24,6 @@ def install_catalog(monkeypatch: pytest.MonkeyPatch, data: CatalogData, *, app_v
     if app_version is not None:
         monkeypatch.setattr(query, "app_version", lambda: app_version)
     monkeypatch.setattr(query, "factory_snapshot", lambda: data)
-
-
-def install_synced_catalog(request: pytest.FixtureRequest, data: CatalogData) -> None:
-    """让目录查询在本用例内把 ``data`` 当作已装入的官方同步数据（与出厂快照取数据集版本较新的那份）。"""
-    query.install_synced_data(data)
-    request.addfinalizer(lambda: query.install_synced_data(None))
 
 
 def with_dataset_version(data: CatalogData, dataset_version: str) -> CatalogData:

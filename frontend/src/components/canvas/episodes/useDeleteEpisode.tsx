@@ -5,7 +5,7 @@ import { API } from "@/api";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { EpisodeDeletionImpact } from "@/types/episodes-view";
+import type { EpisodeDeletionImpact } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
 import { episodeDisplayName } from "@/utils/episode-display";
 

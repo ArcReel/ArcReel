@@ -15,8 +15,6 @@
 3. 两者均未配置时在准入前与签发前明确报错阻断。明确不引入第三方图床。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import hmac
@@ -33,7 +31,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
-import httpx
+import httpx2
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -263,8 +261,8 @@ def normalize_public_base_url(raw: str) -> str:
     if len(normalized) > _MAX_PUBLIC_BASE_URL_LENGTH:
         raise PublicBaseUrlInvalidError()
     try:
-        httpx.URL(normalized)
-    except httpx.InvalidURL as exc:
+        httpx2.URL(normalized)
+    except httpx2.InvalidURL as exc:
         raise PublicBaseUrlInvalidError() from exc
     return normalized
 
@@ -413,7 +411,7 @@ def _read_frozen_relay_file(relay_dir: Path, filename: str) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(target, flags)
-    except (FileNotFoundError, OSError):
+    except FileNotFoundError, OSError:
         return None
     try:
         fstat_info = os.fstat(fd)
@@ -1255,7 +1253,7 @@ async def sweep_external_image_leases(
     refs_released, objects_deleted = await _sweep_formal_object_leases(session_factory, now=now)
     public_deleted = await _sweep_public_relay_leases(
         session_factory,
-        relay_dir=_resolve_relay_dir(data_root),
+        relay_dir=await asyncio.to_thread(_resolve_relay_dir, data_root),
         now=now,
     )
     return ExternalLeaseSweepStats(

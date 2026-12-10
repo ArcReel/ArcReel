@@ -1,7 +1,5 @@
 """运行时数据库引擎惰性生命周期、清理所有权与单点绑定契约测试。"""
 
-from __future__ import annotations
-
 import asyncio
 import concurrent.futures
 import os
@@ -11,7 +9,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import event, text
@@ -33,8 +31,8 @@ from lib.db import (
 )
 from lib.db.engine import register_sqlite_functions
 from lib.infra.api_errors import NotFoundError
-from lib.infra.app_data_dir import reset_for_tests
-from server.error_handlers import register_error_handlers
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
+from server.http.error_handlers import register_error_handlers
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -173,7 +171,7 @@ async def test_default_access_guard_blocks_unbound_access_without_blocking_url_r
     data_root.mkdir()
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(data_root))
 
     def _guard(caller: str) -> None:
         raise _UnboundGuardTriggered(caller)
@@ -220,7 +218,7 @@ async def test_init_db_adopts_legacy_sqlite_and_warms_default_engine_without_blo
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(data_root))
 
     previous_guard = set_default_database_access_guard(None)
     await close_db()
@@ -254,7 +252,7 @@ async def test_session_unbound_guard_penetrates_real_error_handler_and_never_tou
     async def _missing_segment() -> None:
         raise NotFoundError("segment_not_found", id="E1S01")
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
         with pytest.raises(pytest.fail.Exception, match="Unbound default database access"):
             await client.get("/missing-segment")
 
@@ -293,8 +291,8 @@ async def test_real_lifespan_startup_request_shutdown_share_single_isolated_db_w
                     seeded_sources = (await session.execute(text("SELECT COUNT(*) FROM market_source"))).scalar_one()
                     assert seeded_sources >= 1
 
-                async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app_module.app), base_url="http://test"
+                async with httpx2.AsyncClient(
+                    transport=httpx2.ASGITransport(app=app_module.app), base_url="http://test"
                 ) as client:
                     sources_resp = await client.get("/api/v1/market/sources")
                     assert sources_resp.status_code == 200, sources_resp.text

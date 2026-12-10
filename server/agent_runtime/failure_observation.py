@@ -1,17 +1,15 @@
 """Agent 故障观测：从明确的 runtime/SDK 证据构造最小通用外壳。"""
 
-from __future__ import annotations
-
 import json
 import traceback
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from claude_agent_sdk import CLIConnectionError, CLINotFoundError, ProcessError
 from fastapi.encoders import jsonable_encoder
 
 from lib.infra.logging_utils import sanitize_diagnostic_payload
+from server.agent_runtime.driver import EngineCLINotFoundError, EngineConnectionError, EngineProcessError
 from server.agent_runtime.turn_schema import infer_block_type
 
 
@@ -50,9 +48,9 @@ TURN_FAILED_KEY = "turn_failed"
 STARTUP_FAILED_KEY = "startup_failed"
 
 _STARTUP_EXCEPTION_KEYS: tuple[tuple[type[BaseException], str], ...] = (
-    (CLINotFoundError, "cli_not_found"),
-    (CLIConnectionError, "cli_connection_failed"),
-    (ProcessError, "process_failed"),
+    (EngineCLINotFoundError, "cli_not_found"),
+    (EngineConnectionError, "cli_connection_failed"),
+    (EngineProcessError, "process_failed"),
     (TimeoutError, "startup_timeout"),
 )
 
@@ -100,7 +98,9 @@ def _startup_failure_key(exc: BaseException) -> str:
     """沿显式 cause 链找第一个可识别的异常类。"""
     chain = _cause_chain(exc)
     for index, current in enumerate(chain):
-        connection_failed = isinstance(current, CLIConnectionError) and not isinstance(current, CLINotFoundError)
+        connection_failed = isinstance(current, EngineConnectionError) and not isinstance(
+            current, EngineCLINotFoundError
+        )
         if connection_failed and any(isinstance(cause, NotImplementedError) for cause in chain[index + 1 :]):
             return SUBPROCESS_UNSUPPORTED_KEY
         for exc_type, key in _STARTUP_EXCEPTION_KEYS:

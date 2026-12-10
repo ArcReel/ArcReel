@@ -4,8 +4,6 @@ uv run python -m scripts.perf.bench all                 # 构建 90 集项目，
 uv run python -m scripts.perf.bench idle --only cost    # 只测某个接口
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import contextlib
@@ -54,10 +52,10 @@ def _ensure(a: argparse.Namespace) -> None:
 
 
 def _client(app):
-    import httpx
+    import httpx2
 
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://perf", headers=h.auth_headers(), timeout=None
+    return httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://perf", headers=h.auth_headers(), timeout=None
     )
 
 
@@ -146,7 +144,7 @@ async def _idle_in_process(names: list[str], episode: int, reps: int) -> dict[st
 
 def cmd_idle(a: argparse.Namespace) -> dict[str, Any]:
     _ensure(a)
-    names = a.only or list(ENDPOINTS)
+    names: list[str] = list(a.only or ENDPOINTS)
     print(f"\n== idle: first open after restart (one fresh process per endpoint), episode={a.ep} ==", flush=True)
     first: dict[str, Any] = {}
     for name in names:
@@ -296,8 +294,8 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
         for name in names:
             await _timed(c, None, name, a.ep)
         loop = asyncio.get_running_loop()
-        executor = loop._default_executor
-        workers = executor._max_workers if executor else None
+        executor = getattr(loop, "_default_executor", None)
+        workers = getattr(executor, "_max_workers", None)
         print(f"os.cpu_count()={os.cpu_count()} default executor max_workers={workers}", flush=True)
         probe.reset_compute_max()
         probe.manifest_lock_wait_s = 0.0
@@ -571,8 +569,8 @@ def summarize(idle: dict[str, Any], peak: dict[str, Any]) -> str:
     if migration.exists():
         m = json.loads(migration.read_text())
         lines.append(
-            f"- 启动迁移（v17→v{m['target_schema']}，构建时测）：{m['startup_migration_s']:.1f}s；"
-            f"迁移后带内容指纹的视频条目 {m['with_facts']}/{m['videos']}"
+            f"- 启动迁移（v{m['target_schema']} 历史激活，构建时测）：{m['startup_migration_s']:.1f}s；"
+            f"带内容指纹的视频条目 {m['with_facts']}/{m['videos']}"
         )
     lines.append(
         f"- 高峰期清单锁非阻塞加锁失败（重试）次数：{peak['manifest_lock_nb_failures']}；线程池队列最大长度：{peak['thread_queue_max']}"

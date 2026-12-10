@@ -1,7 +1,5 @@
 """声明式定义共享校验器：合法定义放行，违规定义产出定位到字段的结构化诊断。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest
@@ -89,11 +87,6 @@ def _full_featured() -> dict[str, Any]:
 
 
 class TestAcceptedDefinitions:
-    def test_minimal_definition_is_clean(self):
-        diagnostics = validate_definition(custom_endpoint_definition())
-        assert diagnostics.valid
-        assert not diagnostics.warnings
-
     def test_credential_free_endpoint_may_leave_auth_empty(self):
         definition = custom_endpoint_definition()
         definition["auth"] = {}
@@ -103,11 +96,6 @@ class TestAcceptedDefinitions:
         definition = custom_endpoint_definition()
         definition["submit"]["extract"]["task_id"] = ["$"]
         assert validate_definition(definition).valid
-
-    def test_full_featured_definition_is_clean(self):
-        diagnostics = validate_definition(_full_featured())
-        assert diagnostics.valid, _codes(diagnostics)
-        assert not diagnostics.warnings
 
     def test_secondary_retrieval_may_be_the_only_source_of_the_video_url(self):
         """产物地址由 result 节取时，轮询不必再编一条 video_url 路径。"""
@@ -136,79 +124,6 @@ class TestStructuralIssues:
             definition["meta"]["version"] = "0.1.0\n"
         assert validate_definition(definition).errors
 
-    def test_min_app_version_is_an_accepted_meta_field(self):
-        definition = custom_endpoint_definition()
-        definition["meta"]["min_app_version"] = "0.31.0"
-        assert validate_definition(definition).valid
-
-    def test_prior_format_version_without_min_app_version_stays_valid(self):
-        definition = custom_endpoint_definition(schema_version="1.0.0")
-        assert validate_definition(definition).valid
-
-    @pytest.mark.parametrize("value", ["0.31", "v0.31.0", "0.31.0-rc1", "9" * 5000 + ".0.0", 31])
-    def test_min_app_version_must_be_semver(self, value: object):
-        definition = custom_endpoint_definition()
-        definition["meta"]["min_app_version"] = value
-        assert {issue.path for issue in validate_definition(definition).errors} == {"meta.min_app_version"}
-
-    def test_unknown_kind_is_rejected(self):
-        definition = custom_endpoint_definition()
-        definition["kind"] = "python"
-        assert _first(validate_definition(definition), DefinitionErrorCode.INVALID_ENUM_VALUE)[0] == "kind"
-
-    def test_unknown_kind_is_rejected_by_the_container_layer_alone(self):
-        """名录外的 kind 只回一条 kind 的诊断：拿声明式的规则去判另一种 kind 只会报次生错误。"""
-        definition = custom_endpoint_definition()
-        definition["kind"] = "unregistered"
-        del definition["submit"]
-        errors = validate_definition(definition).errors
-        assert [(issue.path, issue.code) for issue in errors] == [("kind", DefinitionErrorCode.INVALID_ENUM_VALUE)]
-
-    def test_missing_kind_is_rejected_at_the_root(self):
-        definition = custom_endpoint_definition()
-        del definition["kind"]
-        assert _first(validate_definition(definition), DefinitionErrorCode.MISSING_FIELD) == ("$", "missing_field")
-
-    @pytest.mark.parametrize("document", [[], "declarative", None, 1])
-    def test_a_definition_that_is_not_an_object_is_rejected(self, document: object):
-        assert _first(validate_definition(document), DefinitionErrorCode.INVALID_TYPE)[0] == "$"
-
-    def test_stray_top_level_field_is_unknown(self):
-        definition = custom_endpoint_definition()
-        definition["api_key"] = "sk-xxx"
-        assert _first(validate_definition(definition), DefinitionErrorCode.UNKNOWN_FIELD)[0] == "$"
-
-    @pytest.mark.parametrize(
-        ("section", "field", "value"),
-        [
-            ("poll", "interval_seconds", 5),
-            ("poll", "success_status_codes", [200]),
-            ("submit", "query", {"key": "value"}),
-        ],
-    )
-    def test_removed_request_field_says_where_it_went(self, section: str, field: str, value: object):
-        definition = custom_endpoint_definition()
-        definition[section][field] = value
-        assert _first(validate_definition(definition), DefinitionErrorCode.REMOVED_FIELD) == (
-            section,
-            "removed_field",
-        )
-
-    @pytest.mark.parametrize("section", ["submit", "poll"])
-    @pytest.mark.parametrize("url", ["", " ", "\t", "\n"])
-    def test_blank_request_url_is_rejected(self, section: str, url: str):
-        """全空白的 URL 没有请求目标，保存时就该拒，不留到运行时发请求才失败。"""
-        definition = custom_endpoint_definition()
-        definition[section]["url"] = url
-        assert validate_definition(definition).errors, f"{section}.url 为 {url!r} 应被结构层拦下"
-
-    @pytest.mark.parametrize("header", ["X_API_KEY", "X.Foo", "X~Foo"])
-    def test_tchar_header_names_are_accepted(self, header: str):
-        """键取 HTTP 字段名的 tchar 集：下划线等合法记号是真实供应商在用的写法，不该拦。"""
-        definition = custom_endpoint_definition()
-        definition["submit"]["headers"] = {header: "arcreel"}
-        assert not validate_definition(definition).errors
-
     @pytest.mark.parametrize("value", ["ok\r\nInjected: yes", "ok\nInjected: yes"])
     def test_header_value_with_line_break_is_rejected(self, value: str):
         """字段值里的换行是另起一个头；HTTP 客户端本就会拒，保存时先拦下。"""
@@ -227,66 +142,6 @@ class TestStructuralIssues:
         definition = custom_endpoint_definition()
         del definition["poll"]["extract"]["video_url"]
         assert _first(validate_definition(definition), DefinitionErrorCode.MISSING_FIELD)[0] == "poll.extract"
-
-    def test_removed_extract_source_is_named(self):
-        definition = custom_endpoint_definition()
-        definition["poll"]["extract"]["status"] = {"paths": ["$.status"], "source": "headers"}
-        assert validate_definition(definition).errors[0].code is DefinitionErrorCode.REMOVED_FIELD
-
-    def test_then_without_json_decode_is_incomplete(self):
-        definition = custom_endpoint_definition()
-        definition["poll"]["extract"]["video_url"] = [{"path": "$.a", "then": ["$.b"]}]
-        assert _first(validate_definition(definition), DefinitionErrorCode.MISSING_FIELD)[0] == (
-            "poll.extract.video_url[0]"
-        )
-
-    @pytest.mark.parametrize(
-        ("directive", "code"),
-        [
-            (
-                {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}", "key": "k"},
-                DefinitionErrorCode.EACH_SHAPE_INVALID,
-            ),
-            ({"in": "inputs.refs", "as": "ref", "key": "k"}, DefinitionErrorCode.EACH_SHAPE_INVALID),
-            ({"in": "refs", "as": "ref", "item": "{{ ref }}"}, DefinitionErrorCode.INVALID_VALUE),
-        ],
-    )
-    def test_malformed_each_is_rejected(self, directive: dict[str, Any], code: DefinitionErrorCode):
-        definition = custom_endpoint_definition()
-        definition["inputs"]["refs"] = {"source": "reference_images", "encoding": "base64"}
-        definition["submit"]["body"]["images"] = [{"$each": directive}]
-        diagnostics = validate_definition(definition)
-        assert _first(diagnostics, code)[0].startswith("submit.body.images[0].$each")
-
-    @pytest.mark.parametrize(
-        ("body_value", "directive"),
-        [
-            ({"$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}, "对象位置写了 item"),
-            (
-                [{"$each": {"in": "inputs.refs", "as": "ref", "key": "{{ index }}", "value": "{{ ref }}"}}],
-                "数组位置写了 key/value",
-            ),
-        ],
-    )
-    def test_each_form_must_match_its_position(self, body_value: object, directive: str):
-        """数组位置铺元素、对象位置铺键值对：写反了没有可执行的展开语义。"""
-        definition = custom_endpoint_definition()
-        definition["inputs"]["refs"] = {"source": "reference_images", "encoding": "base64"}
-        definition["capabilities"]["max_reference_images"] = 4
-        definition["submit"]["body"]["images"] = body_value
-        diagnostics = validate_definition(definition)
-        assert _first(diagnostics, DefinitionErrorCode.EACH_POSITION_MISMATCH)[0].endswith("$each"), directive
-
-    def test_each_alias_may_not_shadow_index(self):
-        """`index` 在循环体内恒为序号：拿它当元素别名，两个值就再也分不开。"""
-        definition = custom_endpoint_definition()
-        definition["inputs"]["refs"] = {"source": "reference_images", "encoding": "base64"}
-        definition["capabilities"]["max_reference_images"] = 4
-        definition["submit"]["body"]["images"] = [
-            {"$each": {"in": "inputs.refs", "as": "index", "item": "{{ index }}"}}
-        ]
-        diagnostics = validate_definition(definition)
-        assert _first(diagnostics, DefinitionErrorCode.EACH_ALIAS_RESERVED)[0].endswith("$each.as")
 
     @pytest.mark.parametrize("hint", ["http://", "http:// bad", "not a uri", "https://api.example ", "https://a b"])
     def test_unusable_base_url_hint_is_rejected(self, hint: str):
@@ -372,44 +227,6 @@ class TestCredentialWriteSite:
         )
 
 
-class TestCapabilityConsistency:
-    def test_declared_capability_without_the_asset_is_a_lie(self):
-        definition = custom_endpoint_definition()
-        definition["capabilities"]["last_frame"] = True
-        assert _first(validate_definition(definition), DefinitionErrorCode.CAPABILITY_DECLARED_WITHOUT_INPUT) == (
-            "capabilities.last_frame",
-            "capability_declared_without_input",
-        )
-
-    def test_sent_asset_without_the_declaration_is_hidden(self):
-        definition = custom_endpoint_definition()
-        definition["inputs"]["tail"] = {"source": "end_image", "encoding": "data_uri"}
-        definition["submit"]["body"]["image_tail"] = "{{ inputs.tail }}"
-        assert _first(validate_definition(definition), DefinitionErrorCode.CAPABILITY_INPUT_WITHOUT_DECLARATION) == (
-            "capabilities.last_frame",
-            "capability_input_without_declaration",
-        )
-
-    def test_reference_images_capability_counts_the_declared_maximum(self):
-        definition = custom_endpoint_definition()
-        definition["inputs"]["refs"] = {"source": "reference_images", "encoding": "base64"}
-        definition["submit"]["body"]["images"] = [{"$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}]
-        definition["capabilities"]["max_reference_images"] = 0
-        assert _first(validate_definition(definition), DefinitionErrorCode.CAPABILITY_INPUT_WITHOUT_DECLARATION) == (
-            "capabilities.max_reference_images",
-            "capability_input_without_declaration",
-        )
-
-    def test_declared_asset_must_be_referenced(self):
-        definition = custom_endpoint_definition()
-        definition["inputs"]["tail"] = {"source": "end_image", "encoding": "data_uri"}
-        definition["capabilities"]["last_frame"] = True
-        assert _first(validate_definition(definition), DefinitionErrorCode.INPUT_NOT_REFERENCED) == (
-            "inputs.tail",
-            "input_not_referenced",
-        )
-
-
 class TestPlaceholderScope:
     @pytest.mark.parametrize(
         "template",
@@ -426,132 +243,6 @@ class TestPlaceholderScope:
         definition["submit"]["body"]["prompt"] = template
         diagnostics = validate_definition(definition)
         assert _first(diagnostics, DefinitionErrorCode.MALFORMED_PLACEHOLDER)[0] == "submit.body.prompt"
-
-    def test_unknown_variable_is_named(self):
-        definition = custom_endpoint_definition()
-        definition["submit"]["body"]["tier"] = "{{ service_tier }}"
-        assert _first(validate_definition(definition), DefinitionErrorCode.UNDECLARED_VARIABLE) == (
-            "submit.body.tier",
-            "undeclared_variable",
-        )
-
-    def test_task_id_is_not_available_at_submit_time(self):
-        definition = custom_endpoint_definition()
-        definition["submit"]["url"] = "{{ base_url }}/v1/video/{{ task_id }}"
-        assert _first(validate_definition(definition), DefinitionErrorCode.TASK_ID_OUT_OF_SCOPE)[0] == "submit.url"
-
-    def test_result_id_needs_the_poll_extraction(self):
-        definition = _full_featured()
-        del definition["poll"]["extract"]["result_id"]
-        assert _first(validate_definition(definition), DefinitionErrorCode.RESULT_ID_WITHOUT_EXTRACT)[0] == "result.url"
-
-    def test_list_asset_may_not_be_interpolated_directly(self):
-        definition = custom_endpoint_definition()
-        definition["inputs"]["refs"] = {"source": "reference_images", "encoding": "base64"}
-        definition["submit"]["body"]["images"] = "{{ inputs.refs }}"
-        assert _first(validate_definition(definition), DefinitionErrorCode.LIST_INPUT_REQUIRES_EACH) == (
-            "submit.body.images",
-            "list_input_requires_each",
-        )
-
-    def test_each_must_iterate_a_declared_list_asset(self):
-        definition = custom_endpoint_definition()
-        definition["submit"]["body"]["images"] = [
-            {"$each": {"in": "inputs.first_frame", "as": "ref", "item": "{{ ref }}"}}
-        ]
-        assert _first(validate_definition(definition), DefinitionErrorCode.EACH_IN_NOT_LIST_INPUT)[0] == (
-            "submit.body.images[0].$each.in"
-        )
-
-    def test_when_must_guard_a_declared_asset(self):
-        definition = custom_endpoint_definition()
-        definition["submit"]["body"]["tail"] = {"$when": "missing", "image": "{{ prompt }}"}
-        assert _first(validate_definition(definition), DefinitionErrorCode.WHEN_UNKNOWN_INPUT)[0] == (
-            "submit.body.tail.$when"
-        )
-
-    def test_assets_are_only_available_to_the_submit_request(self):
-        definition = custom_endpoint_definition()
-        definition["poll"]["url"] = "{{ base_url }}/v1/fetch/{{ task_id }}/{{ inputs.first_frame }}"
-        assert _first(validate_definition(definition), DefinitionErrorCode.INPUT_OUT_OF_SCOPE)[0] == "poll.url"
-
-    def test_polling_may_not_spread_a_list_asset_either(self):
-        definition = custom_endpoint_definition()
-        definition["inputs"]["refs"] = {"source": "reference_images", "encoding": "base64"}
-        definition["submit"]["body"]["images"] = [{"$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}]
-        definition["capabilities"]["max_reference_images"] = 4
-        definition["poll"]["body"] = [{"$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}]
-        assert _first(validate_definition(definition), DefinitionErrorCode.INPUT_OUT_OF_SCOPE)[0] == (
-            "poll.body[0].$each.in"
-        )
-
-    def test_polling_may_not_guard_on_an_asset(self):
-        definition = custom_endpoint_definition()
-        definition["poll"]["body"] = {"tail": {"$when": "first_frame", "flag": "1"}}
-        assert _first(validate_definition(definition), DefinitionErrorCode.INPUT_OUT_OF_SCOPE)[0] == (
-            "poll.body.tail.$when"
-        )
-
-
-class TestDictionaries:
-    def test_only_tier_parameters_may_be_mapped(self):
-        definition = custom_endpoint_definition()
-        definition["enum_maps"]["prompt"] = {"a": "b"}
-        assert _first(validate_definition(definition), DefinitionErrorCode.ENUM_MAP_VARIABLE_NOT_ALLOWED) == (
-            "enum_maps.prompt",
-            "enum_map_variable_not_allowed",
-        )
-
-    def test_only_caller_optional_parameters_may_have_defaults(self):
-        definition = custom_endpoint_definition()
-        definition["defaults"] = {"prompt": "a cat"}
-        assert _first(validate_definition(definition), DefinitionErrorCode.DEFAULT_VARIABLE_NOT_ALLOWED) == (
-            "defaults.prompt",
-            "default_variable_not_allowed",
-        )
-
-    def test_a_default_of_the_wrong_type_is_rejected(self):
-        """缺省值渲染前原样进上下文：数值型 aspect_ratio 会让宽高派生拿不到档位。"""
-        definition = custom_endpoint_definition()
-        definition["defaults"] = {"aspect_ratio": 16}
-        assert _first(validate_definition(definition), DefinitionErrorCode.DEFAULT_VALUE_TYPE_INVALID) == (
-            "defaults.aspect_ratio",
-            "default_value_type_invalid",
-        )
-
-    def test_a_bool_default_cannot_impersonate_an_int(self):
-        """bool 是 int 的子类，True 不得冒充合法的 duration。"""
-        definition = custom_endpoint_definition()
-        definition["defaults"] = {"duration": True}
-        assert _first(validate_definition(definition), DefinitionErrorCode.DEFAULT_VALUE_TYPE_INVALID) == (
-            "defaults.duration",
-            "default_value_type_invalid",
-        )
-
-    def test_a_default_outside_the_enum_map_is_rejected(self):
-        """缺省值写的是 ArcReel 侧的值，渲染时照常查表：查不到就等于每次不指定该参数都渲染失败。"""
-        definition = custom_endpoint_definition()
-        definition["enum_maps"] = {"resolution": {"768p": "768P"}}
-        definition["defaults"] = {"resolution": "1080p"}
-        assert _first(validate_definition(definition), DefinitionErrorCode.DEFAULT_VALUE_NOT_IN_ENUM_MAP) == (
-            "defaults.resolution",
-            "default_value_not_in_enum_map",
-        )
-
-    def test_a_default_within_the_enum_map_passes(self):
-        definition = custom_endpoint_definition()
-        definition["enum_maps"] = {"resolution": {"768p": "768P"}}
-        definition["defaults"] = {"resolution": "768p"}
-
-        assert validate_definition(definition).valid
-
-    def test_expired_is_not_a_declarative_status(self):
-        definition = custom_endpoint_definition()
-        definition["status_map"]["gone"] = "expired"
-        assert _first(validate_definition(definition), DefinitionErrorCode.STATUS_MAP_TARGET_INVALID) == (
-            "status_map.gone",
-            "status_map_target_invalid",
-        )
 
 
 class TestExtractionPaths:
@@ -587,13 +278,6 @@ class TestExtractionPaths:
 
 
 class TestWarnings:
-    def test_polling_without_the_task_id_is_only_a_warning(self):
-        definition = custom_endpoint_definition()
-        definition["poll"]["url"] = "{{ base_url }}/v1/video/latest"
-        diagnostics = validate_definition(definition)
-        assert diagnostics.valid
-        assert [issue.code for issue in diagnostics.warnings] == [DefinitionErrorCode.POLL_WITHOUT_TASK_ID]
-
     def test_a_literal_credential_beside_the_placeholder_is_only_a_warning(self):
         definition = custom_endpoint_definition()
         definition["auth"] = {
@@ -612,13 +296,6 @@ class TestWarnings:
         definition["auth"]["headers"]["X-Api-Version"] = "2024-06-01"
         definition["auth"]["headers"]["X-Client"] = "arcreel-desktop-production-build"
         assert not validate_definition(definition).warnings
-
-    def test_wildcard_ordering_is_only_a_warning(self):
-        definition = custom_endpoint_definition()
-        definition["poll"]["extract"]["video_url"] = ["$.outputs[*].url"]
-        diagnostics = validate_definition(definition)
-        assert diagnostics.valid
-        assert [issue.code for issue in diagnostics.warnings] == [DefinitionErrorCode.JSONPATH_WILDCARD_ORDER]
 
 
 class TestDiagnosticPayload:

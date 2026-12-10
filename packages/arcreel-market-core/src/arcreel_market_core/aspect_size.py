@@ -14,8 +14,6 @@
 各后端再按自身像素约束用 ``max_long_edge`` / ``max_total_pixels`` 夹取。
 """
 
-from __future__ import annotations
-
 import logging
 import math
 import re
@@ -42,7 +40,7 @@ def parse_aspect_ratio(aspect_ratio: str) -> tuple[int, int]:
         aw, ah = int(parts[0]), int(parts[1])
         if aw <= 0 or ah <= 0:
             raise ValueError(aspect_ratio)
-    except (AttributeError, ValueError, IndexError):
+    except AttributeError, ValueError, IndexError:
         logger.warning("无法解析 aspect_ratio=%r，回退默认 %d:%d", aspect_ratio, *_DEFAULT_ASPECT)
         return _DEFAULT_ASPECT
     g = math.gcd(aw, ah)

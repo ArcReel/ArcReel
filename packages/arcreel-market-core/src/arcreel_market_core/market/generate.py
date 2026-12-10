@@ -4,8 +4,6 @@
 :func:`arcreel_market_core.market.check_source` 判定——产物必须能过它。
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any

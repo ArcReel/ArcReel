@@ -66,8 +66,8 @@ describe("Russian locale", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("uses the visible connectivity button label in the provider tour", () => {
-    expect(onboarding.settings_providers_body).toContain(`«${dashboard.connectivity_check}»`);
+  it("uses the visible model test button label in the provider tour", () => {
+    expect(onboarding.settings_providers_body).toContain(`«${dashboard.pm_test_row_button}»`);
   });
 
   it("selects Russian plural forms and interpolates asset counts", async () => {

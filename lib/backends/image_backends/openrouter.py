@@ -3,7 +3,7 @@
 OpenRouter 的图片 API 与 OpenAI 官方不同源：不提供 /images/edits，T2I 与
 I2I 统一走 ``POST {base_url}/images`` 的 JSON 端点——参考图以 data URI 进
 ``input_references``，响应 ``data[].b64_json``。本后端因此不复用 OpenAI SDK，请求构造
-仿 MiniMax 的 raw httpx 模式，落盘在不可中断段内解码并统一转为 PNG。
+仿 MiniMax 的 raw httpx2 模式，落盘在不可中断段内解码并统一转为 PNG。
 
 模型能力取自 ``GET {base_url}/images/models`` 里该模型声明的 ``supported_parameters``（缓存在 backend
 实例上：查到的结果 1h，查询失败 60s）。参考图上限（``input_references``）经 :meth:`reference_image_limit`
@@ -22,8 +22,6 @@ I2I 统一走 ``POST {base_url}/images`` 的 JSON 端点——参考图以 data 
 usage 只按张上报输出与参考图张数，不解析响应里的 ``usage.cost``。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import logging
@@ -32,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
 
-import httpx
+import httpx2
 
 from arcreel_market_core.aspect_size import (
     IMAGE_TIER_SHORT_EDGE,
@@ -74,8 +72,8 @@ MODELS_PATH = "/images/models"
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _RASTER_OUTPUT_FORMATS = frozenset({"png", "jpeg", "jpg", "webp"})
 
-_HTTP_TIMEOUT = httpx.Timeout(300.0, connect=15.0)
-_MODELS_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
+_HTTP_TIMEOUT = httpx2.Timeout(300.0, connect=15.0)
+_MODELS_TIMEOUT = httpx2.Timeout(15.0, connect=5.0)
 
 _QUALITY_MAP_CI = {k.lower(): v for k, v in _QUALITY_MAP.items()}
 

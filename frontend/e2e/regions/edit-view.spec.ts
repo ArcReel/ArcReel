@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import { box, viewport, waitForEntrance, clearAgentOverlay } from "../support/region-helpers.ts";
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
@@ -245,7 +247,7 @@ defineRegionScenarios("剪辑视图", [
       await page.getByRole("heading", { name: "这一集还没有剪辑时间线" }).waitFor();
     },
     act: async (page) => {
-      await expect(page.getByRole("button", { name: "交给 Agent 剪辑" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "让 Agent 协助剪辑" })).toBeVisible();
       await expect(page.getByRole("button", { name: "新建剪辑时间线" })).toBeVisible();
     },
   },
@@ -301,4 +303,4 @@ defineRegionScenarios("剪辑视图", [
       await expectInViewport(page, renderDialog(page).getByRole("button", { name: "重新导出" }));
     },
   },
-]);
+], { spec: "edit-view.spec.ts" });

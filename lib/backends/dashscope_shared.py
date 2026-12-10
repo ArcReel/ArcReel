@@ -12,8 +12,6 @@
 - safe_body_for_log — 日志白名单视图（避免 base64 图片或长 prompt 进日志）
 """
 
-from __future__ import annotations
-
 import logging
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -190,7 +188,7 @@ def extract_billing_duration(payload: dict) -> int | None:
         if not 0 < decimal_value <= MAX_BILLED_DURATION_SECONDS:
             return None
         value = int(decimal_value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except (InvalidOperation, TypeError, ValueError):
+    except InvalidOperation, TypeError, ValueError:
         return None
     return value if value > 0 else None
 

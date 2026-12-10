@@ -13,14 +13,12 @@
 现有计量表达不了。各型号接受哪些输入、时长与分辨率记在模型条目上，与本通道的声明两侧求值（docs/adr/0104）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path
 from typing import ClassVar, cast
 
-import httpx
+import httpx2
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
@@ -190,83 +188,70 @@ class KlingModelPathVideoBackend(
     def _failure_reason(self, payload: dict) -> str | None:
         return kling_model_path_failure_reason(payload)
 
+    def _prepare_payload(self, request: VideoGenerationRequest) -> tuple[str, dict, list[Path], VideoCapabilities]:
+        """Resolve the route and validate its non-frame capabilities."""
+        if request.reference_audio_files:
+            raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
+        if request.reference_images:
+            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
+        if (
+            not request.generate_audio
+            and (request.video_capabilities or self.video_capabilities)
+            .audio_track_for_route("r2v" if request.reference_images else "i2v")
+            .has_audio_track
+        ):
+            raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
+
+        caps = request.video_capabilities or self.video_capabilities
+        settings: dict = {"resolution": _resolution_for(request), "duration": int(request.duration_seconds)}
+        route = _route_for(request)
+        model_path = f"{route}/{self._model}"
+
+        if route == TEXT_TO_VIDEO:
+            if not caps.text_to_video:
+                raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
+            if _has_image(request.end_image):
+                raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
+            settings["aspect_ratio"] = request.aspect_ratio
+            return model_path, {"prompt": request.prompt, "settings": settings}, [], caps
+
+        frames = [Path(cast(Path, request.start_image))]
+        if _has_image(request.end_image):
+            frames.append(Path(cast(Path, request.end_image)))
+        contents: list[dict] = []
+        if request.prompt:
+            contents.append({"type": "prompt", "text": request.prompt})
+        return model_path, {"contents": contents, "settings": settings}, frames, caps
+
+    def _validate_last_frame(self, request: VideoGenerationRequest, caps: VideoCapabilities) -> None:
+        if _has_image(request.end_image) and not caps.last_frame:
+            raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
+
+    @staticmethod
+    def _assemble_payload(model_path: str, payload: dict, images: list[str]) -> tuple[str, dict]:
+        if images:
+            payload["contents"].append({"type": "first_frame", "url": images[0]})
+            if len(images) > 1:
+                payload["contents"].append({"type": "last_frame", "url": images[1]})
+        return model_path, payload
+
     async def _build_payload_async(
         self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession
     ) -> tuple[str, dict]:
-        if request.reference_audio_files:
-            raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
-        if request.reference_images:
-            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
-        if (
-            not request.generate_audio
-            and (request.video_capabilities or self.video_capabilities)
-            .audio_track_for_route("r2v" if request.reference_images else "i2v")
-            .has_audio_track
-        ):
-            raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
-
-        caps = request.video_capabilities or self.video_capabilities
-        settings: dict = {"resolution": _resolution_for(request), "duration": int(request.duration_seconds)}
-        route = _route_for(request)
-        model_path = f"{route}/{self._model}"
-
-        if route == TEXT_TO_VIDEO:
-            if not caps.text_to_video:
-                raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
-            if _has_image(request.end_image):
-                raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
-            settings["aspect_ratio"] = request.aspect_ratio
-            return model_path, {"prompt": request.prompt, "settings": settings}
-
-        if _has_image(request.end_image) and not caps.last_frame:
-            raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
-        contents: list[dict] = []
-        if request.prompt:
-            contents.append({"type": "prompt", "text": request.prompt})
-        first_url = await url_session.issue_url(Path(cast(Path, request.start_image)))
-        contents.append({"type": "first_frame", "url": first_url})
-        if _has_image(request.end_image):
-            last_url = await url_session.issue_url(Path(cast(Path, request.end_image)))
-            contents.append({"type": "last_frame", "url": last_url})
-        return model_path, {"contents": contents, "settings": settings}
+        model_path, payload, frames, caps = self._prepare_payload(request)
+        if frames:
+            self._validate_last_frame(request, caps)
+        images = [await url_session.issue_url(frame) for frame in frames]
+        return self._assemble_payload(model_path, payload, images)
 
     def _build_payload(self, request: VideoGenerationRequest) -> tuple[str, dict]:
-        """返回 (提交路径, 请求体)；发不出的输入在付费前拒绝，不静默丢弃。"""
-        if request.reference_audio_files:
-            raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
-        if request.reference_images:
-            raise VideoCapabilityError("video_reference_images_unsupported", model=self._model)
-        if (
-            not request.generate_audio
-            and (request.video_capabilities or self.video_capabilities)
-            .audio_track_for_route("r2v" if request.reference_images else "i2v")
-            .has_audio_track
-        ):
-            raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
-
-        caps = request.video_capabilities or self.video_capabilities
-        settings: dict = {"resolution": _resolution_for(request), "duration": int(request.duration_seconds)}
-        route = _route_for(request)
-        model_path = f"{route}/{self._model}"
-
-        if route == TEXT_TO_VIDEO:
-            if not caps.text_to_video:
-                raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
-            if _has_image(request.end_image):
-                raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
-            settings["aspect_ratio"] = request.aspect_ratio
-            return model_path, {"prompt": request.prompt, "settings": settings}
-
-        images = read_video_images(request, self.model)
-        contents: list[dict] = []
-        if request.prompt:
-            contents.append({"type": "prompt", "text": request.prompt})
-        contents.append({"type": "first_frame", "url": images[Path(cast(Path, request.start_image))].base64()})
-        if _has_image(request.end_image):
-            if not caps.last_frame:
-                raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
-            contents.append({"type": "last_frame", "url": images[Path(cast(Path, request.end_image))].base64()})
-        return model_path, {"contents": contents, "settings": settings}
+        model_path, payload, frames, caps = self._prepare_payload(request)
+        images = read_video_images(request, self.model) if frames else {}
+        encoded = [images[frame].base64() for frame in frames]
+        # Inline reads retain their error precedence; URL inputs validate before signing.
+        if frames:
+            self._validate_last_frame(request, caps)
+        return self._assemble_payload(model_path, payload, encoded)
 
     @staticmethod
     def _safe_log_view(path: str, payload: dict) -> dict:
@@ -313,14 +298,14 @@ class KlingModelPathVideoBackend(
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             return await self._poll_and_build(client, task_id, request, resume_job_id=job_id)
 
-    async def _query_task(self, client: httpx.AsyncClient, task_id: str, *, base_url: str) -> dict:
+    async def _query_task(self, client: httpx2.AsyncClient, task_id: str, *, base_url: str) -> dict:
         resp = await client.get(f"{base_url}/{TASKS_PATH}", params={"task_ids": task_id}, headers=self._headers())
         raise_for_status_redacted(resp)
         return resp.json()
 
     async def _poll_and_build(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
         task_id: str,
         request: VideoGenerationRequest,
         *,

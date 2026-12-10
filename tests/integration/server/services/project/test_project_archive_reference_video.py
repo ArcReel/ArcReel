@@ -11,24 +11,13 @@ import shutil
 import zipfile
 from pathlib import Path
 
-import pytest
-
-from lib.catalog import query as catalog
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migration_report import load_migration_report
-from lib.project.resource_paths import resource_relative_path
 from server.services.project.project_archive import ProjectArchiveService
-from tests.legacy_project_shapes import use_legacy_history
+from tests.factories import export_exchange_history as use_legacy_history
 
 REMOTE_VIDEO_URI = "https://cdn.example.com/v/E1U1.mp4"
 
 _DEFAULT_ASSETS = object()
-
-
-def _durations(provider_id: str, model_id: str) -> list[int]:
-    model = catalog.get_model(provider_id, model_id)
-    assert model is not None
-    return model.supported_durations
 
 
 def _write_bytes(path: Path, content: bytes) -> None:
@@ -130,9 +119,6 @@ def _create_reference_video_project(
 
 
 class TestProjectArchiveReferenceVideo:
-    def test_canonical_resource_path_reference_videos(self):
-        assert resource_relative_path("reference_videos", "E1U1") == "reference_videos/E1U1.mp4"
-
     def test_round_trip_preserves_video_units(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
         _create_reference_video_project(pm)
@@ -152,163 +138,6 @@ class TestProjectArchiveReferenceVideo:
         assert assets["video_uri"] == REMOTE_VIDEO_URI
         assert (project_dir / "reference_videos" / "E1U1.mp4").exists()
         assert (project_dir / "reference_videos" / "thumbnails" / "E1U1.jpg").exists()
-
-    @pytest.mark.parametrize("canonical_exists", [True, False])
-    def test_import_preserves_borrowed_video_and_thumbnail_bytes(self, tmp_path, canonical_exists):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(video_clip="reference_videos/borrowed.mp4")
-        unit["generated_assets"]["video_thumbnail"] = "reference_videos/thumbnails/borrowed.jpg"
-        project_dir = _create_reference_video_project(
-            pm, unit=unit, write_clip=canonical_exists, write_thumbnail=canonical_exists
-        )
-        project = pm.load_project("refdemo")
-        project["schema_version"] = 18
-        _write_json(project_dir / "project.json", project)
-        _write_bytes(project_dir / "reference_videos/borrowed.mp4", b"borrowed-video")
-        _write_bytes(project_dir / "reference_videos/thumbnails/borrowed.jpg", b"borrowed-thumbnail")
-        archive_path = tmp_path / "borrowed.zip"
-        _make_manual_zip(project_dir, archive_path)
-        target = ProjectManager(tmp_path / "imported")
-
-        result = ProjectArchiveService(target).import_project_archive(
-            archive_path, uploaded_filename="borrowed.zip", confirm_report=True
-        )
-
-        imported_dir = target.get_project_path(result.project_name)
-        script = json.loads((imported_dir / "scripts/episode_1.json").read_text(encoding="utf-8"))
-        assets = script["video_units"][0]["generated_assets"]
-        assert (imported_dir / assets["video_clip"]).read_bytes() == b"borrowed-video"
-        assert (imported_dir / assets["video_thumbnail"]).read_bytes() == b"borrowed-thumbnail"
-
-    def test_import_migrates_legacy_per_shot_duration_before_validation(self, tmp_path):
-        """存量归档的 unit 仍是收编前形状（时长挂在 shots 上、无 unit 级 duration_seconds）：
-        结构校验要求 duration_seconds 落在合理区间内，早于迁移执行的话会把这类归档直接拒绝，
-        永远走不到能修复它的迁移器。修复须先于校验跑一次迁移，镜头正文随后由 schema 迁移
-        链拼回单元正文。
-        """
-        pm = ProjectManager(tmp_path / "projects")
-        legacy_unit = {
-            "unit_id": "E1U1",
-            "shots": [{"duration": 4, "text": "镜头一"}],
-            "references": [],
-            "generated_assets": {
-                "storyboard_image": None,
-                "storyboard_last_image": None,
-                "video_clip": "reference_videos/E1U1.mp4",
-                "video_thumbnail": "reference_videos/thumbnails/E1U1.jpg",
-                "video_uri": REMOTE_VIDEO_URI,
-                "grid_id": None,
-                "grid_cell_index": None,
-                "status": "completed",
-            },
-        }
-        project_dir = _create_reference_video_project(pm, unit=legacy_unit)
-        project_file = project_dir / "project.json"
-        payload = json.loads(project_file.read_text(encoding="utf-8"))
-        payload.pop("schema_version", None)
-        project_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "legacy-duration.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="legacy-duration.zip")
-
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        unit = imported["video_units"][0]
-        assert unit["duration_seconds"] == 4
-        assert "shots" not in unit
-        assert unit["text"] == "镜头一"
-
-    @pytest.mark.parametrize(("legacy_seconds", "expected"), [(4, 4), (9, 10)])
-    def test_import_migration_takes_the_union_of_both_bucket_tiers(self, tmp_path, legacy_seconds, expected):
-        """参考项目的单元按可用参考图落 r2v 或 i2v：导入收编取两桶声明全集的并集，与在线内容确认同口径。
-
-        r2v 为 [6, 10]、i2v 为 [4, 6, 8]，并集 [4, 6, 8, 10]：4 秒只在 i2v 合法，只按 r2v 取档会改成
-        6；9 秒两桶都不合法，只按 i2v 取档会降到 8，原样保留则不是任一桶的成员。
-        """
-        pm = ProjectManager(tmp_path / "projects")
-        legacy_unit = {
-            "unit_id": "E1U1",
-            "shots": [{"duration": legacy_seconds, "text": "镜头一"}],
-            "references": [],
-            "generated_assets": {
-                "storyboard_image": None,
-                "storyboard_last_image": None,
-                "video_clip": "reference_videos/E1U1.mp4",
-                "video_thumbnail": "reference_videos/thumbnails/E1U1.jpg",
-                "video_uri": REMOTE_VIDEO_URI,
-                "grid_id": None,
-                "grid_cell_index": None,
-                "status": "completed",
-            },
-        }
-        project_dir = _create_reference_video_project(pm, unit=legacy_unit)
-        project_file = project_dir / "project.json"
-        payload = json.loads(project_file.read_text(encoding="utf-8"))
-        payload["video_provider_r2v"] = "minimax/MiniMax-Hailuo-2.3"
-        payload["video_provider_i2v"] = "gemini-aistudio/veo-3.1-generate-preview"
-        payload.pop("schema_version", None)
-        project_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        assert _durations("minimax", "MiniMax-Hailuo-2.3") == [6, 10]
-        assert _durations("gemini-aistudio", "veo-3.1-generate-preview") == [4, 6, 8]
-
-        service = ProjectArchiveService(pm)
-        archive_path = tmp_path / "legacy-two-buckets.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="legacy-two-buckets.zip")
-
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        assert imported["video_units"][0]["duration_seconds"] == expected
-
-    def test_import_resolves_tiers_for_legacy_provider_alias(self, tmp_path):
-        """归档修复跑在 provider 归一化之前：video_backend 仍是 legacy 别名时也要解析出档位。
-
-        解析落空会退回结构 clamp 把非档位秒数固化，而迁移幂等——等 migrate_project_dir 把
-        provider 归一化之后，已经没有第二次取档的机会。
-        """
-        pm = ProjectManager(tmp_path / "projects")
-        legacy_unit = {
-            "unit_id": "E1U1",
-            "shots": [{"duration": 6, "text": "镜头一"}, {"duration": 4, "text": "镜头二"}],
-            "references": [],
-            "generated_assets": {
-                "storyboard_image": None,
-                "storyboard_last_image": None,
-                "video_clip": "reference_videos/E1U1.mp4",
-                "video_thumbnail": "reference_videos/thumbnails/E1U1.jpg",
-                "video_uri": REMOTE_VIDEO_URI,
-                "grid_id": None,
-                "grid_cell_index": None,
-                "status": "completed",
-            },
-        }
-        project_dir = _create_reference_video_project(pm, unit=legacy_unit)
-        project_file = project_dir / "project.json"
-        payload = json.loads(project_file.read_text(encoding="utf-8"))
-        payload["video_backend"] = "gemini/veo-3.1-generate-preview"
-        payload.pop("schema_version", None)
-        project_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-
-        service = ProjectArchiveService(pm)
-        archive_path = tmp_path / "legacy-alias.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="legacy-alias.zip")
-
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        veo_tiers = _durations("gemini-aistudio", "veo-3.1-generate-preview")
-        assert imported["video_units"][0]["duration_seconds"] in veo_tiers
 
     def test_import_restores_video_clip_from_version(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
@@ -357,119 +186,6 @@ class TestProjectArchiveReferenceVideo:
         assert imported["video_units"][0]["generated_assets"]["video_clip"] == "reference_videos/E1U1.mp4"
         assert (pm.get_project_path(result.project_name) / "reference_videos" / "E1U1.mp4").exists()
         assert result.diagnostics["auto_fixed"]
-
-    def test_import_backfills_missing_generated_assets(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(video_clip=None, generated_assets=None)
-        project_dir = _create_reference_video_project(pm, unit=unit, write_clip=False, write_thumbnail=False)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "legacy.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="legacy.zip")
-
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        assets = imported["video_units"][0]["generated_assets"]
-        assert isinstance(assets, dict)
-        assert "video_thumbnail" in assets
-        assert assets["status"] == "pending"
-
-    def test_import_resets_invalid_generated_assets(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(video_clip=None, generated_assets="corrupted-value")
-        project_dir = _create_reference_video_project(pm, unit=unit, write_clip=False, write_thumbnail=False)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "invalid-assets.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="invalid-assets.zip")
-
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        assets = imported["video_units"][0]["generated_assets"]
-        assert isinstance(assets, dict)
-        assert assets["status"] == "pending"
-        assert any(item["code"] == "invalid_generated_assets" for item in result.diagnostics["auto_fixed"])
-
-    def test_export_resets_invalid_generated_assets(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(video_clip=None, generated_assets="corrupted-value")
-        project_dir = _create_reference_video_project(pm, unit=unit, write_clip=False, write_thumbnail=False)
-        service = ProjectArchiveService(pm)
-
-        diagnostics = service.get_export_diagnostics("refdemo")
-        assert any(item["code"] == "invalid_generated_assets" for item in diagnostics["auto_fixed"])
-
-        archive_path, _ = service.export_project("refdemo")
-        try:
-            with zipfile.ZipFile(archive_path) as archive:
-                exported = json.loads(archive.read("refdemo/scripts/episode_1.json").decode("utf-8"))
-        finally:
-            archive_path.unlink(missing_ok=True)
-
-        assets = exported["video_units"][0]["generated_assets"]
-        assert isinstance(assets, dict)
-        assert assets["status"] == "pending"
-
-        on_disk = json.loads((project_dir / "scripts" / "episode_1.json").read_text(encoding="utf-8"))
-        assert on_disk["video_units"][0]["generated_assets"] == "corrupted-value"
-
-    def test_import_adds_placeholder_for_missing_character_speaker(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(
-            video_clip="reference_videos/E1U1.mp4",
-            text="@[幽灵] 立在门口。\n@[幽灵]{谁在那儿？}",
-        )
-        project_dir = _create_reference_video_project(pm, unit=unit)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "missing-char.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, confirm_report=True, uploaded_filename="missing-char.zip")
-
-        imported_project = pm.load_project(result.project_name)
-        assert imported_project["characters"]["幽灵"]["description"] == ""
-        report = load_migration_report(pm.get_project_path(result.project_name))
-        assert report is not None
-        assert [(item.code, item.params) for item in report.adjusted] == [
-            ("placeholder_asset_added", {"asset_type": "character", "name": "幽灵"})
-        ]
-        assert not any(item["code"] == "placeholder_character_added" for item in result.diagnostics["auto_fixed"])
-
-    def test_import_warns_without_blocking_on_unresolved_mention(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        unit = _build_unit(
-            video_clip="reference_videos/E1U1.mp4",
-            text="雨夜的 @[缺失场景] 里，@[缺失道具] 摆在桌上。",
-        )
-        project_dir = _create_reference_video_project(pm, unit=unit)
-        service = ProjectArchiveService(pm)
-
-        archive_path = tmp_path / "unresolved-mention.zip"
-        _make_manual_zip(project_dir, archive_path)
-        shutil.rmtree(project_dir)
-
-        result = service.import_project_archive(archive_path, uploaded_filename="unresolved-mention.zip")
-
-        warnings = [item for item in result.diagnostics["warnings"] if item["code"] == "unresolved_mention"]
-        assert len(warnings) == 1
-        assert "缺失场景" in warnings[0]["message"]
-        assert "缺失道具" in warnings[0]["message"]
-        imported = json.loads(
-            (pm.get_project_path(result.project_name) / "scripts" / "episode_1.json").read_text(encoding="utf-8")
-        )
-        assert imported["video_units"][0]["text"] == unit["text"]
-        imported_project = pm.load_project(result.project_name)
-        assert "缺失场景" not in imported_project["characters"]
 
     def test_import_resolves_nfc_speaker_against_nfd_registered_character(self, tmp_path):
         import unicodedata

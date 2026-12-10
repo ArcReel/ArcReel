@@ -1,7 +1,5 @@
 """声明式图片定义的校验：变量、素材来源、能力与产物提取按媒体类型分集合，越界即报错。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 import pytest

@@ -21,13 +21,11 @@
   判定的 `should_retry`。提交重试由 `lib/backends/backend_runtime.py` 的 `submit_post` / `submit_sdk` 单层承担，
   取件重试走 `poll_with_retry` / `with_artifact_retry`。
 - SDK-CLIENT-FACTORY：媒体后端不绕过共享工厂直接实例化生成用 SDK 客户端（`AsyncOpenAI` / `OpenAI` / `genai.Client`
-  / `Ark` / `xai_sdk.AsyncClient` 等），统一经对应 `*_shared.py` 工厂创建并关闭 SDK 内建重试。
+  / `xai_sdk.AsyncClient` 等），统一经对应 `*_shared.py` 工厂创建并关闭 SDK 内建重试。
 
 `--check` 以 `规则号 file:line 修复指引` 列出全部命中，非零即退出码 1；
 `--fix` 重新生成索引表与 CodeRabbit 映射后再检查其余规则。
 """
-
-from __future__ import annotations
 
 import argparse
 import ast
@@ -35,9 +33,12 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tokenize
 import tomllib
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -229,18 +230,43 @@ def check_dependabot_groups(root: Path, out: list[Violation]) -> None:
         for name, source in pyproject.get("tool", {}).get("uv", {}).get("sources", {}).items()
         if source.get("workspace")
     }
-    python_deps = [(_requirement_name(s), False) for s in pyproject["project"].get("dependencies", [])]
-    for specs in pyproject.get("dependency-groups", {}).values():
-        python_deps += [(_requirement_name(s), True) for s in specs if isinstance(s, str)]
-    groups = _ecosystem_groups(config, "uv", "/")
-    for name, development in python_deps:
-        if name in workspace_members or _named_group_for(name, development, groups):
+    member_globs = pyproject.get("tool", {}).get("uv", {}).get("workspace", {}).get("members", [])
+    pyproject_paths: list[Path] = [pyproject_path]
+    seen_pyprojects: set[Path] = {pyproject_path}
+    for pattern in (*member_globs, "packages/*"):
+        if not isinstance(pattern, str):
             continue
-        out.append(
-            Violation(
-                "DEPENDABOT-GROUP", pyproject_path, _line_of(root, pyproject_path, f'"{name}'), f"`{name}` {guidance}"
-            )
+        for member_dir in sorted(root.glob(pattern)):
+            candidate = member_dir / "pyproject.toml"
+            if candidate.is_file():
+                rel_candidate = candidate.relative_to(root)
+                if rel_candidate not in seen_pyprojects:
+                    seen_pyprojects.add(rel_candidate)
+                    pyproject_paths.append(rel_candidate)
+
+    groups = _ecosystem_groups(config, "uv", "/")
+    for manifest_rel in pyproject_paths:
+        manifest_data = (
+            pyproject
+            if manifest_rel == pyproject_path
+            else tomllib.loads((root / manifest_rel).read_text(encoding="utf-8"))
         )
+        python_deps = [(_requirement_name(s), False) for s in manifest_data.get("project", {}).get("dependencies", [])]
+        for specs in manifest_data.get("project", {}).get("optional-dependencies", {}).values():
+            python_deps += [(_requirement_name(s), False) for s in specs if isinstance(s, str)]
+        for specs in manifest_data.get("dependency-groups", {}).values():
+            python_deps += [(_requirement_name(s), True) for s in specs if isinstance(s, str)]
+        for name, development in python_deps:
+            if name in workspace_members or _named_group_for(name, development, groups):
+                continue
+            out.append(
+                Violation(
+                    "DEPENDABOT-GROUP",
+                    manifest_rel,
+                    _line_of(root, manifest_rel, f'"{name}'),
+                    f"`{name}` {guidance}",
+                )
+            )
 
     for package_dir in ("frontend", "website"):
         manifest_path = Path(package_dir) / "package.json"
@@ -338,7 +364,7 @@ def _suppression_files(root: Path) -> Iterator[Path]:
 def _python_suppressions(rel: Path, source: str, out: list[Violation]) -> None:
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-    except (tokenize.TokenError, SyntaxError):
+    except tokenize.TokenError, SyntaxError:
         return
     for token in tokens:
         if token.type != tokenize.COMMENT:
@@ -441,7 +467,7 @@ def check_bundled_ffmpeg(root: Path, out: list[Violation]) -> None:
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError, UnicodeDecodeError:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and node.value in _FFMPEG_NAMES:
@@ -470,7 +496,7 @@ def check_private_imports(root: Path, out: list[Violation]) -> None:
         rel = path.relative_to(root)
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError, UnicodeDecodeError:
             continue
         source_root = next(r for r in source_roots[::-1] if path.is_relative_to(r))
         package = list(path.relative_to(source_root).parent.parts)
@@ -558,8 +584,8 @@ def _delete_spans(tree: ast.AST) -> list[tuple[int, int, int]]:
     spans: list[tuple[int, int, int]] = []
     bindings = _delete_bindings(tree)
     for node in ast.walk(tree):
-        if _is_delete_ref(node, bindings):
-            outer = statements.get(id(node)) or calls.get(id(node)) or node
+        if isinstance(node, (ast.expr, ast.stmt)) and _is_delete_ref(node, bindings):
+            outer: ast.expr | ast.stmt = statements.get(id(node)) or calls.get(id(node)) or node
             spans.append((node.lineno, outer.lineno, outer.end_lineno or outer.lineno))
     return sorted(spans)
 
@@ -568,7 +594,7 @@ def _hard_delete_tags(source: str) -> tuple[dict[int, re.Match[str]], set[int]]:
     """标注所在行，以及其中独占一行的标注（作用于下一行开始的语句）。"""
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-    except (tokenize.TokenError, SyntaxError):
+    except tokenize.TokenError, SyntaxError:
         return {}, set()
     tags: dict[int, re.Match[str]] = {}
     standalone: set[int] = set()
@@ -589,7 +615,7 @@ def check_hard_deletes(root: Path, out: list[Violation]) -> None:
         try:
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source)
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError, UnicodeDecodeError:
             continue
         tags, standalone = _hard_delete_tags(source)
         covered: set[int] = set()
@@ -625,7 +651,7 @@ ROOT_FIXTURE_PATCHED = {
     "lib.catalog.query": frozenset({"factory_snapshot"}),
     "lib.catalog.lifecycle": frozenset({"utc_today"}),
 }
-ROOT_FIXTURE_PATCHED_EXEMPT = frozenset({Path("tests/unit/lib/catalog/test_factory_snapshot.py")})
+ROOT_FIXTURE_PATCHED_EXEMPT = frozenset({Path("tests/integration/lib/catalog/test_factory_snapshot.py")})
 
 
 def _dotted_name(node: ast.expr) -> str | None:
@@ -686,16 +712,19 @@ def check_root_fixture_patched_names(root: Path, out: list[Violation]) -> None:
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError, UnicodeDecodeError:
             continue
         bound = _patched_module_bindings(tree)
         found: list[Violation] = []
         for node in _evaluated_at_import(tree):
             hits: list[tuple[str, str]] = []
+            lineno = 1
             if isinstance(node, ast.ImportFrom) and not node.level and node.module in ROOT_FIXTURE_PATCHED:
+                lineno = node.lineno
                 names = ROOT_FIXTURE_PATCHED[node.module]
                 hits = [(node.module, a.name) for a in node.names if a.name in names or a.name == "*"]
             elif isinstance(node, ast.Attribute):
+                lineno = node.lineno
                 owner = _dotted_name(node.value)
                 module = _resolve_module(owner, bound) if owner else None
                 if module in ROOT_FIXTURE_PATCHED and node.attr in ROOT_FIXTURE_PATCHED[module]:
@@ -709,7 +738,7 @@ def check_root_fixture_patched_names(root: Path, out: list[Violation]) -> None:
                     f"在用例或 fixture 里经模块属性取用（`from {package} import {leaf}` 后在函数体内写 `{leaf}.<名字>`），"
                     "换数据或日期用 tests/catalog_support.py 的装入函数"
                 )
-                found.append(Violation("TEST-PATCHED-NAME", rel, node.lineno, guidance))
+                found.append(Violation("TEST-PATCHED-NAME", rel, lineno, guidance))
         out.extend(sorted(found, key=lambda v: v.line))
 
 
@@ -731,7 +760,6 @@ _SDK_FACTORY_EXEMPT = frozenset({Path("lib/custom_provider/discovery.py")})
 _SDK_CLIENT_CONSTRUCTORS: dict[str, tuple[frozenset[str], str]] = {
     "openai": (frozenset({"AsyncOpenAI", "OpenAI"}), "lib.backends.openai_shared.create_openai_client"),
     "google.genai": (frozenset({"Client"}), "lib.backends.gemini_shared.create_gemini_client"),
-    "volcenginesdkarkruntime": (frozenset({"Ark", "AsyncArk"}), "lib.backends.ark_shared.create_ark_client"),
     "xai_sdk": (frozenset({"AsyncClient", "Client"}), "lib.backends.grok_shared.create_grok_client"),
     "anthropic": (frozenset({"AsyncAnthropic", "Anthropic"}), "共享客户端工厂（并显式关闭 max_retries）"),
 }
@@ -804,7 +832,7 @@ def check_media_backend_retry_decorators(root: Path, out: list[Violation]) -> No
         rel = path.relative_to(root)
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError, UnicodeDecodeError:
             continue
         reported_lines: set[int] = set()
         found: list[Violation] = []
@@ -853,7 +881,7 @@ def check_sdk_client_factories(root: Path, out: list[Violation]) -> None:
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+        except SyntaxError, UnicodeDecodeError:
             continue
         found: list[Violation] = []
         for node, modules, symbols in _resolve_import_bindings(tree, rel):
@@ -873,6 +901,114 @@ def check_sdk_client_factories(root: Path, out: list[Violation]) -> None:
         out.extend(sorted(found, key=lambda v: v.line))
 
 
+_BASELINE_RATCHET_FILES = (
+    "scripts/audit_tests_baseline.json",
+    "frontend/.dependency-cruiser-known-violations.json",
+)
+
+
+def _git_merge_base(root: Path) -> str | None:
+    git_bin = shutil.which("git")
+    if git_bin is None or not (root / ".git").exists():
+        return None
+    candidates: list[str] = []
+    if base_ref := os.environ.get("GITHUB_BASE_REF", "").strip():
+        candidates.extend((f"origin/{base_ref}", base_ref))
+    candidates.extend(("origin/main", "main"))
+    for ref in candidates:
+        res = subprocess.run(
+            (git_bin, "merge-base", ref, "HEAD"),
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return None
+
+
+def _git_show_file(root: Path, rev: str, rel: str) -> str | None:
+    git_bin = shutil.which("git")
+    if git_bin is None:
+        return None
+    res = subprocess.run(
+        (git_bin, "show", f"{rev}:{rel}"),
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.stdout if res.returncode == 0 else None
+
+
+def _depcruise_counts(raw: object) -> Counter[str]:
+    if not isinstance(raw, list):
+        return Counter()
+    counts: Counter[str] = Counter()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        rule = item.get("rule")
+        rule_name = rule.get("name", "") if isinstance(rule, dict) else ""
+        counts[f"{rule_name}: {item.get('from', '')} -> {item.get('to', '')}"] += 1
+    return counts
+
+
+def check_baseline_ratchets(root: Path, out: list[Violation]) -> None:
+    """只减不增基线棘轮：对比 git merge-base，禁止新增条目或调大计数（首次引入基线时放行）。"""
+    merge_base = _git_merge_base(root)
+    if merge_base is None:
+        return
+
+    for rel_str in _BASELINE_RATCHET_FILES:
+        current_path = root / rel_str
+        if not current_path.is_file():
+            continue
+        base_text = _git_show_file(root, merge_base, rel_str)
+        if base_text is None:
+            continue
+        rel = Path(rel_str)
+        try:
+            base_data = json.loads(base_text)
+            cur_data = json.loads(current_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if rel_str.endswith("audit_tests_baseline.json"):
+            base_entries = base_data.get("entries", {}) if isinstance(base_data, dict) else {}
+            cur_entries = cur_data.get("entries", {}) if isinstance(cur_data, dict) else {}
+            if not isinstance(base_entries, dict) or not isinstance(cur_entries, dict):
+                continue
+            for key, raw_count in sorted(cur_entries.items()):
+                cur_count = int(raw_count)
+                base_count = int(base_entries.get(key, 0))
+                if key not in base_entries:
+                    out.append(Violation("BASELINE-GROWTH", rel, 1, f"禁止向只减不增基线新增条目 `{key}`"))
+                elif cur_count > base_count:
+                    out.append(
+                        Violation(
+                            "BASELINE-GROWTH",
+                            rel,
+                            1,
+                            f"禁止调大只减不增基线条目 `{key}`（{base_count} → {cur_count}）",
+                        )
+                    )
+        else:
+            base_counts = _depcruise_counts(base_data)
+            cur_counts = _depcruise_counts(cur_data)
+            for key, cur_count in sorted(cur_counts.items()):
+                base_count = base_counts.get(key, 0)
+                if cur_count > base_count:
+                    out.append(
+                        Violation(
+                            "BASELINE-GROWTH",
+                            rel,
+                            1,
+                            f"禁止向只减不增前端依赖基线新增或增加条目 `{key}`（{base_count} → {cur_count}）",
+                        )
+                    )
+
+
 def audit(root: Path = ROOT, *, fix: bool = False) -> list[Violation]:
     out: list[Violation] = []
     standards = load_standards(root, out)
@@ -886,11 +1022,12 @@ def audit(root: Path = ROOT, *, fix: bool = False) -> list[Violation]:
     check_root_fixture_patched_names(root, out)
     check_media_backend_retry_decorators(root, out)
     check_sdk_client_factories(root, out)
+    check_baseline_ratchets(root, out)
     return out
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="列出全部违规，有违规时退出码 1")
     mode.add_argument("--fix", action="store_true", help="重新生成规范索引与 CodeRabbit 映射，再检查其余规则")

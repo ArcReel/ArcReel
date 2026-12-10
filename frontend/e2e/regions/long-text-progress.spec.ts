@@ -1,3 +1,6 @@
+// FROZEN (B-line retirement): workbench scenarios in this file are bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep frozen workbench scenarios passing until B-line replaces them; do not add new workbench coverage here.
+// The global usage-log scenario remains @non-workbench (`protected`) and actively maintained.
 import { recordedDemoEpisode, workspaceOverride } from "../support/workspace-override.ts";
 import type { Page } from "@playwright/test";
 import { clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
@@ -361,12 +364,12 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
     path: EPISODE_PATH,
     api: PROMPT_AUTHORING_RUNNING,
     ready: async (page) => {
-      await page.getByRole("button", { name: "编写提示词" }).waitFor();
+      await page.getByRole("button", { name: "补齐本集提示词" }).waitFor();
       await page.getByText("正在等待 claude-sonnet-4 响应").waitFor();
     },
     act: async (page) => {
       await clearAgentOverlay(page);
-      await expect(page.getByRole("button", { name: "编写提示词" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "补齐本集提示词" })).toBeDisabled();
       await expect(page.getByText(LONG_WAIT_HINT)).toBeVisible();
 
       await deliverTaskProgressOnce(
@@ -520,6 +523,7 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
   },
   {
     name: "全局使用记录页从跨项目活跃快照展示多项目长文本进展与超 15 秒提示",
+    contract: "protected",
     path: USAGE_PATH,
     api: GLOBAL_ACTIVE_TEXT_TASKS,
     ready: async (page) => {
@@ -537,4 +541,4 @@ defineRegionScenarios("长文本等待反馈与超长原文引导", [
       await expect(page.getByText(LONG_WAIT_HINT).first()).toBeVisible();
     },
   },
-]);
+], { spec: "long-text-progress.spec.ts" });

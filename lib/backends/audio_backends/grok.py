@@ -4,13 +4,11 @@
 schema 依据 docs/api-docs/endpoints/grok-tts.md 所列官方文档。只服务内置 ``grok`` 供应商。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.audio_backends.base import (
@@ -59,7 +57,7 @@ def _language_for(request: AudioSynthesisRequest) -> str:
     return _LANGUAGE_CODES.get(request.language_type.strip().lower(), _AUTO_LANGUAGE)
 
 
-def _ensure_audio_body(resp: httpx.Response) -> bytes:
+def _ensure_audio_body(resp: httpx2.Response) -> bytes:
     """取出响应里的音频字节；空响应或 JSON、文本响应抛 RuntimeError，不落成产物。"""
     content_type = resp.headers.get("content-type", "").lower()
     if content_type.startswith(("application/json", "text/")):

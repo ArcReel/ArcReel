@@ -22,8 +22,8 @@ from hypothesis.stateful import (
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_worker import GenerationWorker
-from lib.infra.app_data_dir import reset_for_tests as reset_data_root
-from server.services.tasks.generation_context import reset_backend_cache_for_tests
+from lib.infra.app_data_dir import bind_app_data_dir
+from server.services.tasks.generation_context import bind_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.factories import custom_endpoint_definition
@@ -54,6 +54,8 @@ class TaskHistory(RuleBasedStateMachine):
         self.stack = ExitStack()
         try:
             root = Path(self.stack.enter_context(TemporaryDirectory(dir=directory)))
+            self.stack.enter_context(bind_app_data_dir(root / "appdata"))
+            self.stack.enter_context(bind_backend_cache())
             self.run = self.stack.enter_context(asyncio.Runner()).run
             database = open_database(root / "history.sqlite")
             self.factory = self.run(database.__aenter__())
@@ -61,10 +63,6 @@ class TaskHistory(RuleBasedStateMachine):
             self.clock = self.stack.enter_context(time_machine.travel(datetime(2026, 1, 1, tzinfo=UTC), tick=False))
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             configure_chain_project(self.factory, root, self.patch)
-            reset_data_root()
-            self.stack.callback(reset_data_root)
-            reset_backend_cache_for_tests()
-            self.stack.callback(reset_backend_cache_for_tests)
             http = self.stack.enter_context(capture_http())
             self.post = http.route(method="POST").respond(409)
             self.poll = http.get("https://relay.test/v1/video/fetch/job-old").respond(

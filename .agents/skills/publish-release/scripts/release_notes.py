@@ -8,8 +8,6 @@
 只依赖标准库、git 与 gh，在仓库内任意目录运行。
 """
 
-from __future__ import annotations
-
 import argparse
 import difflib
 import functools

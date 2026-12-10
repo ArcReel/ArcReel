@@ -66,9 +66,7 @@ async def test_domain_failure_survives_ledger_and_repository(db_factory, media_t
     "exc",
     [
         ReferencePayloadFloorError(),
-        ProviderInputImageRejectedError(
-            provider_code="image_rejected", provider_reason=None, reference_index=None, sent_as_asset=False
-        ),
+        ProviderInputImageRejectedError(provider_code="image_rejected", provider_reason=None, reference_index=None),
         DeclarativeRuntimeError(
             "declarative_template_render_failed",
             detail=ValidationMessage("val_ce_undeclared_variable", {"name": "x" * 6000}),

@@ -12,8 +12,6 @@
 里：它是随包发布的数据，写坏了该在启动时炸，而不是变成某个语义键悄悄推断不出来。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass

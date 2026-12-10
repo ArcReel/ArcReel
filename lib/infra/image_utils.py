@@ -4,8 +4,6 @@ Image utility helpers.
 Used by WebUI upload endpoints to validate, compress, and normalize uploaded images.
 """
 
-from __future__ import annotations
-
 from io import BytesIO
 
 from PIL import Image, ImageOps

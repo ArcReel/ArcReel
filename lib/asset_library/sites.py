@@ -4,8 +4,6 @@
 或用户输入推断；官方文档只给出每个站点的一个素材库区域，未登记的区域一律拒绝。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import Literal
 

@@ -138,7 +138,7 @@ test("drama script review loads blocking issues inline, unlocks confirm after sa
   await page.getByRole("button", { name: "AI 规划", exact: true }).click();
 
   await expect(page.getByText("1 项确认阻断项")).toBeVisible({ timeout: 15_000 });
-  const confirmButton = page.getByRole("button", { name: "确认并继续" });
+  const confirmButton = page.getByRole("button", { name: "确认脚本" });
   await expect(confirmButton).toBeDisabled();
   await health.assertClean();
 
@@ -428,14 +428,14 @@ test("reference video units persist partial prompt authoring outcome across relo
   await health.assertClean();
 });
 
-test("v20 project migrated to current schema moves retired invalid drafts to trash and proceeds through script review to production", async ({ page, request }) => {
+test("current-schema narration project proceeds through script review confirmation to storyboard production", async ({ page, request }) => {
   const health = watchProtocolHealth(page);
 
-  const project = "live-v20-migrated";
+  const project = "live-v22-script-review";
   const sourceText = "山雨初歇，旧城青石板泛着微光。";
   await post(request, `${API}/projects`, {
     name: project,
-    title: "v20 迁移联验项目",
+    title: "解说脚本确认联验项目",
     content_mode: "narration",
     generation_mode: "storyboard",
   });
@@ -461,35 +461,12 @@ test("v20 project migrated to current schema moves retired invalid drafts to tra
     ],
     new_assets: [],
   });
-  await post(request, `/__playwright/downgrade-v20/${project}`);
-
-  await post(request, `${API}/projects/${project}/migration/retry`, {});
-
-  const projectResp = await request.get(`${API}/projects/${project}`);
-  await expect(projectResp).toBeOK();
-  expect(await projectResp.json()).toMatchObject({
-    project: { schema_version: currentSchemaVersion },
-  });
-
-  const trashResp = await request.get(`${API}/projects/${project}/trash`);
-  await expect(trashResp).toBeOK();
-  expect(await trashResp.json()).toMatchObject({
-    records: [
-      expect.objectContaining({
-        files: ["drafts/episode_1/script_plan_segments.invalid.json"],
-      }),
-    ],
-  });
 
   await page.goto(`/app/projects/${project}/episodes/1?view=plan`);
-  await page.getByRole("button", { name: /^本次升级调整了 \d+ 项内容$/ }).click();
-  const report = page.getByRole("dialog");
-  await expect(report.getByText(/script_plan_segments\.invalid\.json/)).toBeVisible();
-  await report.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(page.getByText("待确认", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "小说原文" })).toHaveValue(sourceText);
 
-  const confirmButton = page.getByRole("button", { name: "确认并继续" });
+  const confirmButton = page.getByRole("button", { name: "确认脚本" });
   await expect(confirmButton).toBeEnabled();
   await confirmButton.click();
   await expect(page.getByRole("button", { name: "已确认" })).toBeDisabled({ timeout: 15_000 });

@@ -4,8 +4,6 @@
 或用户对产物下载失败的任务发起「重试下载」。续跑执行器由应用装配处注入。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, Protocol
@@ -50,11 +48,12 @@ def _task_may_hold_remote_freeze_refs(task: dict[str, Any]) -> bool:
     if isinstance(task_id, str) and task_id and has_live_freeze_references(format_freeze_holder_key(task_id)):
         return True
     raw_checkpoint = task.get("execution_checkpoint_json")
-    if not isinstance(raw_checkpoint, str) or not raw_checkpoint:
+    if not isinstance(raw_checkpoint, dict) or not raw_checkpoint:
         return False
     try:
         checkpoint = load_task_video_checkpoint(task)
-    except Exception:
+    except (ValueError, KeyError, TypeError) as exc:
+        logger.debug("invalid video checkpoint for task_id=%s: %s", task.get("task_id"), exc)
         return False
     return any(item.storage is not None for item in checkpoint.media)
 

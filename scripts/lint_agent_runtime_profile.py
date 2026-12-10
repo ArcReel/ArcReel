@@ -8,25 +8,28 @@ skill 与工具是否仍存在。
 在工具边界上拒绝，不靠对散文做黑名单。
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import posixpath
 import re
 from collections import defaultdict
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, cast
 from urllib.parse import unquote
 
 from lib.agent.profile_frontmatter import FrontmatterError, ProfileMetadata, parse_profile_metadata
-from lib.agent.profile_manifest import VALID_CONTENT_MODES, ProfileMisconfiguredError, resolve_profile_files_for_mode
+from lib.agent.profile_manifest import (
+    VALID_CONTENT_MODES,
+    ContentMode,
+    ProfileMisconfiguredError,
+    resolve_profile_files_for_mode,
+)
 from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 
 _MCP_RE = re.compile(r"mcp__arcreel__([a-zA-Z0-9_*.-]+)")
 _MCP_SENTENCE_PUNCTUATION = ".,;:!?"
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-_ROOT_POINTER_RE = re.compile(r"(?<![\w/])(\.claude/[A-Za-z0-9_./-]+\.md)")
+_ROOT_POINTER_RE = re.compile(r"(?<![\w/])(\.(?:agents|claude)/[A-Za-z0-9_./-]+\.md)")
 _MARKDOWN_INLINE_LINK_RE = re.compile(
     r"\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)\n]+))"
     r"(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?\s*\)"
@@ -43,12 +46,10 @@ def _reject_json_constant(value: str) -> NoReturn:
 
 
 def _metadata_files(profile_dir: Path) -> list[Path]:
-    skills_root = profile_dir / ".claude" / "skills"
+    skills_root = profile_dir / ".agents" / "skills"
     skill_names = ("SKILL.md", *(f"SKILL.{mode}.md" for mode in sorted(VALID_CONTENT_MODES)))
     skills = (path for name in skill_names for path in skills_root.glob(f"*/{name}"))
-    agents_root = profile_dir / ".claude" / "agents"
-    agents = agents_root.glob("*.md") if agents_root.is_dir() else ()
-    return sorted((*skills, *agents))
+    return sorted(skills)
 
 
 def _validate_metadata(profile_dir: Path, errors: list[str]) -> None:
@@ -69,7 +70,7 @@ def _validate_metadata(profile_dir: Path, errors: list[str]) -> None:
 
 
 def _projected_pointer(source_logical: str, pointer: str) -> str | None:
-    if pointer.startswith(".claude/"):
+    if pointer.startswith((".agents/", ".claude/")):
         return posixpath.normpath(pointer)
     if pointer.startswith(("/", "#")) or _URI_SCHEME_RE.match(pointer):
         return None
@@ -89,7 +90,7 @@ def _markdown_link_pointers(text: str) -> set[str]:
 
 def _validate_projection(
     profile_dir: Path,
-    mode: str,
+    mode: ContentMode,
     registered_tools: set[str],
     errors: list[str],
 ) -> None:
@@ -126,7 +127,7 @@ def _validate_projection(
 
 
 def _skill_names(profile_dir: Path) -> set[str]:
-    skills_root = profile_dir / ".claude" / "skills"
+    skills_root = profile_dir / ".agents" / "skills"
     return {path.parent.name for path in _metadata_files(profile_dir) if path.is_relative_to(skills_root)}
 
 
@@ -197,7 +198,7 @@ def lint_profile(profile_dir: Path, *, registered_tools: set[str] | None = None)
     _validate_metadata(profile_dir, errors)
     tool_ids = set(ARCREEL_MCP_TOOL_IDS) if registered_tools is None else registered_tools
     for mode in sorted(VALID_CONTENT_MODES):
-        _validate_projection(profile_dir, mode, tool_ids, errors)
+        _validate_projection(profile_dir, cast(ContentMode, mode), tool_ids, errors)
     _validate_evals(profile_dir, tool_ids, errors)
     return sorted(set(errors))
 

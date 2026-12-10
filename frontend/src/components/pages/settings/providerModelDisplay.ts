@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import type { PriceSummary, ProviderModelItem } from "@/types";
-import { formatCurrencyAmount } from "@/utils/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 
 
 export const MEDIA_LABEL_KEY: Record<ProviderModelItem["media_type"], string> = {

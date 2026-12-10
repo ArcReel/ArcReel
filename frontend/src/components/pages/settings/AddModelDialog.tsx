@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
-import { CatalogEntryLabel, CatalogMediaFilter, type MediaFilter } from "@/components/shared/CatalogEntryPicker";
+import { CatalogEntryLabel, CatalogMediaFilter, type MediaFilter } from "@/components/shared/model-config/CatalogEntryPicker";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import { useCatalogEntrySearch } from "@/components/shared/useCatalogEntrySearch";
+import { useCatalogEntrySearch } from "@/components/shared/model-config/useCatalogEntrySearch";
 import { Button } from "@/components/ui/button";
 import {
   Command,

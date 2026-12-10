@@ -3,8 +3,6 @@
 按帧索引工作；索引对应 ``probe_video_frame_times`` 给出的第 n 帧。
 """
 
-from __future__ import annotations
-
 import math
 from collections.abc import Sequence
 from itertools import pairwise

@@ -1,7 +1,5 @@
 """BGM 登记：在真实临时项目上用随包 ffmpeg 实测响度，按字节登记为项目级产物。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

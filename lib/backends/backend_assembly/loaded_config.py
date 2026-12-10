@@ -8,8 +8,6 @@ base_url 等，键名即列名，承 ADR 0037「registry key 名 = 列名 = 构�
 结构保证（手搓一个 LoadedConfig + model_id 即可断言造出的构造参数）。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 

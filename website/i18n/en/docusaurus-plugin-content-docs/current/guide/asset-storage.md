@@ -6,7 +6,7 @@ sidebar_position: 5
 
 # Asset Libraries and Object Storage {#object-storage-and-asset-library}
 
-Object storage and provider asset libraries are configured in two separate sections under Settings: **Settings → Media storage** and **Settings → Provider asset library**. Both are optional. Projects use local files by default.
+Object storage and provider asset libraries are configured in two separate sections under Settings: **Settings → Media storage** and **Settings → Provider asset library**, both in the **Advanced / Developer** group at the bottom of the settings sidebar. Both are optional. Projects use local files by default.
 
 - To keep newly saved images in your own S3-compatible bucket (or provide external image URLs for provider asset library uploads and model [image URL input](./providers.md#model-settings)), configure a connection under **Settings → Media storage**; see [Configure Connections and Credentials](#configure-asset-storage) and [Save New Images to Object Storage](#remote-image-storage).
 - To let a model reference images reviewed by the provider, set up an asset library account and bind its inference credential under **Settings → Provider asset library**. Then [upload an image](#upload-to-asset-library) or [select an existing asset](#select-from-asset-library).
@@ -65,6 +65,8 @@ When you save a project asset to the global asset library, or apply an asset fro
 
 When you choose "Overwrite the project's asset of the same type", an asset with a queued or running task, including a character voice preview, stays as it is. Other idle assets in the batch can still be applied. Try overwriting again when the task finishes, or choose "Add with a new name".
 
+When applying global assets to a project, if a registered asset image or any registered derivative image file is missing or unreadable in storage, that entry fails with `image_missing` while other assets in the batch still apply. Derivatives saved without an image still import normally.
+
 ## Project ZIPs and Provider Asset Links {#asset-library-in-project-zip}
 
 When you export a project ZIP, the **Available** links of the image versions in the package go along with the images. They still belong to the original asset library account, site, region, and project. After you import the ZIP into another ArcReel instance, if the asset library account bound to the inference credential belongs to the same cloud account as the original account, generation uses these assets directly, without uploading again.
@@ -84,7 +86,7 @@ Before a reference-to-video request is submitted, ArcReel determines the inferen
 
 Volcano Engine Ark and BytePlus accept asset references for reference images through the Seedance 2.0 and 2.5 call endpoints. ArcReel checks the selected endpoint for both built-in and custom providers. The model ID alone does not determine support, and the Seedance 1.x endpoint does not support asset references. First frames, end frames, storyboard images, and images sent for image generation still use the image content. After you switch inference credentials, ArcReel checks the new credential's binding and applies the links for that account.
 
-When the provider rejects a request because an input image failed moderation (error codes that start with `InputImageSensitiveContentDetected`, for example `InputImageSensitiveContentDetected.PrivacyInformation`), ArcReel does not upload automatically, does not retry generation, and does not switch providers. The error shows the provider's error code and suggests uploading the related asset image to the provider asset library and generating again once ingestion is available. The error names the image only when the request contains a single reference image and no first or last frame; when the provider error does not identify the image, ArcReel does not guess. When the rejected image was already sent as an asset reference, the error instead suggests checking that asset in the provider console.
+When the provider rejects a request because an input image failed moderation (error codes that start with `InputImageSensitiveContentDetected`, for example `InputImageSensitiveContentDetected.PrivacyInformation`), ArcReel does not upload automatically, does not retry generation, and does not switch providers; the provider's error code is recorded in the usage failure details. For a first or last frame, the message suggests replacing or adjusting the frame image and generating again. On an endpoint that supports asset references, the message suggests checking the assets in the provider console or unlinking them and using other images when every reference image came from the library; if any were sent as ordinary images, it suggests uploading the relevant asset images and generating again once they are available. The message includes the image number and name only when ArcReel can identify the reference. If the endpoint has no asset support or a resumed task lacks its original image details, the message suggests replacing or adjusting the image and generating again.
 
 ## Use the Asset Library in a Conversation {#asset-library-in-agent}
 
@@ -95,7 +97,7 @@ The ArcReel Agent and external Agents connected through remote MCP can perform t
 - upload a specific image to the asset library when you explicitly ask for it;
 - unlink after you agree; neither the ArcReel image nor the provider asset is deleted.
 
-The Agent uploads only when you explicitly ask. After a provider rejects a generation during moderation, the Agent relays the reason and explains that you can upload; you decide, and it does not upload or generate again automatically. After an upload, the Agent receives the ingestion job right away and does not wait for provider review; you can ask the Agent to check the status later. Object storage is still configured in the **Media storage** section, and asset library accounts and inference credential bindings are still configured in the **Provider asset library** section. The Agent cannot see their keys, and it cannot rename or delete assets in the provider asset library.
+The Agent uploads only when you explicitly ask. After a moderation rejection, the Agent relays the reason and the suggested action. You decide what to do next. After an upload, the Agent receives the ingestion job right away and does not wait for provider review; you can ask the Agent to check the status later. Object storage is still configured in the **Media storage** section, and asset library accounts and inference credential bindings are still configured in the **Provider asset library** section. The Agent cannot see their keys, and it cannot rename or delete assets in the provider asset library.
 
 ## Save New Images to Object Storage {#remote-image-storage}
 

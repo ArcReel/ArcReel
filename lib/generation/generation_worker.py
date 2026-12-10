@@ -14,8 +14,6 @@ GenerationWorker，二者生命周期一致，孤儿任务只来自进程重启�
 ``video_resume``，由 worker 持有。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging
@@ -100,7 +98,7 @@ def _read_int_env(name: str, default: int, minimum: int = 1) -> int:
         return default
     try:
         value = int(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
     return max(minimum, value)
 

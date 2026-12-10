@@ -2,6 +2,7 @@ import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from "r
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, FolderInput, ImagePlus, Loader2, Pencil, Trash2 } from "lucide-react";
 import { API } from "@/api";
+import { CopyButton } from "@/components/shared/CopyButton";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
@@ -22,7 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
 import { formatDate } from "@/utils/date-format";
-import type { Asset } from "@/types/asset";
+import type { Asset } from "@/types/assets/asset";
 import { ASSET_TYPE_ICON } from "./asset-type-icons";
 import { AssetThumb } from "./AssetThumb";
 
@@ -124,7 +125,9 @@ function AssetDetails({
           />
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
             <dt className="text-muted-foreground">{t("source_project")}</dt>
-            <dd className="break-words">{asset.source_project ?? t("source_project_none")}</dd>
+            <dd className="min-w-0 break-words">
+              <SourceProject name={asset.source_project} title={asset.source_project_title} />
+            </dd>
             <dt className="text-muted-foreground">{t("updated_at")}</dt>
             <dd className="tabular-nums">{formatDate(asset.updated_at, i18n.language, UPDATED_AT_OPTS)}</dd>
           </dl>
@@ -339,5 +342,21 @@ function AssetEditForm({
         </fieldset>
       </SheetFooter>
     </>
+  );
+}
+
+function SourceProject({ name, title }: { name: string | null; title?: string | null }) {
+  const { t } = useTranslation("assets");
+  if (!name) return t("source_project_none");
+  if (title) return title;
+  if (title === undefined) return name;
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span>{t("source_project_unavailable")}</span>
+      <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+        <span className="min-w-0 font-mono break-all">{name}</span>
+        <CopyButton text={name} label={t("source_project_copy_id")} />
+      </span>
+    </span>
   );
 }

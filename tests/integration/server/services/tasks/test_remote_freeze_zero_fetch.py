@@ -5,8 +5,6 @@
 真实 SQLite 队列/数据库与对象存储/回收站路由验证全链路行为，仅替换外部 S3 SDK 与供应商网络边界。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io
@@ -16,9 +14,9 @@ from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -60,27 +58,19 @@ from lib.script.reference_video.execution_checkpoint import (
     stage_provider_media_for_task,
 )
 from lib.script.reference_video.request_projection import ReferenceProjectionBlockedError
-from server.auth import CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import (
-    characters,
-    end_frames,
-    file_view,
-    files,
-    object_storage,
-    project_trash,
-    projects,
-    scenes,
-    shot_uploads,
-    versions,
-)
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.assets import characters, scenes
+from server.routers.generation import end_frames, shot_uploads
+from server.routers.projects import file_view, files, project_trash, projects, versions
+from server.routers.system import object_storage
 from server.services.tasks import generation_tasks, image_edit_tasks, reference_video_tasks, resume_executor
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
     MP4_BYTES,
+    ark_video_routes,
     bind_session_factory,
     bounded_poll_clock,
-    captured_ark_clients,
     s3_client_error,
     use_generation_queue,
     use_object_storage_sdk,
@@ -460,11 +450,11 @@ async def test_image_edit_evicted_remote_url_endpoint_is_zero_get_zero_put(remot
     mark = len(env.s3.calls)
     with capture_http() as router:
         submit = router.post(DASHSCOPE_IMAGE_URL).mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200, json={"output": {"choices": [{"message": {"content": [{"image": DASHSCOPE_RESULT_URL}]}}]}}
             )
         )
-        router.get(DASHSCOPE_RESULT_URL).mock(return_value=httpx.Response(200, content=edited_bytes))
+        router.get(DASHSCOPE_RESULT_URL).mock(return_value=httpx2.Response(200, content=edited_bytes))
         outcome = await image_edit_tasks.execute_image_edit_task(
             "demo",
             "Alice",
@@ -527,10 +517,10 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
     mark = len(env.s3.calls)
     with capture_http() as router:
         submit = router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            return_value=httpx.Response(200, json={"code": 0, "data": {"task_id": "kling-job-1"}})
+            return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "kling-job-1"}})
         )
         router.get("https://api-beijing.klingai.com/v1/videos/image2video/kling-job-1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "code": 0,
@@ -541,7 +531,7 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
                 },
             )
         )
-        router.get("https://cdn.kling.test/v1.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+        router.get("https://cdn.kling.test/v1.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
         outcome = await generation_tasks.execute_video_task(
             "demo",
@@ -599,32 +589,12 @@ async def test_reference_video_submits_asset_uri_and_signed_url_without_fetch(re
     env = remote_freeze_env
     alice_key, tavern_key = await _seed_ark_inputs(env, "url")
 
-    captured_url_kwargs: list[dict[str, Any]] = []
-    ark_client = MagicMock()
-
-    def _create_url(**kwargs: Any) -> Any:
-        captured_url_kwargs.append(kwargs)
-        return MagicMock(id="cgt-r2v-url-1")
-
-    ark_client.content_generation.tasks.create = MagicMock(side_effect=_create_url)
-    ark_client.content_generation.tasks.get = MagicMock(
-        return_value=MagicMock(
-            status="succeeded",
-            content=MagicMock(video_url="https://ark-cdn.test/r2v-1.mp4"),
-            duration=5,
-            ratio="16:9",
-            resolution="720p",
-            seed=None,
-            usage=MagicMock(completion_tokens=40),
-            error=None,
-        )
-    )
-
     task_url = await env.enqueue_running_video_task(task_type="reference_video", resource_id="E1U1", provider_id="ark")
 
     mark = len(env.s3.calls)
-    with captured_ark_clients("lib.backends.video_backends.ark", ark_client), capture_http() as router:
-        router.get("https://ark-cdn.test/r2v-1.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+    with capture_http() as router:
+        submit = ark_video_routes(router, "cgt-r2v-url-1", "https://ark-cdn.test/r2v-1.mp4", tokens=40)
+        router.get("https://ark-cdn.test/r2v-1.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
         await reference_video_tasks.execute_reference_video_task(
             "demo",
             "E1U1",
@@ -639,7 +609,7 @@ async def test_reference_video_submits_asset_uri_and_signed_url_without_fetch(re
 
     sent_refs = [
         item["image_url"]["url"]
-        for item in captured_url_kwargs[0]["content"]
+        for item in request_json(only_request(submit))["content"]
         if item.get("type") == "image_url" and item.get("role") == "reference_image"
     ]
     assert sent_refs == ["asset://asset-alice-ready-1", env.s3.issued_urls[tavern_key]]
@@ -659,34 +629,14 @@ async def test_reference_video_only_fetches_inline_slot(remote_freeze_env: _Harn
     env = remote_freeze_env
     _, tavern_key = await _seed_ark_inputs(env, "inline")
 
-    captured_inline_kwargs: list[dict[str, Any]] = []
-    ark_inline_client = MagicMock()
-
-    def _create_inline(**kwargs: Any) -> Any:
-        captured_inline_kwargs.append(kwargs)
-        return MagicMock(id="cgt-r2v-inline-1")
-
-    ark_inline_client.content_generation.tasks.create = MagicMock(side_effect=_create_inline)
-    ark_inline_client.content_generation.tasks.get = MagicMock(
-        return_value=MagicMock(
-            status="succeeded",
-            content=MagicMock(video_url="https://ark-cdn.test/r2v-2.mp4"),
-            duration=5,
-            ratio="16:9",
-            resolution="720p",
-            seed=None,
-            usage=MagicMock(completion_tokens=40),
-            error=None,
-        )
-    )
-
     task_inline = await env.enqueue_running_video_task(
         task_type="reference_video", resource_id="E1U1", provider_id="ark"
     )
 
     mark_inline = len(env.s3.calls)
-    with captured_ark_clients("lib.backends.video_backends.ark", ark_inline_client), capture_http() as router:
-        router.get("https://ark-cdn.test/r2v-2.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+    with capture_http() as router:
+        submit = ark_video_routes(router, "cgt-r2v-inline-1", "https://ark-cdn.test/r2v-2.mp4", tokens=40)
+        router.get("https://ark-cdn.test/r2v-2.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
         await reference_video_tasks.execute_reference_video_task(
             "demo",
             "E1U1",
@@ -698,7 +648,7 @@ async def test_reference_video_only_fetches_inline_slot(remote_freeze_env: _Harn
     assert env.s3.op_keys("put", since=mark_inline) == []
     inline_refs = [
         item["image_url"]["url"]
-        for item in captured_inline_kwargs[0]["content"]
+        for item in request_json(only_request(submit))["content"]
         if item.get("type") == "image_url" and item.get("role") == "reference_image"
     ]
     assert inline_refs[0] == "asset://asset-alice-ready-1"
@@ -711,15 +661,13 @@ async def test_reference_video_processing_link_blocks_submission(remote_freeze_e
     env = remote_freeze_env
     await _seed_ark_inputs(env, "url", ready=False)
 
-    ark_blocked_client = MagicMock()
-    ark_blocked_client.content_generation.tasks.create = MagicMock()
     task_blocked = await env.enqueue_running_video_task(
         task_type="reference_video", resource_id="E1U1", provider_id="ark"
     )
 
     mark_blocked = len(env.s3.calls)
     with (
-        captured_ark_clients("lib.backends.video_backends.ark", ark_blocked_client),
+        capture_http() as router,
         pytest.raises(ReferenceProjectionBlockedError) as exc_info,
     ):
         await reference_video_tasks.execute_reference_video_task(
@@ -730,7 +678,7 @@ async def test_reference_video_processing_link_blocks_submission(remote_freeze_e
         )
 
     assert exc_info.value.problem.code == "provider_asset_link_processing"
-    assert ark_blocked_client.content_generation.tasks.create.call_count == 0
+    assert not router.calls
     assert env.s3.op_keys("get", since=mark_blocked) == []
     assert env.s3.op_keys("put", since=mark_blocked) == []
     assert await env.active_freeze_refs() == []
@@ -934,10 +882,10 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit(remote_freeze_
 
     with capture_http() as router, bounded_poll_clock():
         router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            return_value=httpx.Response(200, json={"code": 0, "data": {"task_id": "kling-resume-job-1"}})
+            return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "kling-resume-job-1"}})
         )
         router.get("https://api-beijing.klingai.com/v1/videos/image2video/kling-resume-job-1").mock(
-            side_effect=httpx.ConnectError("simulated crash during poll")
+            side_effect=httpx2.ConnectError("simulated crash during poll")
         )
         with pytest.raises(RuntimeError, match="simulated crash during poll"):
             await generation_tasks.execute_video_task(
@@ -962,10 +910,10 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit(remote_freeze_
     mark_resume = len(env.s3.calls)
     with capture_http() as router:
         resubmit = router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            return_value=httpx.Response(500, json={"message": "must not resubmit"})
+            return_value=httpx2.Response(500, json={"message": "must not resubmit"})
         )
         poll = router.get("https://api-beijing.klingai.com/v1/videos/image2video/kling-resume-job-1").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "code": 0,
@@ -976,7 +924,7 @@ async def test_v7_remote_checkpoint_resume_polls_without_resubmit(remote_freeze_
                 },
             )
         )
-        router.get("https://cdn.kling.test/resumed.mp4").mock(return_value=httpx.Response(200, content=MP4_BYTES))
+        router.get("https://cdn.kling.test/resumed.mp4").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
         resumed = await resume_executor.execute_resume_video_task(task_row, job_id=persisted_job_id)
 
@@ -1003,9 +951,9 @@ async def test_ambiguous_remote_submit_retains_lease(remote_freeze_env: _Harness
 
     with capture_http() as router, bounded_poll_clock():
         submit = router.post("https://api-beijing.klingai.com/v1/videos/image2video").mock(
-            side_effect=httpx.ReadTimeout("ambiguous timeout after submit")
+            side_effect=httpx2.ReadTimeout("ambiguous timeout after submit")
         )
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await generation_tasks.execute_video_task(
                 "demo",
                 "E1S01",

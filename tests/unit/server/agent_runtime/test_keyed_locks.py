@@ -1,7 +1,5 @@
 """KeyedLocks — 按键弱引用锁注册表。"""
 
-from __future__ import annotations
-
 import asyncio
 import gc
 

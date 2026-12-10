@@ -10,8 +10,6 @@
     uv run python scripts/generate_price_vocabulary.py
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterable
 from pathlib import Path

@@ -4,8 +4,6 @@ Vidu 图片 API 仅有一个端点 ``/reference2image``：images 为空时为 T2
 图片编辑。调用通道两者都实现；各型号接不接受文生图（如 ``viduq1`` 只接受图生图）是模型事实，记在模型条目上。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

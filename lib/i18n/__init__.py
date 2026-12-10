@@ -1,8 +1,8 @@
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any
+
+from lib.project.asset_types import ASSET_TYPES, localize_asset_type
 
 from .display_names import DisplayNames
 from .en import assets as en_assets
@@ -106,7 +106,8 @@ def _(key: str, locale: str = DEFAULT_LOCALE, **kwargs: Any) -> str:
         msg += " " + msg_map["previous_storyboard_limit_hint"]
     try:
         return msg.format(**kwargs)
-    except Exception:
+    except KeyError, ValueError, IndexError, TypeError:
+        logger.warning("i18n format failed for key=%s locale=%s", key, locale, exc_info=True)
         return msg
 
 
@@ -122,6 +123,36 @@ _GENERATION_INPUT_LIST_CODES = frozenset(
 )
 
 
+def _format_gap_target(asset_type: object, name: str, translate: Callable[..., str]) -> str:
+    if isinstance(asset_type, str) and asset_type in ASSET_TYPES:
+        return translate(
+            "gap_asset_label",
+            asset_type=localize_asset_type(asset_type, translate),
+            name=name,
+        )
+    if isinstance(asset_type, str) and asset_type:
+        return f"{asset_type}: {name}"
+    return name
+
+
+def generation_input_gaps(key: str, params: Mapping[str, Any]) -> list[Any] | None:
+    gaps = params.get("gaps")
+    if isinstance(gaps, list):
+        return gaps
+    missing = params.get("missing")
+    if key == "reference_asset_missing" and isinstance(missing, (list, tuple)) and missing:
+        extracted: list[dict[str, object]] = []
+        for entry in missing:
+            if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+                return None
+            asset_type, name = entry
+            if not isinstance(name, str):
+                return None
+            extracted.append({"code": key, "asset_type": asset_type, "name": name})
+        return extracted
+    return None
+
+
 def render_message(key: str, params: Mapping[str, Any], translate: Callable[..., str], names: DisplayNames) -> str:
     """按请求语言渲染一条带参数的失败文案，供应商与模型 ID 换成 ``names`` 里的显示名。"""
     return translate(key, **names.apply(params))
@@ -130,15 +161,16 @@ def render_message(key: str, params: Mapping[str, Any], translate: Callable[...,
 def render_generation_input_error(
     key: str, params: Mapping[str, Any], translate: Callable[..., str], names: DisplayNames
 ) -> str:
-    """Render mixed generation-input gaps by cause while preserving the first machine code.
+    """Render generation-input gaps with localized asset labels while preserving machine codes.
 
     Provider and model IDs in ``params`` render as display names from ``names``.
     """
     params = names.apply(params)
-    gaps = params.get("gaps")
+    gaps = generation_input_gaps(key, params)
     if not isinstance(gaps, list):
         return translate(key, **params)
     grouped: dict[str, list[str]] = {}
+    missing_product_image = False
     for gap in gaps:
         if not isinstance(gap, dict):
             return translate(key, **params)
@@ -151,21 +183,50 @@ def render_generation_input_error(
             return translate(key, **params)
         text = (
             name
-            if code in _GENERATION_INPUT_SUBJECT_PARAMS
-            or code == "reference_asset_unregistered"
-            or not isinstance(asset_type, str)
-            else f"{asset_type}: {name}"
+            if code in _GENERATION_INPUT_SUBJECT_PARAMS or code == "reference_asset_unregistered"
+            else _format_gap_target(asset_type, name, translate)
         )
+        if code == "reference_asset_missing" and asset_type == "product":
+            missing_product_image = True
         grouped.setdefault(code, []).append(text)
-    if len(grouped) < 2 or next(iter(grouped)) != key:
+    if not grouped or next(iter(grouped)) != key:
         return translate(key, **params)
+    omitted = params.get("gaps_omitted")
+    omitted_count = omitted if type(omitted) is int and omitted > 0 else 0
+    if (
+        omitted_count > 0
+        and len(grouped) == 1
+        and key in _GENERATION_INPUT_LIST_CODES
+        and isinstance(params.get("missing_text"), str)
+        and params["missing_text"].strip()
+    ):
+        missing_text = params["missing_text"]
+        message = (
+            "reference_asset_missing_with_product"
+            if key == "reference_asset_missing" and (missing_product_image or "product: " in missing_text)
+            else key
+        )
+        return translate(message, missing_text=missing_text)
+    list_sep = translate("gap_list_separator")
     details = []
     for code, targets in grouped.items():
         if (subject := _GENERATION_INPUT_SUBJECT_PARAMS.get(code)) is not None:
             details.append(translate(code, **{subject: targets[0]}))
         else:
-            details.append(translate(code, missing_text=", ".join(targets)))
-    return translate("generation_input_multiple_gaps", details="; ".join(details))
+            message = (
+                "reference_asset_missing_with_product"
+                if code == "reference_asset_missing" and missing_product_image
+                else code
+            )
+            details.append(translate(message, missing_text=list_sep.join(targets)))
+    summary = (
+        details[0]
+        if len(details) == 1
+        else translate("generation_input_multiple_gaps", details=translate("gap_multiple_separator").join(details))
+    )
+    if omitted_count > 0:
+        return translate("generation_input_gaps_omitted", summary=summary, count=omitted_count)
+    return summary
 
 
 def translate_or(key: str, fallback: str, locale: str = DEFAULT_LOCALE, **kwargs: Any) -> str:

@@ -5,8 +5,6 @@
   2. 回写已有 unit 的 generated_assets（对应执行器的 _update_unit_assets）
 """
 
-from __future__ import annotations
-
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path

@@ -1,14 +1,18 @@
 """ArkImageBackend — 火山方舟 Seedream 图片生成后端。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path
 from typing import ClassVar
 
-from lib.backends.ark_shared import ARK_TRANSPORT_ERRORS, create_ark_client
-from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
+from lib.backends.ark_shared import (
+    ARK_JSON_HEADERS,
+    ark_base_url,
+    ark_http_client,
+    encode_ark_json_body,
+    resolve_ark_api_key,
+)
+from lib.backends.backend_runtime import read_reference_images, submit_post, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -22,6 +26,7 @@ from lib.backends.image_backends.base import (
 from lib.backends.providers import PROVIDER_ARK
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
+from lib.infra.async_thread import run_noninterruptible_sync
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -68,7 +73,9 @@ class ArkImageBackend(UrlImageInputMixin):
         base_url: str | None = None,
         transport_layer: TransportLayer | None = None,
     ):
-        self._client = create_ark_client(api_key=api_key, base_url=base_url, transport_layer=transport_layer)
+        self._api_key = resolve_ark_api_key(api_key)
+        self._base_url = ark_base_url(base_url)
+        self._transport_layer = transport_layer
         self._model = model or self.DEFAULT_MODEL
 
     @property
@@ -96,12 +103,6 @@ class ArkImageBackend(UrlImageInputMixin):
             output_images=1,
             input_images=facts.reference_count,
             dimensions={"resolution": cls._size(facts.image_size, facts.aspect_ratio)},
-        )
-
-    async def _submit(self, kwargs: dict):
-        return await submit_sdk(
-            lambda: asyncio.to_thread(self._client.images.generate, **kwargs),
-            transport_errors=ARK_TRANSPORT_ERRORS,
         )
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
@@ -133,13 +134,22 @@ class ArkImageBackend(UrlImageInputMixin):
             if request.seed is not None:
                 kwargs["seed"] = request.seed
 
-            logger.info("调用 %s 图片 SDK kwargs=%s", self.name, format_kwargs_for_log(kwargs))
+            logger.info("调用 %s 图片请求参数=%s", self.name, format_kwargs_for_log(kwargs))
+            body = await asyncio.to_thread(encode_ark_json_body, kwargs)
             url_session.mark_submitting()
-            response = await self._submit(kwargs)
+            async with ark_http_client(self._base_url, self._api_key, self._transport_layer) as client:
+                response = await submit_post(
+                    lambda: client.post("/images/generations", content=body, headers=ARK_JSON_HEADERS),
+                    provider=self.name,
+                    log_response_body=False,
+                )
             url_session.mark_submitted()
+            payload = await run_noninterruptible_sync(response.json)
+            if not isinstance(payload, dict):
+                raise ValueError(f"Ark 图片生成响应不是 JSON 对象: {type(payload).__name__}")
             url_session.mark_settled()
 
-            data = getattr(response, "data", None) or []
+            data = payload.get("data") or []
             if not data:
                 raise RuntimeError(
                     f"Ark 图片生成响应 data 为空 (model={self._model})，可能触发内容安全过滤或上游服务异常"

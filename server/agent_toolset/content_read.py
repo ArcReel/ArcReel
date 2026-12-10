@@ -1,12 +1,9 @@
 """项目内容读取工具的声明。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, READ_CHECK, Exempt, ToolDeclaration
-from server.tool_runtime import (
+from server.services.project.content_read import (
     EpisodeScriptRequest,
     ListProjectFilesRequest,
-    NoArguments,
     ProjectFileRequest,
     ScriptPlanContentRequest,
     get_episode_script,
@@ -15,6 +12,7 @@ from server.tool_runtime import (
     list_project_files,
     read_project_file,
 )
+from server.services.runtime import NoArguments
 
 _READ_ONLY_FILE = Exempt("只读：按路径直取项目文件，不经产物清单，也不签发写入凭据；迁移失败时仍须可读，供诊断与修复。")
 
@@ -25,6 +23,7 @@ GET_PROJECT_CONTENT = ToolDeclaration(
     migration=_READ_ONLY_FILE,
     domain_key="project_content",
     handler=get_project_content,
+    read_only=True,
 )
 
 LIST_PROJECT_FILES = ToolDeclaration(
@@ -34,6 +33,7 @@ LIST_PROJECT_FILES = ToolDeclaration(
     migration=_READ_ONLY_FILE,
     domain_key="project_files",
     handler=list_project_files,
+    read_only=True,
 )
 
 READ_PROJECT_FILE = ToolDeclaration(
@@ -43,6 +43,7 @@ READ_PROJECT_FILE = ToolDeclaration(
     migration=_READ_ONLY_FILE,
     domain_key="project_file",
     handler=read_project_file,
+    read_only=True,
 )
 
 GET_EPISODE_SCRIPT = ToolDeclaration(
@@ -52,6 +53,7 @@ GET_EPISODE_SCRIPT = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="episode_script",
     handler=get_episode_script,
+    read_only=True,
 )
 
 GET_SCRIPT_PLAN_CONTENT = ToolDeclaration(
@@ -61,6 +63,7 @@ GET_SCRIPT_PLAN_CONTENT = ToolDeclaration(
     migration=BLOCKED,
     domain_key="script_plan_content",
     handler=get_script_plan_content,
+    read_only=True,
 )
 
 CONTENT_READ_TOOLS = (

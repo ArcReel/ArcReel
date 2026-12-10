@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
-import { buildEntityRevisionKey } from "@/utils/project-changes";
+import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import { rejectIfAssetBusy } from "./assetBusyGuard";
 import { AssetImageDialog } from "./AssetImageDialog";

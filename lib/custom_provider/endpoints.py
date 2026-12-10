@@ -4,11 +4,9 @@
 实现形态有两种：Python backend，或随版声明式定义（``builtin_endpoints/*.json``，import 期经
 builtin_definitions 装入本注册表，用 EndpointSpec.definition 与前者区分）。两者共用同一键域。
 运行时通过 endpoint 字符串查表派发；
-server.routers.custom_providers 通过 GET /custom-providers/endpoints 把目录暴露给前端，
+server.routers.providers.custom_providers 通过 GET /custom-providers/endpoints 把目录暴露给前端，
 让前端的下拉选项、路径展示完全派生自此真相源。
 """
-
-from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
@@ -1644,7 +1642,22 @@ ENDPOINT_KEYS_BY_MEDIA_TYPE: dict[str, tuple[str, ...]] = {
 
 
 def _validate_registry() -> None:
-    """import 期校验内置注册表的不变式。"""
+    """import 期校验内置注册表的不变式，并核对与底层端点媒体类型索引严格一致。"""
+    from lib.backends.builtin_endpoints import CUSTOM_ENDPOINT_MEDIA_TYPES
+
+    actual_media_types = {key: spec.media_type for key, spec in ENDPOINT_REGISTRY.items()}
+    if actual_media_types != dict(CUSTOM_ENDPOINT_MEDIA_TYPES):
+        only_reg = sorted(actual_media_types.keys() - CUSTOM_ENDPOINT_MEDIA_TYPES.keys())
+        only_idx = sorted(CUSTOM_ENDPOINT_MEDIA_TYPES.keys() - actual_media_types.keys())
+        mismatched = sorted(
+            k
+            for k in actual_media_types.keys() & CUSTOM_ENDPOINT_MEDIA_TYPES.keys()
+            if actual_media_types[k] != CUSTOM_ENDPOINT_MEDIA_TYPES[k]
+        )
+        raise ValueError(
+            "ENDPOINT_REGISTRY 与 lib.backends.builtin_endpoints.CUSTOM_ENDPOINT_MEDIA_TYPES 不一致："
+            f"only_registry={only_reg}, only_index={only_idx}, mismatched={mismatched}"
+        )
     for key, spec in ENDPOINT_REGISTRY.items():
         if is_custom_endpoint(key):
             raise ValueError(f"builtin endpoint key {key!r} must not use the custom endpoint prefix")

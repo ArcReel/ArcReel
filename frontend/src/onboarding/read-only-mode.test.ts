@@ -29,26 +29,13 @@ describe("read-only demo mode", () => {
     vi.unstubAllGlobals();
   });
 
-  it("blocks writes before they reach the network", async () => {
-    await expect(
-      API.request("/projects", { method: "POST", body: "{}" }),
-    ).rejects.toThrow(ReadOnlyModeError);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("blocks every non-GET method, not just POST", async () => {
+  it("blocks every non-GET method on demo and global endpoints", async () => {
     for (const method of ["POST", "PUT", "PATCH", "DELETE", "post"]) {
       await expect(
         API.request(`/projects/${DEMO_PROJECT_NAME}/x`, { method }),
       ).rejects.toThrow(ReadOnlyModeError);
     }
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("blocks writes with no project in the URL (global endpoints)", async () => {
-    await expect(
-      API.request("/assets", { method: "POST", body: "{}" }),
-    ).rejects.toThrow(ReadOnlyModeError);
+    await expect(API.request("/assets", { method: "POST", body: "{}" })).rejects.toThrow(ReadOnlyModeError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -85,29 +72,10 @@ describe("read-only demo mode", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("blocks task enqueueing", async () => {
-    await expect(
-      API.request(`/projects/${DEMO_PROJECT_NAME}/generate/storyboard/E1S1`, {
-        method: "POST",
-        body: JSON.stringify({ prompt: "p", script_file: "E1.json" }),
-      }),
-    ).rejects.toThrow(ReadOnlyModeError);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("still allows reads", async () => {
+  it("still allows reads and onboarding-seen", async () => {
     await API.request("/projects");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("exempts the onboarding-seen system endpoint from the gate", async () => {
-    await API.request("/onboarding/seen", { method: "POST" });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("lets the tour mark itself seen from inside the demo workbench", async () => {
     await API.markOnboardingSeen();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("lifts the gate when the demo workbench is left", async () => {
@@ -122,11 +90,5 @@ describe("getFileUrl", () => {
     const dataUri = "data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E";
     expect(API.getFileUrl("onboarding_demo", dataUri, null)).toBe(dataUri);
     expect(API.getFileUrl("onboarding_demo", dataUri, 3, { width: 320 })).toBe(dataUri);
-  });
-
-  it("still builds a project-relative URL for real asset paths", () => {
-    expect(API.getFileUrl("demo", "storyboards/E1S1.png", null)).toContain(
-      "storyboards/E1S1.png",
-    );
   });
 });

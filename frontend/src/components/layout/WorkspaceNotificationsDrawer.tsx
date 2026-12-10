@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Bell, BellRing, CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { cn } from "cn";
@@ -177,7 +178,7 @@ function NotificationAge({ timestamp }: { timestamp: number }) {
 function formatNotificationTime(
   timestamp: number,
   now: number,
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction<"dashboard">,
 ): string {
   const diff = now - timestamp;
   if (diff < 60_000) return t("just_now");

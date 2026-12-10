@@ -12,8 +12,6 @@
 除 :func:`is_project_dir` 与 :func:`list_project_dirs` 外零 I/O：只派生路径，不检查存在、不建目录。
 """
 
-from __future__ import annotations
-
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,11 +89,6 @@ class DataRootLayout:
     def sqlite_db_path(self) -> Path:
         """未设置 ``DATABASE_URL`` 时的默认 SQLite 主文件；``-wal`` / ``-shm`` 与之同目录同前缀。"""
         return self.root / "arcreel.db"
-
-    @property
-    def system_config_json_path(self) -> Path:
-        """旧版系统配置文件，只作一次性导入源。"""
-        return self.root / ".system_config.json"
 
     @property
     def log_dir(self) -> Path:
@@ -183,6 +176,21 @@ class DataRootLayout:
     def auth_token_secret_path(self) -> Path:
         """未设置 ``AUTH_TOKEN_SECRET`` 时自动生成的 JWT 签名密钥；仅属主可读写。"""
         return self.runtime_dir / "auth-token-secret"
+
+    @property
+    def secret_store_key_path(self) -> Path:
+        """服务端加密密钥库的主密钥文件；仅属主可读写。"""
+        return self.runtime_dir / "secret-store.key"
+
+    @property
+    def managed_cli_dir(self) -> Path:
+        """ArcReel 托管智能体 CLI 的版本化安装根目录。"""
+        return self.runtime_dir / "managed-cli"
+
+    @property
+    def cli_leases_dir(self) -> Path:
+        """活跃会话 CLI 版本租约目录。"""
+        return self.runtime_dir / "cli-leases"
 
     @property
     def image_thumbnail_cache_dir(self) -> Path:

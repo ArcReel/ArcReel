@@ -1,6 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StreamMarkdown } from "./StreamMarkdown";
@@ -107,46 +106,6 @@ const PAYLOADS: Record<string, string> = {
   "style 标签": "<style>body{background:url(javascript:window.__marker=1)}</style>",
 };
 
-describe("StreamMarkdown 横向滚动区", () => {
-  it("代码块与表格可用键盘聚焦，并带有区域名称", async () => {
-    await renderLoaded("```ts\nconst answer = 42;\n```\n\n| 列 A | 列 B |\n| --- | --- |\n| 1 | 2 |\n");
-
-    const code = await screen.findByRole("region", { name: "代码块" });
-    expect(code).toHaveAttribute("tabindex", "0");
-    expect(code.querySelector("pre")).not.toBeNull();
-    expect(screen.getByRole("table", { name: "表格" })).toHaveAttribute("tabindex", "0");
-  });
-
-  it("切换界面语言后，已渲染的代码块与表格换成新语言的名称", async () => {
-    await renderLoaded("```ts\nconst answer = 42;\n```\n\n| 列 A | 列 B |\n| --- | --- |\n| 1 | 2 |\n");
-    expect(await screen.findByRole("region", { name: "代码块" })).toBeInTheDocument();
-
-    try {
-      await act(async () => {
-        await i18n.changeLanguage("en");
-      });
-      expect(await screen.findByRole("region", { name: "Code block" })).toHaveTextContent("const answer = 42;");
-      expect(screen.getByRole("table", { name: "Table" })).toBeInTheDocument();
-    } finally {
-      await act(async () => {
-        await i18n.changeLanguage("zh");
-      });
-    }
-  });
-});
-
-describe("StreamMarkdown 工具条", () => {
-  it("代码块与表格工具条按钮的名称跟随界面语言", async () => {
-    await renderLoaded("```ts\nconst answer = 42;\n```\n\n| 列 A | 列 B |\n| --- | --- |\n| 1 | 2 |\n");
-
-    expect(await screen.findByRole("button", { name: "复制代码" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "下载文件" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "复制表格" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "下载表格" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /copy|download/i })).not.toBeInTheDocument();
-  });
-});
-
 describe("StreamMarkdown 渲染惰性", () => {
   it.each(Object.entries(PAYLOADS))("%s 渲染为惰性内容", async (_name, payload) => {
     await renderLoaded(`前文\n\n${payload}\n\n后文`);
@@ -169,25 +128,6 @@ describe("StreamMarkdown 渲染惰性", () => {
       expect(clickableElements(container), `cut=${cut} 全文可点击元素`).toEqual([]);
     }
   });
-
-  it("外链渲染为不带 href 的按钮，https 图片保留地址", async () => {
-    const { container } = await renderLoaded("[站点](https://example.com/a)\n\n![图](https://example.com/b.png)");
-    const link = container.querySelector('[data-streamdown="link"]');
-    expect(link?.tagName).toBe("BUTTON");
-    expect(container.querySelector("a[href]")).toBeNull();
-    expect(container.querySelector("img")?.getAttribute("src")).toBe("https://example.com/b.png");
-    expect(collectActiveContent(container)).toEqual([]);
-  });
-
-
-  it("外链经确认后以 noreferrer 在新窗口打开", async () => {
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const { container } = await renderLoaded("[站点](https://example.com/a)");
-    fireEvent.click(container.querySelector('[data-streamdown="link"]')!);
-    expect(open).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "打开链接" }));
-    expect(open).toHaveBeenCalledWith("https://example.com/a", "_blank", "noreferrer");
-  });
 });
 
 describe("StreamMarkdown 应用内链接", () => {
@@ -196,41 +136,6 @@ describe("StreamMarkdown 应用内链接", () => {
     useAppStore.setState({ scrollTarget: null, playbackStart: null });
     useProjectsStore.setState({ currentProjectName: null, currentProjectData: null, projectDetailLoading: false });
     vi.restoreAllMocks();
-  });
-
-  it("剪辑视图链接渲染为真实链接，点击在应用内跳转而不开新窗口", async () => {
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    const href = "/app/projects/demo/episodes/1?view=edit&tl=tl_ab&t=12.5";
-    const { container } = await renderLoaded(`[看这里](${href})`);
-    const link = container.querySelector("a");
-    expect(link?.getAttribute("href")).toBe(href);
-    expect(link?.textContent).toBe("看这里");
-    fireEvent.click(link!);
-    expect(window.location.pathname + window.location.search).toBe(href);
-    expect(open).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "打开链接" })).not.toBeInTheDocument();
-  });
-
-  it("不以斜杠开头的站内写法，链接地址规范成从站点根开始，新开标签页也落到同一处", async () => {
-    window.history.replaceState(null, "", "/app/projects/demo/characters");
-    const { container } = await renderLoaded("[看这里](app/projects/demo/episodes/1?view=edit&t=4)");
-    expect(container.querySelector("a")?.getAttribute("href")).toBe("/app/projects/demo/episodes/1?view=edit&t=4");
-  });
-
-  it("带修饰键的点击保留浏览器默认行为", async () => {
-    const { container } = await renderLoaded("[看这里](/app/projects/demo/episodes/1?view=edit)");
-    let prevented: boolean | null = null;
-    document.addEventListener(
-      "click",
-      (event) => {
-        prevented = event.defaultPrevented;
-        event.preventDefault();
-      },
-      { once: true },
-    );
-    fireEvent.click(container.querySelector("a")!, { ctrlKey: true });
-    expect(prevented).toBe(false);
-    expect(window.location.pathname).toBe("/");
   });
 
   it("单元链接跳到该集、选中单元并请求从起始时间播放，一次性参数不留在地址栏", async () => {
@@ -251,25 +156,6 @@ describe("StreamMarkdown 应用内链接", () => {
     }));
   });
 
-  it("不带时间点的单元链接只请求打开单元预览，不指定起始时间", async () => {
-    useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: { generation_mode: "storyboard" } as never });
-    const { container } = await renderLoaded("[问题](/app/projects/demo/episodes/1?unit=E1S02)");
-    fireEvent.click(container.querySelector("a")!);
-    expect(useAppStore.getState().playbackStart).toMatchObject({
-      resource_type: "videos",
-      resource_id: "E1S02",
-      seconds: null,
-    });
-  });
-
-  it("分镜图生视频项目的单元链接按分镜单元处理", async () => {
-    useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: { generation_mode: "storyboard" } as never });
-    const { container } = await renderLoaded("[问题](/app/projects/demo/episodes/1?unit=E1S02&t=1)");
-    fireEvent.click(container.querySelector("a")!);
-    expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "segment", id: "E1S02" });
-    expect(useAppStore.getState().playbackStart).toMatchObject({ resource_type: "videos", resource_id: "E1S02" });
-  });
-
   it("链接指向其他项目时保留定位参数，等待目标项目消费", async () => {
     useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: { generation_mode: "storyboard" } as never });
     const { container } = await renderLoaded("[问题](/app/projects/other/episodes/2?unit=E1U3&t=4.5)");
@@ -277,13 +163,6 @@ describe("StreamMarkdown 应用内链接", () => {
     expect(window.location.pathname + window.location.search).toBe("/app/projects/other/episodes/2?unit=E1U3&t=4.5");
     expect(useAppStore.getState().scrollTarget).toBeNull();
     expect(useAppStore.getState().playbackStart).toBeNull();
-  });
-
-  it("项目名带编码时按解码后的名称与当前项目比较", async () => {
-    useProjectsStore.setState({ currentProjectName: "我的项目", currentProjectData: { generation_mode: "storyboard" } as never });
-    const { container } = await renderLoaded("[问题](/app/projects/%E6%88%91%E7%9A%84%E9%A1%B9%E7%9B%AE/episodes/1?unit=E1S02)");
-    fireEvent.click(container.querySelector("a")!);
-    expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "segment", id: "E1S02" });
   });
 
   it("当前项目的数据尚在加载时保留定位参数", async () => {

@@ -13,4 +13,4 @@ defineRegionScenarios("404 页", [
     path: "/app/unknown",
     ready: notFoundReady,
   },
-]);
+], { spec: "not-found.spec.ts" });

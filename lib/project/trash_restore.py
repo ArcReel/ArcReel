@@ -17,8 +17,6 @@
 新的对象类型在 :func:`_rules` 里登记一个取出函数，返回描述落地的 :class:`Restoration`。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os
@@ -43,6 +41,10 @@ from lib.material.project_media import (
 )
 from lib.material.storage import MediaLocator
 from lib.project import project_trash
+from lib.project.project_migration_failure import (
+    UnsupportedProjectSchemaError,
+    assert_project_dir_schema_compatible,
+)
 from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_trash import RestoredFile, RestoreResult, TrashRecord
@@ -191,14 +193,15 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
     with tempfile.TemporaryDirectory(prefix=".restore-", dir=record_dir.parent) as tmp:
         staged = DataRootLayout(Path(tmp)).projects_dir / project_dir.name
         with project_metadata_lock(project_dir):
-            _require_unchanged(project_dir, record)
+            project_trash.require_unchanged_record(project_dir, record)
             _stage(record_dir, staged)
         try:
+            assert_project_dir_schema_compatible(staged, allow_missing=True, project_name=project_dir.name)
             migrate_project_source_encoding(staged)
             migrate_project_dir(staged, restoring_snapshot=True)
             _seed_staged_media_locators(staged, record)
             restoration = rule(project_dir, staged, record.object)
-        except RestoreBlocked:
+        except RestoreBlocked, UnsupportedProjectSchemaError:
             raise
         except Exception as exc:
             if isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):
@@ -210,7 +213,7 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
             return _restore_files_only(project_dir, record, staged)
         landing = Landing(project_dir)
         with restoration.locks(), project_metadata_lock(project_dir):
-            _require_unchanged(project_dir, record)
+            project_trash.require_unchanged_record(project_dir, record)
             try:
                 landed = restoration.land(landing)
                 project_trash.consume(project_dir, record.id)
@@ -272,7 +275,7 @@ def _restore_files_only(project_dir: Path, record: TrashRecord, staged: Path) ->
             project_trash.consume(project_dir, record.id)
 
     with project_metadata_lock(project_dir):
-        _require_unchanged(project_dir, record)
+        project_trash.require_unchanged_record(project_dir, record)
         restored = project_trash.land_files(
             project_dir,
             files,
@@ -281,12 +284,6 @@ def _restore_files_only(project_dir: Path, record: TrashRecord, staged: Path) ->
             media_locators=staged_locators,
         )
     return RestoreResult(record.object, restored, degraded=True, download_only=kept)
-
-
-def _require_unchanged(project_dir: Path, record: TrashRecord) -> None:
-    """记录仍在、且仍是这次恢复读到的样子；调用方持有项目锁。不在时抛 ``trash_record_not_found``。"""
-    if project_trash.require_record(project_dir, record.id) != record:
-        raise ConflictError("trash_restore_download_only", id=record.id)
 
 
 def _non_structure_files(staged: Path) -> list[str]:

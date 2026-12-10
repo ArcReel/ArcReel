@@ -10,8 +10,6 @@ BGM 按 :func:`lib.edit_timeline.bgm.place_bgm` 摆放，音量是登记时缓�
 同一时刻只显示一条，改动摆放规则时一并修改。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol

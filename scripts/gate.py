@@ -10,8 +10,6 @@
 ARCREEL_TESTMON_SEED_DIR 可覆盖增量测试种子缓存目录。
 """
 
-from __future__ import annotations
-
 import argparse
 import contextlib
 import fnmatch
@@ -85,10 +83,7 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "python", "-m", "pytest"), ROOT / "packages" / "arcreel-catalog-core"),
     ),
     "tests": (Step((*UV, "python", "scripts/audit_tests.py", "--check")),),
-    "conventions": (
-        Step((*UV, "python", "scripts/audit_conventions.py", "--check")),
-        Step((*UV, "python", "-m", "scripts.audit_comments")),
-    ),
+    "conventions": (Step((*UV, "python", "scripts/audit_conventions.py", "--check")),),
     "workflows": (
         Step((*UV, "pre-commit", "run", "--all-files", "actionlint")),
         Step((*UV, "pre-commit", "run", "--all-files", "zizmor")),
@@ -117,6 +112,7 @@ BACKEND_TRIGGERS = (
     "packages/*",
     "pyproject.toml",
     "uv.lock",
+    ".python-version",
     ".gitignore",
     "frontend/src/i18n/*/dashboard.ts",
     "frontend/src/i18n/*/events.ts",
@@ -124,21 +120,16 @@ BACKEND_TRIGGERS = (
     "frontend/src/data/example-templates/*",
     "frontend/src/test/contracts/*",
 )
+CI_WORKFLOW_PROMOTE = (".github/*", ".gitignore")
+DOCKER_ONLY_PATHS = ("Dockerfile", ".dockerignore", "public/*")
+
 TRIGGERS: dict[str, tuple[str, ...]] = {
-    "backend": BACKEND_TRIGGERS,
-    "market-core": ("packages/arcreel-market-core/*",),
-    "catalog-core": ("packages/arcreel-catalog-core/*",),
+    "backend": (*BACKEND_TRIGGERS, "evals/*"),
+    "market-core": ("packages/arcreel-market-core/*", ".python-version"),
+    "catalog-core": ("packages/arcreel-catalog-core/*", ".python-version"),
     "workflows": (".github/*", ".pre-commit-config.yaml"),
     "frontend": ("frontend/*",),
     "website": ("website/*", "CONTRIBUTING.md", "README.md", "README.en.md"),
-    "e2e-live": (
-        "frontend/e2e/live/*",
-        "frontend/playwright.config.ts",
-        "frontend/e2e/support/viewports.ts",
-        "frontend/package.json",
-        "frontend/pnpm-lock.yaml",
-        "frontend/pnpm-workspace.yaml",
-    ),
     "e2e-freshness": (*BACKEND_TRIGGERS, "frontend/e2e/fixtures/recorded/*"),
     "e2e-record": (
         "scripts/e2e_record_backend.py",
@@ -150,6 +141,7 @@ TRIGGERS: dict[str, tuple[str, ...]] = {
         "frontend/pnpm-workspace.yaml",
         "pyproject.toml",
         "uv.lock",
+        ".python-version",
         "frontend/e2e/record-fixtures.ts",
         "frontend/e2e/support/recorded.ts",
         "frontend/e2e/fixtures/comfyui.ts",
@@ -164,7 +156,7 @@ def _matches(path: str, patterns: Iterable[str]) -> bool:
 
 
 def _unknown(path: str) -> bool:
-    if path.endswith(".md") or path.startswith("docs/"):
+    if path.endswith(".md") or path.startswith("docs/") or _matches(path, DOCKER_ONLY_PATHS):
         return False
     return not any(_matches(path, patterns) for patterns in TRIGGERS.values())
 
@@ -177,8 +169,12 @@ def select_domains(paths: Iterable[str]) -> list[str]:
         for name, patterns in TRIGGERS.items()
         if any(fnmatch.fnmatchcase(path, pattern) for path in changed for pattern in patterns)
     }
+    if any(_matches(path, CI_WORKFLOW_PROMOTE) for path in changed):
+        hit.update(("backend", "frontend", "website", "e2e-freshness"))
     if any(_unknown(path) for path in changed):
         hit.update(("backend", "frontend", "e2e-freshness"))
+    if "backend" in hit or "frontend" in hit:
+        hit.add("e2e-live")
     if "e2e-record" in hit:
         hit.add("e2e-freshness")
     hit.update(ALWAYS_WHEN_CHANGED)
@@ -201,7 +197,7 @@ def _vcs(root: Path, *args: str) -> str:
 def resolve_merge_base(base: str, root: Path = ROOT) -> str | None:
     try:
         sha = _vcs(root, "merge-base", base, "HEAD").strip()
-    except (subprocess.CalledProcessError, OSError):
+    except subprocess.CalledProcessError, OSError:
         return None
     return sha or None
 
@@ -288,9 +284,9 @@ BACKEND_SHARED = (
     "lib/project/data_validator.py",
     "lib/artifacts/artifact_manifest.py",
     "server/app.py",
-    "server/shutdown.py",
-    "server/i18n.py",
-    "server/remote_mcp.py",
+    "server/http/shutdown.py",
+    "server/http/i18n.py",
+    "server/mcp/remote_mcp.py",
 )
 FRONTEND_SHARED = (
     "frontend/src/i18n/*",

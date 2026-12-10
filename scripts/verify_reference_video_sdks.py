@@ -4,8 +4,6 @@
     python scripts/verify_reference_video_sdks.py --provider ark --refs 9 --duration 10 --multi-shot
 """
 
-from __future__ import annotations
-
 import argparse
 import asyncio
 import time
@@ -190,12 +188,15 @@ async def run_once(
 
 def clamp_refs_for_backend(*, requested: int, caps: VideoCapabilities) -> tuple[int, str]:
     """把 requested 夹到 backend 上限；若 backend 不支持 reference_images 则直接抛 ValueError。"""
-    if caps.max_reference_images <= 0:
-        raise ValueError("Backend does not support reference_images")
-    if requested <= caps.max_reference_images:
+    limit = caps.max_reference_images
+    if limit is None:
         return requested, ""
-    note = f"clamped {requested} → {caps.max_reference_images} (backend max)"
-    return caps.max_reference_images, note
+    if limit <= 0:
+        raise ValueError("Backend does not support reference_images")
+    if requested <= limit:
+        return requested, ""
+    note = f"clamped {requested} → {limit} (backend max)"
+    return limit, note
 
 
 _PROVIDER_TO_BACKEND: dict[Provider, str] = {

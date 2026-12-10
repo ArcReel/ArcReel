@@ -1,7 +1,5 @@
 """SourceLoader：编排各 extractor，处理冲突、raw 备份与原子写入。"""
 
-from __future__ import annotations
-
 import shutil
 from pathlib import Path
 from typing import Literal

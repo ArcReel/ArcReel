@@ -1,12 +1,11 @@
 """Guard the project asset identity transactions shared by Web and Agent."""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 from typing import Any
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
+from lib.artifacts.artifact_currency import ArtifactComparer
 from lib.artifacts.artifact_manifest import ArtifactStatus
 from lib.db.engine import AsyncSessionFactory
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
@@ -23,6 +22,7 @@ from lib.project.asset_merge import AssetMergeReport
 from lib.project.asset_rename import AssetRenameNotFoundError, AssetRenameReport
 from lib.project.asset_types import (
     ASSET_SPECS,
+    AssetSpec,
     asset_name_comparison_key,
     find_project_asset_name,
     resolve_asset_key,
@@ -94,6 +94,34 @@ async def delete_project_asset(
         await run_sync_transaction(manager.delete_asset, project_name, table, name)
 
 
+def derivative_status_view(
+    entry: dict[str, Any], *, owner_key: str, spec: AssetSpec, resolver: ArtifactComparer
+) -> dict[str, dict[str, Any]]:
+    """Read derivative sheets and compare their currency against the active manifest."""
+    derivatives: dict[str, dict[str, Any]] = {}
+    for name, derivative in derivative_table(entry).items():
+        if not isinstance(derivative, dict):
+            continue
+        sheet = derivative.get(spec.sheet_field)
+        sheet_path = sheet if isinstance(sheet, str) and sheet else ""
+        stale = False
+        artifact_status = ArtifactStatus.MISSING
+        if sheet_path:
+            comparison = resolver.compare(
+                derivative_artifact_key(asset_name_comparison_key(owner_key), asset_name_comparison_key(name)),
+                artifact_path=sheet_path,
+            )
+            stale = comparison.status is ArtifactStatus.STALE
+            artifact_status = comparison.status
+        derivatives[name] = {
+            "description": derivative.get("description", ""),
+            spec.sheet_field: sheet_path,
+            "stale": stale,
+            "artifact_status": artifact_status.value,
+        }
+    return derivatives
+
+
 def list_character_derivatives_sync(
     manager: ProjectManager,
     project_name: str,
@@ -124,27 +152,7 @@ def list_character_derivatives_sync(
     resolver = active_artifact_currency_resolver(project_dir, project)
     result: dict[str, dict[str, dict[str, Any]]] = {}
     for owner_key, entry in owners:
-        derivatives: dict[str, dict[str, Any]] = {}
-        for name, derivative in derivative_table(entry).items():
-            if not isinstance(derivative, dict):
-                continue
-            sheet = derivative.get(spec.sheet_field)
-            sheet_path = sheet if isinstance(sheet, str) and sheet else ""
-            stale = False
-            artifact_status = ArtifactStatus.MISSING
-            if sheet_path:
-                comparison = resolver.compare(
-                    derivative_artifact_key(asset_name_comparison_key(owner_key), asset_name_comparison_key(name)),
-                    artifact_path=sheet_path,
-                )
-                stale = comparison.status is ArtifactStatus.STALE
-                artifact_status = comparison.status
-            derivatives[name] = {
-                "description": derivative.get("description", ""),
-                spec.sheet_field: sheet_path,
-                "stale": stale,
-                "artifact_status": artifact_status.value,
-            }
+        derivatives = derivative_status_view(entry, owner_key=owner_key, spec=spec, resolver=resolver)
         if character_name is not None or derivatives:
             result[owner_key] = derivatives
     return result

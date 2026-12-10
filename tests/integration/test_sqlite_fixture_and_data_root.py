@@ -9,8 +9,6 @@
   不复制 SQLite 模板文件。
 """
 
-from __future__ import annotations
-
 import asyncio
 import os
 import subprocess
@@ -115,9 +113,7 @@ def test_isolated_data_root_cleans_up_on_pass_and_preserves_on_teardown_failure(
     basetemp = tmp_path / "data-root-retention-basetemp"
     probe_file = tmp_path / "test_data_root_retention_probe.py"
     probe_file.write_text(
-        """from __future__ import annotations
-
-import pytest
+        """import pytest
 
 from lib.infra.app_data_dir import app_data_dir
 

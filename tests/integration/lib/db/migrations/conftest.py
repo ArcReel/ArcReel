@@ -1,7 +1,5 @@
 """迁移测试的共享 alembic 配置。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

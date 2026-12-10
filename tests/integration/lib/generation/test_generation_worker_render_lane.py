@@ -1,7 +1,5 @@
 """本地渲染车道：不绑定供应商、全局串行，不阻塞其他车道。"""
 
-from __future__ import annotations
-
 import asyncio
 from typing import Any
 

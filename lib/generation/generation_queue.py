@@ -4,15 +4,15 @@ Async generation task queue shared by WebUI and skills.
 Wraps TaskRepository with a module-level singleton pattern.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import threading
 import uuid
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from collections.abc import AsyncGenerator, Callable, Collection, Mapping
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Literal
 
 from lib.backends.backend_runtime import install_provider_job_id_store
 from lib.catalog.errors import ModelNotInCatalogError
@@ -29,7 +29,7 @@ from lib.generation.generation_batch import (
     build_generation_batch_read_model,
     validate_blocked_items,
 )
-from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID, is_render_task_type
+from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
@@ -64,23 +64,83 @@ def text_task_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     return {key: value for key, value in (payload or {}).items() if key not in _LEGACY_TEXT_PAYLOAD_KEYS}
 
 
-def _text_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not task_type.startswith("text_"):
-        return None
-    return text_task_request_facts(payload)
-
-
-def _render_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def _render_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     """渲染任务的整个载荷就是请求（剪辑时间线、修订与版本）；同一产物身份不同请求不去重。"""
-    return dict(payload or {}) if is_render_task_type(task_type) else None
+    return dict(payload or {})
 
 
-def _voice_sample_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def _voice_sample_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     """声音样例按音色与台词区分候选请求；不同参数不静默去重到在途旧候选。"""
-    if task_type != "voice_sample":
-        return None
     data = payload or {}
     return {"voice": data.get("voice"), "prompt": data.get("prompt")}
+
+
+def _reference_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
+    from lib.script.reference_video.request_projection import ReferenceRequestOptions
+
+    return ReferenceRequestOptions.from_payload(payload or {}).to_payload()
+
+
+class TaskType(StrEnum):
+    """生成任务队列的全部合法任务类型。"""
+
+    STORYBOARD = "storyboard"
+    GRID = "grid"
+    TTS = "tts"
+    VIDEO = "video"
+    REFERENCE_VIDEO = "reference_video"
+    CHARACTER = "character"
+    SCENE = "scene"
+    PROP = "prop"
+    PRODUCT = "product"
+    CHARACTER_DERIVATIVE = "character_derivative"
+    IMAGE_EDIT = "image_edit"
+    VOICE_SAMPLE = "voice_sample"
+    TEXT_EPISODE_PLAN = "text_episode_plan"
+    TEXT_EPISODE_SCRIPT = "text_episode_script"
+    TEXT_DRAMA_SCRIPT_PLAN = "text_drama_script_plan"
+    TEXT_NARRATION_SCRIPT_PLAN = "text_narration_script_plan"
+    TEXT_REFERENCE_SCRIPT_PLAN = "text_reference_script_plan"
+    RENDER_FINAL_CUT = "render_final_cut"
+    RENDER_JIANYING_DRAFT = "render_jianying_draft"
+
+
+type DedupeFactExtractor = Callable[[dict[str, Any] | None], dict[str, Any]]
+
+DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor | None] = {
+    TaskType.STORYBOARD: None,
+    TaskType.GRID: None,
+    TaskType.TTS: None,
+    TaskType.VIDEO: None,
+    TaskType.REFERENCE_VIDEO: _reference_request_facts,
+    TaskType.CHARACTER: None,
+    TaskType.SCENE: None,
+    TaskType.PROP: None,
+    TaskType.PRODUCT: None,
+    TaskType.CHARACTER_DERIVATIVE: None,
+    TaskType.IMAGE_EDIT: None,
+    TaskType.VOICE_SAMPLE: _voice_sample_request_facts,
+    TaskType.TEXT_EPISODE_PLAN: text_task_request_facts,
+    TaskType.TEXT_EPISODE_SCRIPT: text_task_request_facts,
+    TaskType.TEXT_DRAMA_SCRIPT_PLAN: text_task_request_facts,
+    TaskType.TEXT_NARRATION_SCRIPT_PLAN: text_task_request_facts,
+    TaskType.TEXT_REFERENCE_SCRIPT_PLAN: text_task_request_facts,
+    TaskType.RENDER_FINAL_CUT: _render_request_facts,
+    TaskType.RENDER_JIANYING_DRAFT: _render_request_facts,
+}
+
+if _missing_dedupe_task_types := set(TaskType) - set(DEDUPE_FACT_EXTRACTORS):
+    raise RuntimeError(
+        f"TaskType members missing from DEDUPE_FACT_EXTRACTORS: {sorted(m.value for m in _missing_dedupe_task_types)}"
+    )
+
+
+def resolve_dedupe_fact_extractor(task_type: str) -> DedupeFactExtractor | None:
+    try:
+        resolved = TaskType(task_type)
+    except ValueError as exc:
+        raise ValueError(f"Unregistered generation task_type for dedupe facts: {task_type!r}") from exc
+    return DEDUPE_FACT_EXTRACTORS[resolved]
 
 
 class ActiveTaskRequestConflict(RuntimeError):
@@ -106,27 +166,33 @@ async def cleanup_fresh_generation_batch(
     user_id: str,
     failure: BaseException,
 ) -> None:
-    """Settle best-effort cleanup without replacing the submission failure."""
+    """Settle best-effort cleanup without replacing the submission failure.
+
+    A batch with no members is deleted. Once any member has been enqueued the batch cannot be
+    deleted, and submission has ended, so it settles to ``submitted`` to let its enqueued members
+    reach a terminal state instead of staying ``submitting`` forever. A batch row that was never
+    persisted has nothing to settle.
+    """
 
     try:
-        await run_noninterruptible_async(
+        deleted = await run_noninterruptible_async(
             queue.delete_fresh_generation_batch(
                 project_name=project_name,
                 batch_id=batch_id,
                 user_id=user_id,
             )
         )
+        if not deleted:
+            with suppress(GenerationBatchNotFound):
+                await run_noninterruptible_async(
+                    queue.mark_generation_batch_submitted(
+                        project_name=project_name,
+                        batch_id=batch_id,
+                        user_id=user_id,
+                    )
+                )
     except BaseException as cleanup_failure:
         failure.add_note(f"fresh batch cleanup also failed: {cleanup_failure}")
-
-
-def _reference_request_facts(task_type: str, payload: dict[str, Any] | None) -> dict[str, object] | None:
-    if task_type != "reference_video":
-        return None
-
-    from lib.script.reference_video.request_projection import ReferenceRequestOptions
-
-    return ReferenceRequestOptions.from_payload(payload or {}).to_payload()
 
 
 class DispatchProviderChanged(RuntimeError):
@@ -230,7 +296,7 @@ async def reference_projection_for_queued_task(
     if project is None or not project_name or not script_file or not resource_id:
         return None
     try:
-        pm = get_project_manager()
+        pm = await asyncio.to_thread(get_project_manager)
         script = await run_sync_transaction(pm.load_script, project_name, str(script_file))
         project_path = await asyncio.to_thread(pm.get_project_path, project_name)
         unit = find_reference_unit(script, str(resource_id))
@@ -331,7 +397,7 @@ async def _derive_execution_model_for_enqueue(
 
         project: dict | None = None
         if project_name:
-            project = await asyncio.to_thread(get_project_manager().load_project, project_name)
+            project = await asyncio.to_thread(lambda: get_project_manager().load_project(project_name))
 
         resolver = ConfigResolver(async_session_factory)
         if is_video:
@@ -371,6 +437,49 @@ _QUEUE_LOCK = threading.Lock()
 _QUEUE_INSTANCE: GenerationQueue | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class BatchLifecycleEvent:
+    """Post-commit notification that one or more batches may have reached terminal state."""
+
+    kind: Literal["batch_submitted", "tasks_terminal"]
+    project_name: str | None = None
+    batch_id: str | None = None
+    user_id: str | None = None
+    task_ids: tuple[str, ...] = ()
+
+
+type BatchLifecycleListener = Callable[[BatchLifecycleEvent], None]
+
+_GLOBAL_BATCH_LISTENERS: list[BatchLifecycleListener] = []
+_GLOBAL_BATCH_LISTENERS_LOCK = threading.Lock()
+
+
+def add_batch_lifecycle_listener(listener: BatchLifecycleListener) -> Callable[[], None]:
+    """Register a process-wide post-commit batch lifecycle listener; returns an unsubscribe callable."""
+    with _GLOBAL_BATCH_LISTENERS_LOCK:
+        _GLOBAL_BATCH_LISTENERS.append(listener)
+
+    def _remove() -> None:
+        with _GLOBAL_BATCH_LISTENERS_LOCK:
+            if listener in _GLOBAL_BATCH_LISTENERS:
+                _GLOBAL_BATCH_LISTENERS.remove(listener)
+
+    return _remove
+
+
+def _notify_batch_listeners(
+    instance_listeners: Collection[BatchLifecycleListener],
+    event: BatchLifecycleEvent,
+) -> None:
+    with _GLOBAL_BATCH_LISTENERS_LOCK:
+        listeners = [*instance_listeners, *_GLOBAL_BATCH_LISTENERS]
+    for listener in listeners:
+        try:
+            listener(event)
+        except Exception:
+            logger.exception("批次生命周期监听器处理失败 kind=%s batch_id=%s", event.kind, event.batch_id)
+
+
 class GenerationQueue:
     """Async queue manager wrapping TaskRepository."""
 
@@ -382,6 +491,22 @@ class GenerationQueue:
     ):
         self._session_factory = session_factory or safe_session_factory
         self._project_manager = project_manager
+        self._batch_listeners: list[BatchLifecycleListener] = []
+        self._active_submitting_batches: set[str] = set()
+
+    def is_batch_submitting_locally(self, batch_id: str) -> bool:
+        """Return True if this process currently has an in-flight batch submission for ``batch_id``."""
+        return batch_id in self._active_submitting_batches
+
+    def add_batch_listener(self, listener: BatchLifecycleListener) -> Callable[[], None]:
+        """Register a queue-scoped post-commit batch lifecycle listener; returns an unsubscribe callable."""
+        self._batch_listeners.append(listener)
+
+        def _remove() -> None:
+            if listener in self._batch_listeners:
+                self._batch_listeners.remove(listener)
+
+        return _remove
 
     @property
     def session_factory(self):
@@ -405,6 +530,17 @@ class GenerationQueue:
             repo = TaskRepository(session)
             yield repo
         emit_task_terminal_events(repo.terminal_events)
+        if repo.terminal_events:
+            task_ids = tuple(
+                str(ev["task_id"])
+                for ev in repo.terminal_events
+                if isinstance(ev.get("task_id"), str) and ev["task_id"]
+            )
+            if task_ids:
+                _notify_batch_listeners(
+                    self._batch_listeners,
+                    BatchLifecycleEvent(kind="tasks_terminal", task_ids=task_ids),
+                )
 
     async def enqueue_task(
         self,
@@ -445,28 +581,11 @@ class GenerationQueue:
                 execution_model, _video_generation_type = derived
                 provider_id = execution_model.provider_id
 
-        requested_facts = _reference_request_facts(task_type, payload)
-        text_request_facts = _text_request_facts(task_type, payload)
-        render_request_facts = _render_request_facts(task_type, payload)
-        voice_sample_request_facts = _voice_sample_request_facts(task_type, payload)
+        dedupe_extractor = resolve_dedupe_fact_extractor(task_type)
+        requested_facts = dedupe_extractor(payload) if dedupe_extractor is not None else None
 
         def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
-            if requested_facts is not None and _reference_request_facts(task_type, existing_payload) != requested_facts:
-                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
-            if (
-                text_request_facts is not None
-                and _text_request_facts(task_type, existing_payload) != text_request_facts
-            ):
-                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
-            if (
-                render_request_facts is not None
-                and _render_request_facts(task_type, existing_payload) != render_request_facts
-            ):
-                raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
-            if (
-                voice_sample_request_facts is not None
-                and _voice_sample_request_facts(task_type, existing_payload) != voice_sample_request_facts
-            ):
+            if dedupe_extractor is not None and dedupe_extractor(existing_payload) != requested_facts:
                 raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
 
         if task_type == "image_edit" and resource_type is None:
@@ -536,9 +655,14 @@ class GenerationQueue:
         blocked: list[GenerationBatchBlockedItem],
         source: str,
         user_id: str = DEFAULT_USER_ID,
+        submission_state: str = "submitting",
+        origin_session_id: str | None = None,
+        origin_tool_call_id: str | None = None,
     ) -> str:
         validate_blocked_items(requested, blocked)
         batch_id = uuid.uuid4().hex
+        if submission_state == "submitting":
+            self._active_submitting_batches.add(batch_id)
         try:
             async with self._task_repo() as repo:
                 await repo.create_batch(
@@ -549,8 +673,12 @@ class GenerationQueue:
                     blocked=[item.model_dump(mode="json") for item in blocked],
                     source=source,
                     user_id=user_id,
+                    submission_state=submission_state,
+                    origin_session_id=origin_session_id,
+                    origin_tool_call_id=origin_tool_call_id,
                 )
         except BaseException as failure:
+            self._active_submitting_batches.discard(batch_id)
             await cleanup_fresh_generation_batch(
                 self,
                 project_name=project_name,
@@ -560,6 +688,68 @@ class GenerationQueue:
             )
             raise
         return batch_id
+
+    async def mark_generation_batch_submitted(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> None:
+        """Flip ``submission_state`` to ``submitted`` with bounded retry on transient DB errors."""
+        attempts = 3
+        updated = False
+        try:
+            for attempt in range(attempts):
+                try:
+                    async with self._task_repo() as repo:
+                        updated = await repo.mark_batch_submitted(
+                            project_name=project_name,
+                            batch_id=batch_id,
+                            user_id=user_id,
+                        )
+                    break
+                except Exception:
+                    if attempt == attempts - 1:
+                        raise
+                    await asyncio.sleep(0.05 * (attempt + 1))
+        finally:
+            self._active_submitting_batches.discard(batch_id)
+        if not updated:
+            raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
+        _notify_batch_listeners(
+            self._batch_listeners,
+            BatchLifecycleEvent(
+                kind="batch_submitted",
+                project_name=project_name,
+                batch_id=batch_id,
+                user_id=user_id,
+            ),
+        )
+
+    async def recover_stranded_submitting_batch(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        user_id: str = DEFAULT_USER_ID,
+    ) -> bool:
+        """Promote a stranded ``submitting`` batch that already has enqueued tasks to ``submitted``."""
+        if batch_id in self._active_submitting_batches:
+            return False
+        async with self._task_repo() as repo:
+            updated = await repo.mark_batch_submitted(
+                project_name=project_name,
+                batch_id=batch_id,
+                user_id=user_id,
+            )
+        if updated:
+            logger.warning("恢复遗留 submitting 批次为 submitted batch_id=%s project=%s", batch_id, project_name)
+        return updated
+
+    async def list_batch_ids_for_tasks(self, task_ids: Collection[str]) -> list[str]:
+        async with self._task_repo() as repo:
+            return await repo.list_batch_ids_for_tasks(task_ids)
 
     async def save_generation_batch_snapshot(
         self,
@@ -602,6 +792,7 @@ class GenerationQueue:
         batch_id: str,
         user_id: str = DEFAULT_USER_ID,
     ) -> int:
+        self._active_submitting_batches.discard(batch_id)
         async with self._task_repo() as repo:
             return await repo.delete_fresh_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
 
@@ -727,9 +918,9 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             await repo.persist_provider_job_id(task_id, job_id, endpoint=endpoint, base_url=base_url)
 
-    async def persist_execution_checkpoint(self, task_id: str, checkpoint_json: str, provider_id: str) -> None:
+    async def persist_execution_checkpoint(self, task_id: str, checkpoint: dict[str, Any], provider_id: str) -> None:
         async with self._task_repo() as repo:
-            await repo.persist_execution_checkpoint(task_id, checkpoint_json, provider_id)
+            await repo.persist_execution_checkpoint(task_id, checkpoint, provider_id)
 
     async def persist_execution_provider_id(self, task_id: str, provider_id: str) -> None:
         async with self._task_repo() as repo:

@@ -8,8 +8,6 @@
 ``generate_episode_script`` 工具执行，只读正式脚本，不经内容确认门禁。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import sqlite3

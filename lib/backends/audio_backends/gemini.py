@@ -7,8 +7,6 @@
 docs/api-docs/endpoints/gemini-tts.md 所列官方文档。
 """
 
-from __future__ import annotations
-
 import logging
 import wave
 from pathlib import Path

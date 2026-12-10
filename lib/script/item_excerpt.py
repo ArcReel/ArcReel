@@ -4,8 +4,6 @@
 ``frontend/src/utils/episode-item.ts`` 的 ``itemExcerpt`` 同口径。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Mapping
 from typing import Any

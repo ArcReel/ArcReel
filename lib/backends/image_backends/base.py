@@ -1,7 +1,5 @@
 """图片生成服务层核心接口定义。"""
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -26,14 +24,14 @@ def image_to_base64_data_uri(image_path: Path) -> str:
     return _image_to_data_uri(image_path, IMAGE_MIME_TYPES)
 
 
-async def download_image_to_path(url: str, output_path: Path, *, timeout: int = 60) -> None:  # noqa: ASYNC109 -- 转交 httpx 的 I/O 超时配置，非 async 取消 deadline
+async def download_image_to_path(url: str, output_path: Path, *, timeout: int = 60) -> None:  # noqa: ASYNC109 -- 转交 httpx2 的 I/O 超时配置，非 async 取消 deadline
     """从 URL 异步流式下载图片到本地文件；目的地与体积受产物下载入口约束。"""
     async with artifact_http_client() as client:
         await stream_to_file(client, url, output_path, max_bytes=IMAGE_ARTIFACT_MAX_BYTES, timeout=timeout)
 
 
 async def save_image_from_response_item(item, output_path: Path) -> None:
-    """从 OpenAI 兼容 SDK 的 ``response.data[i]`` 提取图片并写入本地路径。
+    """从 OpenAI 兼容响应的 ``response.data[i]`` 提取图片并写入本地路径。
 
     优先 ``b64_json``；为空降级到 ``url`` 下载；两者皆空抛 ``ValueError``。
 
@@ -41,7 +39,7 @@ async def save_image_from_response_item(item, output_path: Path) -> None:
     取消落在写盘期间时线程照常写完，取消随之消失，调用方后续的转码与产物提交照常执行。
     复用本助手即满足该规则。URL 路径的网络取件仍可中断，最终改名不可中断，见规范中的说明。
     """
-    b64 = getattr(item, "b64_json", None)
+    b64 = item.get("b64_json") if isinstance(item, dict) else getattr(item, "b64_json", None)
     if b64:
 
         def _decode_and_save() -> None:
@@ -51,7 +49,7 @@ async def save_image_from_response_item(item, output_path: Path) -> None:
 
         await run_noninterruptible_sync(_decode_and_save)
         return
-    url = getattr(item, "url", None)
+    url = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
     if url:
         await download_image_to_path(url, output_path)
         return

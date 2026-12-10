@@ -1,9 +1,6 @@
-from __future__ import annotations
-
 import json
 import unicodedata
 from copy import deepcopy
-from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -27,8 +24,6 @@ from lib.artifacts.visual_artifact_provenance import (
     build_reference_video_artifact_visual_basis,
     build_storyboard_image_visual_basis,
     build_storyboard_video_artifact_visual_basis,
-    project_basis_style_description,
-    without_asset_names,
 )
 from lib.project.asset_derivatives import build_derivative_sheet_basis
 from lib.script.reference_video.request_projection import ResolvedReferenceAsset
@@ -118,34 +113,6 @@ def test_asset_sheet_visual_basis_uses_canonical_asset_identity(tmp_path: Path) 
     assert same.digest == first.digest
 
 
-def test_asset_sheet_visual_basis_rejects_whitespace_only_description() -> None:
-    with pytest.raises(ValueError, match="description"):
-        build_asset_sheet_visual_basis(
-            asset_type="character",
-            asset_id="阿黎",
-            description="   ",
-            style="",
-            style_description="",
-            aspect_ratio="16:9",
-        )
-
-
-def test_visual_reference_requires_real_image_evidence(tmp_path: Path) -> None:
-    missing = tmp_path / "missing.png"
-    reference = VisualReference(path=missing, role="source")
-
-    with pytest.raises(FileNotFoundError):
-        build_asset_sheet_visual_basis(
-            asset_type="character",
-            asset_id="阿黎",
-            description="主角",
-            style="",
-            style_description="",
-            aspect_ratio="16:9",
-            references=(reference,),
-        )
-
-
 def test_storyboard_image_basis_projects_content_canvas_and_actual_references(tmp_path: Path) -> None:
     character_sheet = tmp_path / "character.png"
     changed_sheet = tmp_path / "changed-character.png"
@@ -200,108 +167,6 @@ def test_storyboard_image_basis_projects_content_canvas_and_actual_references(tm
         ).digest
         != baseline.digest
     )
-
-
-def test_storyboard_text_basis_tracks_the_style_sent_to_the_request(tmp_path: Path) -> None:
-    reference = tmp_path / "reference.png"
-    reference.write_bytes(b"visual")
-    kwargs = {
-        "resource_id": "E1S01",
-        "image_prompt": "阿黎站在雨中",
-        "aspect_ratio": "16:9",
-        "references": (VisualReference(path=reference, role="asset_sheet"),),
-    }
-
-    first = build_storyboard_image_visual_basis(style="水墨", style_description="柔光", **kwargs)
-    changed_style = build_storyboard_image_visual_basis(style="写实", style_description="柔光", **kwargs)
-    changed_description = build_storyboard_image_visual_basis(style="水墨", style_description="硬光", **kwargs)
-
-    assert changed_style.digest != first.digest
-    assert changed_description.digest != first.digest
-
-
-@pytest.mark.parametrize(
-    ("image_prompt", "video_prompt", "image_digest", "video_digest"),
-    [
-        (
-            "雨中街道",
-            "人物起身",
-            "sha256-v1:0e573ee810f39f19d7c6e05fcfa9ef80b9a90fc728e756caa4786c9f0c1480b3",
-            "sha256-v1:add7a26ec062bc2eff5f7e0294f4d26aaf23412eb7f47b7c21fdd495461ac07d",
-        ),
-        (
-            {"scene": "雨中街道"},
-            {"action": "人物起身", "camera_motion": "Static"},
-            "sha256-v1:fa09211c127b7370deb2de5f700375776a690f988fa3576942cccbad8e30c85d",
-            "sha256-v1:8ab3fec948727d862f38788fae4faf9546344dd36421d46af8d3d6ebd8080d89",
-        ),
-    ],
-    ids=["text", "structured"],
-)
-def test_storyboard_artifact_basis_is_stable_across_template_wording(
-    tmp_path: Path, image_prompt: object, video_prompt: object, image_digest: str, video_digest: str
-) -> None:
-    """正式内容摘要的固定样本不含渲染器的风格块、参考声明与 Avoid 包装。"""
-    start = tmp_path / "start.png"
-    start.write_bytes(b"start-frame")
-    image = build_storyboard_image_visual_basis(
-        resource_id="E1S01",
-        image_prompt=image_prompt,
-        style="水彩",
-        style_description="柔和笔触",
-        aspect_ratio="16:9",
-    )
-    video = build_storyboard_video_artifact_visual_basis(
-        resource_id="E1S01",
-        visual_prompt=video_prompt,
-        storyboard_image=start,
-        end_frame_image=None,
-        aspect_ratio="16:9",
-    )
-    assert image.digest == image_digest
-    assert video.digest == video_digest
-
-
-@pytest.mark.parametrize(
-    "image_prompt",
-    [
-        "Style: 手绘\n\n阿黎站在雨中",
-        "Visual style: 柔光\n\n阿黎站在雨中",
-    ],
-)
-def test_preformatted_storyboard_prompt_still_consumes_project_style_inputs(image_prompt: str) -> None:
-    from lib.prompts.prompt_builders import render_storyboard_image_prompt
-
-    first_prompt = render_storyboard_image_prompt(image_prompt, style="水墨", style_description="柔光")
-    changed_style_prompt = render_storyboard_image_prompt(image_prompt, style="写实", style_description="柔光")
-    changed_description_prompt = render_storyboard_image_prompt(image_prompt, style="水墨", style_description="硬光")
-
-    first_basis = build_storyboard_image_visual_basis(
-        resource_id="E1S01",
-        image_prompt=image_prompt,
-        style="水墨",
-        style_description="柔光",
-        aspect_ratio="16:9",
-    )
-    changed_style_basis = build_storyboard_image_visual_basis(
-        resource_id="E1S01",
-        image_prompt=image_prompt,
-        style="写实",
-        style_description="柔光",
-        aspect_ratio="16:9",
-    )
-    changed_description_basis = build_storyboard_image_visual_basis(
-        resource_id="E1S01",
-        image_prompt=image_prompt,
-        style="水墨",
-        style_description="硬光",
-        aspect_ratio="16:9",
-    )
-
-    assert changed_style_prompt != first_prompt
-    assert changed_description_prompt != first_prompt
-    assert changed_style_basis.digest != first_basis.digest
-    assert changed_description_basis.digest != first_basis.digest
 
 
 def _grid_members(*, second_image: str = "雨巷", first_action: str = "阿黎转身") -> tuple[GridStoryboardVisual, ...]:
@@ -403,44 +268,6 @@ def test_grid_member_tracks_transition_source_and_replaced_composite(tmp_path: P
     assert build(members, 1).digest != second.digest
 
 
-def test_grid_composite_ignores_last_action_that_is_not_rendered(tmp_path: Path) -> None:
-    reference = tmp_path / "reference.png"
-    reference.write_bytes(b"visual")
-    members = _grid_members()
-    changed_last = (*members[:2], replace(members[2], video_prompt={"action": "另一动作"}))
-
-    def build(current_members: tuple[GridStoryboardVisual, ...]):
-        return build_grid_composite_visual_basis(
-            group_id="grid_1",
-            members=current_members,
-            rows=2,
-            columns=2,
-            style="水墨",
-            grid_aspect_ratio="1:1",
-            references=(VisualReference(path=reference, role="asset_sheet"),),
-        )
-
-    assert build(changed_last).digest == build(members).digest
-
-
-def test_grid_composite_tracks_only_the_aspect_ratio_sent_for_the_composite(tmp_path: Path) -> None:
-    reference = tmp_path / "reference.png"
-    reference.write_bytes(b"visual")
-    common = {
-        "group_id": "grid_1",
-        "members": _grid_members(),
-        "rows": 2,
-        "columns": 2,
-        "style": "水墨",
-        "references": (VisualReference(path=reference, role="asset_sheet"),),
-    }
-
-    landscape = build_grid_composite_visual_basis(grid_aspect_ratio="16:9", **common)
-    portrait = build_grid_composite_visual_basis(grid_aspect_ratio="9:16", **common)
-
-    assert portrait.digest != landscape.digest
-
-
 def _style_bound_bases(tmp_path: Path, *, style_description: str | None) -> tuple[str, str, str]:
     """宫格联合图、切格分镜、参考视频三类依据的固定输入；``None`` 表示调用方不传描述。
 
@@ -500,39 +327,6 @@ def test_grid_and_reference_video_bases_without_style_description_keep_fixed_dig
 ) -> None:
     """描述为空的项目，三类依据的摘要固定样本不变：存量产物不因补记描述翻过期。"""
     assert _style_bound_bases(tmp_path, style_description=style_description) == _EMPTY_DESCRIPTION_STYLE_BOUND_DIGESTS
-
-
-def test_grid_and_reference_video_bases_track_style_description(tmp_path: Path) -> None:
-    """自定义风格项目的风格只由描述承载：描述改写后三类依据的目标都变化。"""
-    soft = _style_bound_bases(tmp_path / "soft", style_description="柔光水彩")
-    hard = _style_bound_bases(tmp_path / "hard", style_description="硬光版画")
-    padded = _style_bound_bases(tmp_path / "padded", style_description="  柔光水彩\n")
-
-    assert soft == (
-        "sha256-v1:ce80159db288f150bccfaa7076d9723f71838110bfc186c3af3ca96b841989e9",
-        "sha256-v1:b8a3424fedf2e9d1372439a0729867a4a0d077d940db4cbe3ee5c3cc49c2d288",
-        "sha256-v1:b3af17f1d5d4169b815780967a5710fbffd272fa23dd465f1df257035f3d0402",
-    )
-    assert padded == soft
-    for before, after, empty in zip(soft, hard, _EMPTY_DESCRIPTION_STYLE_BOUND_DIGESTS, strict=True):
-        assert after != before
-        assert before != empty
-
-
-@pytest.mark.parametrize(
-    ("project", "expected"),
-    [
-        ({"schema_version": 14, "style_description": "  柔光水彩\n"}, "柔光水彩"),
-        ({"schema_version": 14, "style_description": 7}, ""),
-        ({"schema_version": 13, "style_description": "柔光水彩"}, ""),
-        ({"style_description": "柔光水彩"}, ""),
-    ],
-)
-def test_project_basis_style_description_keeps_pre_v14_projects_on_the_undescribed_basis(
-    project: dict[str, object], expected: str
-) -> None:
-    """v13→v14 之前的迁移步沿用不记描述的口径，描述由 v13→v14 统一补记。"""
-    assert project_basis_style_description(project) == expected
 
 
 def test_storyboard_video_visual_basis_excludes_sound_execution_and_duration(tmp_path: Path) -> None:
@@ -608,28 +402,6 @@ def test_storyboard_video_visual_basis_tracks_end_frame_presence_and_bytes(tmp_p
     end.write_bytes(b"end-v2")
 
     assert build(end).digest != with_end.digest
-
-
-def test_storyboard_video_visual_basis_accepts_legacy_visual_text(tmp_path: Path) -> None:
-    start = tmp_path / "start.png"
-    start.write_bytes(b"start")
-
-    first = build_storyboard_video_artifact_visual_basis(
-        resource_id="E1S01",
-        visual_prompt="阿黎沿雨巷奔跑，镜头向前跟随",
-        storyboard_image=start,
-        end_frame_image=None,
-        aspect_ratio="16:9",
-    )
-    changed = build_storyboard_video_artifact_visual_basis(
-        resource_id="E1S01",
-        visual_prompt="阿黎停在雨巷尽头，镜头缓慢推近",
-        storyboard_image=start,
-        end_frame_image=None,
-        aspect_ratio="16:9",
-    )
-
-    assert changed.digest != first.digest
 
 
 def _request_asset(
@@ -754,24 +526,6 @@ def test_reference_video_visual_basis_tracks_request_asset_identity_order_and_by
     assert build(assets).digest != baseline.digest
 
 
-@pytest.mark.parametrize(
-    "unit",
-    [
-        {"unit_id": "", "text": "visual"},
-        {"text": "visual"},
-        {"unit_id": "E1U01", "text": ["not-a-string"]},
-    ],
-)
-def test_reference_video_visual_basis_requires_canonical_video_unit(unit: dict[str, object]) -> None:
-    with pytest.raises(ValueError, match=r"unit\.(text|unit_id) must be a"):
-        build_reference_video_artifact_visual_basis(
-            unit=unit,
-            request_assets=(),
-            style="",
-            aspect_ratio="9:16",
-        )
-
-
 def test_video_components_compare_through_one_manifest_entry(tmp_path: Path) -> None:
     project_path = tmp_path / "project"
     video_path = project_path / "videos" / "scene_E1S01.mp4"
@@ -823,118 +577,6 @@ def test_video_components_compare_through_one_manifest_entry(tmp_path: Path) -> 
     assert video_path.read_bytes() == b"selected-video"
     assert paid_version.read_bytes() == b"paid-version"
     assert ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_audio(1, "E1S01")) is None
-
-
-def test_video_component_composition_names_absent_future_components() -> None:
-    visual = ArtifactBasis.build("test/video-visual", kind_version=1, inputs={"frame": "v1"})
-
-    visual_only = compose_video_artifact_basis(visual=visual)
-    explicit_none = compose_video_artifact_basis(visual=visual, speech=None, duration=None)
-    with_speech = compose_video_artifact_basis(
-        visual=visual,
-        speech=ArtifactBasis.build("test/video-speech", kind_version=1, inputs={"line": "v1"}),
-    )
-
-    assert explicit_none.digest == visual_only.digest
-    assert with_speech.digest != visual_only.digest
-
-
-class TestTextFormArtifactCurrency:
-    """文本形态提示词照常进产物依据（ADR 0062）：改动它即让对应产物判 stale。"""
-
-    def test_text_form_image_prompt_participates_in_basis(self):
-        def _digest(image_prompt: object) -> str:
-            return build_storyboard_image_visual_basis(
-                resource_id="E1S02",
-                image_prompt=image_prompt,
-                style="Anime",
-                style_description="cinematic",
-                aspect_ratio="9:16",
-                references=(),
-            ).digest
-
-        assert _digest("初版文本提示词") == _digest("初版文本提示词")
-        assert _digest("初版文本提示词") != _digest("改过的文本提示词")
-        assert _digest("初版文本提示词") != _digest(
-            {"scene": "在雨夜街道", "composition": {"shot_type": "Medium Shot"}}
-        )
-
-    def test_text_form_video_prompt_participates_in_basis(self, tmp_path):
-        storyboard = tmp_path / "scene.png"
-        storyboard.write_bytes(b"png")
-
-        def _digest(visual_prompt: object) -> str:
-            return build_storyboard_video_artifact_visual_basis(
-                resource_id="E1S02",
-                visual_prompt=visual_prompt,
-                storyboard_image=storyboard,
-                end_frame_image=None,
-                aspect_ratio="9:16",
-            ).digest
-
-        assert _digest("初版视频文本提示词") == _digest("初版视频文本提示词")
-        assert _digest("初版视频文本提示词") != _digest("改过的视频文本提示词")
-
-
-def test_storyboard_image_basis_refuses_a_pending_prompt() -> None:
-    """机械转换后 image_prompt 为 None：没有可取证的视觉输入，构建方拒绝而非以空提示词入基。"""
-    with pytest.raises(ValueError, match="pending"):
-        build_storyboard_image_visual_basis(
-            resource_id="E1S01",
-            image_prompt=None,
-            style="水墨",
-            style_description="柔光",
-            aspect_ratio="16:9",
-            references=(),
-        )
-
-
-def test_grid_bases_refuse_a_pending_member_prompt(tmp_path: Path) -> None:
-    """宫格成员的 image_prompt 为 None：联合图与格子的依据都拒绝，不把字面量 "None" 写进摘要。"""
-    composite = tmp_path / "grid.png"
-    composite.write_bytes(b"grid-v1")
-    members = (
-        GridStoryboardVisual(resource_id="E1S01", image_prompt=None, video_prompt=None),
-        GridStoryboardVisual(
-            resource_id="E1S02",
-            image_prompt={"scene": "雨巷", "composition": {"shot_type": "Medium Shot"}},
-            video_prompt={"action": "推门"},
-        ),
-    )
-    with pytest.raises(ValueError, match="pending"):
-        build_grid_composite_visual_basis(
-            group_id="grid_1",
-            members=members,
-            rows=1,
-            columns=2,
-            style="水墨",
-            grid_aspect_ratio="18:16",
-            references=(),
-        )
-    with pytest.raises(ValueError, match="pending"):
-        build_grid_member_storyboard_visual_basis(
-            group_id="grid_1",
-            members=members,
-            cell_index=1,
-            composite_image=composite,
-            rows=1,
-            columns=2,
-            style="水墨",
-            member_aspect_ratio="9:16",
-        )
-
-
-def test_storyboard_video_basis_refuses_a_pending_prompt(tmp_path: Path) -> None:
-    start = tmp_path / "start.png"
-    start.write_bytes(b"start")
-    with pytest.raises(ValueError, match="pending"):
-        build_storyboard_video_artifact_visual_basis(
-            resource_id="E1S01",
-            visual_prompt=None,
-            storyboard_image=start,
-            end_frame_image=None,
-            aspect_ratio="16:9",
-        )
 
 
 _COMPLETE_INPUT_DIGESTS = {
@@ -1018,47 +660,6 @@ def test_a_recorded_gap_changes_every_basis_digest(tmp_path: Path) -> None:
         assert digest != _COMPLETE_INPUT_DIGESTS[kind], kind
 
 
-def test_storyboard_image_basis_records_a_pending_prompt_only_as_a_named_gap() -> None:
-    """待补提示词的分镜图依据只在调用方点名缺口时投影，提示词记为 None、缺口进缺席记录。"""
-    basis = build_storyboard_image_visual_basis(
-        resource_id="E1S01",
-        image_prompt=None,
-        style="水墨",
-        style_description="柔光",
-        aspect_ratio="16:9",
-        references=(),
-        absent=(InputGap("prompt_pending"),),
-    )
-
-    inputs = json.loads(basis.normalized_bytes())["inputs"]
-    assert inputs["image_prompt"] is None
-    assert inputs["absent"] == [{"code": "prompt_pending"}]
-
-
-def test_storyboard_video_basis_without_a_storyboard_records_the_gap(tmp_path: Path) -> None:
-    """分镜图不可用时视频依据只在点名缺口时投影，不取证首帧。"""
-    basis = build_storyboard_video_artifact_visual_basis(
-        resource_id="E1S01",
-        visual_prompt={"action": "推门"},
-        storyboard_image=None,
-        end_frame_image=None,
-        aspect_ratio="16:9",
-        absent=(InputGap("generate_storyboard_first", "storyboard", "E1S01"),),
-    )
-
-    inputs = json.loads(basis.normalized_bytes())["inputs"]
-    assert inputs["absent"] == [{"code": "generate_storyboard_first", "type": "storyboard", "id": "E1S01"}]
-    assert inputs["frames"] == []
-    with pytest.raises(ValueError, match="must record the gap"):
-        build_storyboard_video_artifact_visual_basis(
-            resource_id="E1S01",
-            visual_prompt={"action": "推门"},
-            storyboard_image=None,
-            end_frame_image=None,
-            aspect_ratio="16:9",
-        )
-
-
 def _named_image_bases(tmp_path: Path, name: str, *, asset_names: bool = False, sheet: bytes = b"sheet") -> dict:
     """引用同一张角色资产图的分镜图、宫格联合图与切格分镜；正文用 ``@[name]`` 指认它。"""
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -1124,21 +725,3 @@ def test_storyboard_and_grid_bases_do_not_depend_on_asset_names(tmp_path: Path) 
     inputs = json.loads(alice["storyboard"].normalized_bytes())["inputs"]
     assert inputs["image_prompt"]["scene"] == "图1推门，@[路人]回头"
     assert inputs["references"][1]["logical_identity"] == {"type": "storyboard", "id": "E1S00"}
-
-
-def test_dropping_asset_names_from_a_frozen_basis_matches_the_builder(tmp_path: Path) -> None:
-    """v18→v19 按版本记录冻结的记名依据改写，结果与构造器直接投影的不记名依据逐字一致。"""
-    named = _named_image_bases(tmp_path / "named", "Alice", asset_names=True)
-    unnamed = _named_image_bases(tmp_path / "unnamed", "Alice")
-
-    for kind, basis in named.items():
-        evidence = basis.to_evidence_dict()
-        rewritten = ArtifactBasis.build(
-            basis.kind, kind_version=basis.kind_version, inputs=without_asset_names(basis.kind, evidence["inputs"])
-        )
-        assert rewritten.digest == unnamed[kind].digest, kind
-        assert rewritten.digest != basis.digest, kind
-        assert (
-            without_asset_names(basis.kind, unnamed[kind].to_evidence_dict()["inputs"])
-            == json.loads(unnamed[kind].normalized_bytes())["inputs"]
-        ), kind

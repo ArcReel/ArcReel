@@ -7,8 +7,6 @@ identity, digest, ``ObjectLocator``, and a short-lived formal-object protection
 reference without eagerly downloading bytes to disk.
 """
 
-from __future__ import annotations
-
 import os
 import shutil
 import tempfile

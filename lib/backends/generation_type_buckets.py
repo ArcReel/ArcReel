@@ -19,8 +19,6 @@
 接口（``lib.custom_provider.capability_view``）同名。候选接口据此告诉用户为什么在这一处找不到它。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, cast

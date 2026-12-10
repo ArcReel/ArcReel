@@ -7,7 +7,7 @@ import { endpointSettingsPath } from "@/app-routes";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { ResolutionPicker } from "@/components/shared/ResolutionPicker";
+import { ResolutionPicker } from "@/components/shared/model-config/ResolutionPicker";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -25,7 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
+import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
   CapabilityOverrides,
@@ -38,8 +38,8 @@ import type {
   ProviderModelSettingsUpdate,
 } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
-import { parseMultiplier } from "@/utils/multiplier";
-import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlaceholder } from "@/utils/provider-models";
+import { parseMultiplier } from "@/utils/providers/multiplier";
+import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlaceholder } from "@/utils/providers/provider-models";
 import { BuiltinEndpointSelect } from "./BuiltinEndpointSelect";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { EndpointSelect } from "./EndpointSelect";
@@ -344,7 +344,7 @@ function ModelSheetForm({
         if (!samePrice(value.entry.price, saved.entry.price)) patch.entry.price = priceForSave(value.entry.price);
       }
       const updated = await API.updateProviderModel(providerId, detail.model.model_id, patch);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       onDetailChange(updated);
       onSaved(updated.model, detail.model.model_id);
       return draftOf(updated);
@@ -407,7 +407,7 @@ function ModelSheetForm({
 
   const handleRestored = useCallback(async () => {
     const updated = await API.getProviderModel(providerId, detail.model.model_id);
-    useCapabilitiesStore.getState().invalidate();
+    useAppStore.getState().invalidateCapabilities();
     onDetailChange(updated);
     unit.setValue((prev) => ({ ...prev, entry: entryDraftOf(updated.entry) }));
     onSaved(updated.model, detail.model.model_id);
@@ -474,10 +474,15 @@ function ModelSheetForm({
                   ) : (
                     <Play aria-hidden data-icon="inline-start" />
                   )}
-                  {unit.dirty ? t("pm_sheet_test_saved_config") : t("pm_test_connection")}
+                  {detail.model.media_type === "text"
+                    ? t(unit.dirty ? "pm_sheet_test_saved_message" : "pm_test_message")
+                    : t(unit.dirty ? "pm_sheet_test_saved_trial" : "pm_test_trial")}
                 </Button>
               </div>
             </div>
+            <p className="text-xs text-muted-foreground">
+              {t(detail.model.media_type === "text" ? "pm_test_message_hint" : "pm_test_trial_hint")}
+            </p>
             {unit.dirty && <FieldHint tone="warn">{t("pm_sheet_test_unsaved_notice")}</FieldHint>}
             {currentTestState && currentTestState.status !== "idle" && (
               <ModelTestStatusBadge state={currentTestState} />
@@ -788,7 +793,7 @@ function RemoveModel({
     setRemoveError(null);
     try {
       await API.removeProviderModel(providerId, model.model_id);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       setOpen(false);
       onRemoved();
     } catch (err) {

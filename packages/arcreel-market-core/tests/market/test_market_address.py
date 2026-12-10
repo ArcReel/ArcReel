@@ -1,7 +1,5 @@
 """市场源地址解析：四种合法形态落到索引地址与规范键，其余形态拒绝。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.market.address import SourceAddressError, SourceAddressErrorCode, resolve_source_address

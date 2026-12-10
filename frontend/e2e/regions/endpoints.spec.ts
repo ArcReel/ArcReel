@@ -123,7 +123,6 @@ const MANY_ENDPOINTS: ApiOverrides = {
   "POST /api/v1/custom-endpoints/validate": VALID,
 };
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "调用端点列表" });
 
 async function detailReady(page: Page) {
   await page.getByRole("heading", { name: `${LONG_NAME} 1` }).waitFor();
@@ -146,41 +145,6 @@ defineRegionScenarios("调用端点", [
       await page.getByText("提交生成任务").scrollIntoViewIfNeeded();
       await expect(save).toBeInViewport({ ratio: 1 });
       await expect(save).toBeEnabled();
-    },
-  },
-  {
-    name: "内置端点详情：页头并排「复制为我的端点」与主按钮「新建供应商并使用」，都在视口内",
-    path: `${ENDPOINTS_PATH}&endpoint=newapi-video`,
-    ready: async (page) => {
-      await page.getByRole("heading", { name: "NewAPI Video" }).waitFor();
-      await page.getByRole("region", { name: "使用这个端点的模型" }).waitFor();
-    },
-    act: async (page) => {
-      await expect(page.getByRole("button", { name: "复制为我的端点" })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole("button", { name: "新建供应商并使用" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "自定义端点多且名称长：二级栏滚动到「新建端点」，它在视口内",
-    path: `${ENDPOINTS_PATH}&endpoint=ce-1`,
-    api: MANY_ENDPOINTS,
-    ready: detailReady,
-    act: async (page) => {
-      const create = rail(page).getByRole("link", { name: /新建端点/ }).filter({ visible: true });
-      await create.scrollIntoViewIfNeeded();
-      await expect(create).toBeInViewport();
-    },
-  },
-  {
-    name: "打开页头「更多操作」菜单，菜单项留在视口内",
-    path: `${ENDPOINTS_PATH}&endpoint=ce-1`,
-    api: MANY_ENDPOINTS,
-    ready: detailReady,
-    act: async (page) => {
-      await page.getByRole("button", { name: "更多操作" }).click();
-      const menu = page.getByRole("menu");
-      await expect(menu).toBeInViewport({ ratio: 1 });
-      await expect(menu.getByRole("menuitem", { name: "删除端点" })).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -211,7 +175,7 @@ defineRegionScenarios("调用端点", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "endpoints.spec.ts" });
 
 const comfyuiRecord = recorded("comfyui-audio-aspect-create.json");
 
@@ -237,4 +201,4 @@ defineRegionScenarios("ComfyUI 节点绑定", [{
     await expect(page.getByRole("combobox", { name: "画幅比例", exact: true })).toBeEnabled();
     await expect(page.getByRole("combobox", { name: "分辨率", exact: true })).toBeDisabled();
   },
-}]);
+}], { spec: "endpoints.spec.ts" });

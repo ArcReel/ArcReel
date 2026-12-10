@@ -6,19 +6,16 @@
 仅有 transcript 的旧会话首次访问时重放重建（懒生成）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import random
 import re
-from collections.abc import Collection
 from pathlib import Path
-from typing import Any, Protocol
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from lib.db import safe_session_factory
@@ -26,7 +23,6 @@ from lib.db.base import DEFAULT_USER_ID, utc_now
 from lib.db.models.session_event import AgentSessionEventLogEntry
 from lib.db.models.session_message_link import AgentSessionUserMessageLink
 from server.agent_runtime.failure_observation import build_turn_failure_observation
-from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.result_status import result_indicates_error
 from server.agent_runtime.turn_schema import normalize_content, stringify_content
@@ -37,6 +33,7 @@ ENTRY_TYPE_USER = "user"
 ENTRY_TYPE_ASSISTANT = "assistant"
 ENTRY_TYPE_TOOL_RESULT = "tool_result"
 ENTRY_TYPE_SYSTEM = "system"
+_RETRACTED = "retracted"
 
 ENTRY_SUBTYPE_INTERRUPT = "interrupt"
 ENTRY_SUBTYPE_TASK_NOTIFICATION = "task_notification"
@@ -56,8 +53,6 @@ _PARENT_KEY_VARIANTS = ("parent_tool_use_id", "parentToolUseID", "parentToolUseI
 _INTERRUPT_ECHO_PREFIX = "[Request interrupted"
 
 _COMPACT_SUMMARY_PREFIX = "This session is being continued from a previous conversation"
-
-_SUBAGENT_DESCRIPTION_MAX_CHARS = 200
 
 _TASK_NOTIFICATION_RE = re.compile(r"<task-notification>\s*.*?</task-notification>", re.DOTALL)
 
@@ -331,7 +326,11 @@ class SdkMessageNormalizer:
             return []
 
         if msg_type == "user":
-            return self._normalize_user(message)
+            entries = self._normalize_user(message)
+            if native_uuid := message.get("uuid"):
+                for entry in entries:
+                    entry["native_message_uuid"] = native_uuid
+            return entries
 
         if msg_type == "system" and message.get("subtype") in _TASK_SUBTYPES:
             sys_entry: dict[str, Any] = {
@@ -372,12 +371,9 @@ class SdkMessageNormalizer:
                 _copy_parent(message, summary_entry)
                 return [summary_entry]
             if _is_interrupt_echo(blocks):
-                return [
-                    build_interrupt_entry(
-                        uuid=base_uuid,
-                        timestamp=message.get("timestamp"),
-                    )
-                ]
+                interrupt = build_interrupt_entry(uuid=base_uuid, timestamp=message.get("timestamp"))
+                _copy_parent(message, interrupt)
+                return [interrupt]
             if _is_local_command(blocks):
                 return []
             task_infos = _extract_task_notifications(blocks)
@@ -512,74 +508,6 @@ def normalize_sdk_message_to_entries(message: Any) -> list[dict[str, Any]]:
     """一次性定型单条消息（skill 注入/AskUserQuestion 的跨消息关联需持有
     SdkMessageNormalizer 实例）。"""
     return SdkMessageNormalizer().normalize(message)
-
-
-def _assistant_tool_use_ids(message: Any) -> list[str]:
-    """assistant 消息内 tool_use 块的 id 列表（subagent 子时间线的锚定候选）。"""
-    if not isinstance(message, dict) or message.get("type") != "assistant":
-        return []
-    content = message.get("content")
-    if not isinstance(content, list):
-        return []
-    ids: list[str] = []
-    for block in content:
-        if isinstance(block, dict) and block.get("type") == "tool_use":
-            block_id = block.get("id")
-            if isinstance(block_id, str) and block_id:
-                ids.append(block_id)
-    return ids
-
-
-def infer_subagent_outcome(
-    tool_use_id: str,
-    messages: list[dict[str, Any]],
-    description: str | None = None,
-) -> dict[str, Any] | None:
-    """为主线缺锚点 tool_use 的子代理，按子时间线推断描述与终态。
-
-    压缩续接后，主线从续接摘要开始，摘要之前发起的子代理没有锚点，也就没有
-    调用参数里的描述与 tool_result。描述优先用原始载荷里调用参数的
-    ``description``（由调用方传入），没有时取子时间线的首条指令；多行合并为
-    一行再截断。最后一条是不再调用工具的回答时视为已完成，结论即回答正文；
-    最后一条带 SDK 错误标记时视为失败；其余（停在工具调用中途）视为已停止。
-    """
-    conversation = [m for m in messages if m.get("type") in (ENTRY_TYPE_USER, ENTRY_TYPE_ASSISTANT)]
-    if not conversation:
-        return None
-    text = (description or "").strip()
-    if not text:
-        for message in conversation:
-            if message.get("type") != ENTRY_TYPE_USER:
-                continue
-            text = _blocks_text(normalize_content(message.get("content", ""))).strip()
-            if text:
-                break
-    description = " ".join(text.split())[:_SUBAGENT_DESCRIPTION_MAX_CHARS]
-
-    last = conversation[-1]
-    last_blocks = normalize_content(last.get("content", ""))
-    summary: str | None = None
-    if last.get("type") == ENTRY_TYPE_ASSISTANT and last.get("error") is not None:
-        status = "failed"
-    elif (
-        last.get("type") == ENTRY_TYPE_ASSISTANT
-        and not any(block.get("type") == "tool_use" for block in last_blocks)
-        and _blocks_text(last_blocks).strip()
-    ):
-        status = "completed"
-        summary = _blocks_text(last_blocks).strip()
-    else:
-        status = "stopped"
-    return {
-        "type": ENTRY_TYPE_SYSTEM,
-        "subtype": ENTRY_SUBTYPE_SUBAGENT_OUTCOME,
-        "tool_use_id": tool_use_id,
-        "description": description,
-        "task_status": status,
-        "summary": summary,
-        "uuid": f"subagent-outcome-{tool_use_id}",
-        "timestamp": last.get("timestamp") or utc_now_iso(),
-    }
 
 
 def _first_driver_attr(exc: IntegrityError, *attr_names: str) -> Any:
@@ -730,6 +658,19 @@ class EventLogStore:
         created = authoritative.get("uuid") == entry.get("uuid")
         return authoritative, created
 
+    async def retract_unsent_entry(self, session_id: str, seq: int) -> None:
+        async with self._session_factory() as session:
+            await session.execute(
+                update(AgentSessionEventLogEntry)
+                .where(
+                    AgentSessionEventLogEntry.session_id == session_id,
+                    AgentSessionEventLogEntry.seq == seq,
+                    AgentSessionEventLogEntry.entry_type == ENTRY_TYPE_USER,
+                )
+                .values(entry_type=_RETRACTED, payload={}, client_key=None)
+            )
+            await session.commit()
+
     async def find_by_client_key(self, session_id: str, client_key: str) -> dict[str, Any] | None:
         async with self._session_factory() as session:
             result = await session.execute(
@@ -777,6 +718,7 @@ class EventLogStore:
                 .where(
                     AgentSessionEventLogEntry.session_id == session_id,
                     AgentSessionEventLogEntry.seq > after_seq,
+                    AgentSessionEventLogEntry.entry_type != _RETRACTED,
                 )
                 .order_by(AgentSessionEventLogEntry.seq)
             )
@@ -836,7 +778,14 @@ class EventLogStore:
 
     async def has_entries(self, session_id: str) -> bool:
         async with self._session_factory() as session:
-            result = await session.execute(select(exists().where(AgentSessionEventLogEntry.session_id == session_id)))
+            result = await session.execute(
+                select(
+                    exists().where(
+                        AgentSessionEventLogEntry.session_id == session_id,
+                        AgentSessionEventLogEntry.entry_type != _RETRACTED,
+                    )
+                )
+            )
             return bool(result.scalar())
 
     async def last_entry(self, session_id: str) -> dict[str, Any] | None:
@@ -844,7 +793,10 @@ class EventLogStore:
         async with self._session_factory() as session:
             result = await session.execute(
                 select(AgentSessionEventLogEntry.seq, AgentSessionEventLogEntry.payload)
-                .where(AgentSessionEventLogEntry.session_id == session_id)
+                .where(
+                    AgentSessionEventLogEntry.session_id == session_id,
+                    AgentSessionEventLogEntry.entry_type != _RETRACTED,
+                )
                 .order_by(AgentSessionEventLogEntry.seq.desc())
                 .limit(1)
             )
@@ -853,141 +805,141 @@ class EventLogStore:
             return None
         return {"seq": int(row.seq), **row.payload}
 
-
-class TranscriptReader(Protocol):
-    """懒生成读取 transcript 的最小接口（SdkTranscriptAdapter 满足）。"""
-
-    async def read_raw_messages(
+    async def copy_prefix_before_anchor(
         self,
-        sdk_session_id: str | None,
-        project_cwd: Path | str | None = None,
-    ) -> list[dict[str, Any]]: ...
+        origin_session_id: str,
+        new_session_id: str,
+        anchor_entry_uuid: str,
+    ) -> int:
+        """Clone event-log entries strictly before ``anchor_entry_uuid`` into ``new_session_id``."""
+        now_dt = utc_now()
+        async with self._session_factory() as session:
+            result = await session.execute(
+                select(
+                    AgentSessionEventLogEntry.seq,
+                    AgentSessionEventLogEntry.entry_type,
+                    AgentSessionEventLogEntry.payload,
+                )
+                .where(
+                    AgentSessionEventLogEntry.session_id == origin_session_id,
+                    AgentSessionEventLogEntry.entry_type != _RETRACTED,
+                )
+                .order_by(AgentSessionEventLogEntry.seq)
+            )
+            rows = result.all()
+            prefix_rows: list[tuple[str, dict[str, Any]]] = []
+            anchor_found = False
+            for row in rows:
+                payload = dict(row.payload or {})
+                if payload.get("uuid") == anchor_entry_uuid:
+                    anchor_found = True
+                    break
+                prefix_rows.append((str(row.entry_type or ""), payload))
+            if not anchor_found:
+                return -1
 
-    async def read_subagent_timelines(
-        self,
-        sdk_session_id: str | None,
-        project_cwd: Path | str | None = None,
-    ) -> dict[str, list[dict[str, Any]]]: ...
+            copied_uuids: set[str] = set()
+            for seq, (entry_type, payload) in enumerate(prefix_rows):
+                entry_uuid = payload.get("uuid")
+                if isinstance(entry_uuid, str) and entry_uuid:
+                    copied_uuids.add(entry_uuid)
+                session.add(
+                    AgentSessionEventLogEntry(
+                        session_id=new_session_id,
+                        seq=seq,
+                        entry_type=entry_type,
+                        payload=payload,
+                        client_key=None,
+                        user_id=self._user_id,
+                        created_at=now_dt,
+                        updated_at=now_dt,
+                    )
+                )
 
-    async def read_subagent_descriptions(
-        self,
-        sdk_session_id: str | None,
-        project_cwd: Path | str | None,
-        tool_use_ids: Collection[str],
-    ) -> dict[str, str]: ...
+            if copied_uuids:
+                links_res = await session.execute(
+                    select(
+                        AgentSessionUserMessageLink.user_entry_uuid,
+                        AgentSessionUserMessageLink.sdk_entry_uuid,
+                    ).where(
+                        AgentSessionUserMessageLink.session_id == origin_session_id,
+                        AgentSessionUserMessageLink.user_entry_uuid.in_(copied_uuids),
+                    )
+                )
+                for link_row in links_res.all():
+                    session.add(
+                        AgentSessionUserMessageLink(
+                            session_id=new_session_id,
+                            user_entry_uuid=str(link_row.user_entry_uuid),
+                            sdk_entry_uuid=str(link_row.sdk_entry_uuid),
+                            user_id=self._user_id,
+                            created_at=now_dt,
+                            updated_at=now_dt,
+                        )
+                    )
+
+            await session.commit()
+        return len(prefix_rows)
 
 
 class EventLogService:
-    """事件日志读取入口：懒生成 + 游标列举。"""
+    """事件日志读取入口：``agent_session_event_log`` 为唯一权威时间线读源。"""
 
-    def __init__(self, store: EventLogStore, transcript_adapter: TranscriptReader):
+    def __init__(self, store: EventLogStore) -> None:
         self._store = store
-        self._adapter = transcript_adapter
-        self._backfill_locks = KeyedLocks()
 
     @property
     def store(self) -> EventLogStore:
         return self._store
 
-    async def ensure_backfilled(self, session_id: str, project_cwd: Path | str | None) -> None:
-        """仅有 transcript 的旧会话首次访问时重放重建日志。
-
-        合并 transcript 的 subagent subpath：子时间线条目带 parent_tool_use_id
-        标记，插在携带对应 Task tool_use 的主线条目之后，子组内部按自身顺序，
-        无需全局排序。
-        """
-        if await self._store.has_entries(session_id):
-            return
-        lock = self._backfill_locks.lock_for(session_id)
-        async with lock:
-            if await self._store.has_entries(session_id):
-                return
-            raw_messages = await self._adapter.read_raw_messages(session_id, project_cwd)
-            try:
-                subagent_groups = await self._adapter.read_subagent_timelines(session_id, project_cwd)
-            except Exception:
-                logger.exception("subagent 子时间线读取失败，跳过合并 session_id=%s", session_id)
-                subagent_groups = {}
-            normalizer = SdkMessageNormalizer(capture_failures=False)
-            entries: list[dict[str, Any]] = []
-            project_name = Path(project_cwd).name if project_cwd is not None else None
-
-            def _consume(message: dict[str, Any], parent_tool_use_id: str | None = None) -> None:
-                if parent_tool_use_id:
-                    message = {**message, "parent_tool_use_id": parent_tool_use_id}
-                try:
-                    for entry in normalizer.normalize(
-                        message,
-                        project_name=project_name,
-                        session_id=session_id,
-                    ):
-                        if is_interrupt_entry(entry) and entries and is_interrupt_entry(entries[-1]):
-                            continue
-                        entries.append(entry)
-                except Exception:
-                    logger.exception("历史消息规范化失败，跳过该条 session_id=%s", session_id)
-
-            for message in raw_messages:
-                _consume(message)
-                for tool_use_id in _assistant_tool_use_ids(message):
-                    for sub_message in subagent_groups.pop(tool_use_id, []):
-                        _consume(sub_message, tool_use_id)
-            descriptions: dict[str, str] = {}
-            if subagent_groups:
-                try:
-                    descriptions = await self._adapter.read_subagent_descriptions(
-                        session_id, project_cwd, list(subagent_groups)
-                    )
-                except Exception:
-                    logger.exception("子代理调用描述读取失败，改用子时间线推断 session_id=%s", session_id)
-            for tool_use_id, group in subagent_groups.items():
-                for sub_message in group:
-                    _consume(sub_message, tool_use_id)
-                outcome = infer_subagent_outcome(tool_use_id, group, descriptions.get(tool_use_id))
-                if outcome is not None:
-                    entries.append(outcome)
-            if entries:
-                await self._store.append(session_id, entries)
-                self._backfill_locks.discard(session_id)
-
     async def list_entries(
         self,
         session_id: str,
-        project_cwd: Path | str | None,
+        project_cwd: Path | str | None = None,
         *,
         after_seq: int = -1,
     ) -> list[dict[str, Any]]:
-        await self.ensure_backfilled(session_id, project_cwd)
+        _ = project_cwd
         return await self._store.list_after(session_id, after_seq)
+
+    async def resolve_prefix_anchor(self, session_id: str, prefix: list[dict[str, Any]]) -> str | None:
+        """Return the last top-level transcript message represented by the selected prefix."""
+        for entry in reversed(prefix):
+            if entry.get("parent_tool_use_id"):
+                continue
+            if native_uuid := entry.get("native_message_uuid"):
+                return native_uuid
+            entry_uuid = entry.get("uuid")
+            if entry.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE:
+                failed_assistant = entry.get("failure", {}).get("raw", {}).get("assistant_message")
+                if isinstance(failed_assistant, dict):
+                    return failed_assistant.get("uuid")
+            if entry["type"] == ENTRY_TYPE_ASSISTANT:
+                return entry_uuid if entry_uuid and not entry_uuid.startswith("entry-") else None
+            if entry["type"] == ENTRY_TYPE_USER and not entry.get("subtype") and entry_uuid:
+                return await self.resolve_user_message_anchor(session_id, entry_uuid)
+            if entry["type"] == ENTRY_TYPE_TOOL_RESULT or entry.get("subtype") in {
+                ENTRY_SUBTYPE_QUESTION_ANSWER,
+                ENTRY_SUBTYPE_COMPACT_SUMMARY,
+                SYSTEM_SUBTYPE_SKILL_INVOCATION,
+                ENTRY_SUBTYPE_INTERRUPT,
+            }:
+                native_uuid = re.sub(r"-(?:tr|skill)\d+$", "", entry_uuid or "")
+                try:
+                    return str(UUID(native_uuid))
+                except ValueError:
+                    if entry.get("subtype") != ENTRY_SUBTYPE_INTERRUPT:
+                        return None
+            if entry["type"] != ENTRY_TYPE_SYSTEM:
+                return None
+        return None
 
     async def resolve_user_message_anchor(
         self,
         session_id: str,
         entry_uuid: str,
-        project_cwd: Path | str | None,
+        project_cwd: Path | str | None = None,
     ) -> str | None:
-        """把事件日志里的用户条目 uuid 解析为 transcript 域的 entry uuid。
-
-        两段：身份映射表优先，未命中时按恒等性回退。映射表是活跃路径的唯一
-        通路——POST 受理时 mint 的 ``user-<hex>`` 先于 SDK 分配 uuid，两个域
-        天然不同名，只能靠映射对上。其余条目的两域 uuid 本就相同：懒生成时
-        用户条目直接取 transcript 条目的 uuid，前缀分叉复制时 uuid 原样保留，
-        因此分支的分支同样成立。
-
-        回退只接受主线 plain user 条目（无 subtype、无 parent_tool_use_id）：
-        问答回复、tool_result、skill 注入等条目的 uuid 都是派生或定型产物，
-        作锚点没有意义。返回的 uuid 未经 transcript 存在性校验——映射缺失的
-        活跃路径条目会走到这里并返回一个 transcript 查无此条的 uuid，由前缀
-        分叉在切片时 fail loud，不静默改切别处。
-        """
-        linked = await self._store.find_user_message_link(session_id, entry_uuid)
-        if linked is not None:
-            return linked
-        await self.ensure_backfilled(session_id, project_cwd)
-        for entry in await self._store.list_after(session_id):
-            if entry.get("uuid") != entry_uuid:
-                continue
-            if entry.get("type") != ENTRY_TYPE_USER or entry.get("subtype") or entry.get("parent_tool_use_id"):
-                return None
-            return entry_uuid
-        return None
+        """把事件日志里的用户条目 uuid 解析为引擎线程内的锚点 uuid。"""
+        _ = project_cwd
+        return await self._store.find_user_message_link(session_id, entry_uuid)

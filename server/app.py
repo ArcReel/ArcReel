@@ -16,20 +16,37 @@ SelectorEventLoop，它不支持子进程，内置 Agent 无法拉起 Claude Cod
 Windows 上自动不开 reload，其他平台开启 reload 并只监视 server 与 lib。
 """
 
+import sys
+from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    import runpy
+
+    _server_dir = Path(__file__).resolve().parent
+    _repo_root = str(_server_dir.parent)
+    _cleaned_path: list[str] = []
+    for _entry in sys.path:
+        try:
+            if Path(_entry or ".").resolve() == _server_dir:
+                continue
+        except OSError:
+            pass
+        _cleaned_path.append(_entry)
+    sys.path[:] = _cleaned_path
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    runpy.run_module("server.app", run_name="__main__")
+    raise SystemExit(0)
+
 import asyncio
 import logging
 import os
-import platform
-import shutil
-import subprocess
-import sys
 import time
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.datastructures import Headers
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,10 +56,6 @@ from starlette.middleware.gzip import GZipResponder, IdentityResponder
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from lib import PROJECT_ROOT
-from lib.agent.agent_session_store import default_sdk_config_dir, session_store_enabled
-from lib.agent.agent_session_store.import_local import migrate_local_transcripts_to_store
-from lib.agent.agent_session_store.key_alignment import align_session_keys
-from lib.agent.agent_session_store.store import DbSessionStore
 from lib.asset_library.ingest import start_asset_ingest, stop_asset_ingest
 from lib.catalog.official_sync import start_official_sync, stop_official_sync
 from lib.config.env_keys import PROVIDER_SECRET_KEYS
@@ -64,254 +77,85 @@ from lib.infra.loop_stall_probe import start_loop_stall_probe, stop_loop_stall_p
 from lib.infra.path_safety import try_safe_join
 from lib.material.maintenance import start_material_maintenance
 from lib.project.project_migrations import cleanup_stale_backups, run_project_migrations
+from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.source_loader.migration import migrate_project_source_encoding, migrate_project_source_encoding_once
-from server.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
-from server.cors_config import resolve_cors_policy
-from server.dependencies import project_reads, require_project_migration_ok, require_valid_project_name
-from server.error_handlers import register_error_handlers
-from server.remote_mcp import mount_remote_mcp, remote_mcp_host
-from server.routers import (
-    ad_script,
-    agent_config,
-    agent_memory,
-    api_keys,
+from server.http.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
+from server.http.cors_config import resolve_cors_policy
+from server.http.dependencies import project_reads, require_project_migration_ok, require_valid_project_name
+from server.http.error_handlers import register_error_handlers
+from server.http.shutdown import ShutdownController
+from server.mcp.remote_mcp import mount_remote_mcp, remote_mcp_host
+from server.mcp.session_mcp import SessionMCPLoopbackServer, session_mcp_host, session_mcp_registry
+from server.routers.agent import agent_cli, agent_config, agent_memory, assistant, mcp_registry
+from server.routers.assets import (
     asset_library,
     asset_sheets,
     assets,
-    assistant,
-    catalog,
     characters,
-    cost_estimation,
-    custom_endpoints,
-    custom_providers,
     derivative_uploads,
-    edit_timelines,
-    end_frames,
+    products,
+    props,
+    provider_asset_links,
+    scenes,
+)
+from server.routers.episodes import (
+    ad_script,
     episode_management,
     episode_planning,
     episodes_view,
-    external_image_relay,
-    file_view,
-    files,
+    prompt_authoring,
+    script_plan,
+    script_review,
+)
+from server.routers.generation import (
+    cost_estimation,
+    end_frames,
     generate,
     grids,
-    market,
-    market_submissions,
-    object_storage,
-    official_service,
-    onboarding,
+    reference_videos,
+    shot_uploads,
+    storyboard_batches,
+    tasks,
+)
+from server.routers.projects import (
+    edit_timelines,
+    file_view,
+    files,
     presentations,
-    products,
     project_events,
     project_migration,
     project_trash,
     projects,
-    prompt_authoring,
-    prompt_templates,
-    props,
-    provider_asset_links,
-    provider_models,
-    providers,
-    reference_videos,
-    scenes,
-    script_plan,
-    script_review,
-    shot_uploads,
-    storyboard_batches,
-    system,
-    system_config,
-    tasks,
-    usage,
     versions,
 )
-from server.routers import auth as auth_router
+from server.routers.providers import (
+    catalog,
+    custom_endpoints,
+    custom_providers,
+    external_image_relay,
+    market,
+    market_submissions,
+    official_service,
+    provider_models,
+    providers,
+)
+from server.routers.system import api_keys, object_storage, onboarding, prompt_templates, system, system_config, usage
+from server.routers.system import auth as auth_router
 from server.services.project.coalesce import RequestCoalescer, application_reads
-from server.services.project.episode_id_records import recorded_episode_ids_on
 from server.services.project.project_events import ProjectEventService
 from server.services.tasks.generation_context import invalidate_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
-from server.shutdown import ShutdownController
 
 
 def assert_no_provider_secrets_in_environ() -> None:
-    """父进程禁止持有任何 provider 密钥；违反即 fail-fast。
-
-    Bash 沙箱子进程通过 fork 继承父 env，父进程必须把 provider secrets
-    全部下线到 DB，由 SDK options.env 显式注入子进程。
-    """
+    """父进程禁止持有任何 provider 密钥；违反即 fail-fast。"""
     leaked = sorted(k for k in PROVIDER_SECRET_KEYS if os.environ.get(k))
     if leaked:
         raise RuntimeError(
             f"SECURITY: 父进程 os.environ 含 provider 密钥: {leaked}. "
             "请到 WebUI 系统配置页填写，并从 env / .env 中移除对应条目。"
         )
-
-
-_APPARMOR_USERNS_SYSCTL = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-_UNPRIV_USERNS_SYSCTL = Path("/proc/sys/kernel/unprivileged_userns_clone")
-_MAX_USER_NS_SYSCTL = Path("/proc/sys/user/max_user_namespaces")
-
-
-def _read_sysctl(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-
-
-def _diagnose_bwrap_failure() -> str:
-    """根据 host sysctl 状态给出 bwrap 失败的精确修复路径。
-
-    procfs 是宿主机共享的，容器内同样能读到 host sysctl 值，所以这套
-    诊断在 docker 内外都能跑。优先级：Ubuntu 24.04 AppArmor 限制 >
-    传统 unprivileged_userns_clone > max_user_namespaces > 兜底容器配置。
-    """
-    parts: list[str] = []
-
-    apparmor_userns = _read_sysctl(_APPARMOR_USERNS_SYSCTL)
-    if apparmor_userns == "1":
-        parts.append(
-            "Detected Ubuntu 24.04+ AppArmor restriction (root cause):\n"
-            "  /proc/sys/kernel/apparmor_restrict_unprivileged_userns = 1\n"
-            "  Blocks ALL unprivileged user namespaces. `apparmor:unconfined`\n"
-            "  in docker compose does NOT bypass this — it is a global LSM\n"
-            "  switch, not a per-process profile.\n"
-            "  Fix on HOST (not inside the container):\n"
-            "    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n"
-            '    echo "kernel.apparmor_restrict_unprivileged_userns=0" '
-            "| sudo tee /etc/sysctl.d/60-arcreel-bwrap.conf"
-        )
-
-    userns_clone = _read_sysctl(_UNPRIV_USERNS_SYSCTL)
-    if userns_clone == "0":
-        parts.append(
-            "Unprivileged user namespaces disabled on host:\n"
-            "  /proc/sys/kernel/unprivileged_userns_clone = 0\n"
-            "  Fix on HOST: sudo sysctl -w kernel.unprivileged_userns_clone=1"
-        )
-
-    max_userns = _read_sysctl(_MAX_USER_NS_SYSCTL)
-    if max_userns == "0":
-        parts.append(
-            "User namespace count limit set to 0 on host:\n"
-            "  /proc/sys/user/max_user_namespaces = 0\n"
-            "  Fix on HOST: sudo sysctl -w user.max_user_namespaces=15000"
-        )
-
-    if not parts:
-        parts.append(
-            "Container likely missing security relaxation. docker compose:\n"
-            "  security_opt:\n"
-            "    - seccomp:unconfined\n"
-            "    - apparmor:unconfined\n"
-            "  cap_add:\n"
-            "    - NET_ADMIN"
-        )
-
-    return "\n".join(parts)
-
-
-def check_sandbox_available(
-    *,
-    platform_system: Callable[[], str] | None = None,
-    executable_which: Callable[[str], str | None] | None = None,
-    subprocess_run: Callable[..., subprocess.CompletedProcess[bytes]] | None = None,
-) -> bool:
-    """启动期检测 sandbox 工具可用性。
-
-    返回 ``True`` 表示沙箱可用且必须启用；返回 ``False`` 表示 SDK 不支持
-    当前平台（仅 Windows，官方平台约束见
-    https://code.claude.com/docs/en/sandboxing#platform-and-tool-compatibility），server
-    仍可启动但 sandbox 关闭，Bash 工具回退到
-    ``AgentAccessPolicy.WINDOWS_BASH_PREFIX_WHITELIST`` 代码白名单。
-    macOS / Linux 工具缺失仍硬失败（受支持平台禁止降级）。
-    """
-    system = (platform_system or platform.system)()
-    which = executable_which or shutil.which
-    run = subprocess_run or subprocess.run
-    if system == "Darwin":
-        if which("sandbox-exec") is None:
-            raise RuntimeError(
-                "SANDBOX_UNAVAILABLE on macOS\n"
-                "  sandbox-exec: not found in PATH (should be system-installed)\n"
-                "Required for ArcReel agent runtime."
-            )
-        return True
-    if system == "Linux":
-        missing = [name for name in ("bwrap", "socat") if which(name) is None]
-        if missing:
-            raise RuntimeError(
-                "SANDBOX_UNAVAILABLE on linux\n"
-                f"  missing in PATH: {', '.join(missing)}\n"
-                "Required for ArcReel agent runtime. Install:\n"
-                "  Ubuntu/Debian: sudo apt install bubblewrap socat\n"
-                "  Fedora:        sudo dnf install bubblewrap socat\n"
-                "  Arch:          sudo pacman -S bubblewrap socat"
-            )
-        # bwrap 装了不代表跑得起来。两类常见失败：
-        # 1) 创建 user namespace 被拒：seccomp / apparmor / sysctl 屏蔽
-        #    → "No permissions to create new namespace"
-        # 2) 新 net namespace 内 loopback 配置被拒：容器缺 CAP_NET_ADMIN
-        #    → "loopback: Failed RTM_NEWADDR: Operation not permitted"
-        # 用与 SDK 实际调用接近的 unshare 参数试跑，启动期就拦下来，
-        # 避免 Agent 第一次调 Bash 才神秘失败。
-        probe_cmd = [
-            "bwrap",
-            "--unshare-user",
-            "--unshare-net",
-            "--unshare-pid",
-            "--ro-bind",
-            "/",
-            "/",
-            "/bin/true",
-        ]
-        try:
-            probe = run(probe_cmd, capture_output=True, timeout=5, check=False)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise RuntimeError(
-                "SANDBOX_BWRAP_BROKEN on Linux\n"
-                f"  bwrap probe failed to execute: {exc}\n"
-                "Required for ArcReel agent runtime."
-            ) from exc
-        if probe.returncode != 0:
-            stderr = probe.stderr.decode("utf-8", errors="replace").strip() or "(no stderr)"
-            raise RuntimeError(
-                "SANDBOX_BWRAP_BROKEN on Linux\n"
-                f"  bwrap installed but cannot run: {stderr}\n"
-                f"{_diagnose_bwrap_failure()}"
-            )
-        return True
-    logger.warning(
-        "SANDBOX_UNSUPPORTED on %s — server 启动 sandbox=disabled，Bash 工具按 Agent 访问策略校验。"
-        "生产部署推荐 macOS / Linux / Docker；Windows 用户建议使用 WSL2。",
-        system,
-    )
-    return False
-
-
-_DOCKERENV_PATH = Path("/.dockerenv")
-_CGROUP_PATH = Path("/proc/1/cgroup")
-
-
-def detect_docker_environment(
-    *,
-    dockerenv_path: Path | None = None,
-    cgroup_path: Path | None = None,
-) -> bool:
-    """启动期一次性检测当前是否在 Docker / Podman 容器内。
-
-    用于决定是否启用 ``SandboxSettings.enableWeakerNestedSandbox``。
-    """
-    docker_marker = dockerenv_path or _DOCKERENV_PATH
-    cgroup = cgroup_path or _CGROUP_PATH
-    if docker_marker.exists():
-        return True
-    try:
-        content = cgroup.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
-        return False
-    return "docker" in content or "podman" in content
 
 
 setup_logging(file=False)
@@ -345,6 +189,8 @@ async def _migrate_source_encoding_on_startup(
         return summary
 
     for project_dir in list_project_dirs(projects_dir):
+        if not project_dir_has_supported_schema(project_dir):
+            continue
         summary[project_dir.name] = await asyncio.to_thread(
             migrate_project_source_encoding_once, project_dir, migrate=migrate
         )
@@ -374,12 +220,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 @asynccontextmanager
 async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGenerator[None]:
     assert_no_provider_secrets_in_environ()
-    sandbox_enabled = check_sandbox_available()
-    is_docker = detect_docker_environment() if sandbox_enabled else False
-    logger.info("Sandbox runtime: enabled=%s docker=%s", sandbox_enabled, is_docker)
-
-    app.state.in_docker = is_docker
-    app.state.sandbox_enabled = sandbox_enabled
 
     await asyncio.to_thread(log_ffmpeg_status)
 
@@ -398,7 +238,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     await migrate_data_root_layout(
         layout.root,
         session_factory=async_session_factory,
-        sdk_config_dir=default_sdk_config_dir(),
     )
     await asyncio.to_thread(ensure_token_secret)
 
@@ -430,7 +269,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         logger.exception("loading user-modified catalog entries failed (non-fatal)")
 
     try:
-        from server.routers.provider_models import reload_user_added_models
+        from server.routers.providers.provider_models import reload_user_added_models
 
         async with async_session_factory() as session:
             await reload_user_added_models(session)
@@ -438,16 +277,13 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         logger.exception("loading user-added built-in provider models failed (non-fatal)")
 
     from lib.config import pre_upgrade_recommendations
-    from lib.project.project_migrations.v19_to_v20_bare_provider_models import install_bare_provider_models
 
     async with async_session_factory() as session:
-        pre_upgrade = await pre_upgrade_recommendations.capture(session)
-    install_bare_provider_models(pre_upgrade.model)
+        await pre_upgrade_recommendations.capture(session)
 
     migration_summary = await asyncio.to_thread(
         run_project_migrations,
         layout.projects_dir,
-        recorded_episode_ids=recorded_episode_ids_on(asyncio.get_running_loop()),
     )
     if migration_summary.migrated or migration_summary.failed:
         logger.info(
@@ -457,39 +293,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             migration_summary.failed,
         )
     await asyncio.to_thread(cleanup_stale_backups, layout.projects_dir, 7)
-
-    try:
-        await align_session_keys(
-            async_session_factory,
-            projects_dir=layout.projects_dir,
-            sdk_config_dir=default_sdk_config_dir(),
-            store_enabled=session_store_enabled(),
-        )
-    except Exception:
-        logger.exception("会话存储键对齐失败（不阻塞启动）")
-
-    if session_store_enabled():
-        try:
-            store = DbSessionStore(async_session_factory)
-            await migrate_local_transcripts_to_store(store, data_root=layout.root)
-        except Exception:
-            logger.exception("session-store transcript migration failed (non-fatal)")
-
-    try:
-        from lib.config.migration import migrate_json_to_db
-
-        async with async_session_factory() as session:
-            await migrate_json_to_db(session, layout.root)
-    except Exception as exc:
-        logger.warning("JSON→DB config migration failed (non-fatal): %s", exc)
-
-    try:
-        from lib.config.migration import migrate_text_tier_settings
-
-        async with async_session_factory() as session:
-            await migrate_text_tier_settings(session)
-    except Exception as exc:
-        logger.warning("text tier settings migration failed (non-fatal): %s", exc)
 
     try:
         from lib.config.recommended_models import freeze_effective_defaults
@@ -515,7 +318,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
     await startup_http_client()
 
-    await assistant.assistant_service.startup(in_docker=is_docker, sandbox_enabled=sandbox_enabled)
     session_manager = assistant.assistant_service.session_manager
     session_manager.reset_streams()
     session_manager.start_patrol()
@@ -552,7 +354,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         async_session_factory, layout.projects_dir, layout.deleted_projects_dir, data_root=layout.root
     )
     try:
-        async with remote_mcp_host.run():
+        async with remote_mcp_host.run(), start_session_mcp_loopback(app):
+            await assistant.assistant_service.startup()
             yield
     finally:
         await material_maintenance.stop()
@@ -798,6 +601,10 @@ app.include_router(system.router, prefix="/api/v1", dependencies=[Depends(get_cu
 app.include_router(api_keys.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["API Key 管理"])
 app.include_router(agent_config.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent 配置"])
 app.include_router(
+    agent_cli.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["Agent CLI 生命周期"]
+)
+app.include_router(mcp_registry.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["MCP 服务"])
+app.include_router(
     custom_providers.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["自定义供应商"]
 )
 app.include_router(
@@ -853,9 +660,51 @@ def create_generation_worker() -> GenerationWorker:
     return GenerationWorker(executor=execute_generation_task, resume_executor=execute_resume_video_task)
 
 
+@asynccontextmanager
+async def start_session_mcp_loopback(fastapi_app: FastAPI) -> AsyncGenerator[None]:
+    """Start the dedicated loopback-only Streamable HTTP MCP server for embedded sessions."""
+    from server.agent_runtime.delegation import DelegatedTaskOrchestrator
+    from server.agent_runtime.session_manager import DriverDelegatedSessionRunner
+
+    raw_port = os.environ.get("ARCREEL_SESSION_MCP_PORT", "").strip()
+    bind_port = int(raw_port) if raw_port.isdigit() else 0
+    loopback_server = SessionMCPLoopbackServer(session_mcp_host, bind_host="127.0.0.1", bind_port=bind_port)
+    runner = DriverDelegatedSessionRunner(
+        drivers=assistant.assistant_service.session_manager.drivers,
+        meta_store=assistant.assistant_service.meta_store,
+        session_factory=async_session_factory,
+    )
+    orchestrator = DelegatedTaskOrchestrator(
+        token_registry=session_mcp_registry,
+        mcp_url_provider=lambda: loopback_server.url,
+        runner=runner,
+        wakeup_coordinator=assistant.assistant_service.wakeup_coordinator,
+        event_log_store=assistant.assistant_service.event_log_store,
+        session_factory=async_session_factory,
+        on_subtimeline_entry=assistant.assistant_service.session_manager.broadcast_external_entry,
+    )
+    session_mcp_host.set_orchestrator(orchestrator)
+    assistant.assistant_service.session_manager.configure_session_mcp(
+        session_mcp_registry,
+        lambda: loopback_server.url,
+    )
+    fastapi_app.state.session_mcp_server = loopback_server
+    fastapi_app.state.delegation_orchestrator = orchestrator
+    try:
+        async with loopback_server.run():
+            yield
+    finally:
+        assistant.assistant_service.session_manager.configure_session_mcp(None, None)
+        await orchestrator.stop()
+        session_mcp_registry.revoke_all()
+        session_mcp_host.set_orchestrator(None)
+        fastapi_app.state.session_mcp_server = None
+        fastapi_app.state.delegation_orchestrator = None
+
+
 def start_catalog_sync(
     session_factory: AsyncSessionFactory,
-    http_client: Callable[[], httpx.AsyncClient] = get_http_client,
+    http_client: Callable[[], httpx2.AsyncClient] = get_http_client,
 ) -> asyncio.Task[None] | None:
     """启动模型目录的官方同步；装入新数据后清 backend 实例缓存并重载 worker 容量。
 
@@ -974,7 +823,11 @@ class ResponseCompressionMiddleware:
         await responder(scope, receive, send)
 
 
+from server.runtime_scope import RuntimeScopeMiddleware
+
 app.add_middleware(ResponseCompressionMiddleware)
+app.add_middleware(RuntimeScopeMiddleware)
+app.state._runtime_scope_middleware_attached = True
 
 
 # 挂载条件必须检查 index.html 而非目录：app.frontend 在启动期校验 fallback 文件，

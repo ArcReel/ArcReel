@@ -1,7 +1,5 @@
 """自定义供应商调用按所对应条目的价目表计价（docs/adr/0100、0105、0106）。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

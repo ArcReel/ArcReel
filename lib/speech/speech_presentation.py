@@ -5,8 +5,6 @@ It owns subtitle timing and audio placement, while project/version selection,
 media probing, browser playback, and editor serialization remain adapters.
 """
 
-from __future__ import annotations
-
 import base64
 import math
 from dataclasses import dataclass

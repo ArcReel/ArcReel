@@ -12,8 +12,6 @@
 渲染产物放在项目的 ``renders/`` 下，不进项目归档。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import os
@@ -84,7 +82,7 @@ def read_render_record(project_dir: Path, artifact_path: str) -> RenderRecord | 
             rendered_at=str(payload["rendered_at"]),
             basis_digest=str(payload["basis_digest"]),
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return None
 
 

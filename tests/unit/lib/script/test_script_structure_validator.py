@@ -4,8 +4,6 @@
 判定与模式判别，不 patch 私有方法。
 """
 
-from __future__ import annotations
-
 from lib.script.script_structure_validator import validate_script_structure
 
 

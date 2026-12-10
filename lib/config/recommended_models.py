@@ -14,8 +14,6 @@
 值是升级前的选择还原不了的媒体类型：运行时这些媒体类型不落到自定义供应商默认模型（:func:`auto_fallback_allowed`）。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 from dataclasses import dataclass

@@ -1,7 +1,5 @@
 """自定义供应商模型发现（按 discovery_format 选 SDK；返回 endpoint）。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping
@@ -10,13 +8,14 @@ from arcreel_catalog_core import MEDIA_TYPES, CatalogEntry
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.probe_clients import (
+    MAX_ANTHROPIC_MODEL_PAGES,
+    next_anthropic_model_cursor,
     open_google_aistudio_probe_client,
     open_openai_probe_client,
     openai_probe_extra_headers,
 )
 from lib.catalog import query as catalog
-from lib.config.anthropic_probe import anthropic_auth_headers
-from lib.config.url_utils import anthropic_endpoint_url, validate_anthropic_base_url
+from lib.config.url_utils import anthropic_auth_headers, anthropic_endpoint_url, validate_anthropic_base_url
 from lib.custom_provider.endpoints import endpoint_to_media_type, infer_endpoint, infer_media_type
 from lib.custom_provider.model_facts import matched_entry_summary
 
@@ -104,11 +103,7 @@ async def _discover_anthropic(base_url: str | None, api_key: str) -> list[dict]:
     /anthropic 等子路径下时，模型列表也在同一子路径下。
 
     出站目的地经 ``artifact_http_client`` 校验，与产物下载同一道闸：链路本地与云元数据地址
-    一律拒绝，环回与私网放行（自建网关合法地跑在其中）。这道校验的主机名解析在 client 的
-    I/O 超时预算之外，解析不通时一次请求最多再等 ``DNS_RESOLVE_TIMEOUT_SECONDS``。
-
-    返回 dict 与 OpenAI/Google 路径同形态，但 endpoint 字段为空字符串
-    （anthropic 不参与 ENDPOINT_REGISTRY 派发，前端只读 model_id）。
+    一律拒绝，环回与私网放行（自建网关合法地跑在其中）。所有分页、鉴权重试及主机名解析共用一次发现的超时预算。
 
     Raises:
         InvalidAnthropicBaseUrlError: base_url 含 query / fragment / userinfo 或不是绝对 http(s) 地址。
@@ -116,27 +111,43 @@ async def _discover_anthropic(base_url: str | None, api_key: str) -> list[dict]:
     """
     normalized = validate_anthropic_base_url(base_url or "https://api.anthropic.com")
     url = anthropic_endpoint_url(normalized, "/v1/models")
-    async with artifact_http_client(timeout=_DISCOVERY_TIMEOUT_SECONDS) as client:
-        resp = await client.get(url, headers=anthropic_auth_headers(api_key))
-        if resp.status_code == 401:
-            # 部分网关（火山方舟）只认 Authorization: Bearer，对 x-api-key 一律 401
-            resp = await client.get(url, headers=anthropic_auth_headers(api_key, bearer=True))
-    raise_for_status_redacted(resp)
-    data = resp.json()
-    entries = sorted(
-        (m for m in data.get("data", []) if m.get("id")),
-        key=lambda m: m["id"],
-    )
-    return [
-        {
-            "model_id": m["id"],
-            "display_name": m.get("display_name") or m["id"],
-            "endpoint": "",
-            "is_default": False,
-            "is_enabled": True,
-        }
-        for m in entries
-    ]
+    model_ids: dict[str, None] = {}
+    display_names: dict[str, str] = {}
+    seen_cursors: set[str] = set()
+    after_id = None
+    bearer = False
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _DISCOVERY_TIMEOUT_SECONDS
+    async with (
+        asyncio.timeout_at(deadline),
+        artifact_http_client(timeout=_DISCOVERY_TIMEOUT_SECONDS, follow_redirects=False) as client,
+    ):
+
+        async def get_page(cursor: str | None, *, bearer: bool):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise TimeoutError("Anthropic model discovery timed out")
+            params = {"after_id": cursor} if cursor is not None else None
+            return await client.get(
+                url, params=params, headers=anthropic_auth_headers(api_key, bearer=bearer), timeout=remaining
+            )
+
+        for _ in range(MAX_ANTHROPIC_MODEL_PAGES):
+            resp = await get_page(after_id, bearer=bearer)
+            if resp.status_code == 401 and api_key and not bearer:
+                bearer = True
+                resp = await get_page(after_id, bearer=True)
+            raise_for_status_redacted(resp)
+            payload = resp.json()
+            for model in payload.get("data", []):
+                if isinstance(model, Mapping) and isinstance(model_id := model.get("id"), str) and model_id:
+                    model_ids[model_id] = None
+                    if isinstance(name := model.get("display_name"), str) and name:
+                        display_names.setdefault(model_id, name)
+            after_id = next_anthropic_model_cursor(payload, seen_cursors)
+            if after_id is None:
+                break
+    return await asyncio.to_thread(_build_result_list, sorted(model_ids), "anthropic", display_names=display_names)
 
 
 def match_discovered_model(
@@ -156,7 +167,11 @@ def match_discovered_model(
 
 
 def _build_result_list(
-    model_ids: list[str], discovery_format: str, *, output_limits: Mapping[str, int] | None = None
+    model_ids: list[str],
+    discovery_format: str,
+    *,
+    output_limits: Mapping[str, int] | None = None,
+    display_names: Mapping[str, str] | None = None,
 ) -> list[dict]:
     """每个模型带上对应的条目摘要与默认调用端点；每个媒体类型的首项为 default。
 
@@ -174,7 +189,7 @@ def _build_result_list(
         result.append(
             {
                 "model_id": model_id,
-                "display_name": model_id,
+                "display_name": (display_names or {}).get(model_id) or model_id,
                 "endpoint": endpoint,
                 "media_type": media,
                 "is_default": is_default,

@@ -1,6 +1,6 @@
 """让被依赖库吞掉的取消在任务自己的代码里重新生效。
 
-任务在 anyio 的任务组或取消域里时（httpx 建立连接时经 httpcore 进入 ``anyio.connect_tcp`` 的任务组），
+任务在 anyio 的任务组或取消域里时（httpx2 建立连接时经 httpcore2 进入 ``anyio.connect_tcp`` 的任务组），
 anyio 若恰在同一轮调度里取消自己的域，外部的 ``Task.cancel()`` 会与它合并成一个 anyio 取消，在域出口被整个吞掉：
 任务继续运行，``cancelling()`` 停在非零。
 
@@ -8,8 +8,6 @@ anyio 若恰在同一轮调度里取消自己的域，外部的 ``Task.cancel()`
 连接归还），等待方返回时收尾还没做完。由任务在依赖库调用之后的检查点调用 :func:`raise_if_cancel_absorbed`，
 等待方只取消一次、一直等到任务结束。
 """
-
-from __future__ import annotations
 
 import asyncio
 

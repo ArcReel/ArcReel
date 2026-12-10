@@ -4,8 +4,6 @@
 文件时换成「<原名> (n)」加回，作为未引用文件、不带登记。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any

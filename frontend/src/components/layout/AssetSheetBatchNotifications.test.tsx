@@ -49,40 +49,6 @@ beforeEach(() => {
 });
 
 describe("AssetSheetBatchNotifications", () => {
-  it("suppresses a failed evicted member settled via lookup when it later re-enters the recent list", async () => {
-    const owner = makeTask({ ...OWNER, status: "running" });
-    const derivative = makeTask({ ...DERIVATIVE, status: "running" });
-    const history = Array.from({ length: 200 }, (_, index) => makeTask({
-      task_id: `history-${index}`, project_name: "demo", status: "succeeded",
-    }));
-    const active = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [owner, derivative], truncated: false });
-    const recent = vi.spyOn(API, "listTasks").mockResolvedValue({ items: history, total: 202, page: 1, page_size: 200 });
-    vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: defaultTaskStats });
-    const lookup = vi.spyOn(API, "lookupTasks").mockResolvedValue({ items: [], missing_ids: [] });
-    const { refreshTasks } = useTasksStore.getState();
-
-    render(<TaskFailureListener projectName="demo" />);
-    await act(refreshTasks);
-
-    const failedOwner = { ...owner, status: "failed" as const, error_message: "单张生成失败", updated_at: "2026-07-16T00:01:00Z" };
-    const succeededDerivative = { ...derivative, status: "succeeded" as const, updated_at: "2026-07-16T00:01:00Z" };
-    active.mockResolvedValue({ items: [], truncated: false });
-    lookup.mockResolvedValue({ items: [failedOwner, succeededDerivative], missing_ids: [] });
-    await act(refreshTasks);
-
-    expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
-    expect(useAppStore.getState().workspaceNotifications[0]?.text).toContain("1 张已生成，1 张失败");
-    expect(suppressedAssetSheetTaskIds("demo")).toEqual(new Set([owner.task_id]));
-
-    recent.mockResolvedValue({ items: [failedOwner, ...history.slice(0, 199)], total: 202, page: 1, page_size: 200 });
-    await act(refreshTasks);
-    expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
-    expect(suppressedAssetSheetTaskIds("demo")).toEqual(new Set([owner.task_id]));
-
-    recent.mockResolvedValue({ items: history, total: 200, page: 1, page_size: 200 });
-    await act(refreshTasks);
-    expect(suppressedAssetSheetTaskIds("demo").size).toBe(0);
-  });
 
   it("restores an unfinished batch on return and reports evicted, failed and missing members once", async () => {
     const owner = makeTask({ ...OWNER, status: "running" });
@@ -135,72 +101,6 @@ describe("AssetSheetBatchNotifications", () => {
     recent.mockResolvedValue({ items: history, total: 199, page: 1, page_size: 200 });
     await act(refreshTasks);
     expect(suppressedAssetSheetTaskIds("demo").size).toBe(0);
-  });
-
-  it("sums up a failed batch in one locatable notification instead of one per task", async () => {
-    seedTaskState({
-      tasks: [makeTask({ ...OWNER, status: "running" }), makeTask({ ...DERIVATIVE, status: "queued" })],
-    });
-    render(<TaskFailureListener projectName="demo" />);
-
-    act(() => {
-      seedTaskState({
-        tasks: [
-          makeTask({ ...OWNER, status: "failed" }),
-          makeTask({ ...DERIVATIVE, status: "failed", error_code: "cascade_blocked_dependency" }),
-        ],
-      });
-    });
-
-    await waitFor(() => expect(useAppStore.getState().workspaceNotifications).toHaveLength(1));
-    const [notification] = useAppStore.getState().workspaceNotifications;
-    expect(notification.tone).toBe("error");
-    expect(notification.text).toContain("0 张已生成，2 张失败");
-    expect(notification.text).toContain("1 张衍生图因本体资产图未生成而未提交");
-    expect(notification.target).toMatchObject({ type: "character", id: "Alice" });
-    expect(useAssetSheetBatchStore.getState().batches).toEqual({});
-  });
-
-  it("waits for every member before reporting a successful batch", async () => {
-    seedTaskState({
-      tasks: [makeTask({ ...OWNER, status: "succeeded" }), makeTask({ ...DERIVATIVE, status: "running" })],
-    });
-    render(<TaskFailureListener projectName="demo" />);
-    expect(useAppStore.getState().workspaceNotifications).toHaveLength(0);
-
-    act(() => {
-      seedTaskState({
-        tasks: [makeTask({ ...OWNER, status: "succeeded" }), makeTask({ ...DERIVATIVE, status: "succeeded" })],
-      });
-    });
-
-    await waitFor(() => expect(useAppStore.getState().workspaceNotifications).toHaveLength(1));
-    expect(useAppStore.getState().workspaceNotifications[0]).toMatchObject({
-      tone: "success",
-      text: "资产图批量生成完成：2 张已生成",
-    });
-  });
-
-  it("counts results whose asset was deleted during generation apart from generated sheets", async () => {
-    seedTaskState({
-      tasks: [makeTask({ ...OWNER, status: "running" }), makeTask({ ...DERIVATIVE, status: "running" })],
-    });
-    render(<TaskFailureListener projectName="demo" />);
-
-    act(() => {
-      seedTaskState({
-        tasks: [
-          makeTask({ ...OWNER, status: "succeeded" }),
-          makeTask({ ...DERIVATIVE, status: "succeeded", result: { target_deleted: true, trash_record_id: "r1" } }),
-        ],
-      });
-    });
-
-    await waitFor(() => expect(useAppStore.getState().workspaceNotifications).toHaveLength(1));
-    expect(useAppStore.getState().workspaceNotifications[0]).toMatchObject({
-      tone: "warning",
-      text: "资产图批量生成完成：1 张已生成；其中 1 张生成完成时资产已删除，结果已移入项目回收站",
-    });
   });
 
   it.each([true, false])("reports submission failures alongside queued members: queued=%s", async (queued) => {

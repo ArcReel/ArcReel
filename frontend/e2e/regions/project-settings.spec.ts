@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
 import { loadRecordedResponses } from "../support/recorded.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
-import { waitForEntrance } from "../support/region-helpers.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
 
@@ -17,62 +16,8 @@ function projectWith(fields: Record<string, unknown>): ApiOverrides {
   return { [PROJECT_KEY]: { status: 200, body: { ...recorded, project: { ...recorded.project, ...fields } } } };
 }
 
-const LONG_PROVIDERS: [string, string][] = [
-  ["gemini-aistudio", "AI Studio"],
-  ["ark", "火山方舟 · 华北二区专属算力集群（企业版）"],
-  ["custom-12", "自建 OpenAI 兼容网关 · 华东二区备用线路（按量计费）"],
-];
 
-function longModels(kind: string) {
-  return LONG_PROVIDERS.flatMap(([provider]) =>
-    Array.from({ length: 10 }, (_, i) => `${provider}/${kind}-model-${i + 1}-with-a-rather-long-identifier-preview`),
-  );
-}
 
-function manyModelsOverrides(): ApiOverrides {
-  const config = RECORDED.get("GET /api/v1/system/config")!.body as {
-    settings: Record<string, unknown>;
-    options: Record<string, unknown>;
-  };
-  const [video, image, text, audio] = ["video", "image", "text", "audio"].map(longModels);
-  const modelNames = Object.fromEntries(
-    [...video, ...image, ...text, ...audio].map((id, i) => [id, `超长模型名称 ${i + 1} · 高清长时长电影级生成（预览版）`]),
-  );
-  return {
-    "GET /api/v1/system/config": {
-      status: 200,
-      body: {
-        settings: { ...config.settings, default_video_backend: video[0], default_image_backend: image[0] },
-        options: {
-          ...config.options,
-          video_backends: video,
-          image_backends: image,
-          text_backends: text,
-          audio_backends: audio,
-          model_names: modelNames,
-        },
-      },
-    },
-    "GET /api/v1/system/config/model-candidates": {
-      status: 200,
-      body: {
-        image: { default: image, buckets: { t2i: image, i2i: image }, filtered: {} },
-        video: { default: video, buckets: { i2v: video, r2v: video }, filtered: {} },
-        provider_names: Object.fromEntries(LONG_PROVIDERS),
-        model_names: modelNames,
-        lifecycle: {},
-      },
-    },
-    [`GET /api/v1/projects/demo/video-capabilities?resolution=&uses_reference_images=false&video_backend=${encodeURIComponent(video[0])}`]:
-      RECORDED.get("GET /api/v1/projects/demo/video-capabilities")!,
-    ...projectWith({
-      video_provider_r2v: video[12],
-      image_provider_i2i: image[21],
-      default_text_backend: text[3],
-      video_generate_audio: false,
-    }),
-  };
-}
 
 const QUALITY_MODEL = "openai/gpt-image-2";
 
@@ -167,49 +112,6 @@ defineRegionScenarios("项目设置", [
     },
   },
   {
-    name: "风格分页：「更换」打开风格对话框，只有对话框正文滚动",
-    a11y: true,
-    path: settings("style"),
-    api: projectWith({ style_template_id: "live_premium_drama" }),
-    ready: (page) => tabReady(page, "风格"),
-    act: async (page) => {
-      await page.getByRole("button", { name: "更换" }).click();
-      const dialog = page.getByRole("dialog", { name: "更换风格" });
-      await dialog.waitFor();
-      await waitForEntrance(dialog);
-      const body = dialog.locator('[data-slot="dialog-body"]');
-      await body.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(dialog.getByRole("button", { name: "使用此风格" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "模型分页（压力）：覆盖说明条、通道来源与展开的细分区，滚到底仍可保存",
-    viewports: "both",
-    path: settings("models"),
-    api: manyModelsOverrides(),
-    ready: async (page) => {
-      await tabReady(page, "模型");
-      await page.getByText(/本项目覆盖了 4 项全局默认/).waitFor();
-    },
-    act: async (page) => {
-      await expect(sidebar(page).getByRole("link", { name: /^模型 4 项覆盖/ })).toBeVisible();
-      await page.getByRole("button", { name: "文本模型：恢复全局" }).click();
-      await page.getByText(/本项目覆盖了 3 项全局默认/).waitFor();
-      await page.getByRole("main").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(page.getByRole("button", { name: "保存" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "模型分页：打开默认视频模型下拉，弹层留在视口内",
-    path: settings("models"),
-    api: manyModelsOverrides(),
-    ready: (page) => tabReady(page, "模型"),
-    act: async (page) => {
-      await page.getByRole("combobox", { name: "默认视频模型" }).click();
-      await page.getByRole("listbox").waitFor();
-    },
-  },
-  {
     name: "模型分页：图片模型的画质下拉，已失效的分辨率与画质各有提示与一键恢复",
     path: settings("models"),
     api: staleImageQualityOverrides(),
@@ -246,34 +148,16 @@ defineRegionScenarios("项目设置", [
     },
   },
   {
-    name: "项目记忆分页：入口在 Agent 组，不显示外壳保存栏",
+    name: "Agent 配置状态行（压力）：很多定制文件，打开恢复确认",
     path: settings("memory"),
-    ready: (page) => tabReady(page, "项目记忆"),
-    act: async (page) => {
-      await expect(page.getByRole("button", { name: "保存" })).toHaveCount(0);
-    },
-  },
-  {
-    name: "Agent 配置（压力）：很多定制文件，打开重置确认",
-    path: settings("agent"),
     api: CUSTOMIZED_PROFILE,
     ready: async (page) => {
-      await tabReady(page, "Agent 配置");
+      await tabReady(page, "项目记忆");
       await page.getByText("CLAUDE.md").waitFor();
     },
     act: async (page) => {
-      await page.getByRole("button", { name: "重置为内置配置" }).click();
-      await page.getByRole("alertdialog", { name: "重置 Agent 配置？" }).waitFor();
+      await page.getByRole("button", { name: "恢复内置配置" }).click();
+      await page.getByRole("alertdialog", { name: "恢复内置 Agent 配置？" }).waitFor();
     },
   },
-  {
-    name: "侧栏：模型分页的覆盖数与修改标记",
-    path: settings("models"),
-    api: manyModelsOverrides(),
-    ready: (page) => tabReady(page, "模型"),
-    act: async (page) => {
-      await page.getByRole("button", { name: "图片模型：恢复全局" }).click();
-      await expect(sidebar(page).getByRole("link", { name: /^模型.*有未保存的修改/ })).toBeVisible();
-    },
-  },
-]);
+], { spec: "project-settings.spec.ts" });

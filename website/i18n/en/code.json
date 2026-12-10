@@ -384,5 +384,13 @@
   "sponsors.apimart.description": {
     "message": "Low-cost API platform for AI image & video generation — GPT-Image-2 from $0.006/image, one async API for both.",
     "description": "APIMart description in the navbar sponsor card"
+  },
+  "sponsors.compshare.name": {
+    "message": "CompShare",
+    "description": "CompShare sponsor name in the navbar"
+  },
+  "sponsors.compshare.description": {
+    "message": "Cost-effective H3 video generation: up to 30s, 4K, CNY 0.08/sec at 768P, with API access and enterprise concurrency.",
+    "description": "CompShare description in the navbar sponsor card"
   }
 }

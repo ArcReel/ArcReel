@@ -21,7 +21,7 @@ if (prebuilt && !existsSync(new URL("./dist/index.html", import.meta.url))) {
 }
 const startServer = live
   ? `cd .. && uv run --frozen python -m frontend.e2e.live.backend --port ${PORT}`
-  : `node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${PORT} --strictPort`;
+  : `node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port ${PORT} --strictPort --bypass-lock`;
 
 export default defineConfig({
   testDir: "./e2e",

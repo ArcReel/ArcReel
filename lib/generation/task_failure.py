@@ -11,13 +11,12 @@ Anything that is not a recognised ``[code]`` form — raw provider exception tex
 verbatim, so no stored reason is ever lost or mis-parsed.
 """
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from lib.backends.provider_assets import InputImageRejectionCode
 from lib.custom_provider.comfyui.artifacts import expected_suffixes_text
 from lib.i18n import render_generation_input_error, render_message
 from lib.i18n.display_names import DisplayNames
@@ -125,9 +124,7 @@ PROVIDER_ASSET_FAILURE_CODES: frozenset[str] = frozenset(
     {
         "provider_asset_link_failed",
         "provider_asset_link_processing",
-        "provider_input_asset_rejected_at",
-        "provider_input_image_rejected",
-        "provider_input_image_rejected_at",
+        *InputImageRejectionCode,
     }
 )
 
@@ -286,7 +283,7 @@ def bound_reason(reason: str, limit: int) -> str:
         return reason[:limit]
     try:
         parsed = json.loads(raw_params)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return reason[:limit]
     if not isinstance(parsed, dict):
         return reason[:limit]
@@ -394,7 +391,7 @@ def parse_failure(error_message: str | None) -> tuple[str, dict[str, Any]] | Non
         return code, {}
     try:
         parsed = json.loads(raw_params)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         return None
     if not isinstance(parsed, dict):
         return None

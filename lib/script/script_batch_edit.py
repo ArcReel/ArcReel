@@ -6,8 +6,6 @@ optimistic concurrency under the episode lock, then commits the script, project 
 applicable Artifact Manifest entry as one recoverable operation.
 """
 
-from __future__ import annotations
-
 import copy
 import logging
 import re
@@ -894,7 +892,7 @@ def _anchor_sources(project_dir: Path, project: Mapping[str, Any], episode: int 
     if episode_source is not None:
         try:
             text = normalize_source_text(episode_source.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             text = ""
         if text.strip():
             return [text]

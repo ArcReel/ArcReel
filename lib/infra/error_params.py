@@ -4,8 +4,6 @@
 存 code 与 params，两者都按整串信封计入 :data:`FAILURE_MESSAGE_LIMIT`。
 """
 
-from __future__ import annotations
-
 import json
 from typing import Any, TypeGuard
 

@@ -8,8 +8,6 @@
 映射到 ``lib/i18n`` 的 ``asset_type_*`` key，本模块因而不反向依赖 i18n。
 """
 
-from __future__ import annotations
-
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -76,6 +74,7 @@ class AssetSpec:
 
 
 ALIASES_FIELD = "aliases"
+ASSET_NAME_MAX_LENGTH = 255
 
 ASSET_SPECS: dict[str, AssetSpec] = {
     "character": AssetSpec(
@@ -431,7 +430,7 @@ def rekey_equivalent_entries[T](bucket: dict[str, T], old_name: str, new_name: s
     return rekeyed[new_name]
 
 
-def validate_asset_name(name: object) -> str:
+def validate_asset_name(name: object, *, enforce_max_length: bool = True) -> str:
     """校验并规范化（strip + NFC）资产名，非法时抛 ValueError，合法时返回规范化后的名字。
 
     这是登记路径的规范化闸口：所有新登记/新写入的资产名经此落到 NFC 坐标系
@@ -454,6 +453,8 @@ def validate_asset_name(name: object) -> str:
     cleaned = normalize_asset_name(name.strip())
     if not cleaned:
         raise ValueError("资产名称不能为空或仅含空白字符")
+    if enforce_max_length and len(cleaned) > ASSET_NAME_MAX_LENGTH:
+        raise ValueError(f"资产名称过长（{len(cleaned)} 字符，上限 {ASSET_NAME_MAX_LENGTH}）")
     if (
         ".." in cleaned
         or any(c in cleaned for c in ILLEGAL_ASSET_NAME_CHARS)

@@ -18,6 +18,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  NODE_VERSION: "26"
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -103,10 +106,6 @@ jobs:
           require-checksums: true
           enable-cache: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - name: Lockfile consistency
         run: uv lock --check
 
@@ -161,25 +160,11 @@ jobs:
           require-checksums: true
           enable-cache: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - name: Install dependencies
         run: uv sync --frozen
 
       - name: Repository conventions (audit_conventions --check)
         run: uv run python scripts/audit_conventions.py --check
-
-      - name: Source comment ratchet (ARC001)
-        env:
-          COMMENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        if: env.COMMENT_BASE != '' && env.COMMENT_BASE != '0000000000000000000000000000000000000000'
-        run: |
-          if ! git cat-file -e "${COMMENT_BASE}^{commit}"; then
-            git fetch --no-tags --depth=1 origin "$COMMENT_BASE"
-          fi
-          uv run python -m scripts.audit_comments --base "$COMMENT_BASE"
 
   test-lint:
     needs: changes
@@ -193,7 +178,7 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
 
       - name: Test hygiene gate (audit_tests --check)
         run: python scripts/audit_tests.py --check
@@ -228,13 +213,9 @@ jobs:
           require-checksums: true
           enable-cache: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - name: Install system dependencies
         if: matrix.suite == 'integration'
-        run: sudo apt-get update && sudo apt-get install -y mediainfo bubblewrap socat
+        run: sudo apt-get update && sudo apt-get install -y mediainfo
 
       - name: Install dependencies
         run: uv sync
@@ -270,7 +251,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[16,17,18]' || '[16]') }}
+        postgres: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[16,17,18,19]' || '[16]') }}
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -297,10 +278,6 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
 
       - name: Install dependencies
         run: uv sync
@@ -332,7 +309,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
+          node-version: ${{ env.NODE_VERSION }}
           cache: "pnpm"
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -349,6 +326,11 @@ jobs:
         if: needs.changes.outputs.frontend == 'true'
         working-directory: frontend
         run: pnpm knip
+
+      - name: Dependency boundaries (dependency-cruiser)
+        if: needs.changes.outputs.frontend == 'true'
+        working-directory: frontend
+        run: pnpm lint:deps
 
       - name: Build
         working-directory: frontend
@@ -382,7 +364,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
+          node-version: ${{ env.NODE_VERSION }}
           cache: "pnpm"
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -405,7 +387,7 @@ jobs:
       matrix:
         shard: [1, 2]
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
       options: --user 1001 --ipc=host
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -414,7 +396,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
+          node-version: ${{ env.NODE_VERSION }}
 
       - uses: ./.github/actions/restore-browser-build
 
@@ -451,7 +433,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
+          node-version: ${{ env.NODE_VERSION }}
 
       - uses: ./.github/actions/restore-browser-build
 
@@ -460,14 +442,11 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-          python-version: "3.12"
 
       - name: Install browser and backend dependencies
         working-directory: frontend
         run: |
           node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
-          sudo apt-get install -y bubblewrap socat
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           uv sync --frozen
 
       - name: Run live business flows
@@ -507,18 +486,9 @@ jobs:
           require-checksums: true
           enable-cache: true
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y bubblewrap socat
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: uv sync

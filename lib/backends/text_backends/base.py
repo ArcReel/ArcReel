@@ -1,7 +1,5 @@
 """文本生成服务层核心接口定义。"""
 
-from __future__ import annotations
-
 import inspect
 import json
 import logging
@@ -452,7 +450,7 @@ def is_valid_json(text: str) -> bool:
     try:
         json.loads(text)
         return True
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         return False
 
 

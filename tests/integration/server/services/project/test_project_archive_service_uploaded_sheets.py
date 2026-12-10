@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
+from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, activate_artifact_target_state
 from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactKey
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.project.asset_derivatives import (
@@ -18,7 +18,6 @@ from lib.project.asset_derivatives import (
 )
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migrations.runner import migrate_project_dir
 from lib.workflow.workflow_state import WorkflowStateService
 from server.services.currency.upload_finalize import (
     commit_manual_derivative_upload,
@@ -26,6 +25,7 @@ from server.services.currency.upload_finalize import (
     stage_uploaded_bytes,
 )
 from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
+from tests.factories import read_version_history
 from tests.fakes import use_project_manager
 from tests.integration.server.derivative_sheet_support import (
     run_derivative_generation,
@@ -33,7 +33,6 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
     write_two_tone_png,
 )
-from tests.legacy_project_shapes import read_version_history, use_legacy_history
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -83,16 +82,14 @@ def _backfilled_project(pm: ProjectManager) -> Path:
     for name, color in unrecorded:
         (project_dir / "characters" / f"{name}.png").write_bytes(solid_png_bytes(color))
 
-    def _legacy(project: dict) -> None:
+    def _unrecorded(project: dict) -> None:
         for name, _color in unrecorded:
             project["characters"][name]["character_sheet"] = f"characters/{name}.png"
         project["characters"]["Bob"]["description"] = "黑发少年"
-        project["schema_version"] = 7
 
-    pm.update_project("demo", _legacy)
+    pm.update_project("demo", _unrecorded)
     (project_dir / MANIFEST_FILENAME).unlink()
-    use_legacy_history(project_dir)
-    assert migrate_project_dir(project_dir) is True
+    activate_artifact_target_state(project_dir, bump_schema=False)
     return project_dir
 
 

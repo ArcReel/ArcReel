@@ -29,8 +29,6 @@
 ``UsageRepository``，不经用量透传层。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
@@ -40,7 +38,7 @@ from datetime import datetime
 from typing import Any, assert_never
 
 from arcreel_catalog_core import CJK_DOUBLE_METER
-from lib.agent.credential_tiers import AgentPricing
+from lib.agent.pricing import AgentPricing
 from lib.backends.providers import CallPurpose, CallStatus, CallType
 from lib.billing.call_failure import CallFailure, classify_call_failure
 from lib.billing.metering import RequestTokens, Usage, token_usage
@@ -320,8 +318,9 @@ class Ledger:
         pricing: AgentPricing,
         status: CallStatus,
         calls: Sequence[AgentModelCall],
+        billing_mode: str = "metered",
     ) -> None:
-        """Agent 会话的一轮：每个模型写一条终态行，按会话连接时取下的 Agent 凭证倍率与条目绑定计价（docs/adr/0102）。
+        """Agent 会话的一轮：每个模型写一条终态行，按会话连接时取下的 Agent 接入倍率与条目绑定计价（docs/adr/0102）。
 
         没有用量的轮次不写。写入整体不被取消打断：取消到达时先等这一轮的行落库、事件发出，再传播取消。
         """
@@ -337,6 +336,7 @@ class Ledger:
                 pricing=pricing,
                 status=status,
                 calls=list(calls),
+                billing_mode=billing_mode,
             )
         )
 

@@ -1,12 +1,16 @@
 """Agent 工具测试共享的装配、替身与 helper；``fake_ctx`` 等 fixture 在 ``tests/integration/server/conftest.py``。"""
 
-from __future__ import annotations
-
 import json
+from collections.abc import AsyncGenerator, Callable, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, Literal, overload
+
+import httpx2
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
@@ -18,19 +22,25 @@ from lib.generation.generation_result import (
 )
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.agent_toolset.declaration import ToolDeclaration, invoke_declaration
+from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, invoke_declaration
 from server.agent_toolset.envelope import json_value
 from server.agent_toolset.toolset import AGENT_TOOLSET
+from server.mcp.session_mcp import (
+    SESSION_MCP_PATH,
+    SessionMCPHost,
+    SessionMCPTokenGrant,
+    SessionMCPTokenRegistry,
+)
 from server.services.project import workflow_planner
-from server.tool_runtime import (
+from server.services.runtime import (
     BatchWaiter,
     CallerContext,
     ProjectScope,
     Services,
-    TextGenerationResult,
     ToolOutcome,
     ToolProblem,
 )
+from server.text_generation import TextGenerationResult
 from tests.factories import make_video_request_facts
 from tests.fakes import FakeConfigResolver, use_text_generator
 
@@ -64,7 +74,11 @@ class ToolHarness:
         self.data_root = data_root
         self.pm: ProjectManager = pm if pm is not None else ProjectManager(data_root)
         self.config_resolver = config_resolver
-        self.caller = caller or CallerContext(user_id=DEFAULT_USER_ID, source="embedded")
+        self.caller = caller or CallerContext(
+            user_id=DEFAULT_USER_ID,
+            source="session_mcp",
+            batch_waiter=batch_enqueue_and_wait,
+        )
         self.queue = queue or get_generation_queue()
 
     @property
@@ -91,7 +105,7 @@ async def run_declared_tool[ResultT](
     ctx: ToolHarness,
     arguments: dict[str, Any],
     *,
-    batch_waiter: BatchWaiter = ...,
+    batch_waiter: BatchWaiter | None = None,
     **collaborators: Any,
 ) -> ToolOutcome[ResultT]: ...
 
@@ -102,7 +116,7 @@ async def run_declared_tool(
     ctx: ToolHarness,
     arguments: dict[str, Any],
     *,
-    batch_waiter: BatchWaiter = ...,
+    batch_waiter: BatchWaiter | None = None,
     **collaborators: Any,
 ) -> ToolOutcome[Any]: ...
 
@@ -112,13 +126,13 @@ async def run_declared_tool(
     ctx: ToolHarness,
     arguments: dict[str, Any],
     *,
-    batch_waiter: BatchWaiter = batch_enqueue_and_wait,
+    batch_waiter: BatchWaiter | None = None,
     **collaborators: Any,
 ) -> ToolOutcome[Any]:
     """经工具声明的共享入口（两宿主同一入口）调用，拿到 handler 的 ``ToolOutcome``。
 
-    ``declaration`` 可传声明或工具名；内嵌批次等待器随 caller 注入；``collaborators`` 作为 handler 的
-    关键字参数注入领域协作者替身。
+    ``declaration`` 可传声明或工具名；未显式传入 ``batch_waiter`` 时沿用 ``ctx.caller`` 的等待语义；
+    ``collaborators`` 作为 handler 的关键字参数注入领域协作者替身。
     """
 
     if isinstance(declaration, str):
@@ -127,7 +141,7 @@ async def run_declared_tool(
         declaration = found
     if collaborators:
         declaration = replace(declaration, handler=partial(declaration.handler, **collaborators))
-    caller = replace(ctx.caller, batch_waiter=batch_waiter)
+    caller = replace(ctx.caller, batch_waiter=batch_waiter) if batch_waiter is not None else ctx.caller
     return await invoke_declaration(declaration, arguments, ctx.scope, caller, ctx.services)
 
 
@@ -151,7 +165,7 @@ async def run_generate_videos(
     target: dict[str, Any],
     *,
     script: str = "episode_1.json",
-    batch_waiter: BatchWaiter = batch_enqueue_and_wait,
+    batch_waiter: BatchWaiter | None = None,
     **arguments: Any,
 ) -> ToolOutcome[Any]:
     """经 ``generate_videos`` 声明入口生成视频，拿到 handler 的 ``ToolOutcome``。"""
@@ -409,3 +423,39 @@ def drama_scene(**overrides) -> dict:
     }
     scene.update(overrides)
     return scene
+
+
+@asynccontextmanager
+async def session_mcp_client(
+    *,
+    project_name: str,
+    data_root: Path,
+    user_id: str = DEFAULT_USER_ID,
+    role: Literal["main", "review"] = "main",
+    declarations: Iterable[AgentToolDeclaration] | None = None,
+    services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,
+) -> AsyncGenerator[Client]:
+    """Open an authenticated in-process MCP client against the real ``SessionMCPHost``."""
+    registry = SessionMCPTokenRegistry()
+    host_kwargs: dict[str, Any] = {"registry": registry, "services_factory": services_factory}
+    if declarations is not None:
+        host_kwargs["declarations"] = declarations
+    host = SessionMCPHost(**host_kwargs)
+    issued = registry.issue(
+        session_id="sess-test",
+        project_name=project_name,
+        data_root=data_root,
+        user_id=user_id,
+        role=role,
+    )
+    async with (
+        host.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": f"Bearer {issued.token}", "Host": "127.0.0.1"},
+            follow_redirects=True,
+        ) as http_client,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=http_client)) as session,
+    ):
+        yield session

@@ -6,8 +6,6 @@ Voice_Profiles 注入判定）。入队时机尚未 resolve 任务实际的 prov
 ``server.services.tasks.generation_context.resolve_generation_context`` 的精确结果。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Iterable, Mapping
@@ -304,7 +302,7 @@ async def resolve_audio_switch_conflict(project: dict, generation_type: VideoGen
         )
         if isinstance(result, VideoRequestFactsFailure) or audio_switch_conflict(result) is None:
             return None
-    except (ValueError, SQLAlchemyError):
+    except ValueError, SQLAlchemyError:
         return None
     return result.provider_id, result.model_id
 

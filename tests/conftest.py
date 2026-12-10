@@ -17,8 +17,6 @@ DB fixture 一律派生自唯一的 engine 构造点 `make_test_engine`：
   `create_all` 不同，故自建 engine。
 """
 
-from __future__ import annotations
-
 import asyncio
 import atexit
 import functools
@@ -32,7 +30,7 @@ import sqlite3
 import tempfile
 import threading
 import uuid as _uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +42,7 @@ from _pytest.main import resolve_collection_argument
 from sqlalchemy import create_mock_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
+from tests.http_capture import HttpMockRouter, capture_http
 from tests.memory_db_guard import install_shared_connection_write_guard
 
 _OWNED_TEST_HOME_DIR = tempfile.mkdtemp(prefix="arcreel-test-home-")
@@ -192,7 +191,7 @@ def video_request_facts(set_video_request_facts) -> None:
 def set_error_handler_sessions(monkeypatch: pytest.MonkeyPatch) -> Callable[[async_sessionmaker[AsyncSession]], None]:
     """让 app 级错误处理器加载显示名目录时用测试给定的会话工厂。
 
-    错误处理器拿不到依赖注入，自开会话（见 ``server.i18n.request_display_names``），
+    错误处理器拿不到依赖注入，自开会话（见 ``server.http.i18n.request_display_names``），
     ``dependency_overrides[get_async_session]`` 管不到它；经运行期单点绑定接缝统一切换。
     """
     from tests.fakes import bind_session_factory
@@ -226,25 +225,36 @@ def isolated_data_root(
     tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """每个用例默认使用一个逻辑独占的临时数据根，按需由生产代码创建并在通过时回收。
+    """每个用例默认使用一个逻辑独占的临时数据根与隔离运行时容器，按需由生产代码创建并在通过时回收。
 
-    ``app_data_dir()`` 与 ``get_project_manager()`` 在进程内缓存，用例前后都清掉，
-    用例自己 setenv ``ARCREEL_DATA_DIR`` 后首次调用即按新值解析。会 import 应用模块的
-    autouse fixture 须声明依赖本 fixture，其间触发的解析才落在临时根上。
+    数据根、文件摘要缓存、.env 状态、目录与同步状态、版本缓存、项目管理器容器、清单读缓存，以及已加载的
+    鉴权与后端实例缓存均由各自生命周期容器持有并在用例结束时自动还原。
     """
-    from lib.infra.app_data_dir import reset_for_tests
-    from lib.project.project_manager import reset_project_manager_for_tests
+    import contextlib
+    import sys
 
+    from lib.app_version import app_version
+    from lib.infra.runtime_context import bind_default_runtime_containers, bind_runtime_containers
+    from lib.runtime_scope import LibRuntimeScope
+
+    # 预热代码树静态版本号，避免异步用例在事件循环上首次读 pyproject.toml。
+    app_version()
     data_root = tmp_path_factory.getbasetemp() / f"data-root-{next(_DATA_ROOT_COUNTER)}"
     request.node.stash[_DATA_ROOT_KEY] = data_root
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
-    reset_project_manager_for_tests()
-    try:
+    updates = LibRuntimeScope.create().as_mapping()
+    if "server.http.auth" in sys.modules:
+        from server.http.auth import AuthRuntimeState
+
+        updates["auth"] = AuthRuntimeState()
+    if "server.services.tasks.generation_context" in sys.modules:
+        from server.services.tasks.generation_context import BackendCache
+
+        updates["backend_cache"] = BackendCache()
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(bind_default_runtime_containers(updates))
+        stack.enter_context(bind_runtime_containers(updates))
         yield
-    finally:
-        reset_for_tests()
-        reset_project_manager_for_tests()
 
 
 _TEST_CATALOG_FILE = Path(__file__).parent / "fixtures" / "catalog.json"
@@ -264,7 +274,7 @@ def use_test_catalog_data(monkeypatch):
 
     出厂快照由发版 PR 刷新成目录数据仓库的最新数据，那边改数据时不跑本仓的测试；用例若读出厂快照，
     数据一变就在发版 PR 上失败。用例自己装入的目录数据（``install_catalog``）在本 fixture 之后生效。
-    只有 ``tests/unit/lib/catalog/test_factory_snapshot.py`` 换回出厂快照，核对它本身的格式与可加载性。
+    只有 ``tests/integration/lib/catalog/test_factory_snapshot.py`` 换回出厂快照，核对它本身的格式与可加载性。
 
     生命周期判定的「今天」同时固定为这份数据的数据集日期：数据冻结后，其中登记的关停日期不能随真实日期到来而让
     用例改判已下线。需要跨过关停日期的用例自己调用 ``set_catalog_today``。
@@ -276,25 +286,9 @@ def use_test_catalog_data(monkeypatch):
     set_catalog_today(monkeypatch, datetime.fromisoformat(data.dataset_version).date())
 
 
-@pytest.fixture(autouse=True)
-def installed_bare_provider_models():
-    """v19→v20 迁移的补全来源换成测试目录此刻的推荐（不查停用状态），用例结束后还原。
-
-    生产环境由应用启动装入升级前的推荐（``lib.config.pre_upgrade_recommendations``）；只走迁移链、不起应用的用例
-    没有这一步。要验证补全来源本身的用例自己装入（``install_bare_provider_models``）或传入。
-    """
-    from lib.catalog import query as catalog
-    from lib.project.project_migrations import v19_to_v20_bare_provider_models as v19_to_v20
-
-    previous = v19_to_v20.installed_bare_provider_models()
-    v19_to_v20.install_bare_provider_models(catalog.default_model)
-    yield
-    v19_to_v20.install_bare_provider_models(previous)
-
-
 @pytest.fixture
-def app_lifespan_stubs(isolated_data_root, monkeypatch):
-    """真实应用 lifespan 用例跳过宿主沙箱探测，用可取消的空循环替代后台轮询。"""
+def app_lifespan_background_stubs(isolated_data_root, monkeypatch):
+    """真实应用 lifespan 用例用可取消的空循环替代后台轮询，会话 MCP 回环保持真实。"""
     import server.app as app_module
     from lib.asset_library import ingest
     from lib.material import maintenance
@@ -322,10 +316,24 @@ def app_lifespan_stubs(isolated_data_root, monkeypatch):
         runner.start()
         return runner
 
-    monkeypatch.setattr(app_module, "check_sandbox_available", lambda: True)
     monkeypatch.setattr(app_module, "start_official_sync", start_offline)
     monkeypatch.setattr(app_module, "start_asset_ingest", start_idle)
     monkeypatch.setattr(app_module, "start_material_maintenance", start_idle_maintenance)
+
+
+@pytest.fixture
+def app_lifespan_stubs(app_lifespan_background_stubs, monkeypatch):
+    """在后台轮询替身之上，再把会话 MCP 回环换成不监听端口的空实现。"""
+    from contextlib import asynccontextmanager
+
+    import server.app as app_module
+
+    @asynccontextmanager
+    async def start_noop_session_mcp(fastapi_app):
+        fastapi_app.state.session_mcp_server = None
+        yield
+
+    monkeypatch.setattr(app_module, "start_session_mcp_loopback", start_noop_session_mcp)
 
 
 #: 测试内主机名统一解析到的地址（TEST-NET-3，公网段、不可路由）。
@@ -438,11 +446,17 @@ def pytest_runtest_protocol(item: pytest.Item):
         return (yield)
 
 
+@pytest.fixture
+def http_mock() -> Generator[HttpMockRouter]:
+    with capture_http() as router:
+        yield router
+
+
 @pytest.fixture(autouse=True)
 def offline_dns(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
     """事件循环的 ``getaddrinfo`` 对主机名一律回 ``_OFFLINE_DNS_ADDRESS``，不发真实 DNS 查询。
 
-    产物下载入口在每次请求前解析目标主机；出站流量由 respx 在 transport 层拦截，解析这一步
+    产物下载入口在每次请求前解析目标主机；出站流量由 capture_http() 在 transport 层拦截，解析这一步
     却会落到本机解析器上。IP 字面量与 ``localhost``（本地数据库、测试服务器）仍走真实解析。
     """
     if request.node.get_closest_marker("e2e") is not None:
@@ -465,7 +479,7 @@ def profile_env(tmp_path_factory):
     Tests exercising another profile location set ``ARCREEL_PROFILE_DIR`` explicitly.
     """
     profile_dir = tmp_path_factory.mktemp("agent-runtime-profile")
-    (profile_dir / "CLAUDE.md").write_text("", encoding="utf-8")
+    (profile_dir / "AGENTS.md").write_text("", encoding="utf-8")
 
     previous = os.environ.get("ARCREEL_PROFILE_DIR")
     os.environ["ARCREEL_PROFILE_DIR"] = str(profile_dir)
@@ -527,10 +541,8 @@ def _register_models() -> None:
     不这么做时建表范围取决于被测模块的 import 链，同一 fixture 在不同文件下建出的
     schema 不同。
     """
-    from lib.agent.agent_session_store.models import register_models as register_agent_session_models
     from lib.db.models import register_models as register_db_models
 
-    register_agent_session_models()
     register_db_models()
 
 
@@ -710,9 +722,9 @@ def custom_providers_app(custom_providers_app_session_factory, monkeypatch: pyte
     from fastapi import FastAPI
 
     from lib.db import get_async_session
-    from server.auth import CurrentUserInfo, get_current_user
-    from server.error_handlers import register_error_handlers
-    from server.routers import custom_providers
+    from server.http.auth import CurrentUserInfo, get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.providers import custom_providers
     from tests.auth_deps import AUTH_DEPENDENCIES
     from tests.fakes import bind_session_factory
 

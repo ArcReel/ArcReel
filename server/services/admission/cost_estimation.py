@@ -1,7 +1,5 @@
 """费用估算服务 — 计算预估 + 汇总实际费用。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import re
@@ -31,9 +29,11 @@ from lib.config.resolver import (
     project_image_quality,
     video_bucket_for_generation_mode,
 )
+from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.metering import CustomPriceSource, load_custom_price_source
 from lib.db.engine import AsyncSessionFactory
-from lib.db.repositories.custom_provider_repo import CustomModelPricing
+from lib.db.repositories.credential_repository import CredentialRepository
+from lib.db.repositories.custom_provider_repo import CustomModelPricing, CustomProviderRepository
 from lib.db.repositories.usage_repo import PROJECT_LEVEL_SEGMENT_KEY, UsageRepository
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
@@ -105,7 +105,7 @@ class BatchCostEstimate:
 
 @dataclass(frozen=True, slots=True)
 class VideoRequestQuote:
-    """一次视频请求按当前价格的报价；``amount`` 为 ``None`` 表示未定价，原因见 ``unpriced_reason``。"""
+    """一次视频请求按当前价格的报价；``amount`` 为 ``None`` 时按 ``billing_mode`` 区分订阅包含与未定价。"""
 
     amount: float | None
     currency: str | None
@@ -113,6 +113,8 @@ class VideoRequestQuote:
     model_id: str
     request_duration_seconds: int
     unpriced_reason: str | None = None
+    billing_mode: str = "metered"
+    api_equivalent_amount: float | None = None
 
     def to_payload(self) -> dict[str, object]:
         return {
@@ -122,32 +124,51 @@ class VideoRequestQuote:
             "model_id": self.model_id,
             "request_duration_seconds": self.request_duration_seconds,
             "unpriced_reason": self.unpriced_reason,
+            "billing_mode": self.billing_mode,
+            "api_equivalent_amount": self.api_equivalent_amount,
         }
 
 
 @dataclass(frozen=True, slots=True)
 class VideoPriceSource:
-    """视频报价要读库的两项：供应商倍率，以及自定义供应商模型的报价来源（内置供应商为 ``None``）。"""
+    """视频报价要读库的三项：供应商倍率、计费平面，以及自定义供应商模型的报价来源（内置供应商为 ``None``）。"""
 
     custom: CustomPriceSource | None
     provider_multiplier: float
+    billing_mode: str = "metered"
+
+
+async def resolve_provider_billing_mode(session: AsyncSession, provider_id: str) -> str:
+    """查询供应商当前生效的计费平面（``metered`` / ``subscription``）。"""
+    if is_builtin_provider(provider_id):
+        cred = await CredentialRepository(session).get_active(provider_id)
+        if cred is not None:
+            return "subscription" if cred.billing_mode == "subscription" else "metered"
+        from lib.config.registry import PROVIDER_REGISTRY
+
+        spec = PROVIDER_REGISTRY.get(provider_id)
+        return "subscription" if spec is not None and spec.default_billing_mode == "subscription" else "metered"
+    if is_custom_provider(provider_id):
+        try:
+            cp = await CustomProviderRepository(session).get_provider(parse_provider_id(provider_id))
+        except ValueError:
+            cp = None
+        return "subscription" if cp is not None and cp.billing_mode == "subscription" else "metered"
+    return "metered"
 
 
 async def load_video_price_source(session: AsyncSession, provider_id: str, model_id: str) -> VideoPriceSource:
-    """读一个视频模型报价所需的价格来源，与结算同一组读取。"""
+    """读一个视频模型报价所需的价格来源与计费平面，与结算同一组读取。"""
     return VideoPriceSource(
         custom=await load_custom_price_source(session, provider_id, model_id),
         provider_multiplier=await get_provider_multiplier(session, provider_id),
+        billing_mode=await resolve_provider_billing_mode(session, provider_id),
     )
 
 
 def quote_video_request_from_price(facts: VideoRequestCostFacts, source: VideoPriceSource) -> VideoRequestQuote:
-    """按与结算同一个目录查询与计算器给一次视频请求报价。
-
-    内置供应商由调用通道按用量契约给出这次请求的计量（需要换算的计量项用通道的估算函数），再交模型目录的
-    价目表计价；有计量项既不能从请求事实得出、也没有估算函数时记为未定价。自定义供应商的模型按所对应条目的
-    价目表计价，计量取调用端点的声明或通用口径，对应不上条目时记为未定价。
-    """
+    """按与结算同一个目录查询与计算器给一次视频请求报价；订阅平面不计现金成本也不记未定价。"""
+    is_subscription = source.billing_mode == "subscription"
     if is_builtin_provider(facts.provider_id):
         usage = builtin_video_metered_usage(facts.provider_id, facts.model_id, facts.provider_request())
         cost = price_builtin_call(
@@ -155,31 +176,60 @@ def quote_video_request_from_price(facts: VideoRequestCostFacts, source: VideoPr
             model=facts.model_id,
             media_type="video",
             requests=(usage,),
-            provider_multiplier=source.provider_multiplier,
+            provider_multiplier=1.0 if is_subscription else source.provider_multiplier,
+            model_multiplier=1.0 if is_subscription else None,
             estimate=True,
         )
     else:
         custom = source.custom or CustomPriceSource(CustomModelPricing())
         usage = custom.video_usage(facts.model_id, facts.provider_request())
-        cost = custom.price(
-            model=facts.model_id,
-            media_type="video",
-            requests=(usage,),
-            provider_multiplier=source.provider_multiplier,
-            estimate=True,
+        if is_subscription:
+            from lib.billing.catalog_pricing import price_custom_call
+
+            cost = price_custom_call(
+                model=facts.model_id,
+                media_type="video",
+                entry_binding=custom.pricing.entry_binding,
+                requests=(usage,),
+                provider_multiplier=1.0,
+                model_multiplier=1.0,
+                estimate=True,
+            )
+        else:
+            cost = custom.price(
+                model=facts.model_id,
+                media_type="video",
+                requests=(usage,),
+                provider_multiplier=source.provider_multiplier,
+                estimate=True,
+            )
+    duration = usage.dimensions.get("duration")
+    req_duration = duration if type(duration) is int and duration > 0 else facts.duration_seconds
+    if is_subscription:
+        equiv = round(cost.amount, 6) if isinstance(cost, Priced) else None
+        currency = cost.currency if isinstance(cost, Priced) else None
+        return VideoRequestQuote(
+            amount=None,
+            currency=currency,
+            provider_id=facts.provider_id,
+            model_id=facts.model_id,
+            request_duration_seconds=req_duration,
+            unpriced_reason=None,
+            billing_mode="subscription",
+            api_equivalent_amount=equiv,
         )
     if isinstance(cost, Priced):
         amount, currency, reason = round(cost.amount, 6), cost.currency, None
     else:
         amount, currency, reason = None, None, str(cost.reason)
-    duration = usage.dimensions.get("duration")
     return VideoRequestQuote(
         amount=amount,
         currency=currency,
         provider_id=facts.provider_id,
         model_id=facts.model_id,
-        request_duration_seconds=duration if type(duration) is int and duration > 0 else facts.duration_seconds,
+        request_duration_seconds=req_duration,
         unpriced_reason=reason,
+        billing_mode="metered",
     )
 
 
@@ -193,7 +243,7 @@ async def quote_video_request(
         async with session_factory() as session:
             source = await load_video_price_source(session, facts.provider_id, facts.model_id)
         return quote_video_request_from_price(facts, source)
-    except (SQLAlchemyError, ValueError):
+    except SQLAlchemyError, ValueError:
         logger.warning(
             "无法为 current video request 计算精确费用 provider=%s model=%s duration=%s",
             facts.provider_id,
@@ -428,7 +478,7 @@ class CostEstimationService:
 
                 resolved_image, _ = await ImageRuntime(r).read_identity(project_data, "t2i")
                 image_provider, image_model = resolved_image.provider_id, resolved_image.model_id
-            except (ValueError, SQLAlchemyError):
+            except ValueError, SQLAlchemyError:
                 image_provider, image_model = "unknown", "unknown"
 
             image_resolution = await resolve_image_resolution(r, project_data)
@@ -449,7 +499,7 @@ class CostEstimationService:
 
                         resolved_video = (await VideoRuntime(r).read_bucket(project_data, generation_type)).snapshot
                         bucket_provider, bucket_model = resolved_video.provider_id, resolved_video.model_id
-                    except (ValueError, SQLAlchemyError):
+                    except ValueError, SQLAlchemyError:
                         bucket_provider, bucket_model = "unknown", "unknown"
                 video_identity[generation_type] = bucket_provider, bucket_model
 
@@ -467,8 +517,10 @@ class CostEstimationService:
             actual_by_segment = await UsageRepository(session).get_actual_costs_by_segment(project_name)
             image_price = await load_custom_price_source(session, image_provider, image_model)
             image_multiplier = await get_provider_multiplier(session, image_provider)
+            image_billing_mode = await resolve_provider_billing_mode(session, image_provider)
             audio_price = await load_custom_price_source(session, audio_provider, audio_model)
             audio_multiplier = await get_provider_multiplier(session, audio_provider)
+            audio_billing_mode = await resolve_provider_billing_mode(session, audio_provider)
             video_prices: dict[tuple[str, str], VideoPriceSource] = {}
             price_identities = list(video_identity.values())
             if isinstance(end_frame_facts, VideoRequestFacts):
@@ -633,7 +685,9 @@ class CostEstimationService:
                 est_video: CostBreakdown = {}
                 est_audio: CostBreakdown = {}
 
-                if idx in grid_cost_per_index:
+                if image_billing_mode == "subscription":
+                    pass
+                elif idx in grid_cost_per_index:
                     cost_amount, cost_currency = grid_cost_per_index[idx]
                     _add_cost(est_image, cost_amount, cost_currency)
                 elif idx in grid_unpriced_indices or image_unit_cost is None:
@@ -652,7 +706,9 @@ class CostEstimationService:
                             ),
                             video_prices[(unit_facts.provider_id, unit_facts.model_id)],
                         )
-                        if video_quote.amount is None or video_quote.currency is None:
+                        if video_quote.billing_mode == "subscription":
+                            pass
+                        elif video_quote.amount is None or video_quote.currency is None:
                             estimate_unpriced["video", unit_facts.provider_id, unit_facts.model_id] += 1
                         else:
                             _add_cost(est_video, video_quote.amount, video_quote.currency)
@@ -662,7 +718,7 @@ class CostEstimationService:
                 novel_text = seg.get("novel_text")
                 narration_text = novel_text.strip() if isinstance(novel_text, str) else ""
                 narration_chars = len(narration_text)
-                if narration_chars and tts_settings is not None:
+                if narration_chars and tts_settings is not None and audio_billing_mode != "subscription":
                     audio_requests = (Usage(text=narration_text),)
                     audio_cost = (
                         audio_price.price(
@@ -907,7 +963,7 @@ class CostEstimationService:
                         availability,
                         catalog=expansion.catalog if expansion is not None else None,
                     )
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     logger.warning("费用估算跳过时长非法的 unit %s", unit_id, exc_info=True)
                 hydrations.append(hydration)
             return candidates, hydrations
@@ -927,7 +983,7 @@ class CostEstimationService:
                             hydration=hydration,
                             options=ReferenceRequestOptions(),
                         )
-                    except (ValueError, TypeError):
+                    except ValueError, TypeError:
                         logger.warning("费用估算跳过时长非法的 unit %s", unit_id, exc_info=True)
                         projection = None
                 if projection is not None:
@@ -955,7 +1011,9 @@ class CostEstimationService:
                                 exc_info=True,
                             )
                         else:
-                            if priced_quote.amount is None or priced_quote.currency is None:
+                            if priced_quote.billing_mode == "subscription":
+                                pass
+                            elif priced_quote.amount is None or priced_quote.currency is None:
                                 unpriced["video", cost.provider_id, cost.model_id] += 1
                             else:
                                 _add_cost(est_video, priced_quote.amount, priced_quote.currency)
@@ -1048,6 +1106,8 @@ async def _quote_image_lane(
             provider, model = resolved.provider_id, resolved.model_id or ""
             resolution = project_resolution(project, provider, model) or default_resolution
         async with session_factory() as session:
+            if await resolve_provider_billing_mode(session, provider) == "subscription":
+                return (0.0, "")
             return _quote_image(
                 provider,
                 model,
@@ -1058,6 +1118,6 @@ async def _quote_image_lane(
                 reference_count=0 if lane == "t2i" else None,
                 stored_quality=project_image_quality(project, provider, model),
             )
-    except (ValueError, SQLAlchemyError):
+    except ValueError, SQLAlchemyError:
         logger.debug("无法估算这批图片的费用 lane=%s", lane, exc_info=True)
         return None

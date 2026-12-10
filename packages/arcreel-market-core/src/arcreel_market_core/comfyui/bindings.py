@@ -5,8 +5,6 @@
 ``if media_type == "image"``——白名单漂移会让保存期放行的绑定在填值期落空。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from typing import Any

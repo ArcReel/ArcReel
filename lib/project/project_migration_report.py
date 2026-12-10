@@ -17,8 +17,6 @@ rerun, so the runner completes its report when it finds the project current. Arc
 report and acknowledges it once the user confirms the import.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 from collections import Counter
@@ -268,7 +266,7 @@ def _units_needing_replan(project_dir: Path) -> frozenset[tuple[int, str]]:
 
     try:
         project = json.loads((project_dir / "project.json").read_bytes())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return frozenset()
     episodes = project.get("episodes") if isinstance(project, dict) else None
     units: set[tuple[int, str]] = set()
@@ -283,7 +281,7 @@ def _units_needing_replan(project_dir: Path) -> frozenset[tuple[int, str]]:
             continue
         try:
             script = json.loads(script_path.read_bytes())
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
         if not isinstance(script, dict):
             continue
