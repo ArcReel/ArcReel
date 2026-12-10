@@ -39,9 +39,13 @@ def video_usage(
     张数，默认取请求的参考图张数；``reference_to_video`` 默认按是否发出参考图判断；``video_tokens`` 是通道估算
     或供应商回报的视频 token 数；``dimensions`` 是通道特有的其他维度。
     结算时输出秒数取 ``result``；回报的秒数非正或超出 ``MAX_BILLED_DURATION_SECONDS`` 时取发出的时长，
-    与 ``api_calls.duration_seconds`` 的落库口径一致。
+    ``usage_output_seconds`` 保留供应商的输出秒数精度；未提供时沿用整数 ``duration_seconds``。
     """
-    reported = result.duration_seconds if result is not None else None
+    reported = (
+        (result.usage_output_seconds if result.usage_output_seconds is not None else result.duration_seconds)
+        if result is not None
+        else None
+    )
     output_seconds = reported if reported is not None and 0 < reported <= MAX_BILLED_DURATION_SECONDS else seconds
     if (
         request.video_capabilities is not None

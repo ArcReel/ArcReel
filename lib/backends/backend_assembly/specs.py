@@ -112,6 +112,7 @@ _IMAGE_ENDPOINTS = {
         "dashscope-wan-image",
         "dashscope-qwen-image-edit",
         "dashscope-vidu-image",
+        "dashscope-kling-image",
     ),
     "agnes": ("agnes-image-pixels", "agnes-image-tier"),
 }
@@ -160,6 +161,7 @@ for _provider, _endpoints in (
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
             "dashscope-pixverse-video",
+            "dashscope-happywan-video",
         ),
     ),
     ("agnes", ("agnes-video-2", "agnes-video-2-5")),

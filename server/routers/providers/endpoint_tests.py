@@ -93,6 +93,16 @@ MAX_ASSET_FILES = 16
 
 _TESTABLE_MEDIA_TYPES = frozenset({"video", "image"})
 
+# 先归一到 Python 内置 MIME 表中的类型，避免上传别名依赖宿主机的 MIME 配置。
+_UPLOAD_MIME_ALIASES = {
+    "audio/wav": "audio/vnd.wave",
+    "audio/wave": "audio/vnd.wave",
+    "audio/x-wav": "audio/vnd.wave",
+    "audio/mp3": "audio/mpeg",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+}
+
 router = APIRouter(tags=["Custom Endpoints"])
 
 
@@ -734,7 +744,8 @@ def _persist_assets(assets: EndpointTestAssets, staging: Path) -> dict[str, Path
 
 
 def _write_asset(staging: Path, name: str, asset: AssetData) -> Path:
-    suffix = mimetypes.guess_extension(asset.mime_type) or ".bin"
+    media_type = asset.mime_type.partition(";")[0].strip().lower()
+    suffix = mimetypes.guess_extension(_UPLOAD_MIME_ALIASES.get(media_type, media_type)) or ".bin"
     path = staging / f"{uuid.uuid4().hex}_{name}{suffix}"
     path.write_bytes(asset.content)
     return path

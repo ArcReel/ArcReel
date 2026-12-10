@@ -363,6 +363,9 @@ class VideoGenerationResult:
 
     warnings: tuple[Mapping[str, Any], ...] = ()
 
+    # 精确的输出秒数用于结算；duration_seconds 保留现有整数持久化契约。
+    usage_output_seconds: float | None = None
+
 
 class VideoBackend(Protocol):
     """视频生成后端协议。"""

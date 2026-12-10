@@ -3,6 +3,8 @@
 三者共用保存接口那一个校验器，因此错误码集一致——本文件用同一份非法定义打四个入口来锁住这一点。
 """
 
+import asyncio
+import base64
 import json
 from collections.abc import Generator
 from typing import Any
@@ -13,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from arcreel_catalog_core import parse_catalog
 from lib.billing.ledger import Ledger
 from lib.config.resolver import ConfigResolver
 from lib.custom_provider import make_endpoint_key, make_provider_id
@@ -25,9 +28,10 @@ from server.http.error_handlers import register_error_handlers
 from server.routers.providers import custom_endpoints
 from server.routers.providers.endpoint_tests import get_config_resolver, get_trial_run_manager
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition, image_bytes
+from tests.catalog_support import install_catalog
+from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition, image_bytes, wav_bytes
 from tests.fakes import PNG_BYTES, bind_session_factory, bounded_poll_clock
-from tests.http_capture import capture_http
+from tests.http_capture import capture_http, only_request, request_json
 
 PARAMETERS = {"model": "video-x", "prompt": "纸船顺流而下", "duration_seconds": 5}
 INLINE_CREDENTIALS = {"base_url": "https://relay.test", "api_key": "sk-secret-key-1234"}
@@ -225,6 +229,31 @@ class TestAssetLimits:
 
 
 class TestTrialRuns:
+    @pytest.mark.parametrize("mime", ["audio/wav", "audio/wave", "Audio/X-Wav; charset=binary"])
+    def test_happywan_submits_uploaded_wav(self, client, trial_runs, happywan_model_ref, mime):
+        audio = wav_bytes(2)
+        with capture_http() as outbound, bounded_poll_clock():
+            submit = outbound.post("https://relay.test/api/v1/services/aigc/video-generation/video-synthesis").respond(
+                200, json={"output": {"task_id": "audio-job"}}
+            )
+            video_url = "https://relay.test/out.mp4"
+            outbound.get("https://relay.test/api/v1/tasks/audio-job").respond(
+                200, json={"output": {"task_status": "SUCCEEDED", "video_url": video_url}}
+            )
+            outbound.get(video_url).respond(200, content=b"video")
+            run = _trial_with_audio(client, trial_runs, happywan_model_ref, audio, mime)
+
+        assert run["status"] == "succeeded", run["error"]
+        assert request_json(only_request(submit))["input"]["media"] == [
+            {"type": "reference_audio", "url": "data:audio/wav;base64," + base64.b64encode(audio).decode()}
+        ]
+
+    def test_happywan_rejects_unknown_upload_mime_even_with_wav_filename(self, client, trial_runs, happywan_model_ref):
+        with capture_http() as outbound:
+            run = _trial_with_audio(client, trial_runs, happywan_model_ref, wav_bytes(2), "audio/x-unknown")
+        assert run["error_code"] == "video_reference_audio_format_unsupported"
+        assert not outbound.calls
+
     def test_unreadable_start_image_reports_the_uploaded_basename(
         self, client: TestClient, trial_runs: TrialRunManager
     ):
@@ -383,6 +412,43 @@ class TestTrialRuns:
         )
 
         assert resp.status_code == 400
+
+
+@pytest.fixture
+async def happywan_model_ref(file_db_factory, pytestconfig: pytest.Config, monkeypatch) -> dict[str, str]:
+    catalog = pytestconfig.rootpath / "tests/fixtures/provider_contracts/dashscope-happywan.catalog.json"
+    install_catalog(monkeypatch, parse_catalog(json.loads(await asyncio.to_thread(catalog.read_text))))
+    async with file_db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="HappyWan",
+            discovery_format="openai",
+            base_url="https://relay.test",
+            api_key="test-key",
+            models=[
+                {
+                    "model_id": "happywan",
+                    "display_name": "HappyWan",
+                    "endpoint": "dashscope-happywan-video",
+                    "entry_binding": "alibaba/happywan",
+                }
+            ],
+        )
+        await session.commit()
+        return {"provider_id": make_provider_id(provider.id), "model_id": "happywan"}
+
+
+def _trial_with_audio(
+    client: TestClient, trial_runs: TrialRunManager, model_ref: dict[str, str], audio: bytes, mime: str
+) -> dict[str, Any]:
+    created = client.post(
+        "/api/v1/custom-endpoints/trial-runs",
+        data={"payload": json.dumps({"model_ref": model_ref, "parameters": PARAMETERS})},
+        files={"reference_audio_files": ("ref.wav", audio, mime)},
+    )
+    assert created.status_code == 201, created.text
+    run_id = created.json()["id"]
+    _drain(client, trial_runs, run_id)
+    return client.get(f"/api/v1/custom-endpoints/trial-runs/{run_id}").json()
 
 
 @pytest.fixture
