@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getDocsPageUrl, getDocsUrl } from "@/branding";
+import { BRAND, getDocsPageUrl, getDocsUrl } from "@/branding";
 
 describe("branding docs URL", () => {
   afterEach(() => {
@@ -36,11 +36,11 @@ describe("branding docs URL", () => {
   });
 
   it("appends a docs page path under the locale root", () => {
-    expect(getDocsPageUrl("zh", "/guide/faq#default-login", "https://docs.example.com/")).toBe(
-      "https://docs.example.com/guide/faq#default-login",
+    expect(getDocsPageUrl("zh", "/guide/faq#default-login")).toBe(
+      `${BRAND.docsUrl}/guide/faq#default-login`,
     );
-    expect(getDocsPageUrl("vi", "guide/faq#default-login", "https://docs.example.com")).toBe(
-      "https://docs.example.com/en/guide/faq#default-login",
+    expect(getDocsPageUrl("vi", "guide/faq#default-login")).toBe(
+      `${BRAND.docsUrl}/en/guide/faq#default-login`,
     );
   });
 
@@ -51,10 +51,19 @@ describe("branding docs URL", () => {
     expect(customMod.BRAND.docsUrl).toBe("https://custom.docs.example");
     expect(customMod.getDocsUrl("zh")).toBe("https://custom.docs.example/");
     expect(customMod.getDocsUrl("en")).toBe("https://custom.docs.example/en/");
+    expect(customMod.getDocsPageUrl("zh", "/guide/faq#default-login")).toBe(
+      "https://custom.docs.example/guide/faq#default-login",
+    );
+    expect(customMod.getDocsPageUrl("en", "guide/faq#default-login")).toBe(
+      "https://custom.docs.example/en/guide/faq#default-login",
+    );
 
     vi.stubEnv("VITE_BRAND_DOCS_URL", "   ");
     vi.resetModules();
     const fallbackMod = await import("@/branding");
     expect(fallbackMod.BRAND.docsUrl).toBe("https://docs.arc-reel.com");
+    expect(fallbackMod.getDocsPageUrl("zh", "/guide/faq#default-login")).toBe(
+      "https://docs.arc-reel.com/guide/faq#default-login",
+    );
   });
 });
