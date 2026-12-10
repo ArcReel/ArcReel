@@ -173,14 +173,14 @@ def extract_video_url(payload: dict) -> str:
     return url
 
 
-def extract_billing_duration(payload: dict) -> int | None:
-    """从 usage.duration 取真实计费时长（wan2.7-r2v 含输入视频时长）。
+def extract_billing_duration(payload: dict, *, field: str = "duration") -> int | None:
+    """从 usage 的指定字段取兼容整数时长，默认 duration（wan2.7-r2v 含输入视频时长）。
 
     容忍 int / float / 数字字符串；按 half-up 取整（4.5→5）而非截断或银行家舍入，避免少计费秒数。
     非正值（0 / 负 / 无法解析）与超出合理上限（24h，防超大数值写入 DB Integer 列溢出）
     一律回 None，由 caller 回落请求时长，不记 0 秒账。
     """
-    raw = _as_dict(payload.get("usage")).get("duration")
+    raw = _as_dict(payload.get("usage")).get(field)
     if raw is None:
         return None
     try:
@@ -191,6 +191,16 @@ def extract_billing_duration(payload: dict) -> int | None:
     except InvalidOperation, TypeError, ValueError:
         return None
     return value if value > 0 else None
+
+
+def extract_output_video_seconds(payload: dict) -> float | None:
+    """HappyWan 的输出秒数独立于输入加输出总秒数；保留供应商计量精度。"""
+    raw = _as_dict(payload.get("usage")).get("output_video_duration")
+    try:
+        value = Decimal(str(raw))
+        return float(value) if 0 < value <= MAX_BILLED_DURATION_SECONDS else None
+    except InvalidOperation, TypeError, ValueError:
+        return None
 
 
 def extract_image_url_or_none(payload: dict) -> str | None:

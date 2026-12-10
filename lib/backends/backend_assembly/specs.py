@@ -161,6 +161,7 @@ for _provider, _endpoints in (
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
             "dashscope-pixverse-video",
+            "dashscope-happywan-video",
         ),
     ),
     ("agnes", ("agnes-video-2", "agnes-video-2-5")),

@@ -1,8 +1,9 @@
-"""DashScopeVideoBackend — 阿里百炼 HappyHorse / 万相视频生成后端（异步两步式）。
+"""DashScopeVideoBackend — 阿里百炼 HappyWan / HappyHorse / 万相视频生成后端（异步两步式）。
 
 走原生 video-generation/video-synthesis 异步端点：submit 取 task_id → 轮询
 GET /tasks/{id} 至 SUCCEEDED → 下载 video_url。覆盖 happyhorse-1.0 / happyhorse-1.1
 与 wan2.7 系列的 t2v / i2v / r2v，以及单模型通吃三条路径的 wan3.0。
+HappyWan 公共生成协议单独声明，官方出处见 docs/api-docs/endpoints/dashscope-happywan-video.md。
 
 schema 的确权程度按型号分两档：happyhorse 与 wan2.7 依据 docs/api-docs/providers/dashscope.md 所列一手
 官方文档核实；wan3.0 无可用官方页面，其请求形态按 2.7 形状类推，出处与类推范围见 _WAN3_*
@@ -15,7 +16,7 @@ schema 的确权程度按型号分两档：happyhorse 与 wan2.7 依据 docs/api
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import EllipsisType
 from typing import ClassVar
@@ -59,6 +60,7 @@ from lib.backends.dashscope_shared import (
     dashscope_headers,
     dashscope_native_base_url,
     extract_billing_duration,
+    extract_output_video_seconds,
     extract_task_id,
     extract_video_url,
     inspect_local_image_metadata,
@@ -85,9 +87,11 @@ from lib.backends.video_capabilities import (
     audio_protocol,
     reference_image_limit,
 )
+from lib.backends.video_frame_slots import gate_video_request
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import Endpoint
 from lib.infra.logging_utils import format_kwargs_for_log
+from lib.speech.audio_utils import probe_existing_audio_duration_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +138,8 @@ class DashScopeVideoEndpoint:
     reference_required: bool = False
     reference_audio_per_image: bool = False
     wan3_host: bool = False
+    send_seed: bool = True
+    output_seconds_only: bool = False
     first_frame_media_type: str = "first_frame"
     aspect_ratio_param: str = "ratio"
     protocol_slots: frozenset[str] = _DEFAULT_PROTOCOL_SLOTS
@@ -421,7 +427,7 @@ class DashScopeVideoBackend(
         has_first_frame = any(m.get("type") == self.endpoint.first_frame_media_type for m in media)
         if request.aspect_ratio and not has_first_frame:
             parameters[self.endpoint.aspect_ratio_param] = request.aspect_ratio
-        if request.seed is not None:
+        if request.seed is not None and self.endpoint.send_seed:
             parameters["seed"] = request.seed
         if self.endpoint.audio_switch:
             parameters["audio"] = request.generate_audio
@@ -664,12 +670,16 @@ class DashScopeVideoBackend(
         await self._download_with_retry(video_url, request.output_path)
         logger.info("DashScope 视频下载完成: %s", request.output_path)
 
-        billing_duration = extract_billing_duration(final)
+        output_seconds = extract_output_video_seconds(final) if self.endpoint.output_seconds_only else None
+        billing_duration = extract_billing_duration(
+            final, field="output_video_duration" if self.endpoint.output_seconds_only else "duration"
+        )
         return VideoGenerationResult(
             video_path=request.output_path,
             provider=PROVIDER_DASHSCOPE,
             model=self._model,
             duration_seconds=billing_duration if billing_duration is not None else request.duration_seconds,
+            usage_output_seconds=output_seconds,
             video_uri=video_url,
             task_id=task_id,
             generate_audio=(request.video_capabilities or self.video_capabilities)
@@ -709,6 +719,142 @@ class DashScopeWan3VideoBackend(DashScopeVideoBackend):
     endpoint = DashScopeVideoEndpoint(audio_switch=True, wan3_host=True)
 
 
+class DashScopeHappyWanVideoBackend(DashScopeVideoBackend):
+    """HappyWan 公共生成协议；端点独立于具体型号和代理别名。"""
+
+    endpoint = DashScopeVideoEndpoint(
+        audio_switch=True,
+        wan3_host=True,
+        send_seed=False,
+        output_seconds_only=True,
+        allowed_aspect_ratios=("adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"),
+        default_max_prompt_chars=25000,
+    )
+
+    @classmethod
+    def describe_video_endpoint(cls, model: str, entry: CatalogEntry | EllipsisType | None = ...) -> Endpoint:
+        endpoint = super().describe_video_endpoint(model, entry)
+        return replace(
+            endpoint,
+            limits={
+                "max_reference_images": 50,
+                "max_reference_audio_count": 10,
+                "max_reference_audio_total_seconds": 45,
+                "max_prompt_chars": 25000,
+            },
+            defaults={**endpoint.defaults, "first_frame_ratio_adaptive_only": True},
+            exclusive_inputs=tuple(
+                frozenset({frame, reference})
+                for frame in ("first_frame", "last_frame")
+                for reference in ("reference_images", "reference_audio")
+            ),
+        )
+
+    def _assemble_payload(self, request: VideoGenerationRequest, media: list[dict]) -> dict:
+        payload = super()._assemble_payload(request, media)
+        has_frames = bool(request.start_image or request.end_image)
+        payload["parameters"]["reference_task_type"] = "reference" if media and not has_frames else "auto"
+        if has_frames:
+            payload["parameters"]["ratio"] = "adaptive"
+        return payload
+
+    async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
+        self._validate_request_before_issue(request)
+        await asyncio.to_thread(self._validate_local_media, request)
+        total = 0.0
+        known = True
+        for path in request.reference_audio_files or ():
+            duration = await probe_existing_audio_duration_seconds(Path(path))
+            if duration is None:
+                known = False
+            else:
+                if not 2 <= duration <= 45:
+                    raise VideoCapabilityError("audio_duration_out_of_range", min_seconds=2, max_seconds=45)
+                total += duration
+        gate_video_request(
+            caps=request.video_capabilities or self.video_capabilities,
+            provider=self.name,
+            model=self.model,
+            has_image=bool(
+                request.start_image or request.end_image or request.reference_images or request.reference_audio_files
+            ),
+            reference_audio_files=request.reference_audio_files,
+            reference_audio_total_seconds=total if known else None,
+        )
+        return await super().generate(request)
+
+    def _validate_local_media(self, request: VideoGenerationRequest) -> None:
+        for path in [request.start_image, request.end_image, *(request.reference_images or ())]:
+            if path is None:
+                continue
+            try:
+                metadata = inspect_local_image_metadata(Path(path))
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+                raise VideoCapabilityError("invalid_image_file") from exc
+            if metadata is None:
+                _, remote_size = external_image_extension_and_size(Path(path))
+                if remote_size is not None and remote_size > 30 * 1024 * 1024:
+                    raise VideoCapabilityError(
+                        "video_image_constraints_invalid", model=self.model, name=Path(path).name
+                    )
+                continue
+            _, width, height, size = metadata
+            if (
+                min(width, height) < 240
+                or max(width, height) > 8000
+                or max(width, height) > min(width, height) * 8
+                or size > 30 * 1024 * 1024
+            ):
+                raise VideoCapabilityError("video_image_constraints_invalid", model=self.model, name=Path(path).name)
+        for path in request.reference_audio_files or ():
+            if Path(path).is_file() and Path(path).stat().st_size > 15 * 1024 * 1024:
+                raise VideoCapabilityError("upload_too_large", max_mb=15)
+
+    def _validate_request_before_issue(self, request: VideoGenerationRequest) -> None:
+        if (request.start_image or request.end_image) and (request.reference_images or request.reference_audio_files):
+            raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self.model)
+        super()._validate_request_before_issue(
+            replace(request, aspect_ratio="adaptive") if request.start_image or request.end_image else request
+        )
+        if type(request.duration_seconds) is not int:
+            raise VideoCapabilityError("video_duration_invalid", duration=request.duration_seconds)
+        if not 2 <= request.duration_seconds <= 45:
+            raise VideoCapabilityError(
+                "video_duration_not_supported", duration=request.duration_seconds, supported="2–45"
+            )
+        if _sent_resolution(request) not in ("480P", "720P", "1080P"):
+            raise VideoCapabilityError(
+                "video_resolution_not_supported",
+                model=self.model,
+                resolution=request.resolution,
+                supported="480p, 720p, 1080p",
+            )
+        if (
+            not (request.start_image or request.end_image)
+            and request.aspect_ratio
+            and request.aspect_ratio not in (self.endpoint.allowed_aspect_ratios or ())
+        ):
+            raise VideoCapabilityError(
+                "video_aspect_ratio_not_supported",
+                model=self.model,
+                aspect_ratio=request.aspect_ratio,
+                supported=", ".join(self.endpoint.allowed_aspect_ratios or ()),
+            )
+        gate_video_request(
+            caps=request.video_capabilities or self.video_capabilities,
+            provider=self.name,
+            model=self.model,
+            prompt=request.prompt,
+            has_image=bool(
+                request.start_image or request.end_image or request.reference_images or request.reference_audio_files
+            ),
+            has_first_frame=bool(request.start_image),
+            end_image=request.end_image,
+            reference_images=request.reference_images,
+            reference_audio_files=request.reference_audio_files,
+        )
+
+
 class DashScopePixVerseVideoBackend(DashScopeVideoBackend):
     """百炼 PixVerse 视频（文生/首帧图生）：aspect_ratio 比例、image_url 外部 URL 首帧、可选音轨与 MaaS 域名。"""
 
@@ -734,5 +880,6 @@ DASHSCOPE_VIDEO_BACKENDS = {
     "dashscope-reference-video": DashScopeReferenceVideoBackend,
     "dashscope-reference-voice-video": DashScopeReferenceVoiceVideoBackend,
     "dashscope-wan3-video": DashScopeWan3VideoBackend,
+    "dashscope-happywan-video": DashScopeHappyWanVideoBackend,
     "dashscope-pixverse-video": DashScopePixVerseVideoBackend,
 }

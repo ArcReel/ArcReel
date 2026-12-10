@@ -750,6 +750,7 @@ MESSAGES = {
     "video_reference_images_unsupported": "Mô hình {model} không hỗ trợ ảnh tham chiếu đa chủ thể; hãy bỏ ảnh tham chiếu hoặc chuyển sang mô hình có hỗ trợ tạo video từ ảnh tham chiếu",
     "video_reference_images_exceeded": "Mô hình {model} nhận tối đa {limit} ảnh tham chiếu. Yêu cầu có {count} ảnh. Ảnh vượt giới hạn: {names}. Hãy giảm số tài sản hoặc lượt nhắc, chia cảnh hoặc chọn mô hình có giới hạn cao hơn.",
     "video_reference_images_with_frames_unsupported": "Mô hình {model} không thể dùng ảnh/âm thanh tham chiếu cùng với khung hình đầu/cuối; hãy chọn một trong hai",
+    "video_image_constraints_invalid": "Mô hình {model} yêu cầu ảnh {name} có cạnh 240–8000 pixel, tỷ lệ tối đa 8:1 và kích thước tối đa 30 MB; hãy điều chỉnh ảnh",
     "video_start_image_unreadable": "Ảnh khung hình đầu của mô hình {model} không đọc được; đã hủy tạo: {name}; hãy kiểm tra đường dẫn ảnh khung hình đầu",
     "video_start_image_format_unsupported": "Mô hình {model} không hỗ trợ định dạng của ảnh khung hình đầu {name} (chỉ hỗ trợ {supported}); hãy chuyển đổi định dạng rồi thử lại",
     "video_start_image_too_large": "Mô hình {model} giới hạn dung lượng ảnh khung hình đầu {name} tối đa {max_mb} MB; hãy nén ảnh rồi thử lại",

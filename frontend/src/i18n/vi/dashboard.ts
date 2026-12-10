@@ -2066,6 +2066,7 @@ export default {
   'endpoint_dashscope_reference_video_display': 'Alibaba Model Studio (Video tham chiếu)',
   'endpoint_dashscope_reference_voice_video_display': 'Alibaba Model Studio (Video giọng tham chiếu)',
   'endpoint_dashscope_wan3_video_display': 'Alibaba Model Studio (Video Wan3)',
+  'endpoint_dashscope_happywan_video_display': 'Alibaba Model Studio (Video HappyWan)',
   'endpoint_dashscope_pixverse_video_display': 'Alibaba Model Studio (Video PixVerse)',
   'endpoint_agnes_video_2_display': 'Agnes (Video 2.0)',
   'endpoint_agnes_video_2_5_display': 'Agnes (Video 2.5)',

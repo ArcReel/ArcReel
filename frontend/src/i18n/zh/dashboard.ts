@@ -2075,6 +2075,7 @@ export default {
   'endpoint_dashscope_reference_video_display': '阿里百炼（参考生视频）',
   'endpoint_dashscope_reference_voice_video_display': '阿里百炼（参考图配音视频）',
   'endpoint_dashscope_wan3_video_display': '阿里百炼（Wan3 视频）',
+  'endpoint_dashscope_happywan_video_display': '阿里百炼（HappyWan 视频）',
   'endpoint_dashscope_pixverse_video_display': '阿里百炼（PixVerse 视频）',
   'endpoint_agnes_video_2_display': 'Agnes（视频 2.0）',
   'endpoint_agnes_video_2_5_display': 'Agnes（视频 2.5）',

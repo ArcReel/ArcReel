@@ -748,6 +748,7 @@ MESSAGES = {
     "video_reference_images_unsupported": "Model {model} does not support multi-subject reference images; remove the reference images or switch to a model that supports reference-to-video",
     "video_reference_images_exceeded": "Model {model} accepts {limit} reference images. This request has {count}. Excess images: {names}. Reduce assets or mentions, split the shot, or choose a model with a higher limit.",
     "video_reference_images_with_frames_unsupported": "Model {model} cannot combine reference images/audio with a first/last frame; use one or the other",
+    "video_image_constraints_invalid": "Model {model} requires image {name} sides of 240–8000 pixels, aspect ratio at most 8:1, and size at most 30 MB; resize or compress the image",
     "video_start_image_unreadable": "The first-frame image for model {model} is unreadable; generation aborted: {name}; check the first-frame image path",
     "video_start_image_format_unsupported": "Model {model} does not support the format of first-frame image {name} (only {supported}); convert the image and try again",
     "video_start_image_too_large": "Model {model} limits first-frame image {name} to {max_mb} MB; compress the image and try again",

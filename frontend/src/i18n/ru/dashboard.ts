@@ -2116,6 +2116,7 @@ export default {
   'endpoint_dashscope_reference_video_display': 'Alibaba Model Studio (видео по референсу)',
   'endpoint_dashscope_reference_voice_video_display': 'Alibaba Model Studio (видео с голосовым референсом)',
   'endpoint_dashscope_wan3_video_display': 'Alibaba Model Studio (видео Wan3)',
+  'endpoint_dashscope_happywan_video_display': 'Alibaba Model Studio (видео HappyWan)',
   'endpoint_dashscope_pixverse_video_display': 'Alibaba Model Studio (видео PixVerse)',
   'endpoint_agnes_video_2_display': 'Agnes (видео 2.0)',
   'endpoint_agnes_video_2_5_display': 'Agnes (видео 2.5)',

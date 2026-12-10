@@ -692,6 +692,7 @@ MESSAGES = {
     "video_reference_images_unsupported": "模型 {model} 不支持多图主体参考；请移除参考图，或换一个支持参考生视频的模型",
     "video_reference_images_exceeded": "模型 {model} 最多接受 {limit} 张参考图，本次共 {count} 张。超出的参考图：{names}。请减少出场资产或 @ 引用、拆分镜头，或换用上限更高的模型。",
     "video_reference_images_with_frames_unsupported": "模型 {model} 的参考图/参考音频不能与首帧/尾帧叠加使用；请二选一",
+    "video_image_constraints_invalid": "模型 {model} 要求图片 {name} 单边为 240–8000 像素、长宽比不超过 8:1、文件不超过 30 MB；请调整图片后重试",
     "video_start_image_unreadable": "模型 {model} 的首帧图无法读取，已中止生成：{name}；请检查首帧图路径",
     "video_start_image_format_unsupported": "模型 {model} 不支持首帧图 {name} 的格式（仅支持 {supported}）；请转换格式后重试",
     "video_start_image_too_large": "模型 {model} 要求首帧图 {name} 不超过 {max_mb} MB；请压缩首帧图后重试",

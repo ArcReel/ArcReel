@@ -120,6 +120,8 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
 def dashscope_video_endpoint_for_name(name: str) -> str:
     """按名字预填百炼请求契约；执行时只读取已经选定的端点。"""
     normalized = name.strip().lower()
+    if re.search(r"(?<![a-z0-9])happywan(?![a-z0-9])", normalized):
+        return "dashscope-happywan-video"
     if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(normalized):
         return "dashscope-pixverse-video"
     if re.search(r"(?<![a-z0-9])wan[-_]?3(?![a-z0-9])", normalized):
