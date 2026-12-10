@@ -3,7 +3,7 @@ import { ExternalLink, Loader2 } from "lucide-react";
 import { useAutoFocus } from "@/hooks/useAutoFocus";
 import { errMsg, voidPromise } from "@/utils/async";
 import { useLocation, useSearch } from "wouter";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { useAuthStore } from "@/stores/auth-store";
 import { safeReturnPath } from "@/utils/safe-url";
 import { BRAND, getDocsPageUrl } from "@/branding";
@@ -116,24 +116,15 @@ export function LoginPage() {
           </Button>
         </form>
 
-        <div className="flex flex-col gap-2 border-t pt-4 text-xs leading-relaxed text-muted-foreground">
-          <p>
-            <Trans
-              t={t}
-              i18nKey="auth:first_login_hint"
-              components={{ code: <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground" /> }}
-            />
-          </p>
-          <a
-            href={getDocsPageUrl(i18n.language, "guide/faq#default-login")}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="focus-ring inline-flex w-fit items-center gap-1 rounded-sm font-medium text-primary underline-offset-4 hover:underline"
-          >
-            {t("auth:first_login_help")}
-            <ExternalLink className="size-3.5" aria-hidden />
-          </a>
-        </div>
+        <a
+          href={getDocsPageUrl(i18n.language, "guide/faq#default-login")}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="focus-ring -mt-2 inline-flex items-center gap-1 self-center rounded-sm text-center text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
+        >
+          {t("auth:first_login_help")}
+          <ExternalLink className="size-3" aria-hidden />
+        </a>
       </div>
     </div>
   );

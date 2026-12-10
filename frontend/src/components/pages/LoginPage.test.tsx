@@ -83,24 +83,19 @@ describe("LoginPage first-login guidance", () => {
     if (i18n.language !== "zh") await i18n.changeLanguage("zh");
   });
 
-  it("tells self-hosted users where the first-login credentials live without asking them to register", () => {
+  it("offers a single docs link explaining where the default credentials come from", () => {
     renderLoginAt("/login");
 
-    const hint = screen.getByText(/首次登录无需注册/);
-    expect(hint).toHaveTextContent("admin");
-    expect(hint).toHaveTextContent(".env");
-    expect(hint).toHaveTextContent("AUTH_PASSWORD");
-
-    const link = screen.getByRole("link", { name: "首次登录说明" });
+    const link = screen.getByRole("link", { name: "如何获取默认账号与密码" });
     expect(link).toHaveAttribute("href", `${BRAND.docsUrl}/guide/faq#default-login`);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
   it.each([
-    ["en", "First sign-in help"],
-    ["vi", "Hướng dẫn đăng nhập lần đầu"],
-    ["ru", "Справка по первому входу"],
+    ["en", "How to find default credentials"],
+    ["vi", "Cách lấy tài khoản và mật khẩu mặc định"],
+    ["ru", "Как найти логин и пароль по умолчанию"],
   ] as const)("links the %s UI to the English FAQ entry", async (lang, label) => {
     await i18n.changeLanguage(lang);
     renderLoginAt("/login");
@@ -121,6 +116,6 @@ describe("LoginPage first-login guidance", () => {
     await user.tab();
     expect(screen.getByRole("button", { name: "登录" })).toHaveFocus();
     await user.tab();
-    expect(screen.getByRole("link", { name: "首次登录说明" })).toHaveFocus();
+    expect(screen.getByRole("link", { name: "如何获取默认账号与密码" })).toHaveFocus();
   });
 });

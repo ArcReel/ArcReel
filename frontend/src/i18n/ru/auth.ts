@@ -7,6 +7,5 @@ export default {
   'username': 'Имя пользователя',
   'password': 'Пароль',
   'login_subtitle': 'Войдите в свою учётную запись',
-  'first_login_hint': 'Для первого входа регистрация не нужна: имя пользователя по умолчанию — <code>admin</code>, пароль — значение <code>AUTH_PASSWORD</code> в файле <code>.env</code> каталога развёртывания.',
-  'first_login_help': 'Справка по первому входу',
+  'first_login_help': 'Как найти логин и пароль по умолчанию',
 } satisfies Record<keyof typeof enAuth, string> & Record<string, string>;
