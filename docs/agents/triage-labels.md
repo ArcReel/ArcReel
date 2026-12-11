@@ -21,3 +21,4 @@
 - 必需检查：`license/cla`（最新提交缺少该状态时，可访问 `https://cla-assistant.io/check/ArcReel/ArcReel?pullRequest=<PR 号>` 触发重检；仍缺失时不按未签署处理，并将链接列入巡检摘要）
 - 等待天数：14
 - 跳过的标签：`Spec`、`parked`
+- 上游已初判标记：正文中含 `<!-- community-bot -->` 且已带 `needs-triage` 的 issue，在无新增评论或正文修改时跳过重复初判，直接纳入巡检摘要的待维护者处理清单。
