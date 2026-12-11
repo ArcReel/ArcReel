@@ -85,8 +85,8 @@ _STDLIB_DIRS = tuple(
 # coverage 的 tracer 每进入或恢复一个被测帧，都经 lock_data 阻塞地获取自身的数据锁（concurrency 含
 # thread 时才有这把锁），工作线程上的 tracer 恰好持锁时事件循环线程就等它。违规会随线程交错落在任意
 # 被测协程头上，常见的是生成队列 worker 主循环在 await 处恢复的那一刻；这把锁只在开 coverage 的运行里
-# 存在，生产路径上没有。只放行经 lock_data 的这一条；栈里没有 lock_data 的 lock.acquire 照常记为违规，
-# 拿锁的非仓库帧见栈预览。
+# 存在，生产路径上没有。coverage 7.18 将 lock_data 改为直接绑定 Lock.acquire；仅放行 tracer
+# 内部的锁等待，其他拦截点及业务代码拿锁仍照常检查。
 _ALWAYS_ALLOWED_FRAMES: tuple[tuple[str, frozenset[str] | None], ...] = (
     ("posixpath.py", frozenset({"realpath", "_joinrealpath"})),
     ("<frozen posixpath>", frozenset({"realpath", "_joinrealpath"})),
@@ -94,7 +94,6 @@ _ALWAYS_ALLOWED_FRAMES: tuple[tuple[str, frozenset[str] | None], ...] = (
     ("<frozen importlib._bootstrap>", None),
     ("<frozen importlib._bootstrap_external>", None),
     ("asyncpg/connect_utils.py", frozenset({"_parse_connect_arguments"})),
-    ("coverage/collector.py", frozenset({"lock_data"})),
 )
 
 _REPO_PREVIEW_FRAMES = 6
@@ -166,6 +165,14 @@ class BlockingGuard:
         frames: list[FrameType] = []
         while frame is not None:
             filename = frame.f_code.co_filename
+            if call == "lock.acquire" and (
+                (
+                    filename.replace("\\", "/").endswith("coverage/sysmon.py")
+                    and frame.f_code.co_name == "sysmon_py_start"
+                )
+                or (filename.replace("\\", "/").endswith("coverage/pytracer.py") and frame.f_code.co_name == "_trace")
+            ):
+                return
             if _frame_allowed(filename, frame.f_code.co_name, allowed_frames) or _runs_once_per_process(frame):
                 return
             frames.append(frame)

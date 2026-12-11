@@ -162,8 +162,10 @@ async def read(path: str) -> dict:
 _PROBE = """
 import asyncio
 
+import os
 import sys
 import threading
+import time
 
 from fastapi.testclient import TestClient
 
@@ -297,15 +299,19 @@ async def test_coverage_data_lock():
     import coverage
 
     # 另一个线程持有 coverage 的数据锁时，事件循环线程进入被测协程，tracer 在 lock_data 里等这把锁；
-    # 释放线程看到它停在 lock_data 里才放锁。
+    # 7.18 起 lock_data 直接绑定 Lock.acquire，释放线程看到 tracer 等锁才放锁。
     loop_thread = threading.get_ident()
     waited = threading.Event()
     done = threading.Event()
 
     def release_once_waiting(data_lock):
-        while not done.is_set():
+        deadline = time.monotonic() + 5
+        while not done.is_set() and time.monotonic() < deadline:
             frame = sys._current_frames().get(loop_thread)
-            while frame is not None and frame.f_code.co_name != "lock_data":
+            while frame is not None and not (
+                frame.f_code.co_filename.replace(os.sep, "/").endswith("coverage/sysmon.py")
+                and frame.f_code.co_name == "sysmon_py_start"
+            ):
                 frame = frame.f_back
             if frame is not None:
                 waited.set()
@@ -314,6 +320,7 @@ async def test_coverage_data_lock():
         data_lock.release()
 
     cov = coverage.Coverage(data_file=None, concurrency=["thread"], include=["*/blocking_samples.py"])
+    cov.set_option("run:core", "sysmon")
     cov.start()
     try:
         data_lock = cov._collector.data_lock
