@@ -42,7 +42,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 - **`collect_project_input`**：确认项目 `content_mode` 与 `generation_mode`（创建后锁定，不可更改）。通过 `mcp__arcreel__upload_source`（或在 Web 端）登记整本源文（`role="whole_source"`；剧情成品剧本传 `source_kind="screenplay"`）或用户已拆好的单集原文（`role="episode"`，逐集原样登记，不参与分集规划）。新建集、调播出顺序、建空白脚本或删除集使用 `mcp__arcreel__manage_episode`。
 - **`reset_episode_planning`**：按 `next_action.args` 调用 `mcp__arcreel__reset_episode_planning`（无 `episode_id` 为全量重置；若波及已消费集，展示影响清单并获用户明确确认后加 `confirm_consumed: true` 重试）。
 - **`plan_episodes`**：服务端按 `whole_source_files` 顺序分批切分，主 Agent 不把整本小说原文读入主上下文。
-  1. 规划前核对 `source_language` 与源文实际语言是否一致（用户显式配置优先于自动推断；不一致时提醒确认，经 `mcp__arcreel__patch_project` 修正）。`episode_target_units` 优先决定每集体量，未设置时 `plan_episodes` 才用 `episode_target_duration` 折算（两者皆缺省也可直接规划）。
+  1. 分集规划使用项目的 `source_language`，未设置时使用原文语言。用户要求更改项目语言时，通过 `mcp__arcreel__patch_project` 更新后再规划。`episode_target_units` 优先决定每集体量，未设置时 `plan_episodes` 才用 `episode_target_duration` 折算（两者皆缺省也可直接规划）。
   2. 调用 `mcp__arcreel__plan_episodes`；若用户给出分集要求，将原文传入 `instructions`（不持久化，多批规划时每批均须带上）。
   3. 批级审阅：向用户展示每集的标题、钩子与首尾原文；若需调整，以播出顺序最早受影响集的集 ID 调用 `mcp__arcreel__reset_episode_planning`，全局偏好先经 `mcp__arcreel__patch_project` 写入，再重新规划（全自主授权时可跳过逐批审阅）。
 

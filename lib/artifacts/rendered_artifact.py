@@ -13,11 +13,13 @@
 """
 
 import asyncio
+import errno
 import json
 import os
 import re
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -127,8 +129,37 @@ def cleanup_interrupted_render_staging(project_dir: Path) -> None:
                 path.unlink(missing_ok=True)  # hard-delete: temp -- 重启后清理中断渲染留下的临时文件
 
 
+def exceeds_legacy_windows_creation_limit(path: Path) -> bool:
+    """新建目标报找不到时，确认父目录存在且普通 Win32 路径已用完 MAX_PATH（含结尾 NUL）。"""
+    name = str(path.absolute())
+    return (
+        not name.startswith("\\\\?\\")
+        and len(name.encode("utf-16-le", errors="surrogatepass")) // 2 >= 260
+        and path.parent.is_dir()
+    )
+
+
+@contextmanager
+def creating_render_paths(*destinations: Path) -> Generator[None]:
+    """旧式 Win32 路径超限可能报「找不到」。仅对已知父目录下的新建目标消除歧义。"""
+    try:
+        yield
+    except FileNotFoundError as exc:
+        if getattr(exc, "winerror", None) in (2, 3) and exc.filename is not None:
+            path = Path(exc.filename)
+            if path in destinations and exceeds_legacy_windows_creation_limit(path):
+                raise OSError(errno.ENAMETOOLONG, os.strerror(errno.ENAMETOOLONG), exc.filename) from exc
+        raise
+
+
+def _create_workspace(workspace: Path) -> None:
+    with creating_render_paths(workspace, *workspace.parents):
+        workspace.mkdir(parents=True)
+
+
 def _discard(output: Path, workspace: Path) -> None:
-    output.unlink(missing_ok=True)  # hard-delete: temp -- 未被采纳的渲染输出
+    with suppress(OSError):
+        output.unlink(missing_ok=True)  # hard-delete: temp -- 未被采纳的渲染输出
     shutil.rmtree(workspace, ignore_errors=True)  # hard-delete: temp -- 渲染工作目录
 
 
@@ -143,12 +174,11 @@ async def commit_rendered_artifact[AcceptanceT](
 ) -> RenderedArtifact[AcceptanceT]:
     """按快照依据渲染、验收并登记一件本地渲染产物；任一步失败时临时文件与工作目录都被清理。"""
     formal = project_dir / artifact_path
-    await asyncio.to_thread(formal.parent.mkdir, parents=True, exist_ok=True)
-    token = uuid4().hex
-    output = formal.with_name(f".{formal.stem}.{token}.partial{formal.suffix}")
-    workspace = formal.with_name(f".{formal.stem}.{token}.work")
+    staging = f".r.{uuid4().hex}"
+    output = formal.with_name(f"{staging}.partial{formal.suffix}")
+    workspace = formal.with_name(f"{staging}.work")
     try:
-        await run_sync_transaction(workspace.mkdir)
+        await run_sync_transaction(_create_workspace, workspace)
         await render(output, workspace)
         acceptance = await accept(output)
         record = await run_sync_transaction(_replace_and_register, project_dir, key, artifact_path, output, basis)
@@ -165,5 +195,7 @@ __all__ = [
     "RenderedArtifact",
     "cleanup_interrupted_render_staging",
     "commit_rendered_artifact",
+    "creating_render_paths",
+    "exceeds_legacy_windows_creation_limit",
     "read_render_record",
 ]

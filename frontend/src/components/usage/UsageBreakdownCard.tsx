@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { UsageStatsBlock, UsageSummary } from "@/types";
 import { viewPatch } from "@/stores/usage-records-store";
 import type { UsageRecordsFilters } from "@/stores/usage-records-store";
-import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
+import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatRatio, projectTitleResolver, providerLabelResolver, usageProjectLabel } from "./usage-record-format";
 
 type BreakdownDim = "project" | "provider" | "model";

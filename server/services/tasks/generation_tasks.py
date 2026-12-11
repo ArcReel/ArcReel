@@ -69,7 +69,7 @@ from lib.generation.video_request_facts import (
 from lib.generation.video_result import build_video_task_result
 from lib.infra.api_errors import ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
-from lib.infra.path_safety import try_safe_join
+from lib.infra.path_safety import PathTraversalError, try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
 from lib.material.formal_objects import formal_commit
 from lib.material.frozen_images import freeze_direct_images_sync, freeze_protection_scope
@@ -88,6 +88,7 @@ from lib.project.project_manager import (
     resolve_episode_script_binding,
 )
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
+from lib.project.task_project_claim import ProjectDeletedDuringTaskError
 from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
 from lib.prompts.reference_image_numbering import require_reference_image_limit
@@ -102,7 +103,7 @@ from lib.script.reference_video.execution_checkpoint import (
     staged_media_path,
     staged_source_paths,
 )
-from lib.script.script_editor import resolve_items
+from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
 from lib.script.storyboard_sequence import (
@@ -206,7 +207,8 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
     """计算受影响文件的 mtime 指纹"""
     try:
         project_path = get_project_manager().get_project_path(project_name)
-    except Exception:
+    except (ValueError, OSError, PathTraversalError, ProjectDeletedDuringTaskError) as exc:
+        logger.debug("fingerprint lookup skipped for project=%s: %s", project_name, exc)
         return {}
 
     paths: list[tuple[str, Path]] = []
@@ -270,7 +272,8 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
             from lib.script.grid.grid_manager import GridManager
 
             grid = GridManager(project_path).get(resource_id)
-        except Exception:
+        except (OSError, ValueError, KeyError) as exc:
+            logger.debug("grid lookup skipped for fingerprint resource=%s: %s", resource_id, exc)
             grid = None
         if grid is not None:
             project_root = project_path.resolve()
@@ -342,7 +345,8 @@ def _load_event_script(project_name: str, script_file: str | None) -> dict[str, 
         return None
     try:
         return get_project_manager().load_script(project_name, script_file)
-    except Exception:
+    except (OSError, ValueError, KeyError, ScriptEditError, ProjectDeletedDuringTaskError) as exc:
+        logger.debug("event script load skipped project=%s script=%s: %s", project_name, script_file, exc)
         return None
 
 
@@ -369,7 +373,8 @@ def emit_generation_success_batch(
         if task_type == "tts":
             try:
                 reference_route_task = is_reference_video_project(get_project_manager().load_project(project_name))
-            except Exception:
+            except (OSError, ValueError, KeyError, ProjectDeletedDuringTaskError) as exc:
+                logger.debug("tts project mode lookup skipped project=%s: %s", project_name, exc)
                 reference_route_task = False
         if reference_route_task:
             kind = "video_units"
@@ -1265,7 +1270,7 @@ async def execute_video_task(
                 checkpoint = await asyncio.to_thread(_build_checkpoint)
                 await get_generation_queue().persist_execution_checkpoint(
                     task_id,
-                    checkpoint.to_json(),
+                    checkpoint.to_dict(),
                     checkpoint.provider_id,
                 )
                 return checkpoint_version_metadata(checkpoint)
@@ -1881,7 +1886,7 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
 
     executor = _TASK_EXECUTORS.get(task_type)
     if task_type.startswith("text_"):
-        from server.tool_runtime import execute_queued_text_task
+        from server.services.tasks.text_tasks import execute_queued_text_task
 
         return await execute_queued_text_task(task)
     if is_render_task_type(task_type):

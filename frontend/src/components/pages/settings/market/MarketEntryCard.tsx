@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { AlertTriangle, BadgeCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
+import { reportNonAbortError } from "@/utils/async";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,8 @@ function useEntryIconUrl(entry: MarketEntry): string | null {
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        reportNonAbortError("market-entry-card:icon", err, controller.signal);
       });
     return () => {
       controller.abort();

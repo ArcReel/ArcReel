@@ -19,7 +19,7 @@ import { useAppStore } from "@/stores/app-store";
 import type { RefreshProjectResult } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
-import { getProjectDisplayName } from "@/utils/project-display";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
 import type { ProjectStatus, ProjectSummary } from "@/types";
 import { asProjectStatus, completedRatio, projectState, type ProjectState } from "./lobby-projects";
 

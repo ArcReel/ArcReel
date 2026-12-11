@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { AgentAuthMode, CreateAgentConnectionRequest } from "@/types/agent-connection";
+import type { AgentAuthMode, CreateAgentConnectionRequest } from "@/types/agent/agent-connection";
 
 export interface CredentialForm {
   authMode: AgentAuthMode;

@@ -46,14 +46,10 @@ from lib.backends.providers import PROVIDER_VIDU
 
 register_backend(PROVIDER_VIDU, ViduImageBackend)
 
-from lib.backends.image_backends.dashscope import (
-    VIDU_IMAGE_ENDPOINT_KEY as DASHSCOPE_VIDU_IMAGE_ENDPOINT,
-)
-from lib.backends.image_backends.dashscope import DashScopeImageBackend, DashScopeViduImageBackend
+from lib.backends.image_backends.dashscope import DashScopeImageBackend
 from lib.backends.providers import PROVIDER_DASHSCOPE
 
 register_backend(PROVIDER_DASHSCOPE, DashScopeImageBackend)
-register_backend(DASHSCOPE_VIDU_IMAGE_ENDPOINT, DashScopeViduImageBackend)
 
 from lib.backends.image_backends.minimax import MiniMaxImageBackend
 from lib.backends.providers import PROVIDER_MINIMAX
@@ -77,12 +73,13 @@ register_backend(PROVIDER_AGNES, AgnesTierImageBackend)
 
 from lib.backends.image_backends.agnes import AGNES_IMAGE_BACKENDS
 from lib.backends.image_backends.ark import SEEDREAM_BACKENDS
-from lib.backends.image_backends.dashscope import DASHSCOPE_IMAGE_BACKENDS
+from lib.backends.image_backends.dashscope import DASHSCOPE_ASYNC_IMAGE_BACKENDS, DASHSCOPE_IMAGE_BACKENDS
 from lib.backends.image_backends.minimax import MINIMAX_IMAGE_BACKENDS
 
 for _endpoint, _backend in {
     **SEEDREAM_BACKENDS,
     **DASHSCOPE_IMAGE_BACKENDS,
+    **DASHSCOPE_ASYNC_IMAGE_BACKENDS,
     **AGNES_IMAGE_BACKENDS,
     **KLING_IMAGE_BACKENDS,
     **MINIMAX_IMAGE_BACKENDS,

@@ -1,6 +1,8 @@
 """Agent session ORM model."""
 
-from sqlalchemy import Boolean, Index, Integer, String, Text, false
+from typing import Any
+
+from sqlalchemy import JSON, Boolean, Index, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from lib.db.base import Base, TimestampMixin, UserOwnedMixin
@@ -17,27 +19,27 @@ class AgentSession(TimestampMixin, UserOwnedMixin, Base):
     superseded_by: Mapped[str | None] = mapped_column(String, nullable=True)
     fork_parent_session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     fork_anchor_uuid: Mapped[str | None] = mapped_column(String, nullable=True)
-    source_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="direct", server_default="direct")
+    source_kind: Mapped[str] = mapped_column(String, nullable=False, default="direct", server_default="direct")
     engine_kind: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="claude_code", server_default="claude_code"
+        String, nullable=False, default="claude_code", server_default="claude_code"
     )
     connection_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    provider_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    credential_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    provider_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    credential_type: Mapped[str | None] = mapped_column(String, nullable=True)
     credential_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    wire_protocol: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    state_namespace: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    engine_thread_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    account_ref: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    wire_protocol: Mapped[str | None] = mapped_column(String, nullable=True)
+    state_namespace: Mapped[str | None] = mapped_column(String, nullable=True)
+    engine_thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    account_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     permission_mode: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="full-access", server_default="full-access"
+        String, nullable=False, default="full-access", server_default="full-access"
     )
     archived_readonly: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
-    migration_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    handoff_metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)
-    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    reasoning_effort: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    context_usage_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    migration_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    handoff_metadata_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    model: Mapped[str | None] = mapped_column(String, nullable=True)
+    reasoning_effort: Mapped[str | None] = mapped_column(String, nullable=True)
+    context_usage_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     __table_args__ = (
         Index("idx_agent_sessions_project", "project_name", "updated_at"),

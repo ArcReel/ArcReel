@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios, defineViewportContracts } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
@@ -223,7 +225,7 @@ defineRegionScenarios("项目工作区外壳", [
       await expectInputCapped(page);
     },
   },
-]);
+], { spec: "workspace-shell.spec.ts" });
 
 defineViewportContracts("项目工作区外壳", [
   {
@@ -253,4 +255,4 @@ defineViewportContracts("项目工作区外壳", [
       await expect.poll(() => width(canvas(page))).toBeCloseTo(1100 - SIDEBAR_RAIL - 1, 0);
     },
   },
-]);
+], { spec: "workspace-shell.spec.ts" });

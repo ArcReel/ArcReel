@@ -12,12 +12,13 @@ from lib.db.models.task import Task
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.script.reference_video.execution_checkpoint import (
     StagedProviderMedia,
     StoryboardSubmissionCheckpoint,
 )
 from tests.factories import custom_endpoint_definition
-from tests.fakes import bind_session_factory, use_video_thumbnail_extractor
+from tests.fakes import bind_session_factory, use_project_manager, use_video_thumbnail_extractor
 
 
 def configure_chain_project(session_factory, tmp_path: Path, monkeypatch) -> Path:
@@ -36,22 +37,13 @@ def configure_chain_project(session_factory, tmp_path: Path, monkeypatch) -> Pat
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "appdata"))
 
     pm = ProjectManager(tmp_path)
-    for target in (
-        "lib.project.project_manager.get_project_manager",
-        "lib.generation.generation_worker.get_project_manager",
-        "lib.generation.restart_recovery.get_project_manager",
-        "lib.generation.video_resume.get_project_manager",
-        "server.services.tasks.generation_context.get_project_manager",
-        "server.services.tasks.resume_executor.get_project_manager",
-        "server.services.tasks.generation_tasks.get_project_manager",
-        "server.services.tasks.reference_video_tasks.get_project_manager",
-    ):
-        monkeypatch.setattr(target, lambda: pm)
+    use_project_manager(monkeypatch, pm)
     project_dir = tmp_path / "projects" / "demo"
     (project_dir / "scripts").mkdir(parents=True)
     (project_dir / "project.json").write_text(
         json.dumps(
             {
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "content_mode": "narration",
                 "default_duration": 8,
                 "aspect_ratio": "9:16",
@@ -134,8 +126,8 @@ def storyboard_checkpoint_json(
     endpoint_guard: str | None,
     model_id: str = "video-x",
     audio_track: VideoAudioMode | None = None,
-) -> str:
-    """真实 ``StoryboardSubmissionCheckpoint.create(...).to_json()``：身份指向 ``provider_id`` 的 ``model_id``。"""
+) -> dict[str, Any]:
+    """真实 ``StoryboardSubmissionCheckpoint.create(...).to_dict()``：身份指向 ``provider_id`` 的 ``model_id``。"""
     visual = ArtifactBasis.build(
         "artifact-visual/video-storyboard",
         kind_version=1,
@@ -197,7 +189,7 @@ def storyboard_checkpoint_json(
             ),
         ),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
 async def seed_running_video_task(
@@ -205,7 +197,7 @@ async def seed_running_video_task(
     *,
     task_id: str,
     provider_id: str,
-    checkpoint_json: str,
+    checkpoint_json: dict[str, Any],
     submitted_base_url: str | None = None,
 ) -> None:
     """种一行已提交（有 job_id + checkpoint）的 running 视频任务，供孤儿扫描认领。"""

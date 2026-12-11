@@ -1,22 +1,23 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
+import { tryParseJson } from "./json";
+import { safeSessionStorageGet, safeSessionStorageRemove, safeSessionStorageSet } from "./storage";
 
 const RELOAD_MARK = "arcreel:lazy-chunk-reload";
 
 function reloadedChunks(): Set<string> {
-  try {
-    const parsed: unknown = JSON.parse(sessionStorage.getItem(RELOAD_MARK) ?? "[]");
-    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []);
-  } catch {
-    return new Set();
-  }
+  const raw = safeSessionStorageGet(RELOAD_MARK);
+  if (!raw) return new Set();
+  const parsed = tryParseJson(raw);
+  if (!parsed.ok || !Array.isArray(parsed.value)) return new Set();
+  return new Set(parsed.value.filter((item): item is string => typeof item === "string"));
 }
 
-function markReloaded(name: string, reloaded: boolean) {
+function markReloaded(name: string, reloaded: boolean): boolean {
   const chunks = reloadedChunks();
   if (reloaded) chunks.add(name);
   else chunks.delete(name);
-  if (chunks.size > 0) sessionStorage.setItem(RELOAD_MARK, JSON.stringify([...chunks]));
-  else sessionStorage.removeItem(RELOAD_MARK);
+  if (chunks.size > 0) return safeSessionStorageSet(RELOAD_MARK, JSON.stringify([...chunks]));
+  return safeSessionStorageRemove(RELOAD_MARK);
 }
 
 const RELOAD_BLOCKED_AFTER_MS = 3000;
@@ -67,7 +68,7 @@ export function lazyNamed<K extends string, P extends object>(
       return { default: mod[name] };
     } catch (err) {
       if (reloadedChunks().has(name)) throw err;
-      markReloaded(name, true);
+      if (!markReloaded(name, true)) throw err;
       if (await reloadAndConfirm(reload, reloadBlockedAfterMs)) {
         return new Promise<never>(() => {});
       }
@@ -77,7 +78,9 @@ export function lazyNamed<K extends string, P extends object>(
   });
   return Object.assign(component, {
     preload: () => {
-      loadOnce().catch(() => {});
+      loadOnce().catch((err: unknown) => {
+        console.debug(`[lazy] preload ${name} failed`, err);
+      });
     },
   });
 }

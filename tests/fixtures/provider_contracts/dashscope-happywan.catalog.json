@@ -1,0 +1,226 @@
+{
+  "dataset_version": "2026-12-10T00:00:00Z",
+  "entries": [
+    {
+      "maker": "alibaba",
+      "name": "happywan",
+      "media_type": "video",
+      "display_name": "HappyWan",
+      "release_date": "2026-12-07",
+      "facts": {
+        "durations": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45
+        ],
+        "resolutions": [
+          "480p",
+          "720p",
+          "1080p"
+        ],
+        "max_reference_images": 50,
+        "text_to_video": true,
+        "first_frame": true,
+        "last_frame": true,
+        "reference_audio": true,
+        "max_reference_audio_count": 10,
+        "max_reference_audio_total_seconds": 45
+      },
+      "price": {
+        "currency": "CNY",
+        "meters": [
+          {
+            "meter": "output_seconds",
+            "dims": [
+              "resolution"
+            ],
+            "rows": [
+              {
+                "when": {
+                  "resolution": "480p"
+                },
+                "price": 0.3
+              },
+              {
+                "when": {
+                  "resolution": "720p"
+                },
+                "price": 0.6
+              },
+              {
+                "when": {
+                  "resolution": "1080p"
+                },
+                "price": 1.2
+              }
+            ],
+            "defaults": {
+              "resolution": "720p"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "maker": "alibaba",
+      "name": "happywan-prime",
+      "media_type": "video",
+      "display_name": "HappyWan Prime",
+      "release_date": "2026-12-07",
+      "facts": {
+        "durations": [
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31,
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45
+        ],
+        "resolutions": [
+          "480p",
+          "720p",
+          "1080p"
+        ],
+        "max_reference_images": 50,
+        "text_to_video": true,
+        "first_frame": true,
+        "last_frame": true,
+        "reference_audio": true,
+        "max_reference_audio_count": 10,
+        "max_reference_audio_total_seconds": 45
+      },
+      "price": {
+        "currency": "CNY",
+        "meters": [
+          {
+            "meter": "output_seconds",
+            "dims": [
+              "resolution"
+            ],
+            "rows": [
+              {
+                "when": {
+                  "resolution": "480p"
+                },
+                "price": 0.45
+              },
+              {
+                "when": {
+                  "resolution": "720p"
+                },
+                "price": 0.9
+              },
+              {
+                "when": {
+                  "resolution": "1080p"
+                },
+                "price": 1.8
+              }
+            ],
+            "defaults": {
+              "resolution": "720p"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "builtin_providers": {
+    "dashscope": {
+      "models": [
+        {
+          "api_model_name": "happywan",
+          "entry": "alibaba/happywan",
+          "endpoint": "dashscope-happywan-video",
+          "min_app_version": "0.40.1"
+        },
+        {
+          "api_model_name": "happywan-prime",
+          "entry": "alibaba/happywan-prime",
+          "endpoint": "dashscope-happywan-video",
+          "min_app_version": "0.40.1"
+        }
+      ],
+      "defaults": {}
+    }
+  }
+}

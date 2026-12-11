@@ -93,7 +93,6 @@ def _assert_v25_core_body(body: dict, *, mode: str, seconds: str, size: str) -> 
     assert body["mode"] == mode
     assert body["seconds"] == seconds
     assert body["size"] == size
-    assert body["aspect_ratio"] == "9:16"
     assert "width" not in body
     assert "height" not in body
     assert "fps" not in body
@@ -122,6 +121,7 @@ class TestV25RequestBodies:
 
         body = request_json(only_request(routes.submit))
         _assert_v25_core_body(body, mode="text", seconds="8", size="1080P")
+        assert body["aspect_ratio"] == "9:16"
         assert body["seed"] == 7
         assert "image" not in body
         assert "images" not in body
@@ -135,25 +135,33 @@ class TestV25RequestBodies:
         assert result.duration_seconds == 8
         assert result.generate_audio is True
 
-    async def test_keyframe_body_uses_data_uri_frames(self, tmp_path: Path):
+    @pytest.mark.parametrize("model", ["agnes-video-2.5", "agnes-video-2.5-flash"])
+    @pytest.mark.parametrize(("with_end_frame", "aspect_ratio"), [(False, "9:16"), (True, "5:4")])
+    async def test_keyframe_body_uses_frame_aspect_ratio(
+        self, tmp_path: Path, model: str, with_end_frame: bool, aspect_ratio: str
+    ):
         start_bytes = image_bytes()
         end_bytes = image_bytes(1)
         start = _write_image(tmp_path / "start.png", start_bytes)
-        end = _write_image(tmp_path / "end.png", end_bytes)
+        end = _write_image(tmp_path / "end.png", end_bytes) if with_end_frame else None
 
         with _agnes_api() as routes:
             routes.submit.mock(return_value=_queued())
             routes.query.mock(return_value=_completed(seconds="6"))
             routes.download.mock(return_value=httpx2.Response(200, content=b"mp4"))
 
-            await _backend("agnes-video-2.5-flash").generate(
-                _request(tmp_path, start_image=start, end_image=end, resolution="720p")
+            await _backend(model).generate(
+                _request(tmp_path, start_image=start, end_image=end, aspect_ratio=aspect_ratio, resolution="720p")
             )
 
         body = request_json(only_request(routes.submit))
         _assert_v25_core_body(body, mode="keyframe", seconds="5", size="720P")
         assert body["first_frame"] == _data_uri(start_bytes)
-        assert body["last_frame"] == _data_uri(end_bytes)
+        assert "aspect_ratio" not in body
+        if with_end_frame:
+            assert body["last_frame"] == _data_uri(end_bytes)
+        else:
+            assert "last_frame" not in body
         assert "image" not in body
         assert "images" not in body
         assert "extra_body" not in body
@@ -171,6 +179,7 @@ class TestV25RequestBodies:
 
         body = request_json(only_request(routes.submit))
         _assert_v25_core_body(body, mode="reference", seconds="4", size="720P")
+        assert body["aspect_ratio"] == "9:16"
         assert body["images"] == [_data_uri(image_bytes(1)), _data_uri(image_bytes(2))]
         assert "first_frame" not in body
         assert "last_frame" not in body
@@ -246,9 +255,11 @@ class TestV25PreSubmitValidation:
             await _backend("agnes-video-2.5-flash").generate(_request(tmp_path, resolution=resolution))
         assert request_json(only_request(routes.submit))["size"] == resolution.upper()
 
-    async def test_invalid_aspect_ratio_is_rejected(self, tmp_path: Path):
+    @pytest.mark.parametrize("with_reference", [False, True], ids=["text", "reference"])
+    async def test_invalid_aspect_ratio_is_rejected(self, tmp_path: Path, with_reference: bool):
+        refs = [_write_image(tmp_path / "reference.png", image_bytes())] if with_reference else []
         with _agnes_api() as routes, pytest.raises(VideoCapabilityError) as exc:
-            await _backend().generate(_request(tmp_path, aspect_ratio="5:4"))
+            await _backend().generate(_request(tmp_path, reference_images=refs, aspect_ratio="5:4"))
 
         assert exc.value.code == "video_aspect_ratio_not_supported"
         assert routes.submit.call_count == 0

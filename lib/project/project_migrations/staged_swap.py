@@ -12,6 +12,8 @@ import shutil
 import uuid
 from pathlib import Path
 
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, inspect_project_schema
+
 logger = logging.getLogger(__name__)
 
 _ROLLBACK_INFIX = ".v6-rollback-"
@@ -82,11 +84,16 @@ def _candidate_dirs(projects_dir: Path) -> list[Path]:
     return [child for child in children if child.name.startswith(".") and child.is_dir() and not child.is_symlink()]
 
 
-def cleanup_completed_swap_dirs(projects_dir: Path, cutoff: float) -> None:
+def cleanup_completed_swap_dirs(
+    projects_dir: Path,
+    cutoff: float,
+    *,
+    current_version: int = CURRENT_PROJECT_SCHEMA_VERSION,
+) -> None:
     """删除交换已完成、且 mtime 早于 cutoff 的 rollback / staging 遗留目录。
 
-    项目目录存在即视为交换已完成，此时中间目录只占磁盘；项目目录缺失时 rollback 目录是唯一的
-    项目数据，一律不删。年龄闸口既沿用备份清理
+    仅当对应项目目录已到达当前受支持 schema 时才视为交换已完成；项目目录缺失或 schema
+    不兼容时 rollback / staging 目录一律保留，留给人工恢复。年龄闸口既沿用备份清理
     策略，也保证正在运行的迁移的 staging 树不会被误删。"""
     if not projects_dir.is_dir():
         return
@@ -94,7 +101,11 @@ def cleanup_completed_swap_dirs(projects_dir: Path, cutoff: float) -> None:
         name = rollback_project_name(child.name) or staging_project_name(child.name)
         if name is None:
             continue
-        if not (projects_dir / name).is_dir():
+        project_dir = projects_dir / name
+        if not project_dir.is_dir():
+            continue
+        status = inspect_project_schema(project_dir, current_version=current_version)
+        if status.state != "supported" or status.version != current_version:
             continue
         try:
             if child.stat().st_mtime >= cutoff:

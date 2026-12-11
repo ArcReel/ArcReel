@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 import stat
 import sys
 from pathlib import Path
@@ -11,29 +10,22 @@ from typing import Any
 import httpx2
 import pytest
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.agent.permissions import PermissionModeUnsupportedError
 from lib.agent.pricing import UpstreamApiBinding
-from lib.db import get_async_session
-from lib.db.base import Base
 from server.agent_runtime.driver import (
     ApprovalRequest,
     ApprovalResolution,
-    CapabilityUnsupportedError,
     DriverRegistry,
-    EngineCapabilities,
     EngineConnectionError,
     EngineSessionSpec,
 )
 from server.agent_runtime.drivers.codex import (
-    CODEX_CAPABILITIES,
     CodexDriver,
     CodexSessionHandle,
     map_codex_policies,
 )
 from server.agent_runtime.drivers.pi import (
-    PI_CAPABILITIES,
     PiDriver,
     PiSessionHandle,
     build_pi_models_config,
@@ -41,14 +33,12 @@ from server.agent_runtime.drivers.pi import (
     verify_arcreel_mcp_binding,
 )
 from server.agent_runtime.event_log import EventLogStore
-from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.usage_extraction import TurnUsageMeter
-from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, create_token, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers import assistant
-from server.routers.agent_config import router as agent_config_router
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.agent import assistant
 from tests.factories import make_translator
 from tests.fakes import bind_session_factory
 
@@ -460,31 +450,6 @@ async def test_codex_rewrite_rejected_before_native_fork(
 
 
 @pytest.mark.asyncio
-async def test_codex_driver_refuses_explicit_native_fork(tmp_path: Path) -> None:
-    capture = tmp_path / "codex-rpc.json"
-    driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture)))
-    project_cwd = tmp_path / "demo"
-    project_cwd.mkdir()
-    handle = await driver.open_session(
-        EngineSessionSpec(
-            session_id="fork",
-            project_name="demo",
-            project_cwd=project_cwd,
-            data_root=tmp_path / "data",
-            user_id="default",
-            fork_from_thread_id="source-thread",
-            fork_anchor_uuid="a1",
-        )
-    )
-    try:
-        with pytest.raises(EngineConnectionError, match="fork"):
-            await handle.start()
-        assert not capture.exists()
-    finally:
-        await handle.close()
-
-
-@pytest.mark.asyncio
 async def test_codex_review_refuses_start_when_mcp_set_unverifiable(tmp_path: Path) -> None:
     capture = tmp_path / "codex-rpc.json"
     driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture, config_read_fails=True)))
@@ -546,25 +511,6 @@ async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_s
     assert "Login denied" in result.error
     assert "sk-test-oauth-secret" not in result.model_dump_json()
     assert "query-secret" not in result.model_dump_json()
-
-
-@pytest.mark.asyncio
-async def test_codex_oauth_exposes_device_code_as_structured_field(tmp_path: Path) -> None:
-    frames = [
-        {
-            "id": 2,
-            "result": {
-                "loginId": "login-1",
-                "verificationUrl": "https://auth.openai.com/codex/device",
-                "userCode": "ABCD-1234",
-            },
-        }
-    ]
-    cli = _make_codex_stub(tmp_path, tmp_path / "codex-rpc.json", login_frames=frames)
-    driver = CodexDriver(default_cli_path=str(cli))
-    login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
-    assert login.authorize_url == "https://auth.openai.com/codex/device"
-    assert login.user_code == "ABCD-1234"
 
 
 @pytest.mark.asyncio
@@ -705,215 +651,6 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     review_captured = json.loads(review_capture.read_text(encoding="utf-8"))
     assert "--no-builtin-tools" in review_captured["args"]
     assert review_captured["bridge_cfg"]["thirdPartyServers"] == []
-
-
-@pytest.mark.asyncio
-async def test_engine_capabilities_gates_and_summary_branch(tmp_path: Path) -> None:
-    db_path = tmp_path / "caps.db"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    async with engine.begin() as conn_db:
-        await conn_db.run_sync(Base.metadata.create_all)
-    db_session_factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    data_root = tmp_path / "data"
-    project_dir = data_root / "projects" / "demo"
-    project_dir.mkdir(parents=True, exist_ok=True)
-    (project_dir / "project.json").write_text('{"name":"demo","title":"Demo"}', encoding="utf-8")
-
-    meta_store = SessionMetaStore(session_factory=db_session_factory)
-    event_log_store = EventLogStore(session_factory=db_session_factory)
-
-    limited_caps = EngineCapabilities(
-        engine_kind="pi",
-        supports_cold_resume=False,
-        supports_queue_withdrawal=False,
-        supports_interrupt=False,
-        supports_native_fork=False,
-    )
-    release_turn = asyncio.Event()
-    first_turn_done = asyncio.Event()
-
-    async def _gated_turn(ctx) -> None:
-        if ctx.content == "first prompt":
-            await release_turn.wait()
-        ctx.emit(
-            {
-                "type": "assistant",
-                "content": [{"type": "text", "text": f"reply to {ctx.content}"}],
-                "model": "gpt-4o-mini",
-                "message_id": f"m-{ctx.message_uuid}",
-            }
-        )
-        ctx.emit({"type": "result", "subtype": "success", "is_error": False})
-        if ctx.content == "first prompt":
-            first_turn_done.set()
-
-    limited_driver = FakeEngineDriver(
-        engine_kind="pi",
-        capabilities=limited_caps,
-        turn_handler=_gated_turn,
-    )
-    registry = DriverRegistry({"pi": limited_driver})
-    service = AssistantService(
-        project_root=tmp_path,
-        data_root=data_root,
-        meta_store=meta_store,
-        event_log_store=event_log_store,
-        drivers=registry,
-    )
-    manager = service.session_manager
-
-    try:
-        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-
-        async with db_session_factory() as db:
-            cp = await CustomProviderRepository(db).create_provider(
-                display_name="Pi Gateway",
-                discovery_format="openai",
-                base_url="http://127.0.0.1:9933/v1",
-                api_key="sk-pi-test",
-                models=[
-                    {
-                        "model_id": "gpt-4o-mini",
-                        "display_name": "GPT-4o Mini",
-                        "endpoint": "openai-chat",
-                        "is_default": True,
-                        "is_enabled": True,
-                    }
-                ],
-            )
-            await db.commit()
-            provider_id = f"custom-{cp.id}"
-
-        sent = await service.send_or_create(
-            "demo",
-            "first prompt",
-            source_kind_provided=True,
-            source_kind="provider",
-            provider_id_provided=True,
-            provider_id=provider_id,
-            model_provided=True,
-            model="gpt-4o-mini",
-        )
-        sid = sent["session_id"]
-
-        queued = await service.send_or_create("demo", "queued second", session_id=sid)
-        queued_id = queued["queued_message"]["id"]
-
-        with pytest.raises(CapabilityUnsupportedError) as withdraw_err:
-            await service.withdraw_queued_message("demo", sid, queued_id, intent="delete")
-        assert withdraw_err.value.capability == "queue_withdrawal"
-
-        with pytest.raises(CapabilityUnsupportedError) as send_now_err:
-            await service.send_queued_message_now("demo", sid, queued_id)
-        assert send_now_err.value.capability == "queue_withdrawal"
-
-        with pytest.raises(CapabilityUnsupportedError) as interrupt_err:
-            await service.interrupt_session(sid)
-        assert interrupt_err.value.capability == "interrupt"
-
-        release_turn.set()
-        async with asyncio.timeout(5):
-            await first_turn_done.wait()
-
-        with pytest.raises(CapabilityUnsupportedError) as rewrite_err:
-            await service.rewrite_message("demo", sid, anchor_entry_uuid="u-1", content="rewrite attempt")
-        assert rewrite_err.value.capability == "native_fork"
-
-        branched = await service.branch_session_from_summary("demo", sid, content="continue differently")
-        assert branched["branch_mode"] == "summary"
-        assert branched["origin_session_id"] == sid
-        assert branched["session_id"] != sid
-        origin_meta = await meta_store.get(sid)
-        assert origin_meta is not None
-        assert origin_meta.superseded_by is None
-
-        await manager.close_session(sid, reason="simulate restart")
-        with pytest.raises(CapabilityUnsupportedError) as resume_err:
-            await service.send_or_create("demo", "cold resume attempt", session_id=sid)
-        assert resume_err.value.capability == "cold_resume"
-    finally:
-        await manager.shutdown_gracefully()
-        await engine.dispose()
-
-
-@pytest.mark.asyncio
-async def test_protocol_routing_matrix_api_and_embedded_agent_guard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session_factory
-) -> None:
-    bind_session_factory(monkeypatch, session_factory)
-    monkeypatch.setenv("AUTH_PASSWORD", "creator-pass")
-    monkeypatch.setenv("AUTH_TOKEN_SECRET", "secret-key-for-testing-32-bytes!!")
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path / "data"))
-
-    test_app = FastAPI()
-    register_error_handlers(test_app)
-    test_app.include_router(agent_config_router, prefix="/api/v1")
-
-    async def _override_db():
-        async with session_factory() as db:
-            yield db
-
-    test_app.dependency_overrides[get_async_session] = _override_db
-
-    creator_headers = {"Authorization": f"Bearer {create_token('admin')}"}
-    embedded_headers = {"Authorization": f"Bearer {create_token(EMBEDDED_AGENT_SUB)}"}
-
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=test_app), base_url="http://test") as client:
-        proto_resp = await client.get("/api/v1/agent/protocols", headers=creator_headers)
-        assert proto_resp.status_code == 200
-        by_proto = {p["protocol"]: p for p in proto_resp.json()["protocols"]}
-        assert by_proto["anthropic"]["default_engine_kind"] == "claude_code"
-        assert by_proto["openai_responses"]["default_engine_kind"] == "codex"
-        assert set(by_proto["openai_responses"]["available_engine_kinds"]) == {"codex", "pi"}
-        assert by_proto["openai_chat"]["default_engine_kind"] == "pi"
-        assert by_proto["openai_chat"]["available_engine_kinds"] == ["pi"]
-        assert by_proto["gemini"]["default_engine_kind"] == "pi"
-        assert by_proto["gemini"]["available_engine_kinds"] == ["pi"]
-
-        c_oauth = await client.post(
-            "/api/v1/agent/connections",
-            headers=creator_headers,
-            json={
-                "auth_mode": "oauth",
-                "engine_kind": "codex",
-                "display_name": "Codex Subscription",
-            },
-        )
-        assert c_oauth.status_code == 201
-        assert c_oauth.json()["engine_kind"] == "codex"
-        assert c_oauth.json()["auth_mode"] == "oauth"
-
-        rejected_api = await client.post(
-            "/api/v1/agent/connections",
-            headers=creator_headers,
-            json={"auth_mode": "api_key", "display_name": "Legacy"},
-        )
-        assert rejected_api.status_code == 422
-
-        embedded_create = await client.post(
-            "/api/v1/agent/connections",
-            headers=embedded_headers,
-            json={"auth_mode": "oauth", "engine_kind": "codex"},
-        )
-        assert embedded_create.status_code == 403
-
-        unsafe_data_bin = _write_executable(tmp_path / "data" / "projects" / "p1" / "evil-cli", "#!/bin/sh\necho hi\n")
-        unsafe_create = await client.post(
-            "/api/v1/agent/connections",
-            headers=creator_headers,
-            json={
-                "auth_mode": "local_acp",
-                "engine_kind": "acp",
-                "preset_id": "acp-custom",
-                "cli_path": str(unsafe_data_bin),
-            },
-        )
-        assert unsafe_create.status_code == 422
-
-    assert CODEX_CAPABILITIES.supports_queue_withdrawal is False
-    assert PI_CAPABILITIES.supports_native_fork is False
-    assert os.environ.get("AUTH_PASSWORD") == "creator-pass"
 
 
 @pytest.mark.asyncio

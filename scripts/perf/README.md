@@ -27,7 +27,7 @@ uv run python -m scripts.perf.bench all --help
 | 同时在算最大份数 | 已登记计算探针的接口统计计算函数的并发数，其余接口统计在途请求数。 |
 | 排空时间 | 停止写入后等待在途请求完成的时间。达到上限时同时报告未完成请求。 |
 | 轻量请求 p95 | 视频 Range 请求（`media_range`）和鉴权请求（`auth_verify`）的高峰期耗时。 |
-| 启动迁移 | 合成项目从 v17 运行整条项目迁移链的耗时，以及迁移后带内容指纹的视频条目数。复用项目时沿用上次构建的数据。 |
+| 启动迁移 | 合成 v22 项目启动时激活逻辑版本历史的耗时，以及带内容指纹的视频条目数。复用项目时沿用上次构建的数据。 |
 | 热态读取媒体内容 | 热态打开项目详情时读取视频或音频内容的次数与字节数，排除仅读取 1 字节的可读性探测。 |
 
 `summary-<tag>.md` 汇总上述指标。`idle-<tag>.json` 保留各轮空闲耗时和最后一次热请求的计数。`peak-<tag>.json` 保留高峰期各接口的汇总、线程池采样和清单锁指标，并单列未被客户端放弃的请求 p95（`delivered_p95`）。高峰模拟按[基准代码](bench.py)中的实体变更及任务终态两批请求模拟客户端重拉，以[提交帮助函数](harness.py)暂存并提交合成视频。
@@ -45,7 +45,7 @@ uv run python -m scripts.perf.bench all --episodes 686 --distribution tail --ep 
 
 每个接口另起进程记录请求前 RSS、10 ms 采样峰值与进程高水位（KiB）。`--tracemalloc` 增加独立轮次，记录 Python 分配峰值（字节）。采样轮次独立于首开和空闲延迟统计。JSON 读次数按项目、脚本和历史文件的只读打开次数计。版本写锁累计等待统计模拟视频提交持锁入口。生产观测及部署环境见 [Spec #4044](https://github.com/ArcReel/ArcReel/issues/4044)。
 
-行为样本位于 [tests/fixtures/perf_before](../../tests/fixtures/perf_before)。运行 `uv run python -m pytest tests/integration/lib/project/test_perf_before.py tests/unit/lib/artifacts/test_json_history.py tests/integration/lib/artifacts/test_sqlite_history.py` 可检查工作流 v2 输出、旧项目升级、两种归档的导入及版本号分配。
+行为样本位于 [tests/fixtures/perf_before](../../tests/fixtures/perf_before)。运行 `uv run python -m pytest tests/integration/lib/project/test_perf_before.py tests/integration/lib/artifacts/test_sqlite_history.py` 可检查工作流 v2 输出、旧项目升级、两种归档的导入及版本号分配。
 
 [before 报告](before/)内的 `argv` 给出复跑命令。90 集使用默认的 240 秒高峰。300 集混合分布和 686 集尾集未完成分布使用 1 KiB 媒体、1 次热读和 8 秒高峰；前者覆盖五个接口，后者测量第 686 集单元列表，写入后的高峰重拉仍按写入集取数。300 集全完成与 stale 混合报告单测无参 `workflow-status`。各轮共用一台 4 核 Linux 主机，部分构建和测量时段重叠。比较时需同时查看请求数与排空时间，单样本 p95 等于本次耗时。
 

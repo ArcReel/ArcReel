@@ -76,7 +76,7 @@ from server.agent_runtime.wakeup_delivery import (
 
 if TYPE_CHECKING:
     from lib.db.models.agent_connection import AgentConnection
-    from server.routers.assistant import ImageAttachment
+    from server.routers.agent.assistant import ImageAttachment
 
 logger = logging.getLogger(__name__)
 

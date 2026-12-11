@@ -1,4 +1,4 @@
-import { episodeNumberFromTaskResource, stripScriptsPrefix } from "@/utils/task-target";
+import { episodeNumberFromTaskResource, stripScriptsPrefix } from "@/utils/tasks/task-target";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -7,7 +7,7 @@ import { errMsg } from "@/utils/async";
 import { parseItemIdEpisode } from "@/utils/episode-display";
 import { useAppStore } from "@/stores/app-store";
 import type { TaskItem, TaskProgress, TaskStats, TaskStatus } from "@/types";
-import { isTerminalStatus } from "@/types/task";
+import { isTerminalStatus } from "@/types/generation/task";
 
 const TASKS_PAGE_SIZE = 200;
 const LOOKUP_LIMIT = 200;

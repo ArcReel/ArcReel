@@ -315,7 +315,7 @@ Define:
 - Whether narration is needed;
 - Whether further editing in Jianying is needed.
 
-You can change the project language while the overview is being generated. Saving the overview preserves any language change you saved during generation.
+The project overview and episode plans use the language set for the project. If you leave it unset, both use the language of the source text. The first overview also detects and saves that language. Any language you choose while the overview is being generated takes precedence.
 
 ### Stage 2: Content Structure {#stage-content-structure}
 

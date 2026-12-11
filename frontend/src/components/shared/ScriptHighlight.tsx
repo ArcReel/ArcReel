@@ -1,7 +1,7 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { assetColor } from "@/components/canvas/reference/asset-colors";
+import { assetColor } from "@/utils/asset-colors";
 import {
   toScriptLines,
   type MentionLookup,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { API } from "@/api";
 import { useActiveResourceIds } from "@/stores/tasks-store";
 import type { CharacterDerivativeStatus } from "@/types";
+import { reportNonAbortError } from "@/utils/async";
 
 export function useCharacterDerivativeSheets(
   projectName: string,
@@ -21,8 +22,9 @@ export function useCharacterDerivativeSheets(
       .then((res) => {
         if (!controller.signal.aborted) setStatuses(res.derivatives ?? {});
       })
-      .catch(() => {
-        /* 读取失败（含被作废）保留上一次的状态，衍生的登记与写入不受影响 */
+      .catch((err: unknown) => {
+        // 读取失败（含被作废）保留上一次的状态，衍生的登记与写入不受影响
+        reportNonAbortError("character-derivative-sheets", err, controller.signal);
       });
     return () => controller.abort();
   }, [enabled, projectName, characterName, revision, activeCount, reloadToken]);

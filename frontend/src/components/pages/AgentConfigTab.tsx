@@ -5,9 +5,9 @@ import { Link } from "wouter";
 
 import { API } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
-import { AgentCliSection } from "@/components/agent/AgentCliSection";
+import { AgentCliSection } from "@/components/agent-settings/AgentCliSection";
 import { AgentSessionConfigBar } from "@/components/copilot/AgentSessionConfigBar";
-import { CredentialsSection } from "@/components/agent/CredentialsSection";
+import { CredentialsSection } from "@/components/agent-settings/CredentialsSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { PageShellFooter } from "@/components/shared/page-shell/PageShell";

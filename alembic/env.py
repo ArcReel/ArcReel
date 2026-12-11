@@ -9,12 +9,18 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic.util import CommandError
-from sqlalchemy import DateTime, String, pool
+from sqlalchemy import DateTime, String, event, pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from lib.db.base import Base
-from lib.db.engine import get_database_url
+from lib.db.engine import get_database_url, peek_sqlite_target_without_adoption
+from lib.db.migration_guard import (
+    UnsupportedDatabaseUpgradeError,
+    ensure_supported_migration_source,
+    ensure_supported_sqlite_file_readonly,
+    load_known_revisions,
+)
 from lib.db.models import register_models as register_db_models
 from lib.db.upgrade_source import SourceRecorder
 
@@ -54,13 +60,18 @@ def _compare_type(context, inspected_column, metadata_column, inspected_type, me
     return None
 
 
-def do_run_migrations(connection) -> None:
+def do_run_migrations(connection, known_revisions: frozenset[str]) -> None:
+    try:
+        ensure_supported_migration_source(connection, known_revisions)
+    except UnsupportedDatabaseUpgradeError as exc:
+        raise CommandError(str(exc)) from exc
     source = SourceRecorder(connection)
     context.configure(
         connection=connection,
         target_metadata=target_metadata,
         render_as_batch=True,
         transaction_per_migration=True,
+        transactional_ddl=True,
         compare_type=_compare_type,
         on_version_apply=source.after_step,
     )
@@ -68,20 +79,39 @@ def do_run_migrations(connection) -> None:
         context.run_migrations()
 
 
-async def run_async_migrations() -> None:
+async def run_async_migrations(known_revisions: frozenset[str]) -> None:
     """Run migrations using an async engine."""
-    url = config.attributes.get("database_url") or get_database_url()
+    explicit_url = config.attributes.get("database_url")
+    sqlite_target = peek_sqlite_target_without_adoption(explicit_url)
+    if sqlite_target is not None and not sqlite_target.is_memory and sqlite_target.path is not None:
+        try:
+            ensure_supported_sqlite_file_readonly(sqlite_target.path, known_revisions, wal_path=sqlite_target.wal_path)
+        except UnsupportedDatabaseUpgradeError as exc:
+            raise CommandError(str(exc)) from exc
+
+    url = explicit_url or get_database_url()
     connectable = create_async_engine(url, poolclass=pool.NullPool, hide_parameters=True)
+    if connectable.url.drivername.startswith("sqlite"):
 
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
+        @event.listens_for(connectable.sync_engine, "connect")
+        def _disable_sqlite_implicit_tx(dbapi_connection, _connection_record) -> None:
+            dbapi_connection.isolation_level = None
 
-    await connectable.dispose()
+        @event.listens_for(connectable.sync_engine, "begin")
+        def _emit_sqlite_begin(conn) -> None:
+            conn.exec_driver_sql("BEGIN")
+
+    try:
+        async with connectable.connect() as connection:
+            await connection.run_sync(do_run_migrations, known_revisions)
+    finally:
+        await connectable.dispose()
 
 
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode."""
-    asyncio.run(run_async_migrations())
+    known_revisions = load_known_revisions(config)
+    asyncio.run(run_async_migrations(known_revisions))
 
 
 if context.is_offline_mode():

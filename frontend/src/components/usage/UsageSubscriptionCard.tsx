@@ -6,8 +6,8 @@ import { API } from "@/api";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { formatDate } from "@/utils/date-format";
 import type { UsageSummary } from "@/types";
-import type { ConnectionLimitsEntry } from "@/types/agent-connection";
-import { costEntries, formatCurrencyAmount } from "@/utils/cost-format";
+import type { ConnectionLimitsEntry } from "@/types/agent/agent-connection";
+import { costEntries, formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatTokenAmount } from "./usage-record-format";
 
 const windowLabels = new Map([

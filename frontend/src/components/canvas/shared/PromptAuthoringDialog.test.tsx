@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { API, ApiRequestError } from "@/api";
-import { usePromptAuthoringStore } from "@/stores/prompt-authoring-store";
+import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { EpisodeScript, PromptOverwrite } from "@/types";
 import { PromptAuthoringHost } from "./PromptAuthoringDialog";
@@ -20,7 +20,7 @@ const SCRIPT = {
 };
 
 function openDialog(scope: "pending" | "current" | "custom" = "pending") {
-  usePromptAuthoringStore.getState().open({ projectName: "proj", episode: 1, scope });
+  useAppStore.getState().openPromptAuthoring({ projectName: "proj", episode: 1, scope });
   render(<PromptAuthoringHost projectName="proj" episode={1} script={SCRIPT} />);
 }
 
@@ -32,7 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   useProjectsStore.setState({ currentScripts: {} });
-  usePromptAuthoringStore.getState().close();
+  useAppStore.getState().closePromptAuthoring();
 });
 
 describe("编写提示词", () => {

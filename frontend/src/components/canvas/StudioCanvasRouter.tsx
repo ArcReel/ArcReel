@@ -1,5 +1,5 @@
 import { hasEpisodeDraft } from "@/utils/episode-display";
-import { stripScriptsPrefix } from "@/utils/task-target";
+import { stripScriptsPrefix } from "@/utils/tasks/task-target";
 import { useCallback, useRef } from "react";
 import { errMsg, voidPromise } from "@/utils/async";
 import { Route, Switch, Redirect, useRoute } from "wouter";

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
-import { catalogDisplayNames, type CatalogDisplayNames } from "@/utils/provider-models";
-import type { ModelCandidatesResponse, SystemConfigOptions } from "@/types/system";
-import type { CustomProviderInfo } from "@/types/custom-provider";
-import type { ProviderInfo } from "@/types/provider";
+import { catalogDisplayNames, type CatalogDisplayNames } from "@/utils/providers/provider-models";
+import type { ModelCandidatesResponse, SystemConfigOptions } from "@/types/system/system";
+import type { CustomProviderInfo } from "@/types/providers/custom-provider";
+import type { ProviderInfo } from "@/types/providers/provider";
 
 interface LocalizedSnapshot {
   language: string;

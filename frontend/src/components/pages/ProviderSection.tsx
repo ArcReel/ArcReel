@@ -6,7 +6,7 @@ import { providerSettingsPath } from "@/app-routes";
 import { useProviderCatalog } from "@/hooks/useProviderCatalog";
 import type { CatalogRefreshResult } from "@/hooks/useProviderCatalog";
 import { useAppStore } from "@/stores/app-store";
-import { ProviderIcon } from "@/components/shared/ProviderIcon";
+import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
 import { SecondaryRail, type SecondaryRailGroup } from "@/components/shared/master-detail/SecondaryRail";
 import { Button } from "@/components/ui/button";

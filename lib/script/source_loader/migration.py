@@ -106,6 +106,6 @@ def migrate_project_source_encoding_once(
             marker_dir.mkdir(exist_ok=True)
             (marker_dir / "migration_errors.log").write_text(f"FATAL: {exc}\n", encoding="utf-8")
             marker.touch()
-        except Exception:
-            pass
+        except OSError:
+            logger.warning("写入源文件编码迁移错误标记失败 project=%s", project_dir.name, exc_info=True)
         return {"error": str(exc)}

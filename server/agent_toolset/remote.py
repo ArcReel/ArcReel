@@ -31,7 +31,7 @@ from server.agent_toolset.declaration import (
     tool_description,
 )
 from server.agent_toolset.envelope import encode_outcome
-from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 PROJECT_PROPERTY: dict[str, Any] = {
     "type": "string",

@@ -6,7 +6,6 @@ import json
 import logging
 from pathlib import Path
 from typing import Any, ClassVar
-from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlsplit
 
 import httpx2
@@ -57,7 +56,7 @@ from lib.material.external_image_supply import (
 )
 from lib.material.storage import ObjectLocator
 from lib.project.project_manager import ProjectManager
-from server.routers import external_image_relay
+from server.routers.providers import external_image_relay
 from tests.fakes import (
     ark_video_routes,
     bind_session_factory,
@@ -369,18 +368,20 @@ async def test_grok_video_sdk_url_params_and_frozen_fetch(
         response=video_pb2.VideoResponse(video=video_pb2.GeneratedVideo(url="https://vidgen.x.ai/out.mp4", duration=5)),
     )
 
-    async def _fake_start(**kwargs: Any):
-        captured_kwargs.append(kwargs)
-        return deferred_pb2.StartDeferredResponse(request_id="req-grok-1")
+    class _FakeGrokVideoService:
+        async def start(self, **kwargs: Any):
+            captured_kwargs.append(kwargs)
+            return deferred_pb2.StartDeferredResponse(request_id="req-grok-1")
 
-    mock_client = MagicMock()
-    mock_client.video = MagicMock(
-        start=AsyncMock(side_effect=_fake_start),
-        get=AsyncMock(return_value=done_resp),
-    )
+        async def get(self, *_args: Any, **_kwargs: Any):
+            return done_resp
+
+    class _FakeGrokClient:
+        def __init__(self) -> None:
+            self.video = _FakeGrokVideoService()
 
     with (
-        captured_grok_clients("lib.backends.video_backends.grok", mock_client),
+        captured_grok_clients("lib.backends.video_backends.grok", _FakeGrokClient()),
         external_image_lease_context(
             holder_kind="task",
             holder_id="test-holder",
@@ -1414,17 +1415,18 @@ async def test_builtin_cross_attempt_lease(tmp_path, db_factory, channel, timed_
 
 @pytest.mark.parametrize("channel", ["http_video", "sdk_video", "image"])
 @pytest.mark.parametrize("mode", ["ambiguous", "downshift", "direct"])
-async def test_413_after_submit_attempt(tmp_path, channel, mode):
+async def test_413_after_submit_attempt(tmp_path, db_factory, channel, mode):
     from openai import APIStatusError
 
     from lib.backends.video_backends.openai import OpenAIVideoBackend
-    from lib.references.reference_compression import ReferenceSpec, RefRole
 
-    ref = tmp_path / "ref.png"
+    project_path = tmp_path / "proj_413"
+    project_path.mkdir(parents=True, exist_ok=True)
+    (project_path / "project.json").write_text(json.dumps({"name": "proj_413"}), encoding="utf-8")
+    ref = project_path / "ref.png"
     ref.write_bytes(PNG_BYTES)
     base = "https://upstream.test/v1" if channel == "sdk_video" else "https://upstream.test/api/v1"
     unsafe = []
-    levels = []
     with capture_http() as router, bounded_poll_clock():
         if channel == "image":
             backend = DashScopeImageBackend(api_key="fixture", base_url=base)
@@ -1445,7 +1447,7 @@ async def test_413_after_submit_attempt(tmp_path, channel, mode):
                 "created_at": 1,
             }
 
-        def generate(path):
+        def generate_direct(path):
             if channel == "image":
                 return backend.generate(
                     ImageGenerationRequest(
@@ -1463,10 +1465,6 @@ async def test_413_after_submit_attempt(tmp_path, channel, mode):
                     on_provider_resubmit_unsafe=lambda: unsafe.append(True),
                 )
             )
-
-        async def call(items):
-            levels.append(items[0].path)
-            return await generate(items[0].path)
 
         reject = httpx2.Response(413, json={"error": {"message": "payload too large"}})
         if mode == "downshift":
@@ -1490,19 +1488,31 @@ async def test_413_after_submit_attempt(tmp_path, channel, mode):
         post = router.post().mock(side_effect=replies)
         if mode == "direct":
             with pytest.raises((httpx2.HTTPStatusError, APIStatusError)):
-                await generate(ref)
+                await generate_direct(ref)
             if channel != "image":
                 assert unsafe == [True]
         else:
-            run = MediaGenerator(project_path=tmp_path)._run_with_reference_compression(
-                specs=[ReferenceSpec(ref, RefRole.FRAME)], provider_id=None, build_and_call=call
-            )
+            if channel == "image":
+                gen = MediaGenerator(project_path=project_path, image_backend=backend, image_provider_id="dashscope")
+                gen.ledger = Ledger(session_factory=db_factory)
+                run = gen.generate_image_async(
+                    prompt="cat", resource_type="storyboards", resource_id="E1S01", reference_images=[ref]
+                )
+            else:
+                provider_id = "dashscope" if channel == "http_video" else "openai"
+                gen = MediaGenerator(project_path=project_path, video_backend=backend, video_provider_id=provider_id)
+                gen.ledger = Ledger(session_factory=db_factory)
+                run = gen.generate_video_async(
+                    prompt="cat",
+                    resource_type="videos",
+                    resource_id="E1S01",
+                    start_image=str(ref),
+                    duration_seconds=8,
+                )
             if mode == "downshift":
-                await run
-                assert len(levels) == 2
-                assert (tmp_path / ("out.png" if channel == "image" else "out.mp4")).is_file()
+                out_path, *_ = await run
+                assert out_path.is_file()
             else:
                 with pytest.raises((httpx2.HTTPStatusError, APIStatusError)):
                     await run
-                assert len(levels) == 1
         assert post.call_count == 2

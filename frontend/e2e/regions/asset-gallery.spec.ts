@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { loadRecordedResponses, recordedKey } from "../support/recorded.ts";
 import { clearAgentOverlay, viewport, waitForEntrance } from "../support/region-helpers.ts";
@@ -461,4 +463,4 @@ defineRegionScenarios("资产画廊", [
       await expect(viewer.getByRole("button", { name: "下一个" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "asset-gallery.spec.ts" });

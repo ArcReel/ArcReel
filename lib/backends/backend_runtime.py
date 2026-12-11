@@ -11,7 +11,6 @@ import base64
 import io
 import logging
 import re
-import subprocess
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,7 +39,7 @@ from lib.backends.image_errors import ImageCapabilityError
 from lib.backends.input_limits import reference_image_name
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_noninterruptible_async
-from lib.infra.ffmpeg import FfmpegUnavailableError, ffmpeg_executable
+from lib.infra.heif import HEIF_MIME_TYPES, decode_heif_dimensions
 from lib.infra.logging_utils import redact_diagnostic_text, sanitize_diagnostic_payload
 from lib.infra.mp4_faststart import FASTSTART_SUFFIXES, ensure_faststart
 from lib.infra.retry import (
@@ -998,38 +997,18 @@ def _read_reference_image(path: Path) -> ReferenceImageData:
         raise ValueError("expected an image file")
     content = path.read_bytes()
     mime = image_mime_from_bytes(content)
-    if mime in {"image/heic", "image/heif"}:
-        frame = subprocess.run(
-            [
-                ffmpeg_executable(),
-                "-v",
-                "error",
-                "-xerror",
-                "-i",
-                "pipe:0",
-                "-map",
-                "0:v:0",
-                "-f",
-                "framemd5",
-                "pipe:1",
-            ],
-            input=content,
-            capture_output=True,
-            check=True,
-            timeout=30,
-        )
-        if not any(line and not line.startswith(b"#") for line in frame.stdout.splitlines()):
-            raise ValueError("image contains no frame")
-    else:
-        try:
-            with Image.open(io.BytesIO(content)) as image:
+    if mime is not None and mime in HEIF_MIME_TYPES:
+        decode_heif_dimensions(content)
+        return ReferenceImageData(path, content, mime)
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.load()
+            for frame_index in range(1, getattr(image, "n_frames", 1)):
+                image.seek(frame_index)
                 image.load()
-                for frame_index in range(1, getattr(image, "n_frames", 1)):
-                    image.seek(frame_index)
-                    image.load()
-                mime = Image.MIME.get(image.format or "") or mime
-        except Exception as exc:
-            raise ValueError("invalid reference image") from exc
+            mime = Image.MIME.get(image.format or "") or mime
+    except Exception as exc:
+        raise ValueError("invalid reference image") from exc
     return ReferenceImageData(path, content, mime or "application/octet-stream")
 
 
@@ -1045,14 +1024,7 @@ def _read_image_slots(
         path = Path(raw or "")
         try:
             images.append(_read_reference_image(path))
-        except (
-            OSError,
-            ValueError,
-            SyntaxError,
-            Image.DecompressionBombError,
-            FfmpegUnavailableError,
-            subprocess.SubprocessError,
-        ):
+        except OSError, ValueError, SyntaxError, Image.DecompressionBombError:
             failed.setdefault(code, []).append(reference_image_name(path) or f"#{index}")
     if failed:
         code = next(iter(failed))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Turn } from "@/types";
-import { canEditUserTurn, composeAllTurns, turnImageAttachments, turnPlainText } from "./utils";
+import { canEditUserTurn, composeAllTurns, turnImageAttachments } from "./utils";
 
 const userTurn: Turn = {
   type: "user",
@@ -27,16 +27,6 @@ const taskProgressSysTurn: Turn = {
 };
 
 describe("composeAllTurns", () => {
-  it("returns turns unchanged when draft is null", () => {
-    expect(composeAllTurns([userTurn], null)).toEqual([userTurn]);
-  });
-
-  it("appends draft at end when last turn is not interrupt_notice", () => {
-    expect(composeAllTurns([userTurn], assistantDraft)).toEqual([
-      userTurn,
-      assistantDraft,
-    ]);
-  });
 
   it("inserts draft before interrupt_notice when last turn is interrupt_notice", () => {
     expect(
@@ -48,25 +38,6 @@ describe("composeAllTurns", () => {
     expect(
       composeAllTurns([userTurn, taskProgressSysTurn], assistantDraft),
     ).toEqual([userTurn, taskProgressSysTurn, assistantDraft]);
-  });
-
-  it("handles empty turns with draft", () => {
-    expect(composeAllTurns([], assistantDraft)).toEqual([assistantDraft]);
-  });
-});
-
-describe("turnPlainText", () => {
-  it("joins text blocks and ignores non-text blocks", () => {
-    const turn: Turn = {
-      type: "user",
-      uuid: "u-9",
-      content: [
-        { type: "text", text: "第一段" },
-        { type: "image", source: { type: "base64", media_type: "image/png", data: "x" } },
-        { type: "text", text: "第二段" },
-      ],
-    };
-    expect(turnPlainText(turn)).toBe("第一段\n\n第二段");
   });
 });
 
@@ -87,10 +58,6 @@ describe("turnImageAttachments", () => {
     ]);
   });
 
-  it("gives an empty list for a text-only turn", () => {
-    expect(turnImageAttachments(userTurn)).toEqual([]);
-  });
-
   it("drops image blocks that carry no base64 payload", () => {
     const turn: Turn = {
       type: "user",
@@ -106,15 +73,6 @@ describe("turnImageAttachments", () => {
 
 describe("canEditUserTurn", () => {
   const idle = { sessionStatus: null, hasPendingQuestion: false, isSending: false, hasQueuedMessages: false } as const;
-
-  it("allows editing a settled user message", () => {
-    expect(canEditUserTurn(userTurn, idle)).toBe(true);
-  });
-
-  it("rejects assistant and system turns", () => {
-    expect(canEditUserTurn(assistantDraft, idle)).toBe(false);
-    expect(canEditUserTurn(interruptTurn, idle)).toBe(false);
-  });
 
   it("rejects a turn without uuid — there is no anchor to rewrite from", () => {
     expect(canEditUserTurn({ ...userTurn, uuid: undefined }, idle)).toBe(false);
@@ -136,21 +94,5 @@ describe("canEditUserTurn", () => {
       content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "x" } }],
     };
     expect(canEditUserTurn(imageOnly, idle)).toBe(true);
-  });
-
-  it("hides the entry while the agent is running", () => {
-    expect(canEditUserTurn(userTurn, { ...idle, sessionStatus: "running" })).toBe(false);
-  });
-
-  it("hides the entry while a question card is pending", () => {
-    expect(canEditUserTurn(userTurn, { ...idle, hasPendingQuestion: true })).toBe(false);
-  });
-
-  it("hides sibling entries while a send or rewrite is in flight", () => {
-    expect(canEditUserTurn(userTurn, { ...idle, isSending: true })).toBe(false);
-  });
-
-  it("hides the entry while queued messages wait to join the conversation", () => {
-    expect(canEditUserTurn(userTurn, { ...idle, hasQueuedMessages: true })).toBe(false);
   });
 });

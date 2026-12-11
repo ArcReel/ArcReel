@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { UsageSummary } from "@/types";
-import { formatCurrencyAmount } from "@/utils/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { formatCalendarDay, formatCount, formatRatio } from "./usage-record-format";
 
 const DASH = "—";

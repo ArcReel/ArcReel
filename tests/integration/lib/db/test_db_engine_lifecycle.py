@@ -31,8 +31,8 @@ from lib.db import (
 )
 from lib.db.engine import register_sqlite_functions
 from lib.infra.api_errors import NotFoundError
-from lib.infra.app_data_dir import reset_for_tests
-from server.error_handlers import register_error_handlers
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
+from server.http.error_handlers import register_error_handlers
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -171,7 +171,7 @@ async def test_default_access_guard_blocks_unbound_access_without_blocking_url_r
     data_root.mkdir()
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(data_root))
 
     def _guard(caller: str) -> None:
         raise _UnboundGuardTriggered(caller)
@@ -218,7 +218,7 @@ async def test_init_db_adopts_legacy_sqlite_and_warms_default_engine_without_blo
 
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(data_root))
 
     previous_guard = set_default_database_access_guard(None)
     await close_db()

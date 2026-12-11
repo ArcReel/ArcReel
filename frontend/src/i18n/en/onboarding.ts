@@ -9,7 +9,7 @@ export default {
   'settings_providers_title': 'Configure providers',
   'settings_providers_body': 'Text, image, video, and audio models all come from the providers here. Configure at least one provider: enter its key, then click "Test" to confirm it works.',
   'settings_agent_title': 'Configure [[brand]] Agent',
-  'settings_agent_body': '[[brand]] Agent can carry out every production task in [[brand]]. Add an agent connection here using a subscription account or an upstream API key.',
+  'settings_agent_body': '[[brand]] Agent can carry out every production task in [[brand]]. Supported text models enabled under Providers are available to the Agent directly; manage agent CLIs, official OAuth subscriptions or local ACP direct connections, and new-session defaults here.',
   'lobby_demo_title': 'Demo project',
   'lobby_demo_body': 'Click the card to open the demo project and see the production interface.',
   'workbench_overview_title': 'Project overview',

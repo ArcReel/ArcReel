@@ -24,7 +24,12 @@ from server.agent_runtime.usage_extraction import RequestTokens, request_tokens
 
 
 def _non_negative_int(value: object) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        if not math.isfinite(value):
+            return None
+    except OverflowError:
         return None
     if value < 0:
         return None
@@ -39,11 +44,17 @@ def _positive_int(value: object) -> int | None:
 
 
 def _non_negative_float(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    if value < 0:
+    try:
+        if not math.isfinite(value):
+            return None
+        result = float(value)
+    except OverflowError:
         return None
-    return float(value)
+    if result < 0:
+        return None
+    return result
 
 
 def snapshot_from_sdk_context_usage(

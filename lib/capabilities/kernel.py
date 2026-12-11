@@ -339,12 +339,13 @@ def _compose(endpoint: Endpoint, facts: Values, overrides: Values, slots: frozen
             values["reference_audio_mode"] = overrides.get(
                 "reference_audio_mode", "direct" if facts.get("reference_audio") or endpoint.binding_owned else "none"
             )
-        if not facts.get("reference_audio") and not endpoint.binding_owned:
-            if "max_reference_audio_count" not in overrides:
-                values["max_reference_audio_count"] = 0
-            if "max_reference_audio_total_seconds" not in overrides:
-                values["max_reference_audio_total_seconds"] = None
-        if "reference_audio" not in slots:
+        if (
+            not facts.get("reference_audio")
+            and not endpoint.binding_owned
+            and "max_reference_audio_count" not in overrides
+        ):
+            values["max_reference_audio_count"] = 0
+        if values["reference_audio_mode"] == "none":
             values["max_reference_audio_total_seconds"] = None
         if isinstance(endpoint.duration, FixedDuration):
             values["durations"] = ()

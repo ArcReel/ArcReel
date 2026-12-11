@@ -23,7 +23,7 @@ env/
 .DS_Store
 Thumbs.db
 
-projects
+/projects/
 
 # Legacy runtime locations outside the data root; startup moves their contents into the data root
 logs/

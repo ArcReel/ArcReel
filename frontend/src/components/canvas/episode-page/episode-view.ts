@@ -1,7 +1,7 @@
 import { hasEpisodeDraft } from "@/utils/episode-display";
 import { EPISODE_VIEW_EDIT, EPISODE_VIEW_PARAM } from "@/app-routes";
 import type { EpisodeMeta, ProjectData } from "@/types";
-import type { EpisodeScript } from "@/types/script";
+import type { EpisodeScript } from "@/types/projects/script";
 import type { GenerationRoute } from "@/utils/generation-mode";
 
 export const EPISODE_VIEWS = ["setting", "plan", "grid", "board", EPISODE_VIEW_EDIT] as const;

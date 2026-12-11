@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { loadRecordedResponses, recordedKey } from "../support/recorded.ts";
 import { clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
@@ -513,4 +515,4 @@ defineRegionScenarios("资产详情 Sheet", [
       await expect(row.getByRole("textbox", { name: "「夜行装」的外观变化" })).toBeVisible();
     },
   },
-]);
+], { spec: "asset-editor.spec.ts" });

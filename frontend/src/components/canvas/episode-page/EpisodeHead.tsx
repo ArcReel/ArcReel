@@ -15,7 +15,7 @@ import { InfoTip, InfoTipContent, InfoTipTrigger } from "@/components/ui/info-ti
 import { useEpisodeLedger } from "@/hooks/useEpisodeLedger";
 import { useCostStore } from "@/stores/cost-store";
 import type { EpisodeCost, EpisodeMeta } from "@/types";
-import { currentScriptBreakdown, formatCost, totalBreakdown } from "@/utils/cost-format";
+import { currentScriptBreakdown, formatCost, totalBreakdown } from "@/utils/providers/cost-format";
 import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
 import { itemCountKey, type GenerationRoute } from "@/utils/generation-mode";
 

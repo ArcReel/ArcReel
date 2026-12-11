@@ -22,8 +22,8 @@ from arcreel_catalog_core import (
     dump_entry,
     parse_entry,
 )
+from lib.capabilities.duration_input import duration_input_limit_error
 from lib.catalog import query as catalog
-from lib.catalog.reload_order import LatestReadWins
 from lib.db.repositories.catalog_user_entry_repo import CatalogUserEntryRepository
 
 logger = logging.getLogger(__name__)
@@ -66,14 +66,12 @@ async def load_user_entries(session: AsyncSession) -> UserEntries:
     return UserEntries(entries, frozenset(created))
 
 
-_RELOADS = LatestReadWins()
-
-
 async def reload_user_entries(session: AsyncSession) -> None:
     """从用户条目表装入用户副本，交给目录查询。应用启动时与每次写入提交之后调用；并发时按开始读的先后生效。"""
-    await _RELOADS.reload(
+    runtime = catalog.get_catalog_runtime()
+    await runtime.user_entries_reloads.reload(
         lambda: load_user_entries(session),
-        lambda loaded: catalog.install_user_entries(loaded.entries, loaded.created),
+        lambda loaded: runtime.install_user_entries(loaded.entries, loaded.created),
     )
 
 
@@ -82,6 +80,11 @@ class _Unset(Enum):
 
 
 UNSET: Final = _Unset.UNSET
+
+
+def _check_duration_input(facts: Mapping[str, object]) -> None:
+    if error := duration_input_limit_error(facts):
+        raise EntryEditRejected("duration_input_limit", **error)
 
 
 def edited_entry(
@@ -100,6 +103,7 @@ def edited_entry(
     if display_name is not None:
         raw["display_name"] = display_name.strip()
     if facts is not None:
+        _check_duration_input(facts)
         raw["facts"] = {**cast("dict[str, object]", raw["facts"]), **facts}
     if price is None:
         raw.pop("price", None)
@@ -137,6 +141,7 @@ def new_entry(
         raise EntryEditRejected("catalog_entry_invalid", field="maker")
     if not name:
         raise EntryEditRejected("catalog_entry_invalid", field="name")
+    _check_duration_input(facts or {})
     raw: dict[str, object] = {
         "maker": maker,
         "name": name,

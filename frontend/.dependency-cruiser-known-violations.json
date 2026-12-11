@@ -1,0 +1,137 @@
+[
+  {
+    "type": "reachability",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/canvas/shared/refreshAfterWrite.ts",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/canvas/shared/refreshAfterWrite.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/shared/edit-unit/edit-unit-retention.ts",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/edit-unit-retention.ts",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/shared/edit-unit/LeaveGuard.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/ui/alert-dialog.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "reachability",
+    "from": "src/hooks/useScriptReviewDraft.ts",
+    "to": "src/components/ui/button.tsx",
+    "rule": {
+      "severity": "error",
+      "name": "hooks-stores-no-components"
+    },
+    "via": [
+      {
+        "name": "src/components/shared/edit-unit/LeaveGuard.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/alert-dialog.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/components/ui/button.tsx",
+        "dependencyTypes": [
+          "aliased",
+          "aliased-tsconfig",
+          "aliased-tsconfig-paths",
+          "local",
+          "import"
+        ]
+      }
+    ]
+  }
+]

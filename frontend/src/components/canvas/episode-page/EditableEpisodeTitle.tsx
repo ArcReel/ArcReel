@@ -5,6 +5,7 @@ import { Check, Pencil, X } from "lucide-react";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isAbortError } from "@/utils/async";
 
 interface EditableEpisodeTitleProps {
   title: string;
@@ -49,8 +50,9 @@ export function EditableEpisodeTitle({ title, placeholder, onSave, canEdit }: Ed
     try {
       await onSave(trimmed);
       setIsEditing(false);
-    } catch {
-      // 失败保持编辑态，错误提示由调用方 toast
+    } catch (err) {
+      // 失败保持编辑态，错误提示已由调用方 toast
+      if (!isAbortError(err)) console.debug("[editable-episode-title] save rejected", err);
     } finally {
       setSaving(false);
     }

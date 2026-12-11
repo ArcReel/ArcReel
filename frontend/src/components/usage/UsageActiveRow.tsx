@@ -3,13 +3,13 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import type { TaskItem } from "@/types";
-import { TaskElapsedReadout } from "@/components/shared/TaskElapsedReadout";
-import { TextTaskLongWaitHint, TextTaskPhaseLabel } from "@/components/shared/TextTaskProgress";
+import { TaskElapsedReadout } from "@/components/shared/task-status/TaskElapsedReadout";
+import { TextTaskLongWaitHint, TextTaskPhaseLabel } from "@/components/shared/task-status/TextTaskProgress";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { useNowTick } from "@/hooks/useNowTick";
 import { useTasksStore } from "@/stores/tasks-store";
-import { isTextTask } from "@/utils/text-task-progress";
+import { isTextTask } from "@/utils/tasks/text-task-progress";
 import { TargetLabel } from "./RecordRow";
 import { MEDIA_META, elapsedSince } from "./usage-record-format";
 import type { UsageRecordView } from "./usage-record-view";

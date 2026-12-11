@@ -39,3 +39,6 @@ export function getDocsUrl(language: string | undefined, baseUrl: string = BRAND
   return `${base}/en/`;
 }
 
+export function getDocsPageUrl(language: string | undefined, pagePath: string): string {
+  return `${getDocsUrl(language)}${pagePath.replace(/^\/+/, "")}`;
+}

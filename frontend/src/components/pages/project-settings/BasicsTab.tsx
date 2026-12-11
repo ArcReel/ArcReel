@@ -2,13 +2,13 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
-import { DurationTierPicker } from "@/components/shared/DurationTierPicker";
-import { EpisodeTargetDurationField } from "@/components/shared/EpisodeTargetDurationField";
-import { RouteLockBadge } from "@/components/shared/GenerationRouteCards";
-import { ROUTE_META } from "@/components/shared/generation-route-meta";
-import { GridStoryboardBar } from "@/components/shared/GridStoryboardBar";
+import { DurationTierPicker } from "@/components/shared/model-config/DurationTierPicker";
+import { EpisodeTargetDurationField } from "@/components/shared/model-config/EpisodeTargetDurationField";
+import { RouteLockBadge } from "@/components/shared/model-config/GenerationRouteCards";
+import { ROUTE_META } from "@/components/shared/model-config/generation-route-meta";
+import { GridStoryboardBar } from "@/components/shared/model-config/GridStoryboardBar";
 import { InlineWarning } from "@/components/shared/InlineWarning";
-import { SpeechRateField } from "@/components/shared/SpeechRateField";
+import { SpeechRateField } from "@/components/shared/model-config/SpeechRateField";
 
 import { gridToggleVisible, type ProjectFacts, type ProjectSettingsForm } from "./project-settings-form";
 import { SettingsBlock, TabHeader } from "./SettingsBlock";

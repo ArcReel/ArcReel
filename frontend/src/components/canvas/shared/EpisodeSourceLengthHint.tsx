@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { API } from "@/api";
 import { episodesViewPath } from "@/components/canvas/episodes/episodes-view-model";
-import { episodeSourceCharCount, LONG_EPISODE_SOURCE_THRESHOLD } from "@/utils/text-task-progress";
+import { episodeSourceCharCount, LONG_EPISODE_SOURCE_THRESHOLD } from "@/utils/tasks/text-task-progress";
 
 export function EpisodeSourceLengthHint({ episode, count }: { episode: number; count: number }) {
   const { t, i18n } = useTranslation("dashboard");

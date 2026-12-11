@@ -8,18 +8,18 @@ import type { ModelSettingEntry } from "@/types";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { DEFAULT_TEMPLATE_ID, warmStyleThumbnails } from "@/data/style-templates";
-import { errMsg, voidCall, voidPromise } from "@/utils/async";
-import { styleUploadFailureReason } from "@/utils/style-upload-error";
+import { errMsg, fallbackOnNonAbort, voidCall, voidPromise } from "@/utils/async";
+import { styleUploadFailureReason } from "@/utils/projects/style-upload-error";
 import { formatNameList } from "@/utils/list-format";
-import { catalogDisplayNames, catalogDurations } from "@/utils/provider-models";
+import { catalogDisplayNames, catalogDurations } from "@/utils/providers/provider-models";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { isValidEpisodeTargetDuration } from "@/components/shared/episode-target-duration";
-import { isValidSpeechRate } from "@/components/shared/speech-rate";
-import { executingImageModel, executingVideoModel } from "@/components/shared/model-layers";
-import type { ModelConfigValue } from "@/components/shared/ModelConfigSection";
-import { narrationDeliveryProblem, type NarrationDeliveryValue } from "@/components/shared/narration-delivery";
-import type { StylePickerValue } from "@/components/shared/StylePicker";
+import { isValidEpisodeTargetDuration } from "@/components/shared/model-config/episode-target-duration";
+import { isValidSpeechRate } from "@/components/shared/model-config/speech-rate";
+import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
+import type { ModelConfigValue } from "@/components/shared/model-config/ModelConfigSection";
+import { narrationDeliveryProblem, type NarrationDeliveryValue } from "@/components/shared/model-config/narration-delivery";
+import type { StylePickerValue } from "@/components/shared/model-config/StylePicker";
 import { WizardStepBasics, type WizardBasicsValue } from "./create-project/WizardStepBasics";
 import { INHERITED_MODELS } from "./create-project/inherited-models";
 import {
@@ -34,8 +34,8 @@ async function loadGenerationData(signal: AbortSignal) {
     API.getSystemConfig({ signal }),
     API.getProviders({ signal }),
     API.listCustomProviders({ signal }),
-    API.getNarrationDefaults({ signal }).catch(() => null),
-    API.getAutoBackends({ signal }).catch(() => null),
+    API.getNarrationDefaults({ signal }).catch(fallbackOnNonAbort("create-project:narration-defaults", null, signal)),
+    API.getAutoBackends({ signal }).catch(fallbackOnNonAbort("create-project:auto-backends", null, signal)),
   ]);
   const catalogNames = catalogDisplayNames(providersRes.providers, customRes.providers);
   const data: WizardGenerationData = {

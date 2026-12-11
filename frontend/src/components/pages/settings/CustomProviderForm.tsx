@@ -24,7 +24,6 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAppStore } from "@/stores/app-store";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
   BillingMode,
@@ -35,10 +34,10 @@ import type {
   FetchProviderModelsResponse,
   ProviderMultiplierInfo,
 } from "@/types";
-import { errMsg, voidCall } from "@/utils/async";
+import { errMsg, reportNonAbortError, voidCall } from "@/utils/async";
 import { DurationParseError } from "@/utils/duration_format";
 import { formatNameList } from "@/utils/list-format";
-import { parseMultiplier } from "@/utils/multiplier";
+import { parseMultiplier } from "@/utils/providers/multiplier";
 import { ConnectivityDiagnosticCard } from "./ConnectivityDiagnosticCard";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { ModelTable } from "./CustomProviderModelTable";
@@ -208,7 +207,8 @@ export function CustomProviderForm({
         let updated: CustomProviderInfo | undefined;
         try {
           updated = await API.getCustomProvider(existing.id);
-        } catch {
+        } catch (err) {
+          reportNonAbortError("custom-provider:reload", err);
           updated = undefined;
         }
         setSavedMultiplier(multiplierInfo);
@@ -238,7 +238,7 @@ export function CustomProviderForm({
         models: payloadModels,
         ...workers,
       });
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       if (multiplier != null && multiplier !== newProviderDefaultMultiplier(isComfyuiProtocol(discoveryFormat))) {
         try {
           await API.setProviderMultiplier(customProviderKey(created.id), multiplier);
@@ -466,8 +466,9 @@ export function CustomProviderForm({
             ),
           );
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           // 拉不到时不提示：联动提示是辅助信息，缺失好过误报。
+          reportNonAbortError("custom-provider:auth-free-endpoints", err, controller.signal);
         }),
     );
     return () => controller.abort();
@@ -484,7 +485,10 @@ export function CustomProviderForm({
     voidCall(
       API.getCustomProvider(existing.id)
         .then((updated) => onSaved(updated))
-        .catch(() => onSaved()),
+        .catch((err: unknown) => {
+          reportNonAbortError("custom-provider:refresh-after-model-change", err);
+          onSaved();
+        }),
     );
   }, [existing, onSaved]);
 
@@ -498,7 +502,7 @@ export function CustomProviderForm({
     setDeleteError(null);
     try {
       await API.deleteCustomProvider(existing.id);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       deletedRef.current = true;
       setConfirmDelete(false);
       onDeleted?.();

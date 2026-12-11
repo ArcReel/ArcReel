@@ -18,12 +18,12 @@ from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import DriverRegistry
 from server.agent_runtime.drivers.acp import AcpEngineDriver
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
-from server.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
-from server.error_handlers import register_error_handlers
-from server.routers.agent_cli import get_cli_manager
-from server.routers.agent_cli import router as agent_cli_router
-from server.routers.agent_config import get_driver_registry
-from server.routers.agent_config import router as agent_config_router
+from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
+from server.http.error_handlers import register_error_handlers
+from server.routers.agent.agent_cli import get_cli_manager
+from server.routers.agent.agent_cli import router as agent_cli_router
+from server.routers.agent.agent_config import get_driver_registry
+from server.routers.agent.agent_config import router as agent_config_router
 
 
 @pytest.fixture(autouse=True)

@@ -1,5 +1,5 @@
 import type { Character, CharacterDerivative, ProjectData } from "@/types";
-import type { AssetKind } from "@/types/reference-video";
+import type { AssetKind } from "@/types/generation/reference-video";
 
 export const MENTION_RE = /(?<!\w)@(?:\[([^\]\r\n]+)\]|([\w\u4e00-\u9fff]+))/g;
 

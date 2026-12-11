@@ -91,11 +91,6 @@ class DataRootLayout:
         return self.root / "arcreel.db"
 
     @property
-    def system_config_json_path(self) -> Path:
-        """旧版系统配置文件，只作一次性导入源。"""
-        return self.root / ".system_config.json"
-
-    @property
     def log_dir(self) -> Path:
         """文件日志目录。"""
         return self.root / "logs"

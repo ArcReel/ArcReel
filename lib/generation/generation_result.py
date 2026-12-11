@@ -232,10 +232,15 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "image_reference_image_format_unsupported": GenerationAction.FIX_INPUT,
     "image_reference_images_exceeded": GenerationAction.FIX_INPUT,
     "image_reference_images_total_size_exceeded": GenerationAction.FIX_INPUT,
+    "image_reference_image_size_exceeded": GenerationAction.FIX_INPUT,
+    "image_reference_image_too_small": GenerationAction.FIX_INPUT,
     "video_reference_images_exceeded": GenerationAction.FIX_INPUT,
+    "video_image_constraints_invalid": GenerationAction.FIX_INPUT,
     "video_start_image_dimensions_exceeded": GenerationAction.FIX_INPUT,
     "video_start_image_format_unsupported": GenerationAction.FIX_INPUT,
     "video_start_image_too_large": GenerationAction.FIX_INPUT,
+    "audio_duration_out_of_range": GenerationAction.FIX_INPUT,
+    "upload_too_large": GenerationAction.FIX_INPUT,
     "video_reference_audio_duration_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_audio_exceeded": GenerationAction.FIX_INPUT,
     "video_reference_audio_format_unsupported": GenerationAction.FIX_INPUT,
@@ -733,7 +738,9 @@ def provider_checkpoint_from_task(task: Mapping[str, Any] | None) -> ProviderChe
     provider_job_id = task.get("provider_job_id")
     provider_id = task.get("provider_id")
     submitted = bool(provider_job_id)
-    if not submitted and provider_id is None and not task.get("execution_checkpoint_json"):
+    raw_checkpoint = task.get("execution_checkpoint_json")
+    has_checkpoint = raw_checkpoint not in (None, "")
+    if not submitted and provider_id is None and not has_checkpoint:
         return None
     return ProviderCheckpoint(
         submitted=submitted,

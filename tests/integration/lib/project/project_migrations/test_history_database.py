@@ -5,80 +5,17 @@ from zipfile import ZipFile
 import pytest
 
 from lib.artifacts.sqlite_history import SQLiteHistory
+from lib.project import history_activation
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migration_report import load_migration_report
-from lib.project.project_migrations import v20_to_v21_retired_drafts as step
+from lib.project.project_migration_failure import MIGRATION_FAILURE_FILENAME, UnsupportedProjectSchemaError
+from lib.project.project_migration_report import (
+    MigrationAdjustment,
+    load_migration_report,
+    visible_migration_report,
+)
 from lib.project.project_migrations.runner import migrate_project_dir, run_project_migrations
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.services.project.project_archive import ProjectArchiveService, ProjectArchiveValidationError
-
-
-def test_history_is_verified_and_installed_before_the_schema_commit(tmp_path, monkeypatch):
-    project = tmp_path / "project.json"
-    project.write_text('{"schema_version":20,"metadata":{"updated_at":"2020-06-01"}}')
-    store = SQLiteHistory(tmp_path)
-    store.path.parent.mkdir()
-    store.path.write_bytes(b"pre-existing database")
-    source = store.path.with_name("versions.json")
-    records = {
-        "videos": {
-            "E1S1": {
-                "current_version": 1,
-                "extension": {"value": 2},
-                "versions": [
-                    {"version": 3, "file": "versions/videos/missing.mp4"},
-                    {"version": 1, "proof": "original"},
-                ],
-            }
-        },
-        "audio": {},
-    }
-    source.write_text(json.dumps(records))
-    write = step.atomic_write_json
-
-    def interrupt(path, payload):
-        if path == project:
-            assert store.snapshot() == records
-            assert not source.exists()
-            raise RuntimeError("before schema commit")
-        write(path, payload)
-
-    with monkeypatch.context() as fault:
-        fault.setattr(step, "atomic_write_json", interrupt)
-        with pytest.raises(RuntimeError, match="before schema commit"):
-            migrate_project_dir(tmp_path)
-    assert json.loads(project.read_bytes())["schema_version"] == 20
-    assert migrate_project_dir(tmp_path)
-    assert json.loads(project.read_bytes()) == {
-        "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-        "metadata": {"updated_at": "2020-06-01"},
-    }
-    assert store.snapshot() == records
-    report = load_migration_report(tmp_path)
-    assert report is not None
-    kept = next(item.backup for item in report.adjusted if item.code == "history_conflict_preserved")
-    assert kept
-    assert (tmp_path / kept).read_bytes() == b"pre-existing database"
-    assert [json.loads(p.read_bytes()) for p in source.parent.glob("versions.json.bak.v20-*")] == [records]
-
-
-@pytest.mark.parametrize("payload", [None, "{}", "null", "{"])
-def test_empty_absent_and_corrupt_legacy_history(tmp_path: Path, payload):
-    (tmp_path / "project.json").write_text('{"schema_version":20}')
-    store = SQLiteHistory(tmp_path)
-    store.path.parent.mkdir()
-    source = store.path.with_name("versions.json")
-    if payload is not None:
-        source.write_text(payload)
-    if payload in {"null", "{"}:
-        with pytest.raises(ValueError, match=r"invalid version history|Expecting property name"):
-            migrate_project_dir(tmp_path)
-        assert not store.path.exists()
-        assert json.loads((tmp_path / "project.json").read_bytes())["schema_version"] == 20
-        source.write_text("{}")
-    assert migrate_project_dir(tmp_path)
-    assert store.snapshot() == {}
-    assert bool(list(source.parent.glob("versions.json.bak.v20-*"))) == (payload is not None)
 
 
 @pytest.mark.parametrize(
@@ -94,7 +31,10 @@ def test_empty_absent_and_corrupt_legacy_history(tmp_path: Path, payload):
 def test_current_archive_requires_valid_exchange_history(tmp_path, history):
     archive = tmp_path / "broken.zip"
     with ZipFile(archive, "w") as output:
-        output.writestr("demo/project.json", '{"schema_version":21,"content_mode":"drama"}')
+        output.writestr(
+            "demo/project.json",
+            json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION, "content_mode": "drama"}),
+        )
         if history is not None:
             output.writestr("demo/versions/versions.json", history)
     projects = ProjectManager(tmp_path / "target")
@@ -104,11 +44,10 @@ def test_current_archive_requires_valid_exchange_history(tmp_path, history):
     assert projects.list_projects() == []
 
 
-@pytest.mark.parametrize("schema_version", [21, 22])
-def test_sqlite_archive_rejects_malformed_unknown_bucket(tmp_path, schema_version):
+def test_sqlite_archive_rejects_malformed_unknown_bucket(tmp_path):
     source = ProjectManager(tmp_path / "source")
     source.create_project("demo")
-    project = source.create_project_metadata("demo") | {"schema_version": schema_version}
+    project = source.create_project_metadata("demo") | {"schema_version": CURRENT_PROJECT_SCHEMA_VERSION}
     archive = tmp_path / "broken.zip"
     with ZipFile(archive, "w") as output:
         output.writestr("demo/project.json", json.dumps(project))
@@ -135,7 +74,7 @@ def test_current_native_project_prefers_its_database_and_retires_conflicting_exc
         raise OSError("report unavailable")
 
     with monkeypatch.context() as fault:
-        fault.setattr(step, "extend_migration_report", report_unavailable)
+        fault.setattr(history_activation, "extend_migration_report", report_unavailable)
         with pytest.raises(OSError, match="report unavailable"):
             migrate_project_dir(tmp_path)
     assert json.loads(source.read_bytes()) == {"audio": {}}
@@ -159,11 +98,14 @@ def test_future_schema_project_is_not_mutated_by_startup_or_archive_import(tmp_p
     exchange = project_dir / "versions" / "versions.json"
     exchange.write_text('{"videos":{}}')
 
-    assert migrate_project_dir(project_dir) is False
+    with pytest.raises(UnsupportedProjectSchemaError) as excinfo:
+        migrate_project_dir(project_dir)
+    assert excinfo.value.schema_version == future_version
     summary = run_project_migrations(projects_dir)
-    assert summary.skipped == ["future"]
+    assert summary.skipped == []
     assert summary.migrated == []
-    assert summary.failed == []
+    assert summary.failed == ["future"]
+    assert not (project_dir / MIGRATION_FAILURE_FILENAME).exists()
     assert exchange.read_text() == '{"videos":{}}'
     assert not SQLiteHistory(project_dir).path.exists()
 
@@ -176,3 +118,37 @@ def test_future_schema_project_is_not_mutated_by_startup_or_archive_import(tmp_p
         ProjectArchiveService(projects).import_project_archive(archive)
     assert rejected.value.status_code == 400
     assert projects.list_projects() == []
+
+
+def test_v22_project_finalizes_pending_v20_history_checkpoint(tmp_path: Path) -> None:
+    """Already-v22 project carrying .history-v20.pending.json from v0.40.0 finalizes into visible_migration_report."""
+    projects_dir = tmp_path / "projects"
+    project_dir = projects_dir / "demo"
+    project_dir.mkdir(parents=True)
+    (project_dir / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION, "name": "demo"}),
+        encoding="utf-8",
+    )
+    SQLiteHistory(project_dir).create({})
+    carried_adjustment = MigrationAdjustment(
+        code="history_conflict_preserved",
+        file="versions/history.sqlite3",
+        backup="versions/history.sqlite3.kept.v20-100000000/history.sqlite3",
+    )
+    pending = project_dir / ".history-v20.pending.json"
+    pending.write_text(
+        json.dumps({"project": {"name": "demo"}, "adjusted": [carried_adjustment.model_dump()]}),
+        encoding="utf-8",
+    )
+    conflict = project_dir / ".history-conflict-v20.pending.json"
+    conflict.write_text(json.dumps("history.sqlite3.kept.v20-100000000"), encoding="utf-8")
+
+    summary = run_project_migrations(projects_dir)
+    assert summary.failed == []
+    assert not pending.exists()
+    assert not conflict.exists()
+
+    report = visible_migration_report(project_dir)
+    assert report is not None
+    assert report.complete is True
+    assert carried_adjustment in report.adjusted

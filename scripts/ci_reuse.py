@@ -76,7 +76,7 @@ def optional_steps_for_job(job_name: str, domains: dict[str, str]) -> set[str]:
     if job_name.startswith("Backend tests (") and job_name != "Backend tests (integration)":
         optional.add("Install system dependencies")
     if job_name == "frontend-static" and "frontend" not in enabled:
-        optional.update({"Lint", "Knip"})
+        optional.update({"Lint", "Knip", "Dependency boundaries (dependency-cruiser)"})
     if job_name == "frontend-e2e (2/2)":
         optional.add("Run single-worker viewport contracts")
     return optional

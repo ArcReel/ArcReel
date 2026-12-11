@@ -1,52 +1,79 @@
-"""远程 MCP adapter 的错误消息口径。"""
+"""远程 MCP adapter 的错误消息口径与项目作用域校验。"""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from lib.project.project_manager import ProjectManager
-from server.agent_toolset.remote import _project_relative_outcome, resolve_project_scope
-from server.tool_runtime import ToolOutcome, ToolProblem
+from server.agent_toolset.declaration import READ_CHECK, ToolDeclaration
+from server.agent_toolset.remote import remote_tool, resolve_project_scope
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
 
-def test_project_relative_outcome_rewrites_detail_and_action_only_for_problems(tmp_path: Path) -> None:
-    project_dir = tmp_path / "projects" / "demo"
-    spellings = (str(project_dir),)
-    failed = ToolOutcome(
-        problem=ToolProblem("draft_invalid", f"见 {project_dir}/drafts/x.json", action=f"打开 {project_dir}/drafts")
-    )
-    succeeded = ToolOutcome(value={"message": f"{project_dir}/drafts/x.json"})
-
-    rewritten = _project_relative_outcome(failed, spellings).problem
-
-    assert rewritten == ToolProblem("draft_invalid", "见 drafts/x.json", action="打开 drafts")
-    assert _project_relative_outcome(succeeded, spellings) is succeeded
+class _EmptyArgs(BaseModel):
+    pass
 
 
-def test_project_relative_outcome_rewrites_nested_params(tmp_path: Path) -> None:
-    """迁移失败记录读不出时，OSError 文本带着记录的绝对路径进入 params.details[].violation。"""
-    project_dir = tmp_path / "projects" / "demo"
+async def test_remote_tool_relativizes_problem_paths_and_leaves_success_intact(tmp_path: Path) -> None:
+    projects = ProjectManager(tmp_path)
+    projects.create_project("demo")
+    project_dir = projects.get_project_path("demo")
     record = f"{project_dir}/.migration_failure.json"
-    failed = ToolOutcome(
-        problem=ToolProblem(
-            "project_migration_failed",
-            "项目数据升级失败",
-            params={
-                "details": [{"file": ".migration_failure.json", "violation": f"Permission denied: '{record}'"}],
-                "episode": 1,
-                "paths": (record,),
-            },
-        )
+
+    outcomes = iter(
+        [
+            ToolOutcome(
+                problem=ToolProblem(
+                    "draft_invalid",
+                    f"见 {project_dir}/drafts/x.json",
+                    action=f"打开 {project_dir}/drafts",
+                    params={
+                        "details": [{"file": ".migration_failure.json", "violation": f"Permission denied: '{record}'"}],
+                        "episode": 1,
+                        "paths": (record,),
+                    },
+                )
+            ),
+            ToolOutcome(value={"message": f"{project_dir}/drafts/x.json"}),
+        ]
     )
 
-    rewritten = _project_relative_outcome(failed, (str(project_dir),)).problem
+    async def _handler(
+        _req: ToolRequest[_EmptyArgs], _scope: ProjectScope, _caller: CallerContext, _services: Services
+    ) -> ToolOutcome[Any]:
+        return next(outcomes)
 
-    assert rewritten is not None
-    assert rewritten.params == {
+    decl = ToolDeclaration(
+        name="probe_tool",
+        description="probe",
+        request_model=_EmptyArgs,
+        migration=READ_CHECK,
+        domain_key="probe",
+        handler=_handler,
+        projection=lambda value: value,
+    )
+    tool = remote_tool(
+        decl,
+        projects=projects,
+        services=Services(projects=projects, workflow_planner=object(), capabilities=object()),
+        caller=lambda: CallerContext(user_id="default", source="mcp"),
+    )
+
+    failed = await tool.run({"project": "demo"})
+    assert failed.is_error is True
+    assert failed.structured_content["problem"]["detail"] == "见 drafts/x.json"
+    assert failed.structured_content["problem"]["action"] == "打开 drafts"
+    assert failed.structured_content["problem"]["params"] == {
         "details": [{"file": ".migration_failure.json", "violation": "Permission denied: '.migration_failure.json'"}],
         "episode": 1,
         "paths": (".migration_failure.json",),
     }
+
+    succeeded = await tool.run({"project": "demo"})
+    assert succeeded.is_error is False
+    assert succeeded.structured_content["message"] == f"{project_dir}/drafts/x.json"
 
 
 @pytest.fixture(scope="module")

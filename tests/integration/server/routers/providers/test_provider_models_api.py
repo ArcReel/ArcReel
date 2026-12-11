@@ -1,0 +1,814 @@
+"""供应商模型接口：列出、启用与停用、按 ID 添加与移除、Sheet 的供应商设置与模型信息，绑内存库。"""
+
+from collections.abc import Generator
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from arcreel_catalog_core import EntryKey
+from lib.catalog import builtin_discovery
+from lib.catalog import query as catalog
+from lib.config.service import ConfigService
+from lib.db import get_async_session
+from lib.db.repositories.credential_repository import CredentialRepository
+from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from server.routers.providers import catalog as catalog_router
+from server.routers.providers import provider_models
+from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+from tests.catalog_support import install_catalog, with_min_app_version
+from tests.http_capture import capture_http
+
+
+@pytest.fixture
+def models_client(db_factory: async_sessionmaker[AsyncSession]) -> Generator[TestClient]:
+    app = FastAPI()
+
+    async def _override_session():
+        async with db_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_async_session] = _override_session
+    override_auth(app)
+    app.include_router(provider_models.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(catalog_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    with TestClient(app) as test_client:
+        yield test_client
+    catalog.install_user_added_models(())
+    catalog.install_user_entries(())
+
+
+def _models(client: TestClient, provider_id: str) -> dict[str, dict]:
+    resp = client.get(f"/api/v1/providers/{provider_id}/models")
+    assert resp.status_code == 200
+    return {item["model_id"]: item for item in resp.json()["models"]}
+
+
+async def _disabled(db_factory: async_sessionmaker[AsyncSession], provider_id: str) -> frozenset[str]:
+    async with db_factory() as session:
+        statuses = await ConfigService(session).get_all_providers_status()
+    return next(s.disabled_models for s in statuses if s.name == provider_id)
+
+
+def test_builtin_list_has_state_flags_and_price_summary(models_client: TestClient) -> None:
+    models = _models(models_client, "agnes")
+
+    default = models["agnes-3.0-flash"]
+    assert (default["enabled"], default["is_default"], default["official"], default["flags"]) == (
+        True,
+        True,
+        True,
+        [],
+    )
+    assert default["price"] == {
+        "currency": "USD",
+        "items": [
+            {"meter": "uncached_input_tokens", "min_price": 0.05, "max_price": 0.05, "per": 1_000_000},
+            {"meter": "output_tokens", "min_price": 0.15, "max_price": 0.15, "per": 1_000_000},
+        ],
+    }
+    legacy = models["agnes-2.0-flash"]
+    assert (legacy["enabled"], legacy["is_default"]) == (False, False)
+    assert "discontinued" in legacy["flags"]
+    assert models_client.get("/api/v1/providers/nope/models").status_code == 404
+
+
+async def test_version_gated_model_is_listed_with_its_requirement_but_never_usable(
+    models_client: TestClient, db_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """最低应用版本高于当前版本的官方收录模型：列表末尾照常列出并带所需版本，但不启用、不作默认，也不能启用。"""
+    install_catalog(
+        monkeypatch, with_min_app_version(catalog.factory_snapshot(), "agnes", "agnes-3.0-flash", "999.0.0")
+    )
+
+    resp = models_client.get("/api/v1/providers/agnes/models")
+    assert resp.status_code == 200
+    gated = resp.json()["models"][-1]
+    assert gated["model_id"] == "agnes-3.0-flash"
+    assert (gated["min_app_version"], gated["min_app_version_satisfied"]) == ("999.0.0", False)
+    assert (gated["enabled"], gated["is_default"], gated["official"]) == (False, False, True)
+    others = resp.json()["models"][:-1]
+    assert others
+    assert all(item["min_app_version_satisfied"] for item in others)
+
+    enable = models_client.put(
+        "/api/v1/providers/agnes/models/enabled", json={"model_id": "agnes-3.0-flash", "enabled": True}
+    )
+    assert enable.status_code == 404
+    async with db_factory() as session:
+        statuses = await ConfigService(session).get_all_providers_status()
+    agnes = next(s for s in statuses if s.name == "agnes")
+    assert "agnes-3.0-flash" not in (agnes.models or {})
+
+
+async def test_disabling_default_model_takes_effect_immediately(
+    models_client: TestClient, db_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    resp = models_client.put(
+        "/api/v1/providers/agnes/models/enabled", json={"model_id": "agnes-3.0-flash", "enabled": False}
+    )
+
+    assert resp.status_code == 200
+    assert (resp.json()["enabled"], resp.json()["is_default"]) == (False, False)
+    assert "agnes-3.0-flash" in await _disabled(db_factory, "agnes")
+
+    models_client.put("/api/v1/providers/agnes/models/enabled", json={"model_id": "agnes-3.0-flash", "enabled": True})
+    assert "agnes-3.0-flash" not in await _disabled(db_factory, "agnes")
+
+    models_client.put("/api/v1/providers/agnes/models/enabled", json={"model_id": "agnes-2.0-flash", "enabled": True})
+    models = _models(models_client, "agnes")
+    assert models["agnes-2.0-flash"]["enabled"] is True
+    assert models["agnes-2.0-flash"]["lifecycle"]["status"] == "discontinued"
+    assert "agnes-2.0-flash" in await _disabled(db_factory, "agnes")
+    missing = models_client.put("/api/v1/providers/agnes/models/enabled", json={"model_id": "nope", "enabled": True})
+    assert missing.status_code == 404
+
+
+def test_add_unlisted_model_as_user_added_then_remove(models_client: TestClient) -> None:
+    resp = models_client.post("/api/v1/providers/ark/models", json={"model_id": "my-private-ep", "media_type": "text"})
+
+    assert resp.status_code == 201
+    added = resp.json()
+    assert added["official"] is False
+    assert (added["model"]["display_name"], added["model"]["flags"]) == (None, ["unpriced"])
+    assert catalog.get_model("ark", "my-private-ep", media_type="text") is not None
+    assert models_client.post("/api/v1/providers/ark/models", json={"model_id": "my-private-ep"}).status_code == 422
+
+    assert models_client.delete("/api/v1/providers/ark/models/my-private-ep").status_code == 204
+    assert "my-private-ep" not in _models(models_client, "ark")
+    assert catalog.get_model("ark", "my-private-ep") is None
+
+
+def test_official_model_cannot_be_removed_and_unsupported_media_type_is_rejected(models_client: TestClient) -> None:
+    assert models_client.delete("/api/v1/providers/agnes/models/agnes-3.0-flash").status_code == 422
+    assert models_client.delete("/api/v1/providers/agnes/models/nope").status_code == 404
+    resp = models_client.post(
+        "/api/v1/providers/openai/models", json={"model_id": "mystery-clip", "media_type": "video"}
+    )
+    assert resp.status_code == 422
+
+
+async def test_custom_provider_list_and_disable_clears_default(
+    models_client: TestClient, db_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="中转站",
+            discovery_format="openai",
+            base_url="https://relay.example.com/v1",
+            api_key="k",
+            models=[
+                {
+                    "model_id": "anthropic/gemini-3-flash-preview",
+                    "display_name": "anthropic/gemini-3-flash-preview",
+                    "endpoint": "openai-chat",
+                    "is_default": True,
+                    "is_enabled": True,
+                },
+                {"model_id": "house-model", "display_name": "自家模型", "endpoint": "openai-chat", "is_enabled": True},
+            ],
+        )
+        await session.commit()
+        provider_id = f"custom-{provider.id}"
+
+    models = _models(models_client, provider_id)
+    matched = models["anthropic/gemini-3-flash-preview"]
+    assert (matched["display_name"], matched["is_default"], matched["endpoint"], matched["flags"]) == (
+        _flash_name(),
+        True,
+        "openai-chat",
+        [],
+    )
+    house = models["house-model"]
+    assert (house["display_name"], house["flags"], house["price"]) == ("自家模型", ["unpriced"], None)
+
+    worker = SimpleNamespace(reload_limits=AsyncMock())
+    cast("FastAPI", models_client.app).state.generation_worker = worker
+    resp = models_client.put(
+        f"/api/v1/providers/{provider_id}/models/enabled",
+        json={"model_id": "anthropic/gemini-3-flash-preview", "enabled": False},
+    )
+    assert (resp.json()["enabled"], resp.json()["is_default"]) == (False, False)
+    worker.reload_limits.assert_awaited_once()
+    async with db_factory() as session:
+        row = await CustomProviderRepository(session).get_model_by_ids(provider.id, "anthropic/gemini-3-flash-preview")
+    assert row is not None
+    assert (row.is_enabled, row.is_default) == (False, False)
+
+
+def _add_user_model(client: TestClient, provider_id: str, model_id: str, media_type: str) -> None:
+    resp = client.post(f"/api/v1/providers/{provider_id}/models", json={"model_id": model_id, "media_type": media_type})
+    assert resp.status_code == 201
+
+
+def test_user_added_video_model_overrides_take_effect_at_runtime(models_client: TestClient) -> None:
+    from lib.backends.backend_assembly.specs import builtin_video_capabilities_for_model
+
+    _add_user_model(models_client, "ark", "my-video-ep", "video")
+
+    detail = models_client.get("/api/v1/providers/ark/models/my-video-ep").json()
+    caps = detail["capabilities"]
+    assert (caps["base"]["durations"], caps["base"]["resolutions"], caps["base"]["audio_switch_controllable"]) == (
+        [4, 8],
+        None,
+        True,
+    )
+    assert {"durations", "duration_constraints", "resolutions", "has_audio_track"} <= set(caps["editable"])
+    assert (detail["multiplier"], detail["entry"]) == (1.0, None)
+
+    resp = models_client.patch(
+        "/api/v1/providers/ark/models/my-video-ep",
+        json={
+            "multiplier": 0.5,
+            "capability_overrides": {
+                "durations": [10, 5],
+                "resolutions": ["720p", "1080p"],
+                "duration_constraints": {"by_resolution": {"1080P": [5]}},
+                "audio_track": "always_off",
+            },
+        },
+    )
+
+    assert resp.status_code == 200
+    saved = resp.json()
+    assert saved["multiplier"] == 0.5
+    assert saved["capabilities"]["effective"]["durations"] == [5, 10]
+    assert saved["capabilities"]["base"]["durations"] == [4, 8]
+    model = catalog.get_model("ark", "my-video-ep", media_type="video")
+    assert model is not None
+    assert (model.supported_durations, model.resolutions, model.duration_resolution_constraints) == (
+        [5, 10],
+        ["720p", "1080p"],
+        {"1080p": [5]},
+    )
+    assert builtin_video_capabilities_for_model("ark", "my-video-ep").audio_track.value == "always_off"
+    price = catalog.provider_model_price("ark", "my-video-ep", "video")
+    assert price is not None
+    assert price.multiplier == 0.5
+
+    models_client.patch("/api/v1/providers/ark/models/my-video-ep", json={"capability_overrides": None})
+    cleared = catalog.get_model("ark", "my-video-ep", media_type="video")
+    assert cleared is not None
+    assert cleared.supported_durations == [4, 8]
+
+
+async def _custom_provider(db_factory: async_sessionmaker[AsyncSession], models: list[dict]) -> int:
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="中转站",
+            discovery_format="openai",
+            base_url="https://relay.example.com/v1",
+            api_key="k",
+            models=models,
+        )
+        await session.commit()
+        return provider.id
+
+
+async def test_custom_model_rename_rewrites_and_remove_clears_references(
+    models_client: TestClient, db_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    db_id = await _custom_provider(
+        db_factory,
+        [
+            {"model_id": "house-model", "display_name": "house-model", "endpoint": "openai-chat", "is_enabled": True},
+            {"model_id": "spare", "display_name": "spare", "endpoint": "openai-chat", "is_enabled": True},
+        ],
+    )
+    provider_id = f"custom-{db_id}"
+    async with db_factory() as session:
+        await ConfigService(session).set_setting("default_text_backend", f"{provider_id}/house-model")
+        await session.commit()
+    from lib.project.project_manager import get_project_manager
+
+    pm = get_project_manager()
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", title="演示")
+    pm.update_project("demo", lambda p: p.update({"text_backend_simple": f"{provider_id}/house-model"}))
+
+    refs = models_client.get(f"/api/v1/providers/{provider_id}/model-references", params={"model_id": "house-model"})
+    assert refs.json() == {"settings": ["default_text_backend"], "projects": [{"name": "demo", "title": "演示"}]}
+
+    resp = models_client.patch(f"/api/v1/providers/{provider_id}/models/house-model", json={"model_id": "house-v2"})
+    assert (resp.status_code, resp.json()["model"]["model_id"], resp.json()["model"]["display_name"]) == (
+        200,
+        "house-v2",
+        None,
+    )
+    assert (
+        models_client.patch(f"/api/v1/providers/{provider_id}/models/house-v2", json={"model_id": "spare"}).status_code
+        == 422
+    )
+    async with db_factory() as session:
+        assert await ConfigService(session).get_setting("default_text_backend", "") == f"{provider_id}/house-v2"
+    assert pm.load_project("demo")["text_backend_simple"] == f"{provider_id}/house-v2"
+
+    assert models_client.delete(f"/api/v1/providers/{provider_id}/models/house-v2").status_code == 204
+    async with db_factory() as session:
+        assert await ConfigService(session).get_setting("default_text_backend", "") == ""
+    assert "text_backend_simple" not in pm.load_project("demo")
+
+    assert models_client.delete(f"/api/v1/providers/{provider_id}/models/spare").status_code == 204
+    assert set(_models(models_client, provider_id)) == set()
+
+
+def _flash():
+    """官方数据里的 Gemini 3 Flash 条目。期望值从它读，出厂快照随目录数据更新时测试不必改。"""
+    entry = catalog.get_entry(EntryKey("google", "gemini-3-flash-preview", "text"))
+    assert entry is not None
+    return entry
+
+
+def _flash_name() -> str:
+    return _flash().display_name
+
+
+def _model_list(*model_ids: str) -> dict:
+    return {
+        "object": "list",
+        "data": [{"id": mid, "object": "model", "created": 0, "owned_by": "relay"} for mid in model_ids],
+    }
+
+
+async def _create_relay(db_factory: async_sessionmaker[AsyncSession]) -> str:
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="中转站",
+            discovery_format="openai",
+            base_url="https://relay.example.com/v1",
+            api_key="k",
+        )
+        await session.commit()
+        return f"custom-{provider.id}"
+
+
+async def test_vertex_discovery_errors_hide_host_paths_and_tracebacks(models_client, db_factory, monkeypatch, tmp_path):
+    path = str(tmp_path / "private-key.json")
+    async with db_factory() as session:
+        await CredentialRepository(session).create(provider="gemini-vertex", name="v", credentials_path=path)
+        await session.commit()
+    url = "/api/v1/providers/gemini-vertex/models/discover"
+    missing = models_client.post(url)
+    assert missing.status_code == 422
+    assert path not in missing.json()["detail"]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError(
+            f'upstream rejected Authorization: Bearer secret-token\nTraceback (most recent call last):\n  File "{path}", line 1'
+        )
+
+    monkeypatch.setattr(builtin_discovery, "discover_model_ids", fail)
+    failed = models_client.post(url)
+    assert failed.status_code == 502
+    detail = failed.json()["detail"]
+    assert "upstream rejected" in detail
+    assert all(secret not in detail for secret in ("Traceback", "File ", path, "secret-token"))
+
+
+async def test_vertex_discovery_route_returns_merged_models_and_partial_failure_warning(
+    models_client: TestClient,
+    db_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with db_factory() as session:
+        await CredentialRepository(session).create(
+            provider="gemini-vertex",
+            name="v",
+            credentials_path="/fake/vertex.json",
+        )
+        await session.commit()
+
+    def fake_discover(provider_id: str, config: dict[str, str], *, timeout: float = 30.0):
+        assert provider_id == "gemini-vertex"
+        assert timeout > 0
+        return builtin_discovery.DiscoveryListResult(
+            model_ids=["gemini-2.5-pro", "veo-3.1-generate-preview"],
+            region_failures=(
+                builtin_discovery.DiscoveryRegionFailure(
+                    location="us-central1",
+                    error=TimeoutError("deadline exceeded"),
+                ),
+            ),
+        )
+
+    monkeypatch.setattr(builtin_discovery, "discover_model_ids", fake_discover)
+    resp = models_client.post("/api/v1/providers/gemini-vertex/models/discover")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [m["model_id"] for m in body["models"]] == ["gemini-2.5-pro", "veo-3.1-generate-preview"]
+    assert len(body["warnings"]) == 1
+    assert body["warnings"][0]["location"] == "us-central1"
+    assert body["warnings"][0]["error_code"] == "timeout"
+    assert "us-central1" in body["warnings"][0]["message"]
+
+
+_DOT_SEGMENT_IDS = [".", "..", "a/../b", "a/./b"]
+
+
+@pytest.mark.parametrize("model_id", _DOT_SEGMENT_IDS)
+async def test_model_id_with_dot_segment_is_rejected_on_every_entry(
+    models_client: TestClient, db_factory: async_sessionmaker[AsyncSession], model_id: str
+) -> None:
+    custom = await _create_relay(db_factory)
+    for provider_id in ("ark", custom):
+        added = models_client.post(f"/api/v1/providers/{provider_id}/models", json={"model_id": model_id})
+        assert added.status_code == 422
+        assert model_id in added.json()["detail"]
+    _add_user_model(models_client, "ark", "keep-me", "text")
+    renamed = models_client.patch("/api/v1/providers/ark/models/keep-me", json={"model_id": model_id})
+    assert renamed.status_code == 422
+    assert "keep-me" in _models(models_client, "ark")
+
+    models_client.post(f"/api/v1/providers/{custom}/models", json={"model_id": "house-chat"})
+    renamed = models_client.patch(f"/api/v1/providers/{custom}/models/house-chat", json={"model_id": model_id})
+    assert renamed.status_code == 422
+    assert "house-chat" in _models(models_client, custom)
+
+
+async def test_discovery_drops_model_ids_with_dot_segment(
+    models_client: TestClient, db_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    ids = ("a/../b", "a/./b", "..", "gpt-4.1", "x/y")
+    provider_id = await _create_relay(db_factory)
+    with capture_http() as http:
+        http.get("https://relay.example.com/v1/models").respond(json=_model_list(*ids))
+        custom = models_client.post(f"/api/v1/providers/{provider_id}/models/discover")
+    async with db_factory() as session:
+        await CredentialRepository(session).create(provider="dashscope", name="k", api_key="sk-test")
+        await session.commit()
+    with capture_http() as http:
+        http.get("https://dashscope.aliyuncs.com/compatible-mode/v1/models").respond(json=_model_list(*ids))
+        builtin = models_client.post("/api/v1/providers/dashscope/models/discover")
+
+    for resp in (custom, builtin):
+        assert resp.status_code == 200
+        assert sorted(m["model_id"] for m in resp.json()["models"]) == ["gpt-4.1", "x/y"]
+
+
+@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize("entry_limit", [0, 3])
+async def test_image_reference_override_controls_api_candidates_and_execution(
+    models_client, db_factory, monkeypatch, custom, entry_limit
+):
+    from lib.backends.generation_type_buckets import builtin_model_buckets, custom_model_buckets
+    from lib.backends.image_backends.base import ImageCapabilityError
+    from lib.backends.image_backends.grok import GrokImageBackend
+    from lib.backends.image_capabilities import backend_reference_image_limit, gate_image_request
+    from lib.config.resolver import ConfigResolver
+    from lib.video_runtime.image_assembly import assemble_image
+    from lib.video_runtime.image_resolution import ImageRuntime
+    from tests.catalog_support import with_entry_facts
+
+    install_catalog(
+        monkeypatch,
+        with_entry_facts(catalog.factory_snapshot(), "grok", "grok-imagine-image", max_reference_images=entry_limit),
+    )
+    if custom:
+        pid = await _custom_provider(
+            db_factory,
+            [
+                {
+                    "model_id": "grok-imagine-image",
+                    "display_name": "Image",
+                    "endpoint": "openai-images",
+                    "is_enabled": True,
+                }
+            ],
+        )
+        provider = f"custom-{pid}"
+    else:
+        provider = "grok"
+        _add_user_model(models_client, provider, "relay-image", "image")
+        linked = models_client.patch(
+            f"/api/v1/providers/{provider}/models/relay-image",
+            json={"entry_binding": catalog.find_entry("grok-imagine-image", media_type="image").key.ref},
+        )
+        assert linked.status_code == 200, linked.text
+    model_id = "grok-imagine-image" if custom else "relay-image"
+    url = f"/api/v1/providers/{provider}/models/{model_id}"
+
+    async def runtime(expected):
+        if custom:
+            target = await ImageRuntime(ConfigResolver(db_factory)).resolve(
+                None, {"image_provider": provider, "image_model": model_id}, bucket="i2i" if expected else "t2i"
+            )
+            backend = await assemble_image(target.spec)
+        else:
+            backend = GrokImageBackend(api_key="fake", model=model_id)
+        limit = await backend_reference_image_limit(backend, provider_id=provider)
+        assert limit.to_json() == expected
+        if expected:
+            await gate_image_request(backend, provider_id=provider, reference_count=expected)
+            with pytest.raises(ImageCapabilityError) as error:
+                await gate_image_request(backend, provider_id=provider, reference_count=expected + 1)
+            assert error.value.code == "image_reference_images_exceeded"
+        else:
+            with pytest.raises(ImageCapabilityError) as error:
+                await gate_image_request(backend, provider_id=provider, reference_count=1)
+            assert error.value.code == "image_capability_missing_i2i"
+
+    for override, expected in [(8, 8), (0, 0), (None, entry_limit)]:
+        overrides = {"image_to_image": True}
+        if override is not None:
+            overrides["max_reference_images"] = override
+        response = models_client.patch(url, json={"capability_overrides": overrides})
+        assert response.status_code == 200, response.text
+        detail = models_client.get(url).json()
+        caps = detail["capabilities"]
+        assert "max_reference_images" in caps["editable"]
+        assert caps["base"]["max_reference_images"] == entry_limit
+        assert caps["overrides"] == overrides
+        assert caps["effective"]["max_reference_images"] == expected
+        assert caps["effective"]["image_to_image"] is bool(expected)
+        buckets = (
+            custom_model_buckets(endpoint="openai-images", model_id=model_id, capability_overrides=overrides)
+            if custom
+            else builtin_model_buckets(provider, model_id, catalog.get_model(provider, model_id, media_type="image"))
+        )
+        assert ("i2i" in buckets) is bool(expected)
+        await runtime(expected)
+
+
+async def test_silent_dashscope_model_from_settings_to_billed_request(models_client, db_factory, tmp_path):
+    import httpx2
+
+    from lib.backends.video_backends.dashscope import DashScopeVideoBackend
+    from lib.backends.video_backends.registry import backend_metered_usage
+    from lib.billing.ledger import Ledger
+    from lib.config.resolver import ConfigResolver
+    from lib.db.models.api_call import ApiCall
+    from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts, audio_switch_conflict
+    from lib.video_runtime.resolution import read_video_request_facts
+    from server.services.admission.cost_estimation import quote_video_request
+    from tests.factories import image_bytes
+    from tests.http_capture import only_request, request_json
+
+    model = "relay-wan"
+    base = "/api/v1/providers/dashscope/models"
+    response = models_client.post(
+        base,
+        json={
+            "model_id": model,
+            "media_type": "video",
+            "endpoint": "dashscope-video",
+            "entry_binding": "google/veo-3.1-fast-generate-001",
+        },
+    )
+    assert response.status_code == 201, response.text
+    url = f"{base}/{model}"
+    assert models_client.patch(url, json={"capability_overrides": {"audio_track": "controllable"}}).status_code == 422
+    saved = models_client.patch(url, json={"capability_overrides": {"has_audio_track": False}})
+    assert saved.status_code == 200, saved.text
+    assert models_client.get(url).json()["capabilities"]["effective"]["has_audio_track"] is False
+    project = {"video_provider_i2v": f"dashscope/{model}", "video_generate_audio": False}
+    facts = await read_video_request_facts(
+        project, route="storyboard", generation_type="i2v", resolver=ConfigResolver(db_factory)
+    )
+    assert isinstance(facts, VideoRequestFacts)
+    assert audio_switch_conflict(facts) is None
+    cost = VideoRequestCostFacts(facts, 8, "16:9", has_first_frame=True)
+    quote = await quote_video_request(cost, db_factory)
+    assert quote is not None
+    assert quote.amount == pytest.approx(0.64)
+    first = tmp_path / "first.png"
+    first.write_bytes(image_bytes())
+    request = replace(cost.provider_request(), start_image=first, output_path=tmp_path / "clip.mp4")
+    backend = DashScopeVideoBackend(api_key="test", model=model)
+    ledger = Ledger(session_factory=db_factory)
+    async with ledger.record(project_name="demo", model=model, provider="dashscope", call_type="video") as call:
+        with capture_http(assert_all_called=True) as http:
+            submit = http.post(url__regex=r".*/video-synthesis$").mock(
+                return_value=httpx2.Response(200, json={"output": {"task_id": "job"}})
+            )
+            http.get(url__regex=r".*/tasks/job$").mock(
+                return_value=httpx2.Response(
+                    200, json={"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.test/video.mp4"}}
+                )
+            )
+            http.get("https://cdn.test/video.mp4").mock(return_value=httpx2.Response(200, content=b"local-video"))
+            result = await backend.generate(request)
+            assert "audio" not in request_json(only_request(submit))["parameters"]
+        call.success(result, usage=backend_metered_usage(backend, request, result))
+    async with db_factory() as session:
+        row = await session.get(ApiCall, call.call_id)
+        assert row is not None
+        assert row.generate_audio is False
+        assert row.cost_amount == pytest.approx(quote.amount)
+
+
+def test_builtin_resolutions_narrow_price_summary_and_unpriced_flag_without_altering_entry(
+    models_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arcreel_catalog_core import (
+        BuiltinProviderListing,
+        BuiltinProviderModel,
+        CatalogData,
+        CatalogEntry,
+        Meter,
+        PriceRow,
+        PriceTable,
+        VideoFacts,
+    )
+
+    seedance_25 = CatalogEntry(
+        maker="bytedance",
+        name="doubao-seedance-2.5",
+        media_type="video",
+        display_name="Seedance 2.5",
+        facts=VideoFacts(durations=(5, 10), resolutions=("480p", "720p", "1080p", "4k")),
+        price=PriceTable(
+            currency="CNY",
+            meters=(
+                Meter(
+                    meter="video_tokens",
+                    dims=("resolution", "input_video"),
+                    rows=(
+                        PriceRow(when={"resolution": "480p", "input_video": False}, price=70.0),
+                        PriceRow(when={"resolution": "480p", "input_video": True}, price=42.0),
+                        PriceRow(when={"resolution": "720p", "input_video": False}, price=70.0),
+                        PriceRow(when={"resolution": "720p", "input_video": True}, price=42.0),
+                        PriceRow(when={"resolution": "1080p", "input_video": False}, price=77.0),
+                        PriceRow(when={"resolution": "1080p", "input_video": True}, price=46.0),
+                        PriceRow(when={"resolution": "4k", "input_video": False}, price=31.0),
+                        PriceRow(when={"resolution": "4k", "input_video": True}, price=19.0),
+                    ),
+                    defaults={"resolution": "720p", "input_video": False},
+                ),
+            ),
+        ),
+    )
+    only_4k = CatalogEntry(
+        maker="bytedance",
+        name="doubao-seedance-4k-only",
+        media_type="video",
+        display_name="Seedance 4K Only",
+        facts=VideoFacts(durations=(5,), resolutions=("480p", "4k")),
+        price=PriceTable(
+            currency="CNY",
+            meters=(
+                Meter(
+                    meter="video_tokens",
+                    dims=("resolution",),
+                    rows=(PriceRow(when={"resolution": "4k"}, price=31.0),),
+                    defaults={"resolution": "4k"},
+                ),
+            ),
+        ),
+    )
+    only_4k_with_aux = CatalogEntry(
+        maker="bytedance",
+        name="doubao-seedance-4k-aux",
+        media_type="video",
+        display_name="Seedance 4K Aux",
+        facts=VideoFacts(durations=(5,), resolutions=("480p", "4k")),
+        price=PriceTable(
+            currency="CNY",
+            meters=(
+                Meter(
+                    meter="video_tokens",
+                    dims=("resolution",),
+                    rows=(PriceRow(when={"resolution": "4k"}, price=31.0),),
+                    defaults={"resolution": "4k"},
+                ),
+                Meter(
+                    meter="output_tokens",
+                    dims=(),
+                    rows=(PriceRow(when={}, price=1.0),),
+                ),
+            ),
+        ),
+    )
+    install_catalog(
+        monkeypatch,
+        CatalogData(
+            dataset_version="2026-11-28T14:00:00Z",
+            entries=(seedance_25, only_4k, only_4k_with_aux),
+            builtin_providers={
+                "ark": BuiltinProviderListing(
+                    models=(
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2-5-260628",
+                            entry="bytedance/doubao-seedance-2.5",
+                            endpoint="ark-seedance-2-5",
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-4k-only",
+                            entry="bytedance/doubao-seedance-4k-only",
+                            endpoint="ark-seedance-2-5",
+                            resolutions=("480p",),
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-4k-free",
+                            entry="bytedance/doubao-seedance-4k-only",
+                            endpoint="ark-seedance-2-5",
+                            resolutions=("480p",),
+                            multiplier=0.0,
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-4k-aux",
+                            entry="bytedance/doubao-seedance-4k-aux",
+                            endpoint="ark-seedance-2-5",
+                            resolutions=("480p",),
+                        ),
+                    ),
+                    defaults={"video": "doubao-seedance-2-5-260628"},
+                ),
+                "ark-agent-plan": BuiltinProviderListing(
+                    models=(
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-2.5",
+                            entry="bytedance/doubao-seedance-2.5",
+                            endpoint="ark-seedance-2-5",
+                            resolutions=("480p", "720p", "1080p"),
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-4k-only",
+                            entry="bytedance/doubao-seedance-4k-only",
+                            endpoint="ark-seedance-2-5",
+                            resolutions=("480p",),
+                        ),
+                        BuiltinProviderModel(
+                            api_model_name="doubao-seedance-4k-aux",
+                            entry="bytedance/doubao-seedance-4k-aux",
+                            endpoint="ark-seedance-2-5",
+                            resolutions=("480p",),
+                        ),
+                    ),
+                    defaults={"video": "doubao-seedance-2.5"},
+                ),
+            },
+        ),
+    )
+
+    ark_models = _models(models_client, "ark")
+    assert ark_models["doubao-seedance-2-5-260628"]["flags"] == []
+    assert ark_models["doubao-seedance-2-5-260628"]["price"] == {
+        "currency": "CNY",
+        "items": [{"meter": "video_tokens", "min_price": 19.0, "max_price": 77.0, "per": 1_000_000}],
+    }
+
+    unpriced = ark_models["doubao-seedance-4k-only"]
+    assert unpriced["price"] is None
+    assert "unpriced" in unpriced["flags"]
+    unpriced_detail = models_client.get("/api/v1/providers/ark/models/doubao-seedance-4k-only").json()
+    assert unpriced_detail["model"]["price"] is None
+    assert "unpriced" in unpriced_detail["model"]["flags"]
+    assert len(unpriced_detail["entry"]["price"]["meters"][0]["rows"]) == 1
+
+    free = ark_models["doubao-seedance-4k-free"]
+    assert free["price"] is None
+    assert "unpriced" not in free["flags"]
+    free_detail = models_client.get("/api/v1/providers/ark/models/doubao-seedance-4k-free").json()
+    assert free_detail["model"]["price"] is None
+    assert "unpriced" not in free_detail["model"]["flags"]
+
+    plan_models = _models(models_client, "ark-agent-plan")
+    narrowed = plan_models["doubao-seedance-2.5"]
+    assert narrowed["flags"] == []
+    assert narrowed["price"] == {
+        "currency": "CNY",
+        "items": [{"meter": "video_tokens", "min_price": 42.0, "max_price": 77.0, "per": 1_000_000}],
+    }
+
+    detail_resp = models_client.get("/api/v1/providers/ark-agent-plan/models/doubao-seedance-2.5")
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert detail["model"]["flags"] == []
+    assert detail["model"]["price"] == narrowed["price"]
+    entry_rows = detail["entry"]["price"]["meters"][0]["rows"]
+    assert len(entry_rows) == 8
+    assert {row["price"] for row in entry_rows if row["when"]["resolution"] == "4k"} == {31.0, 19.0}
+
+    plan_unpriced = plan_models["doubao-seedance-4k-only"]
+    assert plan_unpriced["price"] is None
+    assert "unpriced" not in plan_unpriced["flags"]
+
+    aux_unpriced = ark_models["doubao-seedance-4k-aux"]
+    assert aux_unpriced["price"] is None
+    assert "unpriced" in aux_unpriced["flags"]
+    aux_detail = models_client.get("/api/v1/providers/ark/models/doubao-seedance-4k-aux").json()
+    assert aux_detail["model"]["price"] is None
+    assert "unpriced" in aux_detail["model"]["flags"]
+    assert plan_models["doubao-seedance-4k-aux"]["price"] is None
+    assert "unpriced" not in plan_models["doubao-seedance-4k-aux"]["flags"]
+
+
+@pytest.mark.parametrize(
+    ("durations", "status"),
+    [(list(range(6001, 7025)), 201), (list(range(1, 1026)), 422), ([2**53 - 1], 201), ([2**53], 422)],
+    ids=["max-tiers", "too-many-tiers", "max-safe-seconds", "inexact-seconds"],
+)
+def test_manual_catalog_entry_duration_limits(models_client, durations, status):
+    response = models_client.post(
+        "/api/v1/catalog/entries",
+        json={"maker": "relay", "name": "long-video", "media_type": "video", "facts": {"durations": durations}},
+    )
+    assert response.status_code == status
+    if status == 422:
+        assert "durations" in response.json()["detail"]

@@ -1,3 +1,5 @@
+// FROZEN (B-line retirement): bound to legacy workbench layout/DOM (@workbench-frozen).
+// Keep passing until B-line replaces this surface; do not add new coverage here.
 import type { Locator, Page } from "@playwright/test";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { FIXED_NOW } from "../support/recorded.ts";
@@ -457,4 +459,4 @@ defineRegionScenarios("分集视图", [
       expect(column.width).toBeLessThanOrEqual(400);
     },
   },
-]);
+], { spec: "episodes.spec.ts" });

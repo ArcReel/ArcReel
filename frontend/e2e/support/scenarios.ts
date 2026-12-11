@@ -1,6 +1,12 @@
 import type { Page } from "@playwright/test";
 import { waitForEntrance } from "./region-helpers.ts";
 import { RECORDED_ACCESS_TOKEN } from "./recorded.ts";
+import {
+  regionContractTag,
+  regionSpecTier,
+  type RegionContractTier,
+  type RegionSpecFile,
+} from "./region-triage.ts";
 import { expectAccessible, expectReachableLayout, test, type ApiOverrides, type ApiStub } from "./test.ts";
 import {
   DESKTOP_VIEWPORT,
@@ -22,10 +28,16 @@ export interface RegionScenario {
   a11y?: boolean | "all-viewports";
   layout?: boolean;
   slow?: boolean;
+  /** Override the suite's triage tier for a single scenario (e.g. a legacy workbench popover inside a protected spec). */
+  contract?: RegionContractTier;
 }
 
 export interface ViewportContractScenario extends Omit<RegionScenario, "viewports"> {
   viewport: AcceptanceViewport;
+}
+
+export interface RegionSuiteOptions {
+  spec: RegionSpecFile;
 }
 
 const DESKTOP_PROJECT = projectName(DESKTOP_VIEWPORT);
@@ -58,10 +70,12 @@ async function runScenario(
   if (shouldCheckA11y(scenario.a11y, isContract)) await expectAccessible(page);
 }
 
-export function defineRegionScenarios(region: string, scenarios: RegionScenario[]) {
+export function defineRegionScenarios(region: string, scenarios: RegionScenario[], options: RegionSuiteOptions) {
+  const defaultTier = regionSpecTier(options.spec);
   test.describe(region, () => {
     for (const scenario of scenarios) {
-      const tag = scenario.viewports === "both" ? [RESPONSIVE_TAG] : [];
+      const contractTag = regionContractTag(scenario.contract ?? defaultTier);
+      const tag = scenario.viewports === "both" ? [RESPONSIVE_TAG, contractTag] : [contractTag];
       test(scenario.name, { tag }, async ({ page, api }) => {
         await runScenario(scenario, page, api, false);
       });
@@ -69,7 +83,12 @@ export function defineRegionScenarios(region: string, scenarios: RegionScenario[
   });
 }
 
-export function defineViewportContracts(region: string, scenarios: ViewportContractScenario[]) {
+export function defineViewportContracts(
+  region: string,
+  scenarios: ViewportContractScenario[],
+  options: RegionSuiteOptions,
+) {
+  const defaultTier = regionSpecTier(options.spec);
   const byViewport = new Map<string, { viewport: AcceptanceViewport; items: ViewportContractScenario[] }>();
   for (const scenario of scenarios) {
     const key = projectName(scenario.viewport);
@@ -83,7 +102,8 @@ export function defineViewportContracts(region: string, scenarios: ViewportContr
       test.describe(size, () => {
         test.use({ viewport: { width: group.viewport.width, height: group.viewport.height } });
         for (const scenario of group.items) {
-          test(scenario.name, { tag: [VIEWPORT_CONTRACT_TAG] }, async ({ page, api }) => {
+          const contractTag = regionContractTag(scenario.contract ?? defaultTier);
+          test(scenario.name, { tag: [VIEWPORT_CONTRACT_TAG, contractTag] }, async ({ page, api }) => {
             await runScenario(scenario, page, api, true);
           });
         }

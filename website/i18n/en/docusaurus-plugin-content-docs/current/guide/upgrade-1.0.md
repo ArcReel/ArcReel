@@ -1,38 +1,82 @@
 ---
 id: upgrade-1.0
-title: 1.0.0-rc Upgrade and Migration Guide
+title: 1.0.0 Upgrade and Migration Guide
 sidebar_position: 10
 ---
 
-# 1.0.0-rc Upgrade and Migration Guide {#upgrade-1-0}
+# 1.0.0 Upgrade and Migration Guide {#upgrade-1-0}
 
-ArcReel 1.0.0-rc introduces multi-agent engine decoupling, the unified MCP server registry, the `.agents/skills/` skill projection baseline, and dual-scope LLM Wiki memory. This page explains automatic upgrade behavior, `legacy_sdk` read-only session archiving, and how to migrate custom skills.
+ArcReel 1.0.0 introduces the unified API provider system, site-wide dual-plane billing, multi-agent engine decoupling, the unified MCP server registry, the `.agents/skills/` skill projection baseline, dual-scope LLM Wiki memory, and the sunset of the legacy `ArcReel API` preset, while setting **`v0.40.0` (project schema `v22`)** as the direct upgrade baseline. This page covers the compatibility baseline, upgrading older deployments and offline ZIP archives, automatic upgrade behavior, `legacy_sdk` read-only session archiving, and migrating custom skills.
 
-## 1. Before You Upgrade {#before-upgrade}
+## 1. Compatibility Baseline and Preparation {#before-upgrade}
+
+### 1.1 Minimum Compatibility Baseline: `v0.40.0` (Project Schema `v22` & DB Baseline `e9a1c3f4d812`) {#compatibility-baseline}
+
+ArcReel 1.0.0 directly supports upgrading from **`v0.40.0` (project schema `v22` and database Alembic revision `e9a1c3f4d812` or newer known revisions)**. Earlier deployments—project directories or ZIP archives with `schema_version < 22` / missing `schema_version`, or databases predating `v0.40.0` / Alembic—are no longer migrated in place by 1.0.0:
+
+- **Non-destructive rejection**: if the database predates `v0.40.0` or lacks Alembic versioning, startup pre-flight refuses before any database write and leaves the database files untouched. When the database meets the `v0.40.0` baseline (and therefore upgrades normally at startup) while an individual project directory or uploaded ZIP archive is `< v22`, ArcReel refuses that project **before mutating any file inside it**, leaving the original directory and ZIP archive untouched with guidance to upgrade through `v0.40.0` first.
+- **Live deployments older than `v0.40.0`**: upgrade to and start ArcReel `v0.40.0` first, verify that the database reached `v0.40.0` (`e9a1c3f4d812`), every project migrated cleanly to `schema_version = 22`, and the workbench opens normally, then upgrade to 1.0.0.
+
+### 1.2 Upgrading Offline Legacy Project ZIP Archives (`< v22`) {#offline-zip-upgrade}
+
+If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit `schema_version` inside `project.json`. Instead, run a temporary **isolated `v0.40.0` instance** to convert and re-export them without touching your 1.0.0 data root or database:
+
+1. **Start an isolated `v0.40.0` instance** with a dedicated temporary data directory, isolated database, free loopback port (for example `18000`), and an explicit temporary login password (username `admin`):
+   - **Docker**:
+     ```bash
+     mkdir -p /tmp/arcreel-v040-upgrade
+     docker run --rm --name arcreel-v040-upgrade \
+       -p 127.0.0.1:18000:1241 \
+       -e AUTH_USERNAME=admin \
+       -e AUTH_PASSWORD=upgrade-temp-pass \
+       -v /tmp/arcreel-v040-upgrade:/app/projects \
+       arcreel/arcreel:0.40.0
+     ```
+   - **From source**: check out the `v0.40.0` git tag in a separate directory, install dependencies and build the frontend (`frontend/dist`), then start in a clean environment (`env -i`) so parent-shell `DATABASE_URL`, `AUTH_USERNAME`, or provider API-key variables cannot leak into the temporary instance:
+     ```bash
+     mkdir -p /tmp/arcreel-v040-upgrade
+     uv sync --frozen && pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend build
+     env -i PATH="$PATH" HOME="$HOME" \
+       PYTHON_DOTENV_DISABLED=1 \
+       ARCREEL_DATA_DIR=/tmp/arcreel-v040-upgrade \
+       DATABASE_URL=sqlite+aiosqlite:////tmp/arcreel-v040-upgrade/arcreel.db \
+       AUTH_USERNAME=admin \
+       AUTH_PASSWORD=upgrade-temp-pass \
+       uv run uvicorn server.app:app --host 127.0.0.1 --port 18000
+     ```
+2. **Import the legacy ZIP into `v0.40.0`**: open `http://127.0.0.1:18000`, sign in with `admin` / `upgrade-temp-pass`, use **Import Project** to upload the legacy `.zip`, wait for `v0.40.0` to migrate it to `schema_version = 22`, and verify that episodes, assets, and version history are intact.
+3. **Re-export a `v22` ZIP archive**: export the upgraded project from `v0.40.0`—use **Full archive** (`full`) to preserve version history, or **Current** (`current`) if you only need active files—and save the new `.zip`.
+4. **Import into 1.0.0 and clean up**: stop the temporary `v0.40.0` container or process, import the newly exported `v22` `.zip` into ArcReel 1.0.0, verify the project opens normally, and then remove `/tmp/arcreel-v040-upgrade`.
+
+### 1.3 Pre-Upgrade Checklist {#pre-upgrade-checklist}
 
 1. Back up the full data root (`projects/`) and your database (`arcreel.db` for SQLite or a PostgreSQL dump). See [Backup and Restore](../ops/deployment.md#backup-and-restore).
-2. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
-3. For Docker deployments, update your Compose file to mount the per-engine state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
+2. Confirm that your deployment has already run `v0.40.0`, the database is at `v0.40.0` (`e9a1c3f4d812`) or a newer known revision, and all existing projects are on project schema `v22` with no pending migration failures.
+3. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
+4. For Docker deployments, update your Compose file to mount the per-engine state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
 
 ## 2. Automatic Database and Config Migration {#database-migration}
 
-On first startup of 1.0.0-rc, Alembic runs a one-time upgrade migration without keeping the legacy Claude Agent SDK runtime stack:
+On first startup of 1.0.0, Alembic runs a one-time upgrade migration without keeping the legacy Claude Agent SDK runtime or separate Agent API-key stack:
 
-- **100% preserved data**: all project creative data, media providers and keys, object storage and asset library settings, model catalog, existing project memory (`.arcreel/memory/`), and user memory (`users/<user_id>/memory/`).
-- **Legacy Agent credentials migrated to Agent connections**: existing rows in `agent_anthropic_credentials` are migrated once into Anthropic-protocol `agent_connection` records, preserving main/sub/routing models, legacy system-setting fallbacks, entry bindings, price multipliers, new-session defaults, and historical `agent-<id>` billing labels before dropping the legacy table.
+- **100% preserved data**: all project creative data, built-in and custom provider credentials, object storage and asset library settings, model catalog, existing project memory (`.arcreel/memory/`), and user memory (`users/<user_id>/memory/`).
+- **Unified provider convergence and `ArcReel API` sunset**: legacy Agent API-key configurations (both `agent_anthropic_credentials` and `1.0.0-rc` `api_key` agent connections) are automatically migrated into matching built-in provider channels or custom providers (if a key, URL, or billing mode conflicts with an existing active credential, it is materialized as a standalone custom provider without overwriting the active credential). Existing `ArcReel API` preset records degrade cleanly into regular custom providers while preserving display name, URL, key, models, multiplier, and billing mode.
+- **Site-wide dual-plane billing and historical billing readability**: existing built-in credentials on subscription channels such as Ark Agent Plan move to `billing_mode = subscription` (newly configured plan channels default to multiplier `1.0`; calls are excluded from cash totals and summarized on the subscription plane as API-equivalent estimates at catalog list prices with fixed multiplier `1`; migration does not overwrite a previously saved provider multiplier—if an older installation explicitly saved `0` and you later use a metered credential under that channel, check and adjust the provider multiplier under Settings → Providers; likewise, if a legacy `ark-agent-plan` Agent API-key connection was saved as `metered` with multiplier `0`, migration materializes it as a custom provider keeping that billing mode and multiplier, so review it under Settings → Providers and switch it to Plan / Subscription with an appropriate multiplier if needed; if over-quota postpaid billing is enabled in the provider console, over-quota calls are still billed separately by the provider—see [Ark Agent Plan billing](./providers.md#capability-matrix)). Before dropping legacy API-key connection rows, the migration backfills non-sensitive display names onto historical `agent-<id>` usage rows and retags historical bare `anthropic` assistant calls as `legacy-anthropic` to distinguish them from the new built-in `anthropic` provider.
+- **Direct connections preserved and non-default user isolation**: existing official OAuth subscription and custom local ACP connections (and their `billing_mode`) remain under Settings → ArcReel Agent. In multi-user historical databases, any non-default user's legacy `api_key` connection is skipped without cross-user merge (with a warning logged) and then deleted as `agent_connections` retires `api_key` mode (historical billing display names are still backfilled and bound sessions remain blocked from silent cross-credential reuse). Back up your database and credentials before upgrading, and have affected users reconfigure their keys under Settings → Providers afterward.
 - **LLM Wiki memory search index**: existing project and user memory files stay in place and automatically populate `agent_memory_search_docs` across both SQLite and PostgreSQL.
+- **Schema type unification and rollback**: 1.0.0 removes short `VARCHAR(N)` column length caps and unifies JSON and UTC timestamp column types. If you need to roll back to `v0.40.0` after writing data that exceeds legacy `VARCHAR(N)` limits, restore your pre-upgrade database backup instead of running `alembic downgrade`.
 
 ## 3. `legacy_sdk` Read-Only Session Archive {#legacy-sdk-archive}
 
-1.0.0-rc removes the legacy Claude SDK JSONL transcript database mirror and no longer supports continuing conversations inside legacy SDK sessions:
+1.0.0 removes the legacy Claude SDK JSONL transcript database mirror and no longer supports continuing conversations inside legacy SDK sessions:
 
 - Before removing the legacy transcript mirror table, the migration backfills and verifies `agent_session_event_log` for every session (covering both database-stored and local-file histories, subagent timelines, titles, and branch pointers). The backfiller only scans the current `CLAUDE_CONFIG_DIR` and default config locations; if a legacy custom `CLAUDE_CONFIG_DIR` is not kept accessible, sessions whose JSONL only lived there may be marked empty and lose their workbench history.
 - If verification fails for any session, its source record is preserved and flagged for inspection rather than silently cleared.
-- Verified legacy sessions remain fully readable in the workbench as `legacy_sdk` read-only archives. Start a new session with any Agent connection to continue creating.
+- Verified legacy sessions remain fully readable in the workbench as `legacy_sdk` read-only archives. Start a new session with any unified provider text model or direct Agent connection to continue creating.
 
 ## 4. Project Skills and Custom `.claude/skills/` Migration {#custom-skills-migration}
 
-1.0.0-rc moves the single source of truth for project skills and instructions to engine-agnostic `.agents/skills/` and `AGENTS.md`, projecting per-skill symlinks (POSIX) or NTFS junctions (Windows) plus a thin `CLAUDE.md` (`@AGENTS.md`) bridge for Claude Code.
+1.0.0 moves the single source of truth for project skills and instructions to engine-agnostic `.agents/skills/` and `AGENTS.md`, projecting per-skill symlinks (POSIX) or NTFS junctions (Windows) plus a thin `CLAUDE.md` (`@AGENTS.md`) bridge for Claude Code.
 
 When opening an existing project after upgrading:
 

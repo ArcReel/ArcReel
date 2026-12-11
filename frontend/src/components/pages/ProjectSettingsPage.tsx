@@ -8,30 +8,30 @@ import { parseProjectSettingsTab, projectSettingsPath, type ProjectSettingsTab }
 import { Alert, AlertAction, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ProjectMemoryFiles } from "@/components/agent-memory/ProjectMemoryFiles";
-import { McpServersSection } from "@/components/agent/McpServersSection";
+import { McpServersSection } from "@/components/agent-settings/McpServersSection";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { isValidEpisodeTargetDuration } from "@/components/shared/episode-target-duration";
-import { executingImageModel, executingVideoModel } from "@/components/shared/model-layers";
-import { countModelOverrides } from "@/components/shared/model-overrides";
-import { ModelConfigSection, type ModelConfigValue } from "@/components/shared/ModelConfigSection";
-import { narrationDeliveryProblem } from "@/components/shared/narration-delivery";
+import { isValidEpisodeTargetDuration } from "@/components/shared/model-config/episode-target-duration";
+import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
+import { countModelOverrides } from "@/components/shared/model-config/model-overrides";
+import { ModelConfigSection, type ModelConfigValue } from "@/components/shared/model-config/ModelConfigSection";
+import { narrationDeliveryProblem } from "@/components/shared/model-config/narration-delivery";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { PageHeader } from "@/components/shared/page-shell/PageHeader";
 import { PageShell, PageShellFooter, type ContainerTier } from "@/components/shared/page-shell/PageShell";
 import { PageSidebar, type PageSidebarGroup } from "@/components/shared/page-shell/PageSidebar";
 import { useProjectSettingsReturn } from "@/components/shared/page-shell/return-to";
-import { isValidSpeechRate } from "@/components/shared/speech-rate";
+import { isValidSpeechRate } from "@/components/shared/model-config/speech-rate";
 import { useDisplayNames } from "@/hooks/useDisplayNames";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
+import { useAppStore } from "@/stores/app-store";
 import type { CustomProviderInfo, NarrationDefaultsResponse, ProviderInfo } from "@/types";
-import { errMsg, voidCall } from "@/utils/async";
+import { errMsg, fallbackOnNonAbort, voidCall } from "@/utils/async";
 import { normalizeRoute } from "@/utils/generation-mode";
 import { lazyNamed } from "@/utils/lazy-component";
-import { styleUploadFailureReason } from "@/utils/style-upload-error";
-import { getProjectDisplayName } from "@/utils/project-display";
-import { getCustomProviderModels, getProviderModels } from "@/utils/provider-models";
+import { styleUploadFailureReason } from "@/utils/projects/style-upload-error";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
+import { getCustomProviderModels, getProviderModels } from "@/utils/providers/provider-models";
 
 import { AgentProfileStatusRow } from "./project-settings/AgentProfileStatusRow";
 import { BasicsTab } from "./project-settings/BasicsTab";
@@ -96,10 +96,10 @@ async function loadSettings(projectName: string, signal: AbortSignal): Promise<L
   const [configRes, projectRes, providers, customProviders, narrationDefaults, auto] = await Promise.all([
     API.getSystemConfig({ signal }),
     API.getWorkspace(projectName, { signal }),
-    getProviderModels({ signal }).catch(() => [] as ProviderInfo[]),
-    getCustomProviderModels({ signal }).catch(() => [] as CustomProviderInfo[]),
-    API.getNarrationDefaults({ signal }).catch(() => null),
-    API.getAutoBackends({ signal }).catch(() => null),
+    getProviderModels({ signal }).catch(fallbackOnNonAbort("project-settings:provider-models", [] as ProviderInfo[], signal)),
+    getCustomProviderModels({ signal }).catch(fallbackOnNonAbort("project-settings:custom-provider-models", [] as CustomProviderInfo[], signal)),
+    API.getNarrationDefaults({ signal }).catch(fallbackOnNonAbort("project-settings:narration-defaults", null, signal)),
+    API.getAutoBackends({ signal }).catch(fallbackOnNonAbort("project-settings:auto-backends", null, signal)),
   ]);
   const settings = configRes.settings;
   const globals: GlobalModelDefaults = {
@@ -337,7 +337,7 @@ function LoadedProjectSettings({ projectName, loaded }: { projectName: string; l
         throw new Error(t(narrationProblem === "model" ? "project_tts_model_required" : "project_narration_voice_required"));
       }
       const res = await API.updateProject(projectName, patch);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       const next = keepSavedStylePreview(deriveForm(res.project, projectName, globals, null), saved);
       const file = pendingStyleUpload(value, saved);
       if (!file) return next;

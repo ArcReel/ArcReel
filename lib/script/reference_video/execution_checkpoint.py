@@ -606,7 +606,7 @@ async def _stage_provider_media(
             await _await_uninterruptibly(staging_task)
             published = True
         except BaseException:
-            pass
+            logger.debug("provider media staging failed while draining cancellation task_id=%s", task_id, exc_info=True)
         if published:
             cleanup_task = asyncio.create_task(asyncio.to_thread(cleanup_staged_provider_media, project_path, task_id))
             try:
@@ -1050,16 +1050,10 @@ class _VideoSubmissionCheckpoint:
         )
 
     @classmethod
-    def from_json(cls, value: object) -> Self:
-        if not isinstance(value, str) or not value:
-            raise ValueError("execution checkpoint must be a non-empty JSON string")
-        try:
-            decoded = json.loads(value)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise ValueError("execution checkpoint is not valid JSON") from exc
-        if not isinstance(decoded, dict):
+    def from_dict(cls, value: object) -> Self:
+        if not isinstance(value, dict):
             raise ValueError("execution checkpoint must be a JSON object")
-        raw = cast(dict[str, Any], decoded)
+        raw = dict(cast(dict[str, Any], value))
         schema_version = raw.get("schema_version")
         if type(schema_version) is not int or schema_version not in _SUPPORTED_SCHEMA_VERSIONS:
             raise ValueError("unsupported video submission checkpoint version or kind")
@@ -1132,6 +1126,18 @@ class _VideoSubmissionCheckpoint:
             request_digest=raw["request_digest"],
         )
 
+    @classmethod
+    def from_json(cls, value: object) -> Self:
+        if isinstance(value, dict):
+            return cls.from_dict(value)
+        if not isinstance(value, str) or not value:
+            raise ValueError("execution checkpoint must be a non-empty JSON string")
+        try:
+            decoded = json.loads(value)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise ValueError("execution checkpoint is not valid JSON") from exc
+        return cls.from_dict(decoded)
+
 
 class ReferenceSubmissionCheckpoint(_VideoSubmissionCheckpoint):
     """Immutable submit identity for a reference-video unit."""
@@ -1197,11 +1203,9 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
     """Strictly parse a video checkpoint and bind it to its owning task-row coordinates."""
 
     raw = task.get("execution_checkpoint_json")
-    try:
-        decoded = json.loads(raw) if isinstance(raw, str) else None
-    except json.JSONDecodeError as exc:
-        raise ValueError("execution checkpoint is not valid JSON") from exc
-    kind = decoded.get("kind") if isinstance(decoded, dict) else None
+    if not isinstance(raw, dict):
+        raise ValueError("execution checkpoint must be a JSON object")
+    kind = raw.get("kind")
     checkpoint_type: type[ReferenceSubmissionCheckpoint] | type[StoryboardSubmissionCheckpoint]
     if kind == _CHECKPOINT_KIND:
         checkpoint_type = ReferenceSubmissionCheckpoint
@@ -1211,7 +1215,7 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
         expected_task_type = "video"
     else:
         raise ValueError("unsupported video submission checkpoint kind")
-    checkpoint = checkpoint_type.from_json(raw)
+    checkpoint = checkpoint_type.from_dict(raw)
     row_task_type = task.get("task_type")
     if row_task_type is not None and row_task_type != expected_task_type:
         raise ReferenceExecutionIdentityError(

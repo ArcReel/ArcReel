@@ -1,8 +1,5 @@
 import { useEffect, useRef } from "react";
-import {
-  selectNeedsFastPolling,
-  useTasksStore,
-} from "@/stores/tasks-store";
+import { selectNeedsFastPolling, useTasksStore } from "@/stores/tasks-store";
 import { voidCall } from "@/utils/async";
 
 const FAST_POLL_INTERVAL_MS = 3000;
@@ -27,57 +24,54 @@ export function useTaskRefresh(projectName?: string | null, enabled = true): voi
     }
 
     setRefreshScope({ projectName: projectName ?? null });
+    if (isDocumentHidden()) {
+      pendingVisiblePollRef.current = true;
+    } else {
+      pendingVisiblePollRef.current = false;
+      voidCall(refreshTasks());
+    }
+
     return () => {
       setRefreshScope(null);
       pendingVisiblePollRef.current = false;
     };
-  }, [projectName, enabled, setRefreshScope]);
-
-  useEffect(() => {
-    if (!enabled) return;
-    if (isDocumentHidden()) {
-      pendingVisiblePollRef.current = true;
-      return;
-    }
-    pendingVisiblePollRef.current = false;
-    voidCall(refreshTasks());
-  }, [projectName, enabled, refreshTasks]);
+  }, [projectName, enabled, setRefreshScope, refreshTasks]);
 
   useEffect(() => {
     if (!enabled) return;
 
-    const wasFast = prevNeedsFastPollingRef.current;
-    prevNeedsFastPollingRef.current = needsFastPolling;
-    if (needsFastPolling && !wasFast) {
-      if (isDocumentHidden()) {
-        pendingVisiblePollRef.current = true;
-      } else {
-        voidCall(refreshTasks());
-      }
-    }
-
-    const intervalMs = needsFastPolling ? FAST_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
-    const timer = setInterval(() => {
+    const triggerWhenVisible = () => {
       if (isDocumentHidden()) {
         pendingVisiblePollRef.current = true;
         return;
       }
-      voidCall(refreshTasks());
-    }, intervalMs);
-
-    return () => {
-      clearInterval(timer);
-    };
-  }, [enabled, needsFastPolling, refreshTasks]);
-
-  useEffect(() => {
-    if (!enabled || typeof document === "undefined") return;
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== "visible" || !pendingVisiblePollRef.current) return;
       pendingVisiblePollRef.current = false;
       voidCall(refreshTasks());
     };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, [enabled, refreshTasks]);
+
+    const wasFast = prevNeedsFastPollingRef.current;
+    prevNeedsFastPollingRef.current = needsFastPolling;
+    if (needsFastPolling && !wasFast) {
+      triggerWhenVisible();
+    }
+
+    const intervalMs = needsFastPolling ? FAST_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
+    const timer = setInterval(triggerWhenVisible, intervalMs);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && pendingVisiblePollRef.current) {
+        pendingVisiblePollRef.current = false;
+        voidCall(refreshTasks());
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [enabled, needsFastPolling, refreshTasks]);
 }

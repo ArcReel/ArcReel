@@ -123,13 +123,18 @@ async def _discard_staged_output(path: Path | None) -> None:
 
 
 @asynccontextmanager
-async def _remove_staged_output_on_error(path: Path | None):
+async def _remove_staged_output_on_error(
+    path: Path | None,
+    *,
+    should_remove: Callable[[], bool] | None = None,
+):
     """Remove a formal-output staging file whenever the guarded operation aborts."""
 
     try:
         yield
     except BaseException:
-        await _discard_staged_output(path)
+        if should_remove is None or should_remove():
+            await _discard_staged_output(path)
         raise
 
 
@@ -336,6 +341,7 @@ class MediaGenerator:
         *,
         formal_output: bool,
         task_id: str | None,
+        clear_existing: bool = True,
     ) -> tuple[Path | None, Path]:
         """Return an optional same-directory staging path and the path the backend must write."""
 
@@ -344,7 +350,8 @@ class MediaGenerator:
         if task_id is None:
             raise ValueError("formal video output requires a task_id")
         staged_output_path = task_video_staging_path(output_path, task_id)
-        _remove_task_video_staging_path(staged_output_path)
+        if clear_existing:
+            _remove_task_video_staging_path(staged_output_path)
         return staged_output_path, staged_output_path
 
     @staticmethod
@@ -509,6 +516,58 @@ class MediaGenerator:
 
         return await run_noninterruptible_sync(
             self._commit_video_output_version_sync,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            prompt=prompt,
+            output_path=output_path,
+            staged_output_path=staged_output_path,
+            duration_seconds=duration_seconds,
+            version_metadata=version_metadata,
+            commit_formal_output=commit_formal_output,
+        )
+
+    async def _finalize_video_output(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+        prompt: str,
+        output_path: Path,
+        staged_output_path: Path | None,
+        duration_seconds: int,
+        version_metadata: dict[str, Any],
+        formal_output: bool,
+        task_id: str | None,
+        video_uri: str | None,
+        warnings: list[dict[str, Any]] | None,
+        before_formal_commit: Callable[[Path, int, Mapping[str, Any]], Awaitable[None]] | None,
+        commit_formal_output: Callable[[Path, Path, int, Mapping[str, Any]], PaidVersionCommit] | None,
+    ) -> PaidVersionCommit:
+        await self._trash_if_target_deleted(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            staged_file=staged_output_path,
+            task_id=task_id,
+        )
+        await self._prepare_formal_video_commit(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            prompt=prompt,
+            output_path=output_path,
+            staged_output_path=staged_output_path,
+            duration_seconds=duration_seconds,
+            version_metadata=version_metadata,
+            before_formal_commit=before_formal_commit,
+        )
+
+        self._attach_formal_video_metadata(
+            version_metadata,
+            formal_output=formal_output,
+            task_id=task_id,
+            video_uri=video_uri,
+            warnings=warnings,
+        )
+        return await self._commit_video_output_version(
             resource_type=resource_type,
             resource_id=resource_id,
             prompt=prompt,
@@ -1247,11 +1306,13 @@ class MediaGenerator:
 
             effective_generate_audio = ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
 
+        staged_output_owned = before_submit is None
         staged_output_path, backend_output_path = await run_sync_transaction(
             self._prepare_video_output,
             output_path,
             formal_output=formal_output,
             task_id=task_id,
+            clear_existing=staged_output_owned,
         )
         if before_formal_commit is not None and staged_output_path is None:
             raise ValueError("before_formal_commit requires formal video output")
@@ -1263,7 +1324,7 @@ class MediaGenerator:
         video_ref = None
         video_uri: str | None = None
         async with (
-            _remove_staged_output_on_error(staged_output_path),
+            _remove_staged_output_on_error(staged_output_path, should_remove=lambda: staged_output_owned),
             self.ledger.record(
                 project_name=self.project_name,
                 call_type="video",
@@ -1354,10 +1415,14 @@ class MediaGenerator:
                 return video_backend.generate(request)
 
             async def _before_first_submit() -> None:
+                nonlocal staged_output_owned
                 if before_submit is not None:
                     checkpoint_metadata = await before_submit()
                     if checkpoint_metadata is not None:
                         version_metadata.update(checkpoint_metadata)
+                if staged_output_path is not None and not staged_output_owned:
+                    await run_sync_transaction(_remove_task_video_staging_path, staged_output_path)
+                    staged_output_owned = True
 
             from lib.backends.external_image_inputs import resolve_external_image_session_factory
 
@@ -1375,20 +1440,15 @@ class MediaGenerator:
                     ),
                 )
             except BaseException:
-                await _discard_staged_output(staged_output_path)
+                if staged_output_owned:
+                    await _discard_staged_output(staged_output_path)
                 raise
             video_uri = result.video_uri
             _merge_result_provenance(version_metadata, result)
             _collect_result_warnings(warnings, result)
             call.success(result, usage=backend_metered_usage(video_backend, sent_request[0], result))
 
-        await self._trash_if_target_deleted(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            staged_file=staged_output_path,
-            task_id=task_id,
-        )
-        await self._prepare_formal_video_commit(
+        committed = await self._finalize_video_output(
             resource_type=resource_type,
             resource_id=resource_id,
             prompt=prompt,
@@ -1396,24 +1456,11 @@ class MediaGenerator:
             staged_output_path=staged_output_path,
             duration_seconds=duration_int,
             version_metadata=version_metadata,
-            before_formal_commit=before_formal_commit,
-        )
-
-        self._attach_formal_video_metadata(
-            version_metadata,
             formal_output=formal_output,
             task_id=task_id,
             video_uri=video_uri,
             warnings=warnings,
-        )
-        committed = await self._commit_video_output_version(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            prompt=prompt,
-            output_path=output_path,
-            staged_output_path=staged_output_path,
-            duration_seconds=duration_int,
-            version_metadata=version_metadata,
+            before_formal_commit=before_formal_commit,
             commit_formal_output=commit_formal_output,
         )
 
@@ -1550,13 +1597,7 @@ class MediaGenerator:
                 job_id,
             )
 
-        await self._trash_if_target_deleted(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            staged_file=staged_output_path,
-            task_id=task_id,
-        )
-        await self._prepare_formal_video_commit(
+        committed = await self._finalize_video_output(
             resource_type=resource_type,
             resource_id=resource_id,
             prompt=prompt,
@@ -1564,24 +1605,11 @@ class MediaGenerator:
             staged_output_path=staged_output_path,
             duration_seconds=duration_int,
             version_metadata=version_metadata,
-            before_formal_commit=before_formal_commit,
-        )
-
-        self._attach_formal_video_metadata(
-            version_metadata,
             formal_output=formal_output,
             task_id=task_id,
             video_uri=video_uri,
             warnings=warnings,
-        )
-        committed = await self._commit_video_output_version(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            prompt=prompt,
-            output_path=output_path,
-            staged_output_path=staged_output_path,
-            duration_seconds=duration_int,
-            version_metadata=version_metadata,
+            before_formal_commit=before_formal_commit,
             commit_formal_output=commit_formal_output,
         )
 

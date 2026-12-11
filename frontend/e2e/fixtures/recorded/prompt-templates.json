@@ -938,6 +938,7 @@
         "slots": {
           "content_mode": "创作类型轴值（drama / narration），用于解析命名变体片段",
           "source_kind": "源文类型轴值（novel / screenplay），用于解析命名变体片段",
+          "target_language": "项目指定的输出语言，未设置时传 null，创作内容使用源文语言",
           "synopsis": "故事概述；无时传 null",
           "genre": "题材；无时传 null",
           "unit_noun": "阅读单位量词（字 / 词），随源文语言",
@@ -1129,7 +1130,7 @@
         },
         "slots": {
           "source_kind": "源文类型",
-          "target_language": "输出语言，取项目源语言，缺省为中文",
+          "target_language": "项目指定的输出语言，未设置时传 null，概述使用源文语言",
           "source_content": "项目 source 目录下全部源文拼接的正文"
         },
         "protected": false,

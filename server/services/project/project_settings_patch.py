@@ -44,8 +44,9 @@ from lib.speech.speech_rate import (
     SPEECH_RATE_FIELD,
     is_valid_speech_rate,
 )
-from server.routers._validators import validate_backend_value, validate_text_tier_reasoning_efforts
+from server.services.project.backend_validation import validate_backend_value, validate_text_tier_reasoning_efforts
 from server.services.project.narration_settings import apply_project_tts_patch
+from server.services.project.style_reference import invalidate_pending_style_upload, is_style_reference_path
 
 logger = logging.getLogger(__name__)
 
@@ -284,8 +285,6 @@ def apply_project_settings_patch_sync(
     brief_null_as_empty: bool = False,
 ) -> ProjectSettingsPatchResult:
     """在项目写锁内校验并应用一组项目设置变更，同时处理风格参考图清理与分集绑定同步。"""
-    from server.routers.files import invalidate_pending_style_upload, is_style_reference_path
-
     project_dir = manager.get_project_path(project_name)
     fields = set(patch.keys())
     style_mutated = (

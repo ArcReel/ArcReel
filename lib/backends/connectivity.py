@@ -216,7 +216,8 @@ def _grpc_status_name(exc: BaseException) -> str | None:
         return None
     try:
         status = code_fn()
-    except Exception:
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        logger.debug("ignoring non-gRPC code() failure on %s: %s", type(exc).__name__, exc)
         return None
     name = getattr(status, "name", None)
     return name if isinstance(name, str) else None

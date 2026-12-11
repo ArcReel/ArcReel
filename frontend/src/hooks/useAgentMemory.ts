@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { API } from "@/api";
-import type { AgentMemoryOverview, AgentMemoryScope } from "@/types/agent-memory";
+import type { AgentMemoryOverview, AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
 
 export interface AgentMemoryState {
@@ -38,27 +38,33 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
   );
 
   const [loaded, setLoaded] = useState<LoadedMemory | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [reloadingToken, setReloadingToken] = useState<number | null>(null);
+  const tokenRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const reload = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setLoading(true);
-    try {
-      const next = await API.getAgentMemory(target, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      setLoaded({ target, data: next, error: null });
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      const error = errMsg(err);
-      setLoaded((previous) => ({ target, data: previous?.target === target ? previous.data : null, error }));
-    } finally {
-      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- 复位已在 finally 中；条件只让被作废的一轮把复位交给接管方
-      if (!controller.signal.aborted) setLoading(false);
-    }
-  }, [target]);
+  const fetchMemory = useCallback(
+    async (trackReloading: boolean) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const token = ++tokenRef.current;
+      if (trackReloading) setReloadingToken(token);
+      try {
+        const next = await API.getAgentMemory(target, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setLoaded({ target, data: next, error: null });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        const error = errMsg(err);
+        setLoaded((previous) => ({ target, data: previous?.target === target ? previous.data : null, error }));
+      } finally {
+        setReloadingToken((current) => (current === token ? null : current));
+      }
+    },
+    [target],
+  );
+
+  const reload = useCallback(() => fetchMemory(true), [fetchMemory]);
 
   const forget = useCallback(
     (filename?: string) => {
@@ -72,15 +78,14 @@ export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
   );
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉一次，reload 同步点亮加载态，属于受控的初始化加载
-    void reload();
+    void fetchMemory(false);
     return () => abortRef.current?.abort();
-  }, [reload]);
+  }, [fetchMemory]);
 
   const current = loaded !== null && loaded.target === target ? loaded : null;
   return {
     overview: current?.data ?? null,
-    loading: current === null || loading,
+    loading: current === null || reloadingToken !== null,
     error: current?.error ?? null,
     scope: target,
     reload,

@@ -6,7 +6,7 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Progress } from "@/components/ui/progress";
 import { itemCountKey, type GenerationRoute } from "@/utils/generation-mode";
 import { useCostStore } from "@/stores/cost-store";
-import { totalBreakdown } from "@/utils/cost-format";
+import { totalBreakdown } from "@/utils/providers/cost-format";
 
 interface EpisodeCardProps {
   ep: EpisodeMeta;

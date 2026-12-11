@@ -33,14 +33,35 @@ class _ExecutorStubs:
 stub_executors = _ExecutorStubs()
 
 
-def use_worker_project(monkeypatch, project: dict | None) -> None:
-    """worker 与配置解析经 ``get_project_manager().load_project`` 读到的项目都是 *project*（``None`` 视为空项目）。"""
-    pm = type("PM", (), {"load_project": lambda self, name: project or {}})()
-    for target in (
-        "lib.generation.generation_worker.get_project_manager",
-        "lib.project.project_manager.get_project_manager",
-    ):
-        monkeypatch.setattr(target, lambda: pm)
+def use_worker_project(
+    monkeypatch,
+    tmp_path: Path,
+    project: dict | None,
+    *,
+    project_name: str = "demo",
+    scripts: dict[str, dict[str, Any]] | None = None,
+) -> Path:
+    """用真实 ProjectManager 在 tmp_path 下落盘项目（含 CURRENT_PROJECT_SCHEMA_VERSION）并注入全局单例。"""
+    import json
+
+    from lib.project.project_manager import ProjectManager
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+    from tests.fakes import use_project_manager
+
+    pm = ProjectManager(tmp_path / "projects")
+    project_dir = pm.projects_dir / project_name
+    if project is not None:
+        project_dir = pm.create_project(project_name)
+        stored = {**pm.load_project(project_name), **project, "schema_version": CURRENT_PROJECT_SCHEMA_VERSION}
+        (project_dir / "project.json").write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
+        if scripts:
+            scripts_dir = project_dir / "scripts"
+            scripts_dir.mkdir(exist_ok=True)
+            for filename, data in scripts.items():
+                (scripts_dir / filename).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    use_project_manager(monkeypatch, pm)
+    monkeypatch.setattr("lib.generation.generation_worker.get_project_manager", lambda: pm)
+    return project_dir
 
 
 def capacity_table(limits: dict[str, dict[str, int]] | None = None, *, image: int = 5, video: int = 3) -> CapacityTable:
@@ -48,7 +69,7 @@ def capacity_table(limits: dict[str, dict[str, int]] | None = None, *, image: in
     return CapacityTable(_limits=limits or {}, _defaults={"image": image, "video": video})
 
 
-def reference_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> str:
+def reference_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> dict[str, Any]:
     from lib.script.reference_video.execution_checkpoint import ReferenceSubmissionCheckpoint
 
     visual = ArtifactBasis.build(
@@ -100,10 +121,10 @@ def reference_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> str:
         ),
         media=(),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
-def _storyboard_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> str:
+def _storyboard_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> dict[str, Any]:
     from lib.script.reference_video.execution_checkpoint import (
         StagedProviderMedia,
         StoryboardSubmissionCheckpoint,
@@ -169,7 +190,7 @@ def _storyboard_checkpoint_json(task_id: str, *, provider_id: str = "ark") -> st
             ),
         ),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
 def storyboard_resume_task(task_id: str, *, provider_id: str = "ark", job_id: str = "job-1") -> dict[str, Any]:
@@ -209,7 +230,7 @@ class FakeWorkerQueue:
     async def persist_execution_provider_id(self, task_id, provider_id):
         self.persisted_providers.append((task_id, provider_id))
 
-    async def acquire_or_renew_worker_lease(self, name, owner_id, ttl_seconds):
+    async def acquire_or_renew_worker_lease(self, name, owner_id, ttl_seconds) -> bool:
         self._lease_calls += 1
         return True
 

@@ -41,6 +41,10 @@ from lib.material.project_media import (
 )
 from lib.material.storage import MediaLocator
 from lib.project import project_trash
+from lib.project.project_migration_failure import (
+    UnsupportedProjectSchemaError,
+    assert_project_dir_schema_compatible,
+)
 from lib.project.project_migrations.backups import is_migration_copy_name
 from lib.project.project_migrations.runner import migrate_project_dir
 from lib.project.project_trash import RestoredFile, RestoreResult, TrashRecord
@@ -192,11 +196,12 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
             project_trash.require_unchanged_record(project_dir, record)
             _stage(record_dir, staged)
         try:
+            assert_project_dir_schema_compatible(staged, allow_missing=True, project_name=project_dir.name)
             migrate_project_source_encoding(staged)
             migrate_project_dir(staged, restoring_snapshot=True)
             _seed_staged_media_locators(staged, record)
             restoration = rule(project_dir, staged, record.object)
-        except RestoreBlocked:
+        except RestoreBlocked, UnsupportedProjectSchemaError:
             raise
         except Exception as exc:
             if isinstance(exc, OSError) and not isinstance(exc, FileNotFoundError):

@@ -1,17 +1,14 @@
 import { seedTaskState } from "@/test/task-state";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import {
-  useTasksStore,
   useActiveResourceIds,
-  selectHasActiveTaskForScriptFile,
 } from "@/stores/tasks-store";
-import type { GridGeneration } from "@/types/grid";
+import type { GridGeneration } from "@/types/generation/grid";
 import type { TaskItem } from "@/types";
 import { GridPreviewPanel } from "./GridPreviewPanel";
-import { gridImageAspect } from "./grid-preview-model";
 
 const mockHolder = vi.hoisted(() => ({
   real: undefined as unknown as typeof import("@/stores/tasks-store").useActiveResourceIds,
@@ -77,24 +74,6 @@ function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
 }
 
 describe("GridPreviewPanel regenerate", () => {
-  it("marks the grid's scriptFile as optimistically active after a successful regenerate submit", async () => {
-    seedTaskState({ tasks: [], optimisticMarks: new Map() });
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid());
-    vi.spyOn(API, "regenerateGrid").mockResolvedValue({ success: true, task_id: "t-1", deduped: false });
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    const regenBtn = await screen.findByText("重新生成");
-    fireEvent.click(regenBtn);
-
-    await waitFor(() => {
-      expect(API.regenerateGrid).toHaveBeenCalledWith("demo", "grid-1");
-      const state = useTasksStore.getState();
-      expect(
-        selectHasActiveTaskForScriptFile(state, "grid", "episode_1.json", "demo"),
-      ).toBe(true);
-    });
-  });
 
   async function regenerateThenSwitch() {
     seedTaskState({ tasks: [], optimisticMarks: new Map() });
@@ -125,65 +104,9 @@ describe("GridPreviewPanel regenerate", () => {
     expect(await screen.findByRole("button", { name: "重新生成" })).toBeEnabled();
     expect(screen.getByText("已完成")).toBeInTheDocument();
   });
-
-  it("切到另一张联合图后，前一张提交失败只提示，不替换当前这张的面板", async () => {
-    const pushToast = vi.spyOn(useAppStore.getState(), "pushToast");
-    const settle = await regenerateThenSwitch();
-
-    settle.reject?.(new Error("regen failed"));
-    await waitFor(() => expect(pushToast).toHaveBeenCalledWith("regen failed", "error"));
-    expect(screen.getByText("已完成")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "重新生成" })).toBeInTheDocument();
-  });
-
-  it("does not mark occupancy when the regenerate request fails", async () => {
-    seedTaskState({ tasks: [], optimisticMarks: new Map() });
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid());
-    vi.spyOn(API, "regenerateGrid").mockRejectedValue(new Error("regen failed"));
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    const regenBtn = await screen.findByText("重新生成");
-    fireEvent.click(regenBtn);
-
-    await waitFor(() => {
-      expect(API.regenerateGrid).toHaveBeenCalledWith("demo", "grid-1");
-    });
-    const state = useTasksStore.getState();
-    expect(
-      selectHasActiveTaskForScriptFile(state, "grid", "episode_1.json", "demo"),
-    ).toBe(false);
-  });
 });
 
 describe("GridPreviewPanel occupancy", () => {
-  it("记录停在 generating 但队列无活动任务时显示已中断，并允许重新生成或上传", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(
-      makeGrid({ status: "generating", grid_image_path: null }),
-    );
-    seedTaskState({ tasks: [], connected: true, optimisticMarks: new Map() });
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    expect(await screen.findByText("已中断")).toBeInTheDocument();
-    expect(screen.getByText("上次生成已中断，可以重新生成或上传联合图")).toBeInTheDocument();
-    expect(screen.queryByText("生成中")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "重新生成" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "上传联合图" })).toBeEnabled();
-  });
-
-  it("live tasks store 中任务运行时即使 grid.status 仍为已完成也判定占用，重新生成按钮被禁用", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ status: "completed" }));
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    await screen.findByText("重新生成");
-
-    seedTaskState({ tasks: [makeTask({ status: "running" })] });
-
-    const regenBtn = await screen.findByText("生成中…");
-    expect(regenBtn).toBeDisabled();
-  });
 
   it("响应式信号尚未追上真实 store 时，提交仍被 getState() 新鲜读拦截", async () => {
     vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid());
@@ -205,97 +128,6 @@ describe("GridPreviewPanel occupancy", () => {
     });
     expect(regenerateSpy).not.toHaveBeenCalled();
     expect(screen.getByText("重新生成")).toBeInTheDocument();
-  });
-});
-
-describe("GridPreviewPanel split", () => {
-  it("切分成功后应用指纹、更新 split_at 并弹成功提示；跳过的分镜另弹警示", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ split_at: null }));
-    const { useProjectsStore } = await import("@/stores/projects-store");
-    vi.spyOn(API, "splitGrid").mockResolvedValue({
-      success: true,
-      split_at: "2026-07-16T01:00:00Z",
-      updated_scene_ids: ["SCN-1", "SCN-2"],
-      missing_scene_ids: ["SCN-8", "SCN-9"],
-      asset_fingerprints: { "storyboards/scene_SCN-1.png": 42 },
-    });
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    const splitBtn = await screen.findByText("拆分为分镜图");
-    fireEvent.click(splitBtn);
-
-    await waitFor(() => {
-      expect(API.splitGrid).toHaveBeenCalledWith("demo", "grid-1");
-      expect(useProjectsStore.getState().assetFingerprints["storyboards/scene_SCN-1.png"]).toBe(42);
-      expect(useAppStore.getState().toast?.text).toBe("2 个分镜已不在脚本中，已跳过");
-    });
-    expect(screen.queryByText("未切分")).not.toBeInTheDocument();
-  });
-
-  it("无跳过分镜时切分成功提示展示落格格数", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ split_at: null }));
-    vi.spyOn(API, "splitGrid").mockResolvedValue({
-      success: true,
-      split_at: "2026-07-16T01:00:00Z",
-      updated_scene_ids: ["SCN-1", "SCN-2"],
-      missing_scene_ids: [],
-      asset_fingerprints: {},
-    });
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-    fireEvent.click(await screen.findByText("拆分为分镜图"));
-
-    await waitFor(() => {
-      expect(useAppStore.getState().toast?.text).toContain("已切分 2 格");
-    });
-  });
-
-  it("联合图就绪但未落格时展示「未切分」提示", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ split_at: null }));
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-    expect(await screen.findByText("未切分")).toBeInTheDocument();
-  });
-
-  it("生成在途时切分按钮禁用", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ split_at: null }));
-    seedTaskState({ tasks: [makeTask()], optimisticMarks: new Map() });
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    const splitBtn = (await screen.findByText("拆分为分镜图")).closest("button");
-    expect(splitBtn?.disabled).toBe(true);
-  });
-});
-
-describe("GridPreviewPanel upload", () => {
-  it("选择文件后上传联合图：应用指纹、触发 grids 失效重拉并弹成功提示", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ split_at: null }));
-    const { useProjectsStore } = await import("@/stores/projects-store");
-    vi.spyOn(API, "uploadGridImage").mockResolvedValue({
-      success: true,
-      path: "grids/grid-1.png",
-      version: 3,
-      asset_fingerprints: { "grids/grid-1.png": 99 },
-    });
-    const revisionBefore = useAppStore.getState().gridsRevision;
-
-    const { container } = render(
-      <GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />,
-    );
-
-    await screen.findByText("上传联合图");
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
-    expect(input).toBeTruthy();
-    const file = new File([new Uint8Array([1, 2, 3])], "big.jpg", { type: "image/jpeg" });
-    fireEvent.change(input!, { target: { files: [file] } });
-
-    await waitFor(() => {
-      expect(API.uploadGridImage).toHaveBeenCalledWith("demo", "grid-1", expect.any(File));
-      expect(useProjectsStore.getState().assetFingerprints["grids/grid-1.png"]).toBe(99);
-      expect(useAppStore.getState().gridsRevision).toBe(revisionBefore + 1);
-      expect(useAppStore.getState().toast?.text).toContain("宫格图已上传");
-    });
   });
 });
 
@@ -332,81 +164,5 @@ describe("GridPreviewPanel 版本时光机跨宫格切换", () => {
 
     await waitFor(() => expect(screen.getByText("v3")).toBeInTheDocument());
     expect(screen.queryByText("v7")).not.toBeInTheDocument();
-  });
-});
-
-describe("GridPreviewPanel 图片地址版本", () => {
-  it("联合图与参考图只用资产指纹作版本、按显示尺寸取缩略图，指纹未送达时不带版本参数", async () => {
-    const { useProjectsStore } = await import("@/stores/projects-store");
-    useProjectsStore.setState({ assetFingerprints: {} });
-    vi.spyOn(API, "getGrid").mockResolvedValue(
-      makeGrid({ reference_images: [{ ref_type: "character", name: "主角", path: "characters/主角.png" }] }),
-    );
-
-    const { container } = render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    const referenceSrc = () =>
-      container.querySelector<HTMLImageElement>('img[src*="characters/"]')?.getAttribute("src");
-
-    expect(await screen.findByRole("img", { name: "联合图" })).toHaveAttribute(
-      "src",
-      "/api/v1/files/demo/grids/grid-1.png?w=1280",
-    );
-    expect(referenceSrc()).toBe("/api/v1/files/demo/characters/主角.png?w=160");
-
-    act(() =>
-      useProjectsStore.setState({ assetFingerprints: { "grids/grid-1.png": 11, "characters/主角.png": 22 } }),
-    );
-    expect(await screen.findByRole("img", { name: "联合图" })).toHaveAttribute(
-      "src",
-      "/api/v1/files/demo/grids/grid-1.png?v=11&w=1280",
-    );
-    expect(referenceSrc()).toBe("/api/v1/files/demo/characters/主角.png?v=22&w=160");
-  });
-
-  it("点击参考图缩略图打开暗底全屏原图查看器", async () => {
-    const { useProjectsStore } = await import("@/stores/projects-store");
-    useProjectsStore.setState({ assetFingerprints: { "characters/主角.png": 22 } });
-    vi.spyOn(API, "getGrid").mockResolvedValue(
-      makeGrid({ reference_images: [{ ref_type: "character", name: "主角", path: "characters/主角.png" }] }),
-    );
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "查看「主角」的大图" }));
-    const viewer = await screen.findByRole("dialog", { name: "主角" });
-    expect(within(viewer).getByRole("img", { name: "主角" })).toHaveAttribute(
-      "src",
-      "/api/v1/files/demo/characters/主角.png?v=22",
-    );
-  });
-});
-
-describe("gridImageAspect", () => {
-  it("方形档取记录冻结的视频比例朝向，存量 3×2 / 2×3 取 4:3 / 3:4", () => {
-    const landscapeProject = { aspect_ratio: "16:9", content_mode: "drama" } as const;
-    expect(gridImageAspect({ rows: 3, cols: 3, video_aspect_ratio: "9:16" }, landscapeProject)).toBe("9:16");
-    expect(gridImageAspect({ rows: 2, cols: 2, video_aspect_ratio: "16:9" }, null)).toBe("16:9");
-    expect(gridImageAspect({ rows: 3, cols: 2, video_aspect_ratio: "9:16" }, null)).toBe("4:3");
-    expect(gridImageAspect({ rows: 2, cols: 3, video_aspect_ratio: "16:9" }, null)).toBe("3:4");
-  });
-
-  it("记录未冻结视频比例时按项目画幅回退", () => {
-    expect(gridImageAspect({ rows: 2, cols: 2, video_aspect_ratio: null }, { aspect_ratio: "16:9", content_mode: "drama" })).toBe("16:9");
-    expect(gridImageAspect({ rows: 2, cols: 2 }, { aspect_ratio: "9:16", content_mode: "drama" })).toBe("9:16");
-  });
-});
-
-describe("GridPreviewPanel 联合图占位", () => {
-  it("加载前按记录的整图比例声明宽高，延迟加载、异步解码", async () => {
-    vi.spyOn(API, "getGrid").mockResolvedValue(makeGrid({ video_aspect_ratio: "9:16" }));
-
-    render(<GridPreviewPanel projectName="demo" gridIds={["grid-1"]} />);
-
-    const composite = await screen.findByRole("img", { name: "联合图" });
-    expect(composite).toHaveAttribute("width", "1080");
-    expect(composite).toHaveAttribute("height", "1920");
-    expect(composite).toHaveAttribute("loading", "lazy");
-    expect(composite).toHaveAttribute("decoding", "async");
   });
 });

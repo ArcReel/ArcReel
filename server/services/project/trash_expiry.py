@@ -8,6 +8,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 from lib.material.formal_objects import reconcile_and_collect, release_holder
 from lib.project import deleted_projects, project_trash
+from lib.project.project_schema import project_dir_has_supported_schema
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,8 @@ async def _sweep_loop(layout: DataRootLayout) -> None:
             project_dirs = []
         for project_dir in project_dirs:
             try:
+                if not await asyncio.to_thread(project_dir_has_supported_schema, project_dir):
+                    continue
                 count = await run_sync_transaction(project_trash.purge_expired, project_dir)
                 purged += count
                 if count:

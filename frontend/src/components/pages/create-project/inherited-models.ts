@@ -1,4 +1,4 @@
-import type { ModelConfigValue } from "@/components/shared/ModelConfigSection";
+import type { ModelConfigValue } from "@/components/shared/model-config/ModelConfigSection";
 
 export const INHERITED_MODELS: ModelConfigValue = {
   videoBackend: "",

@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { AlertTriangle, Link2, Loader2, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { CatalogEntryPicker } from "@/components/shared/CatalogEntryPicker";
+import { CatalogEntryPicker } from "@/components/shared/model-config/CatalogEntryPicker";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";

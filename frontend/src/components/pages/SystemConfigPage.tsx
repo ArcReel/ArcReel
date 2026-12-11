@@ -23,7 +23,7 @@ import { useTranslation } from "react-i18next";
 
 import { SETTINGS_SECTIONS, settingsSectionPath, type SettingsSection } from "@/app-routes";
 import { AgentMemorySection } from "@/components/agent-memory/AgentMemorySection";
-import { McpServersSection } from "@/components/agent/McpServersSection";
+import { McpServersSection } from "@/components/agent-settings/McpServersSection";
 import { PageHeader } from "@/components/shared/page-shell/PageHeader";
 import { PageShell, type ContainerTier } from "@/components/shared/page-shell/PageShell";
 import { PageSidebar, type PageSidebarGroup } from "@/components/shared/page-shell/PageSidebar";

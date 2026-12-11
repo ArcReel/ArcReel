@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from arcreel_market_core.endpoint_definition import definition_media_type
 from arcreel_market_core.video_backend_contract import (
     ProviderResponseStage,
@@ -306,6 +308,7 @@ class TrialRunManager:
         self._targets: dict[str, tuple[str, ...]] = {}
         self._staging: dict[str, Path] = {}
         self._response_writes: dict[str, set[asyncio.Task[None]]] = {}
+        self._cancels: dict[str, asyncio.Task[bool]] = {}
         self._settling: set[str] = set()
 
     @property
@@ -439,24 +442,49 @@ class TrialRunManager:
 
         已拿到结局（供应商成功返回，或已判定失败）的 run 拒绝晚到的取消、返回 False：账本已按
         结局结算，此时再删目录只会丢掉一笔已经计费的结果。
+
+        排空、结算与名额/暂存目录清理交由受管理的后台取消任务完成并用 ``asyncio.shield`` 等待：
+        即使调用方提前取消，取消错误照常向调用方传播，后台任务仍会完成收尾，不会留下孤儿名额或暂存目录。
         """
+        existing = self._cancels.get(run_id)
+        if existing is not None:
+            return await asyncio.shield(existing)
         task = self._tasks.get(run_id)
         run = self._runs.get(run_id)
         if task is None or run is None or run_id in self._settling:
             return False
+        cancel_task = asyncio.create_task(self._cancel_run(run_id, task, run))
+        self._cancels[run_id] = cancel_task
+        cancel_task.add_done_callback(self._on_cancel_done(run_id))
+        return await asyncio.shield(cancel_task)
+
+    def _on_cancel_done(self, run_id: str) -> Callable[[asyncio.Task[bool]], None]:
+        def _done(done_task: asyncio.Task[bool]) -> None:
+            if self._cancels.get(run_id) is done_task:
+                self._cancels.pop(run_id, None)
+            if not done_task.cancelled():
+                exc = done_task.exception()
+                if exc is not None:
+                    logger.debug("background trial run cancel failed run_id=%s: %s", run_id, exc)
+
+        return _done
+
+    async def _cancel_run(self, run_id: str, task: asyncio.Task[None], run: TrialRun) -> bool:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
         if run.status in (TrialRunStatus.SUCCEEDED, TrialRunStatus.FAILED):
             return False
-        for write in list(self._response_writes.get(run_id, ())):
-            with contextlib.suppress(Exception):
-                await write
         try:
+            for write in list(self._response_writes.get(run_id, ())):
+                try:
+                    await write
+                except (SQLAlchemyError, OSError, asyncio.CancelledError, RuntimeError, ValueError) as exc:
+                    logger.debug("ignoring cancelled trial run response write failure run_id=%s: %s", run_id, exc)
             if run.api_call_id is not None:
                 await self._ledger.resume_cancelled(call_id=run.api_call_id)
         finally:
-            await run_sync_transaction(self._discard, run_id, self._release(run_id))
+            await run_noninterruptible_sync(self._discard, run_id, self._release(run_id))
         return True
 
     async def _execute(
@@ -716,6 +744,11 @@ class TrialRunManager:
                     await asyncio.wait([task])
             except Exception:
                 logger.warning("关停时结算测试连接失败：%s", run_id, exc_info=True)
+        for run_id, cancel_task in list(self._cancels.items()):
+            try:
+                await asyncio.shield(cancel_task)
+            except Exception:
+                logger.warning("关停时等待取消结算失败：%s", run_id, exc_info=True)
 
     def _release(self, run_id: str) -> Path | None:
         """让出用户的并发名额，交回素材临时目录由调用方删——素材用完即丢，不留在盘上。"""
