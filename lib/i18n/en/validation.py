@@ -183,6 +183,11 @@ MESSAGES = {
     "arch_import_validation_failed": "Import package validation failed",
     "arch_artifact_activation_failed": "The imported project's artifact state is inconsistent: {reason}",
     "arch_project_migration_failed": "The project data in the archive cannot be upgraded to the current version: {reason}",
+    "arch_project_schema_too_old": (
+        "The archive uses project schema v{version}, which is older than the minimum supported "
+        "v{min_version} ({min_app_version}). Import and upgrade the project in ArcReel {min_app_version}, "
+        "re-export it, and then import it into 1.0.0"
+    ),
     "arch_import_confirmation_required": "Upgrading the archive changed some content. Confirm before importing",
     "arch_not_a_zip": "The uploaded file is not a valid ZIP archive",
     "arch_zip_encrypted_entry": "The ZIP contains an encrypted entry and cannot be imported: {name}",

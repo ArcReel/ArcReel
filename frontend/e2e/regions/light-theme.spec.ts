@@ -29,6 +29,7 @@ defineRegionScenarios("浅色主题", [
   },
   {
     name: "工作区的剧集页",
+    contract: "frozen-workbench",
     path: EPISODE_PATH,
     api: EVENT_STREAM,
     colorScheme: "light",
@@ -40,6 +41,7 @@ defineRegionScenarios("浅色主题", [
   },
   {
     name: "导出范围对话框",
+    contract: "frozen-workbench",
     path: EPISODE_PATH,
     api: EVENT_STREAM,
     colorScheme: "light",
@@ -52,4 +54,4 @@ defineRegionScenarios("浅色主题", [
       await page.getByRole("dialog", { name: "选择导出范围" }).waitFor();
     },
   },
-]);
+], { spec: "light-theme.spec.ts" });

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MigrationReportContent } from "@/components/shared/MigrationReportContent";
+import { MigrationReportContent } from "@/components/shared/project-diagnostics/MigrationReportContent";
 import {
   AlertDialog,
   AlertDialogAction,

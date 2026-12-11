@@ -25,8 +25,6 @@
 创作者确认后带上清单的 ``revision`` 重新调用，锁内复核出的清单变了时退回确认，不写入。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import logging
@@ -663,7 +661,7 @@ def _delete_retired(pm: ProjectManager, project_name: str, episodes: Iterable[in
             outcome = delete_episode(pm, project_name, episode)
             if isinstance(outcome, EpisodeDeletionConfirmationRequired):
                 outcome = delete_episode(pm, project_name, episode, revision=outcome.impact.revision)
-        except (EpisodeManagementError, OSError, ValueError):
+        except EpisodeManagementError, OSError, ValueError:
             logger.warning("采纳后删除退下的集失败：项目 %s，集 ID %s", project_name, episode, exc_info=True)
             continue
         if not isinstance(outcome, EpisodeDeletionConfirmationRequired):

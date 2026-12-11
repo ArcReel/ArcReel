@@ -6,8 +6,6 @@
 仅有 transcript 的旧会话首次访问时重放重建（懒生成）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import random
@@ -55,8 +53,6 @@ _PARENT_KEY_VARIANTS = ("parent_tool_use_id", "parentToolUseID", "parentToolUseI
 _INTERRUPT_ECHO_PREFIX = "[Request interrupted"
 
 _COMPACT_SUMMARY_PREFIX = "This session is being continued from a previous conversation"
-
-_SUBAGENT_DESCRIPTION_MAX_CHARS = 200
 
 _TASK_NOTIFICATION_RE = re.compile(r"<task-notification>\s*.*?</task-notification>", re.DOTALL)
 
@@ -512,58 +508,6 @@ def normalize_sdk_message_to_entries(message: Any) -> list[dict[str, Any]]:
     """一次性定型单条消息（skill 注入/AskUserQuestion 的跨消息关联需持有
     SdkMessageNormalizer 实例）。"""
     return SdkMessageNormalizer().normalize(message)
-
-
-def infer_subagent_outcome(
-    tool_use_id: str,
-    messages: list[dict[str, Any]],
-    description: str | None = None,
-) -> dict[str, Any] | None:
-    """为主线缺锚点 tool_use 的子代理，按子时间线推断描述与终态。
-
-    压缩续接后，主线从续接摘要开始，摘要之前发起的子代理没有锚点，也就没有
-    调用参数里的描述与 tool_result。描述优先用原始载荷里调用参数的
-    ``description``（由调用方传入），没有时取子时间线的首条指令；多行合并为
-    一行再截断。最后一条是不再调用工具的回答时视为已完成，结论即回答正文；
-    最后一条带 SDK 错误标记时视为失败；其余（停在工具调用中途）视为已停止。
-    """
-    conversation = [m for m in messages if m.get("type") in (ENTRY_TYPE_USER, ENTRY_TYPE_ASSISTANT)]
-    if not conversation:
-        return None
-    text = (description or "").strip()
-    if not text:
-        for message in conversation:
-            if message.get("type") != ENTRY_TYPE_USER:
-                continue
-            text = _blocks_text(normalize_content(message.get("content", ""))).strip()
-            if text:
-                break
-    description = " ".join(text.split())[:_SUBAGENT_DESCRIPTION_MAX_CHARS]
-
-    last = conversation[-1]
-    last_blocks = normalize_content(last.get("content", ""))
-    summary: str | None = None
-    if last.get("type") == ENTRY_TYPE_ASSISTANT and last.get("error") is not None:
-        status = "failed"
-    elif (
-        last.get("type") == ENTRY_TYPE_ASSISTANT
-        and not any(block.get("type") == "tool_use" for block in last_blocks)
-        and _blocks_text(last_blocks).strip()
-    ):
-        status = "completed"
-        summary = _blocks_text(last_blocks).strip()
-    else:
-        status = "stopped"
-    return {
-        "type": ENTRY_TYPE_SYSTEM,
-        "subtype": ENTRY_SUBTYPE_SUBAGENT_OUTCOME,
-        "tool_use_id": tool_use_id,
-        "description": description,
-        "task_status": status,
-        "summary": summary,
-        "uuid": f"subagent-outcome-{tool_use_id}",
-        "timestamp": last.get("timestamp") or utc_now_iso(),
-    }
 
 
 def _first_driver_attr(exc: IntegrityError, *attr_names: str) -> Any:

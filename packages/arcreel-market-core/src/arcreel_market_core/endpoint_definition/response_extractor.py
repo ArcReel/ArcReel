@@ -1,7 +1,5 @@
 """声明式调用端点的响应 JSONPath 提取与状态映射。"""
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -103,7 +101,7 @@ def _decode_then(item: Mapping[str, object], response_body: object, accept: str)
         return None
     try:
         decoded = json.loads(encoded)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     then = item.get("then", ["$"])
     if not isinstance(then, list):

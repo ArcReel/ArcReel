@@ -14,8 +14,6 @@ ad 项目不持有该字段：广告 / 短片的整集体量由 ``target_duratio
 这一把尺；消费方只经 ``project_episode_target_duration`` 取值，不各自读 project.json 字段。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any
 

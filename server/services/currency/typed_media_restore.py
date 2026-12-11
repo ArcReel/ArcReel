@@ -5,8 +5,6 @@ admission guard, the audio-in-use conflict check, media-file resolution, and pos
 cleanup of video thumbnails.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

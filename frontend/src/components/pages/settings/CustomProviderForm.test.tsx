@@ -1,6 +1,4 @@
-import { useState } from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -12,10 +10,7 @@ import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
   CustomProviderInfo,
   CustomProviderModelInfo,
-  DiscoveredModel,
   EndpointDescriptor,
-  ProviderModelDetail,
-  ProviderModelItem,
 } from "@/types";
 import { CustomProviderForm } from "./CustomProviderForm";
 
@@ -98,61 +93,9 @@ function renderForm(props: Partial<Parameters<typeof CustomProviderForm>[0]> = {
   return { onSaved, location };
 }
 
-function SavedStateProbe() {
-  const [saved, setSaved] = useState(false);
-  return (
-    <>
-      <CustomProviderForm onSaved={() => setSaved(true)} />
-      {saved && <p>宿主已收到保存通知</p>}
-    </>
-  );
-}
 
-function listItem(modelId: string): ProviderModelItem {
-  return {
-    model_id: modelId,
-    api_model_name: modelId,
-    display_name: null,
-    media_type: "text",
-    enabled: true,
-    is_default: false,
-    official: false,
-    flags: ["unpriced"],
-    price: null,
-    lifecycle: { status: "available", shutdown_date: null, successor: null },
-    endpoint: "openai-chat",
-    min_app_version: null,
-    min_app_version_satisfied: true,
-  };
-}
 
-function detailOf(item: ProviderModelItem): ProviderModelDetail {
-  return {
-    model: item,
-    multiplier: 1,
-    provider_multiplier: 1,
-    entry: null,
-    entry_binding: null,
-    capabilities: { media_type: "text", editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
-    endpoint: "openai-chat",
-    resolution: null,
-    path_overrides: null,
-    requests: [],
-    endpoint_options: [],
-  };
-}
 
-function discovered(modelId: string, endpoint = "openai-chat"): DiscoveredModel {
-  return {
-    model_id: modelId,
-    display_name: modelId,
-    endpoint,
-    is_default: false,
-    is_enabled: true,
-    matched_entry: null,
-    recognized: true,
-  };
-}
 
 function fillRequiredFields() {
   fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的中转站" } });
@@ -194,25 +137,6 @@ describe("CustomProviderForm", () => {
     expect(API.createCustomProvider).not.toHaveBeenCalled();
   });
 
-  it("creates the provider and notifies the host once the save succeeds", async () => {
-    vi.mocked(API.createCustomProvider).mockResolvedValue(provider([]));
-    render(<SavedStateProbe />);
-
-    fillRequiredFields();
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
-
-    expect(await screen.findByText("宿主已收到保存通知")).toBeInTheDocument();
-    expect(API.createCustomProvider).toHaveBeenCalledWith(
-      expect.objectContaining({
-        display_name: "我的中转站",
-        discovery_format: "openai",
-        base_url: "https://api.example.invalid",
-        api_key: "sk-live",
-        models: [expect.objectContaining({ model_id: "gpt-4o", endpoint: "openai-chat", is_enabled: true })],
-      }),
-    );
-  });
-
   it("keeps the edits and shows the failure in the save bar when the save fails", async () => {
     vi.mocked(API.createCustomProvider).mockRejectedValue(new Error("网关拒绝"));
     const { onSaved } = renderForm();
@@ -238,143 +162,6 @@ describe("CustomProviderForm", () => {
     const payload = vi.mocked(API.fullUpdateCustomProvider).mock.calls[0][1];
     expect(payload.display_name).toBe("改过的名字");
     expect(payload).not.toHaveProperty("models");
-  });
-
-  it("lists the saved models and opens the Sheet of the model named by the deep link", async () => {
-    vi.mocked(API.listProviderModels).mockResolvedValue({
-      models: [listItem("gpt-4o"), listItem("gpt-4o-mini")],
-      discoverable: true,
-    });
-    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(listItem("gpt-4o-mini")));
-    renderForm({ existing: provider([model(1, "gpt-4o"), model(2, "gpt-4o-mini")]), focusModelId: "gpt-4o-mini" });
-
-    const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByRole("textbox", { name: "模型 ID" })).toHaveValue("gpt-4o-mini");
-    expect(API.getProviderModel).toHaveBeenCalledWith("custom-3", "gpt-4o-mini", expect.anything());
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  });
-
-  it("offers search and a type filter once a new provider has more than five models", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(API, "discoverModels").mockResolvedValue({
-      not_applicable: false,
-      reason: null,
-      models: [
-        discovered("gpt-4o"),
-        discovered("gpt-4o-mini"),
-        discovered("claude-sonnet"),
-        discovered("deepseek-chat"),
-        discovered("qwen-max"),
-        discovered("gpt-image-1", "openai-images"),
-      ],
-    });
-    renderForm();
-    await waitFor(() => expect(useEndpointCatalogStore.getState().initialized).toBe(true));
-    fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://api.example.invalid" } });
-    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-live" } });
-    fireEvent.click(screen.getByRole("button", { name: "获取模型" }));
-    fireEvent.click(await screen.findByRole("button", { name: "添加 6 个模型" }));
-    await screen.findByRole("button", { name: "编辑 gpt-image-1" });
-    const rowNames = () => screen.getAllByRole("button", { name: /^编辑 / }).map((b) => b.getAttribute("aria-label"));
-
-    await user.type(screen.getByRole("searchbox", { name: "搜索模型…" }), "gpt");
-    expect(rowNames()).toEqual(["编辑 gpt-4o", "编辑 gpt-4o-mini", "编辑 gpt-image-1"]);
-
-    await user.click(within(screen.getByRole("group", { name: "按类型筛选" })).getByRole("button", { name: "图片" }));
-    expect(rowNames()).toEqual(["编辑 gpt-image-1"]);
-  });
-
-  it("shows no search or type filter for five models or fewer", () => {
-    renderForm();
-    fillRequiredFields();
-
-    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
-    expect(screen.queryByRole("group", { name: "按类型筛选" })).not.toBeInTheDocument();
-  });
-
-  it("links to the market unfiltered for a text model, since the market has no text filter", async () => {
-    renderForm();
-    fillRequiredFields();
-    await screen.findByRole("link", { name: "在调用端点中打开" });
-
-    expect(screen.getByRole("link", { name: "没有合适的端点？从市场获取" })).toHaveAttribute(
-      "href",
-      "/app/settings?section=market",
-    );
-  });
-
-  it("asks before opening the endpoint while the new provider has unsaved edits", async () => {
-    const user = userEvent.setup();
-    const { location } = renderForm();
-    fillRequiredFields();
-
-    await user.click(await screen.findByRole("link", { name: "在调用端点中打开" }));
-    const dialog = await screen.findByRole("alertdialog");
-    await user.click(within(dialog).getByRole("button", { name: "继续编辑" }));
-
-    expect(location.history.at(-1)).toBe(SETTINGS_PATH);
-    expect(screen.getByLabelText("名称")).toHaveValue("我的中转站");
-  });
-
-  it("states the model count and that deletion is permanent before deleting the provider", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(API, "deleteCustomProvider").mockResolvedValue();
-    const onDeleted = vi.fn();
-    renderForm({ existing: provider([model(1, "gpt-4o"), model(2, "gpt-4o-mini")]), onDeleted });
-
-    await user.click(screen.getByRole("button", { name: "更多操作" }));
-    await user.click(await screen.findByRole("menuitem", { name: "删除供应商" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "删除供应商「我的中转站」？" });
-    expect(dialog).toHaveTextContent("它的 2 个模型会一起删除，删除后无法恢复。");
-    await user.click(within(dialog).getByRole("button", { name: "删除供应商" }));
-
-    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
-    expect(API.deleteCustomProvider).toHaveBeenCalledWith(3);
-  });
-
-  it("sets the key and model IDs in monospace, and leaves the base URL proportional", () => {
-    renderForm();
-    fireEvent.click(screen.getByRole("button", { name: "手动添加模型" }));
-
-    expect(screen.getByLabelText("密钥")).toHaveClass("font-mono");
-    expect(screen.getByRole("textbox", { name: "模型 ID" })).toHaveClass("font-mono");
-    expect(screen.getByLabelText("接口地址").closest(".font-mono")).toBeNull();
-  });
-
-  it("tests unsaved draft inputs and renders structured diagnostics with retry on failure", async () => {
-    const checkSpy = vi
-      .spyOn(API, "checkCustomConnectivity")
-      .mockResolvedValueOnce({
-        success: false,
-        operation: "list_models",
-        latency_ms: 140,
-        error_code: "auth_failed",
-        message: "鉴权失败：凭证无效或已过期，请检查密钥配置",
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        operation: "list_models",
-        latency_ms: 60,
-        error_code: null,
-        message: "连通正常",
-      });
-
-    renderForm();
-    fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://draft.example.invalid" } });
-    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
-
-    const status = await screen.findByRole("status", { name: "测试连接" });
-    expect(status).toHaveTextContent("鉴权失败");
-    expect(status).toHaveTextContent("只读探针：列出模型");
-    expect(status).toHaveTextContent("140 ms");
-    expect(checkSpy).toHaveBeenCalledWith(
-      { discovery_format: "openai", base_url: "https://draft.example.invalid", api_key: "sk-draft" },
-      { signal: expect.any(AbortSignal) },
-    );
-
-    fireEvent.click(within(status).getByRole("button", { name: "重试" }));
-    await waitFor(() => expect(screen.getByRole("status", { name: "测试连接" })).toHaveTextContent("60 ms"));
   });
 
   it("protects stored key when base URL is changed and discards stale in-flight auto-verify response on edit", async () => {

@@ -13,8 +13,6 @@
 - 与 Stage 2 外部图片 URL 直签（``GET=0, PUT=0``）的集成。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import io
@@ -89,7 +87,7 @@ from lib.material.work_files import (
 from lib.project import deleted_projects
 from lib.project.file_view import list_file_view
 from lib.project.project_manager import ProjectManager
-from server.routers.projects import purge_deleted_project
+from server.routers.projects.projects import purge_deleted_project
 from server.services.project.project_retirement import restore_retired_project, retiring_project
 from tests.fakes import (
     bind_session_factory,

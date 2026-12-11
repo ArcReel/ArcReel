@@ -1,7 +1,5 @@
 """剪辑时间线服务测试共用的真实临时项目与 current 媒体登记。"""
 
-from __future__ import annotations
-
 import shutil
 from collections.abc import Callable
 from pathlib import Path

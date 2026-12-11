@@ -19,8 +19,6 @@ daemon 线程，这些阶段都覆盖。不借用 faulthandler 的 ``dump_traceb
 一个定时器，被任何其他调用方重置或撤销后转储就会丢失。
 """
 
-from __future__ import annotations
-
 import faulthandler
 import os
 import signal

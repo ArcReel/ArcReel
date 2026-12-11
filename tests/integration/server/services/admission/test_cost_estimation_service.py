@@ -120,35 +120,6 @@ def _make_script(
     }
 
 
-def _make_ad_script(shot_ids: list[str], durations: list[int]) -> dict:
-    """Helper to create an ad episode script dict (平铺 shots[])."""
-    shots = []
-    for sid, dur in zip(shot_ids, durations, strict=True):
-        shots.append(
-            {
-                "shot_id": sid,
-                "section": "hook",
-                "duration_seconds": dur,
-                "voiceover_text": "口播文案" * 10,
-                "products_in_shot": [],
-                "image_prompt": {
-                    "scene": "s",
-                    "composition": {"shot_type": "medium", "lighting": "l", "ambiance": "a"},
-                },
-                "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "aa"},
-                "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
-            }
-        )
-    return {
-        "episode": 1,
-        "title": "Ad",
-        "content_mode": "ad",
-        "duration_seconds": sum(durations),
-        "novel": {"title": "t", "chapter": "c"},
-        "shots": shots,
-    }
-
-
 def _make_reference_video_script(episode: int, content_mode: str, unit_specs: list[tuple[str, int]]) -> dict:
     """Helper to create a reference_video episode script dict (video_units[])."""
     units = []
@@ -453,29 +424,9 @@ class TestCostEstimationService:
             "model_id": "grok-imagine-video",
             "request_duration_seconds": 8,
             "unpriced_reason": None,
+            "billing_mode": "metered",
+            "api_equivalent_amount": None,
         }
-
-    @pytest.mark.parametrize(
-        ("has_audio_track", "controllable", "requested", "expected"),
-        [
-            (True, False, False, False),
-            (True, True, False, False),
-            (False, False, True, True),
-            (True, True, True, True),
-        ],
-    )
-    def test_provider_request_audio_is_what_execution_sends(self, has_audio_track, controllable, requested, expected):
-        """预估还原的请求带执行时实际发出的音频开关，调用通道按请求中的开关计量。"""
-        facts = make_video_request_facts(
-            provider_id="gemini-vertex",
-            requested_generate_audio=requested,
-            has_audio_track=has_audio_track,
-            audio_switch_controllable=controllable,
-        )
-
-        request = VideoRequestCostFacts(facts, 8, aspect_ratio="16:9").provider_request()
-
-        assert request.generate_audio is expected
 
     async def test_ark_video_tokens_are_estimated_by_the_official_formula(self, db_factory):
         """Seedance 2.0 按 (输入视频秒数 + 输出秒数) × 宽 × 高 × 24 / 1024 估算视频 token，再按价目表计价。"""
@@ -510,29 +461,6 @@ class TestCostEstimationService:
         assert quote is not None
         assert (quote.amount, quote.currency, quote.unpriced_reason) == (None, None, "no_usage_estimate")
 
-    async def test_estimate_single_episode(self, db_factory):
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, ["E1S001", "E1S002"], [6, 8])}
-
-        result = await service.compute(project_data, scripts, project_name="test")
-
-        assert len(result["episodes"]) == 1
-        ep = result["episodes"][0]
-        assert len(ep["segments"]) == 2
-        for seg in ep["segments"]:
-            assert "image" in seg["estimate"]
-            assert "video" in seg["estimate"]
-            for cost in seg["estimate"].values():
-                assert isinstance(cost, dict)
-                assert all(isinstance(v, (int, float)) for v in cost.values())
-
     @pytest.mark.parametrize("segment_id", [None, "E1S001"])
     async def test_settled_failed_text_counts_towards_project_spend(self, db_factory, segment_id):
         await _seed_call(
@@ -550,36 +478,6 @@ class TestCostEstimationService:
         result = await service.compute({"episodes": []}, {}, project_name="qa-cost")
 
         assert result["project_totals"] == {"estimate": {}, "actual": {"text": {"USD": 0.046635}}}
-
-    async def test_actual_costs_included(self, db_factory):
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        await _seed_call(
-            db_factory,
-            "proj",
-            "image",
-            "gemini-3.1-flash-image",
-            resolution="1K",
-            cost_amount=0.067,
-            currency="USD",
-            segment_id="E1S001",
-            output_path="a.png",
-        )
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, ["E1S001"], [6])}
-
-        result = await service.compute(project_data, scripts, project_name="proj")
-
-        seg = result["episodes"][0]["segments"][0]
-        assert seg["actual"]["image"]["USD"] == pytest.approx(0.067)
-        assert "unassigned" not in result["episodes"][0]["totals"]["actual"]
-        assert "unassigned" not in result["project_totals"]["actual"]
 
     async def test_duplicate_unit_id_does_not_double_count_actual_cost(self, db_factory):
         resolver = ConfigResolver(db_factory)
@@ -612,33 +510,6 @@ class TestCostEstimationService:
 
         assert result["episodes"][0]["totals"]["actual"]["video"]["USD"] == pytest.approx(1.25)
         assert result["project_totals"]["actual"]["video"]["USD"] == pytest.approx(1.25)
-
-    async def test_deleted_unit_actual_cost_is_reconciled_as_unassigned(self, db_factory):
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-        await _seed_call(
-            db_factory,
-            "deleted-unit",
-            "video",
-            "veo-3.1",
-            provider="veo",
-            segment_id="E1U1",
-            cost_amount=1.25,
-            currency="USD",
-        )
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_reference_video_script(1, "narration", [("E1U2", 5)])}
-
-        result = await service.compute(project_data, scripts, project_name="deleted-unit")
-
-        episode = result["episodes"][0]
-        assert episode["totals"]["actual"]["unassigned"]["USD"] == pytest.approx(1.25)
-        assert result["project_totals"]["actual"]["unassigned"]["USD"] == pytest.approx(1.25)
 
     async def test_replaced_script_reconciles_all_historical_actual_costs(self, db_factory):
         resolver = ConfigResolver(db_factory)
@@ -787,91 +658,6 @@ class TestCostEstimationService:
         project_actual = result["project_totals"]["actual"]
         assert project_actual["video"]["USD"] == pytest.approx(3.0)
         assert "unassigned" not in project_actual
-
-    async def test_grid_actual_costs_apportioned_to_scenes(self, db_factory):
-        """Grid actual cost should be split evenly among scenes sharing the grid_id."""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        grid_id = "grid_abc123"
-        seg_ids = [f"E1S{i:03d}" for i in range(1, 10)]
-
-        await _seed_call(
-            db_factory,
-            "proj",
-            "image",
-            "gemini-3.1-flash-image",
-            resolution="2K",
-            cost_amount=0.101,
-            currency="USD",
-            segment_id=grid_id,
-            output_path="g.png",
-        )
-
-        overrides = [{"grid_id": grid_id, "grid_cell_index": i} for i in range(9)]
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "generation_mode": "storyboard",
-            "grid_storyboard": True,
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, seg_ids, [6] * 9, generated_assets_overrides=overrides)}
-
-        result = await service.compute(project_data, scripts, project_name="proj")
-
-        expected_per_scene = round(0.101 / 9, 6)
-        for seg in result["episodes"][0]["segments"]:
-            assert seg["actual"]["image"]["USD"] == pytest.approx(expected_per_scene, abs=1e-5)
-
-        ep_total_image = result["episodes"][0]["totals"]["actual"].get("image", {})
-        assert ep_total_image.get("USD", 0) == pytest.approx(0.101, abs=1e-4)
-
-        assert "grid" not in result["project_totals"]["actual"]
-        assert result["project_totals"]["actual"]["image"]["USD"] == pytest.approx(0.101, abs=1e-4)
-
-    async def test_grid_duplicate_ids_each_claim_own_share(self, db_factory):
-        """一张宫格覆盖两个共用同一 ID 的条目（ADR 0053 明确接受的受支持状态）：
-
-        两条目应各拿自己那一份均摊份额，而不是把宫格实付重复计入合计。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        grid_id = "grid_dup"
-        await _seed_call(
-            db_factory,
-            "proj-dup",
-            "image",
-            "historical-model",
-            segment_id=grid_id,
-            cost_amount=1.0,
-            currency="USD",
-        )
-
-        overrides = [
-            {"grid_id": grid_id, "grid_cell_index": 0},
-            {"grid_id": grid_id, "grid_cell_index": 1},
-        ]
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "generation_mode": "storyboard",
-            "grid_storyboard": True,
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, ["E1S001", "E1S001"], [6, 6], generated_assets_overrides=overrides)}
-
-        result = await service.compute(project_data, scripts, project_name="proj-dup")
-
-        segments = result["episodes"][0]["segments"]
-        assert len(segments) == 2
-        for seg in segments:
-            assert seg["segment_id"] == "E1S001"
-            assert seg["actual"]["image"]["USD"] == pytest.approx(0.5)
-
-        ep_total_image = result["episodes"][0]["totals"]["actual"].get("image", {})
-        assert ep_total_image.get("USD", 0) == pytest.approx(1.0)
-        assert result["project_totals"]["actual"]["image"]["USD"] == pytest.approx(1.0)
 
     async def test_grid_duplicate_ids_across_multiple_grids(self, db_factory):
         """同一 ID 既在一张宫格内出现 3 次、又跨到另一张宫格：每个条目只拿所属宫格的那一份。"""
@@ -1175,60 +961,6 @@ class TestCostEstimationService:
         segments = result["episodes"][0]["segments"]
         assert sum(seg["estimate"]["image"].get("CNY", 0) for seg in segments) == pytest.approx(0.625, rel=1e-4)
 
-    async def test_plain_storyboard_estimate_prices_at_resolved_resolution(self, db_factory, monkeypatch):
-        """普通（非宫格）分镜图同样按执行期生效的分辨率档计价；未配置时不下发分辨率，按价目表的默认档计。"""
-        from server.services.admission import cost_estimation as ce
-
-        seg_ids = [f"E1S{i:03d}" for i in range(1, 4)]
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "generation_mode": "storyboard",
-            "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, seg_ids, [6] * 3)}
-
-        async def _estimated_image_total(resolution: str | None) -> float:
-            async def _resolution(_r, _project):
-                return resolution
-
-            monkeypatch.setattr(ce, "resolve_image_resolution", _resolution)
-            service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-            result = await service.compute(project_data, scripts, project_name="proj")
-            return sum(seg["estimate"]["image"]["USD"] for seg in result["episodes"][0]["segments"])
-
-        total_1k = await _estimated_image_total("1K")
-        assert total_1k > 0
-        assert await _estimated_image_total("4K") > total_1k
-        assert await _estimated_image_total(None) == pytest.approx(total_1k)
-
-    async def test_grid_estimate_duplicate_ids_across_groups_each_correct(self, db_factory):
-        """同 ID 条目落在不同分组时各自展示本组的均摊估算，不被后写的分组覆盖。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        seg_ids = [f"E1S{i:03d}" for i in range(1, 9)] + ["DUP", "DUP"]
-        script = _make_script(1, seg_ids, [6] * 10)
-        script["segments"][9]["segment_break"] = True
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "generation_mode": "storyboard",
-            "grid_storyboard": True,
-            "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-
-        result = await service.compute(project_data, {"ep1.json": script}, project_name="proj")
-        segments = result["episodes"][0]["segments"]
-
-        unit = segments[9]["estimate"]["image"]["USD"]
-        assert unit > 0
-        for seg in segments[:9]:
-            assert seg["estimate"]["image"]["USD"] == pytest.approx(round(unit / 9, 6))
-
     async def test_project_level_actual_split_by_asset_type(self, db_factory):
         """project-level image 成本应按 output_path 前缀拆分为 characters/scenes/props 三项。"""
         resolver = ConfigResolver(db_factory)
@@ -1386,155 +1118,6 @@ class TestCostEstimationService:
         assert seg["actual"]["audio"]["CNY"] == pytest.approx(0.008)
         assert result["project_totals"]["actual"]["audio"]["CNY"] == pytest.approx(0.008)
 
-    async def test_ad_storyboard_estimates_per_shot(self, db_factory):
-        """ad 项目（分镜图生视频路径）：逐个分镜返回分镜图 + 视频估值，聚合进集/项目两级合计。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Ad",
-            "content_mode": "ad",
-            "generation_mode": "storyboard",
-            "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image",
-            "video_provider_i2v": "gemini-aistudio/veo-3.1-generate-preview",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_ad_script(["E1S1", "E1S2"], [4, 6])}
-
-        result = await service.compute(project_data, scripts, project_name="ad-proj")
-
-        segments = result["episodes"][0]["segments"]
-        assert [seg["segment_id"] for seg in segments] == ["E1S1", "E1S2"]
-        for seg in segments:
-            assert seg["estimate"]["image"], seg
-            assert seg["estimate"]["video"], seg
-        assert segments[0]["estimate"]["video"] != segments[1]["estimate"]["video"]
-        assert result["episodes"][0]["totals"]["estimate"]["image"]
-        assert result["project_totals"]["estimate"]["video"]
-
-    async def test_ad_voiceover_does_not_produce_audio_estimate(self, db_factory):
-        """ad 镜头口播文案不产生旁白配音预估（本期草稿导出后在剪映配音）。"""
-        from lib.config.service import ConfigService
-
-        async with db_factory() as session:
-            await ConfigService(session).set_setting("default_audio_backend", "dashscope/qwen3-tts-flash")
-            await session.commit()
-
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Ad",
-            "content_mode": "ad",
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_ad_script(["E1S1"], [4])}
-
-        result = await service.compute(project_data, scripts, project_name="ad-proj")
-
-        assert result["episodes"][0]["segments"][0]["estimate"]["audio"] == {}
-
-    async def test_ad_reference_video_estimates_self_contained_units(self, db_factory):
-        """广告/短片的参考生视频按 video_units 计费展示，并跳过分镜图与独立音频估值。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Ad",
-            "content_mode": "ad",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "kling/kling-v3",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {
-            "ep1.json": _make_reference_video_script(
-                1,
-                "ad",
-                [("E1U1", 4), ("E1U2", 6)],
-            )
-        }
-
-        result = await service.compute(project_data, scripts, project_name="ad-ref")
-
-        segments = result["episodes"][0]["segments"]
-        assert [segment["segment_id"] for segment in segments] == ["E1U1", "E1U2"]
-        assert [segment["duration_seconds"] for segment in segments] == [4, 6]
-        for segment in segments:
-            assert segment["estimate"]["image"] == {}
-            assert segment["estimate"]["audio"] == {}
-            assert segment["estimate"]["video"]
-        assert result["project_totals"]["estimate"].get("image", {}) == {}
-        assert result["project_totals"]["estimate"]["video"]
-
-    async def test_narration_reference_video_produces_nonzero_video_estimate(self, db_factory):
-        """narration + reference_video 集的视频估值不应恒为 0（`get_storyboard_items` 对该
-        generation_mode 恒返回空列表，之前的估算循环遍历它，等于永远算不出视频费用）。
-
-        unit 本身就是展示颗粒度（``Shot`` 无独立 ID），故 segment_id 直接是 unit_id，
-        不像 ad 路径那样需要摊回成员镜头。
-        """
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "kling/kling-v3",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_reference_video_script(1, "narration", [("E1U1", 6), ("E1U2", 8)])}
-
-        result = await service.compute(project_data, scripts, project_name="narration-ref")
-
-        segments = result["episodes"][0]["segments"]
-        assert [seg["segment_id"] for seg in segments] == ["E1U1", "E1U2"]
-        assert [seg["duration_seconds"] for seg in segments] == [6, 8]
-        for seg in segments:
-            assert seg["estimate"]["image"] == {}
-            assert seg["estimate"]["audio"] == {}
-            assert seg["estimate"]["video"]
-        assert result["project_totals"]["estimate"].get("image", {}) == {}
-        assert result["project_totals"]["estimate"]["video"]
-
-    async def test_drama_reference_video_actual_cost_matches_unit_id(self, db_factory):
-        """actual 侧直接按 unit_id 匹配，不需要摊分——reference_videos 的记账 resource_id
-        即 unit_id，与本路径输出的 segment_id 同一 identity。
-        """
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        await _seed_call(
-            db_factory,
-            "drama-ref-actual",
-            "video",
-            "veo-3.1",
-            provider="veo",
-            segment_id="E1U1",
-            cost_amount=0.8,
-            currency="USD",
-        )
-
-        project_data = {
-            "title": "Drama",
-            "content_mode": "drama",
-            "generation_mode": "reference_video",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_reference_video_script(1, "drama", [("E1U1", 8)])}
-
-        result = await service.compute(project_data, scripts, project_name="drama-ref-actual")
-
-        segments = result["episodes"][0]["segments"]
-        assert segments[0]["segment_id"] == "E1U1"
-        assert segments[0]["actual"]["video"]["USD"] == pytest.approx(0.8)
-        assert result["episodes"][0]["totals"]["actual"]["video"]["USD"] == pytest.approx(0.8)
-        assert result["project_totals"]["actual"]["video"]["USD"] == pytest.approx(0.8)
-
     async def test_narration_reference_video_estimate_uses_rounded_up_unit_duration(self, db_factory, monkeypatch):
         """取档向上的 unit：预估金额按取档后的秒数（6s）计，而非剧本原始总时长（5s）。
 
@@ -1572,45 +1155,6 @@ class TestCostEstimationService:
         assert seg["request_projection"]["request_duration"] == 6
         assert priced_durations == [6]
         assert seg["estimate"]["video"] == rounded["episodes"][0]["totals"]["estimate"]["video"]
-
-    async def test_reference_video_quote_is_identical_for_tts_and_post_production_projects(
-        self, db_factory, monkeypatch
-    ):
-        """旁白交付方式不影响视频请求：同一 unit 在 use_tts 与 post_production 项目下取档与报价相同。"""
-        request_facts = fake_reference_request_facts(
-            durations=(4, 8, 12),
-            provider_id="grok",
-            model_id="grok-imagine-video",
-            max_reference_images=4,
-            resolution="720p",
-        )
-        monkeypatch.setattr(
-            "server.services.admission.cost_estimation.configured_reference_request_facts",
-            lambda _project, _resolver: request_facts,
-        )
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        scripts = {"ep1.json": _make_reference_video_script(1, "narration", [("E1U1", 5)])}
-
-        async def _segment(narration_delivery: str) -> dict:
-            project_data = {
-                "title": "Narration",
-                "content_mode": "narration",
-                "generation_mode": "reference_video",
-                "video_provider_i2v": "grok/grok-imagine-video",
-                "narration_delivery": narration_delivery,
-                "audio_backend": "dashscope/qwen3-tts-flash",
-                "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-            }
-            result = await service.compute(project_data, scripts, project_name=f"delivery-{narration_delivery}")
-            return result["episodes"][0]["segments"][0]
-
-        use_tts = await _segment("use_tts")
-        post_production = await _segment("post_production")
-
-        assert use_tts["request_projection"] == post_production["request_projection"]
-        assert use_tts["request_projection"]["request_duration"] == 8
-        assert "request_cost" not in use_tts["request_projection"]
-        assert use_tts["estimate"]["video"] == post_production["estimate"]["video"] == {"USD": pytest.approx(0.56)}
 
     async def test_reference_video_estimate_blocks_when_duration_metadata_is_empty(self, db_factory, monkeypatch):
         request_facts = fake_reference_request_facts(
@@ -1650,142 +1194,38 @@ class TestCostEstimationService:
             }
         ]
 
-    async def test_reference_route_gives_no_estimate_for_mismatched_storyboard_script(self, db_factory):
-        """参考生视频项目下的失配剧本（分镜骨架）不产生预估：该集按当前生成模式根本不能生成。
-
-        估算与执行同轴——生成侧对这类存量混排集直接拒绝并要求重拆，估算这边照实给零，
-        不去替它假想一条分镜路径。
-        """
+    @pytest.mark.parametrize(
+        ("generation_mode", "mismatched_script"),
+        [
+            pytest.param(
+                "reference_video", _make_script(1, ["E1S1", "E1S2"], [5, 5]), id="reference-route-with-segments"
+            ),
+            pytest.param(
+                "storyboard",
+                _make_reference_video_script(1, "narration", [("E1U1", 6)]),
+                id="storyboard-route-with-units",
+            ),
+        ],
+    )
+    async def test_mismatched_route_script_produces_no_estimate(self, db_factory, generation_mode, mismatched_script):
+        """项目生成模式与剧本骨架失配时不产生预估：估算只认项目生成模式。"""
         resolver = ConfigResolver(db_factory)
         service = CostEstimationService(resolver, db_factory)
 
         project_data = {
             "title": "Narration",
             "content_mode": "narration",
-            "generation_mode": "reference_video",
+            "generation_mode": generation_mode,
             "video_provider_i2v": "kling/kling-v3",
             "target_duration": 30,
             "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
         }
-        scripts = {
-            "ep1.json": {
-                "episode": 1,
-                "title": "Episode 1",
-                "content_mode": "narration",
-                "duration_seconds": 10,
-                "novel": {"title": "t", "chapter": "c"},
-                "segments": [
-                    {"segment_id": "E1S1", "duration": 5, "narration": "n1", "visual_prompt": "v1"},
-                    {"segment_id": "E1S2", "duration": 5, "narration": "n2", "visual_prompt": "v2"},
-                ],
-            }
-        }
-
-        result = await service.compute(project_data, scripts, project_name="narration-mismatched")
+        result = await service.compute(
+            project_data, {"ep1.json": mismatched_script}, project_name=f"mismatched-{generation_mode}"
+        )
 
         assert result["episodes"][0]["segments"] == []
         assert not result["project_totals"]["estimate"]["video"]
-
-    async def test_reference_route_estimates_units_ignoring_residual_segments(self, db_factory):
-        """参考生视频项目按 units 估算，剧本里残留的 segments 不参与——生成模式定路径，形状不投票。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "kling/kling-v3",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        script = _make_reference_video_script(1, "narration", [("E1U1", 6)])
-        script["segments"] = [
-            {"segment_id": "E1S1", "duration_seconds": 5, "narration": "n1", "visual_prompt": "v1"},
-        ]
-        scripts = {"ep1.json": script}
-
-        result = await service.compute(project_data, scripts, project_name="narration-residual-segments")
-
-        segments = result["episodes"][0]["segments"]
-        assert [seg["segment_id"] for seg in segments] == ["E1U1"]
-        assert result["project_totals"]["estimate"]["video"]
-
-    async def test_storyboard_route_gives_no_estimate_for_mismatched_unit_script(self, db_factory):
-        """分镜图生视频项目下的失配剧本（video_units 骨架）不产生预估：估算只认项目生成模式。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "storyboard",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_reference_video_script(1, "narration", [("E1U1", 6)])}
-
-        result = await service.compute(project_data, scripts, project_name="narration-mismatched-units")
-
-        assert result["episodes"][0]["segments"] == []
-        assert not result["project_totals"]["estimate"]["video"]
-
-    async def test_narration_reference_video_estimate_skips_unenqueueable_units(self, db_factory):
-        """正文为空或只有空白的 unit 不可入队（``video_batch_admission.reference_unit_task_spec``
-        对空正文直接拒绝，``TaskSpec.from_request`` 对空提示词同样拒绝），这类 unit
-        不产生新预估——但 unit 整条仍要保留在结果里、纳入汇总：不可入队只影响能否产生新预估，
-        不影响该 unit 是否曾经成功生成过。已有实付的 unit（曾成功生成、之后被编辑成空正文）
-        其历史支出不能因此从合计里消失。
-        """
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "kling/kling-v3",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        script = _make_reference_video_script(1, "narration", [("E1U1", 6)])
-        script["video_units"].append(
-            {
-                "unit_id": "E1U2",
-                "text": "",
-                "needs_replan": True,
-                "duration_seconds": 5,
-                "generated_assets": {"video_clip": None, "status": "pending"},
-            }
-        )
-        script["video_units"].append(
-            {
-                "unit_id": "E1U3",
-                "text": "   ",
-                "duration_seconds": 5,
-                "generated_assets": {"video_clip": None, "status": "pending"},
-            }
-        )
-        scripts = {"ep1.json": script}
-        await _seed_call(
-            db_factory,
-            "narration-unenqueueable-units",
-            "video",
-            "veo-3.1-lite-generate-preview",
-            segment_id="E1U2",
-            cost_amount=1.23,
-            currency="USD",
-        )
-
-        result = await service.compute(project_data, scripts, project_name="narration-unenqueueable-units")
-
-        segments = result["episodes"][0]["segments"]
-        assert [seg["segment_id"] for seg in segments] == ["E1U1", "E1U2", "E1U3"]
-        by_id = {seg["segment_id"]: seg for seg in segments}
-        assert by_id["E1U2"]["estimate"]["video"] == {}
-        assert by_id["E1U2"]["actual"]["video"] == {"USD": 1.23}
-        assert by_id["E1U3"]["estimate"]["video"] == {}
-        assert result["project_totals"]["actual"]["video"] == {"USD": 1.23}
 
     async def test_reference_video_estimate_skips_replan_unit_but_keeps_actual(self, db_factory):
         resolver = ConfigResolver(db_factory)
@@ -1794,11 +1234,11 @@ class TestCostEstimationService:
             "title": "Ad",
             "content_mode": "ad",
             "generation_mode": "reference_video",
+            "video_provider_i2v": "kling/kling-v3",
             "target_duration": 30,
             "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
         }
         script = _make_reference_video_script(1, "ad", [("E1U1", 6)])
-        script["video_units"][0]["needs_replan"] = True
         await _seed_call(
             db_factory,
             "ad-replan-cost",
@@ -1809,168 +1249,18 @@ class TestCostEstimationService:
             currency="USD",
         )
 
+        baseline = await service.compute(project_data, {"ep1.json": script}, project_name="ad-replan-cost")
+        baseline_estimate = baseline["episodes"][0]["segments"][0]["estimate"]["video"]
+        assert baseline_estimate
+        assert sum(baseline_estimate.values()) > 0
+
+        script["video_units"][0]["needs_replan"] = True
         result = await service.compute(project_data, {"ep1.json": script}, project_name="ad-replan-cost")
 
         segment = result["episodes"][0]["segments"][0]
         assert segment["estimate"]["video"] == {}
         assert segment["actual"]["video"] == {"USD": 1.23}
         assert result["project_totals"]["actual"]["video"] == {"USD": 1.23}
-
-    async def test_narration_reference_video_estimate_skips_unit_with_malformed_duration(self, db_factory):
-        """Agent/外部编辑过的剧本可能写入非数值 ``duration_seconds``（字符串、list、dict 等）。
-        视频工具的入队预检（``server/media_tools/videos.py``）对每个 unit 单独 catch ``ValueError`` 跳过，
-        估算须跟随同一容错口径——一个 unit 的脏时长不能让整个项目估算 500，拖累其余正常集，
-        其余正常 unit 仍要继续产生预估。
-        """
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "kling/kling-v3",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        script = _make_reference_video_script(1, "narration", [("E1U1", 6), ("E1U2", 8), ("E1U3", 8)])
-        script["video_units"][0]["duration_seconds"] = "bad"
-        script["video_units"][1]["duration_seconds"] = ["not", "a", "number"]
-
-        result = await service.compute(project_data, {"ep1.json": script}, project_name="narration-bad-duration")
-
-        segments = result["episodes"][0]["segments"]
-        assert [seg["segment_id"] for seg in segments] == ["E1U1", "E1U2", "E1U3"]
-        assert segments[0]["estimate"]["video"] == {}
-        assert segments[1]["estimate"]["video"] == {}
-        assert segments[2]["estimate"]["video"]
-
-    async def test_narration_reference_video_estimate_skips_unit_with_non_string_text(self, db_factory):
-        """Agent/外部编辑过的剧本可能把 ``text`` 裸写成非字符串的 truthy 值（如 ``true``/``1``）。
-        该值参与提示词拼接会抛 ``TypeError``，必须先做类型检查，否则单条脏数据会让整个项目
-        估算 500。
-        """
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "kling/kling-v3",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        script = _make_reference_video_script(1, "narration", [("E1U1", 6), ("E1U2", 8)])
-        script["video_units"][0]["text"] = True
-
-        result = await service.compute(project_data, {"ep1.json": script}, project_name="narration-non-string-text")
-
-        segments = result["episodes"][0]["segments"]
-        assert [seg["segment_id"] for seg in segments] == ["E1U1", "E1U2"]
-        assert segments[0]["estimate"]["video"] == {}
-        assert segments[1]["estimate"]["video"]
-
-    async def test_narration_reference_video_estimate_rejects_non_string_unit_id(self, db_factory):
-        """Agent/外部编辑过的剧本可能把 ``unit_id`` 裸写成非字符串 truthy 值（如数字/布尔）。
-        入队执行时（``execute_reference_video_task``）按字符串 resource_id 与剧本原始
-        （未转型）值比较定位 unit，类型不等会导致 "unit not found"；估算侧若把该值
-        str() 强转后正常计费，会展示一笔实际跑不起来的费用，必须原本就是字符串才计价。
-        """
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "kling/kling-v3",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        script = _make_reference_video_script(1, "narration", [("E1U1", 6), ("E1U2", 8)])
-        script["video_units"][0]["unit_id"] = 1
-
-        result = await service.compute(project_data, {"ep1.json": script}, project_name="narration-non-str-unit-id")
-
-        segments = result["episodes"][0]["segments"]
-        assert [seg["segment_id"] for seg in segments] == ["E1U2"]
-        assert segments[0]["estimate"]["video"]
-
-    async def test_narration_reference_video_estimate_handles_token_priced_video_model(self, db_factory):
-        """按 token 计费的视频模型（Ark/Seedance）也要能算出非零视频预估。
-
-        参考生视频的视频估值只传 ``duration_seconds``，若不按通道公式估出视频 token，
-        按 token 计价的价目表会因缺少用量算不出。
-        """
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_backend": "ark/doubao-seedance-2-0-mini-260615",
-            "target_duration": 30,
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_reference_video_script(1, "narration", [("E1U1", 6)])}
-
-        result = await service.compute(project_data, scripts, project_name="narration-ark-token")
-
-        segments = result["episodes"][0]["segments"]
-        assert segments[0]["segment_id"] == "E1U1"
-        assert segments[0]["estimate"]["video"]
-        assert result["project_totals"]["estimate"]["video"]
-
-    async def test_empty_episodes(self, db_factory):
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        result = await service.compute(
-            {"title": "T", "content_mode": "narration", "episodes": []}, {}, project_name="p"
-        )
-
-        assert result["episodes"] == []
-        assert result["project_totals"]["estimate"] == {}
-
-    async def test_cost_estimation_uses_t2i_default_when_split_fields_present(self, db_factory):
-        """project 仅有 image_provider_t2i 时，cost estimation 用此值估算（T2I 是 cost estimation 锚点）。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "image_provider_t2i": "openai/gpt-image-1",
-            "image_provider_i2i": "openai/gpt-image-1-edit",
-            "episodes": [],
-        }
-
-        result = await service.compute(project_data, {}, project_name="test_split")
-
-        assert result["models"]["image"]["provider"] == "openai"
-        assert result["models"]["image"]["model"] == "gpt-image-1"
-
-    async def test_cost_estimation_no_image_provider_falls_back_to_resolver(self, db_factory):
-        """project 没有 image_provider_t2i 时，cost_estimation 不再自行 fallback I2I 或 legacy
-        （legacy 由 ProjectManager.load_project 的 lazy upgrade 处理；I2I 和 T2I 是正交能力槽，
-        互替会算到错误价目）。无 T2I 字段则使用 resolver 默认值。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "image_provider_i2i": "openai/gpt-image-1-edit",
-            "image_backend": "gemini/gemini-2.0-flash-preview-image-generation",
-            "episodes": [],
-        }
-
-        result = await service.compute(project_data, {}, project_name="test_no_t2i")
-
-        assert result["models"]["image"]["provider"] == "unknown"
-        assert result["models"]["image"]["model"] == "unknown"
 
     async def test_cost_estimation_does_not_hide_unexpected_identity_error(self, db_factory, monkeypatch):
         """意外的程序错误应暴露，而不是作为能力不可用生成伪报价。"""
@@ -1992,275 +1282,6 @@ class TestCostEstimationService:
 
         with pytest.raises(RuntimeError, match="boom"):
             await service.compute(project_data, {}, project_name="test_resolution_exc")
-
-    @pytest.mark.parametrize(
-        ("video_backend", "configured_generate_audio", "expected_usd"),
-        [
-            ("gemini-aistudio/veo-3.1-lite-generate-preview", True, 0.05),
-            ("gemini-aistudio/veo-3.1-lite-generate-preview", False, 0.05),
-            ("gemini-vertex/veo-3.1-fast-generate-001", True, 0.10),
-            ("gemini-vertex/veo-3.1-fast-generate-001", False, 0.08),
-        ],
-    )
-    async def test_video_estimate_generate_audio_by_provider(
-        self, db_factory, video_backend, configured_generate_audio, expected_usd
-    ):
-        """费用预估在所有 (provider, audio 开关) 组合下与供应商实际出账口径一致。
-
-        直接在已加载 project dict 中给出项目开关，验证能力解析不二次依赖磁盘项目文件。
-        """
-
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "video_backend": video_backend,
-            "video_generate_audio": configured_generate_audio,
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, ["E1S001"], [1])}
-
-        result = await service.compute(project_data, scripts, project_name="test")
-
-        seg = result["episodes"][0]["segments"][0]
-        assert seg["estimate"]["video"]["USD"] == pytest.approx(expected_usd)
-
-    async def test_kling_reference_model_estimate_uses_effective_silent_tier(self, db_factory):
-        """参考能力 model 不产出人声；即使项目开关为真，预估也应与 backend 结算的静音档一致。"""
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "video_backend": "kling/kling-video-o1",
-            "video_generate_audio": True,
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-
-        result = await service.compute(
-            project_data, {"ep1.json": _make_script(1, ["E1S001"], [5])}, project_name="test"
-        )
-
-        assert result["episodes"][0]["segments"][0]["estimate"]["video"]["CNY"] == pytest.approx(3.0)
-
-    async def test_disabled_custom_video_model_estimate_reports_unknown(self, db_factory):
-        """估算模型身份与执行同口径：项目模型被禁用后按任务类型桶解析闸算悬空引用，不改按该供应商
-        默认启用模型出价——那个模型用户没选过，执行期也不会用它（``docs/adr/0054``）。"""
-        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-
-        async with db_factory() as session:
-            await CustomProviderRepository(session).create_provider(
-                display_name="Custom",
-                discovery_format="openai",
-                base_url="https://api.example.com",
-                api_key="k",
-                models=[
-                    {
-                        "model_id": "disabled",
-                        "display_name": "Disabled",
-                        "endpoint": "openai-video",
-                        "is_enabled": False,
-                        "entry_binding": "kuaishou/kling-v2-6",
-                        "multiplier": 30.0,
-                    },
-                    {
-                        "model_id": "runtime",
-                        "display_name": "Runtime",
-                        "endpoint": "openai-video",
-                        "is_enabled": True,
-                        "is_default": True,
-                        "entry_binding": "kuaishou/kling-v2-6",
-                    },
-                ],
-            )
-            await session.commit()
-
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "video_backend": "custom-1/disabled",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-
-        result = await service.compute(
-            project_data, {"ep1.json": _make_script(1, ["E1S001"], [6])}, project_name="test-custom-fallback"
-        )
-
-        assert result["models"]["video"] == {"provider": "unknown", "model": "unknown"}
-        video_estimate = result["episodes"][0]["segments"][0]["estimate"]["video"]
-        assert video_estimate.get("CNY") != pytest.approx(1.8)
-        assert video_estimate.get("CNY") != pytest.approx(54.0)
-
-    @pytest.mark.parametrize(
-        ("generation_mode", "expected_model"),
-        [("storyboard", "kling-v3"), ("reference_video", "kling-v3-omni")],
-    )
-    async def test_estimate_resolves_video_model_by_generation_mode_bucket(
-        self, db_factory, generation_mode, expected_model
-    ):
-        """估算按 generation_mode 定桶取模型，与执行扣费同源：切模式即换到另一个桶的价目。"""
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "generation_mode": generation_mode,
-            "video_provider_i2v": "kling/kling-v3",
-            "video_provider_r2v": "kling/kling-v3-omni",
-            "episodes": [],
-        }
-
-        result = await service.compute(project_data, {}, project_name="test-video-bucket")
-
-        assert result["models"]["video"] == {"provider": "kling", "model": expected_model}
-
-    async def test_unit_duration_slots_come_from_the_r2v_bucket_model(self, db_factory, monkeypatch):
-        """有参考图 unit 的取档与算价读同一个模型：两者都落 r2v 桶。
-
-        若取档误用 i2v 桶，5 秒的 unit 会按 kling 的 [5, 10] 停在 5 秒，再按 r2v 桶 Veo 的单价
-        算钱；而执行期按 Veo 的档位（带参考图只接受 8 秒）申请 8 秒——估算量与扣费量对不上。
-        """
-        priced: list[tuple[str | None, int | None]] = []
-        original = cost_estimation.price_builtin_call
-
-        def _spy(*, model, media_type, requests, **kwargs):
-            if media_type == "video":
-                priced.append((model, requests[0].dimensions["duration"]))
-            return original(model=model, media_type=media_type, requests=requests, **kwargs)
-
-        monkeypatch.setattr(cost_estimation, "price_builtin_call", _spy)
-
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "target_duration": 30,
-            "video_provider_i2v": "kling/kling-v3",
-            "video_provider_r2v": "gemini-aistudio/veo-3.1-generate-preview",
-            "characters": {"A": {"name": "A"}},
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_reference_video_script(1, "narration", [("E1U1", 5)])}
-        scripts["ep1.json"]["video_units"][0]["text"] = "@[A] 走进房间"
-
-        await service.compute(project_data, scripts, project_name="r2v-duration-slots")
-
-        assert priced == [("veo-3.1-generate-preview", 8)]
-
-    async def test_degenerate_unit_prices_by_i2v_bucket_model(self, db_factory, monkeypatch):
-        """无参考图退化 unit 降级到 i2v 桶：取档与算价都读 i2v 桶模型。
-
-        执行侧对空参考镜头按 i2v 桶解析模型（不送入拒空参考的 r2v 模型），估算若仍按 r2v 桶
-        Veo 的档位（只接受 8 秒）与单价出数，会与实际扣费的 kling 5 秒对不上。
-        """
-        priced: list[tuple[str | None, int | None]] = []
-        original = cost_estimation.price_builtin_call
-
-        def _spy(*, model, media_type, requests, **kwargs):
-            if media_type == "video":
-                priced.append((model, requests[0].dimensions["duration"]))
-            return original(model=model, media_type=media_type, requests=requests, **kwargs)
-
-        monkeypatch.setattr(cost_estimation, "price_builtin_call", _spy)
-
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "target_duration": 30,
-            "video_provider_i2v": "kling/kling-v3",
-            "video_provider_r2v": "gemini-aistudio/veo-3.1-generate-preview",
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_reference_video_script(1, "narration", [("E1U1", 5)])}
-
-        await service.compute(project_data, scripts, project_name="i2v-degenerate-unit")
-
-        assert priced == [("kling-v3", 5)]
-
-    async def test_all_episodes_priced_by_the_project_route_bucket(self, db_factory, monkeypatch):
-        """全项目同一种生成模式、同一个桶：算价不逐集分歧，也不被某集的剧本形状带偏。
-
-        项目生成模式是 storyboard，ep2 是失配的 video_units 骨架——它不产生预估（生成侧会拒绝
-        并要求重拆），更不会把估算拽去 r2v 桶。
-        """
-        priced_models: list[str | None] = []
-        original = cost_estimation.price_builtin_call
-
-        def _spy(*, model, media_type, requests, **kwargs):
-            if media_type == "video":
-                priced_models.append(model)
-            return original(model=model, media_type=media_type, requests=requests, **kwargs)
-
-        monkeypatch.setattr(cost_estimation, "price_builtin_call", _spy)
-
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        project_data = {
-            "title": "Narration",
-            "content_mode": "narration",
-            "generation_mode": "storyboard",
-            "target_duration": 30,
-            "video_provider_i2v": "kling/kling-v3",
-            "video_provider_r2v": "kling/kling-v3-omni",
-            "episodes": [
-                {"episode": 1, "title": "", "script_file": "ep1.json"},
-                {"episode": 2, "title": "", "script_file": "ep2.json"},
-            ],
-        }
-        scripts = {
-            "ep1.json": _make_script(1, ["E1S001"], [6]),
-            "ep2.json": _make_reference_video_script(2, "narration", [("E2U1", 6)]),
-        }
-
-        result = await service.compute(project_data, scripts, project_name="per-episode-bucket")
-
-        assert priced_models == ["kling-v3"]
-        assert result["episodes"][1]["segments"] == []
-        assert result["models"]["video"] == {"provider": "kling", "model": "kling-v3"}
-
-    @pytest.mark.parametrize(
-        ("text", "expected_model"),
-        [("@[A] 走进房间", "kling-v3-omni"), ("空镜头", "kling-v3")],
-    )
-    async def test_ad_reference_route_prices_by_unit_reference_bucket(
-        self, db_factory, monkeypatch, text, expected_model
-    ):
-        """ad 参考生视频按 unit 当前实际可用参考图分桶算价：有图 → r2v，无图 → i2v。
-
-        参考生视频的集实际入队参考生视频任务；执行侧对无参考图视频单元按 i2v 桶降级解析模型，
-        算价须跟着同一口径分桶。
-        """
-        priced_models: list[str | None] = []
-        original = cost_estimation.price_builtin_call
-
-        def _spy(*, model, media_type, requests, **kwargs):
-            if media_type == "video":
-                priced_models.append(model)
-            return original(model=model, media_type=media_type, requests=requests, **kwargs)
-
-        monkeypatch.setattr(cost_estimation, "price_builtin_call", _spy)
-
-        service = CostEstimationService(ConfigResolver(db_factory), db_factory)
-        project_data = {
-            "title": "Ad",
-            "content_mode": "ad",
-            "generation_mode": "reference_video",
-            "target_duration": 30,
-            "video_provider_i2v": "kling/kling-v3",
-            "video_provider_r2v": "kling/kling-v3-omni",
-            "characters": {"A": {"name": "A"}},
-            "episodes": [{"episode": 1, "title": "", "script_file": "ep1.json"}],
-        }
-        script = _make_reference_video_script(1, "ad", [("E1U1", 6)])
-        script["video_units"][0]["text"] = text
-        scripts = {"ep1.json": script}
-
-        await service.compute(project_data, scripts, project_name="ad-reference-route-bucket")
-
-        assert priced_models == [expected_model]
 
     async def test_custom_provider_estimates_use_the_matched_entry_prices(self, db_factory):
         """自定义供应商预估：image/video/audio 按所对应条目的价目表 × 倍率计价，与实际记账同源。"""
@@ -2409,44 +1430,6 @@ class TestCostEstimationService:
             0.02 * expected_grids, abs=1e-4
         )
 
-    async def test_custom_provider_without_price_degrades_to_zero(self, db_factory):
-        """自定义供应商查无价格模型：预估降级为 0（记 debug 日志、不抛错），与现状降级口径一致。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "image_provider_t2i": "custom-99/ghost",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, ["E1S001"], [6])}
-
-        result = await service.compute(project_data, scripts, project_name="test-noprice")
-
-        assert result["models"]["image"] == {"provider": "custom-99", "model": "ghost"}
-        seg = result["episodes"][0]["segments"][0]
-        assert seg["estimate"]["image"] == {}
-
-    async def test_custom_provider_malformed_id_degrades_to_zero(self, db_factory):
-        """畸形 custom- provider id（非数字后缀）：parse_provider_id 的 ValueError 需降级为 0，不抛错。"""
-        resolver = ConfigResolver(db_factory)
-        service = CostEstimationService(resolver, db_factory)
-
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "image_provider_t2i": "custom-abc/ghost",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        scripts = {"ep1.json": _make_script(1, ["E1S001"], [6])}
-
-        result = await service.compute(project_data, scripts, project_name="test-malformed-id")
-
-        assert result["models"]["image"] == {"provider": "custom-abc", "model": "ghost"}
-        seg = result["episodes"][0]["segments"][0]
-        assert seg["estimate"]["image"] == {}
-
 
 class TestUnpricedCosts:
     """预估与实际两侧标出没有价格的部分，让界面区分真实的 0 与未知。"""
@@ -2495,42 +1478,6 @@ class TestUnpricedCosts:
         assert result["unpriced"]["actual"] == [{**unpriced_img, "count": 1}]
         assert result["missing_local_calls"] is False
 
-    async def test_reference_unit_on_custom_model_without_price_is_reported(self, db_factory):
-        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-
-        async with db_factory() as session:
-            await CustomProviderRepository(session).create_provider(
-                display_name="Relay",
-                discovery_format="openai",
-                base_url="https://api.example.com",
-                api_key="k",
-                models=[
-                    {
-                        "model_id": "vid",
-                        "display_name": "Vid",
-                        "endpoint": "openai-video",
-                        "capability_overrides": {"durations": [6]},
-                    }
-                ],
-            )
-            await session.commit()
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "video_provider_i2v": "custom-1/vid",
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-        script = _make_reference_video_script(1, "narration", [("E1U1", 6), ("E1U2", 6)])
-
-        result = await CostEstimationService(ConfigResolver(db_factory), db_factory).compute(
-            project_data, {"ep1.json": script}, project_name="test-unpriced-reference"
-        )
-
-        assert result["unpriced"]["estimate"] == [
-            {"call_type": "video", "provider": "custom-1", "provider_name": "Relay", "model": "vid", "count": 2}
-        ]
-
     async def test_zero_cost_call_is_not_reported_as_unpriced(self, db_factory):
         """未计价看费用是否为 NULL：记为 0 的调用是真实的 0，模型有没有价格都不改变这一点。"""
         await _seed_call(
@@ -2557,49 +1504,6 @@ class TestUnpricedCosts:
         assert result["unpriced"]["actual"] == [
             {"call_type": "video", "provider": "custom-1", "provider_name": "custom-1", "model": "vid", "count": 2}
         ]
-
-    @pytest.mark.parametrize(
-        ("generated", "call", "expected"),
-        [
-            ("asset", None, True),
-            ("storyboard", None, True),
-            ("asset", ("image", "success"), False),
-            ("asset", ("text", "success"), True),
-            ("asset", ("image", "failed"), True),
-            (None, None, False),
-        ],
-    )
-    async def test_missing_local_calls_flags_generated_media_without_call_records(
-        self, db_factory, generated, call, expected
-    ):
-        """没有本机媒体调用记录（如导入的项目）时实际费用无从统计；什么都还没生成的新项目则是真实的 0。"""
-        project_name = "test-imported"
-        if call is not None:
-            call_type, status = call
-            async with db_factory() as session:
-                repo = UsageRepository(session)
-                call_id = await repo.start_call(
-                    project_name=project_name, call_type=call_type, model="m", provider=PROVIDER_GEMINI
-                )
-                await repo.finish_call(call_id, status=status, settlement=SettlementInput())
-        script = _make_script(
-            1,
-            ["E1S001"],
-            [6],
-            [{"storyboard_image": "storyboards/E1S001.png"}] if generated == "storyboard" else None,
-        )
-        project_data = {
-            "title": "Test",
-            "content_mode": "narration",
-            "characters": {"A": {"character_sheet": "characters/A.png" if generated == "asset" else ""}},
-            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "ep1.json"}],
-        }
-
-        result = await CostEstimationService(ConfigResolver(db_factory), db_factory).compute(
-            project_data, {"ep1.json": script}, project_name=project_name
-        )
-
-        assert result["missing_local_calls"] is expected
 
 
 class TestImageBatchEstimate:

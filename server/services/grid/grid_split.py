@@ -4,8 +4,6 @@
 联合图内容变更只刷新联合图自身，落格必须经本服务显式执行。HTTP 路由与 Agent 工具共用。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import os
@@ -250,7 +248,7 @@ async def _apply_grid_split(
                             kind="sheet",
                         )
                     )
-                except (OSError, TypeError, ValueError):
+                except OSError, TypeError, ValueError:
                     references = None
                     break
             if references is not None:
@@ -304,7 +302,7 @@ async def _apply_grid_split(
                                 source_grid_basis_digest=source_entry.basis_digest,
                                 source_composite_digest=composite_digest,
                             )
-                        except (OSError, TypeError, ValueError):
+                        except OSError, TypeError, ValueError:
                             continue
                         manifest_entries[ArtifactKey.episode_storyboard(grid.episode, resource_id)] = (
                             ArtifactManifestEntry(
@@ -330,7 +328,7 @@ async def _apply_grid_split(
                                 source_composite_digest=composite_digest,
                                 asset_names=project_basis_records_asset_names(current_project),
                             )
-                        except (OSError, TypeError, ValueError):
+                        except OSError, TypeError, ValueError:
                             continue
                         manifest_entries[ArtifactKey.episode_storyboard(grid.episode, resource_id)] = (
                             ArtifactManifestEntry(

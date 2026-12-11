@@ -1,43 +1,40 @@
 """Direct Claude Code CLI engine driver over NDJSON stream-json stdio (zero SDK dependency)."""
 
-from __future__ import annotations
-
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
 import logging
 import os
-import platform
 import re
 import shutil
 import struct
+import sys
 import tempfile
 import uuid
-from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-import httpx
+import httpx2
 
+from lib.agent.cli_lifecycle import CliLease, resolve_cli_executable
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
-    resolve_effective_permission_mode,
 )
+from lib.agent.pricing import UpstreamApiBinding
+from lib.agent.protocols import validate_state_namespace
 from lib.agent.session_config import claude_reasoning_cli_args
-from lib.config.env_keys import (
-    ANTHROPIC_ENV_KEYS,
-    OTHER_PROVIDER_ENV_KEYS,
-    PROVIDER_SECRET_KEYS,
-    is_secret_env_name,
-)
 from lib.db.models.agent_connection import AgentConnection
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
+from server.agent_runtime.cli_manager import CliLifecycleManager, get_cli_lifecycle_manager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -46,20 +43,38 @@ from server.agent_runtime.driver import (
     EngineCapabilities,
     EngineCLINotFoundError,
     EngineConnectionError,
-    EngineInputNotSentError,
+    EngineError,
     EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
 )
+from server.agent_runtime.drivers.base import (
+    SubprocessSessionHandleBase,
+    cancel_and_drain_tasks,
+    fail_pending_futures,
+    iter_json_object_lines,
+    shutdown_subprocess,
+    terminate_subprocess,
+)
 from server.agent_runtime.message_serialization import utc_now_iso
+from server.agent_runtime.process_env import build_claude_cli_env
 
 logger = logging.getLogger(__name__)
+
+_ARCREEL_SOURCE_ROOT = Path(__file__).resolve().parents[3]
+ISOLATED_MCP_STDIO_LAUNCHER_ARGS = (
+    "-I",
+    "-c",
+    f"import sys; sys.path.insert(0, {str(_ARCREEL_SOURCE_ROOT)!r}); "
+    "from server.mcp.mcp_stdio_launcher import main; raise SystemExit(main())",
+)
 
 _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _INITIALIZE_TIMEOUT_S = 60.0
 _CONTROL_REQUEST_TIMEOUT_S = 30.0
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
+_ARCREEL_LOOPBACK_TOOL_RE = re.compile(r"mcp__arcreel__[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 
 _CLAUDE_PERMISSION_MODE_MAP: dict[PermissionMode, str] = {
     "approval-required": "manual",
@@ -86,44 +101,46 @@ CLAUDE_CODE_CAPABILITIES = EngineCapabilities(
 )
 
 
-def resolve_claude_cli_path(explicit_path: str | None = None) -> str | None:
-    """Resolve Claude Code CLI binary: explicit path > PATH > standard user install locations."""
-    if explicit_path and explicit_path.strip():
-        candidate = Path(explicit_path.strip()).expanduser()
-        if candidate.is_file():
-            return str(candidate.absolute())
-        found = shutil.which(explicit_path.strip())
-        if found:
-            return str(Path(found).absolute())
-        return None
+def _is_running_as_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
 
-    env_path = os.environ.get("ARCREEL_CLAUDE_CLI_PATH", "").strip()
-    if env_path:
-        candidate = Path(env_path).expanduser()
-        if candidate.is_file():
-            return str(candidate.absolute())
 
-    is_windows = platform.system() == "Windows"
-    binary_name = "claude.exe" if is_windows else "claude"
-    found = shutil.which(binary_name)
-    if found and not (is_windows and found.lower().endswith((".bat", ".cmd"))):
-        return str(Path(found).absolute())
+def _claude_code_capabilities() -> EngineCapabilities:
+    if _is_running_as_root():
+        return CLAUDE_CODE_CAPABILITIES.model_copy(
+            update={"supported_permission_modes": ["approval-required", "auto-accept-edits"]}
+        )
+    return CLAUDE_CODE_CAPABILITIES
 
-    candidates = (
-        [Path.home() / ".local/bin/claude.exe"]
-        if is_windows
-        else [
-            Path.home() / ".local/bin/claude",
-            Path("/usr/local/bin/claude"),
-            Path("/opt/homebrew/bin/claude"),
-            Path.home() / ".npm-global/bin/claude",
-            Path.home() / ".claude/local/claude",
-        ]
-    )
-    for path in candidates:
-        if path.is_file():
-            return str(path)
-    return None
+
+def resolve_claude_cli_path(
+    explicit_path: str | None = None,
+    *,
+    data_root: Path | None = None,
+    project_cwd: Path | None = None,
+) -> str | None:
+    """Resolve Claude Code CLI binary: explicit path > ArcReel managed dir > login shell PATH."""
+    return resolve_cli_executable(
+        "claude_code",
+        explicit_path=explicit_path,
+        data_root=data_root,
+        project_cwd=project_cwd,
+    ).executable_path
+
+
+def _require_claude_cli_path(
+    explicit_path: str | None,
+    *,
+    data_root: Path | None = None,
+    project_cwd: Path | None = None,
+) -> str:
+    path = resolve_claude_cli_path(explicit_path, data_root=data_root, project_cwd=project_cwd)
+    if not path:
+        raise EngineCLINotFoundError(
+            "Claude Code CLI not found. Install Claude Code via Settings or `curl -fsSL https://claude.ai/install.sh | bash`, "
+            "or specify the CLI path in connection settings."
+        )
+    return path
 
 
 def _account_ref_from_auth(
@@ -142,10 +159,7 @@ def _account_ref_from_auth(
 
 
 def _cli_env(config_dir: Path | None, overrides: dict[str, str] | None = None) -> dict[str, str]:
-    blocked = PROVIDER_SECRET_KEYS.union(
-        ANTHROPIC_ENV_KEYS, OTHER_PROVIDER_ENV_KEYS, {"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"}
-    )
-    env = {k: v for k, v in os.environ.items() if k not in blocked and not is_secret_env_name(k)}
+    env = build_claude_cli_env()
     if overrides:
         env.update(overrides)
     env.pop("CLAUDE_CONFIG_DIR", None)
@@ -166,40 +180,51 @@ def _oauth_env(state_dir: str | None) -> dict[str, str]:
     return _cli_env(_oauth_config_dir(state_dir))
 
 
-def _api_state_dir(connection_id: int, data_root: Path) -> Path:
-    expected = data_root.resolve() / "runtime" / "claude-api-state" / str(connection_id)
+def _api_state_dir(state_namespace: str, data_root: Path) -> Path:
+    safe_ns = validate_state_namespace(state_namespace)
+    expected = data_root.resolve() / "runtime" / "claude-api-state" / safe_ns
     if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".claude").resolve()):
         raise ValueError("The Claude API state directory is outside managed storage")
     return expected
 
 
-def _connection_config_dir(connection: AgentConnection | None, data_root: Path) -> Path | None:
-    if connection is not None and connection.auth_mode == "api_key":
-        return _api_state_dir(connection.id, data_root)
+def _session_config_dir(
+    connection: AgentConnection | None,
+    api_binding: UpstreamApiBinding | None,
+    data_root: Path,
+) -> Path | None:
+    if api_binding is not None:
+        return _api_state_dir(api_binding.state_namespace, data_root)
     return _oauth_config_dir(connection.state_dir if connection else None)
 
 
 def copy_claude_thread_for_switch(
-    source: AgentConnection | int | None,
-    target: AgentConnection | None,
+    source: AgentConnection | UpstreamApiBinding | str | None,
+    target: AgentConnection | UpstreamApiBinding | None,
     *,
     data_root: Path,
     project_cwd: Path,
     thread_id: str | None,
     has_history: bool,
 ) -> None:
-    """Copy the native thread into the target state dir; an ``int`` source names a deleted API connection."""
-    if isinstance(source, int):
+    """Copy the native thread into the target API state dir; a ``str`` source names a deleted API namespace."""
+    if isinstance(source, str):
         old = _api_state_dir(source, data_root)
         if not old.is_dir() and (thread_id is not None or has_history):
-            raise ValueError("The deleted connection's Claude state is unavailable")
+            raise ValueError("The deleted source's Claude state is unavailable")
+    elif isinstance(source, UpstreamApiBinding):
+        old = _api_state_dir(source.state_namespace, data_root)
     else:
-        old = _connection_config_dir(source, data_root)
-    new = _connection_config_dir(target, data_root)
+        old = _oauth_config_dir(source.state_dir if source else None)
+
+    if isinstance(target, UpstreamApiBinding):
+        new = _api_state_dir(target.state_namespace, data_root)
+    else:
+        new = _oauth_config_dir(target.state_dir if target else None)
     if old == new:
         return
-    if new is None or target is None or target.auth_mode != "api_key":
-        raise ValueError("Switching state directories requires an ArcReel-managed API connection")
+    if new is None or not isinstance(target, UpstreamApiBinding):
+        raise ValueError("Switching state directories requires an ArcReel-managed API provider binding")
     if thread_id is None and not has_history:
         return
     if not thread_id or str(uuid.UUID(thread_id)) != thread_id:
@@ -346,21 +371,28 @@ class _OAuthLoginProcess:
     reader_task: asyncio.Task[None] | None = None
 
 
-class ClaudeCodeSessionHandle:
+class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
     """Live bidirectional stream-json session driving one ``claude`` CLI subprocess."""
+
+    engine_label = "Claude Code"
+    stderr_log_prefix = "claude"
 
     def __init__(
         self,
         *,
         spec: EngineSessionSpec,
-        cli_path: str,
+        cli_path: str | None,
         limits_cache: dict[str, list[AccountLimitWindow]],
+        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._spec = spec
         self._cli_path = cli_path
         self._limits_cache = limits_cache
+        self._cli_manager = cli_manager if cli_manager is not None else get_cli_lifecycle_manager()
+        self._cli_lease: CliLease | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
+        self._mcp_env_vars: dict[str, str] = {}
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -369,13 +401,11 @@ class ClaudeCodeSessionHandle:
         self._pending_controls: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._req_counter = 0
         self._closed = False
+        self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
-        self._effective_permission_mode: PermissionMode = resolve_effective_permission_mode(
-            spec.permission_mode,
-            engine_kind="claude_code",
-            supported_modes=CLAUDE_CODE_CAPABILITIES.supported_permission_modes,
-            enforces_approval_required=CLAUDE_CODE_CAPABILITIES.enforces_approval_required,
+        self._effective_permission_mode: PermissionMode = self.capabilities.resolve_permission_mode(
+            spec.permission_mode
         )
 
     @property
@@ -388,44 +418,79 @@ class ClaudeCodeSessionHandle:
 
     @property
     def capabilities(self) -> EngineCapabilities:
-        return CLAUDE_CODE_CAPABILITIES
+        return _claude_code_capabilities()
 
     def _prepare_temp_mcp_config(self) -> Path | None:
-        if not self._spec.mcp_url or not self._spec.mcp_bearer_token:
+        servers: dict[str, dict[str, Any]] = {}
+        mcp_env: dict[str, str] = {}
+
+        if self._spec.mcp_url and self._spec.mcp_bearer_token:
+            mcp_env["ARCREEL_SESSION_MCP_TOKEN"] = self._spec.mcp_bearer_token
+            servers["arcreel"] = {
+                "type": "http",
+                "url": self._spec.mcp_url,
+                "headers": {
+                    "Authorization": "Bearer ${ARCREEL_SESSION_MCP_TOKEN}",
+                },
+            }
+
+        if self._spec.role != "review":
+            for index, srv in enumerate(self._spec.mcp_servers, start=1):
+                if not srv.enabled or srv.name.lower() in RESERVED_MCP_SERVER_NAMES:
+                    continue
+                if srv.transport == "stdio" and srv.command:
+                    payload_var = f"ARCREEL_MCP_STDIO_PAYLOAD_{index}"
+                    payload = {"command": srv.command, "args": srv.args, "cwd": srv.cwd, "env": srv.env}
+                    mcp_env[payload_var] = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode("ascii")
+                    servers[srv.name] = {
+                        "type": "stdio",
+                        "command": sys.executable,
+                        "args": [*ISOLATED_MCP_STDIO_LAUNCHER_ARGS, "--payload-env", payload_var],
+                    }
+                elif srv.transport == "http" and srv.url:
+                    if any("${" in value for value in (srv.url, *srv.headers, *srv.headers.values())):
+                        logger.warning("Skipping MCP server %s with unresolved HTTP configuration", srv.name)
+                        continue
+                    url_var = f"ARCREEL_MCP_URL_{index}"
+                    mcp_env[url_var] = srv.url
+                    entry: dict[str, Any] = {"type": "http", "url": f"${{{url_var}}}"}
+                    if srv.headers:
+                        headers = {}
+                        for number, (name, value) in enumerate(srv.headers.items()):
+                            env_name = f"ARCREEL_MCP_HDR_{index}_{number}"
+                            mcp_env[env_name] = value
+                            headers[name] = f"${{{env_name}}}"
+                        entry["headers"] = headers
+                    servers[srv.name] = entry
+
+        self._mcp_env_vars = mcp_env
+        if not servers and not self._spec.mcp_servers:
             return None
         tmp_dir = Path(tempfile.mkdtemp(prefix="arcreel-claude-mcp-"))
         self._temp_dir = tmp_dir
         cfg_path = tmp_dir / "mcp-config.json"
-        payload = {
-            "mcpServers": {
-                "arcreel": {
-                    "type": "http",
-                    "url": self._spec.mcp_url,
-                    "headers": {
-                        "Authorization": f"Bearer {self._spec.mcp_bearer_token}",
-                    },
-                }
-            }
-        }
-        cfg_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        cfg_path.write_text(json.dumps({"mcpServers": servers}, ensure_ascii=False), encoding="utf-8")
         with contextlib.suppress(OSError):
             os.chmod(cfg_path, 0o600)
         return cfg_path
 
     def _build_env(self) -> dict[str, str]:
         conn = self._spec.connection
-        config_dir = _connection_config_dir(conn, self._spec.data_root)
-        if config_dir is not None and conn is not None and conn.auth_mode == "api_key":
+        api_binding = self._spec.api_binding
+        config_dir = _session_config_dir(conn, api_binding, self._spec.data_root)
+        if config_dir is not None and api_binding is not None:
             config_dir.mkdir(parents=True, exist_ok=True)
-        env = _cli_env(config_dir, self._spec.env_overrides)
+        merged_overrides = dict(self._spec.env_overrides)
+        merged_overrides.update(self._mcp_env_vars)
+        env = _cli_env(config_dir, merged_overrides)
         env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1"
         env["CLAUDE_CODE_SDK_READS_SESSION_STATE"] = "1"
         env["PWD"] = str(self._spec.project_cwd)
         return env
 
-    def _build_command(self, mcp_config_path: Path | None) -> list[str]:
+    def _build_command(self, cli_path: str, mcp_config_path: Path | None) -> list[str]:
         cmd = [
-            self._cli_path,
+            cli_path,
             "--output-format",
             "stream-json",
             "--verbose",
@@ -459,9 +524,9 @@ class ClaudeCodeSessionHandle:
             cmd.extend(["--max-turns", str(self._spec.max_turns)])
 
         if mcp_config_path is not None:
-            cmd.extend(["--mcp-config", str(mcp_config_path)])
+            cmd.extend(["--mcp-config", str(mcp_config_path), "--strict-mcp-config"])
             if self._spec.role == "review":
-                cmd.extend(["--tools", "", "--strict-mcp-config"])
+                cmd.extend(["--tools", ""])
 
         if not self._spec.resume_thread_id or self._spec.fork_from_thread_id:
             self._engine_thread_id = str(uuid.uuid4())
@@ -484,9 +549,29 @@ class ClaudeCodeSessionHandle:
             raise
 
     async def _start(self) -> None:
+        if self._cli_lease is not None:
+            cli_path = self._cli_lease.executable_path
+        else:
+            lease_manager = self._cli_manager.leases
+
+            def acquire_cli() -> str:
+                with lease_manager.transaction():
+                    path = _require_claude_cli_path(
+                        self._cli_path,
+                        data_root=self._spec.data_root,
+                        project_cwd=self._spec.project_cwd,
+                    )
+                    self._cli_lease = lease_manager.acquire(
+                        engine_kind="claude_code",
+                        executable_path=path,
+                        session_id=self._spec.session_id,
+                    )
+                    return path
+
+            cli_path = await run_sync_transaction(acquire_cli)
         mcp_path = await run_sync_transaction(self._prepare_temp_mcp_config)
         env = await run_sync_transaction(self._build_env)
-        cmd = self._build_command(mcp_path)
+        cmd = self._build_command(cli_path, mcp_path)
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -498,7 +583,7 @@ class ClaudeCodeSessionHandle:
                 limit=_CLI_STDOUT_BUFFER_LIMIT,
             )
         except FileNotFoundError as exc:
-            raise EngineCLINotFoundError(f"Claude Code CLI not found at {self._cli_path!r}") from exc
+            raise EngineCLINotFoundError(f"Claude Code CLI not found at {cli_path!r}") from exc
         except (OSError, NotImplementedError) as exc:
             raise EngineConnectionError(f"Failed to spawn Claude Code CLI: {exc}") from exc
 
@@ -528,18 +613,6 @@ class ClaudeCodeSessionHandle:
             if ref is not None:
                 self._account_ref = ref
 
-    async def _write_json_line(self, payload: dict[str, Any]) -> None:
-        data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        async with self._write_lock:
-            proc = self._process
-            if proc is None or proc.stdin is None or proc.stdin.is_closing() or proc.returncode is not None:
-                raise EngineInputNotSentError("Claude Code CLI stdin is closed")
-            try:
-                proc.stdin.write(data)
-            except (BrokenPipeError, ConnectionResetError) as exc:
-                raise EngineInputNotSentError("Claude Code CLI stdin rejected input") from exc
-            await proc.stdin.drain()
-
     async def _send_control_request(
         self,
         request: dict[str, Any],
@@ -564,48 +637,13 @@ class ClaudeCodeSessionHandle:
         finally:
             self._pending_controls.pop(req_id, None)
 
-    async def _read_stderr(self) -> None:
-        proc = self._process
-        if proc is None or proc.stderr is None:
-            return
-        try:
-            while True:
-                raw = await proc.stderr.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                if not line:
-                    continue
-                if self._spec.on_stderr is not None:
-                    self._spec.on_stderr(line)
-                else:
-                    logger.debug("claude stderr: %s", redact_diagnostic_text(line))
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.debug("claude stderr reader exited", exc_info=True)
-
     async def _read_stdout(self) -> None:
         proc = self._process
         if proc is None or proc.stdout is None:
             self._event_queue.put_nowait(None)
             return
         try:
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    logger.warning("Skipping invalid JSON line from Claude CLI")
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-
+            async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Claude CLI"):
                 sid = frame.get("session_id")
                 if isinstance(sid, str) and sid.strip() and not self._engine_thread_id:
                     self._engine_thread_id = sid.strip()
@@ -695,7 +733,7 @@ class ClaudeCodeSessionHandle:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(EngineError, OSError, RuntimeError):
                 await self._write_json_line(
                     {
                         "type": "control_response",
@@ -706,6 +744,23 @@ class ClaudeCodeSessionHandle:
                         },
                     }
                 )
+
+    def _allows_unattended_loopback_tool(self, tool_name: str) -> bool:
+        """Root-downgraded delegated children may call only the server-authorized ArcReel loopback tools.
+
+        Delegated children request ``full-access`` without an approval handler. As root the CLI
+        refuses ``bypassPermissions``, so the session runs in ``acceptEdits``. Shell, built-in and
+        third-party MCP tools stay denied; the loopback MCP enforces the child's role-scoped toolset.
+        ArcReel tool names are single-underscore snake_case, so a third-party server named like
+        ``arcreel__x`` cannot match through Claude Code's ``mcp__<server>__<tool>`` naming.
+        """
+        return (
+            self._spec.role in ("general", "review")
+            and self._spec.permission_mode == "full-access"
+            and self._effective_permission_mode != "full-access"
+            and _is_running_as_root()
+            and _ARCREEL_LOOPBACK_TOOL_RE.fullmatch(tool_name) is not None
+        )
 
     async def _handle_can_use_tool(self, req_data: dict[str, Any]) -> dict[str, Any]:
         tool_name = str(req_data.get("tool_name") or "")
@@ -725,6 +780,8 @@ class ClaudeCodeSessionHandle:
             return {"behavior": "allow", "updatedInput": tool_input}
 
         if self._spec.on_approval is None:
+            if self._allows_unattended_loopback_tool(tool_name):
+                return {"behavior": "allow", "updatedInput": tool_input}
             return {"behavior": "deny", "message": "Approval handler unavailable"}
 
         approval = ApprovalRequest(
@@ -776,12 +833,7 @@ class ClaudeCodeSessionHandle:
         await self._send_control_request({"subtype": "set_model", "model": model})
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
-        effective = resolve_effective_permission_mode(
-            mode,
-            engine_kind="claude_code",
-            supported_modes=CLAUDE_CODE_CAPABILITIES.supported_permission_modes,
-            enforces_approval_required=CLAUDE_CODE_CAPABILITIES.enforces_approval_required,
-        )
+        effective = self.capabilities.resolve_permission_mode(mode)
         cli_mode = _CLAUDE_PERMISSION_MODE_MAP[effective]
         await self._send_control_request({"subtype": "set_permission_mode", "mode": cli_mode})
         self._effective_permission_mode = effective
@@ -793,78 +845,28 @@ class ClaudeCodeSessionHandle:
         )
         return resp or None
 
-    async def events(self) -> AsyncIterator[dict[str, Any]]:
-        while True:
-            item = await self._event_queue.get()
-            if item is None:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield item
-
-    def _cleanup_temp_dir(self) -> None:
-        if self._temp_dir is not None:
-            temp_dir, self._temp_dir = self._temp_dir, None
-            shutil.rmtree(temp_dir, ignore_errors=True)  # hard-delete: temp -- 清理会话临时 MCP 配置文件目录
-
     async def close(self, *, interrupt_first: bool = False) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if interrupt_first and self._process is not None and self._process.returncode is None:
-            with contextlib.suppress(Exception):
-                async with asyncio.timeout(3.0):
-                    await self.interrupt()
-
-        for task in self._control_tasks.values():
-            if not task.done():
-                task.cancel()
-        if self._control_tasks:
-            await asyncio.gather(*self._control_tasks.values(), return_exceptions=True)
-        self._control_tasks.clear()
-
-        proc = self._process
-        if proc is not None:
-            if proc.stdin is not None and not proc.stdin.is_closing():
-                with contextlib.suppress(Exception):
-                    proc.stdin.close()
+        async def _do_close() -> None:
             try:
-                async with asyncio.timeout(3.0):
-                    await proc.wait()
-            except TimeoutError:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.terminate()
                 try:
-                    async with asyncio.timeout(2.0):
-                        await proc.wait()
-                except TimeoutError:
-                    with contextlib.suppress(ProcessLookupError):
-                        proc.kill()
-                    with contextlib.suppress(Exception):
-                        await proc.wait()
+                    if interrupt_first and self._process is not None and self._process.returncode is None:
+                        await self._interrupt_best_effort(timeout_seconds=3.0)
+                finally:
+                    await cancel_and_drain_tasks(list(self._control_tasks.values()))
+                    self._control_tasks.clear()
 
-        for reader in (self._stdout_task, self._stderr_task):
-            if reader is not None and not reader.done():
-                reader.cancel()
-                with contextlib.suppress(BaseException):
-                    await reader
+                    await shutdown_subprocess(self._process, close_stdin_wait=3.0, terminate_grace=2.0)
+                    await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
+            finally:
+                fail_pending_futures(self._pending_controls, EngineConnectionError("Claude Code session closed"))
+                self._event_queue.put_nowait(None)
+                await run_sync_transaction(self._cleanup_temp_dir)
+                await self._release_cli_lease()
 
-        self._fail_pending_controls(EngineConnectionError("Claude Code session closed"))
-        self._event_queue.put_nowait(None)
-        await run_sync_transaction(self._cleanup_temp_dir)
+        await self._run_close_once(_do_close)
 
 
-async def _terminate_process(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
-    try:
-        async with asyncio.timeout(2):
-            await proc.wait()
-    except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
-        await proc.wait()
+_terminate_process = terminate_subprocess
 
 
 async def _probe_output(*cmd: str, env: dict[str, str], deadline_seconds: float) -> bytes:
@@ -884,13 +886,22 @@ class ClaudeCodeDriver:
     """``AgentEngineDriver`` implementation backed directly by the local ``claude`` CLI."""
 
     def __init__(
-        self, *, default_cli_path: str | None = None, oauth_timeout: float = 600, oauth_retention: float = 300
+        self,
+        *,
+        default_cli_path: str | None = None,
+        oauth_timeout: float = 600,
+        oauth_retention: float = 300,
+        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._oauth_timeout = oauth_timeout
         self._oauth_retention = oauth_retention
         self._default_cli_path = default_cli_path
+        self._cli_manager = cli_manager
         self._limits_cache: dict[str, list[AccountLimitWindow]] = {}
         self._oauth_logins: dict[str, _OAuthLoginProcess] = {}
+
+    def _active_cli_manager(self) -> CliLifecycleManager:
+        return self._cli_manager if self._cli_manager is not None else get_cli_lifecycle_manager()
 
     @property
     def engine_kind(self) -> str:
@@ -898,21 +909,23 @@ class ClaudeCodeDriver:
 
     @property
     def capabilities(self) -> EngineCapabilities:
-        return CLAUDE_CODE_CAPABILITIES
+        return _claude_code_capabilities()
 
-    def _find_cli_or_raise(self, explicit_path: str | None = None) -> str:
-        resolved = resolve_claude_cli_path(explicit_path or self._default_cli_path)
-        if not resolved:
-            raise EngineCLINotFoundError(
-                "Claude Code CLI not found. Install Claude Code (`curl -fsSL https://claude.ai/install.sh | bash`) "
-                "or specify the CLI path in connection settings."
-            )
-        return resolved
+    def _find_cli_or_raise(self, explicit_path: str | None = None, *, data_root: Path | None = None) -> str:
+        return _require_claude_cli_path(explicit_path or self._default_cli_path, data_root=data_root)
 
     async def open_session(self, spec: EngineSessionSpec) -> ClaudeCodeSessionHandle:
-        explicit = spec.connection.cli_path if spec.connection is not None else None
-        cli_path = await asyncio.to_thread(self._find_cli_or_raise, explicit)
-        return ClaudeCodeSessionHandle(spec=spec, cli_path=cli_path, limits_cache=self._limits_cache)
+        explicit = (
+            spec.connection.cli_path
+            if spec.connection is not None and spec.connection.cli_path
+            else spec.explicit_cli_path
+        )
+        return ClaudeCodeSessionHandle(
+            spec=spec,
+            cli_path=explicit or self._default_cli_path,
+            limits_cache=self._limits_cache,
+            cli_manager=self._active_cli_manager(),
+        )
 
     async def probe_auth(
         self,
@@ -930,12 +943,14 @@ class ClaudeCodeDriver:
         try:
             ver_out = await _probe_output(resolved, "--version", env=env, deadline_seconds=5)
             cli_version = ver_out.decode("utf-8", errors="replace").strip() or None
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError) as exc:
+            logger.debug("Claude CLI --version probe failed for %s: %s", resolved, exc)
             cli_version = None
 
         try:
             stdout = await _probe_output(resolved, "auth", "status", "--json", env=env, deadline_seconds=10)
-        except Exception:
+        except (OSError, TimeoutError, EngineError, ValueError) as exc:
+            logger.debug("Claude CLI auth status probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
                 engine_kind="claude_code",
                 cli_installed=True,
@@ -1101,7 +1116,7 @@ class ClaudeCodeDriver:
             local_url = f"http://127.0.0.1:{port}{parsed.path}"
             if parsed.query:
                 local_url = f"{local_url}?{parsed.query}"
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            async with httpx2.AsyncClient(timeout=10.0, follow_redirects=False, verify=default_ssl_context()) as client:
                 await client.get(local_url)
         elif code and code.strip():
             proc = state.process
@@ -1134,18 +1149,12 @@ class ClaudeCodeDriver:
 
     @staticmethod
     def _to_oauth_response(state: _OAuthLoginProcess) -> OAuthLoginStart:
-        instructions = (
-            "请在本地浏览器打开授权链接完成登录；若浏览器跳转到无法访问的 localhost 回调页，请复制完整回调 URL 粘贴到下方。"
-            if state.mode == "remote_callback"
-            else "已触发本机 Claude Code OAuth 登录流程，请在浏览器完成授权。"
-        )
         return OAuthLoginStart(
             login_id=state.login_id,
             engine_kind="claude_code",
             mode=state.mode,
             status=state.status,
             authorize_url=state.authorize_url,
-            instructions=instructions,
             account_ref=state.account_ref,
             account_label=state.account_label,
             plan_tier=state.plan_tier,

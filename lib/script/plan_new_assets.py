@@ -18,8 +18,6 @@
 （:func:`unregistered_references`）；说话人不在此列，可以写未登记的群演。
 """
 
-from __future__ import annotations
-
 import copy
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field

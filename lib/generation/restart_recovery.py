@@ -5,8 +5,6 @@
 job 时，把孤儿标记为失败丢弃，绝不重新提交。「重试下载」复用同一条续跑派发。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from functools import partial

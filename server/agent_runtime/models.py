@@ -1,7 +1,5 @@
 """Agent runtime data models."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -10,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode
+from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from server.agent_runtime.driver import EngineCapabilities
 
 SessionStatus = Literal["idle", "running", "completed", "error", "interrupted", "closed"]
@@ -87,8 +86,14 @@ class SessionMeta(BaseModel):
     superseded_by: str | None = None
     fork_parent_session_id: str | None = None
     fork_anchor_uuid: str | None = None
+    source_kind: AgentSourceKind = "direct"
     engine_kind: str = "claude_code"
     connection_id: int | None = None
+    provider_id: str | None = None
+    credential_type: AgentCredentialType | None = None
+    credential_id: int | None = None
+    wire_protocol: WireProtocol | None = None
+    state_namespace: str | None = None
     engine_thread_id: str | None = None
     account_ref: str | None = None
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE

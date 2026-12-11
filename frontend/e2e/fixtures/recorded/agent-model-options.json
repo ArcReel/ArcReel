@@ -1,0 +1,9 @@
+{
+  "method": "GET",
+  "path": "/api/v1/agent/model-options",
+  "status": 200,
+  "body": {
+    "direct_connections": [],
+    "provider_groups": []
+  }
+}

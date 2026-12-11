@@ -1,7 +1,5 @@
 """自定义调用端点仓储：定义本体 CRUD 与模型行引用查询。"""
 
-from __future__ import annotations
-
 from typing import Any, NamedTuple
 
 from sqlalchemy import delete, select

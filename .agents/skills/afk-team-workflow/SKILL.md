@@ -60,7 +60,7 @@ Spec 指追踪一组子 issue 的父 issue。两种批次只在下表各项上�
 ### PR
 
 1. 收到 green HEAD 后同时做三件事，让 CI、AI 审查与验收并行：
-   - 创建非 draft 的 stage PR：按第 1 节的表列出 `Closes`；本 stage 交接记录中的实质性自行裁决各附一行理由写进正文；交接记录中的教训候选按 `lessons` 发成评论。
+   - 创建非 draft 的 stage PR：按第 1 节的表列出 `Closes`；本 stage 交接记录中的实质性自行裁决各附一行理由写进正文。
    - 另建一个检出 green HEAD 的 QA worktree，启动 qa-verifier 按 [qa-verifier.md](references/qa-verifier.md) 全量验收。本 stage 的复验沿用同一个 qa-verifier。
    - 启动 review-looper 按 [review-looper.md](references/review-looper.md) 收敛 AI 审查，授权它委派 `debug-fix` 修复子代理。
 2. qa-verifier 交付后，把 QA 结论以一条评论发在 PR 上并写明验收的 commit，此后每次复验更新这条评论。再通知 review-looper：

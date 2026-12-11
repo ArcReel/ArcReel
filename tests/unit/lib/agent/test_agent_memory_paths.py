@@ -1,7 +1,5 @@
 """项目记忆目录派生与用户 id 校验：纯函数、零 I/O，目录不存在也照常派生。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

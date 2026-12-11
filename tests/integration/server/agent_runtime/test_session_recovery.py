@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import re
 import sys
@@ -7,9 +5,11 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.util import await_only
 
+from lib.db.models.mcp_server import McpServer
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, DriverRegistry, EngineCLINotFoundError
@@ -24,7 +24,7 @@ from server.agent_runtime.session_manager import (
     SessionTranscriptTransferError,
 )
 from server.agent_runtime.session_store import SessionMetaStore
-from server.session_mcp import SessionMCPTokenRegistry
+from server.mcp.session_mcp import SessionMCPTokenRegistry
 from tests.unit.server.agent_runtime.cli_process_support import database_event
 
 
@@ -102,29 +102,51 @@ async def _completed_session(service, *, connection_id=None):
 async def test_switch_requires_readable_history_in_managed_target(
     runtime, monkeypatch, resident, target, source_deleted
 ):
+    from lib.db.repositories.credential_repository import CredentialRepository
+
     driver, factory, service, root = runtime
     host = root / "home"
     monkeypatch.setenv("HOME", str(host))
+    new_oauth_id: int | None = None
     async with factory() as db:
-        repo = AgentConnectionRepository(db)
-        old = await repo.create(
-            display_name="From",
-            auth_mode="api_key",
-            billing_mode="metered",
-            protocol="anthropic",
-            engine_kind="claude_code",
-            api_key="fixture",
-        )
-        new = await repo.create(
-            display_name="To",
-            auth_mode="subscription" if target == "host" else "api_key",
-            billing_mode="metered",
-            protocol="anthropic",
-            engine_kind="claude_code",
-            api_key="fixture" if target != "host" else None,
-        )
+        cred_repo = CredentialRepository(db)
+        old_cred = await cred_repo.create(provider="anthropic", name="From", api_key="sk-from")
+        new_cred = await cred_repo.create(provider="deepseek", name="To", api_key="sk-to")
+        if target == "host":
+            new_oauth = await AgentConnectionRepository(db).create(
+                display_name="To Host",
+                auth_mode="oauth",
+                billing_mode="subscription",
+                engine_kind="claude_code",
+            )
+            new_oauth_id = new_oauth.id
         await db.commit()
-    sid = await _completed_session(service, connection_id=old.id)
+        old_cred_id = old_cred.id
+        new_cred_id = new_cred.id
+    res = await service.send_or_create(
+        "demo",
+        "start",
+        source_kind_provided=True,
+        source_kind="provider",
+        provider_id_provided=True,
+        provider_id="anthropic",
+        model_provided=True,
+        model="claude-sonnet-4-6",
+        wire_protocol_provided=True,
+        wire_protocol="anthropic",
+        engine_kind_provided=True,
+        engine_kind="claude_code",
+    )
+    sid = res["session_id"]
+    async with service.session_manager.stream_messages(sid) as stream, asyncio.timeout(5):
+        if await service.session_manager.get_status(sid) != "completed":
+            async for event in stream:
+                if (
+                    isinstance(event, LiveMessage)
+                    and event.message.get("type") == "runtime_status"
+                    and event.message["status"] == "completed"
+                ):
+                    break
     native = str(uuid4())
     await service.meta_store.update_engine_binding(
         sid, engine_thread_id=native, account_ref=None, engine_kind="claude_code"
@@ -135,9 +157,11 @@ async def test_switch_requires_readable_history_in_managed_target(
     opened = len(driver.opened_specs)
     relative = Path("projects") / re.sub(r"[^A-Za-z0-9]", "-", str((root / "projects" / "demo").resolve()))
     base = root / "runtime" / "claude-api-state"
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(base / str(old.id)))
-    src = base / str(old.id) / relative
-    dst = base / str(new.id) / relative
+    old_ns = f"cred-b-{old_cred_id}"
+    new_ns = f"cred-b-{new_cred_id}"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(base / old_ns))
+    src = base / old_ns / relative
+    dst = base / new_ns / relative
     if target != "missing":
         src.mkdir(parents=True)
         if target == "escape":
@@ -149,17 +173,40 @@ async def test_switch_requires_readable_history_in_managed_target(
         (src / native).mkdir()
         (src / native / "subagent.jsonl").write_text("child")
     if target == "unwritable":
-        base.joinpath(str(new.id)).write_text("not a directory")
+        base.joinpath(new_ns).write_text("not a directory")
     if source_deleted:
         async with factory() as db:
-            assert await AgentConnectionRepository(db).delete(old.id)
+            await CredentialRepository(db).delete(old_cred_id)
             await db.commit()
-    switch = service.update_session_config("demo", sid, connection_id_provided=True, connection_id=new.id)
+    if target == "host":
+        switch = service.update_session_config(
+            "demo",
+            sid,
+            source_kind_provided=True,
+            source_kind="direct",
+            connection_id_provided=True,
+            connection_id=new_oauth_id,
+        )
+    else:
+        switch = service.update_session_config(
+            "demo",
+            sid,
+            source_kind_provided=True,
+            source_kind="provider",
+            provider_id_provided=True,
+            provider_id="deepseek",
+            model_provided=True,
+            model="deepseek-v4-pro",
+            wire_protocol_provided=True,
+            wire_protocol="anthropic",
+            engine_kind_provided=True,
+            engine_kind="claude_code",
+        )
     if target != "managed":
         with pytest.raises(SessionConfigSwitchError) as raised:
             await switch
         assert isinstance(raised.value, SessionTranscriptTransferError) is (target != "unwritable")
-        assert (await service.meta_store.get(sid)).connection_id == old.id
+        assert (await service.meta_store.get(sid)).credential_id == old_cred_id
         assert service.session_manager.sessions.get(sid) is original
         assert len(driver.opened_specs) == opened
         assert not (host / ".claude").exists()
@@ -501,3 +548,77 @@ async def test_invalid_rewrite_preserves_running_parent_and_unmapped_first_entry
         assert rewritten["session_id"] != sid
         assert driver.opened_specs[-1].fork_from_thread_id is None
         assert driver.opened_specs[-1].resume_thread_id is None
+
+
+async def test_registry_load_failure_revokes_issued_token(runtime, monkeypatch):
+    _, factory, service, _ = runtime
+    registry = SessionMCPTokenRegistry()
+    manager = service.session_manager
+    manager.configure_session_mcp(registry, lambda: "http://127.0.0.1/mcp")
+    issued = []
+    issue = registry.issue
+
+    def issue_token(**kwargs):
+        token = issue(**kwargs)
+        issued.append(token.token)
+        return token
+
+    async with factory.kw["bind"].begin() as conn:
+        await conn.run_sync(McpServer.__table__.drop)
+
+    monkeypatch.setattr(registry, "issue", issue_token)
+    with pytest.raises(AgentStartupError) as error:
+        await manager.send_new_session("demo", "first")
+    assert isinstance(error.value.__cause__, OperationalError)
+    assert len(issued) == 1
+    assert registry.resolve(issued[0]) is None
+
+
+@pytest.mark.parametrize("connection_path", [None, "connection-cli"])
+async def test_subscription_probe_uses_effective_cli_path(runtime, monkeypatch, connection_path):
+    from lib.config.repository import SystemSettingRepository
+
+    driver, factory, service, root = runtime
+    async with factory() as db:
+        conn = await AgentConnectionRepository(db).create(
+            display_name="Subscription",
+            auth_mode="oauth",
+            billing_mode="subscription",
+            engine_kind="claude_code",
+            cli_path=connection_path,
+            account_ref=driver.current_account_ref,
+        )
+        await SystemSettingRepository(db).upsert("agent_cli_path_claude_code", str(root / "instance-cli"))
+        await db.commit()
+    paths = []
+    probe = driver.probe_auth
+
+    async def observe(**kwargs):
+        paths.append(kwargs["cli_path"])
+        return await probe(**kwargs)
+
+    monkeypatch.setattr(driver, "probe_auth", observe)
+    await _completed_session(service, connection_id=conn.id)
+    assert paths == [connection_path or str(root / "instance-cli")]
+
+
+async def test_nonresident_identity_initialize_receives_instance_cli(runtime):
+    from lib.config.repository import SystemSettingRepository
+
+    driver, factory, service, root = runtime
+    instance_path = str(root / "instance-cli")
+    async with factory() as db:
+        conn = await AgentConnectionRepository(db).create(
+            display_name="Subscription",
+            auth_mode="oauth",
+            billing_mode="subscription",
+            engine_kind="claude_code",
+            account_ref=driver.current_account_ref,
+        )
+        await SystemSettingRepository(db).upsert("agent_cli_path_claude_code", instance_path)
+        await db.commit()
+    sid = await _completed_session(service, connection_id=conn.id)
+    await service.session_manager.close_session(sid)
+    driver.logged_in = False
+    await service.update_session_config("demo", sid, reasoning_effort_provided=True, reasoning_effort="high")
+    assert driver.opened_specs[-1].explicit_cli_path == instance_path

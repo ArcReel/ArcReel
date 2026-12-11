@@ -19,8 +19,6 @@ JPEG 与 WebP 按解码后的原像素换成 PNG 封装，不缩放、不做有�
 按全局存储选择保存到本地或对象存储；远端没有确认保存时不发布版本，钩子不会执行，也就不建立关联。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable

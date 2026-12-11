@@ -5,8 +5,6 @@
 只是占位，新单元的编号从提交结果或落盘后的剧本读取。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from typing import Any
 

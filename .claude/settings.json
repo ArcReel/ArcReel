@@ -49,7 +49,6 @@
       "Skill(commit-commands:commit)",
       "Skill(commit-commands:commit-push-pr)",
       "Skill(claude-api)",
-      "Skill(verify)",
       "mcp__github__issue_read",
       "mcp__github__pull_request_read",
       "mcp__github__list_pull_requests",

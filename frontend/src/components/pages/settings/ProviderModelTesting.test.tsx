@@ -1,12 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
-import { API, ApiRequestError } from "@/api";
+import { API } from "@/api";
 import type {
-  FetchedProviderModel,
-  ProviderModelDetail,
   ProviderModelItem,
   ProviderModelTestResult,
   TrialRunInfo,
@@ -32,21 +30,6 @@ function item(overrides: Partial<ProviderModelItem> & Pick<ProviderModelItem, "m
   };
 }
 
-function detailOf(model: ProviderModelItem): ProviderModelDetail {
-  return {
-    model,
-    multiplier: 1,
-    provider_multiplier: 1,
-    entry: null,
-    entry_binding: null,
-    capabilities: { media_type: model.media_type, editable: [], displayed: [], base: {}, overrides: {}, effective: {} },
-    endpoint: null,
-    resolution: null,
-    path_overrides: null,
-    requests: [],
-    endpoint_options: [],
-  };
-}
 
 function trialRun(overrides: Partial<TrialRunInfo> & Pick<TrialRunInfo, "id" | "status" | "model">): TrialRunInfo {
   return {
@@ -97,19 +80,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function fetchedOf(modelId: string): FetchedProviderModel {
-  return {
-    model_id: modelId,
-    display_name: modelId,
-    media_type: "text",
-    recognized: true,
-    model_key: modelId,
-    matched_entry: null,
-    endpoint: null,
-    endpoint_by_media_type: null,
-    is_default: false,
-  };
-}
 
 const ALL_MODALITY_MODELS: ProviderModelItem[] = [
   item({ model_id: "text-1", display_name: "Text One", media_type: "text" }),
@@ -127,60 +97,6 @@ describe("Unified model connection testing", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     useEndpointCatalogStore.setState(useEndpointCatalogStore.getInitialState(), true);
-  });
-
-  it("starts with all checkboxes unchecked and isolates list selection from FetchModelsDialog", async () => {
-    const user = userEvent.setup();
-    const disabled = item({ model_id: "text-2", display_name: "Text Two", enabled: false });
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({
-      models: [ALL_MODALITY_MODELS[0], disabled],
-      discoverable: true,
-    });
-    vi.spyOn(API, "discoverProviderModels").mockResolvedValue({
-      not_applicable: false,
-      reason: null,
-      models: [fetchedOf("text-2")],
-    });
-    vi.spyOn(API, "addProviderModel").mockResolvedValue({
-      model: { ...disabled, enabled: true },
-      official: true,
-    });
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-
-    const checkboxes = await screen.findAllByRole("checkbox");
-    expect(checkboxes).toHaveLength(2);
-    for (const cb of checkboxes) expect(cb).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
-
-    await user.click(screen.getByRole("button", { name: "获取模型" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("checkbox", { name: /text-2/ })).toBeChecked();
-    await user.click(within(dialog).getByRole("button", { name: "添加 1 个模型" }));
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    for (const cb of screen.getAllByRole("checkbox")) expect(cb).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "测试已选（0）" })).toBeDisabled();
-  });
-
-  it("confirms costs and remote execution before sending one text test message", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [ALL_MODALITY_MODELS[0]], discoverable: false });
-    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(probeResult());
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    const row = (await screen.findByText("Text One")).closest("li")!;
-    await user.click(within(row).getByRole("button", { name: "测试" }));
-    const dialog = within(await screen.findByRole("alertdialog"));
-    expect(dialog.getByText("文本：1 个")).toBeVisible();
-    expect(dialog.getByText(/文本模型发送测试消息/)).toBeVisible();
-    expect(dialog.getByText(/可能计费或占用算力/)).toBeVisible();
-    expect(dialog.getByText(/已发出的请求可能仍在供应商处执行并计费/)).toBeVisible();
-    expect(testModel).not.toHaveBeenCalled();
-
-    await user.click(dialog.getByRole("button", { name: "开始测试" }));
-    expect(await within(row).findByText("连通正常")).toBeVisible();
-    expect(testModel).toHaveBeenCalledWith("acme", "text-1", expect.anything());
   });
 
   it("requires billing confirmation before any request for media models and batch tests, showing count and modality breakdown", async () => {
@@ -233,34 +149,6 @@ describe("Unified model connection testing", () => {
     expect(within(batchDialog).getByText("视频：1 个")).toBeInTheDocument();
     expect(testModel).not.toHaveBeenCalled();
     expect(createTrial).not.toHaveBeenCalled();
-  });
-
-  it("snapshots checked selection even when filter hides a checked model", async () => {
-    const user = userEvent.setup();
-    const models = [
-      item({ model_id: "text-on", display_name: "Text On", enabled: true }),
-      item({ model_id: "text-off", display_name: "Text Off", enabled: false }),
-    ];
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
-    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(probeResult());
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    await screen.findByText("Text Off");
-
-    await user.click(screen.getByRole("checkbox", { name: "勾选「Text On」" }));
-    await user.click(screen.getByRole("checkbox", { name: "勾选「Text Off」" }));
-
-    await user.click(screen.getByRole("button", { name: /已启用/ }));
-    expect(screen.queryByText("Text Off")).not.toBeInTheDocument();
-    expect(screen.getByText("另有 1 个已勾选模型被当前筛选隐藏")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "测试已选（2）" }));
-    const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/测试范围（共 2 个模型）/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole("button", { name: "开始测试" }));
-
-    await waitFor(() => expect(testModel).toHaveBeenCalledTimes(2));
-    expect(testModel.mock.calls.map((c) => c[1]).sort()).toEqual(["text-off", "text-on"]);
   });
 
   it("runs text and media models with bounded concurrency and stops queued work plus cancels all active trial runs", async () => {
@@ -356,207 +244,6 @@ describe("Unified model connection testing", () => {
     expect(create).toHaveBeenCalledTimes(MODEL_TEST_BATCH_CONCURRENCY);
     expect(within(screen.getByText("First").closest("li")!).getByText("已停止")).toBeInTheDocument();
     expect(within(screen.getByText("Fourth").closest("li")!).getByText("已停止")).toBeInTheDocument();
-  });
-
-  it("shows a discontinued media model as unsupported", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({
-      models: [item({ model_id: "old", display_name: "Old image", media_type: "image" })],
-      discoverable: false,
-    });
-    vi.spyOn(API, "createTrialRun").mockRejectedValue(new ApiRequestError("已下线", { error_code: "unsupported" }, 400));
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    const row = (await screen.findByText("Old image")).closest("li")!;
-    await user.click(within(row).getByRole("button", { name: "测试" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-    expect(await within(row).findByText("暂不支持")).toBeInTheDocument();
-    expect(within(row).getByText("已下线")).toBeInTheDocument();
-  });
-
-  it("displays trial-run busy state on 409 conflict and unsupported state cleanly", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({
-      models: [
-        item({ model_id: "img-busy", display_name: "Busy Image", media_type: "image" }),
-        item({ model_id: "aud-unsup", display_name: "No Backend Audio", media_type: "audio" }),
-      ],
-      discoverable: false,
-    });
-    vi.spyOn(API, "createTrialRun").mockRejectedValue(
-      new ApiRequestError("当前已有正在运行的模型测试", undefined, 409),
-    );
-    vi.spyOn(API, "testProviderModel").mockResolvedValue(
-      probeResult({
-        success: false,
-        media_type: "audio",
-        latency_ms: null,
-        error_code: "unsupported",
-        message: "该模型暂无可用的测试后端，暂不支持连接测试",
-      }),
-    );
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    const busyRow = (await screen.findByText("Busy Image")).closest("li")!;
-    await user.click(within(busyRow).getByRole("button", { name: "测试" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-
-    await waitFor(() => expect(within(busyRow).getByText("已有测试在运行")).toBeInTheDocument());
-
-    const unsupRow = screen.getByText("No Backend Audio").closest("li")!;
-    await user.click(within(unsupRow).getByRole("button", { name: "测试" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-
-    await waitFor(() => expect(within(unsupRow).getByText("暂不支持")).toBeInTheDocument());
-    expect(within(unsupRow).getByText("该模型暂无可用的测试后端，暂不支持连接测试")).toBeInTheDocument();
-  });
-
-  it("labels the detail sheet test control as targeting saved config when there are unsaved edits", async () => {
-    const user = userEvent.setup();
-    const model = item({ model_id: "saved-chat", display_name: "Saved Chat", media_type: "text", official: false });
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
-    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
-    const testModel = vi.spyOn(API, "testProviderModel").mockResolvedValue(
-      probeResult({
-        truncated: true,
-        response_preview: null,
-        message: "连通正常（思考模型在极小测试输出预算内已正常响应并触发输出上限，未输出可见正文）",
-      }),
-    );
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    await user.click(await screen.findByRole("button", { name: /Saved Chat/ }));
-
-    const sheet = await screen.findByRole("dialog");
-    expect(await within(sheet).findByRole("button", { name: "发送测试消息" })).toBeInTheDocument();
-    expect(within(sheet).queryByText(/未保存修改/)).not.toBeInTheDocument();
-
-    const modelIdInput = within(sheet).getByRole("textbox", { name: "模型 ID" });
-    fireEvent.change(modelIdInput, { target: { value: "unsaved-draft-chat" } });
-
-    expect(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" })).toBeInTheDocument();
-    expect(within(sheet).getByText("当前存在未保存修改，本次测试针对已保存配置执行。")).toBeInTheDocument();
-
-    await user.click(within(sheet).getByRole("button", { name: "用已保存配置发送测试消息" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-    await waitFor(() => expect(testModel).toHaveBeenCalledWith("acme", "saved-chat", expect.anything()));
-    expect(within(sheet).getByText("连通正常")).toBeInTheDocument();
-    expect(within(sheet).getByText(/思考模型/)).toBeInTheDocument();
-  });
-
-  it("keeps the saved text model's message button and hint after choosing a video endpoint", async () => {
-    const user = userEvent.setup();
-    const model = item({ model_id: "relay", media_type: "text", official: false, endpoint: "chat" });
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({ models: [model], discoverable: false });
-    vi.spyOn(API, "getProviderModel").mockResolvedValue({ ...detailOf(model), endpoint: "chat" });
-    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({
-      endpoints: [{
-        key: "video",
-        media_type: "video",
-        family: "openai",
-        kind: "declarative",
-        source: "builtin",
-        display_name_key: "",
-        display_name: "Video generation",
-        request_method: "POST",
-        request_path_template: "/videos",
-        image_capabilities: null,
-        end_image_capable: false,
-        size_fixed: false,
-        duration_fixed: false,
-        duration_frame_rate_missing: false,
-        duration_tier_empty: false,
-        native_resolution: null,
-        requests: [],
-      }],
-    });
-
-    render(<ProviderModelList providerId="custom-1" providerName="Relay" custom={{ id: 1, baseUrl: "", protocol: "openai" }} />);
-    await user.click(await screen.findByRole("button", { name: /relay/i }));
-    const sheet = within(await screen.findByRole("dialog"));
-    const endpoint = await sheet.findByRole("combobox", { name: "调用端点" });
-    await user.click(endpoint);
-    await user.click(await screen.findByRole("option", { name: /Video generation/ }));
-
-    expect(endpoint).toHaveTextContent("Video generation");
-    expect(sheet.getByRole("button", { name: "用已保存配置发送测试消息" })).toBeEnabled();
-    expect(sheet.getByText(i18n.t("dashboard:pm_test_message_hint"))).toBeVisible();
-  });
-
-  it("clears previous provider rows immediately when switching providers", async () => {
-    const firstList = [item({ model_id: "old-model", display_name: "Old Model" })];
-    const nextDeferred = deferred<{ models: ProviderModelItem[]; discoverable: boolean }>();
-    vi.spyOn(API, "listProviderModels")
-      .mockResolvedValueOnce({ models: firstList, discoverable: false })
-      .mockReturnValueOnce(nextDeferred.promise);
-
-    const { rerender } = render(<ProviderModelList providerId="provider-a" providerName="A" />);
-    await screen.findByText("Old Model");
-
-    rerender(<ProviderModelList providerId="provider-b" providerName="B" />);
-    expect(screen.queryByText("Old Model")).not.toBeInTheDocument();
-
-    await act(async () => {
-      nextDeferred.resolve({ models: [item({ model_id: "new-model", display_name: "New Model" })], discoverable: false });
-    });
-    expect(await screen.findByText("New Model")).toBeInTheDocument();
-  });
-
-  it("keeps Stop accessible when list reload fails during a running test and folds raw trial-run detail behind localized guidance", async () => {
-    const user = userEvent.setup();
-    const model = item({ model_id: "img-1", display_name: "Img One", media_type: "image", official: false });
-    vi.spyOn(API, "listProviderModels")
-      .mockResolvedValueOnce({ models: [model], discoverable: false })
-      .mockRejectedValueOnce(new Error("reload failed"));
-    vi.spyOn(API, "getProviderModel").mockResolvedValue(detailOf(model));
-    vi.spyOn(API, "updateProviderModel").mockResolvedValue(detailOf(model));
-    vi.spyOn(API, "createTrialRun").mockResolvedValue(trialRun({ id: "run-keep", status: "running", model: "img-1" }));
-    vi.spyOn(API, "getTrialRun").mockImplementation(() => new Promise(() => undefined));
-    const cancel = vi.spyOn(API, "cancelTrialRun").mockResolvedValue(undefined);
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    const row = (await screen.findByText("Img One")).closest("li")!;
-    await user.click(within(row).getByRole("button", { name: "测试" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "停止" })).toBeInTheDocument());
-
-    await user.click(within(row).getByRole("button", { name: /Img One/ }));
-    const sheet = await screen.findByRole("dialog");
-    const input = within(sheet).getByRole("textbox", { name: "模型 ID" });
-    fireEvent.change(input, { target: { value: "img-1-renamed" } });
-    await user.click(within(sheet).getByRole("button", { name: /^保存$/ }));
-
-    await screen.findByText(/reload failed/);
-    const sheetStopBtn = within(sheet).getByRole("button", { name: "停止" });
-    expect(sheetStopBtn).toBeInTheDocument();
-    await user.click(sheetStopBtn);
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith("run-keep"));
-  });
-
-  it("renders localized summary and collapsible raw detail for failed media trial runs with known error codes", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(API, "listProviderModels").mockResolvedValue({
-      models: [item({ model_id: "comfy-i2i", display_name: "Comfy I2I", media_type: "image" })],
-      discoverable: false,
-    });
-    vi.spyOn(API, "createTrialRun").mockResolvedValue(
-      trialRun({
-        id: "run-comfy-401",
-        status: "failed",
-        model: "comfy-i2i",
-        media_type: "image",
-        diagnostic_error_code: "auth_failed",
-        error: "素材上传到 ComfyUI 失败：HTTP 401 Unauthorized",
-      }),
-    );
-
-    render(<ProviderModelList providerId="acme" providerName="Acme" />);
-    const row = (await screen.findByText("Comfy I2I")).closest("li")!;
-    await user.click(within(row).getByRole("button", { name: "测试" }));
-    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "开始测试" }));
-
-    await waitFor(() => expect(within(row).getByText("鉴权失败，请检查供应商密钥或反向代理鉴权配置。")).toBeInTheDocument());
-    expect(within(row).getByText("查看原始详情")).toBeInTheDocument();
-    expect(within(row).getByText("素材上传到 ComfyUI 失败：HTTP 401 Unauthorized")).toBeInTheDocument();
   });
 
   it("surfaces a non-404 cancel failure instead of leaving the row marked stopped", async () => {

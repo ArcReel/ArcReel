@@ -18,8 +18,6 @@
 那一维：通道没实现的能力覆盖为开启也打不开。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -39,6 +37,7 @@ from lib.backends.image_capabilities import (
 )
 from lib.backends.text_backends.reasoning import text_endpoint
 from lib.backends.video_capabilities import resolve_video_model, video_endpoint
+from lib.capabilities.duration_input import duration_input_limit_error
 from lib.capabilities.kernel import (
     AudioProtocol,
     CapabilitySnapshot,
@@ -424,6 +423,8 @@ def validate_snapshot_overrides(
     explicit: bool = True,
 ) -> dict[str, object] | None:
     """用纯能力快照校验模型能力覆盖，失败时抛出带具体本地化原因的 :class:`OverrideRejected`。"""
+    if explicit and snapshot.media == "video" and (error := duration_input_limit_error(overrides)):
+        raise OverrideRejected("duration_input_limit", **error)
     effective = (
         overrides if (explicit or carried) else snapshot.endpoint.filter_overrides(overrides, snapshot.model_facts)
     )

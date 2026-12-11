@@ -1,9 +1,7 @@
 """剪映草稿工具的声明：把剪辑时间线导出成剪映草稿。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
-from server.media_tools.jianying_drafts import (
+from server.services.presentation.jianying_drafts import (
     ExportJianyingDraftRequest,
     export_jianying_draft,
     jianying_draft_projection,

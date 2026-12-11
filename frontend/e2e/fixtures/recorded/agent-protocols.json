@@ -8,12 +8,13 @@
         "protocol": "anthropic",
         "default_engine_kind": "claude_code",
         "supported_engine_kinds": [
-          "claude_code"
+          "claude_code",
+          "pi"
         ],
         "available_engine_kinds": [
-          "claude_code"
-        ],
-        "supports_presets": true
+          "claude_code",
+          "pi"
+        ]
       },
       {
         "protocol": "openai_responses",
@@ -22,8 +23,10 @@
           "codex",
           "pi"
         ],
-        "available_engine_kinds": [],
-        "supports_presets": false
+        "available_engine_kinds": [
+          "codex",
+          "pi"
+        ]
       },
       {
         "protocol": "openai_chat",
@@ -31,8 +34,9 @@
         "supported_engine_kinds": [
           "pi"
         ],
-        "available_engine_kinds": [],
-        "supports_presets": false
+        "available_engine_kinds": [
+          "pi"
+        ]
       },
       {
         "protocol": "gemini",
@@ -40,8 +44,9 @@
         "supported_engine_kinds": [
           "pi"
         ],
-        "available_engine_kinds": [],
-        "supports_presets": false
+        "available_engine_kinds": [
+          "pi"
+        ]
       }
     ]
   }

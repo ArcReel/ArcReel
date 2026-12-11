@@ -1,9 +1,7 @@
 """项目资产与角色衍生管理工具的声明：删除资产/衍生、列举与重命名角色衍生。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, READ_CHECK, ToolDeclaration
-from server.media_tools.project_assets import (
+from server.services.assets.project_assets import (
     DeleteAssetRequest,
     ListCharacterDerivativesRequest,
     RenameCharacterDerivativeRequest,

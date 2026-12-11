@@ -22,8 +22,6 @@ ComfyUI 端点的上限只来自节点绑定的参考图槽位数，不读条目
 :func:`effective_image_quality` 把项目存值换成生效的画质，为空时调用通道沿用按分辨率档位推出 ``quality`` 的既有做法。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path

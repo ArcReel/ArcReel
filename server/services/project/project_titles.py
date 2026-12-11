@@ -15,7 +15,7 @@ def project_titles(
             continue
         try:
             title = projects.load_project(name).get("title")
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
         if isinstance(title, str) and title.strip():
             titles[name] = title.strip()

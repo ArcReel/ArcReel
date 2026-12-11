@@ -1,22 +1,24 @@
 """修复通道工具的声明：项目数据升级失败时仍可用的受控写入，以及重跑升级链。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import Exempt, ToolDeclaration
-from server.tool_runtime import (
-    EPISODE_META_FIELDS,
-    PROJECT_OVERVIEW_FIELDS,
+from server.services.assets.project_assets import (
     MergeAssetRequest,
-    NoArguments,
-    PatchEpisodeMetaRequest,
-    PatchProjectRequest,
     RenameAssetRequest,
     merge_asset,
-    patch_episode_meta,
-    patch_project,
     rename_asset,
+)
+from server.services.episodes.planning import (
+    EPISODE_META_FIELDS,
+    PatchEpisodeMetaRequest,
+    patch_episode_meta,
+)
+from server.services.project.repair import (
+    PROJECT_OVERVIEW_FIELDS,
+    PatchProjectRequest,
+    patch_project,
     retry_project_migration,
 )
+from server.services.runtime import NoArguments
 
 _REPAIR_WRITE = Exempt(
     "修复通道：项目数据升级失败时，只能经受控的元数据写入修好被点名的集 / 文件再重试升级；"

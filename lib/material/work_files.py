@@ -13,8 +13,6 @@
 清理只删除远端已确认保存、且本地内容与记录摘要一致的工作文件，从不删除对象存储里的正式对象。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import hashlib
@@ -176,7 +174,7 @@ def work_file_from_media_locator(locator: MediaLocator) -> _WorkFile:
 def load_project_json(project_path: Path) -> dict[str, Any]:
     try:
         data = json.loads((project_path / "project.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -329,7 +327,7 @@ def _cached_work_file_digests(
                     else ()
                 )
                 index = {item.path: item.digest for item in files}
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return {}
     with _INDEX_GUARD:
         _INDEX_CACHE[key] = (version, index)
@@ -385,7 +383,7 @@ def material_file_present(path: Path) -> bool:
     digest = _recorded_digest_at(path)
     try:
         return stat.S_ISREG(path.stat().st_mode)
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError, NotADirectoryError:
         return digest is not None
 
 

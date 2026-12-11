@@ -1,19 +1,19 @@
 """Async engine, lazy lifecycle, and single-point runtime database binding."""
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging
 import os
 import threading
+import warnings
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import parse_qs, unquote
 
-from sqlalchemy import event
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import URL, event, make_url
+from sqlalchemy.exc import OperationalError, SAWarning, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -80,6 +80,86 @@ def _adopt_legacy_sqlite_db(db_path: Path, legacy: Path) -> None:
     with contextlib.suppress(FileNotFoundError):
         legacy.rename(db_path)
     logger.info("默认数据库文件 %s 已改名为 %s", legacy, db_path)
+
+
+@dataclass(frozen=True, slots=True)
+class SqliteTarget:
+    """Effective SQLite target resolved via SQLAlchemy's dialect URI semantics."""
+
+    path: Path | None
+    is_memory: bool = False
+    wal_path: Path | None = None
+
+
+def resolve_sqlite_target(url: str | URL) -> SqliteTarget | None:
+    """Resolve *url* into an effective SQLite file/memory target, or ``None`` for non-SQLite URLs."""
+    parsed = make_url(url) if isinstance(url, str) else url
+    if not parsed.drivername.startswith("sqlite"):
+        return None
+
+    dialect = parsed.get_dialect()()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SAWarning)
+        cargs, cparams = dialect.create_connect_args(parsed)
+
+    raw_target = str(cargs[0]) if cargs else ""
+    uri_mode = bool(cparams.get("uri"))
+
+    if uri_mode and raw_target.startswith("file:"):
+        body = raw_target[5:].split("#", 1)[0]
+        path_part, _, query_part = body.partition("?")
+        query_params = parse_qs(query_part, keep_blank_values=True)
+        if "memory" in query_params.get("mode", ()) or path_part in ("", ":memory:"):
+            return SqliteTarget(path=None, is_memory=True)
+        if path_part.startswith("//"):
+            _, _, after_host = path_part[2:].partition("/")
+            path_part = "/" + after_host
+        decoded = unquote(path_part)
+        if decoded in ("", ":memory:"):
+            return SqliteTarget(path=None, is_memory=True)
+        return SqliteTarget(path=Path(decoded), is_memory=False)
+
+    if raw_target in ("", ":memory:"):
+        return SqliteTarget(path=None, is_memory=True)
+    return SqliteTarget(path=Path(raw_target), is_memory=False)
+
+
+def extract_sqlite_file_path(url: str | URL) -> Path | None:
+    """Return the on-disk SQLite file path for *url*, or ``None`` for non-SQLite or in-memory URLs."""
+    target = resolve_sqlite_target(url)
+    if target is None or target.is_memory:
+        return None
+    return target.path
+
+
+def peek_sqlite_target_without_adoption(url: str | URL | None = None) -> SqliteTarget | None:
+    """Resolve the active SQLite target without renaming legacy ``.arcreel.db``."""
+    if url is not None:
+        return resolve_sqlite_target(url)
+    env_url = os.environ.get("DATABASE_URL", "").strip()
+    if env_url:
+        return resolve_sqlite_target(env_url)
+    from lib.infra.data_root_layout import DataRootLayout
+
+    layout = DataRootLayout.current()
+    db_path = layout.sqlite_db_path
+    if db_path.exists():
+        return SqliteTarget(path=db_path)
+    legacy = layout.root / _LEGACY_SQLITE_DB_NAME
+    if legacy.exists():
+        legacy_wal = legacy.with_name(legacy.name + "-wal")
+        adopted_wal = db_path.with_name(db_path.name + "-wal")
+        effective_wal = legacy_wal if legacy_wal.exists() else (adopted_wal if adopted_wal.exists() else None)
+        return SqliteTarget(path=legacy, wal_path=effective_wal)
+    return SqliteTarget(path=db_path)
+
+
+def peek_sqlite_file_path_without_adoption(url: str | URL | None = None) -> Path | None:
+    """Return the active SQLite file path without renaming legacy ``.arcreel.db``."""
+    target = peek_sqlite_target_without_adoption(url)
+    if target is None or target.is_memory:
+        return None
+    return target.path
 
 
 def get_database_url() -> str:
@@ -182,6 +262,16 @@ def _ensure_owned_database() -> tuple[AsyncEngine, async_sessionmaker[AsyncSessi
             _owned_engine = engine
             _owned_session_factory = async_sessionmaker(engine, expire_on_commit=False)
         return _owned_engine, _owned_session_factory
+
+
+def check_default_database_access(caller: str = "get_async_engine") -> None:
+    """Invoke the installed default database access guard when no runtime binding is active."""
+    with _state_lock:
+        if _binding is not None and _binding.engine is not None:
+            return
+        guard = _default_access_guard
+    if guard is not None:
+        guard(caller)
 
 
 def get_async_engine() -> AsyncEngine:
@@ -355,11 +445,13 @@ async def close_db() -> None:
         _owned_session_factory = None
     if engine is None:
         return
-    with contextlib.suppress(Exception):
+    try:
         await engine.dispose()
+    except (SQLAlchemyError, OSError, RuntimeError) as exc:
+        logger.debug("ignoring database engine dispose error during shutdown: %s", exc)
 
 
-async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
+async def get_async_session() -> AsyncGenerator[AsyncSession]:
     """FastAPI Depends generator for per-request AsyncSession."""
     async with async_session_factory() as session:
         yield session
@@ -369,17 +461,23 @@ __all__ = [
     "AsyncSessionFactory",
     "DefaultDatabaseAccessGuard",
     "RuntimeDatabaseBinding",
+    "SqliteTarget",
     "async_session_factory",
     "bind_runtime_database",
+    "check_default_database_access",
     "close_db",
     "dispose_pool",
+    "extract_sqlite_file_path",
     "get_async_engine",
     "get_async_session",
     "get_async_session_factory",
     "get_database_url",
     "get_runtime_database_binding",
     "is_sqlite_backend",
+    "peek_sqlite_file_path_without_adoption",
+    "peek_sqlite_target_without_adoption",
     "register_sqlite_functions",
+    "resolve_sqlite_target",
     "runtime_session_identity",
     "safe_session_factory",
     "set_default_database_access_guard",

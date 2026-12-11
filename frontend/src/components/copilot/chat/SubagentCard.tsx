@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { useArrivedFailures } from "./arrived-failures";
-import { ContentBlockRenderer } from "./ContentBlockRenderer";
+import { LeafContentBlockRenderer } from "./LeafContentBlockRenderer";
 import { TextBlock } from "./TextBlock";
 import { WorkRow, useSessionDone } from "./WorkRow";
 import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./work-label";
@@ -23,7 +24,19 @@ function deriveDescription(block: ContentBlock): string {
   return fromInput || fromTask || fromPrompt;
 }
 
-export function SubagentCard({ block }: { block: ContentBlock }) {
+type RenderSubBlock = (props: { block: ContentBlock; index: number; announce?: boolean }) => ReactNode;
+
+const defaultRenderSubBlock: RenderSubBlock = ({ block, index, announce }) => (
+  <LeafContentBlockRenderer block={block} index={index} announce={announce} />
+);
+
+export function SubagentCard({
+  block,
+  renderBlock = defaultRenderSubBlock,
+}: {
+  block: ContentBlock;
+  renderBlock?: RenderSubBlock;
+}) {
   const { t } = useTranslation("dashboard");
   const sessionDone = useSessionDone();
   const status = deriveStatus(block, sessionDone);
@@ -46,7 +59,7 @@ export function SubagentCard({ block }: { block: ContentBlock }) {
     <WorkRow icon={SUBAGENT_ICON} name={t("subagent_card_label")} summary={summary} status={status}>
       {(subBlocks.length > 0 || conclusion) && (
         <>
-          {subBlocks.length > 0 && <SubTimeline blocks={subBlocks} announced={announced} />}
+          {subBlocks.length > 0 && <SubTimeline blocks={subBlocks} announced={announced} renderBlock={renderBlock} />}
           {conclusion && (
             <div className="flex min-w-0 flex-col gap-0.5">
               <p className="text-xs text-muted-foreground">{t("work_subagent_conclusion")}</p>
@@ -61,25 +74,36 @@ export function SubagentCard({ block }: { block: ContentBlock }) {
   );
 }
 
-function SubTimeline({ blocks, announced }: { blocks: ContentBlock[]; announced: ReadonlySet<ContentBlock> }) {
+function SubTimeline({
+  blocks,
+  announced,
+  renderBlock,
+}: {
+  blocks: ContentBlock[];
+  announced: ReadonlySet<ContentBlock>;
+  renderBlock: RenderSubBlock;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-xs text-subtle-foreground">
       {segmentWorkBlocks(blocks).map(({ work, items }) =>
         work ? (
           <div key={items[0].index} className="flex min-w-0 flex-col">
             {items.map(({ block, index }) => (
-              <ContentBlockRenderer key={block.id ?? index} block={block} index={index} announce={announced.has(block)} />
+              <div key={block.id ?? index} className="contents">
+                {renderBlock({ block, index, announce: announced.has(block) })}
+              </div>
             ))}
           </div>
         ) : items[0].block.type === "text" ? (
           <TextBlock key={items[0].block.id ?? items[0].index} text={items[0].block.text} size="compact" />
         ) : (
-          <ContentBlockRenderer
-            key={items[0].block.id ?? items[0].index}
-            block={items[0].block}
-            index={items[0].index}
-            announce={announced.has(items[0].block)}
-          />
+          <div key={items[0].block.id ?? items[0].index} className="contents">
+            {renderBlock({
+              block: items[0].block,
+              index: items[0].index,
+              announce: announced.has(items[0].block),
+            })}
+          </div>
         ),
       )}
     </div>

@@ -8,8 +8,6 @@
 成片与剪映草稿里 BGM 片段的实际音量是这个增益乘以片段音量。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass

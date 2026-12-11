@@ -1,4 +1,4 @@
-import type { SummaryFormat, ToolInput } from "./work-label";
+import type { SummaryFormat, ToolInput } from "./work-label-types";
 
 
 type Summarize = (input: ToolInput, f: SummaryFormat) => string;
@@ -73,4 +73,14 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   delete_project_file: (i, f) => f.path(i.path),
   list_trash_records: () => "",
   restore_trash_record: () => "",
+  list_project_memory: () => "",
+  search_project_memory: (i, f) => f.text(i.query),
+  read_project_memory: (i, f) => f.text(i.filename),
+  write_project_memory: (i, f) => f.text(i.filename),
+  delete_project_memory: (i, f) => f.text(i.filename),
+  list_user_memory: () => "",
+  search_user_memory: (i, f) => f.text(i.query),
+  read_user_memory: (i, f) => f.text(i.filename),
+  write_user_memory: (i, f) => f.text(i.filename),
+  delete_user_memory: (i, f) => f.text(i.filename),
 };

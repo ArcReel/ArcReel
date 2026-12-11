@@ -1,7 +1,5 @@
 """声明式端点响应提取与状态映射。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.endpoint_definition import JsonPathEvaluationError, extract_value, map_status

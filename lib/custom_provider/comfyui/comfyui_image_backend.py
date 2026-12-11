@@ -15,15 +15,13 @@
   日志。导入期的绑定推断另有一条 ``batch_size_above_one`` 的界面提示，用户在保存端点之前就看得到。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any, ClassVar
 from uuid import uuid4
 
-import httpx
+import httpx2
 
 from arcreel_market_core.comfyui.bindings import targets_of
 from arcreel_market_core.video_backend_contract import ProviderResponseStage
@@ -165,7 +163,7 @@ class ComfyuiImageBackend(UrlImageInputMixin):
             )
 
     async def _upload_media(
-        self, http: httpx.AsyncClient, request: ImageGenerationRequest, *, job_label: str
+        self, http: httpx2.AsyncClient, request: ImageGenerationRequest, *, job_label: str
     ) -> MediaInputs:
         """把已通过槽位容量校验的参考图全部上传。"""
         references: list[str] = []

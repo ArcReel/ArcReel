@@ -9,8 +9,6 @@ Grok (xAI) 共享工具模块
 - grpc_rejection — 把 gRPC 确定性拒绝换算成 HTTP 状态码与拒因摘要
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, Any
 
 from lib.infra.retry import BASE_RETRYABLE_ERRORS, should_retry

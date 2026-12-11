@@ -8,8 +8,6 @@
 - 所有错误文案均本地化且经 ``redact_diagnostic_text`` 脱敏，不透传堆栈或凭证。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -19,9 +17,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-import httpx
+import httpx2
 
-from lib.backends.ark_shared import ARK_TRANSPORT_ERRORS
+from lib.backends.ark_shared import ARK_TASKS_PATH, ark_auth_headers, ark_base_url
 from lib.backends.artifact_download_guard import (
     ArtifactDestinationRejectedError,
     ArtifactTooLargeError,
@@ -43,7 +41,7 @@ from lib.backends.kling_shared import (
 from lib.backends.probe_clients import (
     DEFAULT_PROBE_TIMEOUT_SECONDS,
     ProbeConfigError,
-    open_ark_probe_client,
+    fetch_anthropic_models_sync,
     open_google_aistudio_probe_client,
     open_google_vertex_probe_client,
     open_openai_probe_client,
@@ -52,6 +50,13 @@ from lib.backends.probe_clients import (
     validate_probe_base_url,
 )
 from lib.backends.vidu_shared import probe_vidu_connection
+from lib.config.url_utils import (
+    OFFICIAL_ANTHROPIC_BASE_URL,
+    InvalidAnthropicBaseUrlError,
+    anthropic_auth_headers,
+    anthropic_endpoint_url,
+    validate_anthropic_base_url,
+)
 from lib.custom_provider.discovery_formats import is_comfyui_protocol
 from lib.infra.logging_utils import redact_diagnostic_text
 
@@ -123,7 +128,7 @@ class KlingProbeError(RuntimeError):
             return False
         try:
             return int(float(self.api_code)) in _KLING_AUTH_CODES
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             return False
 
 
@@ -155,7 +160,7 @@ def _operation_label(operation: ConnectivityOperation | None, _t: Callable[..., 
 
 
 def _is_timeout_exception(exc: BaseException) -> bool:
-    if isinstance(exc, (TimeoutError, httpx.TimeoutException, TextWaitTimeout)):
+    if isinstance(exc, (TimeoutError, httpx2.TimeoutException, TextWaitTimeout)):
         return True
     try:
         from openai import APITimeoutError
@@ -171,22 +176,13 @@ def _is_timeout_exception(exc: BaseException) -> bool:
             return True
     except ImportError:
         pass
-    try:
-        from volcenginesdkarkruntime._exceptions import ArkAPITimeoutError
-
-        if isinstance(exc, ArkAPITimeoutError):
-            return True
-    except ImportError:
-        pass
     return _grpc_status_name(exc) == "DEADLINE_EXCEEDED"
 
 
 def _is_network_exception(exc: BaseException) -> bool:
-    if isinstance(exc, (httpx.NetworkError, httpx.ProtocolError, ConnectionError, OSError)):
+    if isinstance(exc, (httpx2.NetworkError, httpx2.ProtocolError, ConnectionError, OSError)):
         return True
     if GEMINI_TRANSPORT_ERRORS and isinstance(exc, GEMINI_TRANSPORT_ERRORS):
-        return True
-    if ARK_TRANSPORT_ERRORS and isinstance(exc, ARK_TRANSPORT_ERRORS):
         return True
     try:
         from openai import APIConnectionError
@@ -220,7 +216,8 @@ def _grpc_status_name(exc: BaseException) -> str | None:
         return None
     try:
         status = code_fn()
-    except Exception:
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        logger.debug("ignoring non-gRPC code() failure on %s: %s", type(exc).__name__, exc)
         return None
     name = getattr(status, "name", None)
     return name if isinstance(name, str) else None
@@ -258,7 +255,7 @@ def classify_probe_exception(
             return "invalid_config", _t("connectivity_error_vertex_file_missing")
         return "invalid_config", _t(exc.code, **exc.params)
 
-    if isinstance(exc, ArtifactDestinationRejectedError):
+    if isinstance(exc, (ArtifactDestinationRejectedError, InvalidAnthropicBaseUrlError)):
         return "invalid_endpoint", _t("connectivity_error_disallowed_endpoint")
 
     if isinstance(exc, (json.JSONDecodeError, ArtifactTooLargeError, UnicodeDecodeError)):
@@ -327,12 +324,15 @@ def _probe_gemini_vertex(config: Mapping[str, str], timeout: float) -> str | Non
 
 
 def _probe_ark(config: Mapping[str, str], timeout: float) -> str | None:
-    with open_ark_probe_client(
-        api_key=config.get("api_key"),
-        base_url=config.get("base_url"),
-        timeout=timeout,
-    ) as client:
-        client.content_generation.tasks.list(page_size=1)
+    key = (config.get("api_key") or "").strip()
+    if not key:
+        raise ProbeConfigError("missing_credentials")
+    base = validate_probe_base_url(ark_base_url(config.get("base_url")))
+    with httpx2.Client(base_url=base, timeout=timeout, follow_redirects=True) as client:
+        response = client.get(ARK_TASKS_PATH, params={"page_size": 1}, headers=ark_auth_headers(key))
+        raise_for_status_redacted(response)
+        if not isinstance(response.json(), dict):
+            raise ProbeConfigError("connectivity_error_invalid_response", error_code="invalid_endpoint")
     return None
 
 
@@ -370,7 +370,7 @@ def probe_kling_connection(config: Mapping[str, str], timeout: float = DEFAULT_P
     root = base_url.removesuffix("/v1")
     now_ms = int(time.time() * 1000)
     one_day_ms = 24 * 60 * 60 * 1000
-    with httpx.Client(timeout=timeout) as client:
+    with httpx2.Client(timeout=timeout) as client:
         resp = client.get(
             f"{root}/account/costs",
             params={"start_time": now_ms - one_day_ms, "end_time": now_ms},
@@ -397,6 +397,30 @@ def _probe_kling(config: Mapping[str, str], timeout: float) -> str | None:
     return None
 
 
+def _probe_anthropic_sync(
+    base_url: str | None, api_key: str | None, timeout: float, *, require_api_key: bool
+) -> str | None:
+    """只读 Anthropic ``GET /v1/models`` 探针（同步，供线程调用），401 时回退 Bearer 头。"""
+    resp = fetch_anthropic_models_sync(base_url, api_key, timeout=timeout, require_api_key=require_api_key)
+    raise_for_status_redacted(resp)
+    return None
+
+
+def _make_builtin_anthropic_probe(provider_id: str) -> Callable[[Mapping[str, str], float], str | None]:
+    def _probe(config: Mapping[str, str], timeout: float) -> str | None:
+        from lib.config.registry import PROVIDER_REGISTRY
+
+        meta = PROVIDER_REGISTRY.get(provider_id)
+        default_url = meta.default_base_url if meta and meta.default_base_url else OFFICIAL_ANTHROPIC_BASE_URL
+        return _probe_anthropic_sync(
+            config.get("base_url") or default_url, config.get("api_key"), timeout, require_api_key=True
+        )
+
+    return _probe
+
+
+NO_READONLY_PROBE_PROVIDERS: frozenset[str] = frozenset({"ark-coding-plan", "xiaomi", "xiaomi-token-plan"})
+
 BUILTIN_CONNECTIVITY_PROBES: dict[str, BuiltinProbeSpec] = {
     "gemini-aistudio": BuiltinProbeSpec("list_models", _probe_gemini_aistudio),
     "gemini-vertex": BuiltinProbeSpec("list_models", _probe_gemini_vertex),
@@ -404,9 +428,16 @@ BUILTIN_CONNECTIVITY_PROBES: dict[str, BuiltinProbeSpec] = {
     "ark-agent-plan": BuiltinProbeSpec("list_tasks", _probe_ark),
     "grok": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("grok")),
     "openai": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("openai")),
+    "anthropic": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("anthropic")),
+    "deepseek": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("deepseek")),
     "vidu": BuiltinProbeSpec("query_task", _probe_vidu),
     "dashscope": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("dashscope")),
     "minimax": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("minimax")),
+    "minimax-coding-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("minimax-coding-plan")),
+    "zhipu": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("zhipu")),
+    "zhipu-coding-plan": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("zhipu-coding-plan")),
+    "moonshot": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("moonshot")),
+    "kimi-code": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("kimi-code")),
     "kling": BuiltinProbeSpec("account_costs", _probe_kling),
     "agnes": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("agnes")),
 }
@@ -518,6 +549,21 @@ async def _probe_custom_comfyui(
     return _t("connectivity_check_comfyui_ok_unknown_version")
 
 
+async def _probe_custom_anthropic(base_url: str, api_key: str, timeout_seconds: float) -> None:
+    """自定义 Anthropic 协议只读 ``GET /v1/models`` 探针，出站地址经 ``artifact_http_client`` 校验。"""
+    normalized = validate_anthropic_base_url(base_url or OFFICIAL_ANTHROPIC_BASE_URL)
+    url = anthropic_endpoint_url(normalized, "/v1/models")
+    key = (api_key or "").strip()
+    async with artifact_http_client(timeout=timeout_seconds, follow_redirects=False) as client:
+        for bearer in (False, True):
+            async with client.stream("GET", url, headers=anthropic_auth_headers(key, bearer=bearer)) as resp:
+                if not bearer and key and resp.status_code == 401:
+                    continue
+                if not resp.is_success:
+                    raise_for_status_redacted(await buffered_error_response(resp))
+                return
+
+
 async def run_custom_connectivity_check(
     discovery_format: str,
     base_url: str,
@@ -528,7 +574,7 @@ async def run_custom_connectivity_check(
 ) -> ConnectivityResult:
     """执行自定义供应商连通性探针并返回统一结构化诊断结果。"""
     operation: ConnectivityOperation | None
-    if discovery_format in ("openai", "google"):
+    if discovery_format in ("openai", "google", "anthropic"):
         operation = "list_models"
     elif is_comfyui_protocol(discovery_format):
         operation = "system_stats"
@@ -551,6 +597,11 @@ async def run_custom_connectivity_check(
         elif discovery_format == "google":
             custom_message = await asyncio.wait_for(
                 asyncio.to_thread(_probe_custom_google, base_url, api_key, timeout_seconds),
+                timeout=timeout_seconds,
+            )
+        elif discovery_format == "anthropic":
+            custom_message = await asyncio.wait_for(
+                _probe_custom_anthropic(base_url, api_key, timeout_seconds),
                 timeout=timeout_seconds,
             )
         else:

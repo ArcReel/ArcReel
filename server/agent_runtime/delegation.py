@@ -15,8 +15,6 @@ Child sessions are physically barred from invoking ``delegate_task`` (both omitt
 Sub-timeline events reuse the existing ``parent_tool_use_id`` + ``subagent_outcome`` convention.
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import uuid
@@ -27,13 +25,14 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from lib.agent.protocols import WireProtocol
 from lib.db import safe_session_factory
 from lib.db.base import dt_to_iso, utc_now
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, ENTRY_TYPE_SYSTEM, EventLogStore
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator
-from server.tool_runtime import CallerContext, ProjectScope, ToolOutcome, ToolProblem
+from server.services.runtime import CallerContext, ProjectScope, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
 
@@ -48,44 +47,37 @@ DelegatedMode = Literal["async", "wait"]
 class DelegateTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    role: DelegatedRole = Field(
-        description=(
-            "子会话角色：review 仅挂载服务端物理只读工具子集（审图、审片与只读核查，拒写且拒付费生成）；"
-            "general 挂载常规项目工具集（长源文梳理、多集并行准备并返回精简摘要）。"
-        )
-    )
-    task: str = Field(min_length=1, max_length=20000, description="交给子会话执行的清晰任务说明与输出要求")
-    mode: DelegatedMode = Field(
-        default="async",
-        description=(
-            "执行模式：async 立即返回子会话句柄，完成后经持久化 wakeup_delivery 唤醒主会话；"
-            "wait 同步等待短任务完成并返回摘要。"
-        ),
-    )
-    title: str | None = Field(default=None, max_length=200, description="可选短标题，用于子时间线展示")
-    connection_id: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=128,
-        description="可选指定子会话使用的智能体接入 ID（如为 role='review' 指定视觉接入）；省略时沿用主会话配置",
-    )
-    model: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=128,
-        description="可选指定子会话模型 ID（如为 role='review' 指定视觉评审模型）；省略时沿用主会话或接入默认",
-    )
-    timeout_seconds: float | None = Field(
-        default=None,
-        gt=0,
-        le=MAX_WAIT_TIMEOUT_SECONDS,
-        description=f"仅 mode='wait' 可选：最长等待秒数（默认 {int(DEFAULT_WAIT_TIMEOUT_SECONDS)}，上限 {int(MAX_WAIT_TIMEOUT_SECONDS)}）",
-    )
+    role: DelegatedRole
+    task: str = Field(min_length=1, max_length=20000)
+    mode: DelegatedMode = "async"
+    title: str | None = None
+    connection_id: str | None = None
+    provider_id: str | None = None
+    wire_protocol: WireProtocol | None = None
+    engine_kind: str | None = None
+    model: str | None = None
+    timeout_seconds: float | None = Field(default=None, gt=0, le=MAX_WAIT_TIMEOUT_SECONDS)
 
     @model_validator(mode="after")
     def _validate_mode_options(self) -> DelegateTaskRequest:
         if self.mode == "async" and self.timeout_seconds is not None:
             raise ValueError("mode='async' 不接受 timeout_seconds 参数")
+        if self.connection_id is not None and self.provider_id is not None:
+            raise ValueError("connection_id 与 provider_id 不能同时指定")
+        if self.role == "general" and (self.connection_id is not None or self.provider_id is not None):
+            raise ValueError(
+                "role='general' 仅允许继承父会话凭据，禁止跨供应商或跨直连切换来源（跨源委派仅限只读 role='review'）"
+            )
+        for field_name, limit in (
+            ("title", 200),
+            ("connection_id", 128),
+            ("provider_id", 128),
+            ("engine_kind", 64),
+            ("model", 128),
+        ):
+            val = getattr(self, field_name)
+            if val is not None and (len(val) == 0 or len(val) > limit):
+                raise ValueError(f"{field_name} 长度必须在 1..{limit} 之间")
         return self
 
 
@@ -99,6 +91,7 @@ class DelegateTaskAccepted(BaseModel):
     delivery_id: str
     title: str | None = None
     connection_id: str | None = None
+    provider_id: str | None = None
     model: str | None = None
 
 
@@ -113,6 +106,7 @@ class DelegateTaskCompleted(BaseModel):
     error: str | None = None
     title: str | None = None
     connection_id: str | None = None
+    provider_id: str | None = None
     model: str | None = None
 
 
@@ -146,6 +140,9 @@ class DelegatedSessionSpec:
     mcp_url: str
     mcp_bearer_token: str
     emit_event: Callable[[dict[str, Any]], Awaitable[None]]
+    provider_id: str | None = None
+    wire_protocol: WireProtocol | None = None
+    engine_kind: str | None = None
 
 
 def _runner_failure_outcome(exc: Exception) -> DelegatedExecutionOutcome:
@@ -286,6 +283,9 @@ class DelegatedTaskOrchestrator:
             task=request.task,
             title=request.title,
             connection_id=request.connection_id,
+            provider_id=request.provider_id,
+            wire_protocol=request.wire_protocol,
+            engine_kind=request.engine_kind,
             model=request.model,
             mcp_url=self._mcp_url_provider(),
             mcp_bearer_token=issued.token,
@@ -339,6 +339,7 @@ class DelegatedTaskOrchestrator:
                     error=outcome.error,
                     title=request.title,
                     connection_id=request.connection_id,
+                    provider_id=request.provider_id,
                     model=request.model,
                 )
             )
@@ -373,6 +374,7 @@ class DelegatedTaskOrchestrator:
                 delivery_id=delivery.delivery_id,
                 title=request.title,
                 connection_id=request.connection_id,
+                provider_id=request.provider_id,
                 model=request.model,
             )
         )
@@ -417,6 +419,7 @@ class DelegatedTaskOrchestrator:
             "error": outcome.error,
             "title": spec.title,
             "connection_id": spec.connection_id,
+            "provider_id": spec.provider_id,
             "model": spec.model,
         }
         persisted = False

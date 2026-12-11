@@ -4,11 +4,9 @@
 实现形态有两种：Python backend，或随版声明式定义（``builtin_endpoints/*.json``，import 期经
 builtin_definitions 装入本注册表，用 EndpointSpec.definition 与前者区分）。两者共用同一键域。
 运行时通过 endpoint 字符串查表派发；
-server.routers.custom_providers 通过 GET /custom-providers/endpoints 把目录暴露给前端，
+server.routers.providers.custom_providers 通过 GET /custom-providers/endpoints 把目录暴露给前端，
 让前端的下拉选项、路径展示完全派生自此真相源。
 """
-
-from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
@@ -39,8 +37,8 @@ from lib.backends.image_backends.dashscope import (
     ASYNC_IMAGE_ENDPOINT as DASHSCOPE_ASYNC_IMAGE_PATH,
 )
 from lib.backends.image_backends.dashscope import (
+    DASHSCOPE_ASYNC_IMAGE_BACKENDS,
     DASHSCOPE_IMAGE_BACKENDS,
-    DashScopeViduImageBackend,
 )
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.kling import KLING_IMAGE_BACKENDS
@@ -840,8 +838,8 @@ def _build_dashscope_image(
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
-def _build_dashscope_vidu_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+def _build_dashscope_async_image(
+    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
 ) -> CustomImageBackend:
     layer = path_override_layer(
         _DASHSCOPE_ASYNC_IMAGE_REQUESTS,
@@ -850,7 +848,7 @@ def _build_dashscope_vidu_image(
         dashscope_native_base_url(provider.base_url),
         model_id,
     )
-    delegate = DashScopeViduImageBackend(
+    delegate = DASHSCOPE_ASYNC_IMAGE_BACKENDS[endpoint](
         api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer
     )
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
@@ -1161,18 +1159,21 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         )
         for key, backend_class in DASHSCOPE_IMAGE_BACKENDS.items()
     },
-    "dashscope-vidu-image": EndpointSpec(
-        key="dashscope-vidu-image",
-        media_type="image",
-        family="dashscope",
-        display_name_key="endpoint_dashscope_vidu_image_display",
-        request_method="POST",
-        request_path_template=f"/api/v1{DASHSCOPE_ASYNC_IMAGE_PATH}",
-        image_capabilities=DashScopeViduImageBackend.CHANNEL_CAPABILITIES,
-        build_backend=_build_dashscope_vidu_image,
-        requests=_DASHSCOPE_ASYNC_IMAGE_REQUESTS,
-        metering_backend=DashScopeViduImageBackend,
-    ),
+    **{
+        key: EndpointSpec(
+            key=key,
+            media_type="image",
+            family="dashscope",
+            display_name_key=f"endpoint_{key.replace('-', '_')}_display",
+            request_method="POST",
+            request_path_template=f"/api/v1{DASHSCOPE_ASYNC_IMAGE_PATH}",
+            image_capabilities=backend_class.CHANNEL_CAPABILITIES,
+            build_backend=partial(_build_dashscope_async_image, endpoint=key),
+            requests=_DASHSCOPE_ASYNC_IMAGE_REQUESTS,
+            metering_backend=backend_class,
+        )
+        for key, backend_class in DASHSCOPE_ASYNC_IMAGE_BACKENDS.items()
+    },
     "openai-tts": EndpointSpec(
         key="openai-tts",
         media_type="audio",
@@ -1644,7 +1645,22 @@ ENDPOINT_KEYS_BY_MEDIA_TYPE: dict[str, tuple[str, ...]] = {
 
 
 def _validate_registry() -> None:
-    """import 期校验内置注册表的不变式。"""
+    """import 期校验内置注册表的不变式，并核对与底层端点媒体类型索引严格一致。"""
+    from lib.backends.builtin_endpoints import CUSTOM_ENDPOINT_MEDIA_TYPES
+
+    actual_media_types = {key: spec.media_type for key, spec in ENDPOINT_REGISTRY.items()}
+    if actual_media_types != dict(CUSTOM_ENDPOINT_MEDIA_TYPES):
+        only_reg = sorted(actual_media_types.keys() - CUSTOM_ENDPOINT_MEDIA_TYPES.keys())
+        only_idx = sorted(CUSTOM_ENDPOINT_MEDIA_TYPES.keys() - actual_media_types.keys())
+        mismatched = sorted(
+            k
+            for k in actual_media_types.keys() & CUSTOM_ENDPOINT_MEDIA_TYPES.keys()
+            if actual_media_types[k] != CUSTOM_ENDPOINT_MEDIA_TYPES[k]
+        )
+        raise ValueError(
+            "ENDPOINT_REGISTRY 与 lib.backends.builtin_endpoints.CUSTOM_ENDPOINT_MEDIA_TYPES 不一致："
+            f"only_registry={only_reg}, only_index={only_idx}, mismatched={mismatched}"
+        )
     for key, spec in ENDPOINT_REGISTRY.items():
         if is_custom_endpoint(key):
             raise ValueError(f"builtin endpoint key {key!r} must not use the custom endpoint prefix")

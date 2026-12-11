@@ -8,7 +8,7 @@
 
 from fastapi import Depends, FastAPI
 
-from server.auth import CurrentUserInfo, get_current_user
+from server.http.auth import CurrentUserInfo, get_current_user
 
 AUTH_DEPENDENCIES = [Depends(get_current_user)]
 

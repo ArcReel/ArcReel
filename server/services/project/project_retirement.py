@@ -1,7 +1,5 @@
 """项目删除与覆盖导入共用的收尾，以及已删除项目恢复时的记录改回。"""
 
-from __future__ import annotations
-
 from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from pathlib import Path

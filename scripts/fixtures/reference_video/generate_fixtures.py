@@ -1,7 +1,5 @@
 """生成 SDK 验证用的纯色参考图（跨平台、无外部资产依赖）。"""
 
-from __future__ import annotations
-
 import colorsys
 from pathlib import Path
 

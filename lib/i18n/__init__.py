@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -108,7 +106,8 @@ def _(key: str, locale: str = DEFAULT_LOCALE, **kwargs: Any) -> str:
         msg += " " + msg_map["previous_storyboard_limit_hint"]
     try:
         return msg.format(**kwargs)
-    except Exception:
+    except KeyError, ValueError, IndexError, TypeError:
+        logger.warning("i18n format failed for key=%s locale=%s", key, locale, exc_info=True)
         return msg
 
 

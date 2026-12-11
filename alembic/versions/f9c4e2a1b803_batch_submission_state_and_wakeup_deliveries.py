@@ -10,8 +10,6 @@ Create Date: 2026-12-07 02:00:00.000000
    （``pending`` -> ``dispatched`` -> ``acknowledged`` / ``suppressed``）。
 """
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 import sqlalchemy as sa

@@ -10,33 +10,33 @@ RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
-FROM python:3.12-slim AS production
+FROM python:3.14-slim AS production
 
 # APT_REFRESH 由 CI 按 ISO 周传入，值变化时本层缓存失效，保证系统包定期刷新
-# git：Agent 派发子智能体时可以要求 worktree 隔离，Claude Code 先用 git 校验 WorktreeCreate 钩子
-# 返回的项目目录，缺少 git 就拒绝隔离，这次派发随之失败（钩子见 agent_runtime_profile/.claude/settings.json）
 ARG APT_REFRESH=unset
 RUN echo "apt refresh: ${APT_REFRESH}" \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates \
     curl \
     git \
-    bubblewrap \
-    socat \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-# 升级基础镜像预装的 pip：依赖全部由 uv 安装、运行时不调用 pip，
-# 但 python:3.12-slim 自带的旧 pip 会被镜像扫描器报 CVE，升级以清除这些告警
-RUN python -m pip install --no-cache-dir --upgrade pip
+RUN python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python*/ensurepip /root/.cache/pip
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
 
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
+
+ENV PATH="$PATH:/root/.local/bin"
+
+RUN mkdir -p /root/.local/bin /root/.claude /root/.codex /root/.gemini /root/.pi /app/projects/runtime/managed-cli
 
 ENV TZ=Asia/Shanghai
 

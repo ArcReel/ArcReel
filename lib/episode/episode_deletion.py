@@ -13,8 +13,6 @@
 账本、删除记录、产物清单与版本历史在同一把项目锁内提交，任一步失败都撤回删除记录、账本回到删除前。
 """
 
-from __future__ import annotations
-
 import contextlib
 import hashlib
 import json
@@ -177,7 +175,7 @@ def _grid_records(project_dir: Path, episode: int) -> list[str]:
     for path in sorted((project_dir / "grids").glob("grid_*.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
         if isinstance(record, dict) and parse_positive_episode_num(record.get("episode")) == episode:
             found.append(path.stem)
@@ -192,7 +190,7 @@ def episode_deletion_impact(project_dir: Path, project: Mapping[str, Any], episo
     if origin is SourceOrigin.OWN:
         try:
             text = episode_source_path(project_dir, episode).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        except OSError, UnicodeDecodeError:
             text = ""
         source_units = count_reading_units(text, _language(project))
     cut_before = cut_after = None
@@ -407,7 +405,7 @@ def _versioned_resources(project_dir: Path, episode: int, grid_ids: Iterable[str
         ]
     try:
         data = json.loads((project_dir / "versions" / "versions.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return []
     if not isinstance(data, dict):
         return []

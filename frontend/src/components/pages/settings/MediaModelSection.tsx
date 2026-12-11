@@ -14,32 +14,33 @@ import type {
   SystemConfigSettings,
   SystemConfigOptions,
   SystemConfigPatch,
-} from "@/types/system";
-import type { CustomProviderInfo } from "@/types/custom-provider";
-import { ProviderModelSelect } from "@/components/shared/ProviderModelSelect";
+} from "@/types/system/system";
+import type { CustomProviderInfo } from "@/types/providers/custom-provider";
+import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import {
   LayeredModelFields,
   useGenerationTypeBucketLabels,
   type LayeredSubField,
-} from "@/components/shared/LayeredModelFields";
-import { degradeSubFieldsToSaved } from "@/components/shared/model-layers";
-import { TextTierFields } from "@/components/shared/TextTierFields";
-import { videoOptionMetaRenderer } from "@/components/shared/video-option-meta";
-import { VideoModelSpecBar } from "@/components/shared/VideoModelSpecBar";
+} from "@/components/shared/model-config/LayeredModelFields";
+import { degradeSubFieldsToSaved } from "@/components/shared/model-config/model-layers";
+import { TextTierFields } from "@/components/shared/model-config/TextTierFields";
+import { videoOptionMetaRenderer } from "@/components/shared/model-config/video-option-meta";
+import { VideoModelSpecBar } from "@/components/shared/model-config/VideoModelSpecBar";
 import { InlineWarning } from "@/components/shared/InlineWarning";
-import { ModelLifecycleNotice } from "@/components/shared/ModelLifecycleNotice";
+import { ModelLifecycleNotice } from "@/components/shared/model-config/ModelLifecycleNotice";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { RecommendationNotice } from "./RecommendationNotice";
-import { NarrationVoiceInput } from "@/components/shared/NarrationVoiceInput";
+import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { PageShellFooter } from "@/components/shared/page-shell/PageShell";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
+import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { useDisplayNames } from "@/hooks/useDisplayNames";
 import { useModelCandidates } from "@/hooks/useModelCandidates";
 import { useTtsModelCapabilities } from "@/hooks/useTtsModelCapabilities";
+import { fallbackOnNonAbort } from "@/utils/async";
 import {
   catalogDurations,
   getCustomProviderModels,
@@ -47,8 +48,8 @@ import {
   lookupCatalogVideoAudio,
   lookupResolutions,
   lookupVideoAudioControl,
-} from "@/utils/provider-models";
-import type { ProviderInfo, VideoRoute } from "@/types/provider";
+} from "@/utils/providers/provider-models";
+import type { ProviderInfo, VideoRoute } from "@/types/providers/provider";
 
 const MEDIA_MODEL_KEYS = [
   "default_video_backend",
@@ -162,15 +163,21 @@ export function MediaModelSection() {
     options,
     candidates,
   );
+  const planRiskProviders = useMemo(
+    () => new Set(providers.filter((provider) => provider.plan_risk_hint).map((provider) => provider.id)),
+    [providers],
+  );
   const bucketLabels = useGenerationTypeBucketLabels();
 
   const fetchConfig = useCallback(async () => {
     const [res, catalog, custom, autoBackends, changes] = await Promise.all([
       API.getSystemConfig(),
-      getProviderModels().catch(() => [] as ProviderInfo[]),
-      getCustomProviderModels().catch(() => [] as CustomProviderInfo[]),
-      API.getAutoBackends().catch(() => null),
-      API.getRecommendationChanges().catch(() => ({ changes: [] as RecommendationChange[] })),
+      getProviderModels().catch(fallbackOnNonAbort("media-model-section:provider-models", [] as ProviderInfo[])),
+      getCustomProviderModels().catch(fallbackOnNonAbort("media-model-section:custom-provider-models", [] as CustomProviderInfo[])),
+      API.getAutoBackends().catch(fallbackOnNonAbort("media-model-section:auto-backends", null)),
+      API.getRecommendationChanges().catch(
+        fallbackOnNonAbort("media-model-section:recommendation-changes", { changes: [] as RecommendationChange[] }),
+      ),
     ]);
     setSettings(res.settings);
     setOptions(res.options);
@@ -200,7 +207,7 @@ export function MediaModelSection() {
         patch.narration_speed = fields.narration_speed;
       }
       const res = await API.updateSystemConfig(patch);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       await fetchConfig();
       void reloadCandidates();
       void useConfigStatusStore.getState().refresh();
@@ -216,7 +223,7 @@ export function MediaModelSection() {
       if (applied && change.media_type !== "audio") {
         setFields((prev) => ({ ...prev, [RECOMMENDATION_DEFAULT_KEYS[change.media_type]]: change.recommended }));
       }
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       const latest = await fetchConfig();
       if (applied && change.media_type === "audio") {
         setFields((prev) => {
@@ -541,6 +548,7 @@ export function MediaModelSection() {
             auto={auto?.text}
             lifecycle={lifecycle}
             reasoningMode="global"
+            planRiskProviders={planRiskProviders}
           />
         ) : (
           <NoProviders message={t("no_text_providers_hint")} />

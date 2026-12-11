@@ -7,8 +7,6 @@
 namespace package，以及 ``::`` 之前为空的选择（如 ``::test_x``）同样在收集前报错。
 """
 
-from __future__ import annotations
-
 import os
 import subprocess
 import sys

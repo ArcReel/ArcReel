@@ -5,8 +5,6 @@ category ∈ {live, anim}。定义顺序即 UI 展示顺序，由模版文件名
 扫描目录）。正文措辞的取舍写在各模版 frontmatter 的 description 里。
 """
 
-from __future__ import annotations
-
 from lib.prompts.prompt_templates.builtin import builtin_templates
 
 _TEMPLATE_PREFIX = "style/"

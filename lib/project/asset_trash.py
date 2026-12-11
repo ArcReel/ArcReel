@@ -8,8 +8,6 @@
 （文件、版本历史、衍生、清单键一并改名），再整体加回。合并清掉的资产恢复后可以再走资产合并。
 """
 
-from __future__ import annotations
-
 import contextlib
 import copy
 import json

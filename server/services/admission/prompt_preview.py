@@ -11,8 +11,6 @@
 主体，最终文本复用参考视频请求投影与共享预览 renderer。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from dataclasses import dataclass, field, replace
@@ -91,7 +89,7 @@ def _render(prompt: object, render: Any) -> RenderedPrompt:
         return RenderedPrompt(unavailable=reason, is_text_form=is_text_form)
     try:
         return RenderedPrompt(text=render(prompt), is_text_form=is_text_form)
-    except (ValueError, TypeError, KeyError):
+    except ValueError, TypeError, KeyError:
         return RenderedPrompt(unavailable=UNAVAILABLE_INVALID, is_text_form=is_text_form)
 
 
@@ -116,7 +114,7 @@ async def _render_reference_unit_video(
             project_path=project_path,
             projection=projection,
         )
-    except (ValueError, TypeError, KeyError):
+    except ValueError, TypeError, KeyError:
         logger.warning("参考视频单元 %s 的字段不合规，无法渲染预览", unit.get("unit_id"), exc_info=True)
         return RenderedPrompt(unavailable=UNAVAILABLE_INVALID, is_text_form=True)
     return RenderedPrompt(
@@ -189,7 +187,7 @@ async def preview_item_prompts(
     else:
         try:
             assembled = await asyncio.to_thread(_assemble)
-        except (ValueError, TypeError, KeyError):
+        except ValueError, TypeError, KeyError:
             image = RenderedPrompt(unavailable=UNAVAILABLE_INVALID, is_text_form=is_text_form)
         else:
             if (refused := assembled.refusal) is not None:
@@ -218,7 +216,7 @@ async def preview_item_prompts(
                 storyboard_image = RenderedPrompt(
                     unavailable=exc.code, unavailable_params=exc.params, is_text_form=is_text_form
                 )
-            except (ValueError, TypeError, KeyError):
+            except ValueError, TypeError, KeyError:
                 storyboard_image = RenderedPrompt(unavailable=UNAVAILABLE_INVALID, is_text_form=is_text_form)
             else:
                 storyboard_image = RenderedPrompt(

@@ -4,8 +4,6 @@
 文件完成；本模块只保留已给定布尔事实的纯映射与 unit 查找。
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:

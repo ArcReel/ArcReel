@@ -18,4 +18,4 @@
 
 ## 反馈
 
-CodeRabbit 从线程对话中学习，learnings 作用于此后整个仓库的审查。回复留在 inline 线程内，不 `@coderabbitai`，以免为单个 PR 的判断生成全仓 learning。同一类噪声反复出现、项目编码规范尚未覆盖时，按 `lessons` 提交候选，由规范收录。
+CodeRabbit 从线程对话中学习，learnings 作用于此后整个仓库的审查。回复留在 inline 线程内，不 `@coderabbitai`，以免为单个 PR 的判断生成全仓 learning。同一类噪声反复出现、项目编码规范尚未覆盖时，记入 `follow-up`。

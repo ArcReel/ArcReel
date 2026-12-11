@@ -5,8 +5,6 @@
 消费方（UI 高亮、Agent 定位、测试断言）因此只需要认一套 ``{path, code, message}``。
 """
 
-from __future__ import annotations
-
 from arcreel_market_core.endpoint_definition import (
     DefinitionDiagnostics,
     DefinitionErrorCode,

@@ -13,8 +13,6 @@ i2i，与 ``image_edit`` 同属入队即知任务类型的例外。
 登记依据会与它实际收到的指令不符，规范状态比对随即恒判过期。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass

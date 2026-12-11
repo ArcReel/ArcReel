@@ -1,11 +1,7 @@
 """server.services.tasks.reference_video_tasks 测试共享的替身与 helper。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
-
-from lib.project.project_migrations.runner import migrate_project_dir
 
 
 def load_project_and_unit(proj_dir: Path, unit_id: str) -> tuple[dict, dict]:
@@ -22,7 +18,7 @@ _TINY_PNG = (
 )
 
 
-def write_project(tmp_path: Path, *, register_script: bool = True) -> Path:
+def write_project(tmp_path: Path, *, register_script: bool = True, project_dir: Path | None = None) -> Path:
     project = {
         "title": "T",
         "content_mode": "narration",
@@ -63,17 +59,26 @@ def write_project(tmp_path: Path, *, register_script: bool = True) -> Path:
             },
         ],
     }
-    proj_dir = tmp_path / "demo"
-    proj_dir.mkdir()
+    proj_dir = project_dir if project_dir is not None else tmp_path / "demo"
+    proj_dir.mkdir(parents=True, exist_ok=True)
     (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-    (proj_dir / "scripts").mkdir()
+    (proj_dir / "scripts").mkdir(exist_ok=True)
     (proj_dir / "scripts" / "episode_1.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-    (proj_dir / "characters").mkdir()
+    (proj_dir / "characters").mkdir(exist_ok=True)
     (proj_dir / "characters" / "张三.png").write_bytes(_TINY_PNG)
-    (proj_dir / "scenes").mkdir()
+    (proj_dir / "scenes").mkdir(exist_ok=True)
     (proj_dir / "scenes" / "酒馆.png").write_bytes(_TINY_PNG)
     _activate_project_manifest(proj_dir, register_script=register_script)
     return proj_dir
+
+
+def seed_real_ref_project(tmp_path: Path, *, register_script: bool = True):
+    """Seed a real on-disk reference_video project backed by ``ProjectManager(tmp_path)``."""
+    from lib.project.project_manager import ProjectManager
+
+    pm = ProjectManager(tmp_path)
+    proj_dir = write_project(tmp_path, register_script=register_script, project_dir=pm.projects_dir / "demo")
+    return pm, proj_dir
 
 
 def register_asset_sheet(proj_dir: Path, asset_type: str, name: str, relative_path: str) -> None:
@@ -94,22 +99,17 @@ def register_asset_sheet(proj_dir: Path, asset_type: str, name: str, relative_pa
 
 
 def _activate_project_manifest(proj_dir: Path, *, register_script: bool = True) -> None:
-    """Activate the fixture through the production v7 -> v8 boundary, then finish the chain."""
+    """Activate the fixture at current schema version and optionally register the episode script."""
 
-    from lib.artifacts.artifact_activation import activate_artifact_target_state
     from lib.artifacts.artifact_manifest import (
         ArtifactBasis,
         ArtifactKey,
         ArtifactManifest,
         ProjectArtifactManifestAdapter,
     )
+    from tests.factories import activate_project_manifest
 
-    project_path = proj_dir / "project.json"
-    project = json.loads(project_path.read_text(encoding="utf-8"))
-    project["schema_version"] = 7
-    project_path.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-    assert activate_artifact_target_state(proj_dir, bump_schema=True) is True
-    migrate_project_dir(proj_dir)
+    activate_project_manifest(proj_dir)
     if register_script:
         ArtifactManifest(ProjectArtifactManifestAdapter(proj_dir)).register(
             ArtifactKey.episode_script(1),

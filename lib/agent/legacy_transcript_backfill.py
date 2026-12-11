@@ -11,8 +11,6 @@ the session is marked ``migration_status='backfill_failed_needs_review'`` instea
 silently dropping conversation history.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -788,9 +786,7 @@ def _load_transcript(
         dict(
             conn.execute(
                 sa.text("SELECT project_key, data FROM agent_session_summaries WHERE session_id = :sid"), params
-            )
-            .tuples()
-            .all()
+            ).all()
         )
         if "agent_session_summaries" in tables
         else {}
@@ -965,9 +961,7 @@ def backfill_legacy_sessions_sync(
                                 "SELECT user_entry_uuid, sdk_entry_uuid FROM agent_session_user_message_links WHERE session_id = :sid"
                             ),
                             {"sid": session_id},
-                        )
-                        .tuples()
-                        .all()
+                        ).all()
                     )
                 plan = _reconcile_event_log(existing, source, user_links)
                 if len(plan) > len(existing):

@@ -5,8 +5,6 @@
 故三条路径都经本模块取档；同一次解析还是费用估算里两路分镜图（宫格 / 普通）的计价档来源。
 """
 
-from __future__ import annotations
-
 import logging
 
 from lib.catalog import query as catalog

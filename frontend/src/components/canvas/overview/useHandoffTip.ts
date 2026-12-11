@@ -1,16 +1,13 @@
 import { create } from "zustand";
 
 import { useAssistantStore } from "@/stores/assistant-store";
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 
 
 const DISMISSED_KEY_PREFIX = "arcreel_handoff_tip_dismissed:";
 
 function readDismissed(projectName: string): boolean {
-  try {
-    return localStorage.getItem(DISMISSED_KEY_PREFIX + projectName) === "1";
-  } catch {
-    return false;
-  }
+  return safeLocalStorageGet(DISMISSED_KEY_PREFIX + projectName) === "1";
 }
 
 interface HandoffTipState {
@@ -31,11 +28,7 @@ export const useHandoffTipStore = create<HandoffTipState>((set, get) => ({
     set((state) => ({ pending: new Set(state.pending).add(projectName) }));
   },
   dismiss: (projectName) => {
-    try {
-      localStorage.setItem(DISMISSED_KEY_PREFIX + projectName, "1");
-    } catch {
-      // localStorage 不可用时只在本次会话内关闭
-    }
+    safeLocalStorageSet(DISMISSED_KEY_PREFIX + projectName, "1");
     if (!get().pending.has(projectName)) return;
     set((state) => {
       const pending = new Set(state.pending);

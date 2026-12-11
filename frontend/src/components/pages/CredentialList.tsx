@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import { errMsg } from "@/utils/async";
+import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -37,8 +38,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ConnectivityDiagnosticCard } from "@/components/pages/settings/ConnectivityDiagnosticCard";
-import type { CredentialSecretField, ProviderCredential, ConnectivityCheckResult } from "@/types";
+import type {
+  BillingMode,
+  ConnectivityCheckResult,
+  CredentialSecretField,
+  ProviderCredential,
+  SitePreset,
+} from "@/types";
 
 const SECRET_FIELD_LABEL_KEY: Record<string, string> = {
   api_key: "api_key_label",
@@ -67,6 +75,9 @@ const LABEL_CLS = "text-sm font-medium text-foreground";
 interface Props {
   providerId: string;
   supportsBaseUrl: boolean;
+  defaultBaseUrl?: string | null;
+  defaultBillingMode?: BillingMode;
+  sitePresets?: SitePreset[];
   secretFields: CredentialSecretField[];
   secretFieldGroups: string[][];
   onChanged?: () => void;
@@ -84,7 +95,16 @@ type DialogDoneEvent =
   | { mode: "add"; created: ProviderCredential | null }
   | { mode: "edit"; credId: number; changed: boolean };
 
-export function CredentialList({ providerId, supportsBaseUrl, secretFields, secretFieldGroups, onChanged }: Props) {
+export function CredentialList({
+  providerId,
+  supportsBaseUrl,
+  defaultBaseUrl,
+  defaultBillingMode = "metered",
+  sitePresets = [],
+  secretFields,
+  secretFieldGroups,
+  onChanged,
+}: Props) {
   const { t } = useTranslation(["dashboard", "common"]);
   const pushToast = useAppStore((s) => s.pushToast);
   const [credentials, setCredentials] = useState<ProviderCredential[]>([]);
@@ -276,7 +296,7 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
               key={cred.id}
               cred={cred}
               secretFields={secretFields}
-              canEdit={!isVertex}
+              canEdit={true}
               testState={testStates[cred.id]}
               onTest={() => void runTest(cred.id)}
               onActivate={activate}
@@ -294,6 +314,9 @@ export function CredentialList({ providerId, supportsBaseUrl, secretFields, secr
           providerId={providerId}
           isVertex={isVertex}
           supportsBaseUrl={supportsBaseUrl}
+          defaultBaseUrl={defaultBaseUrl}
+          defaultBillingMode={defaultBillingMode}
+          sitePresets={sitePresets}
           secretFields={secretFields}
           secretFieldGroups={secretFieldGroups}
           onDone={handleDialogDone}
@@ -369,6 +392,9 @@ function CredentialRow({ cred, secretFields, canEdit, testState, onTest, onActiv
           <div className="flex min-w-0 items-center gap-2">
             <TruncatedText text={cred.name} className="text-sm font-medium" />
             {cred.is_active && <Badge variant="secondary">{t("active_label")}</Badge>}
+            {cred.billing_mode === "subscription" && (
+              <Badge variant="outline">{t("billing_mode_subscription")}</Badge>
+            )}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
             {masked.map(({ field, value }) => (
@@ -440,6 +466,9 @@ interface CredentialDialogProps {
   providerId: string;
   isVertex: boolean;
   supportsBaseUrl: boolean;
+  defaultBaseUrl?: string | null;
+  defaultBillingMode: BillingMode;
+  sitePresets: SitePreset[];
   secretFields: CredentialSecretField[];
   secretFieldGroups: string[][];
   onDone: (event: DialogDoneEvent) => void;
@@ -451,6 +480,9 @@ function CredentialDialog({
   providerId,
   isVertex,
   supportsBaseUrl,
+  defaultBaseUrl,
+  defaultBillingMode,
+  sitePresets,
   secretFields,
   secretFieldGroups,
   onDone,
@@ -462,11 +494,13 @@ function CredentialDialog({
   const [name, setName] = useState(cred?.name ?? "");
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [baseUrl, setBaseUrl] = useState(cred?.base_url ?? "");
+  const [billingMode, setBillingMode] = useState<BillingMode>(cred?.billing_mode ?? defaultBillingMode);
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const fieldByKey = new Map(secretFields.map((f) => [f.key, f]));
   const labelForKey = (key: string) => secretFieldLabel(t, fieldByKey.get(key) ?? { key, label: key });
@@ -483,7 +517,7 @@ function CredentialDialog({
         setError(t("select_credential_file"));
         return null;
       }
-      const created = await API.uploadVertexCredential(name.trim(), file);
+      const created = await API.uploadVertexCredential(name.trim(), file, billingMode);
       return { mode: "add", created: created ?? null };
     }
     const groupSatisfied = (group: string[]) => group.every((k) => (secrets[k] ?? "").trim());
@@ -491,9 +525,18 @@ function CredentialDialog({
       setError(groups.length > 1 ? t("enter_credentials_required_any_group") : t("enter_credentials_required"));
       return null;
     }
-    const payload: { name: string; [key: string]: string | undefined } = {
+    const payload: {
+      name: string;
+      base_url?: string;
+      api_key?: string;
+      access_key?: string;
+      secret_key?: string;
+      billing_mode?: BillingMode;
+      [key: string]: string | undefined;
+    } = {
       name: name.trim(),
       base_url: baseUrl.trim() || undefined,
+      billing_mode: billingMode,
     };
     for (const field of secretFields) payload[field.key] = secrets[field.key]?.trim() || undefined;
     const created = await API.createCredential(providerId, payload);
@@ -501,41 +544,67 @@ function CredentialDialog({
   };
 
   const submitEdit = async (current: ProviderCredential): Promise<DialogDoneEvent> => {
-    const data: Record<string, string> = {};
+    const data: {
+      name?: string;
+      api_key?: string;
+      base_url?: string;
+      access_key?: string;
+      secret_key?: string;
+      billing_mode?: BillingMode;
+      [key: string]: string | undefined;
+    } = {};
     if (name.trim() !== current.name) data.name = name.trim();
     for (const field of secretFields) {
       const value = secrets[field.key]?.trim();
       if (value) data[field.key] = value;
     }
     if (baseUrl.trim() !== (current.base_url ?? "")) data.base_url = baseUrl.trim();
+    const currentBillingMode = current.billing_mode ?? defaultBillingMode;
+    if (billingMode !== currentBillingMode) data.billing_mode = billingMode;
     const changed = Object.keys(data).length > 0;
     if (changed) await API.updateCredential(providerId, current.id, data);
     return { mode: "edit", credId: current.id, changed };
   };
 
-  const handleSubmit = async () => {
-    if (!name.trim()) return;
+  const dirty =
+    name !== (cred?.name ?? "") ||
+    baseUrl !== (cred?.base_url ?? "") ||
+    billingMode !== (cred?.billing_mode ?? defaultBillingMode) ||
+    Object.values(secrets).some(Boolean) ||
+    (!editing && file !== null);
+
+  const handleSubmit = async (): Promise<boolean> => {
+    if (formRef.current && !formRef.current.reportValidity()) return false;
+    if (!name.trim()) return false;
     setSubmitting(true);
     setError(null);
     try {
       const done = cred ? await submitEdit(cred) : await submitAdd();
-      if (done) onDone(done);
+      if (!done) return false;
+      onDone(done);
+      return true;
     } catch (err) {
       setError(errMsg(err));
+      return false;
     } finally {
       setSubmitting(false);
     }
   };
 
+  useLeaveGuard({ scope: idPrefix, dirty, saving: submitting, save: handleSubmit, discard: onCancel });
+  const confirmLeave = useConfirmLeave();
+  const requestClose = () => confirmLeave(onCancel, { scope: idPrefix });
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !submitting) onCancel();
+        if (!open && !submitting) requestClose();
       }}
     >
       <DialogContent initialFocus={nameRef}>
         <form
+          ref={formRef}
           className="flex min-h-0 flex-col"
           onSubmit={(e) => {
             e.preventDefault();
@@ -563,7 +632,7 @@ function CredentialDialog({
                 />
               </div>
 
-              {isVertex && !editing ? (
+              {isVertex && !editing && (
                 <div className="flex flex-col gap-1.5">
                   <span className={LABEL_CLS}>{t("credential_file")}</span>
                   <Button variant="outline" className="self-start" onClick={() => fileRef.current?.click()}>
@@ -582,7 +651,8 @@ function CredentialDialog({
                     }}
                   />
                 </div>
-              ) : (
+              )}
+              {!isVertex && (
                 <>
                   {orHint && <p className="text-xs text-muted-foreground">{orHint}</p>}
                   {secretFields.map((field) => {
@@ -610,18 +680,60 @@ function CredentialDialog({
                       <label htmlFor={`${idPrefix}-base-url`} className={LABEL_CLS}>
                         {t("base_url_optional")}
                       </label>
+                      {sitePresets.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("provider_site_preset_label")}>
+                          {sitePresets.map((preset) => {
+                            const selected = baseUrl.trim() === preset.base_url;
+                            return (
+                              <Button
+                                key={preset.id}
+                                type="button"
+                                variant={selected ? "secondary" : "outline"}
+                                size="xs"
+                                aria-pressed={selected}
+                                onClick={() => setBaseUrl(preset.base_url)}
+                              >
+                                {preset.label}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      )}
                       <Input
                         id={`${idPrefix}-base-url`}
                         type="url"
                         autoComplete="off"
                         value={baseUrl}
                         onChange={(e) => setBaseUrl(e.target.value)}
-                        placeholder={t("default_url_placeholder")}
+                        placeholder={defaultBaseUrl || t("default_url_placeholder")}
                       />
                     </div>
                   )}
                 </>
               )}
+
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={`${idPrefix}-billing-mode`} className={LABEL_CLS}>
+                  {t("billing_mode_label")}
+                </label>
+                <Select<BillingMode>
+                  value={billingMode}
+                  onValueChange={(next) => next && setBillingMode(next)}
+                  items={[
+                    { value: "metered", label: t("billing_mode_metered") },
+                    { value: "subscription", label: t("billing_mode_subscription") },
+                  ]}
+                >
+                  <SelectTrigger id={`${idPrefix}-billing-mode`} className="w-56">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="metered">{t("billing_mode_metered")}</SelectItem>
+                    <SelectItem value="subscription">{t("billing_mode_subscription")}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{t("billing_mode_help")}</p>
+              </div>
 
               {error && (
                 <p role="alert" className="text-sm wrap-break-word text-destructive">
@@ -631,7 +743,7 @@ function CredentialDialog({
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" disabled={submitting} onClick={onCancel}>
+            <Button variant="outline" disabled={submitting} onClick={requestClose}>
               {t("common:cancel")}
             </Button>
             <Button type="submit" disabled={submitting || !name.trim()}>

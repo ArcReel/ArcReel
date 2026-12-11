@@ -1,8 +1,11 @@
-import { fireEvent, render, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
+import { BRAND } from "@/branding";
 import { LoginPage } from "@/components/pages/LoginPage";
+import i18n from "@/i18n";
 import { useAuthStore } from "@/stores/auth-store";
 
 function renderLoginAt(path: string) {
@@ -72,5 +75,47 @@ describe("LoginPage returnTo consumption", () => {
     await waitFor(() => {
       expect(history.at(-1)).toBe("/app/projects");
     });
+  });
+});
+
+describe("LoginPage first-login guidance", () => {
+  afterEach(async () => {
+    if (i18n.language !== "zh") await i18n.changeLanguage("zh");
+  });
+
+  it("offers a single docs link explaining where the default credentials come from", () => {
+    renderLoginAt("/login");
+
+    const link = screen.getByRole("link", { name: "如何获取默认账号与密码" });
+    expect(link).toHaveAttribute("href", `${BRAND.docsUrl}/guide/faq#default-login`);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it.each([
+    ["en", "How to find default credentials"],
+    ["vi", "Cách lấy tài khoản và mật khẩu mặc định"],
+    ["ru", "Как найти логин и пароль по умолчанию"],
+  ] as const)("links the %s UI to the English FAQ entry", async (lang, label) => {
+    await i18n.changeLanguage(lang);
+    renderLoginAt("/login");
+
+    expect(screen.getByRole("link", { name: label })).toHaveAttribute(
+      "href",
+      `${BRAND.docsUrl}/en/guide/faq#default-login`,
+    );
+  });
+
+  it("keeps the username field focused first and reaches the docs link after the submit button", async () => {
+    const user = userEvent.setup();
+    renderLoginAt("/login");
+
+    expect(screen.getByLabelText("用户名")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByLabelText("密码")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "登录" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("link", { name: "如何获取默认账号与密码" })).toHaveFocus();
   });
 });

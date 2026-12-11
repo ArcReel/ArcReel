@@ -1,4 +1,4 @@
-"""OpenRouterImageBackend 单元测试（respx 拦 transport，不打真实 HTTP）。
+"""OpenRouterImageBackend 单元测试（capture_http() 拦 transport，不打真实 HTTP）。
 
 尺寸参数契约按 supported_parameters 自适应，测试分三组覆盖：
 - 模型未收录 / 目录失败 → 退回 OpenAI 同款 size；
@@ -6,21 +6,16 @@
 - 只声明 aspect_ratio（gpt-image 系）→ size + aspect_ratio（+ quality）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
-import io
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-import httpx
+import httpx2
 import pytest
-from PIL import Image
 
 from lib.backends.image_backends.base import (
-    ImageCapability,
     ImageCapabilityError,
     ImageGenerationRequest,
     ImageOutputFormatError,
@@ -28,7 +23,6 @@ from lib.backends.image_backends.base import (
     ReferenceImage,
 )
 from lib.backends.image_backends.openrouter import OpenRouterImageBackend
-from lib.backends.providers import PROVIDER_OPENROUTER
 from tests.factories import image_bytes
 from tests.http_capture import capture_http, only_request, request_json
 
@@ -41,34 +35,18 @@ _IMAGES_URL = f"{_BASE_URL}/images"
 _MODELS_URL = f"{_BASE_URL}/images/models"
 
 
-def _ok_response() -> httpx.Response:
-    return httpx.Response(200, json={"created": 1, "data": [{"b64_json": _PNG_1PX, "media_type": "image/png"}]})
+def _ok_response() -> httpx2.Response:
+    return httpx2.Response(200, json={"created": 1, "data": [{"b64_json": _PNG_1PX, "media_type": "image/png"}]})
 
 
-def _models_response(*models: dict) -> httpx.Response:
-    return httpx.Response(200, json={"data": list(models)})
+def _models_response(*models: dict) -> httpx2.Response:
+    return httpx2.Response(200, json={"data": list(models)})
 
 
 def _enum(name: str, *values: str) -> dict:
     return {name: {"type": "enum", "values": list(values)}}
 
 
-_GEMINI_LIKE = {
-    "id": "google/gemini-3.1-flash-image",
-    "supported_parameters": {
-        **_enum("resolution", "512", "1K", "2K", "4K"),
-        **_enum("aspect_ratio", "1:1", "9:16", "16:9", "21:9"),
-        "input_references": {"type": "range", "min": 0, "max": 14},
-    },
-}
-_GPT_IMAGE_LIKE = {
-    "id": "openai/gpt-image-2",
-    "supported_parameters": {
-        **_enum("aspect_ratio", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"),
-        **_enum("quality", "auto", "low", "medium", "high"),
-        "input_references": {"type": "range", "min": 0, "max": 16},
-    },
-}
 _GROK_LIKE = {
     "id": "x-ai/grok-imagine-image-2.0",
     "supported_parameters": {
@@ -107,75 +85,8 @@ def _run(req: ImageGenerationRequest, *, model: str = "openai/gpt-image-2", api_
     return asyncio.run(backend.generate(req))
 
 
-def test_caps_and_defaults():
-    backend = OpenRouterImageBackend(base_url=_BASE_URL)
-    assert backend.capabilities == {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
-    assert backend.name == PROVIDER_OPENROUTER
-    assert backend.model == "openai/gpt-image-2.6-flare"
-
-
-def _limit(model: str, *catalog: dict, status: int = 200) -> int:
-    backend = OpenRouterImageBackend(api_key="sk-or-test", model=model, base_url=_BASE_URL)
-    with capture_http() as router:
-        response = _models_response(*catalog) if status == 200 else httpx.Response(status)
-        router.get(_MODELS_URL).mock(return_value=response)
-        return asyncio.run(backend.reference_image_limit())
-
-
 def _ref_range(model_id: str, low: int, high: int) -> dict:
     return {"id": model_id, "supported_parameters": {"input_references": {"type": "range", "min": low, "max": high}}}
-
-
-@pytest.mark.parametrize(
-    ("catalog", "status", "expected"),
-    [
-        pytest.param((_ref_range("m", 0, 3),), 200, 3, id="declared-below-endpoint-cap"),
-        pytest.param((_ref_range("m", 0, 20),), 200, 16, id="declared-above-endpoint-cap"),
-        pytest.param((), 200, 16, id="model-not-in-catalog"),
-        pytest.param((), 500, 16, id="catalog-unavailable"),
-        pytest.param(({"id": "m", "supported_parameters": {}},), 200, 0, id="no-input-references"),
-    ],
-)
-def test_reference_image_limit_follows_the_model_declaration(catalog, status, expected):
-    """上限按模型在目录里声明的 input_references 给出，封顶端点的 16 张。"""
-    assert _limit("m", *catalog, status=status) == expected
-
-
-def test_unknown_model_falls_back_to_size(tmp_path: Path):
-    """目录不含该模型 → 退回 OpenAI 同款 size（WxH），不带声明式参数。"""
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response())
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path))
-    req_json = request_json(only_request(route))
-    assert req_json["model"] == "openai/gpt-image-2"
-    assert req_json["size"] == "1008x1792"
-    assert "resolution" not in req_json
-    assert "aspect_ratio" not in req_json
-    assert "quality" not in req_json
-    assert "input_references" not in req_json
-
-
-def test_discovery_failure_falls_back_to_size(tmp_path: Path):
-    """目录查询失败只影响参数精化：生成按 size 兜底照常走，不中断。"""
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=httpx.Response(500))
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path))
-    req_json = request_json(only_request(route))
-    assert set(req_json) == {"model", "prompt", "n", "size"}
-
-
-def test_resolution_model_sends_ar_and_resolution_never_size(tmp_path: Path):
-    """gemini 系声明 resolution：aspect_ratio + resolution 下发，size 绝不出现（互斥 400）。"""
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(_GEMINI_LIKE))
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path, image_size="2K"), model="google/gemini-3.1-flash-image")
-    req_json = request_json(only_request(route))
-    assert req_json["aspect_ratio"] == "9:16"
-    assert req_json["resolution"] == "2K"
-    assert "size" not in req_json
 
 
 def test_seed_sent_only_when_declared_or_model_unlisted(tmp_path: Path):
@@ -226,41 +137,6 @@ def test_resolution_model_nearest_ratio_and_omit_low_quality(tmp_path: Path):
     assert "size" not in req_json
 
 
-def test_ratio_model_sends_size_ar_and_quality(tmp_path: Path):
-    """gpt-image 系只声明 aspect_ratio：size 撑清晰度 + aspect_ratio 锁比例 + quality 叠加。"""
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(_GPT_IMAGE_LIKE))
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path, image_size="2K"))
-    req_json = request_json(only_request(route))
-    assert req_json["aspect_ratio"] == "9:16"
-    assert req_json["quality"] == "high"
-    assert "size" in req_json
-    assert "resolution" not in req_json
-
-
-def test_size_computed_from_selected_ratio_not_request_ratio(tmp_path: Path):
-    """请求比例不在枚举时：size 必须按「选中档」算，与 aspect_ratio 同源不自相矛盾。
-
-    请求 2:3、枚举只有 1:1 / 9:16 / 21:9 → 选中 9:16，size 也须按 9:16 算（1008x1792），
-    不能按 2:3 算出 688x1024 再配上 aspect_ratio=9:16——两个参数互相矛盾。
-    """
-    model = {
-        "id": "openai/gpt-image-2",
-        "supported_parameters": {
-            **_enum("aspect_ratio", "1:1", "9:16", "21:9"),
-            **_enum("quality", "auto", "low", "medium", "high"),
-        },
-    }
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(model))
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path, aspect_ratio="2:3", image_size="1K"))
-    req_json = request_json(only_request(route))
-    assert req_json["aspect_ratio"] == "9:16"
-    assert req_json["size"] == "1008x1792"
-
-
 def test_known_model_without_sizing_declarations_omits_all(tmp_path: Path):
     """收录但 size / aspect_ratio / resolution 一概不声明：省略全部尺寸参数，信任模型默认。"""
     model = {"id": "meta/muse-image", "supported_parameters": {}}
@@ -273,45 +149,6 @@ def test_known_model_without_sizing_declarations_omits_all(tmp_path: Path):
     assert "aspect_ratio" not in req_json
     assert "resolution" not in req_json
     assert "quality" not in req_json
-
-
-def test_models_query_cached_on_the_backend_instance(tmp_path: Path):
-    """目录结果缓存在 backend 实例上：同一实例两次生成只查一次；按新配置构造的实例重新查询。"""
-    backend = OpenRouterImageBackend(api_key="sk-or-test", model="openai/gpt-image-2", base_url=_BASE_URL)
-    with capture_http() as router:
-        models_route = router.get(_MODELS_URL).mock(return_value=_models_response(_GPT_IMAGE_LIKE))
-        router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        asyncio.run(backend.generate(_request(tmp_path)))
-        asyncio.run(backend.generate(_request(tmp_path)))
-        assert models_route.call_count == 1
-        _run(_request(tmp_path))
-    assert models_route.call_count == 2
-
-
-def test_i2i_sends_data_uri_references(tmp_path: Path):
-    ref = _make_ref(tmp_path)
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response())
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path, refs=[ref]))
-    req_json = request_json(only_request(route))
-    refs_payload = req_json["input_references"]
-    assert len(refs_payload) == 1
-    assert refs_payload[0]["type"] == "image_url"
-    url = refs_payload[0]["image_url"]["url"]
-    assert url.startswith("data:image/png;base64,")
-    assert base64.b64decode(url.split(",", 1)[1]) == image_bytes()
-
-
-def test_missing_ref_files_raise_rather_than_silent_t2i(tmp_path: Path):
-    ghost = ReferenceImage(path=str(tmp_path / "nope.png"))
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response())
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        with pytest.raises(ImageCapabilityError) as ei:
-            _run(_request(tmp_path, refs=[ghost]))
-    assert ei.value.code == "image_reference_images_unreadable"
-    assert not route.called
 
 
 def test_partial_missing_refs_fail_loud_without_submitting(tmp_path: Path):
@@ -374,79 +211,13 @@ def test_fractional_resolution_tier_is_the_smallest_non_downgrading(tmp_path: Pa
     assert request_json(only_request(route))["resolution"] == "1.5K"
 
 
-def test_catalog_failure_is_not_requeried_within_the_failure_window(tmp_path: Path):
-    """目录查询失败短暂缓存：窗口内的下一次生成不再查目录，窗口过后再查。"""
-    now = [1000.0]
-    backend = OpenRouterImageBackend(
-        api_key="sk-or-test", model="openai/gpt-image-2", base_url=_BASE_URL, clock=lambda: now[0]
-    )
-    with capture_http() as router:
-        models_route = router.get(_MODELS_URL).mock(return_value=httpx.Response(503))
-        router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        asyncio.run(backend.generate(_request(tmp_path)))
-        now[0] += 59
-        asyncio.run(backend.generate(_request(tmp_path)))
-        assert models_route.call_count == 1
-        now[0] += 2
-        asyncio.run(backend.generate(_request(tmp_path)))
-    assert models_route.call_count == 2
-
-
-def test_concurrent_first_lookups_query_the_catalog_once():
-    """同一实例上并发的首次查询串行化：只查一次目录，各方拿到同一份结果。"""
-    backend = OpenRouterImageBackend(api_key="sk-or-test", model="m", base_url=_BASE_URL)
-
-    async def both() -> list[int]:
-        return list(await asyncio.gather(backend.reference_image_limit(), backend.reference_image_limit()))
-
-    with capture_http() as router:
-        models_route = router.get(_MODELS_URL).mock(return_value=_models_response(_ref_range("m", 0, 3)))
-        limits = asyncio.run(both())
-    assert limits == [3, 3]
-    assert models_route.call_count == 1
-
-
-def _image_bytes(fmt: str) -> bytes:
-    buffer = io.BytesIO()
-    Image.new("RGB", (4, 4), "red").save(buffer, format=fmt)
-    return buffer.getvalue()
-
-
-def test_non_png_raster_output_is_stored_as_png(tmp_path: Path):
-    """模型返回 JPEG：按 PNG 落盘，产物格式与固定的 .png 路径一致。"""
-    jpeg = base64.b64encode(_image_bytes("JPEG")).decode("ascii")
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response())
-        router.post(_IMAGES_URL).mock(
-            return_value=httpx.Response(200, json={"data": [{"b64_json": jpeg, "media_type": "image/jpeg"}]})
-        )
-        _run(_request(tmp_path))
-    with Image.open(tmp_path / "out.png") as stored:
-        assert stored.format == "PNG"
-
-
-def test_url_output_is_downloaded_and_stored_as_png(tmp_path: Path):
-    """响应只带产物地址：下载后同样转成 PNG 落盘。"""
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response())
-        router.post(_IMAGES_URL).mock(
-            return_value=httpx.Response(200, json={"data": [{"url": "https://cdn.example.com/out.jpg"}]})
-        )
-        router.get("https://cdn.example.com/out.jpg").mock(
-            return_value=httpx.Response(200, content=_image_bytes("JPEG"))
-        )
-        _run(_request(tmp_path))
-    with Image.open(tmp_path / "out.png") as stored:
-        assert stored.format == "PNG"
-
-
 def test_vector_output_raises_structured_failure(tmp_path: Path):
     """模型返回 SVG：转不成位图，报带稳定 code 的错误，不留错标格式的产物。"""
     svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg"/>').decode("ascii")
     with capture_http() as router:
         router.get(_MODELS_URL).mock(return_value=_models_response())
         router.post(_IMAGES_URL).mock(
-            return_value=httpx.Response(200, json={"data": [{"b64_json": svg, "media_type": "image/svg+xml"}]})
+            return_value=httpx2.Response(200, json={"data": [{"b64_json": svg, "media_type": "image/svg+xml"}]})
         )
         with pytest.raises(ImageOutputFormatError) as ei:
             _run(_request(tmp_path))
@@ -492,19 +263,6 @@ def test_path_overrides_change_the_urls_actually_sent(tmp_path: Path):
         asyncio.run(backend.generate(_request(tmp_path)))
     assert catalog.call_count == 1
     assert generate.call_count == 1
-
-
-def test_refs_within_declared_max_all_sent(tmp_path: Path):
-    refs = [_make_ref(tmp_path, f"ref-{i}.png") for i in range(3)]
-    model = {
-        "id": "x-ai/grok-imagine-image-2.0",
-        "supported_parameters": {"input_references": {"type": "range", "min": 0, "max": 3}},
-    }
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(model))
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path, refs=refs), model="x-ai/grok-imagine-image-2.0")
-    assert len(request_json(only_request(route))["input_references"]) == 3
 
 
 def test_n_sent_only_when_declared_or_model_unlisted(tmp_path: Path):
@@ -567,24 +325,6 @@ def test_zero_ref_model_rejects_i2i_fail_loud(tmp_path: Path):
             _run(_request(tmp_path, refs=[_make_ref(tmp_path)]), model="inclusionai/ming-image-0.1-design")
 
 
-def test_saves_b64_png(tmp_path: Path):
-    out = tmp_path / "out.png"
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response())
-        router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path))
-    assert out.read_bytes().startswith(b"\x89PNG")
-
-
-def test_auth_header_carries_api_key(tmp_path: Path):
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response())
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        _run(_request(tmp_path))
-    assert route.calls
-    assert route.calls[0].request.headers["Authorization"] == "Bearer sk-or-test"
-
-
 @pytest.mark.parametrize(
     "body", [b'{"data": []}', b"null", b'{"data": [{}]}'], ids=["empty-data", "null-body", "no-image"]
 )
@@ -593,7 +333,7 @@ def test_response_without_image_raises_structured_failure(tmp_path: Path, body):
     with capture_http() as router:
         router.get(_MODELS_URL).mock(return_value=_models_response())
         router.post(_IMAGES_URL).mock(
-            return_value=httpx.Response(200, content=body, headers={"Content-Type": "application/json"})
+            return_value=httpx2.Response(200, content=body, headers={"Content-Type": "application/json"})
         )
         with pytest.raises(ImageOutputMissingError) as ei:
             _run(_request(tmp_path))

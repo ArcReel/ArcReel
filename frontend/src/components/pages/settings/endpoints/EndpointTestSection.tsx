@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { settingsSectionPath } from "@/app-routes";
 import { errMsg } from "@/utils/async";
+import { tryParseJson } from "@/utils/json";
 import { cn } from "cn";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Button } from "@/components/ui/button";
@@ -135,12 +136,9 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
     setCheckError(null);
     setChecking(true);
     try {
-      let body: unknown = responseText;
-      try {
-        body = JSON.parse(responseText);
-      } catch {
-        // 非 JSON 文本原样送服务端，由它给出解析层面的判定。
-      }
+      // 非 JSON 文本原样送服务端，由它给出解析层面的判定。
+      const parsed = tryParseJson(responseText);
+      const body: unknown = parsed.ok ? parsed.value : responseText;
       setCheckReport(await API.checkEndpointResponse({ definition, stage, response_body: body }));
     } catch (e) {
       setCheckReport(null);

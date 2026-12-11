@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API } from "@/api";
 import { errMsg } from "@/utils/async";
-import type { Asset, AssetListPage, AssetType } from "@/types/asset";
+import type { Asset, AssetListPage, AssetType } from "@/types/assets/asset";
 
 export const ASSET_PAGE_SIZE = 60;
 

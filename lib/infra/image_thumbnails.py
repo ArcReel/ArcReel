@@ -13,8 +13,6 @@
 源文件或项目被删除后，对应缓存目录留在原处（缓存根整目录删除即可回收，不影响正确性）。
 """
 
-from __future__ import annotations
-
 import contextlib
 import hashlib
 import logging
@@ -154,7 +152,7 @@ def _encode_thumbnail(source: Path, width: int) -> bytes | None:
             buffer = BytesIO()
             thumbnail.save(buffer, format="WEBP", quality=_WEBP_QUALITY)
             return buffer.getvalue()
-    except (OSError, UnidentifiedImageError, Image.DecompressionBombError, ValueError):
+    except OSError, UnidentifiedImageError, Image.DecompressionBombError, ValueError:
         logger.warning("生成图片缩略图失败，回退原图: %s", source, exc_info=True)
         return None
 

@@ -1,11 +1,8 @@
-from __future__ import annotations
-
 import asyncio
 import threading
 from contextlib import asynccontextmanager, contextmanager, suppress
 from copy import deepcopy
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -23,6 +20,7 @@ from lib.artifacts.visual_artifact_provenance import (
     build_reference_video_artifact_visual_basis,
     build_storyboard_video_artifact_visual_basis,
 )
+from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.request_projection import (
     FilesystemReferenceAssets,
     clamp_reference_assets,
@@ -79,6 +77,21 @@ def _currency(
     )
 
 
+class _StubCommitter:
+    def __init__(self, outcome: PaidVersionCommit, *, compensate_result: bool = True) -> None:
+        self.outcome = outcome
+        self._compensate_result = compensate_result
+        self.released = 0
+        self.compensated = 0
+
+    async def release_admission_guard(self) -> None:
+        self.released += 1
+
+    def compensate_selection(self) -> bool:
+        self.compensated += 1
+        return self._compensate_result
+
+
 @pytest.mark.asyncio
 async def test_shared_video_completion_returns_nonselected_paid_history_without_finalizing(tmp_path: Path) -> None:
     project_path = tmp_path / "demo"
@@ -87,11 +100,18 @@ async def test_shared_video_completion_returns_nonselected_paid_history_without_
     paid.write_bytes(b"paid")
     versions = VersionManager(project_path)
     version = versions.add_version("videos", "E1S01", "p", source_file=paid)
-    committer = MagicMock()
-    committer.outcome = PaidVersionCommit(version=version, selected=False)
-    committer.release_admission_guard = AsyncMock()
-    finalize = AsyncMock()
-    completed = MagicMock()
+    committer = _StubCommitter(PaidVersionCommit(version=version, selected=False))
+    finalize_called = False
+    completed_count = 0
+
+    async def _finalize() -> dict[str, object]:
+        nonlocal finalize_called
+        finalize_called = True
+        return {}
+
+    def _completed() -> None:
+        nonlocal completed_count
+        completed_count += 1
 
     result = await complete_video_artifact_commit(
         committer=committer,
@@ -100,16 +120,16 @@ async def test_shared_video_completion_returns_nonselected_paid_history_without_
         resource_id="E1S01",
         version=version,
         video_uri="provider://paid",
-        finalize=finalize,
-        on_completed=completed,
+        finalize=_finalize,
+        on_completed=_completed,
     )
 
     assert result["selected_current"] is False
     assert (project_path / str(result["file_path"])).read_bytes() == b"paid"
     assert "warnings" not in result
-    finalize.assert_not_awaited()
-    completed.assert_called_once_with()
-    committer.release_admission_guard.assert_awaited_once_with()
+    assert finalize_called is False
+    assert completed_count == 1
+    assert committer.released == 1
 
 
 @pytest.mark.asyncio
@@ -121,10 +141,11 @@ async def test_a_storyboard_video_kept_only_in_history_still_carries_its_warning
     paid.write_bytes(b"paid")
     versions = VersionManager(project_path)
     version = versions.add_version("videos", "E1S01", "p", source_file=paid)
-    committer = MagicMock()
-    committer.outcome = PaidVersionCommit(version=version, selected=False)
-    committer.release_admission_guard = AsyncMock()
+    committer = _StubCommitter(PaidVersionCommit(version=version, selected=False))
     warning = {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final.mp4"}}
+
+    async def _noop_finalize() -> dict[str, object]:
+        return {}
 
     result = await complete_video_artifact_commit(
         committer=committer,
@@ -133,7 +154,7 @@ async def test_a_storyboard_video_kept_only_in_history_still_carries_its_warning
         resource_id="E1S01",
         version=version,
         video_uri="provider://paid",
-        finalize=AsyncMock(),
+        finalize=_noop_finalize,
         warnings=[warning],
     )
 
@@ -159,16 +180,20 @@ async def test_video_admission_guard_spans_selection_and_finalize(
             guard_active = False
 
     monkeypatch.setattr(video_artifact_currency, "generation_admission_lock", _guard)
+    pm = ProjectManager(tmp_path)
+    project_path = pm.projects_dir / "demo"
+    project_path.mkdir(parents=True)
+    versions = VersionManager(project_path)
     committer = VideoArtifactCommitter(
-        project_manager=MagicMock(),
+        project_manager=pm,
         project_name="demo",
-        project_path=tmp_path,
-        versions=MagicMock(),
+        project_path=project_path,
+        versions=versions,
         resource_type="videos",
         resource_id="E1S01",
         prompt="p",
     )
-    staged = tmp_path / "staged.mp4"
+    staged = project_path / "staged.mp4"
     staged.write_bytes(b"paid-video")
     await committer.prepare_selection(
         staged,
@@ -186,7 +211,7 @@ async def test_video_admission_guard_spans_selection_and_finalize(
 
     result = await complete_video_artifact_commit(
         committer=committer,
-        versions=MagicMock(),
+        versions=versions,
         resource_type="videos",
         resource_id="E1S01",
         version=1,
@@ -220,16 +245,19 @@ async def test_paid_video_guard_acquisition_defers_cancellation_until_the_guard_
             guard_active = False
 
     monkeypatch.setattr(video_artifact_currency, "generation_admission_lock", _guard)
+    pm = ProjectManager(tmp_path)
+    project_path = pm.projects_dir / "demo"
+    project_path.mkdir(parents=True)
     committer = VideoArtifactCommitter(
-        project_manager=MagicMock(),
+        project_manager=pm,
         project_name="demo",
-        project_path=tmp_path,
-        versions=MagicMock(),
+        project_path=project_path,
+        versions=VersionManager(project_path),
         resource_type="videos",
         resource_id="E1S01",
         prompt="p",
     )
-    staged = tmp_path / "staged.mp4"
+    staged = project_path / "staged.mp4"
     staged.write_bytes(b"paid-video")
     prepare = asyncio.create_task(
         committer.prepare_selection(
@@ -493,9 +521,7 @@ def test_selected_video_compensation_preserves_the_original_and_rollback_failure
 @pytest.mark.asyncio
 async def test_selected_video_finalize_failure_is_compensated_before_reraising() -> None:
     failure = RuntimeError("finalize failed")
-    committer = MagicMock()
-    committer.outcome = PaidVersionCommit(version=2, selected=True)
-    committer.compensate_selection.return_value = True
+    committer = _StubCommitter(PaidVersionCommit(version=2, selected=True))
 
     async def _finalize() -> dict[str, object]:
         raise failure
@@ -504,15 +530,13 @@ async def test_selected_video_finalize_failure_is_compensated_before_reraising()
         await finalize_selected_video_result(committer=committer, finalize=_finalize)
 
     assert caught.value is failure
-    committer.compensate_selection.assert_called_once_with()
+    assert committer.compensated == 1
 
 
 @pytest.mark.asyncio
-async def test_cancellation_during_the_completion_callback_keeps_the_finalized_selection() -> None:
+async def test_cancellation_during_the_completion_callback_keeps_the_finalized_selection(tmp_path: Path) -> None:
     """完成回调在线程里发事件时到达的取消不打断它：回调结算后照常返回，不补偿已定型的选中。"""
-    committer = MagicMock()
-    committer.outcome = PaidVersionCommit(version=2, selected=True)
-    committer.release_admission_guard = AsyncMock()
+    committer = _StubCommitter(PaidVersionCommit(version=2, selected=True))
     notifying = threading.Event()
     release = threading.Event()
 
@@ -526,7 +550,7 @@ async def test_cancellation_during_the_completion_callback_keeps_the_finalized_s
     task = asyncio.create_task(
         complete_video_artifact_commit(
             committer=committer,
-            versions=MagicMock(),
+            versions=VersionManager(tmp_path / "demo"),
             resource_type="videos",
             resource_id="E1S01",
             version=2,
@@ -541,14 +565,13 @@ async def test_cancellation_during_the_completion_callback_keeps_the_finalized_s
     release.set()
 
     assert await task == {"version": 2, "selected_current": True}
-    committer.compensate_selection.assert_not_called()
-    committer.release_admission_guard.assert_awaited_once_with()
+    assert committer.compensated == 0
+    assert committer.released == 1
 
 
 @pytest.mark.asyncio
 async def test_selected_video_finalize_success_keeps_the_selection() -> None:
-    committer = MagicMock()
-    committer.outcome = PaidVersionCommit(version=2, selected=True)
+    committer = _StubCommitter(PaidVersionCommit(version=2, selected=True))
 
     async def _finalize() -> dict[str, object]:
         return {"version": 2, "selected_current": True}
@@ -556,7 +579,7 @@ async def test_selected_video_finalize_success_keeps_the_selection() -> None:
     result = await finalize_selected_video_result(committer=committer, finalize=_finalize)
 
     assert result == {"version": 2, "selected_current": True}
-    committer.compensate_selection.assert_not_called()
+    assert committer.compensated == 0
 
 
 def _storyboard_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, object]]:

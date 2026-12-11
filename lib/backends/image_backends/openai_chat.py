@@ -6,8 +6,6 @@
 两处都认；图片本身可以是 data URI 或可下载的 URL。
 """
 
-from __future__ import annotations
-
 import asyncio
 import base64
 import logging

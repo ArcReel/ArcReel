@@ -3,12 +3,14 @@
 共用项目的视频是没有音轨的黑屏、旁白配音是正弦音，所以画面里有亮像素即烧入了字幕，音频有声即混入了旁白。
 """
 
-from __future__ import annotations
-
+import asyncio
+import errno
 import json
+import shutil
 import subprocess
 from array import array
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -16,10 +18,12 @@ from lib.artifacts.artifact_manifest import ArtifactStatus
 from lib.artifacts.version_manager import VersionManager
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
+from lib.generation.generation_result import GenerationAction, decode_generation_problem
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.project.project_manager import ProjectManager
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from server.services.presentation.timeline_units import TimelineUnitMaterials
+from server.services.tasks.render_tasks import execute_render_task
 from tests.integration.server.services.presentation.timeline_render_support import (
     _install_narration,
     edited_timeline,
@@ -64,7 +68,19 @@ async def test_burned_and_clean_final_cuts_are_separate_artifacts_and_only_one_s
 ) -> None:
     pm, project_path = setup_project(tmp_path)
     timeline_id = await edited_timeline(pm)
-    service = _service(pm)
+    render_dir = project_path / "renders" / "episode_1" / timeline_id
+
+    def check_paths() -> None:
+        # 旧式 Win32 路径保留结尾 NUL；渲染目录占 200 个 UTF-16 单元时，分隔符和文件名还可占 59 个。
+        for path in render_dir.rglob("*"):
+            relative = str(path.relative_to(render_dir))
+            assert 1 + len(relative.encode("utf-16-le")) // 2 <= 59, relative
+
+    async def spawn(*args: str, **kwargs: Any) -> asyncio.subprocess.Process:
+        await asyncio.to_thread(check_paths)
+        return await asyncio.create_subprocess_exec(*args, **kwargs)
+
+    service = FinalCutService(pm, unit_materials=TimelineUnitMaterials(pm), spawn=spawn)
 
     burned = await service.render("demo", timeline_id, narration="without_narration", subtitles="burned_subtitles")
     clean = await service.render("demo", timeline_id, narration="without_narration", subtitles="no_subtitles")
@@ -75,9 +91,60 @@ async def test_burned_and_clean_final_cuts_are_separate_artifacts_and_only_one_s
         assert (rendered.version, rendered.acceptance.expected_duration) == (1, 3.0)
         status = await service.status("demo", timeline_id, narration=rendered.narration, subtitles=rendered.subtitles)
         assert status.status is ArtifactStatus.CURRENT
+    assert not list(render_dir.glob(".*"))
     upper, lower = _bright_pixels(project_path / burned.artifact_path, 0.5)
     assert (upper, lower > 500) == (0, True)
     assert _bright_pixels(project_path / clean.artifact_path, 0.5) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("error_number", "winerror", "missing_source", "path_too_long"),
+    [
+        (errno.ENAMETOOLONG, None, False, True),
+        (errno.ENOENT, 206, False, True),
+        (errno.ENOENT, 3, False, True),
+        (errno.ENOENT, 2, True, False),
+        (errno.EACCES, 5, False, False),
+    ],
+)
+async def test_subtitle_staging_reports_the_filesystem_failure_and_discards_the_partial_render(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error_number: int,
+    winerror: int | None,
+    missing_source: bool,
+    path_too_long: bool,
+) -> None:
+    root = tmp_path / ("p" * max(1, 170 - len(str(tmp_path)))) if winerror == 3 else tmp_path
+    pm, project_path = setup_project(root)
+    timeline_id = await edited_timeline(pm)
+
+    def other_volume(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    def fail_copy(src: Path, dst: Path) -> None:
+        failure = OSError(error_number, "copy failed", str(src if missing_source else dst))
+        if winerror is not None:
+            failure.winerror = winerror
+        raise failure
+
+    monkeypatch.setattr(Path, "hardlink_to", other_volume)
+    monkeypatch.setattr(shutil, "copyfile", fail_copy)
+    task = {
+        "task_type": "render_final_cut",
+        "project_name": "demo",
+        "payload": {"timeline_id": timeline_id, "narration": "without_narration", "subtitles": "burned_subtitles"},
+    }
+    with pytest.raises(RuntimeError if path_too_long else OSError) as caught:
+        await execute_render_task(task, projects=pm)
+
+    if isinstance(caught.value, RuntimeError):
+        problem = decode_generation_problem(str(caught.value))
+        assert problem is not None
+        assert (problem.code, problem.action) == ("final_cut_path_too_long", GenerationAction.NONE)
+    else:
+        assert caught.value.errno == error_number
+    assert list((project_path / "renders" / "episode_1" / timeline_id).iterdir()) == []
 
 
 async def test_narrated_final_cut_mixes_each_narration_from_its_carrying_clip_and_cuts_it_at_the_end(

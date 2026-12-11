@@ -3,8 +3,6 @@
 spec §5.4。
 """
 
-from __future__ import annotations
-
 import pytest
 
 

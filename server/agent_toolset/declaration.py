@@ -9,8 +9,6 @@
 :class:`UnscopedToolDeclaration`（列出、创建项目）。adapter 按声明类型分派。
 """
 
-from __future__ import annotations
-
 import base64
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -20,7 +18,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
-from server.tool_runtime import (
+from server.services.runtime import (
     CallerContext,
     ProjectScope,
     Services,

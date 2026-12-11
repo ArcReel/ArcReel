@@ -1,7 +1,5 @@
 """随包 ffmpeg 真实抽取首帧缩略图与尾帧。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest

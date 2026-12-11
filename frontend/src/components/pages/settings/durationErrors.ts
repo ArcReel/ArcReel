@@ -2,10 +2,10 @@ import type { TFunction } from "i18next";
 import { DurationParseError, parseDurationInput, type DurationParseErrorCode } from "@/utils/duration_format";
 
 export const DURATION_ERROR_KEY: Record<DurationParseErrorCode, string> = {
-  empty_after_split: "supported_durations_err_empty_after_split",
+  empty_segment: "supported_durations_err_empty_segment",
   non_positive: "supported_durations_err_non_positive",
-  exceeds_max: "supported_durations_err_exceeds_max",
-  range_too_large: "supported_durations_err_range_too_large",
+  unsafe_integer: "supported_durations_err_unsafe_integer",
+  too_many_values: "supported_durations_err_too_many_values",
   range_inverted: "supported_durations_err_range_inverted",
   unparseable: "supported_durations_err_unparseable",
 };

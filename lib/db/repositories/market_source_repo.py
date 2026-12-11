@@ -1,7 +1,5 @@
 """市场源仓储：登记、排序与刷新结果的持久化。"""
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 
 from sqlalchemy import delete, func, select

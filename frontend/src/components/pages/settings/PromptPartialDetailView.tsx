@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import type { PromptTemplateMeta, PromptTemplatePartial } from "@/types";
-import { errMsg } from "@/utils/async";
+import { errMsg, fallbackOnNonAbort } from "@/utils/async";
 import { categoryLabel } from "./promptTemplateCategory";
 import {
   DetailSection,
@@ -40,10 +40,9 @@ export function PromptPartialDetailView({
     const { signal } = controller;
     Promise.all([
       API.getPromptPartial(name, { signal }),
-      API.listPromptTemplates({ signal }).then(
-        (response) => response.templates,
-        () => [],
-      ),
+      API.listPromptTemplates({ signal })
+        .then((response) => response.templates)
+        .catch(fallbackOnNonAbort("prompt-partial-detail:list-templates", [], signal)),
     ]).then(
       ([partial, templates]) => {
         if (!signal.aborted) {

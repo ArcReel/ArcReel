@@ -1,7 +1,5 @@
 """GeminiImageBackend — 从 GeminiClient 提取的图片生成逻辑。"""
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from pathlib import Path

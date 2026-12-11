@@ -1,12 +1,16 @@
 """Agent 工具测试共享的装配、替身与 helper；``fake_ctx`` 等 fixture 在 ``tests/integration/server/conftest.py``。"""
 
-from __future__ import annotations
-
 import json
+from collections.abc import AsyncGenerator, Callable, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, Literal, overload
+
+import httpx2
+from mcp.client import Client
+from mcp.client.streamable_http import streamable_http_client
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
@@ -18,19 +22,25 @@ from lib.generation.generation_result import (
 )
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from server.agent_toolset.declaration import ToolDeclaration, invoke_declaration
+from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, invoke_declaration
 from server.agent_toolset.envelope import json_value
 from server.agent_toolset.toolset import AGENT_TOOLSET
+from server.mcp.session_mcp import (
+    SESSION_MCP_PATH,
+    SessionMCPHost,
+    SessionMCPTokenGrant,
+    SessionMCPTokenRegistry,
+)
 from server.services.project import workflow_planner
-from server.tool_runtime import (
+from server.services.runtime import (
     BatchWaiter,
     CallerContext,
     ProjectScope,
     Services,
-    TextGenerationResult,
     ToolOutcome,
     ToolProblem,
 )
+from server.text_generation import TextGenerationResult
 from tests.factories import make_video_request_facts
 from tests.fakes import FakeConfigResolver, use_text_generator
 
@@ -413,3 +423,39 @@ def drama_scene(**overrides) -> dict:
     }
     scene.update(overrides)
     return scene
+
+
+@asynccontextmanager
+async def session_mcp_client(
+    *,
+    project_name: str,
+    data_root: Path,
+    user_id: str = DEFAULT_USER_ID,
+    role: Literal["main", "review"] = "main",
+    declarations: Iterable[AgentToolDeclaration] | None = None,
+    services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,
+) -> AsyncGenerator[Client]:
+    """Open an authenticated in-process MCP client against the real ``SessionMCPHost``."""
+    registry = SessionMCPTokenRegistry()
+    host_kwargs: dict[str, Any] = {"registry": registry, "services_factory": services_factory}
+    if declarations is not None:
+        host_kwargs["declarations"] = declarations
+    host = SessionMCPHost(**host_kwargs)
+    issued = registry.issue(
+        session_id="sess-test",
+        project_name=project_name,
+        data_root=data_root,
+        user_id=user_id,
+        role=role,
+    )
+    async with (
+        host.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=host),
+            base_url="http://127.0.0.1",
+            headers={"Authorization": f"Bearer {issued.token}", "Host": "127.0.0.1"},
+            follow_redirects=True,
+        ) as http_client,
+        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=http_client)) as session,
+    ):
+        yield session

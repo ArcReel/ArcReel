@@ -11,8 +11,6 @@
    转为永久本地文件，再在短连接锁内清理登记记录、移除旧连接并将新增图片保存位置切回本地。
 """
 
-from __future__ import annotations
-
 import asyncio
 import errno
 import hashlib
@@ -393,11 +391,15 @@ async def _reconcile_remaining_db_refs(
         for entry in await asyncio.to_thread(deleted_projects.list_entries, layout)
     }
 
+    from lib.project.project_schema import project_dir_has_supported_schema
+
     for holder in holders_in_db:
         if holder in active_dirs:
-            await reconcile_project_references(holder, active_dirs[holder], session_factory=session_factory)
+            if await asyncio.to_thread(project_dir_has_supported_schema, active_dirs[holder]):
+                await reconcile_project_references(holder, active_dirs[holder], session_factory=session_factory)
         elif holder in deleted_dirs:
-            await reconcile_project_references(holder, deleted_dirs[holder], session_factory=session_factory)
+            if await asyncio.to_thread(project_dir_has_supported_schema, deleted_dirs[holder]):
+                await reconcile_project_references(holder, deleted_dirs[holder], session_factory=session_factory)
         elif holder.startswith(LIBRARY_HOLDER_PREFIX):
             asset_id = holder.removeprefix(LIBRARY_HOLDER_PREFIX)
             async with library_entry_lock(asset_id), session_factory() as session:

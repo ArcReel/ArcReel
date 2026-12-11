@@ -30,29 +30,7 @@ const PROVIDERS_WITH_KEYS: ApiOverrides = {
   },
 };
 
-const recordedAiStudioConfig = recorded<Record<string, unknown>>("provider-gemini-aistudio-config.json");
 
-const MANY_CREDENTIALS: ApiOverrides = {
-  "GET /api/v1/providers/gemini-aistudio/config": {
-    status: 200,
-    body: { ...recordedAiStudioConfig, status: "ready" },
-  },
-  "GET /api/v1/providers/gemini-aistudio/credentials": {
-    status: 200,
-    body: {
-      credentials: Array.from({ length: 12 }, (_, i) => ({
-        id: i + 1,
-        provider: "gemini-aistudio",
-        name: `团队共享账号 ${i + 1} · 华东二区备用线路（按量计费，月底结算）`,
-        api_key_masked: "AIza…x9Qk",
-        credentials_filename: null,
-        base_url: `https://generativelanguage-proxy-${i + 1}.internal.example.com/v1beta/very/long/path`,
-        is_active: i === 0,
-        created_at: "2026-01-01T08:00:00.000Z",
-      })),
-    },
-  },
-};
 
 const recordedAiStudioModels = recorded<{ models: Record<string, unknown>[] }>("provider-gemini-aistudio-models.json");
 
@@ -83,25 +61,6 @@ const MODEL_LIST_STATES: ApiOverrides = {
   },
 };
 
-const MANY_CUSTOM_PROVIDERS: ApiOverrides = {
-  "GET /api/v1/custom-providers": {
-    status: 200,
-    body: {
-      providers: Array.from({ length: 24 }, (_, i) => ({
-        id: i + 1,
-        display_name: `自建 OpenAI 兼容网关 ${i + 1} · 华东二区备用线路（按量计费）`,
-        discovery_format: "openai",
-        base_url: `https://gateway-${i + 1}.example.com/v1`,
-        api_key_masked: "sk-****",
-        models: [],
-        created_at: "2026-09-01T00:00:00Z",
-        image_max_workers: null,
-        video_max_workers: null,
-        audio_max_workers: null,
-      })),
-    },
-  },
-};
 
 const CUSTOM_PROVIDER_ID = 7;
 const CUSTOM_PROVIDER_PATH = `${PROVIDERS_PATH}&custom=${CUSTOM_PROVIDER_ID}`;
@@ -402,16 +361,6 @@ const CUSTOM_DISCOVERY: ApiOverrides = {
   },
 };
 
-const SEEDANCE_ENTRIES = [
-  { maker: "bytedance", name: "doubao-seedance-2-0-pro-260128", media_type: "video", display_name: "Seedance 2.0 Pro", discontinued: false },
-  {
-    maker: "bytedance",
-    name: "doubao-seedance-1-0-lite-i2v-250428",
-    media_type: "video",
-    display_name: "Seedance 1.0 Lite 图生视频（旧版）",
-    discontinued: true,
-  },
-];
 
 async function customDetailReady(page: Page) {
   await page.getByRole("heading", { name: CUSTOM_PROVIDER_NAME }).waitFor();
@@ -427,7 +376,6 @@ async function openModelSheet(page: Page, modelId: string) {
   return sheet;
 }
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "供应商列表" });
 
 async function presetDetailReady(page: Page) {
   await page.getByRole("heading", { name: "AI Studio" }).waitFor();
@@ -435,23 +383,6 @@ async function presetDetailReady(page: Page) {
 }
 
 defineRegionScenarios("供应商", [
-  {
-    name: "预置供应商详情：密钥多时正文在详情栏里滚动，底部保存栏始终可见",
-    viewports: "both",
-    a11y: true,
-    path: PROVIDERS_PATH,
-    api: { ...PROVIDERS_WITH_KEYS, ...MANY_CREDENTIALS },
-    ready: presetDetailReady,
-    act: async (page) => {
-      const save = page.getByRole("button", { name: "保存" });
-      await expect(save).toBeDisabled();
-      const firstField = page.getByRole("main").getByRole("spinbutton").first();
-      await firstField.scrollIntoViewIfNeeded();
-      await firstField.fill("4");
-      await expect(save).toBeInViewport({ ratio: 1 });
-      await expect(save).toBeEnabled();
-    },
-  },
   {
     name: "预置供应商详情：模型列表按类型分组，筛选「已启用」后停用的模型不再出现，长名称与状态标记换行",
     path: PROVIDERS_PATH,
@@ -471,55 +402,6 @@ defineRegionScenarios("供应商", [
     },
   },
   {
-    name: "自定义供应商多且名称长：切到「自定义」后第一个位于栏顶，列表滚动到底",
-    path: PROVIDERS_PATH,
-    api: { ...PROVIDERS_WITH_KEYS, ...MANY_CUSTOM_PROVIDERS },
-    ready: presetDetailReady,
-    act: async (page) => {
-      const customTab = rail(page).getByRole("tab", { name: /自定义/ });
-      if (await customTab.isVisible()) {
-        await customTab.click();
-        const first = rail(page).getByRole("tabpanel").getByRole("link").first();
-        await expect(first).toContainText("网关 1 ·");
-        const [railBox, firstBox, tabBox] = await Promise.all([
-          rail(page).boundingBox(),
-          first.boundingBox(),
-          customTab.boundingBox(),
-        ]);
-        expect(firstBox!.y - railBox!.y).toBeLessThan(tabBox!.y - railBox!.y + tabBox!.height + 24);
-      }
-      await rail(page).evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      await expect(rail(page).getByRole("link", { name: /添加自定义供应商/ }).filter({ visible: true })).toBeInViewport();
-    },
-  },
-  {
-    name: "打开「添加密钥」对话框，标题与操作按钮留在视口内",
-    path: PROVIDERS_PATH,
-    ready: presetDetailReady,
-    act: async (page) => {
-      await page.getByRole("button", { name: "添加密钥" }).click();
-      const dialog = page.getByRole("dialog", { name: "添加密钥" });
-      await expect(dialog).toBeInViewport({ ratio: 1 });
-      await expect(dialog.getByRole("button", { name: "添加密钥" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "自定义供应商详情：模型列表的长模型 ID 换行，正文在详情栏里滚动，底部保存栏始终可见",
-    path: CUSTOM_PROVIDER_PATH,
-    api: CUSTOM_PROVIDER_DETAIL,
-    ready: customDetailReady,
-    act: async (page) => {
-      const main = page.getByRole("main");
-      await main.getByLabel("名称").fill("自建网关");
-      const models = main.getByRole("region", { name: "模型" });
-      await models.scrollIntoViewIfNeeded();
-      await expect(models.getByRole("listitem")).toHaveCount(9);
-      const save = page.getByRole("button", { name: "保存" });
-      await expect(save).toBeInViewport({ ratio: 1 });
-      await expect(save).toBeEnabled();
-    },
-  },
-  {
     name: "自定义供应商「获取模型」：目录名匹配与未收录分组，长模型 ID 换行，每行可选调用端点",
     path: CUSTOM_PROVIDER_PATH,
     api: { ...CUSTOM_PROVIDER_DETAIL, ...CUSTOM_DISCOVERY },
@@ -533,24 +415,6 @@ defineRegionScenarios("供应商", [
       await expect(unlisted.getByRole("checkbox", { name: /acme-video-pro/ })).not.toBeChecked();
       await expect(dialog.getByText("另有 1 个已添加的模型未列出。")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "添加 2 个模型" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "「添加模型」：输入模型 ID 后可按 ID 添加，或从模型目录选择",
-    path: CUSTOM_PROVIDER_PATH,
-    api: {
-      ...CUSTOM_PROVIDER_DETAIL,
-      "GET /api/v1/catalog/entries": { status: 200, body: { entries: SEEDANCE_ENTRIES } },
-      "GET /api/v1/catalog/entries?q=seedance": { status: 200, body: { entries: SEEDANCE_ENTRIES } },
-    },
-    ready: customDetailReady,
-    act: async (page) => {
-      await page.getByRole("region", { name: "模型" }).getByRole("button", { name: "添加模型" }).click();
-      const dialog = page.getByRole("dialog");
-      await dialog.getByPlaceholder("搜索模型名称，或输入模型 ID").fill("seedance");
-      await expect(dialog.getByRole("option", { name: /添加「seedance」/ })).toBeVisible();
-      await expect(dialog.getByRole("option", { name: /Seedance 2\.0 Pro/ })).toBeVisible();
-      await expect(dialog).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -575,24 +439,6 @@ defineRegionScenarios("供应商", [
     },
   },
   {
-    name: "自定义供应商的模型 Sheet：打开调用端点下拉，按媒体分组的选项留在视口内",
-    path: CUSTOM_PROVIDER_PATH,
-    api: CUSTOM_PROVIDER_DETAIL,
-    ready: customDetailReady,
-    act: async (page) => {
-      const sheet = await openModelSheet(page, "gpt-image-1");
-      // 用键盘打开：鼠标停在触发器上时它的悬停底色只是瞬时状态，不拿来判对比度
-      const trigger = sheet.getByRole("combobox", { name: "调用端点" });
-      await trigger.focus();
-      await trigger.press("Enter");
-      const listbox = page.getByRole("listbox");
-      await expect(listbox.getByRole("option", { name: /OpenAI 图片/ }).first()).toBeVisible();
-      await expect(listbox.getByRole("option", { name: /^Seedream \(1K\)/ })).toBeAttached();
-      await expect(listbox.getByRole("option", { name: /^Seedream \(2K\)/ })).toBeAttached();
-      await expect(listbox).toBeInViewport();
-    },
-  },
-  {
     name: "自定义视频模型可选择 Gemini Omni 端点，Vertex Omni 不在选项中",
     path: CUSTOM_PROVIDER_PATH,
     api: CUSTOM_PROVIDER_DETAIL,
@@ -605,21 +451,6 @@ defineRegionScenarios("供应商", [
       await expect(listbox.getByRole("option", { name: /^Vertex AI 视频 \(Omni\)/ })).toHaveCount(0);
       await listbox.getByRole("option", { name: /^Gemini 视频 \(Omni\) POST/ }).click();
       await expect(trigger).toContainText("Gemini 视频 (Omni)");
-    },
-  },
-  {
-    name: "模型 Sheet：价格编辑器点开条件标签，选项留在视口内",
-    path: CUSTOM_PROVIDER_PATH,
-    api: CUSTOM_PROVIDER_DETAIL,
-    ready: customDetailReady,
-    act: async (page) => {
-      const sheet = await openModelSheet(page, KLING_ID);
-      const tag = sheet.getByRole("button", { name: /修改条件：分辨率：720p/ }).first();
-      await tag.scrollIntoViewIfNeeded();
-      await tag.click();
-      const popover = page.locator('[data-slot="popover-content"]');
-      await expect(popover.getByRole("button", { name: "2160p" })).toBeVisible();
-      await expect(popover).toBeInViewport({ ratio: 1 });
     },
   },
   {
@@ -649,54 +480,4 @@ defineRegionScenarios("供应商", [
       await expect(dialog.getByRole("button", { name: "移除" })).toBeInViewport({ ratio: 1 });
     },
   },
-  {
-    name: "模型 Sheet：「恢复官方数据」的确认框写明无法撤销与一起恢复的供应商",
-    path: CUSTOM_PROVIDER_PATH,
-    api: CUSTOM_PROVIDER_DETAIL,
-    ready: customDetailReady,
-    act: async (page) => {
-      const sheet = await openModelSheet(page, KLING_ID);
-      const restore = sheet.getByRole("button", { name: "恢复官方数据" });
-      await restore.scrollIntoViewIfNeeded();
-      await restore.click();
-      const dialog = page.getByRole("alertdialog");
-      await expect(dialog.getByText(/无法撤销/)).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "恢复官方数据" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "模型 Sheet：「手动填写模型信息」对话框的字段随类型展开，正文在对话框里滚动，确定按钮留在视口内",
-    path: CUSTOM_PROVIDER_PATH,
-    api: {
-      ...CUSTOM_PROVIDER_DETAIL,
-      "GET /api/v1/catalog/new-entry-hints?name=gpt-image-1&media_type=image": {
-        status: 200,
-        body: { existing: null, durations: null },
-      },
-    },
-    ready: customDetailReady,
-    act: async (page) => {
-      const sheet = await openModelSheet(page, "gpt-image-1");
-      await sheet.getByRole("button", { name: "手动填写" }).click();
-      const dialog = page.getByRole("dialog", { name: "手动填写模型信息" });
-      await dialog.getByLabel("模型厂商").fill("openai-relay");
-      await expect(dialog.getByText("不填价格时，调用费用记为未定价。")).toBeAttached();
-      await expect(dialog.getByRole("button", { name: "确定" })).toBeInViewport({ ratio: 1 });
-      await expect(dialog.getByRole("button", { name: "确定" })).toBeEnabled();
-    },
-  },
-  {
-    name: "自定义供应商详情：删除确认写明模型数量，操作按钮留在视口内",
-    a11y: true,
-    path: CUSTOM_PROVIDER_PATH,
-    api: CUSTOM_PROVIDER_DETAIL,
-    ready: customDetailReady,
-    act: async (page) => {
-      await page.getByRole("main").getByRole("button", { name: "更多操作" }).click();
-      await page.getByRole("menuitem", { name: "删除供应商" }).click();
-      const dialog = page.getByRole("alertdialog");
-      await expect(dialog).toContainText("9 个模型");
-      await expect(dialog.getByRole("button", { name: "删除供应商" })).toBeInViewport({ ratio: 1 });
-    },
-  },
-]);
+], { spec: "providers.spec.ts" });

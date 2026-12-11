@@ -24,9 +24,9 @@ import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAppStore } from "@/stores/app-store";
-import { useCapabilitiesStore } from "@/stores/capabilities-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
+  BillingMode,
   ConnectivityCheckResult,
   CustomProviderInfo,
   EndpointKey,
@@ -34,10 +34,10 @@ import type {
   FetchProviderModelsResponse,
   ProviderMultiplierInfo,
 } from "@/types";
-import { errMsg, voidCall } from "@/utils/async";
+import { errMsg, reportNonAbortError, voidCall } from "@/utils/async";
 import { DurationParseError } from "@/utils/duration_format";
 import { formatNameList } from "@/utils/list-format";
-import { parseMultiplier } from "@/utils/multiplier";
+import { parseMultiplier } from "@/utils/providers/multiplier";
 import { ConnectivityDiagnosticCard } from "./ConnectivityDiagnosticCard";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { ModelTable } from "./CustomProviderModelTable";
@@ -75,6 +75,7 @@ function customProviderKey(id: number): string {
 
 const DISCOVERY_FORMAT_OPTIONS: { value: DiscoveryFormat; labelKey: string }[] = [
   { value: "openai", labelKey: "discovery_format_openai" },
+  { value: "anthropic", labelKey: "discovery_format_anthropic" },
   { value: "google", labelKey: "discovery_format_google" },
   { value: "comfyui", labelKey: "discovery_format_comfyui" },
 ];
@@ -190,6 +191,7 @@ export function CustomProviderForm({
         await API.fullUpdateCustomProvider(existing.id, {
           display_name: value.displayName,
           base_url: value.baseUrl,
+          billing_mode: value.billingMode,
           ...(value.noApiKey ? { api_key: "" } : value.apiKey ? { api_key: value.apiKey } : {}),
           ...workers,
         });
@@ -205,7 +207,8 @@ export function CustomProviderForm({
         let updated: CustomProviderInfo | undefined;
         try {
           updated = await API.getCustomProvider(existing.id);
-        } catch {
+        } catch (err) {
+          reportNonAbortError("custom-provider:reload", err);
           updated = undefined;
         }
         setSavedMultiplier(multiplierInfo);
@@ -231,10 +234,11 @@ export function CustomProviderForm({
         discovery_format: discoveryFormat,
         base_url: value.baseUrl,
         api_key: value.noApiKey ? "" : value.apiKey,
+        billing_mode: value.billingMode,
         models: payloadModels,
         ...workers,
       });
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       if (multiplier != null && multiplier !== newProviderDefaultMultiplier(isComfyuiProtocol(discoveryFormat))) {
         try {
           await API.setProviderMultiplier(customProviderKey(created.id), multiplier);
@@ -280,8 +284,10 @@ export function CustomProviderForm({
   const comfyuiEndpoints = useMemo(() => catalogEndpoints.filter(isComfyuiEndpoint), [catalogEndpoints]);
   const noComfyuiEndpointYet = isComfyui && comfyuiEndpoints.length === 0;
   const addModel = () => {
-    const endpoint = isComfyui ? comfyuiEndpoints[0]?.key : undefined;
-    const row = endpoint ? newModelRow({ endpoint }) : newModelRow();
+    let endpoint: EndpointKey | undefined;
+    if (isComfyui) endpoint = comfyuiEndpoints[0]?.key;
+    else if (discoveryFormat === "anthropic") endpoint = "anthropic-messages";
+    const row = newModelRow(endpoint ? { endpoint } : undefined);
     updateModels((rows) => [...rows, row]);
     setExpanded((prev) => new Set(prev).add(row.key));
   };
@@ -460,8 +466,9 @@ export function CustomProviderForm({
             ),
           );
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           // 拉不到时不提示：联动提示是辅助信息，缺失好过误报。
+          reportNonAbortError("custom-provider:auth-free-endpoints", err, controller.signal);
         }),
     );
     return () => controller.abort();
@@ -478,7 +485,10 @@ export function CustomProviderForm({
     voidCall(
       API.getCustomProvider(existing.id)
         .then((updated) => onSaved(updated))
-        .catch(() => onSaved()),
+        .catch((err: unknown) => {
+          reportNonAbortError("custom-provider:refresh-after-model-change", err);
+          onSaved();
+        }),
     );
   }, [existing, onSaved]);
 
@@ -492,7 +502,7 @@ export function CustomProviderForm({
     setDeleteError(null);
     try {
       await API.deleteCustomProvider(existing.id);
-      useCapabilitiesStore.getState().invalidate();
+      useAppStore.getState().invalidateCapabilities();
       deletedRef.current = true;
       setConfirmDelete(false);
       onDeleted?.();
@@ -690,6 +700,28 @@ export function CustomProviderForm({
             </h3>
             <p className="text-sm text-muted-foreground">{t("cp_provider_multiplier_help")}</p>
           </div>
+          <FieldRow
+            label={t("billing_mode_label")}
+            htmlFor={`${billingHeadingId}-mode`}
+            hint={<FieldHint>{t("billing_mode_help")}</FieldHint>}
+          >
+            <Select<BillingMode>
+              value={value.billingMode}
+              onValueChange={(next) => next && setField("billingMode", next)}
+              items={[
+                { value: "metered", label: t("billing_mode_metered") },
+                { value: "subscription", label: t("billing_mode_subscription") },
+              ]}
+            >
+              <SelectTrigger id={`${billingHeadingId}-mode`} className="w-56">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="metered">{t("billing_mode_metered")}</SelectItem>
+                <SelectItem value="subscription">{t("billing_mode_subscription")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </FieldRow>
           <FieldRow
             label={t("cp_provider_multiplier_label")}
             htmlFor={`${billingHeadingId}-input`}

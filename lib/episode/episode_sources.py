@@ -12,8 +12,6 @@
 本模块只读写 ``project.json`` 的内存形态与快照文件，不取锁；调用方在项目锁内使用。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import unicodedata

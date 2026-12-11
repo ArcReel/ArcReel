@@ -15,8 +15,6 @@ plan() 从账本推导的规划起点（按源文位置排在最后的切出集�
 （历史残留），标 stale 而非直接覆盖状态，产物不删除。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -80,6 +78,7 @@ from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.infra.text_metrics import count_reading_units, reading_unit_noun
 from lib.infra.text_utils import strip_json_code_fences
 from lib.project.project_manager import ProjectManager
+from lib.project.source_language import project_source_language
 from lib.prompts.prompt_templates.builtin import builtin_templates
 from lib.script import script_review
 
@@ -439,11 +438,6 @@ def _candidate_entry_from_draft(
     return entry
 
 
-def _language_of(project: Mapping[str, Any]) -> str | None:
-    language = project.get("source_language")
-    return language if isinstance(language, str) else None
-
-
 _REPLAN_FROM_FIRST = "在「分集」视图选中第一个切出集，选「从这一集开始重新规划」；或由 Agent 调用 reset_episode_planning（不带 episode_id）"
 
 
@@ -568,7 +562,7 @@ class EpisodePlanner:
             limit = len(text)
         later_units = (
             sum(
-                count_reading_units(doc.text, _language_of(project))
+                count_reading_units(doc.text, project_source_language(project))
                 for doc in pre_call_sources[source_order.index(source_rel) + 1 :]
             )
             if planning_instructions and gap is None
@@ -596,7 +590,7 @@ class EpisodePlanner:
             later_units=later_units,
             on_more_to_plan=on_more_to_plan,
         )
-        language = _language_of(project)
+        language = project_source_language(project)
         window_is_final = window.is_final(self.window_chars)
 
         summaries: list[EpisodePlanSummary] = []
@@ -729,7 +723,7 @@ class EpisodePlanner:
                 return CandidatePlanResult(episodes=[], source_exhausted=True, total=total)
             source_rel, start = next_rel, 0
             text = sources[source_order.index(source_rel)].text
-        language = _language_of(project)
+        language = project_source_language(project)
         later_units = (
             sum(count_reading_units(doc.text, language) for doc in sources[source_order.index(source_rel) + 1 :])
             if planning_instructions
@@ -837,7 +831,7 @@ class EpisodePlanner:
         draft_model: type[NarrationPlanDraft | DramaPlanDraft] = (
             DramaPlanDraft if content_mode == "drama" else NarrationPlanDraft
         )
-        language = _language_of(project)
+        language = project_source_language(project)
         progress: _PlanningProgress | None = None
         if instructions:
             progress = _PlanningProgress(
@@ -1106,7 +1100,7 @@ class EpisodePlanner:
         读原文按 source_range 切片计体量。无位置记录或原文读取失败的条目跳过，
         不阻断整体统计（核对材料本身是尽力而为、非提交前置校验）。
         """
-        language = _language_of(project)
+        language = project_source_language(project)
         text_cache: dict[str, str] = {}
         order = whole_source_files(project)
         units_by_episode: dict[int, int] = {}
@@ -1272,7 +1266,7 @@ def _build_planning_prompt(
     overview = project.get("overview")
     if not isinstance(overview, Mapping):
         overview = {}
-    language = _language_of(project)
+    language = project_source_language(project)
     target_volume = resolve_episode_target_volume(project, language=language)
     return builtin_templates.render(
         "text/episode_plan",
@@ -1280,6 +1274,7 @@ def _build_planning_prompt(
         source_kind=source_kind,
         synopsis=overview.get("synopsis") or None,
         genre=overview.get("genre") or None,
+        target_language=language,
         unit_noun=reading_unit_noun(language),
         target_volume=None
         if target_volume is None

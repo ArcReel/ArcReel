@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { computeVoiceLegacyNotice } from "./voice-legacy-notice";
-import type { ReferenceVideoUnit, UnitGeneratedAssets } from "@/types/reference-video";
+import type { ReferenceVideoUnit, UnitGeneratedAssets } from "@/types/generation/reference-video";
 import type { Character } from "@/types/project";
 
 function ga(overrides: Partial<UnitGeneratedAssets>): UnitGeneratedAssets {

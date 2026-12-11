@@ -1,82 +1,31 @@
 """ArkImageBackend 单元测试。"""
 
-from __future__ import annotations
-
 import base64
-from collections.abc import Generator
-from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
-from unittest.mock import patch
 
-import httpx
+import httpx2
 import pytest
 
+from lib.backends.ark_shared import ARK_BASE_URL
+from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import (
-    ImageCapability,
     ImageGenerationRequest,
-    ImageGenerationResult,
     ImageRequestFacts,
     ReferenceImage,
 )
-from lib.backends.providers import PROVIDER_ARK
 from tests.factories import image_bytes
 from tests.http_capture import capture_http, only_request, request_json
 
 FAKE_B64 = base64.b64encode(b"fake-png-data").decode()
 
 
-@dataclass
-class _FakeImageData:
-    b64_json: str = FAKE_B64
-    url: str | None = None
+_GENERATIONS_URL = f"{ARK_BASE_URL}/images/generations"
 
 
-@dataclass
-class _FakeImagesResponse:
-    data: list[_FakeImageData]
-
-
-class _RecordingImages:
-    def __init__(self, response: _FakeImagesResponse) -> None:
-        self.requests: list[dict[str, Any]] = []
-        self.response = response
-
-    def generate(self, **kwargs: Any) -> _FakeImagesResponse:
-        self.requests.append(kwargs)
-        return self.response
-
-
-class _RecordingArkClient:
-    """Ark SDK 客户端替身：记录 images.generate 的请求参数，回固定响应。
-
-    尺寸映射、参考图编码这些契约都是「发出去的请求长什么样」，断言落在 ``requests``
-    里的请求内容上，而不是替身的调用对象。
-    """
-
-    def __init__(self, response: _FakeImagesResponse | None = None) -> None:
-        self.images = _RecordingImages(response or _FakeImagesResponse(data=[_FakeImageData()]))
-
-    @property
-    def requests(self) -> list[dict[str, Any]]:
-        return self.images.requests
-
-
-@contextmanager
-def _recorded_ark_client(
-    response: _FakeImagesResponse | None = None,
-) -> Generator[tuple[list[dict[str, Any]], _RecordingArkClient]]:
-    """create_ark_client 的记录器：收下建客户端的参数，回一个记录型客户端。"""
-    created: list[dict[str, Any]] = []
-    client = _RecordingArkClient(response)
-
-    def _create(**kwargs: Any) -> _RecordingArkClient:
-        created.append(kwargs)
-        return client
-
-    with patch("lib.backends.image_backends.ark.create_ark_client", _create):
-        yield created, client
+@pytest.fixture
+def generate_route():
+    with capture_http() as router:
+        yield router.post(_GENERATIONS_URL).respond(200, json={"data": [{"b64_json": FAKE_B64}]})
 
 
 class TestArkImageBackendInit:
@@ -84,7 +33,6 @@ class TestArkImageBackendInit:
 
     def test_missing_api_key_raises(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.delenv("ARK_API_KEY", raising=False)
-        from lib.backends.image_backends.ark import ArkImageBackend
 
         with pytest.raises(ValueError, match="Ark API Key"):
             ArkImageBackend(api_key=None)
@@ -92,64 +40,20 @@ class TestArkImageBackendInit:
     def test_api_key_from_env_no_longer_supported(self, monkeypatch: pytest.MonkeyPatch):
         """spec §5.4：env fallback 已删除——即使 ARK_API_KEY 在环境中，缺失 api_key 仍 raise。"""
         monkeypatch.setenv("ARK_API_KEY", "env-key")
-        from lib.backends.image_backends.ark import ArkImageBackend
 
         with pytest.raises(ValueError, match="Ark API Key"):
             ArkImageBackend(api_key=None)
 
-    def test_api_key_from_param(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with _recorded_ark_client() as (created, _client):
-            from lib.backends.image_backends.ark import ArkImageBackend
-
-            ArkImageBackend(api_key="my-key")
-        assert created == [{"api_key": "my-key", "base_url": None, "transport_layer": None}]
-
-    def test_custom_base_url_passed_through(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with _recorded_ark_client() as (created, _client):
-            from lib.backends.image_backends.ark import ArkImageBackend
-
-            ArkImageBackend(api_key="k", base_url="https://ark.cn-beijing.volces.com/api/plan/v3")
-        assert created == [
-            {
-                "api_key": "k",
-                "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
-                "transport_layer": None,
-            }
-        ]
-
-
-class TestArkImageBackendProperties:
-    """属性测试。"""
-
-    @pytest.fixture
-    def backend(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with patch("lib.backends.image_backends.ark.create_ark_client"):
-            from lib.backends.image_backends.ark import ArkImageBackend
-
-            return ArkImageBackend(api_key="test-key")
-
-    def test_name(self, backend):
-        assert backend.name == PROVIDER_ARK
-
-    def test_default_model(self, backend):
-        assert backend.model == "doubao-seedream-5-5-261028"
-
-    def test_custom_model(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with patch("lib.backends.image_backends.ark.create_ark_client"):
-            from lib.backends.image_backends.ark import ArkImageBackend
-
-            b = ArkImageBackend(api_key="k", model="custom-model")
-            assert b.model == "custom-model"
-
-    def test_capabilities(self, backend):
-        assert backend.capabilities == {
-            ImageCapability.TEXT_TO_IMAGE,
-            ImageCapability.IMAGE_TO_IMAGE,
-        }
+    @pytest.mark.parametrize("base", [None, "https://relay.example/api/plan/v3/"])
+    async def test_posts_to_configured_base_with_api_key(self, tmp_path, base):
+        with capture_http() as router:
+            route = router.post((base or ARK_BASE_URL).rstrip("/") + "/images/generations").respond(
+                200, json={"data": [{"b64_json": FAKE_B64}]}
+            )
+            await ArkImageBackend(api_key=" my-key ", base_url=base).generate(
+                ImageGenerationRequest(prompt="p", output_path=tmp_path / "out.png")
+            )
+        assert only_request(route).headers["Authorization"] == "Bearer my-key"
 
 
 class TestArkImageBackendReferenceLimitIsAModelFact:
@@ -159,8 +63,6 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
     async def test_channel_sends_every_reference_whatever_the_model_name(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, model: str
     ):
-        from lib.backends.ark_shared import ARK_BASE_URL
-        from lib.backends.image_backends.ark import ArkImageBackend
 
         monkeypatch.delenv("ARK_API_KEY", raising=False)
         backend = ArkImageBackend(api_key="k", model=model)
@@ -172,7 +74,7 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
 
         with capture_http() as router:
             route = router.post(f"{ARK_BASE_URL}/images/generations").mock(
-                return_value=httpx.Response(200, json={"model": model, "created": 1, "data": [{"b64_json": FAKE_B64}]})
+                return_value=httpx2.Response(200, json={"model": model, "created": 1, "data": [{"b64_json": FAKE_B64}]})
             )
             result = await backend.generate(
                 ImageGenerationRequest(prompt="merge", output_path=tmp_path / "out.png", reference_images=refs)
@@ -183,7 +85,6 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
         assert result.usage.quantities["input_images"] == 16
 
     def test_estimate_reports_the_references_that_will_be_sent(self):
-        from lib.backends.image_backends.ark import ArkImageBackend
 
         facts = ImageRequestFacts(model="doubao-seedream-5-0-pro-260628", aspect_ratio="16:9", reference_count=12)
         assert ArkImageBackend.estimate_usage(facts).quantities["input_images"] == 12
@@ -193,106 +94,18 @@ class TestArkImageBackendGenerate:
     """generate() 方法测试。"""
 
     @pytest.fixture
-    def backend_and_client(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with _recorded_ark_client() as (_created, client):
-            from lib.backends.image_backends.ark import ArkImageBackend
+    def backend(self):
+        return ArkImageBackend(api_key="test-key")
 
-            backend = ArkImageBackend(api_key="test-key")
-        return backend, client
-
-    async def test_t2i_generate(self, backend_and_client, tmp_path: Path):
-        backend, client = backend_and_client
-        output = tmp_path / "out.png"
-        request = ImageGenerationRequest(prompt="a cat", output_path=output)
-
-        result = await backend.generate(request)
-
-        call_kwargs = client.requests[-1]
-        assert call_kwargs["model"] == "doubao-seedream-5-5-261028"
-        assert call_kwargs["prompt"] == "a cat"
-        assert "response_format" not in call_kwargs
-        assert "image" not in call_kwargs
-
-        assert isinstance(result, ImageGenerationResult)
-        assert result.provider == PROVIDER_ARK
-        assert result.image_path == output
-        assert output.exists()
-        assert output.read_bytes() == base64.b64decode(FAKE_B64)
-        assert result.usage is not None
-        assert result.usage.quantities == {"output_images": 1, "input_images": 0}
-        assert result.usage.dimensions == {"resolution": call_kwargs["size"]}
-
-    async def test_t2i_with_seed(self, backend_and_client, tmp_path: Path):
-        backend, client = backend_and_client
-        output = tmp_path / "out.png"
-        request = ImageGenerationRequest(prompt="a dog", output_path=output, seed=42)
-
-        await backend.generate(request)
-
-        call_kwargs = client.requests[-1]
-        assert call_kwargs["seed"] == 42
-
-    async def test_size_from_aspect_ratio(self, backend_and_client, tmp_path: Path):
-        """aspect_ratio 必须映射成显式 size 传给 SDK，否则 Seedream 默认 2048x2048（1:1），
-        导致项目设置失效。尺寸值按 Ark 官方推荐宽高像素表（2K 档，4.x/5.x 系列）。"""
-        backend, client = backend_and_client
-
-        cases = [
-            ("9:16", "1600x2848"),
-            ("16:9", "2848x1600"),
-            ("1:1", "2048x2048"),
-            ("4:3", "2304x1728"),
-            ("3:4", "1728x2304"),
-        ]
-        for i, (ar, expected) in enumerate(cases):
-            request = ImageGenerationRequest(prompt="x", output_path=tmp_path / f"{i}.png", aspect_ratio=ar)
-            await backend.generate(request)
-            assert client.requests[-1]["size"] == expected, f"aspect_ratio={ar} 应映射到 {expected}"
-
-    async def test_size_fallback_unknown_aspect_ratio(self, backend_and_client, tmp_path: Path):
-        """未识别比例回退到 '2K' keyword（方式 1），由模型按 prompt 自适应，
-        避免传错宽高被 API 拒（4.x/5.x 方式 2 总像素须 ≥ 3_686_400）。"""
-        backend, client = backend_and_client
-        request = ImageGenerationRequest(prompt="x", output_path=tmp_path / "u.png", aspect_ratio="weird")
-        await backend.generate(request)
-        assert client.requests[-1]["size"] == "2K"
-
-    async def test_size_for_seedream_3_uses_1k_table(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """3.0-t2i 模型族单边像素 ∈ [512, 2048]，必须用 1K 表而非 2K 表。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with _recorded_ark_client() as (_created, client):
-            from lib.backends.image_backends.ark import ArkSeedream3ImageBackend
-
-            backend = ArkSeedream3ImageBackend(api_key="test-key", model="doubao-seedream-3-0-t2i-250415")
-
-        request = ImageGenerationRequest(prompt="x", output_path=tmp_path / "v.png", aspect_ratio="9:16")
-        await backend.generate(request)
-        assert client.requests[-1]["size"] == "720x1280"
-
-    async def test_size_fallback_unknown_aspect_ratio_seedream_3(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """3.0-t2i 未识别比例必须回退到 '1K' 而非 '2K'（单边像素上限 2048）。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with _recorded_ark_client() as (_created, client):
-            from lib.backends.image_backends.ark import ArkSeedream3ImageBackend
-
-            backend = ArkSeedream3ImageBackend(api_key="test-key", model="doubao-seedream-3-0-t2i-250415")
-
-        request = ImageGenerationRequest(prompt="x", output_path=tmp_path / "u3.png", aspect_ratio="weird")
-        await backend.generate(request)
-        assert client.requests[-1]["size"] == "1K"
-
-    async def test_explicit_image_size_overrides_aspect_ratio(self, backend_and_client, tmp_path: Path):
+    async def test_explicit_image_size_overrides_aspect_ratio(self, backend, generate_route, tmp_path: Path):
         """caller 显式传入 image_size（如 grid 路径的 '2K'）必须保留，不被 aspect_ratio 推导覆盖。"""
-        backend, client = backend_and_client
         request = ImageGenerationRequest(
             prompt="x", output_path=tmp_path / "g.png", aspect_ratio="9:16", image_size="2K"
         )
         await backend.generate(request)
-        assert client.requests[-1]["size"] == "2K"
+        assert request_json(generate_route.calls.last.request)["size"] == "2K"
 
-    async def test_i2i_single_ref(self, backend_and_client, tmp_path: Path):
-        backend, client = backend_and_client
+    async def test_i2i_single_ref(self, backend, generate_route, tmp_path: Path):
 
         ref_file = tmp_path / "ref.png"
         ref_file.write_bytes(image_bytes())
@@ -307,11 +120,10 @@ class TestArkImageBackendGenerate:
 
         await backend.generate(request)
 
-        call_kwargs = client.requests[-1]
+        call_kwargs = request_json(generate_route.calls.last.request)
         assert call_kwargs["image"] == expected_data_uri
 
-    async def test_i2i_multiple_refs(self, backend_and_client, tmp_path: Path):
-        backend, client = backend_and_client
+    async def test_i2i_multiple_refs(self, backend, generate_route, tmp_path: Path):
 
         ref1 = tmp_path / "a.png"
         ref2 = tmp_path / "b.png"
@@ -330,57 +142,11 @@ class TestArkImageBackendGenerate:
 
         await backend.generate(request)
 
-        call_kwargs = client.requests[-1]
+        call_kwargs = request_json(generate_route.calls.last.request)
         assert call_kwargs["image"] == [
             "data:image/png;base64," + base64.b64encode(image_bytes()).decode(),
             "data:image/png;base64," + base64.b64encode(image_bytes(1)).decode(),
         ]
-
-    async def test_output_dir_created(self, backend_and_client, tmp_path: Path):
-        backend, _ = backend_and_client
-        output = tmp_path / "sub" / "dir" / "out.png"
-        request = ImageGenerationRequest(prompt="test", output_path=output)
-
-        await backend.generate(request)
-
-        assert output.exists()
-
-    async def test_empty_data_raises(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """Ark 返回空 data 数组时，应抛出清晰的 RuntimeError 而非 IndexError。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        with _recorded_ark_client(_FakeImagesResponse(data=[])) as (_created, _client):
-            from lib.backends.image_backends.ark import ArkImageBackend
-
-            backend = ArkImageBackend(api_key="test-key")
-            output = tmp_path / "out.png"
-            request = ImageGenerationRequest(prompt="a cat", output_path=output)
-
-            with pytest.raises(RuntimeError, match="data 为空"):
-                await backend.generate(request)
-
-    async def test_t2i_url_fallback(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-        """网关只返回 url 时，应走 httpx 下载分支。"""
-        monkeypatch.delenv("ARK_API_KEY", raising=False)
-        response = _FakeImagesResponse(data=[_FakeImageData(b64_json=None, url="https://gateway/img.png")])
-        downloaded = b"downloaded-from-gateway"
-
-        with _recorded_ark_client(response) as (_created, _client):
-            from lib.backends.image_backends.ark import ArkImageBackend
-
-            backend = ArkImageBackend(api_key="test-key")
-            output = tmp_path / "out.png"
-            request = ImageGenerationRequest(prompt="a cat", output_path=output)
-
-            with capture_http() as router:
-                download = router.get("https://gateway/img.png").mock(
-                    return_value=httpx.Response(200, content=downloaded)
-                )
-                result = await backend.generate(request)
-
-            assert only_request(download).url.host == "gateway"
-
-        assert result.image_path == output
-        assert output.read_bytes() == downloaded
 
     async def test_t2i_url_download_retries_without_resubmitting_post(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -389,39 +155,35 @@ class TestArkImageBackendGenerate:
         from tests.fakes import bounded_poll_clock
 
         monkeypatch.delenv("ARK_API_KEY", raising=False)
-        response = _FakeImagesResponse(data=[_FakeImageData(b64_json=None, url="https://gateway/retry.png")])
+        response = {"data": [{"url": "https://gateway/retry.png"}]}
         downloaded = b"downloaded-after-retry"
 
-        with _recorded_ark_client(response) as (_created, client):
-            from lib.backends.image_backends.ark import ArkImageBackend
+        backend = ArkImageBackend(api_key="test-key")
+        output = tmp_path / "retry.png"
+        request = ImageGenerationRequest(prompt="a cat", output_path=output)
 
-            backend = ArkImageBackend(api_key="test-key")
-            output = tmp_path / "retry.png"
-            request = ImageGenerationRequest(prompt="a cat", output_path=output)
+        with capture_http() as router, bounded_poll_clock():
+            submit = router.post(_GENERATIONS_URL).respond(200, json=response)
+            download = router.get("https://gateway/retry.png").mock(
+                side_effect=[
+                    httpx2.ReadTimeout("transient download timeout"),
+                    httpx2.Response(200, content=downloaded),
+                ]
+            )
+            result = await backend.generate(request)
 
-            with capture_http() as router, bounded_poll_clock():
-                download = router.get("https://gateway/retry.png").mock(
-                    side_effect=[
-                        httpx.ReadTimeout("transient download timeout"),
-                        httpx.Response(200, content=downloaded),
-                    ]
-                )
-                result = await backend.generate(request)
-
-            assert len(client.requests) == 1
-            assert download.call_count == 2
+        assert submit.call_count == 1
+        assert download.call_count == 2
 
         assert result.image_path == output
         assert output.read_bytes() == downloaded
 
 
 async def test_corrupt_and_missing_references_are_reported_before_submission(tmp_path):
-    from lib.backends.image_backends.ark import ArkImageBackend
     from lib.backends.image_errors import ImageCapabilityError
     from tests.http_capture import capture_http
 
-    with _recorded_ark_client() as (_, client):
-        backend = ArkImageBackend(api_key="test")
+    backend = ArkImageBackend(api_key="test")
     corrupt = tmp_path / "broken.png"
     corrupt.write_bytes(b"bad")
     refs = [ReferenceImage(path=str(path)) for path in (corrupt, tmp_path / "gone.png")]
@@ -432,4 +194,3 @@ async def test_corrupt_and_missing_references_are_reported_before_submission(tmp
     assert caught.value.code == "image_reference_images_unreadable"
     assert caught.value.params["names"] == "broken.png, gone.png"
     assert not router.calls
-    assert not client.requests

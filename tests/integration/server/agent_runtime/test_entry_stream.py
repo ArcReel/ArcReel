@@ -1,0 +1,484 @@
+"""SSE entry 流与 REST entries：cursor 续传、draft 首帧、状态事件、常驻不关流。"""
+
+import asyncio
+import contextlib
+
+import httpx2
+import pytest
+from fastapi import FastAPI
+from fastapi.sse import ServerSentEvent
+
+from server.agent_runtime.driver import DriverRegistry
+from server.agent_runtime.event_log import EventLogService, EventLogStore
+from server.agent_runtime.models import Heartbeat, LiveMessage, SubscriptionReady
+from server.agent_runtime.service import AssistantService
+from server.agent_runtime.session_store import SessionMetaStore
+from server.http.auth import CurrentUserInfo, get_current_user
+from server.http.i18n import get_translator
+from server.routers.agent import assistant
+from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import make_session_meta, make_translator
+
+SESSION_ID = "entry-stream-s1"
+HEARTBEAT = object()
+
+
+class _FakeEntrySessionManager:
+    def __init__(self, status="running", draft_state=None, pending=None):
+        self.streams_stopped = asyncio.Event()
+        self.config_epoch = 0
+        self.sessions: dict = {}
+        self.drivers = DriverRegistry()
+        self.status_value = status
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.draft_state = draft_state or {"draft": None, "rev": 0}
+        self.pending = pending or []
+
+    async def get_status(self, session_id):
+        return self.status_value
+
+    def config_revision(self, session_id):
+        return 0
+
+    def get_draft_state(self, session_id):
+        return dict(self.draft_state)
+
+    async def get_pending_questions_snapshot(self, session_id):
+        return list(self.pending)
+
+    async def get_pending_approvals_snapshot(self, session_id):
+        return []
+
+    def get_queued_messages_snapshot(self, session_id):
+        return []
+
+    def end_stream(self):
+        """模拟客户端离开：常驻流本身不会结束，测试据此收尾。"""
+        self.queue.put_nowait(None)
+
+    @contextlib.asynccontextmanager
+    async def stream_messages(self, session_id, *, idle_timeout=20.0):
+        async def _iter():
+            yield SubscriptionReady()
+            while True:
+                message = await self.queue.get()
+                if message is None:
+                    return
+                if message is HEARTBEAT:
+                    yield Heartbeat()
+                    continue
+                if callable(message):
+                    message()
+                    continue
+                yield LiveMessage(message=message)
+
+        yield _iter()
+
+
+@pytest.fixture
+async def entry_service(bound_db_factory, tmp_path):
+    store = EventLogStore(session_factory=bound_db_factory)
+    meta_store = SessionMetaStore(session_factory=bound_db_factory)
+    await meta_store.create(project_name=PROJECT, session_id=SESSION_ID)
+    await meta_store.update_status(SESSION_ID, "running")
+
+    service = AssistantService(project_root=tmp_path, meta_store=meta_store, event_log_store=store)
+    service.event_log = EventLogService(store)
+    return service, store
+
+
+_CLI_IDLE_COMPLETED = {"type": "runtime_status", "status": "completed", "reason": "cli idle", "subtype": "success"}
+
+
+def _collect(event: ServerSentEvent) -> tuple[str, dict, str | None]:
+    data = event.data if isinstance(event.data, dict) else {}
+    return event.event or "", data, event.id
+
+
+class TestStreamEntryEvents:
+    async def test_startup_failure_events_are_ephemeral_and_end_with_error_status(self, entry_service):
+        service, store = entry_service
+        failure = {
+            "version": 1,
+            "phase": "startup",
+            "summary": {"source": "sdk_stderr", "type": "RuntimeError", "message": "provider failed"},
+            "raw": {"exception_chain": [], "sdk_stderr": "provider failed"},
+        }
+
+        events = [_collect(event) async for event in service.stream_startup_failure_events(SESSION_ID, failure)]
+
+        assert [name for name, _, _ in events] == ["entry", "status"]
+        assert events[0][1]["subtype"] == "agent_turn_failure"
+        assert events[0][1]["failure"] == failure
+        assert events[1][1]["status"] == "error"
+        assert await store.list_after(SESSION_ID) == []
+
+    async def test_non_running_opens_with_entries_draft_queue_and_status(self, entry_service):
+        service, store = entry_service
+        manager = _FakeEntrySessionManager(status="completed")
+        service.session_manager = manager
+        await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
+
+        assert [name for name, _, _ in events] == [
+            "entry",
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+        ]
+        assert [sse_id for _, _, sse_id in events[:2]] == ["0", "1"]
+        assert events[3][1]["messages"] == []
+        assert events[4][1]["status"] == "completed"
+        assert events[5][1]["session_id"] == SESSION_ID
+        assert events[6][1]["context_usage"] is None
+
+    async def test_queue_upsert_on_a_terminal_stream_is_preceded_by_running(self, entry_service):
+        """另一端发来的消息让会话重回 running：排队消息之前先推 running，不落在旧终态之下。"""
+        service, _store = entry_service
+        manager = _FakeEntrySessionManager(status="completed")
+        service.session_manager = manager
+
+        def _send():
+            manager.status_value = "running"
+
+        message = {"id": "user-1", "content": [{"type": "text", "text": "再改第 4 镜"}], "state": "queued"}
+        manager.queue.put_nowait(_send)
+        manager.queue.put_nowait({"type": "queued_message", "op": "upsert", "message": message})
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
+
+        statuses = [data["status"] for name, data, _ in events if name == "status"]
+        assert statuses == ["completed", "running"]
+        assert events[-1][0] == "queue_upsert"
+        assert events[-1][1]["message"] == message
+
+    async def test_stream_stays_open_after_terminal_status_and_pushes_later_entries(self, entry_service):
+        """终态 status 只更新状态、不关流：之后发送产生的新一轮照常推送。"""
+        service, store = entry_service
+        manager = _FakeEntrySessionManager(status="running")
+        service.session_manager = manager
+        await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
+
+        def _finish_turn():
+            manager.status_value = "completed"
+
+        def _send_next():
+            manager.status_value = "running"
+            manager.draft_state = {"draft": None, "rev": 0}
+
+        manager.queue.put_nowait({"type": "result", "subtype": "success", "is_error": False})
+        manager.queue.put_nowait({"type": "log_turn_complete", "session_id": SESSION_ID})
+        manager.queue.put_nowait(_finish_turn)
+        manager.queue.put_nowait(_CLI_IDLE_COMPLETED)
+        manager.queue.put_nowait(_send_next)
+        manager.queue.put_nowait(
+            {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 1, "type": "user", "uuid": "c"}}
+        )
+        manager.queue.put_nowait(
+            {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 2, "type": "assistant", "uuid": "d"}}
+        )
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
+
+        names = [name for name, _, _ in events]
+        assert names == [
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+            "status",
+            "status",
+            "draft",
+            "entry",
+            "entry",
+        ]
+        assert [e[1]["status"] for e in events if e[0] == "status"] == ["running", "completed", "running"]
+        assert [e[2] for e in events if e[0] == "entry"] == ["0", "1", "2"]
+
+    async def test_heartbeat_reports_status_change_without_broadcast(self, entry_service):
+        """驱逐等不经广播的状态变化由心跳补推，流不关闭。"""
+        service, _store = entry_service
+        manager = _FakeEntrySessionManager(status="running")
+        service.session_manager = manager
+
+        def _evicted():
+            manager.status_value = "interrupted"
+
+        manager.queue.put_nowait(_evicted)
+        manager.queue.put_nowait(HEARTBEAT)
+        manager.queue.put_nowait(HEARTBEAT)
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
+
+        assert [e[1]["status"] for e in events if e[0] == "status"] == ["running", "interrupted"]
+
+    async def test_running_stream_backlog_draft_live_and_dedup(self, entry_service):
+        service, store = entry_service
+        draft_state = {
+            "draft": {"message_id": "msg_9", "content": [{"type": "text", "text": "部分"}], "rev": 7},
+            "rev": 7,
+        }
+        manager = _FakeEntrySessionManager(status="running", draft_state=draft_state)
+        service.session_manager = manager
+        await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
+
+        manager.queue.put_nowait(
+            {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 1, "type": "assistant", "uuid": "b"}}
+        )
+        manager.queue.put_nowait(
+            {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 2, "type": "tool_result", "uuid": "c"}}
+        )
+        manager.queue.put_nowait(
+            {
+                "type": "log_delta",
+                "session_id": SESSION_ID,
+                "message_id": "msg_9",
+                "delta_type": "text_delta",
+                "block_index": 0,
+                "text": "内容",
+                "rev": 8,
+            }
+        )
+        manager.queue.put_nowait({"type": "result", "subtype": "success", "is_error": False})
+        manager.queue.put_nowait({"type": "log_turn_complete", "session_id": SESSION_ID})
+        manager.queue.put_nowait(_CLI_IDLE_COMPLETED)
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, after_seq=-1)]
+
+        names = [name for name, _, _ in events]
+        assert names == [
+            "entry",
+            "entry",
+            "draft",
+            "queue",
+            "status",
+            "session_config",
+            "context_usage",
+            "entry",
+            "delta",
+            "status",
+        ]
+        assert [e[2] for e in events if e[0] == "entry"] == ["0", "1", "2"]
+        draft_payload = events[2][1]
+        assert draft_payload["draft"]["message_id"] == "msg_9"
+        assert draft_payload["rev"] == 7
+        delta_event = next(e for e in events if e[0] == "delta")
+        assert delta_event[2] is None
+        assert delta_event[1]["text"] == "内容"
+        assert events[-1][1]["status"] == "completed"
+
+    async def test_running_stream_reconnect_cursor_no_full_replay(self, entry_service):
+        """携带 cursor 订阅只收到其后的条目，重连不整帧重算。"""
+        service, store = entry_service
+        manager = _FakeEntrySessionManager(status="running")
+        service.session_manager = manager
+        await store.append(
+            SESSION_ID,
+            [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}, {"type": "tool_result", "uuid": "c"}],
+        )
+        manager.queue.put_nowait({"type": "result", "subtype": "success", "is_error": False})
+        manager.queue.put_nowait({"type": "log_turn_complete", "session_id": SESSION_ID})
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, after_seq=1)]
+
+        entry_events = [e for e in events if e[0] == "entry"]
+        assert [e[2] for e in entry_events] == ["2"]
+
+    async def test_result_does_not_push_status_before_cli_idle(self, entry_service):
+        """result 只代表一轮结束：状态停在 running，CLI 报 idle 后的 runtime_status 才推终态，排在本轮条目之后。"""
+        service, store = entry_service
+        manager = _FakeEntrySessionManager(status="running")
+        service.session_manager = manager
+        await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
+
+        manager.queue.put_nowait({"type": "result", "subtype": "success", "is_error": False})
+        manager.queue.put_nowait(
+            {"type": "log_entry", "session_id": SESSION_ID, "entry": {"seq": 1, "type": "assistant", "uuid": "b"}}
+        )
+        manager.queue.put_nowait({"type": "log_turn_complete", "session_id": SESSION_ID})
+        manager.queue.put_nowait(HEARTBEAT)
+        manager.queue.put_nowait(HEARTBEAT)
+        manager.queue.put_nowait(_CLI_IDLE_COMPLETED)
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
+
+        names = [name for name, _, _ in events]
+        assert names[-2:] == ["entry", "status"]
+        assert [e[2] for e in events if e[0] == "entry"] == ["0", "1"]
+        assert [e[1]["status"] for e in events if e[0] == "status"] == ["running", "completed"]
+
+    async def test_pending_questions_replayed_on_subscribe(self, entry_service):
+        service, _store = entry_service
+        question = {"type": "ask_user_question", "question_id": "aq-1", "questions": [{"question": "选哪个?"}]}
+        manager = _FakeEntrySessionManager(status="running", pending=[question])
+        service.session_manager = manager
+        manager.queue.put_nowait({"type": "result", "subtype": "success", "is_error": False})
+        manager.queue.put_nowait({"type": "log_turn_complete", "session_id": SESSION_ID})
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID)]
+
+        question_events = [e for e in events if e[0] == "question"]
+        assert len(question_events) == 1
+        assert question_events[0][1]["question_id"] == "aq-1"
+
+    async def test_reconnect_re_reads_fresh_config_and_clears_stale_context_usage(self, entry_service):
+        """重连时按订阅后最新元数据补发 session_config 与 context_usage=None，防止多标签页残留旧状态。"""
+        service, _store = entry_service
+        manager = _FakeEntrySessionManager(status="idle")
+        service.session_manager = manager
+        stale_meta = make_session_meta(
+            id=SESSION_ID,
+            status="idle",
+            connection_id=1,
+            model="old-model",
+            reasoning_effort="high",
+        )
+        await service.meta_store.update_config(
+            SESSION_ID,
+            connection_id=2,
+            model="new-model",
+            reasoning_effort=None,
+            clear_context_usage=True,
+        )
+        manager.end_stream()
+
+        events = [_collect(e) async for e in service.stream_entry_events(SESSION_ID, meta=stale_meta)]
+
+        cfg_event = next(data for name, data, _ in events if name == "session_config")
+        assert cfg_event["connection_id"] == 2
+        assert cfg_event["model"] == "new-model"
+        assert cfg_event["reasoning_effort"] is None
+        usage_event = next(data for name, data, _ in events if name == "context_usage")
+        assert usage_event["context_usage"] is None
+
+
+_FAKE_USER = CurrentUserInfo(id="default", sub="testuser", role="admin")
+PROJECT = "demo"
+PREFIX = f"/api/v1/projects/{PROJECT}/assistant"
+
+
+def _build_app(monkeypatch, service: AssistantService) -> FastAPI:
+    monkeypatch.setattr(assistant, "get_assistant_service", lambda: service)
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: _FAKE_USER
+    app.dependency_overrides[get_translator] = lambda: make_translator()
+    app.include_router(
+        assistant.router, prefix="/api/v1/projects/{project_name}/assistant", dependencies=AUTH_DEPENDENCIES
+    )
+    return app
+
+
+def _sse_entry_ids(body: str) -> list[str]:
+    ids: list[str] = []
+    current_event: str | None = None
+    for line in body.splitlines():
+        if line.startswith("event:"):
+            current_event = line.split(":", 1)[1].strip()
+        elif line.startswith("id:") and current_event == "entry":
+            ids.append(line.split(":", 1)[1].strip())
+        elif not line.strip():
+            current_event = None
+    return ids
+
+
+class TestEntryStreamRouter:
+    async def test_stream_cursor_precedence_and_fallback(self, entry_service, monkeypatch):
+        service, store = entry_service
+        await store.append(SESSION_ID, [{"type": "user", "uuid": f"u{i}"} for i in range(6)])
+        app = _build_app(monkeypatch, service)
+
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+            for url, headers, expected_ids in [
+                (f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=2", {"Last-Event-ID": "4"}, ["5"]),
+                (f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=3", {}, ["4", "5"]),
+                (
+                    f"{PREFIX}/sessions/{SESSION_ID}/entries/stream?after=4",
+                    {"Last-Event-ID": "not-a-number"},
+                    ["5"],
+                ),
+            ]:
+                manager = _FakeEntrySessionManager(status="completed")
+                manager.end_stream()
+                service.session_manager = manager
+                resp = await client.get(url, headers=headers)
+                assert resp.status_code == 200
+                assert _sse_entry_ids(resp.text) == expected_ids
+
+    async def test_entries_rest_endpoint_and_404(self, entry_service, monkeypatch):
+        service, store = entry_service
+        await store.append(SESSION_ID, [{"type": "user", "uuid": f"u{i}"} for i in range(6)])
+        service.session_manager = _FakeEntrySessionManager(status="idle")
+        app = _build_app(monkeypatch, service)
+
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get(f"{PREFIX}/sessions/{SESSION_ID}/entries?after=3")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["session_id"] == SESSION_ID
+            assert [entry["seq"] for entry in body["entries"]] == [4, 5]
+
+            missing = await client.get(f"{PREFIX}/sessions/unknown/entries")
+            assert missing.status_code == 404
+
+
+async def test_shutdown_ends_blocked_history_and_late_session_stream(entry_service, monkeypatch):
+    service, _ = entry_service
+    reading = asyncio.Event()
+
+    async def read_history(*args, **kwargs):
+        reading.set()
+        await asyncio.Future()
+
+    monkeypatch.setattr(service.event_log, "list_entries", read_history)
+    async with asyncio.timeout(3):
+        async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
+            pending = asyncio.create_task(anext(stream, None))
+            try:
+                await reading.wait()
+                service.session_manager.stop_streams()
+                assert await pending is None
+            finally:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+        assert [event async for event in service.stream_entry_events(SESSION_ID)] == []
+
+
+async def test_shutdown_stops_session_replay_at_current_entry(entry_service):
+    service, store = entry_service
+    await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}, {"type": "assistant", "uuid": "b"}])
+    async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
+        assert (await anext(stream)).event == "entry"
+        service.session_manager.stop_streams()
+        assert await anext(stream, None) is None
+
+
+async def test_opening_session_stream_schedules_wakeup_reconcile_in_background(entry_service):
+    """会话恢复（打开 entry 流）在订阅就绪后后台对账终态唤醒，不在流内 await 会话锁。"""
+    service, store = entry_service
+    scheduled: list[str] = []
+
+    class _RecordingCoordinator:
+        def schedule_session_reconcile(self, session_id: str) -> None:
+            scheduled.append(session_id)
+
+    service.wakeup_coordinator = _RecordingCoordinator()
+    await store.append(SESSION_ID, [{"type": "user", "uuid": "a"}])
+    async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
+        assert (await anext(stream)).event == "entry"
+        service.session_manager.stop_streams()
+
+    assert scheduled == [SESSION_ID]

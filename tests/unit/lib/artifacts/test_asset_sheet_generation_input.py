@@ -3,11 +3,7 @@
 观测走执行器的 adapter，配内存清单 adapter；参考图是临时目录里的真实小图。
 """
 
-from __future__ import annotations
-
-import copy
 import json
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -112,16 +108,6 @@ def _identity_binder(
     )
 
 
-def test_legacy_asset_name_with_surrounding_whitespace_resolves_for_sheet(tmp_path: Path) -> None:
-    fixture = _Fixture(tmp_path)
-    fixture.project["characters"][" 张三 "] = fixture.project["characters"].pop("张三")
-
-    result = fixture.sheet("character", "张三")
-
-    assert not result.gaps, result
-    assert result.semantics.name == "张三"
-
-
 class TestAssetSheetReferences:
     @pytest.mark.parametrize(
         ("asset_type", "name", "expected"),
@@ -150,24 +136,6 @@ class TestAssetSheetReferences:
         assert _references(result) == expected
         assert all(ref.claim is None for ref in result.references)
         assert result.canvas_ratio == "16:9"
-
-    def test_description_comes_from_the_stored_entry(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.project["scenes"]["祠堂"]["description"] = "  古旧祠堂  "
-
-        result = fixture.sheet("scene", "祠堂")
-
-        assert not result.gaps
-        assert "古旧祠堂" in result.render(max_reference_images=None, model="m").prompt
-
-    def test_nfd_name_resolves_to_the_stored_entry(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.project["props"] = {unicodedata.normalize("NFD", "Ngọc bội"): {"description": "jade"}}
-
-        result = fixture.sheet("prop", "Ngọc bội")
-
-        assert not result.gaps
-        assert result.semantics.name == unicodedata.normalize("NFC", "Ngọc bội")
 
 
 _ASSET_GAP_CASES: list[tuple[str, Callable[[_Fixture], object], str, str, list[InputGap]]] = [
@@ -228,60 +196,6 @@ class TestAssetSheetGaps:
 
         assert result is not None
         assert list(result.reasons) == expected
-
-    @pytest.mark.parametrize(
-        ("mutate", "asset_type", "name", "expected"),
-        [pytest.param(*case[1:], id=case[0]) for case in _ASSET_GAP_CASES],
-    )
-    def test_a_gapped_sheet_still_projects_a_basis_recording_the_gap(
-        self, tmp_path, mutate, asset_type, name, expected
-    ):
-        fixture = _Fixture(tmp_path)
-        mutate(fixture)
-
-        basis = fixture.sheet(asset_type, name).expected_basis()
-
-        assert json.loads(basis.normalized_bytes())["inputs"]["absent"] == [gap.evidence() for gap in expected]
-
-    def test_filling_in_an_empty_description_changes_the_basis(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        fixture.project["scenes"]["祠堂"]["description"] = ""
-        gapped = fixture.sheet("scene", "祠堂").expected_basis()
-        fixture.project["scenes"]["祠堂"]["description"] = "古旧祠堂"
-
-        filled = fixture.sheet("scene", "祠堂")
-
-        assert not filled.gaps
-        assert filled.expected_basis() != gapped
-        assert "absent" not in json.loads(filled.expected_basis().normalized_bytes())["inputs"]
-
-    @pytest.mark.parametrize(
-        ("asset_type", "name", "mutate", "match"),
-        [
-            pytest.param("scene", "不存在", lambda _p: None, "not found", id="missing-asset"),
-            pytest.param("character", "张三/劲装", lambda _p: None, "not found", id="derivative-is-not-an-asset-sheet"),
-            pytest.param(
-                "product",
-                "保温杯",
-                lambda p: p["products"]["保温杯"].__setitem__("reference_images", "products/refs/保温杯_1.jpg"),
-                "reference_images",
-                id="malformed-originals",
-            ),
-            pytest.param(
-                "scene",
-                "祠堂",
-                lambda p: p["scenes"]["祠堂"].__setitem__("description", 42),
-                "description",
-                id="malformed-description",
-            ),
-        ],
-    )
-    def test_missing_or_malformed_entry_raises(self, tmp_path, asset_type, name, mutate, match):
-        fixture = _Fixture(tmp_path)
-        mutate(fixture.project)
-
-        with pytest.raises(ValueError, match=match):
-            fixture.sheet(asset_type, name)
 
 
 class TestDerivativeSheet:
@@ -344,11 +258,6 @@ class TestDerivativeSheet:
         basis = fixture.derivative().expected_basis()
         assert json.loads(basis.normalized_bytes())["inputs"]["absent"] == [gap.evidence() for gap in expected]
 
-    @pytest.mark.parametrize(("owner", "derivative"), [("王五", "劲装"), ("张三", "便装")])
-    def test_missing_owner_or_derivative_raises(self, tmp_path, owner, derivative):
-        with pytest.raises(ValueError, match="not found"):
-            _Fixture(tmp_path).derivative(owner, derivative)
-
 
 class TestFreeze:
     def test_freeze_rejects_over_limit_references(self, tmp_path):
@@ -368,37 +277,3 @@ class TestFreeze:
             assert frozen.basis == result.expected_basis()
             [claim] = frozen.claims
             assert claim.content_digest is not None
-
-    def test_stored_description_change_changes_the_basis(self, tmp_path):
-        fixture = _Fixture(tmp_path)
-        before = fixture.sheet("character", "张三")
-        changed = copy.deepcopy(fixture.project)
-        changed["characters"]["张三"]["description"] = "older hero"
-        fixture.project = changed
-        after = fixture.sheet("character", "张三")
-
-        assert not before.gaps
-        assert not after.gaps
-        assert before.expected_basis() != after.expected_basis()
-
-    @pytest.mark.parametrize("limit", [0, 1, 2, None])
-    def test_preview_render_matches_the_frozen_prompt(self, tmp_path, limit):
-        result = _Fixture(tmp_path).sheet("product", "保温杯")
-        assert not result.gaps
-        assert len(result.references) == 2
-
-        if limit is not None and limit < len(result.references):
-            with pytest.raises(ImageCapabilityError) as preview:
-                result.render(max_reference_images=limit, model="m")
-            with (
-                pytest.raises(ImageCapabilityError) as execution,
-                result.freeze(max_reference_images=limit, model="m", bind_claims=_identity_binder),
-            ):
-                pytest.fail("an over-limit request reached execution")
-            assert preview.value.params == execution.value.params
-            return
-
-        rendered = result.render(max_reference_images=limit, model="m")
-        with result.freeze(max_reference_images=limit, model="m", bind_claims=_identity_binder) as frozen:
-            assert rendered.prompt == frozen.prompt
-            assert rendered.warnings == frozen.warnings

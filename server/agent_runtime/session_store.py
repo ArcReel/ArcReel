@@ -1,7 +1,5 @@
 """Async session metadata storage wrapping SessionRepository."""
 
-from __future__ import annotations
-
 import logging
 from typing import Any, cast
 
@@ -10,6 +8,7 @@ from sqlalchemy import update
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 from lib.agent.permissions import DEFAULT_PERMISSION_MODE, PermissionMode, normalize_permission_mode
+from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.agent.session_config import AgentSessionConfig, save_agent_session_defaults
 from lib.db import safe_session_factory
 from lib.db.models.session import AgentSession
@@ -35,13 +34,19 @@ def _parse_permission_mode(raw: object) -> PermissionMode:
 
 
 def _parse_context_usage(raw: object) -> ContextUsageSnapshot | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        return ContextUsageSnapshot.model_validate_json(raw)
-    except (ValidationError, ValueError):
-        logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
-        return None
+    if isinstance(raw, dict):
+        try:
+            return ContextUsageSnapshot.model_validate(raw)
+        except ValidationError, ValueError:
+            logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
+            return None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return ContextUsageSnapshot.model_validate_json(raw)
+        except ValidationError, ValueError:
+            logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
+            return None
+    return None
 
 
 def _dict_to_session(d: dict[str, Any]) -> SessionMeta:
@@ -53,8 +58,14 @@ def _dict_to_session(d: dict[str, Any]) -> SessionMeta:
         superseded_by=d.get("superseded_by"),
         fork_parent_session_id=d.get("fork_parent_session_id"),
         fork_anchor_uuid=d.get("fork_anchor_uuid"),
+        source_kind=cast(AgentSourceKind, d.get("source_kind") or ("provider" if d.get("provider_id") else "direct")),
         engine_kind=d.get("engine_kind") or "claude_code",
         connection_id=d.get("connection_id"),
+        provider_id=d.get("provider_id"),
+        credential_type=cast(AgentCredentialType | None, d.get("credential_type")),
+        credential_id=d.get("credential_id"),
+        wire_protocol=cast(WireProtocol | None, d.get("wire_protocol")),
+        state_namespace=d.get("state_namespace"),
         engine_thread_id=d.get("engine_thread_id"),
         account_ref=d.get("account_ref"),
         permission_mode=_parse_permission_mode(d.get("permission_mode")),
@@ -82,8 +93,14 @@ class SessionMetaStore:
         title: str = "",
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
+        source_kind: AgentSourceKind = "direct",
         engine_kind: str = "claude_code",
         connection_id: int | None = None,
+        provider_id: str | None = None,
+        credential_type: AgentCredentialType | None = None,
+        credential_id: int | None = None,
+        wire_protocol: WireProtocol | None = None,
+        state_namespace: str | None = None,
         engine_thread_id: str | None = None,
         account_ref: str | None = None,
         permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE,
@@ -99,8 +116,14 @@ class SessionMetaStore:
                 title=title,
                 fork_parent_session_id=fork_parent_session_id,
                 fork_anchor_uuid=fork_anchor_uuid,
+                source_kind=source_kind,
                 engine_kind=engine_kind,
                 connection_id=connection_id,
+                provider_id=provider_id,
+                credential_type=credential_type,
+                credential_id=credential_id,
+                wire_protocol=wire_protocol,
+                state_namespace=state_namespace,
                 engine_thread_id=engine_thread_id,
                 account_ref=account_ref,
                 permission_mode=permission_mode,
@@ -152,6 +175,7 @@ class SessionMetaStore:
         engine_thread_id: str | None = None,
         account_ref: str | None = None,
         engine_kind: str | None = None,
+        permission_mode: PermissionMode | None = None,
     ) -> bool:
         async with self._session_factory() as session:
             repo = SessionRepository(session)
@@ -160,15 +184,22 @@ class SessionMetaStore:
                 engine_thread_id=engine_thread_id,
                 account_ref=account_ref,
                 engine_kind=engine_kind,
+                permission_mode=permission_mode,
             )
 
     async def update_config(
         self,
         session_id: str,
         *,
-        connection_id: int | None,
-        model: str | None,
-        reasoning_effort: ReasoningEffort | None,
+        source_kind: AgentSourceKind = "direct",
+        connection_id: int | None = None,
+        provider_id: str | None = None,
+        credential_type: AgentCredentialType | None = None,
+        credential_id: int | None = None,
+        wire_protocol: WireProtocol | None = None,
+        state_namespace: str | None = None,
+        model: str | None = None,
+        reasoning_effort: ReasoningEffort | None = None,
         permission_mode: PermissionMode | None = None,
         engine_kind: str | None = None,
         account_ref: str | None = None,
@@ -182,7 +213,13 @@ class SessionMetaStore:
             repo = SessionRepository(session)
             updated = await repo.update_config(
                 session_id,
+                source_kind=source_kind,
                 connection_id=connection_id,
+                provider_id=provider_id,
+                credential_type=credential_type,
+                credential_id=credential_id,
+                wire_protocol=wire_protocol,
+                state_namespace=state_namespace,
                 model=model,
                 reasoning_effort=reasoning_effort,
                 permission_mode=permission_mode,
@@ -211,7 +248,7 @@ class SessionMetaStore:
         session_id: str,
         snapshot: ContextUsageSnapshot | None,
     ) -> bool:
-        payload = snapshot.model_dump_json() if snapshot is not None else None
+        payload = snapshot.model_dump(mode="json") if snapshot is not None else None
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             return await repo.update_context_usage(session_id, payload)

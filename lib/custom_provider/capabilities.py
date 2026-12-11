@@ -13,8 +13,6 @@ ComfyUI 端点的能力只来自节点绑定，不读条目（docs/adr/0082、01
 视频的模型事实键名与通道事实不重叠，这里跳过它们；图片的参考图上限共用同名键。
 """
 
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from dataclasses import replace

@@ -1,7 +1,5 @@
 """剪映草稿导出的结果形态：导出前检查、登记下来的草稿与产物现状；服务、HTTP 与 Agent 工具共用。"""
 
-from __future__ import annotations
-
 from pydantic import BaseModel, ConfigDict
 
 from lib.artifacts.artifact_manifest import ArtifactStatus

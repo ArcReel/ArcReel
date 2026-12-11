@@ -1,26 +1,47 @@
-"""ClaudeCodeDriver 子进程环境：密钥隔离与 API 密钥接入的状态目录隔离。"""
+"""ClaudeCodeDriver 子进程环境白名单、QA-06 订阅隔离与统一 MCP 注入契约测试。"""
 
-from __future__ import annotations
-
+import asyncio
+import base64
+import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
+from lib.agent.pricing import UpstreamApiBinding
 from lib.db.models.agent_connection import AgentConnection
+from lib.db.models.mcp_server import McpServer
+from lib.mcp_registry.models import ResolvedMcpServer, resolve_effective_mcp_servers
 from server.agent_runtime.driver import EngineCLINotFoundError, EngineSessionSpec
 from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, ClaudeCodeSessionHandle
+from server.agent_runtime.process_env import build_third_party_mcp_env
 from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
 
 
-async def _spawned_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, connection: AgentConnection, env_overrides: dict[str, str]
-) -> dict[str, str]:
-    captured: dict[str, Any] = {}
+async def _spawned_call(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    connection: AgentConnection | None,
+    env_overrides: dict[str, str],
+    *,
+    api_binding: UpstreamApiBinding | None = None,
+    role: Literal["main", "general", "review"] = "main",
+    mcp_url: str | None = None,
+    mcp_bearer_token: str | None = None,
+    mcp_servers: tuple[ResolvedMcpServer, ...] = (),
+) -> tuple[list[str], dict[str, str], dict[str, Any] | None]:
+    captured_cmd: list[str] = []
+    captured_env: dict[str, str] = {}
+    captured_mcp_json: dict[str, Any] | None = None
 
-    async def _fake_exec(*_cmd: str, env: dict[str, str], **_kwargs: Any) -> None:
-        captured.update(env)
+    async def _fake_exec(*cmd: str, env: dict[str, str], **_kwargs: Any) -> None:
+        nonlocal captured_mcp_json
+        captured_cmd.extend(cmd)
+        captured_env.update(env)
+        if "--mcp-config" in cmd:
+            cfg_path = Path(cmd[cmd.index("--mcp-config") + 1])
+            captured_mcp_json = json.loads(await asyncio.to_thread(cfg_path.read_text, encoding="utf-8"))
         raise FileNotFoundError("claude")
 
     stub_cli_spawn(monkeypatch, _fake_exec)
@@ -30,78 +51,144 @@ async def _spawned_env(
         project_cwd=tmp_path,
         data_root=tmp_path / "data",
         user_id="default",
+        role=role,
         connection=connection,
+        api_binding=api_binding,
+        mcp_url=mcp_url,
+        mcp_bearer_token=mcp_bearer_token,
+        mcp_servers=mcp_servers,
         env_overrides=env_overrides,
     )
-    handle = ClaudeCodeSessionHandle(spec=spec, cli_path="/nonexistent/claude", limits_cache={})
+    handle = ClaudeCodeSessionHandle(spec=spec, cli_path=sys.executable, limits_cache={})
     with pytest.raises(EngineCLINotFoundError):
         await handle.start()
-    return captured
+    assert captured_cmd
+    return captured_cmd, captured_env, captured_mcp_json
 
 
-async def test_api_key_connection_never_uses_host_state_dir_and_strips_host_secrets(
+async def test_api_key_connection_uses_allowlist_and_managed_state_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     host_claude = tmp_path / "host-home" / ".claude"
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(host_claude))
+    monkeypatch.setenv("AUTH_PASSWORD", "super-secret-admin-pass")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://user:pass@db/arcreel")
     monkeypatch.setenv("AUTH_TOKEN_SECRET", "jwt-signing-secret")
     monkeypatch.setenv("SOME_SERVICE_ACCESS_TOKEN", "svc-token")
-    monkeypatch.setenv("ARCREEL_HARMLESS_FLAG", "kept")
-    connection = AgentConnection(
-        id=7,
-        display_name="Anthropic",
-        auth_mode="api_key",
-        protocol="anthropic",
+    monkeypatch.setenv("ARK_API_KEY", "media-ark-secret")
+    monkeypatch.setenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+    monkeypatch.setenv("UNKNOWN_HOST_LEAK", "must-not-inherit")
+    monkeypatch.setenv("LANG", "zh_CN.UTF-8")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+    binding = UpstreamApiBinding(
+        provider_id="anthropic",
+        credential_type="builtin",
+        credential_id=7,
+        wire_protocol="anthropic",
+        base_url="",
         api_key="sk-upstream",
-        state_dir=str(host_claude),
+        billing_mode="metered",
+        state_namespace="cred-b-7",
     )
 
-    env = await _spawned_env(
+    _, env, _ = await _spawned_call(
         monkeypatch,
         tmp_path,
-        connection,
+        None,
         {
             "ANTHROPIC_API_KEY": "sk-upstream",
             "ARCREEL_API_TOKEN": "embedded-jwt",
             "CLAUDE_CONFIG_DIR": str(host_claude),
         },
+        api_binding=binding,
     )
 
-    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "data" / "runtime" / "claude-api-state" / "7")
+    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "data" / "runtime" / "claude-api-state" / "cred-b-7")
+    assert "AUTH_PASSWORD" not in env
+    assert "DATABASE_URL" not in env
     assert "AUTH_TOKEN_SECRET" not in env
     assert "SOME_SERVICE_ACCESS_TOKEN" not in env
-    assert env["ARCREEL_HARMLESS_FLAG"] == "kept"
+    assert "ARK_API_KEY" not in env
+    assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+    assert "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" not in build_third_party_mcp_env()
+    assert "UNKNOWN_HOST_LEAK" not in env
+    assert env["LANG"] == "zh_CN.UTF-8"
+    assert env["HTTPS_PROXY"] == "http://127.0.0.1:7890"
     assert env["ANTHROPIC_API_KEY"] == "sk-upstream"
     assert env["ARCREEL_API_TOKEN"] == "embedded-jwt"
 
 
-@pytest.mark.parametrize("state_dir", [None, "~/.claude"])
-async def test_default_subscription_uses_native_login(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, state_dir: str | None
-) -> None:
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "parent-config"))
-    connection = AgentConnection(
-        id=8, display_name="Claude subscription", auth_mode="subscription", state_dir=state_dir
-    )
-
-    env = await _spawned_env(monkeypatch, tmp_path, connection, {})
-
-    assert "CLAUDE_CONFIG_DIR" not in env
-
-
-async def test_subscription_connection_keeps_its_configured_state_dir(
+async def test_main_session_injects_arcreel_and_third_party_mcp_without_plaintext_secrets_on_disk(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    connection = AgentConnection(
-        id=8,
-        display_name="Claude subscription",
-        auth_mode="subscription",
-        state_dir=str(tmp_path / "sub-state"),
+    connection = AgentConnection(id=9, display_name="Claude", auth_mode="subscription")
+    third_party = (
+        ResolvedMcpServer(
+            name="docs-http",
+            display_name="Docs",
+            transport="http",
+            enabled=True,
+            effective_scope="instance",
+            url="https://mcp.example.com/mcp",
+            headers={"Authorization": "Bearer super-secret-hdr", "X-Client": "arcreel"},
+            secret_header_keys=("Authorization",),
+        ),
+        ResolvedMcpServer(
+            name="local-tools",
+            display_name="Local Tools",
+            transport="stdio",
+            enabled=True,
+            effective_scope="project",
+            command="npx",
+            args=("-y", "some-mcp"),
+            cwd="/tools",
+            env={"TOOL_SECRET": "stdio-secret-123"},
+            secret_env_keys=("TOOL_SECRET",),
+        ),
     )
 
-    env = await _spawned_env(monkeypatch, tmp_path, connection, {})
+    cmd, env, mcp_cfg = await _spawned_call(
+        monkeypatch,
+        tmp_path,
+        connection,
+        {},
+        role="main",
+        mcp_url="http://127.0.0.1:19999/mcp",
+        mcp_bearer_token="arcreel-sess-live-token-xyz",
+        mcp_servers=third_party,
+    )
 
-    assert env["CLAUDE_CONFIG_DIR"] == str(tmp_path / "sub-state")
+    assert "--strict-mcp-config" in cmd
+    assert mcp_cfg is not None
+    raw_dump = json.dumps(mcp_cfg)
+    assert "arcreel-sess-live-token-xyz" not in raw_dump
+    assert "super-secret-hdr" not in raw_dump
+    assert "stdio-secret-123" not in raw_dump
+
+    servers = mcp_cfg["mcpServers"]
+    assert set(servers.keys()) == {"arcreel", "docs-http", "local-tools"}
+    assert servers["arcreel"]["headers"]["Authorization"] == "Bearer ${ARCREEL_SESSION_MCP_TOKEN}"
+    assert env["ARCREEL_SESSION_MCP_TOKEN"] == "arcreel-sess-live-token-xyz"
+
+    assert env[servers["docs-http"]["url"][2:-1]] == "https://mcp.example.com/mcp"
+    assert env[servers["docs-http"]["headers"]["X-Client"][2:-1]] == "arcreel"
+    assert servers["docs-http"]["headers"]["Authorization"].startswith("${ARCREEL_MCP_HDR_")
+    hdr_var = servers["docs-http"]["headers"]["Authorization"][2:-1]
+    assert env[hdr_var] == "Bearer super-secret-hdr"
+
+    assert servers["local-tools"]["command"] == sys.executable
+    assert "server.mcp.mcp_stdio_launcher" in servers["local-tools"]["args"][2]
+    launcher_args = servers["local-tools"]["args"]
+    assert launcher_args[:2] == ["-I", "-c"]
+    assert launcher_args[-2:] == ["--payload-env", "ARCREEL_MCP_STDIO_PAYLOAD_2"]
+    assert json.loads(base64.urlsafe_b64decode(env[launcher_args[-1]])) == {
+        "command": "npx",
+        "args": ["-y", "some-mcp"],
+        "cwd": "/tools",
+        "env": {"TOOL_SECRET": "stdio-secret-123"},
+    }
+    assert "/tools" not in raw_dump
+    assert "some-mcp" not in raw_dump
 
 
 @pytest.mark.parametrize("configured", ["~/.claude", "relative", "absolute"])
@@ -127,6 +214,61 @@ async def test_oauth_login_and_status_use_the_same_selected_config(
     connection = AgentConnection(id=8, auth_mode="subscription", state_dir=state_dir)
     project = tmp_path / "project"
     project.mkdir()
-    session_env = await _spawned_env(monkeypatch, project, connection, {})
+    _, session_env, _ = await _spawned_call(monkeypatch, project, connection, {})
     assert config_dirs == {"login": expected, "status": expected}
     assert session_env.get("CLAUDE_CONFIG_DIR") == expected
+
+
+def test_launch_fields_expand_only_in_the_registry_launch_view(tmp_path: Path) -> None:
+    cli = McpServer(
+        name="local",
+        transport="stdio",
+        enabled=True,
+        command="${TOOL}",
+        cwd="${DIR}",
+        args_json=["${MODE}", "${ARCREEL_API_TOKEN}", "${UNSET:-public}", "${ARCREEL_API_TOKEN:-default}"],
+    )
+    http = McpServer(name="remote", transport="http", enabled=True, url="https://${SITE}/mcp")
+    options = {"TOOL": "runner", "DIR": "/work", "MODE": "read", "SITE": "docs.example"}
+    launch, remote = resolve_effective_mcp_servers(instance_rows=[cli, http], host_env=options, data_root=tmp_path)
+    assert (launch.command, launch.cwd, launch.args, remote.url) == (
+        "runner",
+        "/work",
+        ("read", "", "public", ""),
+        "https://docs.example/mcp",
+    )
+    view, remote_view = resolve_effective_mcp_servers(
+        instance_rows=[cli, http], host_env=options, data_root=tmp_path, decrypt_secrets=False
+    )
+    assert (view.command, view.cwd, view.args, remote_view.url) == (
+        cli.command,
+        cli.cwd,
+        tuple(cli.args_json or []),
+        http.url,
+    )
+
+
+@pytest.mark.parametrize("field", ["url", "header"])
+async def test_http_service_with_unresolved_template_is_skipped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, field: str
+) -> None:
+    template = "${TEST_FIELD:-fallback}"
+    server = ResolvedMcpServer(
+        name="remote",
+        display_name=None,
+        transport="http",
+        enabled=True,
+        effective_scope="instance",
+        url="https://example.invalid/" + (template if field == "url" else ""),
+        headers={"X-Client": template if field == "header" else "test"},
+    )
+    cmd, _, config = await _spawned_call(
+        monkeypatch,
+        tmp_path,
+        AgentConnection(id=9, auth_mode="subscription"),
+        {},
+        mcp_servers=(server,),
+    )
+    assert config is not None
+    assert "--strict-mcp-config" in cmd
+    assert config["mcpServers"] == {}

@@ -5,8 +5,6 @@
 任务 id 落库等运行支持在 ArcReel 应用侧的 ``lib.backends.backend_runtime``。
 """
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -364,6 +362,9 @@ class VideoGenerationResult:
     provenance: Mapping[str, Any] | None = None
 
     warnings: tuple[Mapping[str, Any], ...] = ()
+
+    # 精确的输出秒数用于结算；duration_seconds 保留现有整数持久化契约。
+    usage_output_seconds: float | None = None
 
 
 class VideoBackend(Protocol):

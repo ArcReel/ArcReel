@@ -1,7 +1,5 @@
 """Asset ORM: 全局资产库条目。"""
 
-from __future__ import annotations
-
 from typing import Any
 
 from sqlalchemy import JSON, ForeignKey, Index, String, Text, UniqueConstraint
@@ -19,8 +17,8 @@ class GlobalImageColumns:
     三列都为空的存量行按本地文件解释。
     """
 
-    image_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    image_content_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    image_digest: Mapped[str | None] = mapped_column(String, nullable=True)
+    image_content_id: Mapped[str | None] = mapped_column(String, nullable=True)
     image_storage: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
@@ -32,14 +30,14 @@ class Asset(GlobalImageColumns, TimestampMixin, Base):
         Index("ix_asset_name", "name"),
     )
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    type: Mapped[str] = mapped_column(String(32), nullable=False)
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    type: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     voice_style: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    image_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    audio_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    source_project: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    audio_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_project: Mapped[str | None] = mapped_column(String, nullable=True)
 
 
 class AssetDerivative(GlobalImageColumns, TimestampMixin, Base):
@@ -56,8 +54,8 @@ class AssetDerivative(GlobalImageColumns, TimestampMixin, Base):
         Index("ix_asset_derivative_asset_id", "asset_id"),
     )
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    asset_id: Mapped[str] = mapped_column(String(36), ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    asset_id: Mapped[str] = mapped_column(String, ForeignKey("assets.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    image_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    image_path: Mapped[str | None] = mapped_column(Text, nullable=True)

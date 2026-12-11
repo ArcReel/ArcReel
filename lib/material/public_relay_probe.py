@@ -8,8 +8,6 @@ ArcReel 实例自身：
 - 返回结果明确区分「实例自测」与「外部供应商公网可达」。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hmac
 import json
@@ -20,8 +18,9 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Literal
 
-import httpx
+import httpx2
 
+from lib.infra.httpx_shared import default_ssl_context
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.material.external_image_supply import (
     PUBLIC_RELAY_PING_PATH,
@@ -103,12 +102,12 @@ def verify_ping_challenge(challenge: str | None) -> str | None:
 async def _fetch_limited(
     url: str,
     *,
-    http_client: httpx.AsyncClient | None,
+    http_client: httpx2.AsyncClient | None,
     max_bytes: int,
 ) -> tuple[int, bytes, bool, bool]:
     """发起禁止重定向与压缩解码的 GET 请求，按原始传输字节严格限制响应体大小。"""
 
-    async def _stream_once(client: httpx.AsyncClient) -> tuple[int, bytes, bool, bool]:
+    async def _stream_once(client: httpx2.AsyncClient) -> tuple[int, bytes, bool, bool]:
         async with client.stream(
             "GET",
             url,
@@ -131,15 +130,15 @@ async def _fetch_limited(
 
     if http_client is not None:
         return await _stream_once(http_client)
-    timeout = httpx.Timeout(PING_TIMEOUT_SECONDS, connect=PING_CONNECT_TIMEOUT_SECONDS)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as ephemeral:
+    timeout = httpx2.Timeout(PING_TIMEOUT_SECONDS, connect=PING_CONNECT_TIMEOUT_SECONDS)
+    async with httpx2.AsyncClient(timeout=timeout, follow_redirects=False, verify=default_ssl_context()) as ephemeral:
         return await _stream_once(ephemeral)
 
 
 async def probe_public_base_url(
     raw_base_url: str,
     *,
-    http_client: httpx.AsyncClient | None = None,
+    http_client: httpx2.AsyncClient | None = None,
     timeout_factory: Callable[[float], AbstractAsyncContextManager[object]] = asyncio.timeout,
 ) -> PublicBaseUrlProbeResult:
     """向管理员显式填写的公网基址发起固定验证路径自测。"""
@@ -173,7 +172,7 @@ async def probe_public_base_url(
                 error_code=type(exc).__name__,
                 error_message=redact_diagnostic_text(str(exc)),
             )
-        except httpx.TimeoutException as exc:
+        except httpx2.TimeoutException as exc:
             return PublicBaseUrlProbeResult(
                 success=False,
                 tested_url=ping_base,
@@ -181,7 +180,7 @@ async def probe_public_base_url(
                 error_code=type(exc).__name__,
                 error_message=redact_diagnostic_text(str(exc)),
             )
-        except httpx.HTTPError as exc:
+        except httpx2.HTTPError as exc:
             return PublicBaseUrlProbeResult(
                 success=False,
                 tested_url=ping_base,
@@ -227,7 +226,7 @@ async def probe_public_base_url(
 
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
+    except UnicodeDecodeError, ValueError, RecursionError:
         return PublicBaseUrlProbeResult(
             success=False,
             tested_url=ping_base,

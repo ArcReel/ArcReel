@@ -3,8 +3,6 @@
 本包不携带翻译目录：默认诊断与汇总按 code + params 输出；应用边界可注入 translator 渲染自然语言。
 """
 
-from __future__ import annotations
-
 import argparse
 import sys
 from collections.abc import Sequence

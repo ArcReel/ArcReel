@@ -7,11 +7,11 @@ import {
   buildProjectThumbnailPreview,
   ThumbnailPreviewButton,
   ThumbnailPreviewGroup,
-} from "@/components/shared/ThumbnailPreview";
+} from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
 import { formatReferenceName, normalizeAssetName, splitDerivativeReference } from "@/utils/reference-mentions";
-import type { AssetKind } from "@/types/reference-video";
+import type { AssetKind } from "@/types/generation/reference-video";
 
 export const MENTION_PICKER_DEFAULT_ID = "reference-editor-picker";
 

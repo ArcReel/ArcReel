@@ -1,7 +1,5 @@
 """数据根布局迁移入口：存量 Vertex 凭证迁移后收进数据根并照常可加载，旧位置被清空。"""
 
-from __future__ import annotations
-
 import json
 import os
 from pathlib import Path
@@ -12,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from lib.config.resolver import ConfigResolver
 from lib.config.system_config import resolve_vertex_credentials_path
 from lib.db.repositories.credential_repository import CredentialRepository
-from lib.infra.app_data_dir import reset_for_tests
+from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.data_root_layout_migration import migrate_data_root_layout
 
@@ -22,7 +20,7 @@ def deployed_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "deploy" / "projects"
     root.mkdir(parents=True)
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(root))
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore(root))
     return root
 
 

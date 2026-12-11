@@ -22,8 +22,6 @@ revision 记录的旧库），库里存着同步数据、这次启动却没能�
 凭证，重算就不再是升级前的那一份。全新安装的实例没有升级前的状态，存的是此刻的推荐。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 from collections.abc import Callable, Mapping

@@ -14,6 +14,7 @@ output_schema: lib.episode.episode_planner:DramaPlanDraft
 slots:
   content_mode: 创作类型轴值（drama / narration），用于解析命名变体片段
   source_kind: 源文类型轴值（novel / screenplay），用于解析命名变体片段
+  target_language: 项目指定的输出语言，未设置时传 null，创作内容使用源文语言
   synopsis: 故事概述；无时传 null
   genre: 题材；无时传 null
   unit_noun: 阅读单位量词（字 / 词），随源文语言
@@ -32,6 +33,7 @@ protected: false
 
 # 项目信息
 - 创作类型：{{ variant("text/episode_plan/content_mode_label", content_mode) }}
+- 标题、钩子、故事节点和下集预告的输出语言：{{ target_language or "源文语言" }}。
 {% if synopsis %}
 - 故事概述：{{ synopsis }}
 {% endif %}

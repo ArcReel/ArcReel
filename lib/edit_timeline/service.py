@@ -1,7 +1,5 @@
 """剪辑时间线命令：HTTP 与 Agent 工具共用的新建、列出与读取入口。"""
 
-from __future__ import annotations
-
 import asyncio
 import secrets
 from collections.abc import Sequence

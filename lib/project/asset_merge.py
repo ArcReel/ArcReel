@@ -17,8 +17,6 @@
 :meth:`lib.project.project_manager.ProjectManager.merge_asset` 在与重命名同一组锁内先扫描、再落盘。
 """
 
-from __future__ import annotations
-
 import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -354,7 +352,7 @@ def current_artifact_probe(project_dir: Path) -> CurrentArtifactProbe:
 
     try:
         resolver = ArtifactCurrencyResolver(project_dir)
-    except (ArtifactManifestError, OSError, ValueError):
+    except ArtifactManifestError, OSError, ValueError:
         return lambda _key, _path: False
 
     def is_current(key: ArtifactKey, artifact_path: object) -> bool:
@@ -368,7 +366,7 @@ def current_artifact_probe(project_dir: Path) -> CurrentArtifactProbe:
                 basis = resolver.resolve_basis(key)
                 return basis is None or basis.kind != uploaded_kind
             return True
-        except (ArtifactManifestError, OSError, RuntimeError, TypeError, ValueError):
+        except ArtifactManifestError, OSError, RuntimeError, TypeError, ValueError:
             return False
 
     return is_current
@@ -384,7 +382,7 @@ def speech_signature(kind: str, item: Mapping[str, Any]) -> str | None:
         if not admission.allowed:
             return None
         return build_video_speech_basis(admission.preparation).digest
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 
@@ -408,7 +406,7 @@ def grid_merge_references(
     }
     try:
         grids = TargetStatePlanner(project_dir).load_grid_records()
-    except (ArtifactManifestError, OSError, ValueError):
+    except ArtifactManifestError, OSError, ValueError:
         return set(), {}
     outdated = {
         grid.id

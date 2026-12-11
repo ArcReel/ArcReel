@@ -72,17 +72,18 @@ flowchart TB
 
 ## Agent Runtime {#agent-runtime}
 
-内嵌 Agent 由 `server/agent_runtime/` 封装 Claude Agent SDK，并与远程 MCP 共同遵循四层 Harness 分工（[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)）：
+内嵌 Agent 由 `server/agent_runtime/` 通过统一多智能体引擎驱动（`AgentEngineDriver`，覆盖 Claude Code、Codex、Pi 与共享 ACP [含 Antigravity 与自定义本地 ACP]）执行，并与远程 `/mcp` 共同遵循四层 Harness 分工（[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)、[ADR 0135](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)）：
 
 | 职责 | 入口 |
 | --- | --- |
-| 读写项目、提交任务、版本恢复与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌 Agent 与远程 MCP 从同一份声明注册工具。 [ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md) |
+| 读写项目、提交任务、记忆检索与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌会话级回环 MCP（`server/mcp/session_mcp.py`）与外部 `/mcp` 从同一份声明注册工具，长任务双宿主一律异步提交并返回批次句柄。[ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md)、[ADR 0136](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md) |
 | 权威项目状态、准入与宿主无关下一步 | `get_workflow_plan`（`lib/workflow/`）产出结构化步骤、准入与 `next_action`，不硬编码宿主专属子智能体。 |
-| 创作方法、编排配方与视觉审阅 rubric | `agent_runtime_profile/.claude/skills/` 统一维护单源共享技能（含统一 `video-workflow/SKILL.md` 及各专项技能与审阅参考），并经工作流镜像至公开 `ArcReel/skills` 供外部 Agent 复用。 |
-| 审阅图片与视频素材（只读隔离） | `agent_runtime_profile/.claude/agents/` 仅保留 `review-images` 与 `review-footage` 两个极薄只读视觉评审子智能体，受代码级工具白名单保护并将图像/联系表隔离在子上下文内。 |
-| 串行处理会话操作 | `server/agent_runtime/session_actor.py` 独占会话的 SDK client，通过命令队列串行处理对话、打断与断开操作。 [ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
+| 创作方法、编排配方与视觉审阅 rubric | `agent_runtime_profile/.agents/skills/` 统一维护单源共享技能（含统一 `video-workflow/SKILL.md` 及各专项技能与审阅参考），并经工作流镜像至公开 `ArcReel/skills` 供外部 Agent 复用。 |
+| 跨引擎单层托管编排与只读视觉评审 | 回环 MCP 内置 `delegate_task`（`server/agent_runtime/delegation.py`），`role="review"` 由服务端签发只读 MCP 令牌子集且不挂载第三方 MCP，将高清图与视频联系表隔离在子上下文内。 |
+| 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
+| 双作用域 LLM Wiki 记忆 | 项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）以纯 Markdown（`index.md`、`log.md`、主题页）为真相源，经可移植表 `agent_memory_search_docs` 在 SQLite 与 PostgreSQL 上提供一致检索。[ADR 0137](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0137-dual-scope-llm-wiki-agent-memory.md) |
 
-`agent_runtime_profile/` 统一管理共享 Skill、只读评审子智能体以及极薄的内嵌宿主壳 `CLAUDE.*.md`（涵盖本地路径/沙箱约定与主 Agent 上下文管理分工）。`lib/agent/profile_manifest.py` 按 [ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md) 将配置三方同步到具体项目中并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
+`agent_runtime_profile/` 统一管理共享 Skill 与极薄的内嵌宿主壳 `AGENTS.{drama,narration,ad}.md`。`lib/agent/profile_manifest.py` 按 [ADR 0128](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0128-project-agent-profile-three-way-sync.md) 将配置三方同步到项目 `.agents/skills/` 与 `AGENTS.md`（对 Claude Code 自动建立单技能软链/NTFS 目录联接及 `@AGENTS.md` 桥接）并保留项目侧定制。若要调整随版本交付的默认创作行为，请直接从配置源修改。
 
 ## 项目数据与素材 {#project-and-asset-model}
 
@@ -121,7 +122,7 @@ flowchart TB
 | `lib/backends/` 与 `lib/custom_provider/` | 定义文本、图像、视频和音频的调用通道协议、内置与自定义调用端点描述、端点定义独立解码及设置视图。 |
 | `lib/video_runtime/` | 统一运行时层，跨内置与自定义供应商执行目标选型与单次配置读取：为文本、图像和视频产出同源的能力快照与私有装配规格，为音频产出私有装配规格，供四类媒体的预检、预估、执行以及视频任务的在途续跑共用。 |
 
-供应商模型将 API 模型名与调用端点组合起来。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频规划、预检、参考费用预估与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0049](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0049-generation-context-single-resolution.md)、[ADR 0086](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0086-video-request-facts-evaluated-once.md)、[ADR 0099](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0099-model-catalog-shared-entries-per-model.md) 与 [ADR 0104](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0104-capability-sources-split-by-dimension.md)。
+供应商模型将 API 模型名与调用端点组合起来，并由后端供应商注册表统一维护厂商分组、扁平内置通道、接入方案标签、默认 `billing_mode` 与可用 Agent 线协议路由，同时服务媒体/文本流水线与 ArcReel Agent。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频规划、预检、参考费用预估与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0049](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0049-generation-context-single-resolution.md)、[ADR 0086](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0086-video-request-facts-evaluated-once.md)、[ADR 0099](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0099-model-catalog-shared-entries-per-model.md)、[ADR 0104](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0104-capability-sources-split-by-dimension.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
 
 调用链路入口与上游文档来源见[供应商 API 索引](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs)，用户侧配置方式见[供应商与模型配置](../guide/providers.md)。
 
@@ -133,7 +134,7 @@ flowchart TB
 
 ### 用量和费用 {#usage-and-cost}
 
-调用通道按供应商的实际请求报告用量。`lib/billing/` 根据模型目录的价目表计算费用，完成调用时将费用与用量记入账本，历史费用以当时的记录为准。无法确定价格的用量会标记为未定价，不同币种分别统计。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md) 与 [ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)。
+调用通道与多引擎 Agent 驱动按实际请求报告用量。`lib/billing/` 根据模型目录的价目表与冻结的 `billing_mode`（`metered` / `subscription`）、倍率与条目绑定计算费用：媒体与文本流水线在 `start_call` 创建调用记录时冻结快照；Agent 会话在启动/冷恢复、切换配置或空闲时因凭证变更（密钥、地址或 `billing_mode`）重建句柄时冻结快照，驻留会话在凭证指纹未变时继续沿用原快照。按量调用按目录单价乘以对应倍率计入现金参考花费汇总（倍率乘积为 `0` 时直接记 `0`，非零倍率下无法确定价格时标记为「未定价」）；订阅调用现金列记为空，按目录原价（固定倍率 `1`）推算 `api_equivalent_cost` 在套餐平面单独汇总，永不标记「未定价」。不同币种分别统计，历史费用以当时的记录为准。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md)、[ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)、[ADR 0102](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0102-agent-cost-computed-per-request-from-tokens.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
 
 ## 剪辑、成片与导出 {#video-composition-and-export}
 
@@ -143,11 +144,11 @@ flowchart TB
 
 Agent 可用 `inspect_images` 和 `inspect_video_units` 只读审阅选定的素材版本。视频联系表和机器检测信号供审阅参考。
 
-## 访问控制与沙箱 {#sandbox-and-security}
+## 访问控制与信任边界 {#sandbox-and-security}
 
 工作台以用户名与密码登录并取得 JWT。外部 Agent 使用可撤销的 `arc-` 访问令牌，通过 `/mcp` 调用工具。创建时返回完整令牌，服务端保存其哈希。设置页提供指向当前实例 `/agent-installation-guide.md` 的接入指引。参见 [ADR 0065](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0065-remote-mcp-trusts-existing-api-keys.md)。
 
-`server/agent_runtime/agent_access_policy.py` 统一定义内嵌 Agent 的访问策略，投影到操作系统沙箱和 SDK 工具钩子。Linux 与 macOS 在沙箱不可用时拒绝启动，Windows 原生环境用 Bash 命令前缀白名单降级。安全保证与限制见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)与[部署与运维](../ops/deployment.md)。
+内嵌会话采用四级有序权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，引擎不支持 `approval-required` 时 fail-closed 拒启动）、受控子进程环境隔离（禁止媒体供应商密钥进入进程环境与第三方 MCP 子进程）、显式 CLI 路径 `realpath` 守卫（禁止指向项目目录或 `managed-cli` 之外的数据目录）以及服务端只读评审 MCP 令牌隔离。安全保证与已知边界见 [ADR 0003](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0003-agent-project-json-edits-via-tools.md)、[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)与[部署与运维](../ops/deployment.md)。
 
 ## 扩展入口 {#related-docs}
 

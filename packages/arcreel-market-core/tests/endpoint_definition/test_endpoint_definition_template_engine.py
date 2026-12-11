@@ -1,7 +1,5 @@
 """声明式端点请求模板渲染。"""
 
-from __future__ import annotations
-
 import pytest
 
 from arcreel_market_core.endpoint_definition import (

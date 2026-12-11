@@ -1,7 +1,5 @@
 """统一日志配置。"""
 
-from __future__ import annotations
-
 import contextlib
 import logging
 import os
@@ -10,7 +8,7 @@ from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, is_project_dir
 from lib.infra.env_init import PROJECT_ROOT
@@ -23,7 +21,7 @@ from lib.infra.logging_utils import (
 _HANDLER_ATTR = "_arcreel_logging"
 _FILE_HANDLER_ATTR = "_arcreel_file_logging"
 _DISABLED_TRUTHY = frozenset({"1", "true", "yes"})
-_REDACTED_LOGGERS = ("httpx", "httpcore", "urllib3", "boto3", "botocore", "s3transfer")
+_REDACTED_LOGGERS = ("httpx2", "httpcore2", "mcp", "urllib3", "boto3", "botocore", "s3transfer")
 
 
 def _redact_default_log_text(value: str) -> str:
@@ -31,7 +29,7 @@ def _redact_default_log_text(value: str) -> str:
 
 
 def _sanitize_log_arg(arg: object, *, aggressive: bool) -> object:
-    if isinstance(arg, httpx.URL):
+    if isinstance(arg, httpx2.URL):
         return arg.copy_with(query=None) if arg.query else arg
     if isinstance(arg, str):
         return redact_diagnostic_text(arg) if aggressive else _redact_default_log_text(arg)

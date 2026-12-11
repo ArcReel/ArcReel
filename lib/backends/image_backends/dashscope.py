@@ -2,22 +2,21 @@
 
 同步端点走原生 ``multimodal-generation/generation``，T2I 与 I2I 共用同一请求体，只差 content 是否含
 image 元素；覆盖 qwen-image-2.0 融合系列、qwen-image-edit 编辑系列与 wan2.7-image 系列。
-异步 Vidu 端点走原生 ``image-generation/generation``（带 ``X-DashScope-Async: enable``）与
-``GET /tasks/{task_id}`` 轮询，支持文生图、参考生图与图片编辑（最多 14 张外部 URL 参考图）。
+异步 Vidu 与可灵端点走原生 ``image-generation/generation``（带 ``X-DashScope-Async: enable``）与
+``GET /tasks/{task_id}`` 轮询，各端点分别声明参考图与参数契约。
 schema 依据 docs/api-docs/providers/dashscope.md 所列一手官方文档。
 """
-
-from __future__ import annotations
 
 import asyncio
 import logging
 from pathlib import Path
 from typing import ClassVar
 
-import httpx
+import httpx2
 from PIL import Image
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
+from arcreel_market_core.dashscope_image_contract import KLING_IMAGE_CONTRACT, VIDU_IMAGE_CONTRACT, AsyncImageContract
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import (
     SYNC_SUBMIT_TIMEOUT_SECONDS,
@@ -28,9 +27,6 @@ from lib.backends.backend_runtime import (
     with_artifact_retry,
 )
 from lib.backends.dashscope_shared import (
-    DASHSCOPE_URL_IMAGE_EXTENSIONS,
-    DASHSCOPE_URL_IMAGE_FORMATS,
-    DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
     dashscope_failure_reason,
     dashscope_headers,
     dashscope_native_base_url,
@@ -73,7 +69,6 @@ DEFAULT_MODEL = "qwen-image-2.1-pro"
 
 _IMAGE_ENDPOINT = "/services/aigc/multimodal-generation/generation"
 ASYNC_IMAGE_ENDPOINT = "/services/aigc/image-generation/generation"
-VIDU_IMAGE_ENDPOINT_KEY = "dashscope-vidu-image"
 
 _DEFAULT_WAN_BUDGET = "2K"
 _DEFAULT_SHORT_FUSION = 2048
@@ -86,57 +81,34 @@ _EDIT_MAX_LONG_EDGE = 2048
 _DASHSCOPE_MAX_RATIO = 8.0
 _EDIT_MAX_RATIO = 4.0
 
-_VIDU_DEFAULT_MODEL = "vidu/viduq3.1-fast_reference2image"
-_VIDU_DEFAULT_RESOLUTION = "1K"
-_VIDU_DEFAULT_ASPECT_RATIO = "auto"
-_VIDU_SUPPORTED_ASPECT_RATIOS: tuple[str, ...] = (
-    "auto",
-    "1:1",
-    "2:3",
-    "3:2",
-    "3:4",
-    "4:3",
-    "4:5",
-    "5:4",
-    "9:16",
-    "16:9",
-    "21:9",
-    "1:4",
-    "4:1",
-    "1:8",
-    "8:1",
-)
-_VIDU_SUPPORTED_ASPECT_RATIOS_TEXT = ", ".join(_VIDU_SUPPORTED_ASPECT_RATIOS)
-_VIDU_MAX_REFERENCE_IMAGES = 14
-_VIDU_MAX_TOTAL_REFERENCE_BYTES = 50 * 1024 * 1024
-_VIDU_MAX_INPUT_ASPECT_RATIO = 4
-_VIDU_POLL_INTERVAL_SECONDS = 5.0
-_VIDU_POLL_MAX_WAIT_SECONDS = 600.0
+_ASYNC_POLL_INTERVAL_SECONDS = 5.0
+_ASYNC_POLL_MAX_WAIT_SECONDS = 600.0
 
 
-def _sent_vidu_resolution(image_size: str | None) -> str:
-    """规范化下发的 Vidu 分辨率档位，未指定时缺省取 1K（合法档位集合由模型目录持有）。"""
-    raw = (image_size or "").strip()
-    return raw.upper() if raw else _VIDU_DEFAULT_RESOLUTION
+def _sent_async_resolution(image_size: str | None, contract: AsyncImageContract, model: str) -> str:
+    raw = (image_size or "").strip() or contract.default_resolution
+    value = raw.lower() if contract.lowercase_resolution else raw.upper()
+    if contract.resolutions and value not in contract.resolutions:
+        raise ImageCapabilityError(
+            "image_resolution_not_supported", model=model, resolution=raw, supported=", ".join(contract.resolutions)
+        )
+    return value
 
 
-def _resolve_vidu_aspect_ratio(aspect_ratio: str | None, model: str) -> str:
-    """规范化并校验 Vidu 图片画幅比例：缺省取 auto，仅接受官方枚举。"""
-    raw = (aspect_ratio or "").strip()
-    if not raw:
-        return _VIDU_DEFAULT_ASPECT_RATIO
+def _resolve_async_aspect_ratio(aspect_ratio: str | None, model: str, contract: AsyncImageContract) -> str:
+    raw = (aspect_ratio or "").strip() or "auto"
     normalized = raw.lower()
-    if normalized not in _VIDU_SUPPORTED_ASPECT_RATIOS:
+    if normalized not in contract.aspect_ratios:
         raise ImageCapabilityError(
             "image_aspect_ratio_not_supported",
             model=model,
             aspect_ratio=raw,
-            supported=_VIDU_SUPPORTED_ASPECT_RATIOS_TEXT,
+            supported=", ".join(contract.aspect_ratios),
         )
     return normalized
 
 
-def _extract_vidu_image_count(payload: dict) -> int | None:
+def _extract_async_image_count(payload: dict) -> int | None:
     usage = payload.get("usage")
     if not isinstance(usage, dict):
         return None
@@ -146,7 +118,7 @@ def _extract_vidu_image_count(payload: dict) -> int | None:
     return raw
 
 
-def _extract_vidu_resolution_tier(payload: dict) -> str | None:
+def _extract_async_resolution_tier(payload: dict) -> str | None:
     usage = payload.get("usage")
     if not isinstance(usage, dict):
         return None
@@ -221,8 +193,8 @@ class DashScopeImageBackend(UrlImageInputMixin):
     async def reference_image_limit(self) -> int | None:
         return self.CHANNEL_REFERENCE_LIMIT
 
-    @staticmethod
-    def estimate_usage(facts: ImageRequestFacts) -> Usage:
+    @classmethod
+    def estimate_usage(cls, facts: ImageRequestFacts) -> Usage:
         """预估只报张数：百炼图片按张统一价，尺寸不影响费用。"""
         return per_image_usage(output_images=1, input_images=facts.reference_count)
 
@@ -361,11 +333,12 @@ class DashScopeQwenEditImageBackend(DashScopeImageBackend):
         return f"{w}*{h}"
 
 
-class DashScopeViduImageBackend(DashScopeImageBackend):
-    """百炼 Vidu 异步图像生成后端（文生图、参考生图与图片编辑；参考图须走外部 HTTP/HTTPS URL，硬上限 14 张）。"""
+class DashScopeAsyncImageBackend(DashScopeImageBackend):
+    """百炼异步图片执行流程；参数与输入约束由端点契约提供。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
-    CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _VIDU_MAX_REFERENCE_IMAGES
+    CONTRACT: ClassVar[AsyncImageContract] = VIDU_IMAGE_CONTRACT
+    CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = VIDU_IMAGE_CONTRACT.max_references
     CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
     URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
     REQUIRED_URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
@@ -382,7 +355,7 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
     ) -> None:
         super().__init__(
             api_key=api_key,
-            model=model or _VIDU_DEFAULT_MODEL,
+            model=model or self.CONTRACT.default_model,
             base_url=base_url,
             wan3_base_url=wan3_base_url,
             http_timeout=http_timeout,
@@ -396,20 +369,20 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             return self._wan3_base_url
         return self._base_url
 
-    @staticmethod
-    def estimate_usage(facts: ImageRequestFacts) -> Usage:
+    @classmethod
+    def estimate_usage(cls, facts: ImageRequestFacts) -> Usage:
         """按实际发送的分辨率档位与参考图张数预估；非法画幅比例或超限参考图保持未定价。"""
-        resolution = _sent_vidu_resolution(facts.image_size)
         try:
-            _resolve_vidu_aspect_ratio(facts.aspect_ratio, facts.model)
+            resolution = _sent_async_resolution(facts.image_size, cls.CONTRACT, facts.model)
+            _resolve_async_aspect_ratio(facts.aspect_ratio, facts.model, cls.CONTRACT)
         except ImageCapabilityError:
             return Usage()
-        if facts.reference_count is not None and facts.reference_count > _VIDU_MAX_REFERENCE_IMAGES:
+        if facts.reference_count is not None and facts.reference_count > cls.CONTRACT.max_references:
             return Usage()
         return per_image_usage(
             output_images=1,
             input_images=facts.reference_count,
-            dimensions={"resolution": resolution},
+            dimensions={"resolution": resolution.upper()},
         )
 
     def _validate_reference_constraints(self, paths: list[Path]) -> None:
@@ -418,13 +391,14 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             name = reference_image_name(path)
             if not path.is_file():
                 extension, size_bytes = external_image_extension_and_size(path)
-                if extension and extension not in DASHSCOPE_URL_IMAGE_EXTENSIONS:
+                if extension and extension not in self.CONTRACT.image_extensions:
                     raise ImageCapabilityError(
                         "image_reference_image_format_unsupported",
                         model=self._model,
                         name=name,
-                        supported=DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
+                        supported=", ".join(self.CONTRACT.image_formats),
                     )
+                self._validate_image_bytes(size_bytes or 0)
                 total_bytes += size_bytes or 0
                 continue
             try:
@@ -434,32 +408,47 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             if metadata is None:
                 continue
             fmt, width, height, size_bytes = metadata
-            if fmt not in DASHSCOPE_URL_IMAGE_FORMATS:
+            if fmt not in self.CONTRACT.image_formats:
                 raise ImageCapabilityError(
                     "image_reference_image_format_unsupported",
                     model=self._model,
                     name=name,
-                    supported=DASHSCOPE_URL_IMAGE_SUPPORTED_TEXT,
+                    supported=", ".join(self.CONTRACT.image_formats),
                 )
             if (
                 width <= 0
                 or height <= 0
-                or width > _VIDU_MAX_INPUT_ASPECT_RATIO * height
-                or (height > _VIDU_MAX_INPUT_ASPECT_RATIO * width)
+                or width > self.CONTRACT.max_input_ratio * height
+                or (height > self.CONTRACT.max_input_ratio * width)
             ):
                 raise ImageCapabilityError(
                     "image_reference_image_aspect_ratio_out_of_range",
                     model=self._model,
                     name=name,
-                    min_ratio="1:4",
-                    max_ratio="4:1",
+                    min_ratio=f"1:{self.CONTRACT.max_input_ratio:g}",
+                    max_ratio=f"{self.CONTRACT.max_input_ratio:g}:1",
                 )
+            if min(width, height) < self.CONTRACT.min_input_edge:
+                raise ImageCapabilityError(
+                    "image_reference_image_too_small",
+                    model=self._model,
+                    name=name,
+                    min_edge=self.CONTRACT.min_input_edge,
+                )
+            self._validate_image_bytes(size_bytes)
             total_bytes += size_bytes
-        if total_bytes > _VIDU_MAX_TOTAL_REFERENCE_BYTES:
+        if self.CONTRACT.max_total_bytes is not None and total_bytes > self.CONTRACT.max_total_bytes:
             raise ImageCapabilityError(
                 "image_reference_images_total_size_exceeded",
                 model=self._model,
-                max_mb=_VIDU_MAX_TOTAL_REFERENCE_BYTES // (1024 * 1024),
+                max_mb=self.CONTRACT.max_total_bytes // (1024 * 1024),
+            )
+
+    def _validate_image_bytes(self, size_bytes: int) -> None:
+        limit = self.CONTRACT.max_image_bytes
+        if limit is not None and size_bytes > limit:
+            raise ImageCapabilityError(
+                "image_reference_image_size_exceeded", model=self._model, max_mb=limit // (1024 * 1024)
             )
 
     def _build_async_payload(
@@ -479,7 +468,7 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             "n": 1,
             "watermark": False,
         }
-        if request.seed is not None:
+        if self.CONTRACT.send_seed and request.seed is not None:
             parameters["seed"] = request.seed
 
         return {
@@ -488,7 +477,7 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             "parameters": parameters,
         }
 
-    async def _create_task(self, client: httpx.AsyncClient, payload: dict) -> str:
+    async def _create_task(self, client: httpx2.AsyncClient, payload: dict) -> str:
         resp = await submit_post(
             lambda: client.post(
                 f"{self._request_base_url}{ASYNC_IMAGE_ENDPOINT}",
@@ -499,7 +488,7 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
         )
         return extract_task_id(resp.json())
 
-    async def _poll_once(self, client: httpx.AsyncClient, task_id: str) -> dict:
+    async def _poll_once(self, client: httpx2.AsyncClient, task_id: str) -> dict:
         resp = await client.get(
             f"{self._request_base_url}/tasks/{task_id}",
             headers=dashscope_headers(self._api_key),
@@ -508,15 +497,15 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
         return resp.json()
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        resolution = _sent_vidu_resolution(request.image_size)
-        aspect_ratio = _resolve_vidu_aspect_ratio(request.aspect_ratio, self._model)
+        resolution = _sent_async_resolution(request.image_size, self.CONTRACT, self._model)
+        aspect_ratio = _resolve_async_aspect_ratio(request.aspect_ratio, self._model, self.CONTRACT)
         refs = request.reference_images
-        if len(refs) > _VIDU_MAX_REFERENCE_IMAGES:
+        if len(refs) > self.CONTRACT.max_references:
             raise ImageCapabilityError(
                 "image_reference_images_exceeded",
-                names=excess_image_names(_VIDU_MAX_REFERENCE_IMAGES, len(refs), (ref.path for ref in refs)),
+                names=excess_image_names(self.CONTRACT.max_references, len(refs), (ref.path for ref in refs)),
                 model=self._model,
-                limit=_VIDU_MAX_REFERENCE_IMAGES,
+                limit=self.CONTRACT.max_references,
                 count=len(refs),
             )
         ref_paths = [Path(ref.path) for ref in refs]
@@ -555,8 +544,8 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
                     poll_fn=poll_once,
                     is_done=is_dashscope_terminal,
                     is_failed=dashscope_failure_reason,
-                    poll_interval=_VIDU_POLL_INTERVAL_SECONDS,
-                    max_wait=_VIDU_POLL_MAX_WAIT_SECONDS,
+                    poll_interval=_ASYNC_POLL_INTERVAL_SECONDS,
+                    max_wait=_ASYNC_POLL_MAX_WAIT_SECONDS,
                     retry_if=should_retry_poll,
                     label="DashScope 图像",
                     on_progress=lambda v, elapsed: logger.info(
@@ -582,8 +571,8 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             )
             logger.info("DashScope 异步图像下载完成: %s", request.output_path)
 
-        output_images = _extract_vidu_image_count(final) or 1
-        billed_resolution = _extract_vidu_resolution_tier(final) or resolution
+        output_images = _extract_async_image_count(final) or 1
+        billed_resolution = _extract_async_resolution_tier(final) or resolution
         return ImageGenerationResult(
             image_path=request.output_path,
             provider=PROVIDER_DASHSCOPE,
@@ -591,10 +580,37 @@ class DashScopeViduImageBackend(DashScopeImageBackend):
             image_uri=url,
             usage=per_image_usage(
                 output_images=output_images,
-                input_images=len(ref_paths),
-                dimensions={"resolution": billed_resolution},
+                input_images=_extract_input_image_count(final, len(ref_paths))
+                if self.CONTRACT.report_input_count
+                else len(ref_paths),
+                dimensions={"resolution": billed_resolution.upper()},
             ),
         )
+
+
+class DashScopeViduImageBackend(DashScopeAsyncImageBackend):
+    """百炼 Vidu 异步图片端点。"""
+
+
+class DashScopeKlingImageBackend(DashScopeAsyncImageBackend):
+    """百炼可灵普通单图端点；不启用组图与长图语义。"""
+
+    CONTRACT = KLING_IMAGE_CONTRACT
+    CHANNEL_REFERENCE_LIMIT = KLING_IMAGE_CONTRACT.max_references
+
+
+DASHSCOPE_ASYNC_IMAGE_BACKENDS = {
+    "dashscope-vidu-image": DashScopeViduImageBackend,
+    "dashscope-kling-image": DashScopeKlingImageBackend,
+}
+
+
+def _extract_input_image_count(payload: dict, fallback: int) -> int:
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        return fallback
+    count = usage.get("input_image_count")
+    return count if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else fallback
 
 
 DASHSCOPE_IMAGE_BACKENDS = {

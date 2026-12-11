@@ -1,7 +1,5 @@
 """消息改写编排集成测试：基于 FakeEngineDriver + 真实 SQLite + EventLogStore 的改写、幂等与归档拒写。"""
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
 
@@ -46,12 +44,9 @@ async def test_rewrite_branches_and_dispatches_and_is_idempotent(tmp_path: Path,
         async with file_db_factory() as db:
             conn = await AgentConnectionRepository(db).create(
                 display_name="Primary",
-                auth_mode="api_key",
-                billing_mode="metered",
-                protocol="anthropic",
+                auth_mode="oauth",
+                billing_mode="subscription",
                 engine_kind="claude_code",
-                base_url="https://api.anthropic.com",
-                api_key="sk-test",
                 model="claude-sonnet-4-6",
             )
             await AgentConnectionRepository(db).set_active(conn.id)

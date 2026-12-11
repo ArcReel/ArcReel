@@ -1,17 +1,15 @@
 """Tests for lib.infra.app_data_dir env resolution."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pytest
 
 
 def _import_fresh():
-    """Re-import the module fresh — `@functools.cache` traps env values."""
-    from lib.infra.app_data_dir import app_data_dir, reset_for_tests
+    """Return a fresh lifecycle-owned AppDataDirStore resolver."""
+    from lib.infra.app_data_dir import AppDataDirStore, app_data_dir, set_app_data_dir_store
 
-    reset_for_tests()
+    set_app_data_dir_store(AppDataDirStore())
     return app_data_dir
 
 

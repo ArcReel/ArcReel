@@ -1,7 +1,5 @@
 """清单文件与数据文件：哈希与数据集版本对上才读入。"""
 
-from __future__ import annotations
-
 import json
 
 import pytest

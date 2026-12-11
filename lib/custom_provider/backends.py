@@ -3,8 +3,6 @@
 将已有后端（OpenAI/Gemini 等）包装为自定义供应商，覆盖 name 和 model 属性。
 """
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 from copy import copy
 from dataclasses import replace

@@ -1,7 +1,5 @@
 """从全局资产库应用到项目的用例共享的库资产构造与资产图时效读取。"""
 
-from __future__ import annotations
-
 from fastapi.testclient import TestClient
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver

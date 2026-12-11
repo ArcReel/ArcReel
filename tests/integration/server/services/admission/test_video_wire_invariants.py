@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import httpx
+import httpx2
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -237,7 +237,9 @@ async def test_reference_video_quote_and_admission_match_submit(
                 )
 
         with capture_http() as router:
-            submit = router.post("https://api.vidu.com/reference2video").mock(return_value=httpx.Response(200, json={}))
+            submit = router.post("https://api.vidu.com/reference2video").mock(
+                return_value=httpx2.Response(200, json={})
+            )
             if count > limit:
                 with pytest.raises(VideoCapabilityError) as error:
                     await generate()

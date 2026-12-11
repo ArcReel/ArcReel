@@ -8,8 +8,6 @@
 4. 已整合/取代的旧工具名不再出现在 ``ARCREEL_MCP_TOOL_IDS`` 中（零兼容别名层）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 from dataclasses import replace
@@ -38,19 +36,15 @@ from lib.script.reference_video.execution_checkpoint import (
 from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.generation_batches import RETRY_TASK_DOWNLOAD
 from server.agent_toolset.media_generation import GET_ASSET_SHEET_STATUS
-from server.agent_toolset.orientation import GET_PROMPT_PREVIEW
 from server.agent_toolset.remote import remote_tool
-from server.agent_toolset.resource_versions import LIST_RESOURCE_VERSIONS, RESTORE_RESOURCE_VERSION
-from server.agent_toolset.toolset import ARCREEL_MCP_TOOL_IDS
 from server.services.project.workflow_planner import WorkflowPlanner
-from server.services.tasks.worker_runtime import get_active_generation_worker, register_active_generation_worker
-from server.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenGrant, build_session_mcp_server
-from server.tool_runtime import CallerContext, ProjectScope, Services
+from server.services.runtime import CallerContext, ProjectScope, Services
+from tests.integration.server.agent_tool_support import session_mcp_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
-def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str) -> str:
+def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str) -> dict[str, Any]:
     visual = ArtifactBasis.build(
         "artifact-visual/video-storyboard",
         kind_version=1,
@@ -111,7 +105,7 @@ def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str)
             ),
         ),
         reference_audio_targets=None,
-    ).to_json()
+    ).to_dict()
 
 
 async def _seed_task(
@@ -439,38 +433,22 @@ async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hos
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
 
     try:
-        emb_server = build_session_mcp_server(
-            declarations=(RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
-            services_factory=lambda _g: services,
-        )
-        grant = SessionMCPTokenGrant(
-            token_hash="test",
-            session_id="sess-test",
-            project_name=scope.project_name,
-            data_root=scope.data_root,
-            user_id=DEFAULT_USER_ID,
-            role="main",
-        )
-        call_handler = emb_server.request_handlers[types.CallToolRequest]
 
         async def call_embedded(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-            token = _CURRENT_SESSION_GRANT.set(grant)
-            try:
-                result = await call_handler(
-                    types.CallToolRequest(
-                        method="tools/call",
-                        params=types.CallToolRequestParams(name=name, arguments=args),
-                    )
-                )
-            finally:
-                _CURRENT_SESSION_GRANT.reset(token)
-            root = result.root
+            async with session_mcp_client(
+                project_name=scope.project_name,
+                data_root=scope.data_root,
+                user_id=DEFAULT_USER_ID,
+                declarations=(RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
+                services_factory=lambda _g: services,
+            ) as client:
+                root = await client.call_tool(name, args)
             assert isinstance(root, types.CallToolResult)
-            if root.structuredContent is not None:
-                return bool(root.isError), dict(root.structuredContent)
+            if root.structured_content is not None:
+                return bool(root.is_error), dict(root.structured_content)
             payload_block = root.content[-1]
             assert isinstance(payload_block, types.TextContent)
-            return bool(root.isError), json.loads(payload_block.text)
+            return bool(root.is_error), json.loads(payload_block.text)
 
         remote_retry = remote_tool(
             RETRY_TASK_DOWNLOAD,
@@ -488,81 +466,16 @@ async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hos
         emb_retry_err, emb_retry_payload = await call_embedded("retry_task_download", {"task_id": "task-dual-cross"})
         rem_retry_res = await remote_retry.run({"project": "proj-a", "task_id": "task-dual-cross"})
         assert emb_retry_err is True
-        assert bool(rem_retry_res.isError) is True
+        assert bool(rem_retry_res.is_error) is True
         assert emb_retry_payload["problem"]["code"] == "task_not_found"
-        assert rem_retry_res.structuredContent is not None
-        assert rem_retry_res.structuredContent["problem"] == emb_retry_payload["problem"]
+        assert rem_retry_res.structured_content is not None
+        assert rem_retry_res.structured_content["problem"] == emb_retry_payload["problem"]
 
         emb_asset_err, emb_asset_payload = await call_embedded("get_asset_sheet_status", {})
         rem_asset_res = await remote_assets.run({"project": "proj-a"})
         assert emb_asset_err is False
-        assert bool(rem_asset_res.isError) is False
-        assert rem_asset_res.structuredContent == emb_asset_payload
+        assert bool(rem_asset_res.is_error) is False
+        assert rem_asset_res.structured_content == emb_asset_payload
         assert emb_asset_payload["asset_sheet_status"]["scope"] == "project"
     finally:
         await asyncio.wait_for(worker.stop(), timeout=5)
-
-
-def test_worker_runtime_registration_wires_into_services_defaults(tmp_path: Path, db_factory) -> None:
-    pm = ProjectManager(tmp_path / "data")
-    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
-    sentinel = _make_real_worker(queue, paid_create_calls=[], resumed_calls=[])
-    previous = get_active_generation_worker()
-    try:
-        register_active_generation_worker(sentinel)
-        assert Services.defaults(pm).generation_worker() is sentinel
-    finally:
-        register_active_generation_worker(previous)
-
-
-async def test_unified_prompt_preview_rejects_missing_script_for_script_item(tmp_path: Path, db_factory) -> None:
-    pm, services = _make_services(tmp_path, db_factory)
-    scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
-
-    outcome = await invoke_declaration(
-        GET_PROMPT_PREVIEW,
-        {"target_type": "script_item", "target_id": "E1S01"},
-        scope,
-        caller,
-        services,
-    )
-
-    assert outcome.problem is not None
-    assert outcome.problem.code == "invalid_request"
-    assert "script" in outcome.problem.detail
-
-
-def test_no_retired_tool_aliases_remain_in_toolset() -> None:
-    retired = {
-        "select_video_version",
-        "list_pending_assets",
-        "list_source_files",
-        "get_source_text",
-        "get_image_capabilities",
-        "get_video_capabilities",
-        "get_provider_asset_links",
-        "list_provider_library_assets",
-        "create_timeline",
-        "list_timelines",
-        "read_timeline",
-        "rename_timeline",
-        "list_revisions",
-        "restore_revision",
-        "list_bgm",
-    }
-    registered = set(ARCREEL_MCP_TOOL_IDS)
-    assert retired.isdisjoint(registered)
-    assert {
-        "get_model_capabilities",
-        "get_prompt_preview",
-        "get_asset_sheet_status",
-        "retry_task_download",
-        "list_resource_versions",
-        "restore_resource_version",
-        "query_provider_assets",
-        "get_timeline",
-        "manage_timeline",
-    } <= registered
-    assert LIST_RESOURCE_VERSIONS.name in registered
-    assert RESTORE_RESOURCE_VERSION.name in registered

@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { formatCurrencyAmount } from "@/utils/cost-format";
-import type { WorkflowAdmission } from "@/types/workflow";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
+import type { BatchAdmissionTier, WorkflowAdmission } from "@/types/workflow";
 import { ProblemList } from "./ProblemList";
 import { EpisodeItemRef } from "@/components/shared/episode-item/EpisodeItemRef";
 import { admissionUnitViews, isWithheld } from "./problem-views";
@@ -19,6 +19,17 @@ export function BatchAdmissionSummary({ admission, skippedUnitIds, className }: 
   const seconds = (value: number) => t("duration_seconds", { value });
   const tierSeconds = (value: number | null) =>
     value == null ? t("tier_unknown") : seconds(value);
+
+  function tierCost(tier: BatchAdmissionTier) {
+    if (tier.cost_amount != null && tier.cost_currency) {
+      return t("tier_cost", { cost: formatCurrencyAmount(tier.cost_currency, tier.cost_amount) });
+    }
+    if (!tier.subscription_count) return t("tier_cost_unknown");
+    if (tier.api_equivalent_amount == null || !tier.api_equivalent_currency) return t("tier_subscription");
+    return t("tier_subscription_estimate", {
+      cost: formatCurrencyAmount(tier.api_equivalent_currency, tier.api_equivalent_amount),
+    });
+  }
 
   const failing = admission.units.filter((unit) => !unit.admitted && !isWithheld(unit));
   const withheld = admission.units.filter(isWithheld);
@@ -59,9 +70,7 @@ export function BatchAdmissionSummary({ admission, skippedUnitIds, className }: 
                     {t("tier_units", { count: tier.unit_count })}
                   </span>
                   <span className="text-subtle-foreground">
-                    {tier.cost_amount != null && tier.cost_currency
-                      ? t("tier_cost", { cost: formatCurrencyAmount(tier.cost_currency, tier.cost_amount) })
-                      : t("tier_cost_unknown")}
+                    {tierCost(tier)}
                   </span>
                   {(tier.unpriced_count ?? 0) > 0 && (
                     <span className="text-subtle-foreground tabular-nums">

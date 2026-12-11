@@ -1,7 +1,5 @@
 """按模型名称预填调用端点的规则，供内置与自定义供应商共用。"""
 
-from __future__ import annotations
-
 import re
 from collections.abc import Mapping
 
@@ -90,7 +88,10 @@ def request_profile_endpoint_for_name(provider_id: str, name: str) -> str | None
     return None
 
 
+_HAPPYWAN_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])happywan(?![a-z0-9])")
 _PIXVERSE_RESOLUTION_VIDEO_PATTERN = re.compile(r"(?<![a-z0-9])pixverse[-_]?v6[-_]?max(?![a-z0-9])")
+_KLING_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
+_KLING_NAMESPACED_V4_IMAGE_PATTERN = re.compile(r"(?<![a-z0-9])kling/kling[-_]?v4[-_]?image[-_]?generation(?![a-z0-9])")
 _VIDU_RESOLUTION_PREFIX_PATTERN = re.compile(r"(?<![a-z0-9])viduq3\.1[-_]")
 _VIDU_NAMESPACED_RESOLUTION_PREFIX_PATTERN = re.compile(r"(?<![a-z0-9])vidu/viduq3\.1[-_]")
 
@@ -115,6 +116,8 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
             return "dashscope-wan-image"
         if _is_vidu_resolution_image_name(lowered):
             return "dashscope-vidu-image"
+        if _KLING_V4_IMAGE_PATTERN.search(lowered):
+            return "dashscope-kling-image"
         return "dashscope-qwen-image-edit" if "qwen-image-edit" in lowered else "dashscope-qwen-image"
     return "agnes-image-tier" if model_id.startswith("agnes-image-2.5") else "agnes-image-pixels"
 
@@ -122,6 +125,8 @@ def image_endpoint_for_name(provider_id: str, model_id: str) -> str:
 def dashscope_video_endpoint_for_name(name: str) -> str:
     """按名字预填百炼请求契约；执行时只读取已经选定的端点。"""
     normalized = name.strip().lower()
+    if _HAPPYWAN_VIDEO_PATTERN.search(normalized):
+        return "dashscope-happywan-video"
     if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(normalized):
         return "dashscope-pixverse-video"
     if re.search(r"(?<![a-z0-9])wan[-_]?3(?![a-z0-9])", normalized):
@@ -174,7 +179,12 @@ def infer_builtin_endpoint(provider_id: str, media_type: str, model_id: str) -> 
         return declared.default
     if media_type == "video" and provider_id in _GEMINI_INTERACTIONS_ENDPOINTS:
         return gemini_video_endpoint_for_name(provider_id, model_id) or declared.default
-    discovery_format = "google" if provider_id in _GEMINI_INTERACTIONS_ENDPOINTS else "openai"
+    if provider_id in _GEMINI_INTERACTIONS_ENDPOINTS:
+        discovery_format = "google"
+    elif provider_id in {"anthropic", "kimi-code"}:
+        discovery_format = "anthropic"
+    else:
+        discovery_format = "openai"
     inferred = (
         agnes_video_endpoint_for_name(model_id) if provider_id == "agnes" and media_type == "video" else None
     ) or infer_endpoint(model_id, discovery_format, media_type)
@@ -256,6 +266,8 @@ def infer_endpoint(model_id: str, discovery_format: str, media_type: str | None 
                 return _request_profile_endpoint("kling" if "kling" in token else "vidu", model_id)
             return endpoints[media_type]
     google_default, other_default = _DEFAULT_ENDPOINTS[media_type]
+    if media_type == "text" and discovery_format == "anthropic":
+        return "anthropic-messages"
     return google_default if discovery_format == "google" else other_default
 
 
@@ -319,10 +331,14 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         return dashscope_video_endpoint_for_name(model_id)
     if is_wan_family and not wan_image_variant and not wan_unsupported_modality:
         return dashscope_video_endpoint_for_name(model_id)
+    if _HAPPYWAN_VIDEO_PATTERN.search(lowered):
+        return "dashscope-happywan-video"
     if _PIXVERSE_RESOLUTION_VIDEO_PATTERN.search(lowered):
         return "dashscope-pixverse-video"
     if _is_vidu_resolution_image_name(lowered, namespaced=True):
         return "dashscope-vidu-image"
+    if _KLING_NAMESPACED_V4_IMAGE_PATTERN.search(lowered):
+        return "dashscope-kling-image"
 
     canonical = re.split(r"[/:]", lowered)[-1]
     if "hailuo" in lowered:
@@ -367,4 +383,6 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
         if _QWEN_TTS_PATTERN.search(model_id):
             return "dashscope-tts"
         return "minimax-tts" if _MINIMAX_TTS_PATTERN.fullmatch(canonical) else "openai-tts"
+    if discovery_format == "anthropic":
+        return "anthropic-messages"
     return "gemini-generate" if discovery_format == "google" else "openai-chat"

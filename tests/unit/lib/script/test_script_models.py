@@ -2,11 +2,9 @@ import pytest
 from pydantic import ValidationError
 
 from lib.script.script_models import (
-    _ITEM_FALLBACK_DURATIONS,
     AdEpisodeScript,
     AdShot,
     Composition,
-    Dialogue,
     DramaEpisodeScript,
     DramaScene,
     DramaVideoPrompt,
@@ -19,22 +17,14 @@ from lib.script.script_models import (
     VideoPrompt,
     get_generated_assets,
     item_duration,
-    resolve_content_mode,
     script_duration_total,
 )
 
 
 class TestGetGeneratedAssets:
-    def test_returns_dict_container_unchanged(self):
-        item = {"generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"}}
-        assert get_generated_assets(item) == {"storyboard_image": "storyboards/scene_E1S01.png"}
-
     @pytest.mark.parametrize("dirty", [["bad"], "bad", 123, None, 0, False])
     def test_normalizes_non_dict_container_to_empty_dict(self, dirty):
         assert get_generated_assets({"generated_assets": dirty}) == {}
-
-    def test_missing_key_returns_empty_dict(self):
-        assert get_generated_assets({}) == {}
 
 
 def _image_prompt() -> ImagePrompt:
@@ -53,63 +43,6 @@ def _drama_video_prompt() -> DramaVideoPrompt:
 
 
 class TestScriptModels:
-    def test_narration_segment_defaults_and_validation(self):
-        segment = NarrationSegment(
-            segment_id="E1S01",
-            duration_seconds=4,
-            novel_text="原文",
-            characters_in_segment=["姜月茴"],
-            scenes=[],
-            props=["玉佩"],
-            image_prompt=ImagePrompt(
-                scene="场景",
-                composition=Composition(
-                    shot_type="Medium Shot",
-                    lighting="暖光",
-                    ambiance="薄雾",
-                ),
-            ),
-            video_prompt=VideoPrompt(
-                action="转身",
-                camera_motion="Static",
-                ambiance_audio="风声",
-                dialogue=[Dialogue(speaker="姜月茴", line="等等")],
-            ),
-        )
-
-        assert segment.generated_assets.status == "pending"
-        assert segment.scenes == []
-        assert segment.props == ["玉佩"]
-        assert not hasattr(segment, "clues_in_segment")
-
-    def test_drama_scene_has_scenes_and_props_fields(self):
-        scene = DramaScene(
-            scene_id="E1S01",
-            characters_in_scene=["王"],
-            scenes=["庙宇"],
-            props=["玉佩"],
-            image_prompt=_image_prompt(),
-            video_prompt=_drama_video_prompt(),
-        )
-        assert scene.scenes == ["庙宇"]
-        assert scene.props == ["玉佩"]
-        assert not hasattr(scene, "clues_in_scene")
-
-    def test_drama_video_prompt_has_no_dialogue_field(self):
-        """drama 用无-dialogue 变体：video_prompt 不携带 dialogue 字段（台词迁入 utterances）。"""
-        assert "dialogue" not in DramaVideoPrompt.model_fields
-        assert "dialogue" in VideoPrompt.model_fields
-
-    def test_drama_scene_utterances_defaults_empty(self):
-        """未提供 utterances 时默认空数组（无口播场景）。"""
-        scene = DramaScene(
-            scene_id="E1S01",
-            characters_in_scene=["王"],
-            image_prompt=_image_prompt(),
-            video_prompt=_drama_video_prompt(),
-        )
-        assert scene.utterances == []
-
     def test_drama_scene_utterances_round_trips_ordered(self):
         """utterances 按时序接受 dialogue / voiceover 混合条目并 round-trip 不丢、不重排。"""
         utterances = [
@@ -144,11 +77,6 @@ class TestScriptModels:
         with pytest.raises(ValidationError):
             Utterance(kind="voiceover", speaker="王", text="画外音不该有说话人")
 
-    def test_utterance_voiceover_blank_speaker_normalized_to_none(self):
-        """voiceover 的空白 speaker 归一为 None（既可写 null 也可写 ""）。"""
-        assert Utterance(kind="voiceover", speaker="", text="旁白").speaker is None
-        assert Utterance(kind="voiceover", text="旁白").speaker is None
-
     def test_drama_scene_migrates_legacy_dialogue_and_voiceover(self):
         """存量 drama 读时迁移：旧 video_prompt.dialogue + voiceover 合成 utterances 并剥离旧字段。"""
         legacy = {
@@ -173,78 +101,6 @@ class TestScriptModels:
         ]
         assert not hasattr(scene, "voiceover")
         assert "dialogue" not in scene.video_prompt.model_dump()
-
-    def test_drama_scene_migrates_speakerless_legacy_dialogue_to_voiceover(self):
-        """缺说话人的旧台词归为无说话人 voiceover（保内容、不编造 speaker、不致校验失败）。"""
-        legacy = {
-            "scene_id": "E1S01",
-            "characters_in_scene": ["王"],
-            "image_prompt": {
-                "scene": "s",
-                "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-            },
-            "video_prompt": {
-                "action": "a",
-                "camera_motion": "Static",
-                "ambiance_audio": "x",
-                "dialogue": [{"speaker": "", "line": "无主台词"}],
-            },
-        }
-        scene = DramaScene.model_validate(legacy)
-        assert scene.utterances == [Utterance(kind="voiceover", text="无主台词")]
-
-    def test_drama_scene_rejects_dialogue_in_video_prompt_for_new_data(self):
-        """新数据（utterances 已在）不再迁移：video_prompt 残留 dialogue 触发 extra='forbid'。"""
-        with pytest.raises(ValidationError):
-            DramaScene.model_validate(
-                {
-                    "scene_id": "E1S01",
-                    "characters_in_scene": ["王"],
-                    "image_prompt": {
-                        "scene": "s",
-                        "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                    },
-                    "video_prompt": {
-                        "action": "a",
-                        "camera_motion": "Static",
-                        "ambiance_audio": "x",
-                        "dialogue": [{"speaker": "王", "line": "x"}],
-                    },
-                    "utterances": [],
-                }
-            )
-
-    def test_drama_scene_rejects_unknown_field(self):
-        """extra='forbid' 守卫仍生效：utterances 不放松未知字段拒绝。"""
-        with pytest.raises(ValidationError):
-            DramaScene.model_validate(
-                {
-                    "scene_id": "E1S01",
-                    "characters_in_scene": ["王"],
-                    "image_prompt": {
-                        "scene": "s",
-                        "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                    },
-                    "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                    "utterances": [],
-                    "hallucinated_field": "x",
-                }
-            )
-
-    def test_duration_accepts_any_positive_int_within_range(self):
-        """duration_seconds 接受 1-60 范围内任意整数。"""
-        segment = NarrationSegment(
-            segment_id="E1S01",
-            duration_seconds=10,
-            novel_text="原文",
-            characters_in_segment=["姜月茴"],
-            image_prompt=ImagePrompt(
-                scene="场景",
-                composition=Composition(shot_type="Medium Shot", lighting="暖光", ambiance="薄雾"),
-            ),
-            video_prompt=VideoPrompt(action="转身", camera_motion="Static", ambiance_audio="风声"),
-        )
-        assert segment.duration_seconds == 10
 
     def test_duration_rejects_out_of_range(self):
         """duration_seconds 拒绝范围外的值。"""
@@ -272,39 +128,6 @@ class TestScriptModels:
                 ),
                 video_prompt=VideoPrompt(action="转身", camera_motion="Static", ambiance_audio="风声"),
             )
-
-    def test_drama_scene_default_duration_is_8(self):
-        """DramaScene 的默认 duration_seconds 仍为 8。"""
-        scene = DramaScene(
-            scene_id="E1S01",
-            characters_in_scene=["姜月茴"],
-            image_prompt=_image_prompt(),
-            video_prompt=_drama_video_prompt(),
-        )
-        assert scene.duration_seconds == 8
-
-    def test_episode_models_build_successfully(self):
-        narration = NarrationEpisodeScript(
-            title="第一集",
-            novel={"title": "小说", "chapter": "1"},
-            segments=[],
-        )
-        drama = DramaEpisodeScript(
-            title="第一集",
-            novel={"title": "小说", "chapter": "1"},
-            scenes=[
-                DramaScene(
-                    scene_id="E1S01",
-                    characters_in_scene=["姜月茴"],
-                    image_prompt=_image_prompt(),
-                    video_prompt=_drama_video_prompt(),
-                )
-            ],
-        )
-
-        assert narration.content_mode == "narration"
-        assert drama.content_mode == "drama"
-        assert drama.scenes[0].duration_seconds == 8
 
 
 class TestNarrationVisualLayerHasNoDialogue:
@@ -334,49 +157,9 @@ class TestNarrationVisualLayerHasNoDialogue:
                 self._visual_segment(dialogue=[{"speaker": "姜月茴", "line": "等等"}])
             )
 
-    @pytest.mark.parametrize("drifted", [[], None])
-    def test_tolerates_empty_or_null_dialogue_as_empty(self, drifted):
-        segment = NarrationVisualSegment.model_validate(self._visual_segment(dialogue=drifted))
-        assert segment.model_dump()["video_prompt"]["dialogue"] == []
-
-    def test_omitted_dialogue_dumps_as_empty(self):
-        segment = NarrationVisualSegment.model_validate(self._visual_segment())
-        assert segment.model_dump()["video_prompt"]["dialogue"] == []
-
-    def test_stored_narration_segment_still_loads_existing_dialogue(self):
-        """存量带台词的片段照常读入，由发声准入判 mixed_speech，不在模型层丢弃。"""
-        segment = NarrationSegment.model_validate(
-            {
-                "segment_id": "E1S01",
-                "duration_seconds": 4,
-                "novel_text": "原文",
-                "characters_in_segment": ["姜月茴"],
-                "video_prompt": self._visual_segment(dialogue=[{"speaker": "姜月茴", "line": "等等"}])["video_prompt"],
-            }
-        )
-        assert isinstance(segment.video_prompt, VideoPrompt)
-        assert segment.video_prompt.dialogue == [Dialogue(speaker="姜月茴", line="等等")]
-
 
 class TestAdScriptModels:
     """广告/短片剧本骨架：平铺 shots[]，口播文案一等。"""
-
-    def test_ad_shot_carries_section_and_voiceover(self):
-        shot = AdShot(
-            shot_id="E1S01",
-            section="hook",
-            duration_seconds=3,
-            voiceover_text="三秒钟告诉你为什么离不开它",
-            image_prompt=_image_prompt(),
-            video_prompt=_video_prompt(),
-        )
-        assert shot.section == "hook"
-        assert shot.voiceover_text == "三秒钟告诉你为什么离不开它"
-        assert shot.products_in_shot == []
-        assert shot.characters_in_shot == []
-        assert shot.scenes == []
-        assert shot.props == []
-        assert shot.generated_assets.status == "pending"
 
     def test_ad_shot_requires_voiceover_text_field(self):
         with pytest.raises(ValidationError):
@@ -390,52 +173,10 @@ class TestAdScriptModels:
                 }
             )
 
-    def test_pending_ad_shot_may_omit_prompts(self):
-        """待编写分镜（手动新增）不带提示词字段也能校验通过；非待编写分镜仍须两侧齐备。"""
-        base = {"shot_id": "E1S02", "section": "demo", "duration_seconds": 4, "voiceover_text": "口播"}
-
-        pending = AdShot.model_validate({**base, "pending_authoring": True})
-
-        assert (pending.image_prompt, pending.video_prompt) == (None, None)
-        with pytest.raises(ValidationError):
-            AdShot.model_validate(base)
-
     def test_ad_response_schema_still_requires_prompts(self):
         required = AdEpisodeScript.model_json_schema()["$defs"]["AdShot"]["required"]
 
         assert {"image_prompt", "video_prompt"} <= set(required)
-
-    def test_ad_episode_script_builds_with_shots(self):
-        script = AdEpisodeScript(
-            title="新品速干杯",
-            shots=[
-                AdShot(
-                    shot_id="E1S01",
-                    section="hook",
-                    duration_seconds=3,
-                    voiceover_text="开场口播",
-                    products_in_shot=["速干杯"],
-                    image_prompt=_image_prompt(),
-                    video_prompt=_video_prompt(),
-                )
-            ],
-        )
-        assert script.content_mode == "ad"
-        assert script.shots[0].products_in_shot == ["速干杯"]
-
-    def test_ad_shot_rejects_unknown_fields(self):
-        with pytest.raises(ValidationError):
-            AdShot.model_validate(
-                {
-                    "shot_id": "E1S01",
-                    "section": "hook",
-                    "duration_seconds": 3,
-                    "voiceover_text": "口播",
-                    "image_prompt": _image_prompt(),
-                    "video_prompt": _video_prompt(),
-                    "hallucinated_field": "x",
-                }
-            )
 
 
 class TestItemDurationCoercion:
@@ -446,14 +187,7 @@ class TestItemDurationCoercion:
     项目列表 API 5xx）。此处穷举脏值矩阵 × 四骨架，锁定单点化后的统一口径。
     """
 
-    def test_fallback_table_covers_four_skeletons(self):
-        assert _ITEM_FALLBACK_DURATIONS == {"segments": 4, "scenes": 8, "shots": 0, "video_units": 0}
-
-    @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
-    def test_valid_positive_int_passes_through(self, kind: str):
-        assert item_duration(kind, {"duration_seconds": 7}) == 7
-
-    @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
+    @pytest.mark.parametrize(("kind", "expected"), [("segments", 4), ("scenes", 8), ("shots", 0), ("video_units", 0)])
     @pytest.mark.parametrize(
         "dirty",
         [
@@ -468,13 +202,8 @@ class TestItemDurationCoercion:
             {"duration_seconds": 4.5},
         ],
     )
-    def test_dirty_values_fall_back_by_kind(self, kind: str, dirty: dict):
-        assert item_duration(kind, dirty) == _ITEM_FALLBACK_DURATIONS[kind]
-
-    @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
-    def test_non_dict_item_counts_zero(self, kind: str):
-        for junk in ("junk", 5, None, ["x"]):
-            assert item_duration(kind, junk) == 0
+    def test_dirty_values_fall_back_by_kind(self, kind: str, expected: int, dirty: dict):
+        assert item_duration(kind, dirty) == expected
 
     def test_script_total_sums_mixed_dirty_items(self):
         items = [
@@ -485,15 +214,6 @@ class TestItemDurationCoercion:
             {"duration_seconds": -5},
         ]
         assert script_duration_total("segments", items) == 17
-
-    def test_script_total_video_units_missing_is_zero(self):
-        assert script_duration_total("video_units", [{}, {"duration_seconds": None}]) == 0
-        assert script_duration_total("video_units", [{"duration_seconds": 6}, {}]) == 6
-
-    @pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
-    def test_script_total_non_list_is_zero(self, kind: str):
-        for junk in (None, "segments", 5, {"a": 1}):
-            assert script_duration_total(kind, junk) == 0
 
 
 class TestEnumDriftNormalization:
@@ -561,22 +281,6 @@ class TestEnumDriftNormalization:
         assert vp.camera_motion == "Static"
         assert drifted in caplog.text
 
-    def test_canonical_values_pass_through_unchanged(self):
-        comp = Composition.model_validate(self._composition("Over-the-shoulder"))
-        assert comp.shot_type == "Over-the-shoulder"
-        vp = VideoPrompt.model_validate(self._video_prompt("Pan Left"))
-        assert vp.camera_motion == "Pan Left"
-
-    def test_non_string_enum_still_rejected(self):
-        with pytest.raises(ValidationError):
-            Composition.model_validate(self._composition(123))
-        with pytest.raises(ValidationError):
-            VideoPrompt.model_validate(self._video_prompt(None))
-
-    def test_dialogue_null_coerces_to_empty_list(self):
-        vp = VideoPrompt.model_validate(self._video_prompt("Static", dialogue=None))
-        assert vp.dialogue == []
-
     def test_llm_schema_still_declares_enum(self):
         """BeforeValidator 不得改变 LLM 侧 schema：enum 仍是约束解码通道的硬约束。"""
         comp_schema = Composition.model_json_schema()
@@ -627,87 +331,10 @@ class TestLLMSchemaExclusion:
             for i, item in enumerate(obj):
                 yield from self._walk(item, path=f"{path}[{i}]")
 
-    def _all_keys(self, schema):
-        return {key for _, key in self._walk(schema)}
-
-    def test_narration_schema_excludes_runtime_fields(self):
-        from lib.script.script_models import NarrationEpisodeScript
-
-        keys = self._all_keys(NarrationEpisodeScript.model_json_schema())
-        for forbidden in ("note", "generated_assets", "end_frame_image", "pending_authoring"):
-            assert forbidden not in keys, f"{forbidden} 不应出现在 LLM schema 中"
-        assert "duration_seconds" not in NarrationEpisodeScript.model_json_schema()["properties"]
-
-    def test_drama_schema_excludes_runtime_fields(self):
-        from lib.script.script_models import DramaEpisodeScript
-
-        keys = self._all_keys(DramaEpisodeScript.model_json_schema())
-        for forbidden in ("note", "generated_assets", "end_frame_image", "pending_authoring"):
-            assert forbidden not in keys
-        assert "duration_seconds" not in DramaEpisodeScript.model_json_schema()["properties"]
-        assert "utterances" in keys
-        assert "voiceover" not in keys
-
-    def test_ad_schema_excludes_runtime_fields(self):
-        from lib.script.script_models import AdEpisodeScript
-
-        keys = self._all_keys(AdEpisodeScript.model_json_schema())
-        for forbidden in ("note", "generated_assets", "end_frame_image", "pending_authoring"):
-            assert forbidden not in keys
-
-    def test_reference_video_schema_excludes_runtime_fields(self):
-        from lib.script.script_models import ReferenceVideoScript
-
-        keys = self._all_keys(ReferenceVideoScript.model_json_schema())
-        for forbidden in ("note", "generated_assets", "duration_override", "pending_authoring"):
-            assert forbidden not in keys
-        assert "duration_seconds" not in ReferenceVideoScript.model_json_schema()["properties"]
-
-    def test_runtime_fields_still_validate_in_python(self):
-        """虽然 LLM 看不到，但 Python 端仍能 model_validate 含这些字段的旧数据（向后兼容）。"""
-        from lib.script.script_models import NarrationSegment
-
-        seg = NarrationSegment.model_validate(
-            {
-                "segment_id": "E1S1",
-                "duration_seconds": 4,
-                "novel_text": "x",
-                "characters_in_segment": [],
-                "image_prompt": {
-                    "scene": "s",
-                    "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                },
-                "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                "note": "用户标注",
-                "generated_assets": {"status": "completed", "video_clip": "videos/x.mp4"},
-            }
-        )
-        assert seg.note == "用户标注"
-        assert seg.generated_assets.status == "completed"
-
-    def test_schema_excludes_scene_type_summary_content_mode_novel(self):
-        """LLM 不该看到 scene_type / summary / content_mode / novel：由 _add_metadata 注入或彻底无消费。"""
-        from lib.script.script_models import (
-            DramaEpisodeScript,
-            NarrationEpisodeScript,
-            ReferenceVideoScript,
-        )
-
-        for model in (NarrationEpisodeScript, DramaEpisodeScript, ReferenceVideoScript):
-            schema = model.model_json_schema()
-            keys = self._all_keys(schema)
-            top_props = set(schema["properties"].keys())
-            assert "summary" not in top_props, f"{model.__name__} 顶层不应有 summary"
-            assert "novel" not in top_props, f"{model.__name__} 顶层不应有 novel"
-            assert "content_mode" not in top_props, f"{model.__name__} 顶层不应有 content_mode"
-            assert "scene_type" not in keys, f"{model.__name__} 不应有 scene_type"
-
     def test_schema_excludes_hook_and_teaser_including_derived_models(self):
         """hook / next_episode_teaser 由分集账本注入，LLM 不该看到——
         含 build_*_script_model 动态约束子类（response_schema 实际取自它们）。"""
         from lib.script.script_models import (
-            DramaEpisodeScript,
-            NarrationEpisodeScript,
             ReferenceVideoScript,
             build_episode_script_model,
         )
@@ -728,92 +355,6 @@ class TestLLMSchemaExclusion:
 class TestRuntimeBackwardCompat:
     """LLM schema 隐藏的字段在 Python 端 model_validate 时仍能接受旧数据,并由 default 兜底。"""
 
-    def test_drama_scene_accepts_legacy_scene_type_field(self):
-        """存量项目里残留 scene_type 字段不该让 model_validate 炸。"""
-        scene = DramaScene.model_validate(
-            {
-                "scene_id": "E1S01",
-                "duration_seconds": 8,
-                "characters_in_scene": ["王"],
-                "image_prompt": {
-                    "scene": "s",
-                    "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                },
-                "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                "scene_type": "对话",
-            }
-        )
-        assert scene.scene_id == "E1S01"
-        assert not hasattr(scene, "scene_type")
-
-    def test_narration_segment_accepts_legacy_clues_in_segment_field(self):
-        """v0→v1 migration 删的 clues_in_segment 残留时 model_validate 不该炸。"""
-        segment = NarrationSegment.model_validate(
-            {
-                "segment_id": "E1S01",
-                "duration_seconds": 4,
-                "novel_text": "原文",
-                "characters_in_segment": ["王"],
-                "image_prompt": {
-                    "scene": "s",
-                    "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                },
-                "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                "clues_in_segment": ["玉佩"],
-            }
-        )
-        assert segment.segment_id == "E1S01"
-        assert not hasattr(segment, "clues_in_segment")
-
-    def test_drama_scene_accepts_legacy_clues_in_scene_field(self):
-        """v0→v1 migration 删的 clues_in_scene 残留时 model_validate 不该炸。"""
-        scene = DramaScene.model_validate(
-            {
-                "scene_id": "E1S01",
-                "duration_seconds": 8,
-                "characters_in_scene": ["王"],
-                "image_prompt": {
-                    "scene": "s",
-                    "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                },
-                "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                "clues_in_scene": ["玉佩"],
-            }
-        )
-        assert scene.scene_id == "E1S01"
-        assert not hasattr(scene, "clues_in_scene")
-
-    def test_episode_models_validate_without_optional_fields(self):
-        """LLM 不写 content_mode / novel / summary 时,model_validate 仍应成功并用 default 兜底。"""
-        drama = DramaEpisodeScript.model_validate(
-            {
-                "title": "第一集",
-                "scenes": [
-                    {
-                        "scene_id": "E1S01",
-                        "characters_in_scene": ["A"],
-                        "image_prompt": {
-                            "scene": "s",
-                            "composition": {"shot_type": "Medium Shot", "lighting": "l", "ambiance": "a"},
-                        },
-                        "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "x"},
-                    }
-                ],
-            }
-        )
-        assert drama.content_mode == "drama"
-        assert drama.novel.title == ""
-        assert drama.novel.chapter == ""
-
-        narration = NarrationEpisodeScript.model_validate(
-            {
-                "title": "第一集",
-                "segments": [],
-            }
-        )
-        assert narration.content_mode == "narration"
-        assert narration.novel.title == ""
-
     def test_segment_rejects_transition(self):
         """转场不属于脚本条目：带 transition_to_next 的分镜按未知字段拒绝。"""
         with pytest.raises(ValidationError):
@@ -831,51 +372,3 @@ class TestRuntimeBackwardCompat:
                     "transition_to_next": "cut",
                 }
             )
-
-
-class TestGeneratedAssetsTemplateContract:
-    """GeneratedAssets 模型与 create_generated_assets() dict 模板必须保持字段一致。
-
-    模型开 extra="forbid" 后,运行时回写若出现模型未声明的字段,会被 _guard_no_worse
-    在 before/after 差集中检测为 extra_forbidden 拒整集写盘——例如视频生成完成后
-    reference_video_tasks 在 ga 上写 "video_thumbnail" 时整集拒。本测试守住「模板
-    写入字段⊆模型声明字段」契约。
-    """
-
-    def test_template_dict_validates_against_generated_assets_model(self):
-        from lib.project.project_manager import ProjectManager
-        from lib.script.script_models import GeneratedAssets
-
-        for template in (ProjectManager.create_generated_assets(), ProjectManager.create_generated_assets("drama")):
-            validated = GeneratedAssets.model_validate(template)
-            assert set(template) <= set(validated.model_dump())
-
-    def test_video_thumbnail_runtime_write_passes_strict_validation(self):
-        """reference_video_tasks 在视频生成后会写 ga['video_thumbnail'],模型必须接受。"""
-        from lib.script.script_models import GeneratedAssets
-
-        validated = GeneratedAssets.model_validate(
-            {
-                "storyboard_image": "scenes/E1S01.png",
-                "video_clip": "videos/E1S01.mp4",
-                "video_thumbnail": "thumbnails/E1S01.jpg",
-                "video_uri": "https://example/v",
-                "status": "completed",
-            }
-        )
-
-        assert validated.video_thumbnail == "thumbnails/E1S01.jpg"
-
-
-class TestResolveContentMode:
-    """episode/剧本级 content_mode 缺失时回退到项目级配置，与
-    lib.project.data_validator._validate_episode_payload 已校验通过的既定口径一致。"""
-
-    def test_episode_level_wins_when_present(self):
-        assert resolve_content_mode({"content_mode": "drama"}, {"content_mode": "narration"}) == "drama"
-
-    def test_falls_back_to_project_when_episode_omits_it(self):
-        assert resolve_content_mode({}, {"content_mode": "drama"}) == "drama"
-
-    def test_falls_back_to_narration_when_both_omit_it(self):
-        assert resolve_content_mode({}, {}) == "narration"

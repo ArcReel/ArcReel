@@ -5,12 +5,10 @@
 的请求在发出前被拦下，API Key 不会随请求出站。
 """
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
@@ -20,13 +18,21 @@ from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSpeechSynthesizerBackend
 from lib.backends.image_backends.agnes import AgnesImageBackend
 from lib.backends.image_backends.base import ImageGenerationRequest
-from lib.backends.image_backends.dashscope import DashScopeImageBackend, DashScopeViduImageBackend
+from lib.backends.image_backends.dashscope import (
+    DashScopeImageBackend,
+    DashScopeKlingImageBackend,
+    DashScopeViduImageBackend,
+)
 from lib.backends.image_backends.kling import KlingImageBackend
 from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend, MiniMaxImageBackend
 from lib.backends.image_backends.vidu import ViduImageBackend
 from lib.backends.video_backends.agnes import AgnesVideoBackend
-from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend, DashScopeVideoBackend
+from lib.backends.video_backends.dashscope import (
+    DashScopeHappyWanVideoBackend,
+    DashScopePixVerseVideoBackend,
+    DashScopeVideoBackend,
+)
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 from lib.backends.video_backends.vidu import ViduVideoBackend
 from tests.fakes import bounded_poll_clock
@@ -61,6 +67,9 @@ _CALLS: dict[str, Call] = {
     "dashscope-vidu-image": lambda tmp_path: DashScopeViduImageBackend(
         api_key="k", base_url=METADATA_BASE_URL
     ).generate(_image(tmp_path)),
+    "dashscope-kling-image": lambda tmp_path: DashScopeKlingImageBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_image(tmp_path)),
     "kling-image": lambda tmp_path: KlingImageBackend(
         auth_mode="bearer", api_key="k", base_url=f"{METADATA_BASE_URL}/v1"
     ).generate(_image(tmp_path)),
@@ -91,6 +100,9 @@ _CALLS: dict[str, Call] = {
     "dashscope-pixverse-video": lambda tmp_path: DashScopePixVerseVideoBackend(
         api_key="k", base_url=METADATA_BASE_URL
     ).generate(_video(tmp_path)),
+    "dashscope-happywan-video": lambda tmp_path: DashScopeHappyWanVideoBackend(
+        api_key="k", base_url=METADATA_BASE_URL
+    ).generate(_video(tmp_path)),
     "vidu-video-q3-turbo": lambda tmp_path: ViduVideoBackend(
         api_key="k", base_url=f"{METADATA_BASE_URL}/ent/v2"
     ).generate(_video(tmp_path)),
@@ -106,7 +118,7 @@ _CALLS: dict[str, Call] = {
 @pytest.mark.parametrize("call", _CALLS.values(), ids=_CALLS.keys())
 async def test_a_metadata_base_url_is_refused_before_any_request_leaves(call: Call, tmp_path: Path):
     with capture_http() as router, bounded_poll_clock():
-        sent = router.route().mock(return_value=httpx.Response(200, json={}))
+        sent = router.route().mock(return_value=httpx2.Response(200, json={}))
 
         with pytest.raises(ArtifactDestinationRejectedError):
             await call(tmp_path)

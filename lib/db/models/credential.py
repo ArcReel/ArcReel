@@ -1,7 +1,5 @@
 """Provider credential ORM model."""
 
-from __future__ import annotations
-
 from sqlalchemy import Boolean, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -22,16 +20,18 @@ class ProviderCredential(TimestampMixin, Base):
             sqlite_where=text("is_active = 1"),
             postgresql_where=text("is_active"),
         ),
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    provider: Mapped[str] = mapped_column(String(32), nullable=False)
-    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    provider: Mapped[str] = mapped_column(String, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
     api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     credentials_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     base_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     access_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     secret_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    billing_mode: Mapped[str] = mapped_column(String, nullable=False, default="metered", server_default="metered")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     def credentials_file(self) -> str | None:
@@ -43,19 +43,20 @@ class ProviderCredential(TimestampMixin, Base):
         return self.credentials_path
 
     def overlay_config(self, config: dict[str, str]) -> dict[str, str]:
-        """将凭证字段合并到配置字典中，返回修改后的 config。
+        """用生效凭证替换配置字典中的凭证字段，已清空的字段同时移除旧配置值。
 
         列名即 config dict key（registry key 名 = 表单字段名 = backend 构造参数名 = config key
         全程同名，不引翻译层；见 ADR 0037）。
         """
-        if self.api_key:
-            config["api_key"] = self.api_key
-        if credentials_file := self.credentials_file():
-            config["credentials_path"] = credentials_file
-        if self.base_url:
-            config["base_url"] = self.base_url
-        if self.access_key:
-            config["access_key"] = self.access_key
-        if self.secret_key:
-            config["secret_key"] = self.secret_key
+        for key, value in (
+            ("api_key", self.api_key),
+            ("credentials_path", self.credentials_file()),
+            ("base_url", self.base_url),
+            ("access_key", self.access_key),
+            ("secret_key", self.secret_key),
+        ):
+            if value:
+                config[key] = value
+            else:
+                config.pop(key, None)
         return config

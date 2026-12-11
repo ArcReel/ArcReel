@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
-import { OutputTruncationHint } from "@/components/shared/OutputTruncationHint";
+import { OutputTruncationHint } from "@/components/shared/task-status/OutputTruncationHint";
 import { UnsavedChangesBar } from "@/components/shared/edit-unit/UnsavedChangesBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import {

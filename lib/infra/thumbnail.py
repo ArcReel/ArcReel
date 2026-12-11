@@ -68,7 +68,7 @@ async def extract_video_thumbnail(
         return None
 
     try:
-        ffmpeg = ffmpeg_executable()
+        ffmpeg = await asyncio.to_thread(ffmpeg_executable)
     except FfmpegUnavailableError as exc:
         logger.info("随包 ffmpeg 不可用，跳过缩略图提取（前端将原生取首帧）：%s", exc)
         return None
@@ -116,7 +116,7 @@ async def _probe_frame_count(
     if not count_frames:
         try:
             probe = await probe_media(video_path, deadline_seconds=deadlines.probe, grace=deadlines.grace, spawn=spawn)
-        except (MediaProbeError, OSError):
+        except MediaProbeError, OSError:
             return None
         video = probe.first_stream("video")
         return video.packet_count if video is not None else None
@@ -147,7 +147,7 @@ async def _probe_frame_count(
     except SubprocessDeadlineExceeded:
         logger.warning("解码计帧超时: %s", video_path)
         return None
-    except (FileNotFoundError, OSError):
+    except FileNotFoundError, OSError:
         return None
 
     if result.returncode != 0:
@@ -248,7 +248,7 @@ async def extract_video_last_frame(
         return None
 
     try:
-        ffmpeg = ffmpeg_executable()
+        ffmpeg = await asyncio.to_thread(ffmpeg_executable)
     except FfmpegUnavailableError as exc:
         logger.info("随包 ffmpeg 不可用，跳过尾帧提取：%s", exc)
         return None

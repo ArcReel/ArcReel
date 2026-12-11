@@ -16,6 +16,7 @@ interface QueuedMessageTrayProps {
   onSendNow: (id: string) => Promise<void>;
   questionPending: boolean;
   editDisabled: boolean;
+  supportsQueueWithdrawal?: boolean;
 }
 
 export function QueuedMessageTray(props: QueuedMessageTrayProps) {
@@ -74,6 +75,7 @@ function QueuedMessageItem({
   onSendNow,
   questionPending,
   editDisabled,
+  supportsQueueWithdrawal = true,
 }: { message: QueuedMessage } & QueuedMessageTrayProps) {
   const { t } = useTranslation("dashboard");
   const [withdrawing, setWithdrawing] = useState(false);
@@ -89,6 +91,7 @@ function QueuedMessageItem({
   };
   const busy = withdrawing || resending;
   const unsent = message.state === "unsent";
+  const canWithdraw = unsent || supportsQueueWithdrawal;
   const text = turnPlainText({ type: "user", content: message.content }).trim();
   const imageCount = message.content.filter((block) => block.type === "image").length;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -149,7 +152,7 @@ function QueuedMessageItem({
                 <Send aria-hidden />
               </Button>
             )}
-            {!unsent && !questionPending && (
+            {!unsent && !questionPending && canWithdraw && (
               <Button
                 variant="ghost"
                 size="icon-xs"
@@ -160,25 +163,29 @@ function QueuedMessageItem({
                 <ArrowUp aria-hidden />
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              disabled={busy || editDisabled}
-              onClick={() => withdraw("edit")}
-              aria-label={t("queued_message_edit")}
-            >
-              <Pencil aria-hidden />
-            </Button>
-            <Button
-              ref={deleteRef}
-              variant="ghost"
-              size="icon-xs"
-              disabled={busy}
-              onClick={() => setConfirmingDelete(true)}
-              aria-label={t("queued_message_delete")}
-            >
-              <Trash2 aria-hidden />
-            </Button>
+            {canWithdraw && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={busy || editDisabled}
+                  onClick={() => withdraw("edit")}
+                  aria-label={t("queued_message_edit")}
+                >
+                  <Pencil aria-hidden />
+                </Button>
+                <Button
+                  ref={deleteRef}
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={busy}
+                  onClick={() => setConfirmingDelete(true)}
+                  aria-label={t("queued_message_delete")}
+                >
+                  <Trash2 aria-hidden />
+                </Button>
+              </>
+            )}
           </div>
         </>
       )}

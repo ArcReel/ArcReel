@@ -11,8 +11,6 @@
 都不建任务；提交由调用方经批次入口完成。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -508,7 +506,7 @@ def _video_skip_reason(
         )
     except StoryboardImageUnavailable:
         return BatchSkipReason.MISSING_STORYBOARD
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     return None
 
@@ -662,6 +660,8 @@ async def estimate_storyboard_video_batch_cost(
             )
         except ValueError:
             unpriced += 1
+            continue
+        if quote.billing_mode == "subscription":
             continue
         if quote.amount is None or quote.currency is None:
             unpriced += 1

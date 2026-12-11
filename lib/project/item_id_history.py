@@ -5,8 +5,6 @@
 由账本高水位保留，内容确认另发新号，不依赖会被清理的历史记录来判断编号能否沿用。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
@@ -30,7 +28,7 @@ _MANIFEST_FILE = ".arcreel_artifacts.json"
 def _load(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
 
 
@@ -160,7 +158,7 @@ def _history_floors(project_dir: Path) -> Mapping[str, int]:
     )
     try:
         index = json.loads(baseline_path.read_bytes())
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError, ValueError:
         index = None
     if (
         isinstance(index, dict)

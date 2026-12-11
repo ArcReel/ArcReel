@@ -10,8 +10,6 @@
 本模块只读，不取锁；读到的是调用瞬间的快照。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -184,7 +182,7 @@ def _episode_file_text(project_dir: Path, episode: int) -> str | None:
         return None
     try:
         return normalize_source_text(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return None
 
 

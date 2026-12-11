@@ -8,14 +8,14 @@ paths:
   - "tests/integration/server/agent_runtime/**"
   - "tests/unit/lib/agent/**"
   - "tests/integration/lib/agent/**"
-  - "pyproject.toml"
-  - "uv.lock"
 ---
 
-# Agent Runtime 与 Agent 配置
+# Agent Runtime 与配置
 
-修改 SDK 调用、选项、会话、流式传输、钩子、权限或消息类型时，先查阅 [Claude Agent SDK 官方文档](https://code.claude.com/docs/en/agent-sdk/overview)，再通过项目开发环境提供的 Python verifier 核验。若需确认锁定版本的具体语义，查阅对应上游源码或仓库内的契约测试。
+按改动分支先读对应契约：
 
-读取 SDK transcript 须经由 [SdkTranscriptAdapter](../../server/agent_runtime/sdk_transcript_adapter.py)，由其按部署配置选择数据源。相关决策见 [ADR 0029](../../docs/adr/0029-sdk-transcript-mirrored-to-db.md)。
-
-修改 Agent 工具、会话操作或内嵌配置时，先阅读 [Agent Runtime](../../website/docs/dev/architecture.md#agent-runtime)。修改文件或网络访问时，先阅读 [沙箱和安全边界](../../website/docs/dev/architecture.md#sandbox-and-security)。
+- **驱动、能力矩阵与权限门控**（`EngineCapabilities`、不支持 `approval-required` fail-closed 拒启）：[AgentEngineDriver](../../server/agent_runtime/driver.py)、[ADR 0135](../../docs/adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)。
+- **事件流、分支与跨引擎切换**（UI 仅读 `agent_session_event_log`，分支按 `supports_native_fork`，跨引擎拒收 `agent_cross_engine_switch_unsupported`）：[ADR 0048](../../docs/adr/0048-session-event-log-single-ui-read-source.md)、[ADR 0058](../../docs/adr/0058-session-branch-prefix-fork.md)。
+- **会话串行、回环 MCP 与异步唤醒**（单源工具集、长任务异步返回批次句柄并经 `agent_wakeup_deliveries` 唤醒）：[Agent Runtime](../../website/docs/dev/architecture.md#agent-runtime)、[ADR 0028](../../docs/adr/0028-session-actor-single-task-serialization.md)、[ADR 0087](../../docs/adr/0087-agent-toolset-single-declaration.md)、[ADR 0136](../../docs/adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md)。
+- **内嵌技能投影与双作用域记忆**（`.agents/skills/` 与 `AGENTS.md` 单源三方同步；纯 Markdown Wiki + `agent_memory_search_docs`）：[ADR 0128](../../docs/adr/0128-project-agent-profile-three-way-sync.md)、[ADR 0137](../../docs/adr/0137-dual-scope-llm-wiki-agent-memory.md)。
+- **密钥隔离与信任边界**：[安全与信任边界](../../website/docs/dev/architecture.md#sandbox-and-security)、[ADR 0003](../../docs/adr/0003-agent-project-json-edits-via-tools.md)。

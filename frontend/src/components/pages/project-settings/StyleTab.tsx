@@ -14,7 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { StylePicker, type StylePickerValue } from "@/components/shared/StylePicker";
+import { StylePicker, type StylePickerValue } from "@/components/shared/model-config/StylePicker";
 import { STYLE_TEMPLATES } from "@/data/style-templates";
 
 import type { ProjectStyle } from "./project-settings-form";

@@ -29,8 +29,6 @@
 ``UsageRepository``，不经用量透传层。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
@@ -40,7 +38,7 @@ from datetime import datetime
 from typing import Any, assert_never
 
 from arcreel_catalog_core import CJK_DOUBLE_METER
-from lib.agent.credential_tiers import AgentPricing
+from lib.agent.pricing import AgentPricing
 from lib.backends.providers import CallPurpose, CallStatus, CallType
 from lib.billing.call_failure import CallFailure, classify_call_failure
 from lib.billing.metering import RequestTokens, Usage, token_usage

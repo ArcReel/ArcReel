@@ -3,13 +3,13 @@ import { useTranslation } from "react-i18next";
 import { AlertTriangle, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
-import { DefaultModelSettingsLink } from "@/components/shared/DefaultModelSettingsLink";
-import { OutputTruncationHint } from "@/components/shared/OutputTruncationHint";
-import { TaskFailureDetails } from "@/components/shared/TaskFailureDetails";
+import { DefaultModelSettingsLink } from "@/components/shared/model-config/DefaultModelSettingsLink";
+import { OutputTruncationHint } from "@/components/shared/task-status/OutputTruncationHint";
+import { TaskFailureDetails } from "@/components/shared/task-status/TaskFailureDetails";
 import { Button } from "@/components/ui/button";
 import { isAdScriptTask } from "@/hooks/useAdScriptEntry";
 import { selectRecentTasks, useTasksStore } from "@/stores/tasks-store";
-import { outputTruncationOf } from "@/utils/output-truncation";
+import { outputTruncationOf } from "@/utils/tasks/output-truncation";
 
 import { latestEpisodeTextTaskFailure, type EpisodeTextTaskKind } from "./text-task-failure";
 

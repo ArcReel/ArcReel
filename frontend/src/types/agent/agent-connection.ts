@@ -1,0 +1,215 @@
+export type AgentAuthMode = "oauth" | "local_acp";
+export type AgentBillingMode = "metered" | "subscription";
+export type AgentSourceKind = "provider" | "direct";
+export type AgentCredentialType = "builtin" | "custom";
+export type AgentWireProtocol = "anthropic" | "openai_responses" | "openai_chat" | "gemini";
+
+export interface ProtocolRoute {
+  protocol: AgentWireProtocol;
+  default_engine_kind: string;
+  supported_engine_kinds: string[];
+  available_engine_kinds: string[];
+}
+
+export interface ProtocolsResponse {
+  protocols: ProtocolRoute[];
+}
+
+export interface AgentEngineRouteOption {
+  engine_kind: string;
+  wire_protocol: AgentWireProtocol;
+}
+
+export interface AgentModelOption {
+  model_id: string;
+  display_name: string;
+  default_wire_protocol: AgentWireProtocol;
+  default_engine_kind: string;
+  engine_options: AgentEngineRouteOption[];
+}
+
+export interface AgentProviderGroup {
+  vendor_id: string;
+  vendor_name: string;
+  provider_id: string;
+  provider_name: string;
+  plan_label: string | null;
+  credential_type: AgentCredentialType;
+  credential_id: number;
+  credential_label: string | null;
+  billing_mode: AgentBillingMode;
+  models: AgentModelOption[];
+}
+
+export interface AgentDirectConnectionOption {
+  id: number;
+  display_name: string;
+  auth_mode: AgentAuthMode;
+  engine_kind: string;
+  billing_mode: AgentBillingMode;
+  preset_id: string | null;
+  account_label: string | null;
+  plan_tier: string | null;
+  model: string | null;
+  cli_path: string | null;
+  is_active: boolean;
+}
+
+export interface AgentModelOptionsResponse {
+  direct_connections: AgentDirectConnectionOption[];
+  provider_groups: AgentProviderGroup[];
+}
+
+export interface AgentConnection {
+  id: number;
+  display_name: string;
+  auth_mode: AgentAuthMode;
+  billing_mode: AgentBillingMode;
+  engine_kind: string;
+  preset_id: string | null;
+  account_ref: string | null;
+  account_label: string | null;
+  plan_tier: string | null;
+  cli_path: string | null;
+  cli_args?: string[] | null;
+  state_dir: string | null;
+  model: string | null;
+  is_active: boolean;
+  created_at: string | null;
+}
+
+export interface CreateAgentConnectionRequest {
+  display_name?: string | null;
+  auth_mode?: AgentAuthMode;
+  billing_mode?: AgentBillingMode | null;
+  engine_kind?: string | null;
+  preset_id?: string | null;
+  account_ref?: string | null;
+  account_label?: string | null;
+  plan_tier?: string | null;
+  cli_path?: string | null;
+  cli_args?: string[] | null;
+  state_dir?: string | null;
+  model?: string | null;
+  activate?: boolean | null;
+}
+
+export type UpdateAgentConnectionRequest = Partial<
+  Omit<CreateAgentConnectionRequest, "auth_mode" | "preset_id" | "activate">
+>;
+
+export interface AccountLimitWindow {
+  window_id: string;
+  label: string;
+  utilization_percent: number | null;
+  resets_at: string | null;
+  status: "ok" | "warning" | "limited" | "unknown";
+}
+
+export interface EngineAuthProbe {
+  engine_kind: string;
+  cli_installed: boolean;
+  cli_path: string | null;
+  cli_version: string | null;
+  logged_in: boolean;
+  auth_method: string | null;
+  account_ref: string | null;
+  account_label: string | null;
+  plan_tier: string | null;
+  state_dir: string | null;
+  limits: AccountLimitWindow[];
+  available_models: Record<string, unknown>[];
+}
+
+export interface OAuthLoginStart {
+  login_id: string;
+  engine_kind: string;
+  mode: "browser" | "remote_callback";
+  status: "pending" | "completed" | "failed";
+  authorize_url: string | null;
+  user_code: string | null;
+  account_ref: string | null;
+  account_label: string | null;
+  plan_tier: string | null;
+  error: string | null;
+}
+
+export interface ConnectionLimitsEntry {
+  connection_id: number;
+  display_name: string;
+  engine_kind: string;
+  account_ref: string | null;
+  account_label: string | null;
+  plan_tier: string | null;
+  windows: AccountLimitWindow[];
+}
+
+export interface AccountLimitsResponse {
+  accounts: ConnectionLimitsEntry[];
+}
+
+export interface ProbeResult {
+  success: boolean;
+  status_code: number | null;
+  latency_ms: number | null;
+  error: string | null;
+}
+
+export type DiagnosisCode =
+  | "openai_compat_only"
+  | "auth_failed"
+  | "model_not_found"
+  | "model_required"
+  | "rate_limited"
+  | "network"
+  | "timeout"
+  | "cli_missing"
+  | "oauth_not_logged_in"
+  | "acp_handshake_failed"
+  | "unknown";
+
+export interface SuggestionAction {
+  kind: "check_api_key" | "run_discovery" | "see_docs";
+  suggested_value: string | null;
+}
+
+export interface TestConnectionResponse {
+  overall: "ok" | "fail";
+  messages_probe: ProbeResult;
+  diagnosis: DiagnosisCode | null;
+  suggestion: SuggestionAction | null;
+  messages_url: string;
+}
+
+export type AcpDistributionPolicy = "managed_verified" | "manual_confirm";
+
+export interface AcpRegistryEntry {
+  entry_id: string;
+  display_name: string;
+  description: string;
+  icon_key: string | null;
+  command: string;
+  args: string[];
+  supports_google_oauth: boolean;
+  distribution_policy: AcpDistributionPolicy;
+  has_verified_checksum: boolean;
+  locks_transitive_deps: boolean;
+  allow_silent_auto_update: boolean;
+  requires_explicit_confirmation: boolean;
+  install_hint: string;
+  homepage_url: string | null;
+  installed: boolean;
+  resolved_path: string | null;
+}
+
+export interface AcpRegistryResponse {
+  entries: AcpRegistryEntry[];
+}
+
+export interface AcpRegistryInstallResponse {
+  entry_id: string;
+  status: "queued" | "manual_confirmed";
+  job_id: string | null;
+  install_hint: string;
+  allow_silent_auto_update: boolean;
+}

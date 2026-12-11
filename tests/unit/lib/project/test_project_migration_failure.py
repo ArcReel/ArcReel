@@ -1,7 +1,5 @@
 """迁移失败判定记录的路径口径：只用项目内相对路径，且仍能定位问题文件。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

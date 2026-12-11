@@ -10,4 +10,4 @@
 
 ## 收尾
 
-交付前按 `lessons` 自查，按 [notes.md](notes.md) 追加自己的段落，再向 team-lead 回报。
+交付前按 [notes.md](notes.md) 追加自己的段落，再向 team-lead 回报。

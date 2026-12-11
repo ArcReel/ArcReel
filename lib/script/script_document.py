@@ -7,8 +7,6 @@
 本模块不触达文本生成与供应商配置，迁移步可以直接导入。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any

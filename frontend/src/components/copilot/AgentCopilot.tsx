@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Archive, History, PanelRightClose, Plus } from "lucide-react";
+import { Archive, GitBranch, History, PanelRightClose, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { TruncatedText } from "@/components/shared/TruncatedText";
@@ -34,6 +34,7 @@ export function AgentCopilot() {
   const pendingApproval = useAssistantStore((s) => s.pendingApprovals[0]);
   const respondingApprovalId = useAssistantStore((s) => s.respondingApprovalId);
   const error = useAssistantStore((s) => s.error);
+  const sessionListError = useAssistantStore((s) => s.sessionListError);
   const startupFailureOrigin = useAssistantStore((s) => s.startupFailureOrigin);
 
   const { currentProjectName } = useProjectsStore();
@@ -41,10 +42,12 @@ export function AgentCopilot() {
   const {
     sendMessage,
     rewriteMessage,
+    branchFromSummary,
     answerQuestion,
     respondApproval,
     interrupt,
     createNewSession,
+    retrySessionList,
     switchSession,
     deleteSession,
     withdrawQueuedMessage,
@@ -61,6 +64,14 @@ export function AgentCopilot() {
   const isArchivedReadonly = Boolean(sessionConfig?.archived_readonly);
   const supportsRewrite =
     !isArchivedReadonly && sessionConfig?.capabilities?.supports_native_fork !== false;
+  const supportsSummaryBranch =
+    !isArchivedReadonly &&
+    !isDraftSession &&
+    Boolean(currentSessionId) &&
+    turns.length > 0 &&
+    sessionConfig?.capabilities?.supports_native_fork === false;
+  const supportsInterrupt = sessionConfig?.capabilities?.supports_interrupt !== false;
+  const supportsQueueWithdrawal = sessionConfig?.capabilities?.supports_queue_withdrawal !== false;
   const inputDisabled =
     isArchivedReadonly ||
     Boolean(pendingQuestion) ||
@@ -151,6 +162,19 @@ export function AgentCopilot() {
             </span>
           )}
         </div>
+        {supportsSummaryBranch && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            disabled={isRunning || sending}
+            aria-label={t("dashboard:agent_branch_from_summary_action")}
+            title={t("dashboard:agent_branch_from_summary_action")}
+            data-testid="agent-branch-from-summary"
+            onClick={() => voidCall(branchFromSummary())}
+          >
+            <GitBranch aria-hidden />
+          </Button>
+        )}
         <Button
           variant={historyOpen ? "secondary" : "ghost"}
           size="icon-sm"
@@ -172,11 +196,19 @@ export function AgentCopilot() {
           key={currentSessionId ?? "draft"}
           ref={flowRef}
           onSubmitEdit={supportsRewrite ? handleSubmitEdit : undefined}
-          onRetryStartup={startupFailureOrigin === "rewrite" ? undefined : () => composerRef.current?.send()}
+          onRetryStartup={startupFailureOrigin === "send" ? () => composerRef.current?.send() : undefined}
         />
       )}
 
       <TodoProgress turns={turns} draftTurn={draftTurn} />
+
+      {sessionListError && (
+        <AssistantErrorBanner
+          message={sessionListError}
+          onRetry={() => voidCall(retrySessionList())}
+          showDetail={false}
+        />
+      )}
 
       {!pendingQuestion && !pendingApproval && error && (
         <AssistantErrorBanner message={error} />
@@ -222,6 +254,8 @@ export function AgentCopilot() {
           disabled={inputDisabled}
           running={isRunning}
           sending={sending}
+          supportsInterrupt={supportsInterrupt}
+          supportsQueueWithdrawal={supportsQueueWithdrawal}
           placeholder={isRunning ? t("dashboard:generating_queue_hint") : t("dashboard:input_placeholder")}
           onSend={handleSend}
           onInterrupt={() => voidCall(interrupt())}
@@ -235,13 +269,28 @@ export function AgentCopilot() {
   );
 }
 
-function AssistantErrorBanner({ message }: { message: string }) {
+function AssistantErrorBanner({
+  message,
+  onRetry,
+  showDetail = true,
+}: {
+  message: string;
+  onRetry?: () => void;
+  showDetail?: boolean;
+}) {
   const errorDetail = useAssistantStore((s) => s.errorDetail);
   const { t } = useTranslation("common");
   return (
     <div role="alert" className="shrink-0 border-t border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-      {message}
-      {errorDetail && (
+      <div className="flex items-center justify-between gap-2">
+        <span>{message}</span>
+        {onRetry && (
+          <Button type="button" size="xs" variant="outline" onClick={onRetry}>
+            {t("retry")}
+          </Button>
+        )}
+      </div>
+      {showDetail && errorDetail && (
         <details className="mt-1">
           <summary>{t("error_details")}</summary>
           <pre className="relative mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap wrap-anywhere">{errorDetail}</pre>

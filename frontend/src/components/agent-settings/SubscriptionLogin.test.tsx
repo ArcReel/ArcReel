@@ -1,0 +1,169 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { createDeferred } from "@/test/deferred";
+import type { EngineAuthProbe, OAuthLoginStart } from "@/types/agent/agent-connection";
+import { AddCredentialModal } from "./AddCredentialModal";
+
+const loggedOut: EngineAuthProbe = {
+  engine_kind: "claude_code",
+  cli_installed: true,
+  cli_path: null,
+  cli_version: null,
+  logged_in: false,
+  auth_method: null,
+  account_ref: null,
+  account_label: null,
+  plan_tier: null,
+  state_dir: null,
+  limits: [],
+  available_models: [],
+};
+const account = { account_ref: "account-B", account_label: "Creator B", plan_tier: "pro" };
+const loggedIn = { ...loggedOut, ...account, logged_in: true };
+const pending: OAuthLoginStart = {
+  login_id: "login-1",
+  engine_kind: "claude_code",
+  mode: "browser",
+  status: "pending",
+  authorize_url: "https://example.com/authorize",
+  user_code: null,
+  account_ref: null,
+  account_label: null,
+  plan_tier: null,
+  error: null,
+};
+const completed: OAuthLoginStart = { ...pending, ...account, status: "completed" };
+
+function openSubscription() {
+  const props = { onSubmit: vi.fn(), onClose: vi.fn() };
+  const modal = render(<AddCredentialModal open {...props} />);
+  return { ...modal, props };
+}
+
+function browserLogin() {
+  fireEvent.click(screen.getByRole("button", { name: "打开浏览器登录" }));
+}
+
+describe("subscription login", () => {
+  const routes = new Map<string, (request: Request) => Promise<unknown>>();
+  function respondAt(method: string, path: string, body: unknown) {
+    const respond = vi.fn<(_: Request) => Promise<unknown>>().mockResolvedValue(body);
+    routes.set(`${method} /api/v1${path}`, respond);
+    return respond;
+  }
+
+  let probe: ReturnType<typeof respondAt>;
+  let start: ReturnType<typeof respondAt>;
+
+  beforeEach(() => {
+    routes.clear();
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+      const request = new Request(new URL(input, "http://localhost"), init);
+      const route = routes.get(`${request.method} ${new URL(request.url).pathname}`);
+      if (!route) return Response.json({ detail: "Not found" }, { status: 404 });
+      return Response.json(await route(request));
+    });
+    probe = respondAt("GET", "/agent/oauth/probe", loggedOut);
+    start = respondAt("POST", "/agent/oauth/login", pending);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("cancels pending polls on login replacement and dialog close", async () => {
+    const stale = createDeferred<OAuthLoginStart>();
+    const poll = respondAt("GET", "/agent/oauth/login/login-1", null).mockReturnValue(stale.promise);
+    const replacement = respondAt("GET", "/agent/oauth/login/login-2", null).mockReturnValue(stale.promise);
+    start.mockResolvedValueOnce(pending).mockResolvedValue({ ...pending, login_id: "login-2" });
+    vi.useFakeTimers();
+    const { rerender, props } = openSubscription();
+    await act(async () => browserLogin());
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    await act(async () => browserLogin());
+    expect(poll.mock.calls[0][0].signal.aborted).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(replacement).toHaveBeenCalledTimes(1);
+    rerender(<AddCredentialModal open={false} {...props} />);
+    expect(replacement.mock.calls[0][0].signal.aborted).toBe(true);
+    await act(async () => stale.resolve(completed));
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["success", "error"])("preserves the current error when an obsolete login returns %s", async (outcome) => {
+    const obsolete = createDeferred<OAuthLoginStart>();
+    start.mockReturnValueOnce(obsolete.promise).mockResolvedValueOnce({ ...pending, status: "failed", error: "Current error" });
+    openSubscription();
+    browserLogin();
+    fireEvent.click(screen.getByTestId("auth-mode-local-acp"));
+    fireEvent.click(screen.getByTestId("auth-mode-oauth"));
+    await act(async () => browserLogin());
+    await act(async () => {
+      if (outcome === "success") obsolete.resolve(pending);
+      else obsolete.reject(new Error("Old error"));
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("Current error");
+    expect(screen.queryByPlaceholderText("粘贴回调 URL 或授权码…")).not.toBeInTheDocument();
+  });
+
+  it.each(["pending", "failed"])("saves the new login identity while the follow-up probe is %s", async (state) => {
+    const recheck = createDeferred<EngineAuthProbe>();
+    probe.mockReturnValueOnce(recheck.promise);
+    start.mockResolvedValue(completed);
+    const submit = vi.fn();
+    render(
+      <AddCredentialModal
+        open
+        mode="edit"
+        initial={{
+          auth_mode: "oauth",
+          account_ref: "account-A",
+          account_label: "Creator A",
+          plan_tier: "old",
+        }}
+        onClose={vi.fn()}
+        onSubmit={submit}
+      />,
+    );
+    await act(async () => browserLogin());
+    if (state === "failed") await act(async () => recheck.reject(new Error("offline")));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining(account)));
+  });
+
+  it("clears the stale detected account and blocks submission when recheck fails", async () => {
+    probe.mockResolvedValueOnce(loggedIn).mockRejectedValueOnce(new Error("probe failed"));
+    const { props } = openSubscription();
+    expect(await screen.findByText(/已检测到登录账号：Creator B/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "重新检测" })));
+    expect(screen.queryByText(/Creator B/)).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("probe failed");
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
+    expect(props.onSubmit).not.toHaveBeenCalled();
+  });
+
+  async function startOverlappingProbes() {
+    const older = createDeferred<EngineAuthProbe>();
+    const newer = createDeferred<EngineAuthProbe>();
+    probe.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    start.mockResolvedValue(completed);
+    openSubscription();
+    await act(async () => browserLogin());
+    expect(probe.mock.calls[0][0].signal.aborted).toBe(true);
+    return { older, newer };
+  }
+
+  it("ignores an obsolete result arriving after the new probe completes", async () => {
+    const { older, newer } = await startOverlappingProbes();
+    await act(async () => newer.resolve(loggedIn));
+    await act(async () => older.resolve(loggedOut));
+    expect(screen.getByText(/已检测到登录账号：Creator B/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "重新检测" })).toBeEnabled();
+  });
+});

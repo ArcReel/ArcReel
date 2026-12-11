@@ -5,8 +5,6 @@
 不同请求撞上活动任务时报冲突而不去重。
 """
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -31,6 +29,7 @@ RENDER_FINAL_CUT_TASK_TYPE = "render_final_cut"
 RENDER_JIANYING_DRAFT_TASK_TYPE = "render_jianying_draft"
 
 _ACTIONS: dict[str, GenerationAction] = {
+    "final_cut_path_too_long": GenerationAction.NONE,
     "final_cut_render_failed": GenerationAction.RETRY,
     "final_cut_acceptance_failed": GenerationAction.RETRY,
     "final_cut_ffmpeg_unavailable": GenerationAction.NONE,

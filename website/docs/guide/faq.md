@@ -1,7 +1,7 @@
 ---
 id: faq
 title: 常见问题
-sidebar_position: 9
+sidebar_position: 11
 ---
 
 # 常见问题 {#faq}
@@ -13,18 +13,18 @@ sidebar_position: 9
 - 媒体生成依赖第三方模型服务，生成速度、可用性、内容策略和成本受供应商影响。
 - 长篇内容仍需要人工审核分集、角色资产和关键剧情节点，ArcReel 的目标是增强创作者，而不是完全取消审核。
 - 不同视频模型对参考图数量、视频时长、首尾帧、音频和地区可用性的支持不同。
-- Windows 原生环境可以运行部分基础流程，但 Agent 沙箱等 POSIX 能力会降级；优先使用 Linux、macOS、WSL2 或 Docker。
+- ArcReel 支持在 Linux、macOS 与 Windows 运行；生产部署优先推荐 Linux、WSL2 或 Docker。
 - 生产环境应使用 PostgreSQL、HTTPS、强密码和定期备份，不建议直接把未加保护的 `1241` 端口暴露到公网。
 
 ## 安装、部署与更新 {#install-deploy-update}
 
 ### 推荐怎样安装？Windows 可以直接运行吗？ {#how-to-install}
 
-首次使用建议按[入门教程的 Docker 步骤](./getting-started.md#deploy-arcreel)部署。Windows 用户推荐使用 WSL2 或 Docker Desktop，原生 Windows 环境下的 Agent 沙箱存在[运行限制](../ops/deployment.md#container-permissions-and-sandbox)。
+首次使用建议按[入门教程的 Docker 步骤](./getting-started.md#deploy-arcreel)部署。Windows 用户可直接运行或使用 WSL2 / Docker Desktop，运行与权限边界见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
 
 ### Docker 启动后打不开，或者容器反复重启怎么办？ {#docker-wont-start}
 
-在使用的 Compose 目录查看 `docker compose ps` 与 `docker compose logs arcreel`，先查[服务无法启动](../ops/deployment.md#service-wont-start)。`SANDBOX_UNAVAILABLE` 或 `SANDBOX_BWRAP_BROKEN` 按[容器权限与 Agent 沙箱](../ops/deployment.md#container-permissions-and-sandbox)处理。
+在使用的 Compose 目录查看 `docker compose ps` 与 `docker compose logs arcreel`，先查[服务无法启动](../ops/deployment.md#service-wont-start)；容器权限与多引擎状态卷配置见[容器权限与运行边界](../ops/deployment.md#container-permissions-and-sandbox)。
 
 ### 默认登录账号是什么？忘记密码怎么办？ {#default-login}
 
@@ -48,27 +48,33 @@ docker compose up -d --force-recreate
 
 ### 项目和配置存在哪里？怎样备份或迁移？ {#where-is-data}
 
-默认 Docker 部署的数据根为 Compose 目录下的 `projects/`，同目录下还有 `.env` 和 `claude_data/`。使用 PostgreSQL 部署时还需备份数据库，启用图片对象存储后还需保留存储桶中的对象。参见[持久化目录](../ops/deployment.md#sqlite-volumes)和[备份与恢复](../ops/deployment.md#backup-and-restore)。
+默认 Docker 部署的数据根为 Compose 目录下的 `projects/`，同目录下还有 `.env` 与各引擎状态目录（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。使用 PostgreSQL 部署时还需备份数据库，启用图片对象存储后还需保留存储桶中的对象。参见[持久化目录](../ops/deployment.md#sqlite-volumes)和[备份与恢复](../ops/deployment.md#backup-and-restore)。
 
 ## 首次配置与 Agent {#setup-and-assistant}
 
 ### 开始制作前需要配置哪些凭据？ {#required-credentials}
 
-项目对话使用独立的 [Agent 供应商](./providers.md#assistant-providers)，文本、图片、视频和配音则使用各自的[生成模型配置](./providers.md#media-and-text-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
+在「设置 → 供应商」配置[统一供应商](./providers.md#media-and-text-providers)的 API 密钥即可同时满足文本、图片、视频、配音与 ArcReel Agent 所需；若希望使用官方订阅 OAuth 账号或本地 ACP 命令驱动 Agent，也可在「设置 → ArcReel Agent」单独配置[智能体直连](./providers.md#assistant-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
 
 ### 怎样让 Agent 开始或继续制作？ {#start-or-resume-assistant}
 
-在项目右侧打开 Agent，直接说明“开始制作”或“继续制作”即可。Agent 会检查项目当前状态，从尚未完成的阶段继续，并在需要审核剧本、资产或分镜时等待确认。
+在项目右侧打开 Agent，直接说明「开始制作」或「继续制作」即可。Agent 会检查项目当前状态，从尚未完成的阶段继续，并在需要审核剧本、资产或分镜时等待确认。
 
-如果 Agent 提示未登录、无法启动或没有可用模型，先到设置页确认 Agent 凭据已经保存、消息调用探测成功且处于激活状态。模型发现告警不一定阻断消息调用，但应核对实际模型 ID。无需在 Agent 面板另行登录 Claude 网页账号。
+如果 Agent 提示未登录、无法启动或没有可用模型，先确认：
 
-### 出现 `Failed to start Claude Code`、启动超时或 `Control request timeout` 怎么办？ {#assistant-startup-failure}
+- 使用统一供应商模型时，在「设置 → 供应商」已配置有效凭证并启用至少一个受支持的文本模型，且在「设置 → ArcReel Agent」已安装对应承载引擎的 CLI；
+- 使用 OAuth 订阅直连时，在「设置 → ArcReel Agent」确认直连已保存、OAuth 已登录且对应 CLI 已安装就绪；
+- 使用本地 ACP 直连时，在「设置 → ArcReel Agent」确认直连已保存且本地 ACP 命令配置正确、可执行。
 
-这些提示表示 Agent 进程没有正常启动或未能及时完成初始化，不等同于剧本内容错误。依次检查：
+模型发现告警不一定阻断消息调用，但应核对实际模型 ID。
 
-1. Agent 凭据是否已激活，模型 ID 是否与服务端实际开放的 ID 完全一致。
-2. Docker 容器或服务器能否访问 Agent API，代理、DNS 和 TLS 是否正常。
-3. Docker/WSL/本地环境的 Agent 沙箱是否通过启动检查。
+### 出现智能体启动失败、启动超时或 `Control request timeout` 怎么办？ {#assistant-startup-failure}
+
+这些提示表示底层智能体 CLI 进程没有正常启动或未能及时完成初始化，不等同于剧本内容错误。依次检查：
+
+1. 所选统一供应商凭证与文本模型已启用（或 OAuth / 本地 ACP 直连已就绪），对应智能体 CLI 已安装（Claude Code、Codex 与 Antigravity 可在设置页一键安装托管版本，Pi 需手动安装或配置显式路径），模型 ID 与服务端实际开放的 ID 一致。
+2. Docker 容器或服务器能否访问目标上游 API 或 OAuth 授权地址，代理、DNS 和 TLS 是否正常。
+3. OAuth 接入在容器重建后是否挂载了对应引擎的状态卷（`claude_data/`、`codex_data/`、`gemini_data/`、`pi_data/`）。
 4. 在设置页「关于」中下载诊断日志，查看报错时间点附近的具体上游状态码。
 
 连通性检查只代表最小请求成功；长会话仍可能受到额度、上下文长度、限流或代理超时影响。
@@ -232,9 +238,9 @@ Agent 派发子智能体时，可以要求子智能体在隔离的 worktree 中�
 
 ### 在哪里查看费用和 Token？怎样控制成本？ {#view-and-control-cost}
 
-项目概览按图片、视频和音频估算费用。「已花」还会计入文本调用的参考费用。文本生成失败时，已取得用量并完成计价的部分也会计入。可在设置页的使用记录中按时间和供应商查看调用明细。
+项目概览按图片、视频和音频估算费用。「已花」还会计入按量文本与 Agent 调用的参考费用。文本生成失败时，已取得用量并完成计价的部分也会计入。可在设置页的「使用记录」中按时间和供应商查看调用明细：按量付费（`metered`）调用计入现金参考花费汇总，套餐 / 订阅（`subscription`，含 OAuth 订阅与套餐 API 密钥）调用单列为「套餐包含」并在套餐汇总卡片按币种展示 API 等价参考估算，不计入现金汇总；若在供应商控制台开启了超额后付费（例如方舟 Agent Plan），额度用尽后的超额调用仍由供应商另行出账，见[供应商与模型配置 · 套餐计费说明](./providers.md#capability-matrix)。
 
-预估依据当前模型的价格声明和项目结构，不等于供应商最终账单。模型对应不上模型目录中的已知模型、供应商未返回 usage 或模型目录里没有适用的单价时，这次调用记为「未定价」，不计入合计。不同币种应分别核对，不要直接相加。最终金额以供应商账单为准。
+预估依据当前模型的价格声明和项目结构，不等于供应商最终账单。按量调用若对应不上模型目录中的已知模型、供应商未返回 usage 或模型目录里没有适用的单价，则记为「未定价」，不计入合计；订阅套餐调用永不记为「未定价」。不同币种应分别核对，不要直接相加。最终金额以供应商账单为准。
 
 建议先用少量分镜验证模型、提示词和参考图效果，再扩大批量生成；每个阶段审核通过后再进入下一阶段，避免早期资产问题扩散导致大面积返工。生成超时后先检查供应商控制台是否已有任务，不要连续重试。
 
@@ -259,6 +265,10 @@ Agent 派发子智能体时，可以要求子智能体在隔离的 worktree 中�
 导入的项目与现有项目同名时，选择「覆盖现有项目」等同于删除现有项目后再导入：现有项目排队中的任务取消，任务、使用记录与 Agent 会话按已删除项目保留，不带入导入的项目；现有项目连同 Agent 记忆进入「已删除项目」。需要同时保留两个项目时，选择「自动重命名导入」。
 
 需要灾难恢复时，请使用前文的全站备份方式，同时保存项目目录、数据库与所需凭据。
+
+### Windows 本地渲染成片时提示路径过长怎么办？ {#final-cut-path-too-long}
+
+从源码运行时，停止后端，将整个数据目录移到较短的路径（例如 `C:\ArcData`），再把 `ARCREEL_DATA_DIR` 设为新目录的绝对路径。如果显式配置了指向旧数据目录内 SQLite 文件的 `DATABASE_URL`，同步更新 `DATABASE_URL` 指向迁移后的数据库文件；位于数据目录之外的数据库保持不变。启动后端后重新渲染成片。
 
 ### 剪映草稿为什么看不到，或者缺少片段？ {#jianying-draft-issues}
 

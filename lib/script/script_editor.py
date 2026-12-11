@@ -12,8 +12,6 @@ id 分配与资产作废。MCP 工具与测试都复用它。
 入口的 metadata 重算共用同一取证解析，避免多处漂移。
 """
 
-from __future__ import annotations
-
 import logging
 from copy import deepcopy
 from typing import Any

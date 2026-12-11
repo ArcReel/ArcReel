@@ -16,7 +16,7 @@ import { selectActiveTasks, useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
 import type { TaskItem, UsageSummary } from "@/types";
 import { voidPromise } from "@/utils/async";
-import { formatCurrencyAmount } from "@/utils/cost-format";
+import { formatCurrencyAmount } from "@/utils/providers/cost-format";
 import { CancelConfirmDialog } from "./CancelConfirmDialog";
 import { RecordRow } from "./RecordRow";
 import { UsageActiveRow } from "./UsageActiveRow";

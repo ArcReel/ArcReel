@@ -6,8 +6,6 @@
 继承 NonRetryableError 的异常类型始终不重试，不受消息文本模式匹配影响。
 """
 
-from __future__ import annotations
-
 import asyncio
 import email.utils
 import functools
@@ -92,7 +90,7 @@ def retry_after_seconds(
     except ValueError:
         try:
             retry_at = email.utils.parsedate_to_datetime(text)
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             return None
         if retry_at.tzinfo is None:
             retry_at = retry_at.replace(tzinfo=UTC)

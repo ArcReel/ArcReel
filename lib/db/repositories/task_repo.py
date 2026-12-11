@@ -1,14 +1,10 @@
 """Async repository for generation task queue."""
 
-from __future__ import annotations
-
-import json
 import logging
-import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import ColumnElement, String, case, cast, func, literal, select, text, update
 from sqlalchemy import bindparam as sa_bindparam
@@ -75,17 +71,12 @@ def _encode_bounded_cascade_failure(*, dependency_task_id: str, reason: str) -> 
     return encoded
 
 
-def _json_dumps(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False)
+def _as_dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _json_loads(value: str | None, default: Any) -> Any:
-    if not value:
-        return default
-    try:
-        return json.loads(value)
-    except Exception:
-        return default
+def _as_list(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _task_to_dict(row: Task) -> dict[str, Any]:
@@ -98,9 +89,9 @@ def _task_to_dict(row: Task) -> dict[str, Any]:
         "resource_id": row.resource_id,
         "resource_type": row.resource_type,
         "script_file": row.script_file,
-        "payload": _json_loads(row.payload_json, {}),
+        "payload": _as_dict(row.payload_json),
         "status": row.status,
-        "result": _json_loads(row.result_json, {}),
+        "result": _as_dict(row.result_json),
         "error_message": row.error_message,
         "source": row.source,
         "dependency_task_id": row.dependency_task_id,
@@ -129,11 +120,10 @@ class TaskNotCancellableError(Exception):
 
 
 def _task_episode(task: Task) -> int | None:
-    payload = _json_loads(task.payload_json, {})
-    if isinstance(payload, dict):
-        episode = payload.get("episode")
-        if type(episode) is int and episode >= 1:
-            return episode
+    payload = _as_dict(task.payload_json)
+    episode = payload.get("episode")
+    if type(episode) is int and episode >= 1:
+        return episode
     return parse_episode_resource_id(task.resource_id or "")
 
 
@@ -179,11 +169,11 @@ class TaskRepository(BaseRepository):
             )
         )
         batch = result.scalar_one_or_none()
-        requested = _json_loads(batch.requested_json, {}) if batch is not None else {}
+        requested = _as_dict(batch.requested_json) if batch is not None else {}
         requested_ids = {item.get("unit_id") for item in requested.get("requested", []) if isinstance(item, dict)}
         blocked_ids = {
             item["item"].get("unit_id")
-            for item in (_json_loads(batch.blocked_json, []) if batch is not None else [])
+            for item in (_as_list(batch.blocked_json) if batch is not None else [])
             if isinstance(item, dict) and isinstance(item.get("item"), dict)
         }
         invalid = next(
@@ -239,7 +229,7 @@ class TaskRepository(BaseRepository):
             resource_id=resource_id,
             script_file=script_file,
             resource_type=resource_type,
-            payload_json=_json_dumps(payload or {}),
+            payload_json=payload or {},
             status="queued",
             source=source,
             dependency_task_id=dependency_task_id,
@@ -278,7 +268,7 @@ class TaskRepository(BaseRepository):
                 task_id = existing.task_id
                 deduped = True
                 existing_task_id = existing.task_id
-                loaded_payload: dict[str, Any] = _json_loads(existing.payload_json, {})
+                loaded_payload: dict[str, Any] = _as_dict(existing.payload_json)
                 existing_payload = loaded_payload
                 if dedupe_guard is not None:
                     dedupe_guard(loaded_payload, existing.task_id)
@@ -325,8 +315,8 @@ class TaskRepository(BaseRepository):
                 batch_id=batch_id,
                 project_name=project_name,
                 operation=operation,
-                requested_json=_json_dumps(requested),
-                blocked_json=_json_dumps(blocked),
+                requested_json=requested,
+                blocked_json=blocked,
                 source=source,
                 submission_state=submission_state,
                 origin_session_id=origin_session_id,
@@ -395,7 +385,7 @@ class TaskRepository(BaseRepository):
                 GenerationBatch.project_name == project_name,
                 GenerationBatch.user_id == user_id,
             )
-            .values(requested_json=_json_dumps(requested))
+            .values(requested_json=requested)
         )
         await self.session.commit()
         return rowcount(result) == 1
@@ -476,8 +466,8 @@ class TaskRepository(BaseRepository):
             "batch_id": batch.batch_id,
             "project_name": batch.project_name,
             "operation": batch.operation,
-            "requested": json.loads(batch.requested_json),
-            "blocked": json.loads(batch.blocked_json),
+            "requested": batch.requested_json,
+            "blocked": batch.blocked_json,
             "source": batch.source,
             "submission_state": batch.submission_state,
             "origin_session_id": batch.origin_session_id,
@@ -643,7 +633,7 @@ class TaskRepository(BaseRepository):
         update_result = await self.session.execute(
             statement.values(
                 status="succeeded",
-                result_json=_json_dumps(result or {}),
+                result_json=result or {},
                 error_message=None,
                 finished_at=now,
                 updated_at=now,
@@ -672,7 +662,9 @@ class TaskRepository(BaseRepository):
         rows=0 表示任务已不在 running（已由别的路径落终态），该写入不生效，调用方只记录。
         级联失败（依赖 task）走独立路径。
         """
-        affected = await self._mark_failed_running(task_id=task_id, error_message=error_message)
+        affected = await self._mark_failed_from_status(
+            task_id=task_id, error_message=error_message, expected_status="running"
+        )
         if affected == 0:
             return 0
 
@@ -743,41 +735,14 @@ class TaskRepository(BaseRepository):
         refreshed = await self.session.execute(select(Task).where(Task.task_id == task_id))
         return _task_to_dict(refreshed.scalar_one())
 
-    async def _mark_failed_running(self, *, task_id: str, error_message: str) -> int:
-        """单点：将 running task 标 failed；返回受影响行数。不 commit。"""
+    async def _mark_failed_from_status(
+        self, *, task_id: str, error_message: str, expected_status: Literal["running", "queued"]
+    ) -> int:
+        """按预期前态把 task 标 failed 并记终态事件；返回受影响行数，不 commit。"""
         now = utc_now()
         update_result = await self.session.execute(
             update(Task)
-            .where(Task.task_id == task_id, Task.status == "running")
-            .values(
-                status="failed",
-                error_message=bound_reason(error_message, FAILURE_MESSAGE_LIMIT),
-                finished_at=now,
-                updated_at=now,
-            )
-        )
-        affected = rowcount(update_result)
-        if affected == 0:
-            return 0
-
-        await self.session.flush()
-        res = await self.session.execute(select(Task).where(Task.task_id == task_id))
-        failed_task = res.scalar_one()
-        self._record_terminal_event(
-            task_id=task_id,
-            project_name=failed_task.project_name,
-            status="failed",
-            task_type=failed_task.task_type,
-            episode=_task_episode(failed_task),
-        )
-        return affected
-
-    async def _mark_failed_queued_dep(self, *, task_id: str, error_message: str) -> int:
-        """级联专用：将 queued 依赖 task 标 failed；返回受影响行数。不 commit。"""
-        now = utc_now()
-        update_result = await self.session.execute(
-            update(Task)
-            .where(Task.task_id == task_id, Task.status == "queued")
+            .where(Task.task_id == task_id, Task.status == expected_status)
             .values(
                 status="failed",
                 error_message=bound_reason(error_message, FAILURE_MESSAGE_LIMIT),
@@ -819,7 +784,9 @@ class TaskRepository(BaseRepository):
         cascaded = 0
         for dep_id in dependent_ids:
             blocked_message = _encode_bounded_cascade_failure(dependency_task_id=task_id, reason=error_message)
-            affected = await self._mark_failed_queued_dep(task_id=dep_id, error_message=blocked_message)
+            affected = await self._mark_failed_from_status(
+                task_id=dep_id, error_message=blocked_message, expected_status="queued"
+            )
             if affected == 0:
                 continue
             cascaded += affected
@@ -976,7 +943,7 @@ class TaskRepository(BaseRepository):
         await self.session.execute(update(Task).where(Task.task_id == task_id).values(**values))
         await self.session.commit()
 
-    async def persist_execution_checkpoint(self, task_id: str, checkpoint_json: str, provider_id: str) -> None:
+    async def persist_execution_checkpoint(self, task_id: str, checkpoint: dict[str, Any], provider_id: str) -> None:
         """Persist the once-only pre-submit checkpoint and actual provider atomically.
 
         The guarded transition is deliberately narrower than ordinary task metadata updates: only a running
@@ -993,7 +960,7 @@ class TaskRepository(BaseRepository):
                 Task.provider_job_id.is_(None),
             )
             .values(
-                execution_checkpoint_json=checkpoint_json,
+                execution_checkpoint_json=checkpoint,
                 provider_id=provider_id,
                 updated_at=utc_now(),
             )
@@ -1276,20 +1243,19 @@ class TaskRepository(BaseRepository):
         owner_id: str,
         ttl: float,
     ) -> bool:
-        now_epoch = time.time()
-        lease_until = now_epoch + max(1.0, float(ttl))
-        updated_at = utc_now()
+        now = utc_now()
+        lease_until = now + timedelta(seconds=max(1.0, float(ttl)))
 
         update_result = await self.session.execute(
             update(WorkerLease)
             .where(
                 WorkerLease.name == name,
-                (WorkerLease.owner_id == owner_id) | (WorkerLease.lease_until <= now_epoch),
+                (WorkerLease.owner_id == owner_id) | (WorkerLease.lease_until <= now),
             )
             .values(
                 owner_id=owner_id,
                 lease_until=lease_until,
-                updated_at=updated_at,
+                updated_at=now,
             )
         )
         if rowcount(update_result) > 0:
@@ -1300,7 +1266,7 @@ class TaskRepository(BaseRepository):
             name=name,
             owner_id=owner_id,
             lease_until=lease_until,
-            updated_at=updated_at,
+            updated_at=now,
         )
         self.session.add(lease)
         try:
@@ -1320,22 +1286,24 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
 
     async def is_worker_online(self, *, name: str = "default") -> bool:
-        now_epoch = time.time()
+        now = utc_now()
         result = await self.session.execute(select(WorkerLease.lease_until).where(WorkerLease.name == name))
         row = result.first()
         if not row:
             return False
-        return row[0] > now_epoch
+        return as_utc(row[0]) > now
 
     async def get_worker_lease(self, *, name: str = "default") -> dict[str, Any] | None:
+        now = utc_now()
         result = await self.session.execute(select(WorkerLease).where(WorkerLease.name == name))
         row = result.scalar_one_or_none()
         if not row:
             return None
+        lease_until = as_utc(row.lease_until)
         return {
             "name": row.name,
             "owner_id": row.owner_id,
-            "lease_until": row.lease_until,
-            "updated_at": dt_to_iso(row.updated_at),
-            "is_online": row.lease_until > time.time(),
+            "lease_until": dt_to_iso(lease_until),
+            "updated_at": dt_to_iso(as_utc(row.updated_at)),
+            "is_online": lease_until > now,
         }

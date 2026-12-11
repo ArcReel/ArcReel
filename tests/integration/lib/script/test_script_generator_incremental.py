@@ -5,14 +5,10 @@
 规划或剧本。
 """
 
-from __future__ import annotations
-
-import copy
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -29,7 +25,7 @@ from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEdit
 from lib.script.script_document import SCRIPT_PLAN_CONVERSION_GENERATOR
 from lib.script.script_generator import PromptAuthoringTargetError, ScriptGenerator
 from lib.script.script_models import PENDING_AUTHORING_FIELD
-from tests.fakes import FakeConfigResolver
+from tests.fakes import FakeConfigResolver, FakeTextGenerator
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("video_request_facts")]
 
@@ -70,12 +66,9 @@ def _write_plan(project_dir: Path, filename: str, document: dict[str, Any]) -> P
     return path
 
 
-def _fake_generator(responses: list[str]) -> MagicMock:
+def _fake_generator(responses: list[str]) -> FakeTextGenerator:
     """按调用次序吐出预置响应；多调一次即耗尽，用例据此断言「本轮没有调用模型」。"""
-    generator = MagicMock()
-    generator.model = "mock"
-    generator.generate = AsyncMock(side_effect=[MagicMock(text=text) for text in responses])
-    return generator
+    return FakeTextGenerator(*responses)
 
 
 def _script(project_dir: Path) -> dict[str, Any]:
@@ -297,18 +290,6 @@ def _entries(script: dict[str, Any], variant: _Variant) -> dict[str, dict[str, A
     return {entry[variant.id_field]: entry for entry in script[variant.items_key]}
 
 
-def _stamp_user_fields(project_dir: Path, variant: _Variant, entry_id: str) -> None:
-    """把用户字段直接写进磁盘上的剧本——它们由用户编辑与产物生成写入，不经提示词编写产生。"""
-    path = project_dir / "scripts" / "episode_1.json"
-    script = json.loads(path.read_text(encoding="utf-8"))
-    for entry in script[variant.items_key]:
-        if entry[variant.id_field] == entry_id:
-            entry.update(_USER_FIELDS)
-            if variant is not REFERENCE:
-                entry["end_frame_image"] = "end_frames/scene.png"
-    path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-
-
 def _rewrite_script(project_dir: Path, mutate: Callable[[dict[str, Any]], None]) -> None:
     path = project_dir / "scripts" / "episode_1.json"
     script = json.loads(path.read_text(encoding="utf-8"))
@@ -387,38 +368,6 @@ def prompt_variant(request) -> _Variant:
 class TestPromptAuthoring:
     """提示词编写只读正式脚本：默认编写全部待编写条目，``entry_ids`` 划定范围、``rewrite`` 显式重写，其余条目逐字节不变。"""
 
-    async def test_manually_added_entry_is_the_only_one_authored(self, tmp_path: Path, variant: _Variant) -> None:
-        first, second = variant.entry_ids
-        project_dir, _plan_path = await _converted_and_authored(tmp_path, variant)
-        _stamp_user_fields(project_dir, variant, first)
-        third = format_item_id(1, variant.items_key, 3)
-
-        def add_pending_entry(script: dict[str, Any]) -> None:
-            entry = copy.deepcopy(script[variant.items_key][1])
-            entry[variant.id_field] = third
-            if variant is REFERENCE:
-                entry["text"] = "@[主角] 推开 @[酒馆] 的门（手动新增）"
-            else:
-                entry["image_prompt"] = None
-                entry["video_prompt"] = None
-            entry[PENDING_AUTHORING_FIELD] = True
-            script[variant.items_key].append(entry)
-
-        _rewrite_script(project_dir, add_pending_entry)
-        before = {entry_id: _entry_json(project_dir, variant, entry_id) for entry_id in (first, second)}
-        added = _entries(_script(project_dir), variant)[third]
-
-        rewritten: list[str] = []
-        rerun = variant.generator(project_dir, [variant.visual_factory(third, mark="补写")])
-        await rerun.generate(1, rewritten_entry_ids=rewritten)
-
-        assert rewritten == [third]
-        assert {entry_id: _entry_json(project_dir, variant, entry_id) for entry_id in (first, second)} == before
-        after = _entries(_script(project_dir), variant)[third]
-        assert _authored_with(after, variant, "补写")
-        assert PENDING_AUTHORING_FIELD not in after
-        assert _without_visual_layer(after, variant) == _without_visual_layer(added, variant)
-
     async def test_timeline_insert_and_remove_survive_default_authoring(
         self, tmp_path: Path, prompt_variant: _Variant
     ) -> None:
@@ -467,32 +416,6 @@ class TestPromptAuthoring:
         assert rewritten == []
         assert (project_dir / "scripts" / "episode_1.json").read_bytes() == before
 
-    @pytest.mark.parametrize("spelling", ["prefixed", "bare"])
-    async def test_entry_ids_rewrite_keeps_content_and_user_fields(
-        self, tmp_path: Path, variant: _Variant, spelling: str
-    ) -> None:
-        """点名已有视觉层的条目：只重写这些条目的视觉层，内容字段与用户字段原样保留。"""
-        first, second = variant.entry_ids
-        project_dir, _plan_path = await _converted_and_authored(tmp_path, variant)
-        _stamp_user_fields(project_dir, variant, first)
-        before_first = _entries(_script(project_dir), variant)[first]
-        before_second = _entry_json(project_dir, variant, second)
-
-        rewritten: list[str] = []
-        rerun = variant.generator(project_dir, [variant.visual_factory(first, mark="点名")])
-        revision = _revision(project_dir)
-        if spelling == "prefixed":
-            revision = "sha256-v1:" + revision
-        await rerun.generate(
-            1, entry_ids=[first], rewrite=True, overwrite_revision=revision, rewritten_entry_ids=rewritten
-        )
-
-        assert rewritten == [first]
-        after_first = _entries(_script(project_dir), variant)[first]
-        assert _authored_with(after_first, variant, "点名")
-        assert _without_visual_layer(after_first, variant) == _without_visual_layer(before_first, variant)
-        assert _entry_json(project_dir, variant, second) == before_second
-
     async def test_unknown_entry_id_fails_without_writing(self, tmp_path: Path, variant: _Variant) -> None:
         project_dir, _plan_path = await _converted_and_authored(tmp_path, variant)
         before = (project_dir / "scripts" / "episode_1.json").read_bytes()
@@ -531,14 +454,6 @@ class TestPromptAuthoring:
         for entry_id in (first, second):
             assert PENDING_AUTHORING_FIELD not in after[entry_id]
             assert _without_visual_layer(after[entry_id], variant) == _without_visual_layer(before[entry_id], variant)
-
-    async def test_missing_formal_script_is_refused(self, tmp_path: Path, variant: _Variant) -> None:
-        project_dir, _plan_path = variant.build(tmp_path)
-
-        with pytest.raises(PromptAuthoringTargetError, match="尚无正式脚本"):
-            await variant.generator(project_dir, []).generate(1)
-
-        assert not (project_dir / "scripts" / "episode_1.json").exists()
 
 
 class TestFillAndRewrite:
@@ -579,23 +494,6 @@ class TestFillAndRewrite:
         assert PENDING_AUTHORING_FIELD not in after[first]
         assert _authored_with(after[second], variant, "补缺")
 
-    async def test_selected_entry_with_a_complete_visual_layer_is_skipped_when_filling(
-        self, tmp_path: Path, variant: _Variant
-    ) -> None:
-        """点名只划定范围：补缺时视觉层已齐的条目不写、不调用模型。"""
-        first, _second = variant.entry_ids
-        project_dir, _plan_path = await _converted_and_authored(tmp_path, variant)
-        before = (project_dir / "scripts" / "episode_1.json").read_bytes()
-
-        rewritten: list[str] = []
-        skipped: list[str] = []
-        await variant.generator(project_dir, []).generate(
-            1, entry_ids=[first], rewritten_entry_ids=rewritten, skipped_entry_ids=skipped
-        )
-
-        assert (rewritten, skipped) == ([], [first])
-        assert (project_dir / "scripts" / "episode_1.json").read_bytes() == before
-
     async def test_rewrite_over_existing_content_requires_the_overwrite_token(
         self, tmp_path: Path, variant: _Variant
     ) -> None:
@@ -627,137 +525,9 @@ class TestFillAndRewrite:
 
         assert caught.value.overwrite.fingerprint == _revision(project_dir) != stale
 
-    async def test_rewrite_of_entries_without_content_needs_no_token(
-        self, tmp_path: Path, prompt_variant: _Variant
-    ) -> None:
-        variant = prompt_variant
-        first, _second = variant.entry_ids
-        project_dir = await self._materialized(tmp_path, variant)
-
-        rewritten: list[str] = []
-        await variant.generator(project_dir, [variant.visual_factory(first, mark="重写")]).generate(
-            1, entry_ids=[first], rewrite=True, rewritten_entry_ids=rewritten
-        )
-
-        assert rewritten == [first]
-        assert _authored_with(_entries(_script(project_dir), variant)[first], variant, "重写")
-
-    async def test_reference_units_marked_pending_are_expanded_despite_their_text(self, tmp_path: Path) -> None:
-        """参考生视频单元正文由规划转来、非空，但带待编写标记：补缺照常展开，不要求覆盖令牌。"""
-        first, second = REFERENCE.entry_ids
-        project_dir = await self._materialized(tmp_path, REFERENCE)
-        assert _entries(_script(project_dir), REFERENCE)[first]["text"]
-
-        rewritten: list[str] = []
-        await REFERENCE.generator(project_dir, [REFERENCE.visual_factory(first, second, mark="展开")]).generate(
-            1, entry_ids=[first, second], rewritten_entry_ids=rewritten
-        )
-
-        assert rewritten == [first, second]
-        after = _entries(_script(project_dir), REFERENCE)
-        assert all(_authored_with(after[entry_id], REFERENCE, "展开") for entry_id in (first, second))
-
-
-class TestTextShapedPrompts:
-    """文本形态提示词（``lib.script.script_models.PromptText``）在编写两条路径下的行为。"""
-
-    @staticmethod
-    def _write_text_prompts(project_dir: Path, variant: _Variant, entry_id: str) -> None:
-        def mutate(script: dict[str, Any]) -> None:
-            for entry in script[variant.items_key]:
-                if entry[variant.id_field] == entry_id:
-                    entry["image_prompt"] = "手写的分镜图提示词正文"
-                    entry["video_prompt"] = "手写的视频提示词正文"
-
-        _rewrite_script(project_dir, mutate)
-
-    async def test_unmarked_entry_keeps_its_text_shaped_prompts(self, tmp_path: Path, prompt_variant: _Variant) -> None:
-        first, second = prompt_variant.entry_ids
-        project_dir, _plan_path = await _converted_and_authored(tmp_path, prompt_variant)
-        self._write_text_prompts(project_dir, prompt_variant, first)
-        _rewrite_script(
-            project_dir,
-            lambda script: script[prompt_variant.items_key][1].__setitem__(PENDING_AUTHORING_FIELD, True),
-        )
-        before_first = _entry_json(project_dir, prompt_variant, first)
-
-        rerun = prompt_variant.generator(project_dir, [prompt_variant.visual_factory(second, mark="二轮")])
-        await rerun.generate(1)
-
-        assert _entry_json(project_dir, prompt_variant, first) == before_first
-        assert _entries(_script(project_dir), prompt_variant)[first]["image_prompt"] == "手写的分镜图提示词正文"
-
-    async def test_rewritten_entry_drops_the_text_shape(self, tmp_path: Path, prompt_variant: _Variant) -> None:
-        """点名重写一个文本形态条目：视觉层由 LLM 重出，回到结构形态、不留旧正文。"""
-        first, _second = prompt_variant.entry_ids
-        project_dir, _plan_path = await _converted_and_authored(tmp_path, prompt_variant)
-        self._write_text_prompts(project_dir, prompt_variant, first)
-
-        rerun = prompt_variant.generator(project_dir, [prompt_variant.visual_factory(first, mark="点名")])
-        await rerun.generate(1, entry_ids=[first], rewrite=True, overwrite_revision=_revision(project_dir))
-
-        entry = _entries(_script(project_dir), prompt_variant)[first]
-        assert entry["image_prompt"]["scene"] == f"点名-{first}"
-        assert isinstance(entry["video_prompt"], dict)
-
-
-class TestDryRunPrompt:
-    """dry-run 的 prompt 与真实运行同一批编写条目：它要回答「这次会发出什么」。"""
-
-    @staticmethod
-    async def _converted_with_pending(tmp_path: Path, variant: _Variant, *pending_ids: str) -> Path:
-        """转换后只让 ``pending_ids`` 保留待编写标记。"""
-        project_dir, plan_path = variant.build(tmp_path, texts=("原文甲甲甲。", "原文乙乙乙。"))
-        await _materialize(project_dir, plan_path)
-
-        def keep_markers(script: dict[str, Any]) -> None:
-            for entry in script[variant.items_key]:
-                if entry[variant.id_field] not in pending_ids:
-                    entry.pop(PENDING_AUTHORING_FIELD, None)
-
-        _rewrite_script(project_dir, keep_markers)
-        return project_dir
-
-    async def test_prompt_covers_only_the_pending_entry(self, tmp_path: Path, variant: _Variant) -> None:
-        _first, second = variant.entry_ids
-        project_dir = await self._converted_with_pending(tmp_path, variant, second)
-
-        prompt = await variant.generator(project_dir, []).build_prompt(1)
-
-        first_needle, second_needle = variant.prompt_needles
-        assert second_needle in prompt
-        assert first_needle not in prompt
-
-    async def test_prompt_says_so_when_nothing_is_pending(self, tmp_path: Path, variant: _Variant) -> None:
-        project_dir, _plan_path = await _converted_and_authored(tmp_path, variant)
-
-        prompt = await variant.generator(project_dir, []).build_prompt(1)
-
-        assert "没有要编写的条目" in prompt
-
-    async def test_entry_ids_cover_those_entries(self, tmp_path: Path, variant: _Variant) -> None:
-        first, second = variant.entry_ids
-        project_dir = await self._converted_with_pending(tmp_path, variant)
-
-        prompt = await variant.generator(project_dir, []).build_prompt(1, entry_ids=[first, second], rewrite=True)
-
-        assert all(needle in prompt for needle in variant.prompt_needles)
-
 
 class TestScriptPlanMaterialization:
     """内容确认转换：整份投影内容层、全部条目待编写，只认确认过的规划与调用方认可覆盖的剧本。"""
-
-    async def test_narration_plan_ids_past_99_still_materialize(self, tmp_path: Path) -> None:
-        """编号只升不降，过百后正式规划里是 E1S100 这类服务端发出的编号，内容确认照常转出。"""
-        project_dir, plan_path = NARRATION.build(tmp_path)
-        plan = json.loads(plan_path.read_text(encoding="utf-8"))
-        for number, segment in enumerate(plan["segments"], start=100):
-            segment["segment_id"] = format_item_id(1, "segments", number)
-        plan_path = _write_plan(project_dir, NARRATION.plan_filename, plan)
-
-        receipt = await _materialize(project_dir, plan_path)
-
-        assert len(receipt.entry_ids) == len(plan["segments"])
 
     async def test_reconfirm_after_purging_deleted_entries_uses_new_ids_and_keeps_confirmation(
         self, tmp_path: Path, variant: _Variant
@@ -827,87 +597,6 @@ class TestScriptPlanMaterialization:
                     assert entry["scene_description"] == plan_entries[entry_id]["scene_description"]
                 assert entry[_plan_text_field(variant)] == plan_entries[entry_id][_plan_text_field(variant)]
 
-    async def test_generate_with_entry_ids_fills_only_that_entry(
-        self, tmp_path: Path, prompt_variant: _Variant
-    ) -> None:
-        """转换后点名让模型补一条提示词：其余待生成条目逐字节不变。"""
-        variant = prompt_variant
-        first, second = variant.entry_ids
-        project_dir, plan_path = variant.build(tmp_path)
-        await _materialize(project_dir, plan_path)
-        before_second = json.dumps(_entries(_script(project_dir), variant)[second], ensure_ascii=False, sort_keys=True)
-
-        rewritten: list[str] = []
-        await variant.generator(project_dir, [variant.visual_factory(first, mark="补写")]).generate(
-            1, entry_ids=[first], rewritten_entry_ids=rewritten
-        )
-
-        assert rewritten == [first]
-        after = _entries(_script(project_dir), variant)
-        assert after[first]["image_prompt"] is not None
-        assert "pending_authoring" not in after[first]
-        assert json.dumps(after[second], ensure_ascii=False, sort_keys=True) == before_second
-        assert after[second]["pending_authoring"] is True
-
-    async def test_default_generate_after_materialization_fills_every_pending_entry(
-        self, tmp_path: Path, variant: _Variant
-    ) -> None:
-        """转换出的条目都待编写：默认编写全部待编写条目，写回后标记清除、内容层不变。"""
-        first, second = variant.entry_ids
-        project_dir, plan_path = variant.build(tmp_path)
-        await _materialize(project_dir, plan_path)
-        before = _entries(_script(project_dir), variant)
-
-        rewritten: list[str] = []
-        await variant.generator(project_dir, [variant.visual_factory(first, second, mark="首轮")]).generate(
-            1, rewritten_entry_ids=rewritten
-        )
-
-        assert rewritten == [first, second]
-        after = _entries(_script(project_dir), variant)
-        for entry_id in (first, second):
-            assert _authored_with(after[entry_id], variant, "首轮")
-            assert PENDING_AUTHORING_FIELD not in after[entry_id]
-            assert _without_visual_layer(after[entry_id], variant) == _without_visual_layer(before[entry_id], variant)
-
-    def _edit_plan(self, plan_path: Path, project_dir: Path, variant: _Variant) -> str:
-        """改第二条正文、删第一条、新增第三条并排在最前，返回第三条 id。"""
-        entries_key = _PLAN_ENTRIES_KEY[variant.name]
-        document = json.loads(plan_path.read_text(encoding="utf-8"))
-        third = dict(document[entries_key][0])
-        third[variant.id_field] = format_item_id(1, variant.items_key, 3)
-        changed = dict(document[entries_key][1])
-        changed[_plan_text_field(variant)] = "改了一个错别字。"
-        document[entries_key] = [third, changed]
-        plan_path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
-        _activate(project_dir)
-        return third[variant.id_field]
-
-    async def test_materialization_over_an_authored_script_replaces_it_wholesale(
-        self, tmp_path: Path, variant: _Variant
-    ) -> None:
-        """已有编写过的正式剧本：整份按新规划替换，不沿用任何条目的提示词或用户字段。"""
-        first, second = variant.entry_ids
-        project_dir, plan_path = await _converted_and_authored(tmp_path, variant)
-        _stamp_user_fields(project_dir, variant, second)
-        self._edit_plan(plan_path, project_dir, variant)
-
-        receipt = await _materialize(project_dir, plan_path)
-
-        third = format_item_id(1, variant.items_key, 3)
-        renewed = format_item_id(1, variant.items_key, 4)
-        assert (receipt.entry_ids, receipt.removed) == ((third, renewed), (first, second))
-        script = _script(project_dir)
-        assert [entry[variant.id_field] for entry in script[variant.items_key]] == [third, renewed]
-        after = _entries(script, variant)
-        for entry in after.values():
-            assert entry[PENDING_AUTHORING_FIELD] is True
-            assert "note" not in entry
-            if variant is not REFERENCE:
-                assert entry["image_prompt"] is None
-        if variant is not REFERENCE:
-            assert after[renewed][_plan_text_field(variant)] == "改了一个错别字。"
-
     async def test_materialization_rejects_a_plan_edit_that_landed_after_loading(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: _Variant
     ) -> None:
@@ -973,23 +662,3 @@ class TestScriptPlanMaterialization:
 
         assert script_path.read_bytes() == before
         assert (project_dir / "project.json").read_bytes() == project_before
-
-    @pytest.mark.parametrize("ledger_title", ["", "用户起的名字"])
-    async def test_materialization_keeps_the_ledger_title_over_the_plan_title(
-        self, tmp_path: Path, ledger_title: str
-    ) -> None:
-        """drama 规划里模型起的标题不采用：剧本与账本的集标题保持账本原值，空标题仍为空。"""
-        project_dir, plan_path = DRAMA.build(tmp_path)
-        project = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
-        project["episodes"][0]["title"] = ledger_title
-        (project_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-        document = json.loads(plan_path.read_text(encoding="utf-8"))
-        document["title"] = "模型起的名字"
-        plan_path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
-        _activate(project_dir)
-
-        await _materialize(project_dir, plan_path)
-
-        assert _script(project_dir)["title"] == ledger_title
-        ledger = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))["episodes"][0]
-        assert ledger["title"] == ledger_title

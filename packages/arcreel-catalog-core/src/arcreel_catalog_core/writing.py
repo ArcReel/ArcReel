@@ -3,8 +3,6 @@
 用户修改存下的条目副本用它落库：副本与目录数据同一格式，读回时过同一个实例侧校验。
 """
 
-from __future__ import annotations
-
 from typing import assert_never
 
 from .model import AudioFacts, CatalogEntry, ImageFacts, Meter, ModelFacts, PriceTable, TextFacts, VideoFacts

@@ -1,7 +1,5 @@
 """条目 icon 的格式把关（规则 ③ 的文件内容部分）：PNG / WebP / SVG、正方形、≤ 64 KB。"""
 
-from __future__ import annotations
-
 import math
 import re
 from io import BytesIO
@@ -53,7 +51,7 @@ def _raster_size(data: bytes, expected_format: str) -> tuple[float, float] | Non
         with Image.open(BytesIO(data), formats=[expected_format]) as image:
             width, height = image.size
             image.verify()
-    except (Image.DecompressionBombError, UnidentifiedImageError, OSError, SyntaxError, ValueError):
+    except Image.DecompressionBombError, UnidentifiedImageError, OSError, SyntaxError, ValueError:
         return None
     return float(width), float(height)
 
@@ -96,7 +94,7 @@ def _svg_root_attributes(data: bytes) -> dict[str, str] | None:
     parser.StartDoctypeDeclHandler = start_doctype
     try:
         parser.Parse(data, True)
-    except (expat.ExpatError, _DtdDeclared):
+    except expat.ExpatError, _DtdDeclared:
         return None
     root_name, attributes = elements[0]
     return attributes if root_name in _SVG_ROOT_NAMES else None

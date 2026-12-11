@@ -1,7 +1,5 @@
 """从已保存的连接配置得到对象存储客户端。"""
 
-from __future__ import annotations
-
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.models.object_storage import ObjectStorageConnection

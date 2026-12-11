@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 from contextlib import aclosing
 
@@ -47,7 +45,7 @@ async def test_first_send_retains_session_permission_when_inheriting_new_connect
     meta = await service.meta_store.create("demo", "existing", permission_mode="approval-required")
     async with file_db_factory() as db:
         repo = AgentConnectionRepository(db)
-        conn = await repo.create(display_name="New connection", api_key="sk", base_url="https://example.test")
+        conn = await repo.create(display_name="New connection", auth_mode="oauth", engine_kind="claude_code")
         await repo.set_active(conn.id)
         await save_agent_session_defaults(db, AgentSessionConfig(permission_mode="full-access"))
         await db.commit()

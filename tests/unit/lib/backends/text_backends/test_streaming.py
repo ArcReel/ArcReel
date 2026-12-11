@@ -1,8 +1,6 @@
-from __future__ import annotations
-
 import asyncio
 
-import httpx
+import httpx2
 import pytest
 
 from lib.backends.text_backends.base import TextGenerationRequest, TextGenerationResult
@@ -31,11 +29,11 @@ async def test_status_retries_obey_total_deadline(status, limit, expected):
 
     async def stream(request):
         calls.append(clock.time)
-        response = httpx.Response(status, request=httpx.Request("POST", "https://example.org"))
+        response = httpx2.Response(status, request=httpx2.Request("POST", "https://example.org"))
         response.raise_for_status()
         yield TextDelta("")
 
-    error = TextWaitTimeout if limit == 2 else httpx.HTTPStatusError
+    error = TextWaitTimeout if limit == 2 else httpx2.HTTPStatusError
     with bind_clock(clock), pytest.raises(error):
         await execute_stream(
             TextGenerationRequest("q", on_progress=progress.append),
@@ -63,9 +61,9 @@ async def test_only_effective_deltas_extend_idle_deadline(kind):
             clock.time += 0.5
             yield TextDelta("" if kind == "empty" else "x", thinking=kind == "thinking")
         if kind == "read":
-            raise httpx.ReadTimeout("read")
+            raise httpx2.ReadTimeout("read")
         if kind == "disconnect":
-            raise httpx.RemoteProtocolError("EOF")
+            raise httpx2.RemoteProtocolError("EOF")
         yield TextGenerationResult("body", "p", "m")
 
     async def run():
@@ -82,14 +80,19 @@ async def test_only_effective_deltas_extend_idle_deadline(kind):
         if kind in ("thinking", "body"):
             assert (await run()).text == "body"
         else:
-            with pytest.raises(httpx.RemoteProtocolError if kind == "disconnect" else TextWaitTimeout):
+            with pytest.raises(httpx2.RemoteProtocolError if kind == "disconnect" else TextWaitTimeout):
                 await run()
     assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
     "cause",
-    [httpx.ConnectTimeout("connect"), httpx.PoolTimeout("pool"), httpx.ProxyError("proxy"), httpx.ReadTimeout("read")],
+    [
+        httpx2.ConnectTimeout("connect"),
+        httpx2.PoolTimeout("pool"),
+        httpx2.ProxyError("proxy"),
+        httpx2.ReadTimeout("read"),
+    ],
 )
 async def test_wrapped_transport_failures_preserve_delivery_boundary(cause):
     calls = []
@@ -102,7 +105,7 @@ async def test_wrapped_transport_failures_preserve_delivery_boundary(cause):
 
     with bind_clock(Clock()):
         run = execute_stream(TextGenerationRequest("q"), stream, provider="p", protocol="test", model="m")
-        if isinstance(cause, httpx.ReadTimeout):
+        if isinstance(cause, httpx2.ReadTimeout):
             with pytest.raises(TextWaitTimeout):
                 await run
             assert len(calls) == 1
@@ -111,7 +114,7 @@ async def test_wrapped_transport_failures_preserve_delivery_boundary(cause):
             assert len(calls) == 2
 
 
-@pytest.mark.parametrize("error", [httpx.ConnectTimeout("connect"), httpx.PoolTimeout("pool")])
+@pytest.mark.parametrize("error", [httpx2.ConnectTimeout("connect"), httpx2.PoolTimeout("pool")])
 async def test_exhausted_pre_delivery_timeout_does_not_raise_wait_timeout(error):
     calls = []
 

@@ -1,19 +1,23 @@
 """Async repository for API call usage tracking."""
 
-from __future__ import annotations
-
 import base64
 import binascii
 import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, and_, case, func, null, or_, select, update
 
-from lib.agent.credential_tiers import AgentPricing
-from lib.backends.providers import CALL_TYPE_TEXT, CallPurpose, CallStatus, CallType
+from lib.backends.providers import (
+    CALL_TYPE_TEXT,
+    CallPurpose,
+    CallStatus,
+    CallType,
+    is_custom_provider,
+    parse_provider_id,
+)
 from lib.billing.call_failure import CallErrorCode
 from lib.billing.catalog_pricing import (
     is_builtin_provider,
@@ -24,7 +28,7 @@ from lib.billing.catalog_pricing import (
 from lib.billing.metering import Priced, UnpricedReason, Usage
 from lib.billing.multipliers import get_provider_multiplier
 from lib.billing.usage_summary import UsageFilterOptions, UsageSummaryRow
-from lib.custom_provider import is_custom_provider
+from lib.catalog import query as catalog
 from lib.db.base import DEFAULT_USER_ID, as_utc, utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.session import AgentSession
@@ -34,6 +38,9 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.display_names import provider_display_names
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.i18n import DEFAULT_LOCALE
+
+if TYPE_CHECKING:
+    from lib.agent.pricing import AgentPricing
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +57,7 @@ def _persisted_size(value: object) -> int:
     """
     try:
         return len(json.dumps(value, default=str).encode("utf-8"))
-    except (TypeError, ValueError, RecursionError):
+    except TypeError, ValueError, RecursionError:
         return len(str(value).encode("utf-8"))
 
 
@@ -60,7 +67,7 @@ def bound_provider_response(body: object) -> object:
         return body
     try:
         text = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str)
-    except (TypeError, ValueError, RecursionError):
+    except TypeError, ValueError, RecursionError:
         text = str(body)
     prefix = text[: MAX_PROVIDER_RESPONSE_BYTES // 2]
     while prefix and _persisted_size({"truncated": True, "body": prefix}) > MAX_PROVIDER_RESPONSE_BYTES:
@@ -136,6 +143,11 @@ class _SettledCall:
     cost_amount: float | None
     currency: str
     unpriced_reason: str | None = None
+    api_equivalent_cost: float | None = None
+
+
+def _parse_billing_snapshot(raw: object) -> dict[str, Any] | None:
+    return raw if isinstance(raw, dict) else None
 
 
 def _classify_asset_output_path(output_path: str | None) -> str:
@@ -193,6 +205,52 @@ class UsageRepository(BaseRepository):
         )
         await self.session.commit()
 
+    async def _resolve_billing_plane_and_snapshot(
+        self,
+        *,
+        provider: str | None,
+        model: str,
+        call_type: str,
+        explicit_billing_mode: str | None = None,
+    ) -> tuple[str, dict[str, Any] | None]:
+        """在 ``start_call`` 时刻冻结计费平面（metered / subscription）与倍率/条目绑定快照。"""
+        billing_mode = explicit_billing_mode
+        provider_id = provider or ""
+        snapshot: dict[str, Any] = {}
+        if provider_id and is_builtin_provider(provider_id):
+            if billing_mode is None:
+                from lib.config.registry import PROVIDER_REGISTRY
+                from lib.db.repositories.credential_repository import CredentialRepository
+
+                cred = await CredentialRepository(self.session).get_active(provider_id)
+                if cred is not None:
+                    billing_mode = cred.billing_mode
+                else:
+                    spec = PROVIDER_REGISTRY.get(provider_id)
+                    billing_mode = spec.default_billing_mode if spec is not None else "metered"
+            target = catalog.provider_model_price(provider_id, model, call_type)
+            entry = catalog.provider_model_entry(provider_id, model, call_type)
+            snapshot["model_multiplier"] = target.multiplier if target is not None else 1.0
+            snapshot["entry_binding"] = entry.key.ref if entry is not None else None
+            snapshot["provider_multiplier"] = await get_provider_multiplier(self.session, provider_id)
+        elif provider_id and is_custom_provider(provider_id):
+            cp_repo = CustomProviderRepository(self.session)
+            if billing_mode is None:
+                try:
+                    cp = await cp_repo.get_provider(parse_provider_id(provider_id))
+                except ValueError:
+                    cp = None
+                billing_mode = cp.billing_mode if cp is not None else "metered"
+            pricing = await cp_repo.resolve_pricing(provider_id, model)
+            snapshot["provider_multiplier"] = await get_provider_multiplier(self.session, provider_id)
+            snapshot["model_multiplier"] = pricing.multiplier
+            snapshot["entry_binding"] = pricing.entry_binding
+        else:
+            billing_mode = billing_mode or "metered"
+
+        resolved_mode = "subscription" if billing_mode == "subscription" else "metered"
+        return resolved_mode, snapshot or None
+
     async def start_call(
         self,
         *,
@@ -211,14 +269,18 @@ class UsageRepository(BaseRepository):
         purpose: CallPurpose | None = None,
         session_id: str | None = None,
         inputs: object | None = None,
+        billing_mode: str | None = None,
     ) -> int:
-        """落一条 pending 行并返回它的 id。
-
-        ``prompt`` 全文入库（详情要显示完整输入）；``task_id`` 空表示这次调用不服务任何生成
-        任务，此时来源由 ``purpose`` 说明。
-        """
+        """落一条 pending 行并冻结当前计费平面与价格参数快照，返回它的 id。"""
         now = utc_now()
+        resolved_billing_mode, snapshot_json = await self._resolve_billing_plane_and_snapshot(
+            provider=provider,
+            model=model,
+            call_type=call_type,
+            explicit_billing_mode=billing_mode,
+        )
 
+        initial_cost: Any = null() if resolved_billing_mode == "subscription" else 0.0
         row = ApiCall(
             project_name=project_name,
             call_type=call_type,
@@ -237,6 +299,9 @@ class UsageRepository(BaseRepository):
             purpose=purpose,
             session_id=session_id,
             inputs=inputs,
+            billing_mode=resolved_billing_mode,
+            cost_amount=initial_cost,
+            billing_snapshot_json=snapshot_json,
         )
         self.session.add(row)
         await self.session.commit()
@@ -274,7 +339,7 @@ class UsageRepository(BaseRepository):
                 started_at = started_at.replace(tzinfo=UTC)
             settled_finished_at = finished_at if finished_at.tzinfo is not None else finished_at.replace(tzinfo=UTC)
             duration_ms = int((settled_finished_at - started_at).total_seconds() * 1000)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             duration_ms = 0
 
         effective_generate_audio = (
@@ -301,40 +366,65 @@ class UsageRepository(BaseRepository):
             input_tokens = (settlement.image_input_tokens or 0) + (settlement.text_input_tokens or 0)
             output_tokens = (settlement.image_output_tokens or 0) + (settlement.text_output_tokens or 0)
 
-        cost_amount: float | None = 0.0
+        is_subscription = (row.billing_mode or "metered") == "subscription"
+        snapshot = _parse_billing_snapshot(row.billing_snapshot_json)
+        cost_amount: float | None = None if is_subscription else 0.0
+        api_equivalent_cost: float | None = None
         currency = base_currency
         unpriced_reason: str | None = None
         provider = row.provider or ""
+
         if settlement.cost_amount is not None:
-            cost_amount = settlement.cost_amount
-            currency = settlement.currency or base_currency
-        elif auto_calc and is_builtin_provider(provider):
-            cost = price_builtin_call(
-                provider=provider,
-                model=row.model or "",
-                media_type=row.call_type,
-                requests=settlement.usage,
-                provider_multiplier=await get_provider_multiplier(self.session, provider),
-            )
-            if isinstance(cost, Priced):
-                cost_amount, currency = cost.amount, cost.currency
+            if not is_subscription:
+                cost_amount = settlement.cost_amount
+                currency = settlement.currency or base_currency
+            elif settlement.cost_amount > 0:
+                api_equivalent_cost = settlement.cost_amount
+                currency = settlement.currency or base_currency
+        elif auto_calc and (is_builtin_provider(provider) or is_custom_provider(provider)):
+            frozen = snapshot or {}
+            provider_mult = frozen.get("provider_multiplier")
+            if is_subscription:
+                provider_mult = 1.0
+            elif not isinstance(provider_mult, int | float):
+                provider_mult = await get_provider_multiplier(self.session, provider)
+            model_mult = frozen.get("model_multiplier")
+            if not isinstance(model_mult, int | float):
+                model_mult = None
+            entry_binding = frozen.get("entry_binding")
+            if not isinstance(entry_binding, str):
+                entry_binding = None
+            if is_builtin_provider(provider):
+                cost = price_builtin_call(
+                    provider=provider,
+                    model=row.model or "",
+                    media_type=row.call_type,
+                    requests=settlement.usage,
+                    provider_multiplier=provider_mult,
+                    model_multiplier=1.0 if is_subscription else model_mult,
+                    entry_binding=entry_binding,
+                )
             else:
-                cost_amount, unpriced_reason = None, str(cost.reason)
-        elif auto_calc and is_custom_provider(provider):
-            pricing = await CustomProviderRepository(self.session).resolve_pricing(provider, row.model or "")
-            cost = price_custom_call(
-                model=row.model or "",
-                media_type=row.call_type,
-                entry_binding=pricing.entry_binding,
-                requests=settlement.usage,
-                provider_multiplier=await get_provider_multiplier(self.session, provider),
-                model_multiplier=pricing.multiplier,
-            )
+                if "entry_binding" not in frozen:
+                    pricing = await CustomProviderRepository(self.session).resolve_pricing(provider, row.model or "")
+                    entry_binding, model_mult = pricing.entry_binding, pricing.multiplier
+                cost = price_custom_call(
+                    model=row.model or "",
+                    media_type=row.call_type,
+                    requests=settlement.usage,
+                    provider_multiplier=provider_mult,
+                    model_multiplier=1.0 if is_subscription or model_mult is None else model_mult,
+                    entry_binding=entry_binding,
+                )
             if isinstance(cost, Priced):
-                cost_amount, currency = cost.amount, cost.currency
-            else:
+                currency = cost.currency
+                if is_subscription:
+                    api_equivalent_cost = cost.amount
+                else:
+                    cost_amount = cost.amount
+            elif not is_subscription:
                 cost_amount, unpriced_reason = None, str(cost.reason)
-        elif auto_calc:
+        elif auto_calc and not is_subscription:
             cost_amount, unpriced_reason = None, str(UnpricedReason.NO_ENTRY)
 
         return _SettledCall(
@@ -346,6 +436,7 @@ class UsageRepository(BaseRepository):
             cost_amount=cost_amount,
             currency=currency,
             unpriced_reason=unpriced_reason,
+            api_equivalent_cost=api_equivalent_cost,
         )
 
     async def find_pending_call_id_by_task_id(self, task_id: str) -> int | None:
@@ -404,6 +495,7 @@ class UsageRepository(BaseRepository):
             "duration_ms": settled.duration_ms,
             "duration_seconds": settled.effective_duration_seconds,
             "cost_amount": settled.cost_amount,
+            "api_equivalent_cost": settled.api_equivalent_cost,
             "currency": settled.currency,
             "unpriced_reason": settled.unpriced_reason,
             "usage_tokens": settlement.usage_tokens,
@@ -481,6 +573,8 @@ class UsageRepository(BaseRepository):
                 "finished_at": finished_at,
                 "duration_ms": None,
                 "cost_amount": effective.cost_amount,
+                "api_equivalent_cost": effective.api_equivalent_cost,
+                "unpriced_reason": effective.unpriced_reason,
                 "currency": effective.currency,
             }
             if error_code is not None:
@@ -520,12 +614,44 @@ class UsageRepository(BaseRepository):
         is_subscription = billing_mode == "subscription"
         rows: list[ApiCall] = []
         for call in calls:
-            cost = price_agent_call(
-                model=call.model,
-                entry_binding=pricing.entry_binding_for(call.model),
-                requests=call.requests,
-                multiplier=1.0 if is_subscription else pricing.multiplier,
-            )
+            if pricing.source_kind == "builtin" and is_builtin_provider(provider):
+                matches_primary = pricing.matches_model(call.model)
+                cost = price_builtin_call(
+                    provider=provider,
+                    model=call.model,
+                    media_type=CALL_TYPE_TEXT,
+                    requests=call.requests,
+                    model_multiplier=(
+                        1.0 if is_subscription else (pricing.model_multiplier if matches_primary else None)
+                    ),
+                    provider_multiplier=1.0 if is_subscription else pricing.multiplier,
+                    entry_binding=pricing.entry_binding_for(call.model),
+                )
+                if not isinstance(cost, Priced):
+                    cost = price_agent_call(
+                        model=call.model,
+                        entry_binding=pricing.entry_binding_for(call.model),
+                        requests=call.requests,
+                        multiplier=(
+                            1.0 if is_subscription else pricing.multiplier * pricing.model_multiplier_for(call.model)
+                        ),
+                    )
+            elif pricing.source_kind == "custom":
+                cost = price_custom_call(
+                    model=call.model,
+                    media_type=CALL_TYPE_TEXT,
+                    entry_binding=pricing.entry_binding_for(call.model),
+                    requests=call.requests,
+                    provider_multiplier=1.0 if is_subscription else pricing.multiplier,
+                    model_multiplier=1.0 if is_subscription else pricing.model_multiplier_for(call.model),
+                )
+            else:
+                cost = price_agent_call(
+                    model=call.model,
+                    entry_binding=pricing.entry_binding_for(call.model),
+                    requests=call.requests,
+                    multiplier=1.0 if is_subscription else pricing.multiplier,
+                )
             if is_subscription:
                 cost_amount = null()
                 api_equivalent_cost = cost.amount if isinstance(cost, Priced) else null()
@@ -611,6 +737,7 @@ class UsageRepository(BaseRepository):
                 duration_seconds=settled.effective_duration_seconds,
                 generate_audio=settled.effective_generate_audio,
                 cost_amount=settled.cost_amount,
+                api_equivalent_cost=settled.api_equivalent_cost,
                 currency=settled.currency,
                 unpriced_reason=settled.unpriced_reason,
                 usage_tokens=settlement.usage_tokens,
@@ -726,6 +853,7 @@ class UsageRepository(BaseRepository):
                 ApiCall.cost_amount > 0,
                 ApiCall.call_type == "image",
                 ApiCall.segment_id.is_(None),
+                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
             )
             .group_by(ApiCall.output_path, ApiCall.currency)
         )

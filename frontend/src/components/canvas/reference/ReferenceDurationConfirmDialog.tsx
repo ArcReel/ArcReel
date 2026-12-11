@@ -10,13 +10,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import type { ReferenceDurationPrecheck } from "@/types";
 import { EpisodeItemRef } from "@/components/shared/episode-item/EpisodeItemRef";
-
-export interface DurationConfirmItem {
-  unitId: string;
-  precheck: ReferenceDurationPrecheck;
-}
+import type { DurationConfirmItem } from "@/hooks/useReferenceDurationGate";
 
 interface Props {
   open: boolean;

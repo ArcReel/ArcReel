@@ -3,7 +3,12 @@
   "path": "/api/v1/agent/session-defaults",
   "status": 200,
   "body": {
+    "source_kind": "direct",
     "connection_id": null,
+    "provider_id": null,
+    "credential_type": null,
+    "credential_id": null,
+    "wire_protocol": null,
     "model": null,
     "reasoning_effort": null,
     "permission_mode": "full-access",

@@ -6,7 +6,7 @@ import { providerSettingsPath } from "@/app-routes";
 import { useProviderCatalog } from "@/hooks/useProviderCatalog";
 import type { CatalogRefreshResult } from "@/hooks/useProviderCatalog";
 import { useAppStore } from "@/stores/app-store";
-import { ProviderIcon } from "@/components/shared/ProviderIcon";
+import { ProviderIcon } from "@/components/shared/model-config/ProviderIcon";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
 import { SecondaryRail, type SecondaryRailGroup } from "@/components/shared/master-detail/SecondaryRail";
 import { Button } from "@/components/ui/button";
@@ -110,7 +110,7 @@ export function ProviderSection() {
         label: t("provider_rail_preset"),
         items: buildPresetRailEntries(providers, activePresetId).map((entry) => ({
           id: entry.railItemId,
-          label: entry.labelKey !== undefined ? t(entry.labelKey) : entry.displayName,
+          label: entry.displayName,
           description:
             entry.credentialCount > 0
               ? t("provider_credential_count", { count: entry.credentialCount })

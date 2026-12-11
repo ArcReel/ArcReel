@@ -1,7 +1,5 @@
 """官方同步取回的目录数据与同步状态。"""
 
-from __future__ import annotations
-
 from datetime import datetime
 
 from sqlalchemy import DateTime, Integer, LargeBinary, String, Text
@@ -22,7 +20,7 @@ class CatalogOfficialSync(TimestampMixin, Base):
     __tablename__ = "catalog_official_sync"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    dataset_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    dataset_version: Mapped[str | None] = mapped_column(String, nullable=True)
     catalog: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)

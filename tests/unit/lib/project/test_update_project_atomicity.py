@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from lib.project.project_manager import ProjectManager
+from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
 
 def _make_project(tmp_path: Path, characters: dict) -> str:
@@ -16,6 +17,7 @@ def _make_project(tmp_path: Path, characters: dict) -> str:
     project_file.write_text(
         json.dumps(
             {
+                "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                 "characters": characters,
                 "metadata": {"created_at": "2025-01-01", "updated_at": "2025-01-01"},
             },
@@ -121,6 +123,7 @@ class TestUpdateProjectAtomicity:
         (project_dir / "project.json").write_text(
             json.dumps(
                 {
+                    "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
                     "characters": {"a": {"character_sheet": ""}},
                     "metadata": {"created_at": "2025-01-01", "updated_at": "2025-01-01"},
                 },

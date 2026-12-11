@@ -1,7 +1,5 @@
 """随包 ffmpeg 查找器在真实环境中的取用：只认 imageio-ffmpeg 自带的二进制。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -11,10 +9,9 @@ import lib.infra.ffmpeg as ffmpeg_module
 
 
 @pytest.fixture(autouse=True)
-def reset_ffmpeg_status():
-    ffmpeg_module.reset_for_tests()
-    yield
-    ffmpeg_module.reset_for_tests()
+def fresh_ffmpeg_runtime():
+    with ffmpeg_module.bind_ffmpeg_runtime():
+        yield
 
 
 def test_resolves_the_bundled_binary_without_system_ffmpeg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
-import type { ModelCandidatesResponse } from "@/types/system";
+import type { ModelCandidatesResponse } from "@/types/system/system";
 
 export interface ModelCandidatesState {
   candidates: ModelCandidatesResponse | null;

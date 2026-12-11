@@ -4,8 +4,6 @@
 每次调用从 DB 读取，不缓存（本地 SQLite 开销可忽略）。
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -400,7 +398,7 @@ def derive_voice_consistency(
     """三级声音一致性标识派生（native / soft / none）：模型能力 × 生效 generation_mode × 绑定方式。
 
     全仓库唯一派生点：项目内场景经 `_resolve_video_caps_for_model` 走这里，无项目上下文的
-    目录场景由 `server/routers/providers.py` 以 ``generation_mode=None`` /
+    目录场景由 `server/routers/providers/providers.py` 以 ``generation_mode=None`` /
     ``character_voice_binding=None`` 调同一函数，前端不复制第二份公式。
 
     ``reference_audio_mode`` 按字面量比较（``ReferenceAudioMode`` 是 ``StrEnum``，两者可
@@ -609,22 +607,6 @@ class VideoBucketCapabilityError(ValueError):
         self.provider_id = provider_id
         self.model_id = model_id
         self.params: dict[str, str] = {"provider": provider_id, "model": model_id}
-        super().__init__(message)
-
-
-class VideoSupportedDurationsError(ValueError):
-    """能力合成时模型行的时长档位声明缺失（``missing``）。
-
-    ``provider_id`` / ``model_id`` 是收敛后的有效身份。消费方按 ``kind`` 映射到各自路线的问题码，
-    不解析 ``str(exc)``；消息文本保持原样，供 log 与仍按 ``ValueError`` 捕获的调用方使用。
-    """
-
-    kind: Literal["missing"]
-
-    def __init__(self, kind: Literal["missing"], *, provider_id: str, model_id: str, message: str):
-        self.kind = kind
-        self.provider_id = provider_id
-        self.model_id = model_id
         super().__init__(message)
 
 

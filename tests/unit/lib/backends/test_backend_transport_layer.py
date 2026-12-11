@@ -1,16 +1,14 @@
 """自定义供应商可挂接的 Python 调用通道把注入的 transport 层交给自己的 HTTP 客户端。
 
 路径覆盖（docs/adr/0101）在 transport 层改写请求：注入层改写过的路径就是实际发出的路径，
-SDK（OpenAI、Anthropic、google-genai、方舟）与直连 httpx 的调用通道都一样。
+SDK（OpenAI、Anthropic、google-genai）与直连 httpx2 的调用通道都一样。
 """
-
-from __future__ import annotations
 
 import contextlib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
@@ -22,7 +20,11 @@ from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
 from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import ImageGenerationRequest
-from lib.backends.image_backends.dashscope import DashScopeImageBackend, DashScopeViduImageBackend
+from lib.backends.image_backends.dashscope import (
+    DashScopeImageBackend,
+    DashScopeKlingImageBackend,
+    DashScopeViduImageBackend,
+)
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.kling import KlingImageBackend
 from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
@@ -37,7 +39,11 @@ from lib.backends.text_backends.openai import OpenAITextBackend
 from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.ark import Seedance2VideoBackend
-from lib.backends.video_backends.dashscope import DashScopePixVerseVideoBackend, DashScopeVideoBackend
+from lib.backends.video_backends.dashscope import (
+    DashScopeHappyWanVideoBackend,
+    DashScopePixVerseVideoBackend,
+    DashScopeVideoBackend,
+)
 from lib.backends.video_backends.gemini import GeminiVideoBackend
 from lib.backends.video_backends.kling import KlingVideoBackend
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
@@ -95,6 +101,9 @@ _CALLS: dict[str, Call] = {
     "dashscope-vidu-image": lambda layer, tmp_path: DashScopeViduImageBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_image(tmp_path)),
+    "dashscope-kling-image": lambda layer, tmp_path: DashScopeKlingImageBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_image(tmp_path)),
     "minimax-image": lambda layer, tmp_path: MiniMaxImageBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_image(tmp_path)),
@@ -146,6 +155,9 @@ _CALLS: dict[str, Call] = {
     "dashscope-pixverse-video": lambda layer, tmp_path: DashScopePixVerseVideoBackend(
         api_key="k", base_url=BASE, transport_layer=layer
     ).generate(_video(tmp_path)),
+    "dashscope-happywan-video": lambda layer, tmp_path: DashScopeHappyWanVideoBackend(
+        api_key="k", base_url=BASE, transport_layer=layer
+    ).generate(_video(tmp_path)),
     "kling-video-pro-silent": lambda layer, tmp_path: KlingVideoBackend(
         auth_mode="bearer", api_key="k", base_url=f"{BASE}/v1", transport_layer=layer
     ).generate(_video(tmp_path)),
@@ -160,7 +172,7 @@ async def test_requests_leave_on_the_path_rewritten_by_the_injected_layer(call: 
     layer = PathPrefixRewrite("/", "/rewritten/")
     with capture_http() as router, bounded_poll_clock():
         rewritten = router.route(host="relay.example", path__startswith="/rewritten/").mock(
-            return_value=httpx.Response(400, json={"error": {"message": "stop here"}})
+            return_value=httpx2.Response(400, json={"error": {"message": "stop here"}})
         )
         with contextlib.suppress(Exception):
             await call(layer, tmp_path)

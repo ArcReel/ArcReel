@@ -17,13 +17,12 @@ import {
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
-import { useAppStore } from "@/stores/app-store";
-import { useAssistantStore } from "@/stores/assistant-store";
 import {
-  usePromptAuthoringStore,
+  useAppStore,
   type PromptAuthoringOpenRequest,
   type PromptAuthoringScope,
-} from "@/stores/prompt-authoring-store";
+} from "@/stores/app-store";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { errMsg } from "@/utils/async";
 import { useEpisodeLedger } from "@/hooks/useEpisodeLedger";
 import { episodeAgentRef, episodeItemAgentRef, itemIdsAsPositionsInText } from "@/utils/episode-display";
@@ -41,8 +40,8 @@ interface HostProps {
 }
 
 export function PromptAuthoringHost({ projectName, episode, script, savedInstructions }: HostProps) {
-  const request = usePromptAuthoringStore((s) => s.request);
-  const close = usePromptAuthoringStore((s) => s.close);
+  const request = useAppStore((s) => s.promptAuthoringRequest);
+  const close = useAppStore((s) => s.closePromptAuthoring);
   useEffect(() => close, [close, projectName, episode]);
   const entries = useMemo(() => promptAuthoringEntries(script), [script]);
   const unitMode = Boolean(

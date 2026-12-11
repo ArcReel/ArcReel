@@ -11,8 +11,6 @@
 新任务创建后由 :func:`wake_asset_ingest` 提前唤醒。
 """
 
-from __future__ import annotations
-
 import asyncio
 import contextlib
 import logging
@@ -298,7 +296,7 @@ async def _submit(
     except VersionSnapshotCorruptedError:
         await _fail(session_factory, link.id, now, "content_changed")
         return
-    except (OSError, ValueError, ApiError):
+    except OSError, ValueError, ApiError:
         await _fail(session_factory, link.id, now, "content_unavailable")
         return
 
@@ -345,13 +343,13 @@ async def _submit(
     except ExternalImageSupplyUnavailableError:
         await _fail(session_factory, link.id, now, "object_storage_missing")
         return
-    except (ExternalImageContentMismatchError, VersionSnapshotCorruptedError):
+    except ExternalImageContentMismatchError, VersionSnapshotCorruptedError:
         await _fail(session_factory, link.id, now, "content_changed")
         return
     except ObjectStorageError as exc:
         await _fail(session_factory, link.id, now, "relay_upload_failed", f"{exc.kind}:{exc.code}")
         return
-    except (OSError, ValueError, ApiError):
+    except OSError, ValueError, ApiError:
         await _fail(session_factory, link.id, now, "content_unavailable")
         return
 

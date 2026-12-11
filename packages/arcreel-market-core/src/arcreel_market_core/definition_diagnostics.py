@@ -11,8 +11,6 @@
 诊断，放进其中一个 kind 的包里会让另一个 kind 反向依赖它。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum

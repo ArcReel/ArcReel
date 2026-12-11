@@ -1,18 +1,16 @@
 """项目入口工具的声明：列出、创建项目，上传与编辑源文。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, UnscopedToolDeclaration
-from server.tool_runtime import (
+from server.services.project.entry import (
     CreateProjectToolRequest,
     EditSourceTextRequest,
-    NoArguments,
     UploadSourceRequest,
     create_project,
     edit_source_text,
     list_projects,
     upload_source,
 )
+from server.services.runtime import NoArguments
 
 LIST_PROJECTS = UnscopedToolDeclaration(
     name="list_projects",

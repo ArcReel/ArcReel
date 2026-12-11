@@ -13,8 +13,6 @@
 消费方仍只经本模块两个函数取值，不各自读 project.json 字段。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any
 

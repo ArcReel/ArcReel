@@ -13,8 +13,6 @@
 只读：不为早期版本记录补写身份，没有身份的记录不可能有关联。关联的查询与状态机见 :mod:`lib.asset_library.links`。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass

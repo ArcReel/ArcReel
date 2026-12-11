@@ -1,7 +1,5 @@
 """剪辑时间线的片段摆放：截取依据版本、定格、旁白落点与字幕窗口、末尾截断，以及剪映草稿按需分轨。"""
 
-from __future__ import annotations
-
 from lib.edit_timeline.model import ClipTrim, EditClip, EditTimelineContent, Transition, TransitionType
 from lib.jianying_draft.placement import (
     PlacedNarration,

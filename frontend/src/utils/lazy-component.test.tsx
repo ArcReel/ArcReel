@@ -153,6 +153,24 @@ describe("lazyNamed", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it("surfaces the error without reloading when sessionStorage cannot persist the retry mark", async () => {
+    const reload = unloadingReload();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("quota exceeded", "QuotaExceededError");
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const Broken = lazyNamed<"Greeting", { name: string }>(
+      () => Promise.reject(new Error("chunk 404")),
+      "Greeting",
+      { reload },
+    );
+
+    renderLazy(<Broken name="arc" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("chunk 404");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it("shares one request between preload and render", async () => {
     const load = vi.fn(async () => ({ Greeting }));
     const LazyGreeting = lazyNamed(load, "Greeting");

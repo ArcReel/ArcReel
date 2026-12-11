@@ -6,9 +6,17 @@
     "path": "<data-dir>/users/default/memory",
     "index": {
       "exists": false,
+      "filename": "index.md",
       "line_count": 0,
       "byte_size": 0,
       "over_limit": false
+    },
+    "log": {
+      "exists": false,
+      "filename": "log.md",
+      "line_count": 0,
+      "byte_size": 0,
+      "modified_at": null
     },
     "files": []
   }

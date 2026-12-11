@@ -8,8 +8,6 @@ router 因此不认识任何一种 kind：它按定义里的 ``kind`` 取出这�
 一致——凭证归一、素材落盘、记账、写盘与取消都不该因为端点是哪一种而各写一遍。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol

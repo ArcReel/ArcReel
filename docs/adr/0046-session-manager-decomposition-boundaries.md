@@ -2,15 +2,16 @@
 status: accepted
 ---
 
-# Agent 会话按访问规则、装配与消息流划分职责
+# Agent 会话运行时职责划分、流生命周期与停机退出
 
-SessionManager 持有会话生命周期及其并发状态。访问规则、SDK 装配、订阅广播和消息序列化分别维护，调用方通过明确的边界使用它们。拆分前，不同层测试要替换同一批私有方法，会话和项目事件服务还重复维护订阅。
+[SessionManager](../../server/agent_runtime/session_manager.py) 持有活跃会话生命周期与内存池状态，其余横切职责按清晰边界拆分为独立模块：
 
-- [AgentAccessPolicy](../../server/agent_runtime/agent_access_policy.py) 持有静态访问规则。规则分别投影为内核沙箱配置和 SDK 工具的逐次裁决。Windows 命令白名单和 Bash 环境清理共用这份规则。平台分别需要静态配置与动态裁决，抽成形状相同的平台接口会引入空操作。
-- [OptionsAssembler](../../server/agent_runtime/options_assembler.py) 收集会话启动需要的配置和凭证，可以访问数据库。规则判断与现场凭证收集因此能分别测试。
-- [SseChannel](../../server/sse_channel.py) 负责订阅、广播、空闲唤醒和背压。初始快照与会话日志补读由各消费方负责。会话流传递订阅屏障、实时消息和心跳，内部溢出信号由流组件消化。
+- **[AgentEngineDriver](../../server/agent_runtime/driver.py) 与各引擎驱动（`server/agent_runtime/drivers/`）**：封装 Claude Code、Codex、Pi 与共享 ACP 的进程拉起、协议编解码、权限参数映射与能力声明；测试通过 `FakeEngineDriver` 覆盖顶层不变量。
+- **[process_env.py](../../server/agent_runtime/process_env.py) 与 [cli_manager.py](../../server/agent_runtime/cli_manager.py)**：负责隔离的子进程环境组装、CLI 三层路径解析、托管发行版安装/更新租约与显式路径 `realpath` 守卫。
+- **[session_mcp.py](../../server/session_mcp.py) 与 [wakeup_delivery.py](../../server/agent_runtime/wakeup_delivery.py)**：分别负责会话级回环 MCP 令牌生命周期（含 `role="review"` 只读子集）与异步批次/托管编排的持久化唤醒对账。
+- **[SseChannel](../../server/sse_channel.py)**：负责订阅、广播、空闲唤醒和背压。初始快照与会话日志补读由各消费方负责。会话流传递订阅屏障、实时消息和心跳，内部溢出信号由流组件消化。
 
-SDK 客户端归 SessionActor 独占，见 [ADR 0028](0028-session-actor-single-task-serialization.md)。供应商密钥在启动、Agent 启动环境和 Bash 命令三处的保护见 [ADR 0027](0027-provider-secrets-banned-from-process-env.md)。
+会话串行化与唤醒互斥见 [ADR 0028](0028-session-actor-single-task-serialization.md)，进程环境密钥隔离见 [ADR 0027](0027-provider-secrets-banned-from-process-env.md)，多引擎驱动与接入抽象见 [ADR 0135](0135-multi-agent-engine-runtime-and-connection-abstraction.md)。
 
 ## 订阅生命周期
 
@@ -18,12 +19,10 @@ SDK 客户端归 SessionActor 独占，见 [ADR 0028](0028-session-actor-single-
 
 会话流先交付订阅已建立的屏障，调用方随后读[持久事件日志](0048-session-event-log-single-ui-read-source.md)，并用序号过滤与实时消息重叠的条目。项目事件流先交付初始快照。任一流的订阅者追不上事件时，服务端结束对应流，由客户端重连补齐。
 
-服务收到停机信号（`SIGTERM` / `SIGINT`）时，应用侧置位持久停机状态，向全部活跃的 `SseChannel` 订阅者发出结束信号，并在订阅注册点与流启动前等待阶段（项目首快照就绪等待、会话历史回放）响应停机退出，使项目事件流与 Agent 会话流主动正常结束，避免浏览器长连接阻塞 Uvicorn 的 HTTP 连接排空。信号串联同时保留对 Uvicorn 服务退出状态的探测兼容，不破坏远程 MCP 流式连接的关停机制。客户端按既有的指数退避重连，在新实例就绪后经初始快照或 `Last-Event-ID` 恢复同步。
+服务收到停机信号（`SIGTERM` / `SIGINT`）时，应用侧置位持久停机状态，向全部活跃的 `SseChannel` 订阅者发出结束信号，并在订阅注册点与流启动前等待阶段响应停机退出，使项目事件流与 Agent 会话流主动正常结束，避免浏览器长连接阻塞 Uvicorn 的 HTTP 连接排空。信号串联同时保留对 Uvicorn 服务退出状态的探测兼容，不破坏远程 MCP 流式连接的关停机制。客户端按既有的指数退避重连，在新实例就绪后经初始快照或 `Last-Event-ID` 恢复同步。
 
 ## 会话内存管理与停机退出
 
-运行期间，`SessionManager` 通过并发会话上限淘汰（默认 5 个常驻会话）、单会话空闲延时回收（默认 5 分钟）与后台定期巡检控制常驻 CLI 子进程的内存占用；SDK 只负责单连接的子进程关闭，不承担多会话内存池管理。
+运行期间，`SessionManager` 通过并发会话上限淘汰（默认 5 个常驻会话）、单会话空闲延时回收（默认 5 分钟）与后台定期巡检控制常驻 CLI 子进程的内存占用；容量耗尽时拒绝新建而非强行终止在途轮次或子任务。
 
-应用关停时，`assistant_service.shutdown()` 在关闭数据库之前执行，并与 `GenerationWorker.stop()` 并行等待，同时等待所有先前已启动的会话淘汰流程结束，避免两条独立清理路径串联挤压容器停机宽限期，或有淘汰任务在关库之后继续写库。每次淘汰或停机断开会话前，均先取消该会话挂起的 `AskUserQuestion` 等待，避免工具回调阻塞退出流程。
-
-对于仍在运行中的会话，Actor 在断连阶段为 `interrupt` 请求限定独立短预算，超时即继续进入 SDK 的上下文关闭与刷盘流程。单会话断连的外层保护超时刻意高于 `claude-agent-sdk` 传输层自身的有界关闭预算：原生 `asyncio` 任务取消会穿透 SDK 内部的 anyio 屏蔽作用域并跳过其进程终止升级步骤，因此外层超时只作异常死锁时的最后保护，不提前打断 SDK 自身的关闭流程。
+应用关停时，`assistant_service.shutdown()` 在关闭数据库之前执行，并与 `GenerationWorker.stop()` 并行等待，同时等待所有先前已启动的会话淘汰流程结束，避免两条独立清理路径串联挤压容器停机宽限期，或有淘汰任务在关库之后继续写库。每次淘汰或停机断开会话前，均先取消该会话挂起的澄清提问与权限审批等待，避免交互等待阻塞退出流程，并吊销该会话的回环 MCP 令牌。对于仍在运行中的会话，断连阶段为中断请求限定短预算，超时后按驱动协议执行有界进程终止。

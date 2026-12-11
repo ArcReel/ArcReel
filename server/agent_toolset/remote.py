@@ -6,8 +6,6 @@ schema 头部追加必填 ``project``，每次调用显式定位项目；任何�
 与内嵌宿主相同。
 """
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
@@ -15,7 +13,9 @@ from dataclasses import replace
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.server.fastmcp.tools import Tool as FastMCPTool
+from mcp.server.mcpserver.exceptions import UnexpectedToolError
+from mcp.server.mcpserver.tools import Tool as MCPServerTool
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import Field
 
@@ -31,7 +31,7 @@ from server.agent_toolset.declaration import (
     tool_description,
 )
 from server.agent_toolset.envelope import encode_outcome
-from server.tool_runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 PROJECT_PROPERTY: dict[str, Any] = {
     "type": "string",
@@ -109,23 +109,28 @@ def remote_result(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any]) 
         content=[
             *(TextContent(type="text", text=text) for text in envelope.texts),
             *(
-                ImageContent(type="image", data=image.base64_data, mimeType=image.mime_type)
+                ImageContent(type="image", data=image.base64_data, mime_type=image.mime_type)
                 for image in envelope.images
             ),
         ],
-        structuredContent=envelope.structured,
-        isError=envelope.is_error,
+        structured_content=envelope.structured,
+        is_error=envelope.is_error,
     )
 
 
-class _DeclaredRemoteTool(FastMCPTool):
-    """绕过 FastMCP 的签名推导：参数由声明的请求模型校验，``project`` 由本 adapter 定位。"""
+class _DeclaredRemoteTool(MCPServerTool):
+    """绕过 MCPServer 的签名推导：参数由声明的请求模型校验，``project`` 由本 adapter 定位。"""
 
     invoke: Callable[[dict[str, Any]], Awaitable[CallToolResult]] = Field(exclude=True)
 
     async def run(self, arguments: dict[str, Any], context: Any = None, convert_result: bool = False) -> Any:
         del context, convert_result
-        return await self.invoke(arguments)
+        try:
+            return await self.invoke(arguments)
+        except MCPError:
+            raise
+        except Exception as exc:
+            raise UnexpectedToolError(f"Error executing tool {self.name}") from exc
 
 
 def _locate_project(project: object, projects: ProjectManager) -> tuple[ProjectScope, tuple[str, ...]]:
@@ -139,7 +144,7 @@ def remote_tool(
     projects: ProjectManager,
     services: Services,
     caller: Callable[[], CallerContext] = authenticated_caller,
-) -> FastMCPTool:
+) -> _DeclaredRemoteTool:
     async def invoke(arguments: dict[str, Any]) -> CallToolResult:
         if isinstance(declaration, UnscopedToolDeclaration):
             return remote_result(
@@ -157,7 +162,7 @@ def remote_tool(
     async def unused() -> CallToolResult:
         raise RuntimeError("declared remote tools override run")
 
-    metadata = FastMCPTool.from_function(unused, structured_output=False)
+    metadata = MCPServerTool.from_function(unused, structured_output=False)
     if isinstance(declaration, ToolDeclaration) and declaration.output_model:
         metadata.fn_metadata.output_schema = declaration.output_model.model_json_schema(mode="serialization")
     return _DeclaredRemoteTool(
@@ -179,7 +184,7 @@ def remote_tools(
     *,
     projects: ProjectManager,
     services: Services,
-) -> list[FastMCPTool]:
+) -> list[MCPServerTool]:
     return [remote_tool(declaration, projects=projects, services=services) for declaration in declarations]
 
 

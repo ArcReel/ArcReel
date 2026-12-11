@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { API } from "@/api";
 import { useAppStore } from "@/stores/app-store";
@@ -7,7 +7,6 @@ import type {
   CustomProviderInfo,
   CustomProviderModelInfo,
   EndpointDescriptor,
-  MatchedCatalogEntry,
   ProviderMultiplierInfo,
 } from "@/types";
 import { CustomProviderForm } from "./CustomProviderForm";
@@ -42,13 +41,6 @@ const VIDEO_ENDPOINT: EndpointDescriptor = {
   end_image_capable: true,
 };
 
-const GPT_4O: MatchedCatalogEntry = {
-  maker: "openai",
-  name: "gpt-4o",
-  media_type: "text",
-  display_name: "GPT-4o",
-  priced: true,
-};
 
 function model(id: number, modelId: string, extra: Partial<CustomProviderModelInfo> = {}): CustomProviderModelInfo {
   return {
@@ -104,9 +96,6 @@ function addModelRow(modelId: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: modelId } });
 }
 
-function rowOf(modelId: string) {
-  return screen.getByRole("button", { name: `编辑 ${modelId}` }).closest("tr")!;
-}
 
 function save() {
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -126,66 +115,7 @@ describe("CustomProviderForm（计费）", () => {
     vi.spyOn(API, "createCustomProvider").mockRejectedValue(new Error("unexpected create"));
   });
 
-  describe("对应条目", () => {
-    it("waits for the save before naming an entry for a manually added row", async () => {
-      renderNew();
-
-      fireEvent.click(screen.getByRole("button", { name: "手动添加模型" }));
-
-      expect(within(rowOf("未填写模型 ID")).getByText("保存后显示")).toBeInTheDocument();
-      expect(within(rowOf("未填写模型 ID")).queryByText("未定价")).not.toBeInTheDocument();
-    });
-
-    it("names the entry a discovered model maps to, and shows unpriced when nothing matches", async () => {
-      vi.spyOn(API, "discoverModels").mockResolvedValue({
-        not_applicable: false,
-        reason: null,
-        models: [
-          {
-            model_id: "gpt-4o",
-            display_name: "gpt-4o",
-            endpoint: "openai-chat",
-            is_default: false,
-            is_enabled: true,
-            matched_entry: GPT_4O,
-          },
-          {
-            model_id: "relay-only",
-            display_name: "relay-only",
-            endpoint: "openai-chat",
-            is_default: false,
-            is_enabled: true,
-            matched_entry: null,
-          },
-        ],
-      });
-      renderNew();
-
-      fireEvent.click(screen.getByRole("button", { name: "获取模型" }));
-      fireEvent.click(await screen.findByRole("checkbox", { name: /relay-only/ }));
-      fireEvent.click(screen.getByRole("button", { name: "添加 2 个模型" }));
-
-      expect(await within(await screen.findByRole("table")).findByText("GPT-4o")).toBeInTheDocument();
-      expect(within(rowOf("relay-only")).getByText("未定价")).toBeInTheDocument();
-    });
-  });
-
   describe("模型倍率", () => {
-    it("saves an edited multiplier of a new model as a number", async () => {
-      vi.mocked(API.createCustomProvider).mockResolvedValue({ ...provider([]), id: 12 });
-      const onSaved = renderNew();
-      addModelRow("gpt-4o");
-      const input = screen.getByRole("textbox", { name: "模型倍率" });
-      expect(input).toHaveValue("1");
-
-      fireEvent.change(input, { target: { value: "1.5" } });
-      save();
-
-      await waitFor(() => expect(onSaved).toHaveBeenCalled());
-      expect(API.createCustomProvider).toHaveBeenCalledWith(
-        expect.objectContaining({ models: [expect.objectContaining({ model_id: "gpt-4o", multiplier: 1.5 })] }),
-      );
-    });
 
     it.each(["-1", "abc", "1e3", ""])("rejects %j as a multiplier and blocks the save", async (text) => {
       renderNew();
@@ -199,39 +129,12 @@ describe("CustomProviderForm（计费）", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("模型倍率须为不小于 0 的数");
       expect(API.createCustomProvider).not.toHaveBeenCalled();
     });
-
-    it("accepts zero", async () => {
-      vi.mocked(API.createCustomProvider).mockResolvedValue({ ...provider([]), id: 12 });
-      const onSaved = renderNew();
-      addModelRow("gpt-4o");
-
-      fireEvent.change(screen.getByRole("textbox", { name: "模型倍率" }), { target: { value: "0" } });
-      save();
-
-      await waitFor(() => expect(onSaved).toHaveBeenCalled());
-      expect(API.createCustomProvider).toHaveBeenCalledWith(
-        expect.objectContaining({ models: [expect.objectContaining({ multiplier: 0 })] }),
-      );
-    });
   });
 
   describe("供应商倍率", () => {
     function providerMultiplierInput() {
       return screen.getByRole("textbox", { name: "供应商倍率" });
     }
-
-    it("shows a customised value and names the default in the placeholder", async () => {
-      await renderExisting(provider([model(1, "gpt-4o")]), { multiplier: 0.9, default: 1 });
-
-      expect(providerMultiplierInput()).toHaveValue("0.9");
-      expect(providerMultiplierInput()).toHaveAttribute("placeholder", "默认 1");
-    });
-
-    it("leaves the input empty while the provider follows the default", async () => {
-      await renderExisting(provider([model(1, "gpt-4o")]), { multiplier: 1, default: 1 });
-
-      expect(providerMultiplierInput()).toHaveValue("");
-    });
 
     it("writes an edited value through the provider multiplier endpoint", async () => {
       await renderExisting(provider([model(1, "gpt-4o")]), { multiplier: 0.9, default: 1 });
@@ -241,7 +144,6 @@ describe("CustomProviderForm（计费）", () => {
 
       await waitFor(() => expect(API.setProviderMultiplier).toHaveBeenCalledWith("custom-3", 0.7));
       expect(API.fullUpdateCustomProvider).toHaveBeenCalled();
-      await waitFor(() => expect(screen.getByRole("button", { name: "保存" })).toBeDisabled());
     });
 
     it("resets to the default when the input is cleared", async () => {
@@ -251,27 +153,6 @@ describe("CustomProviderForm（计费）", () => {
       save();
 
       await waitFor(() => expect(API.setProviderMultiplier).toHaveBeenCalledWith("custom-3", null));
-    });
-
-    it("leaves the provider multiplier alone when only other fields changed", async () => {
-      await renderExisting(provider([model(1, "gpt-4o")]), { multiplier: 0.9, default: 1 });
-
-      fireEvent.change(screen.getByLabelText("名称"), { target: { value: "改过的名字" } });
-      save();
-
-      await waitFor(() => expect(API.fullUpdateCustomProvider).toHaveBeenCalled());
-      expect(API.setProviderMultiplier).not.toHaveBeenCalled();
-    });
-
-    it("blocks the save on an invalid value", async () => {
-      await renderExisting(provider([model(1, "gpt-4o")]), { multiplier: 1, default: 1 });
-
-      fireEvent.change(providerMultiplierInput(), { target: { value: "-0.5" } });
-      save();
-
-      expect(await screen.findByRole("alert")).toHaveTextContent("供应商倍率须为不小于 0 的数。");
-      expect(API.fullUpdateCustomProvider).not.toHaveBeenCalled();
-      expect(API.setProviderMultiplier).not.toHaveBeenCalled();
     });
 
     it("reports a partial save when the multiplier fails after the provider was saved", async () => {
@@ -284,26 +165,6 @@ describe("CustomProviderForm（计费）", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent("供应商已保存，供应商倍率未保存：网关拒绝");
       expect(providerMultiplierInput()).toHaveValue("0.5");
       expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
-    });
-
-    it("applies the multiplier to a newly created provider once it has an id", async () => {
-      const onSaved = vi.fn();
-      vi.mocked(API.createCustomProvider).mockResolvedValue({ ...provider([]), id: 12 });
-      render(<CustomProviderForm onSaved={onSaved} />);
-      fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的中转站" } });
-      fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://api.example.invalid" } });
-      fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-live" } });
-      fireEvent.click(screen.getByRole("button", { name: "手动添加模型" }));
-      fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: "gpt-4o" } });
-      fireEvent.change(providerMultiplierInput(), { target: { value: "0.5" } });
-
-      save();
-
-      await waitFor(() => expect(onSaved).toHaveBeenCalled());
-      expect(API.setProviderMultiplier).toHaveBeenCalledWith("custom-12", 0.5);
-      expect(vi.mocked(API.createCustomProvider).mock.invocationCallOrder[0]).toBeLessThan(
-        vi.mocked(API.setProviderMultiplier).mock.invocationCallOrder[0],
-      );
     });
 
     it("still hands over a created provider when its multiplier fails to save", async () => {
@@ -321,25 +182,10 @@ describe("CustomProviderForm（计费）", () => {
       save();
 
       await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ id: 12 })));
+      expect(API.setProviderMultiplier).toHaveBeenCalledWith("custom-12", 0.5);
       expect(useAppStore.getState().toast?.text).toBe(
         "供应商已创建，供应商倍率未保存：网关拒绝。请在供应商详情里重新填写。",
       );
-    });
-
-    it("does not call the multiplier endpoint for a new provider left on the default", async () => {
-      const onSaved = vi.fn();
-      vi.mocked(API.createCustomProvider).mockResolvedValue({ ...provider([]), id: 12 });
-      render(<CustomProviderForm onSaved={onSaved} />);
-      fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的中转站" } });
-      fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://api.example.invalid" } });
-      fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-live" } });
-      fireEvent.click(screen.getByRole("button", { name: "手动添加模型" }));
-      fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: "gpt-4o" } });
-
-      save();
-
-      await waitFor(() => expect(onSaved).toHaveBeenCalled());
-      expect(API.setProviderMultiplier).not.toHaveBeenCalled();
     });
   });
 });

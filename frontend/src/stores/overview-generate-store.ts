@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import { API } from "@/api";
 import { errMsg } from "@/utils/async";
-import { outputTruncationOfError, type OutputTruncation } from "@/utils/output-truncation";
+import { outputTruncationOfError, type OutputTruncation } from "@/utils/tasks/output-truncation";
 
 import { useProjectsStore } from "./projects-store";
 

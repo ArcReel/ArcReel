@@ -1,7 +1,5 @@
 """Native session branching service backed by ``agent_session_event_log`` and driver native fork."""
 
-from __future__ import annotations
-
 import logging
 from dataclasses import dataclass
 from uuid import uuid4
@@ -83,8 +81,14 @@ class SessionBranchService:
                 title=meta.title,
                 fork_parent_session_id=session_id,
                 fork_anchor_uuid=anchor_uuid,
+                source_kind=meta.source_kind,
                 engine_kind=meta.engine_kind,
                 connection_id=meta.connection_id,
+                provider_id=meta.provider_id,
+                credential_type=meta.credential_type,
+                credential_id=meta.credential_id,
+                wire_protocol=meta.wire_protocol,
+                state_namespace=meta.state_namespace,
                 engine_thread_id=None,
                 account_ref=meta.account_ref,
                 permission_mode=meta.permission_mode,

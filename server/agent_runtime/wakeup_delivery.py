@@ -14,8 +14,6 @@ wakeup turn was already recorded, and otherwise passively appends the strongly-t
 result to the session event log and marks the delivery ``suppressed``.
 """
 
-from __future__ import annotations
-
 import asyncio
 import json
 import logging
@@ -147,7 +145,7 @@ def _currency_resolver(projects: ProjectManager | None, project_name: str) -> Ar
     try:
         project = projects.load_project(project_name)
         return active_artifact_currency_resolver(projects.get_project_path(project_name), project)
-    except (ProjectMigrationError, FileNotFoundError, ValueError):
+    except ProjectMigrationError, FileNotFoundError, ValueError:
         return None
 
 

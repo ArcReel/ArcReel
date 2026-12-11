@@ -3,8 +3,8 @@ import { Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
-import { getProjectDisplayName } from "@/utils/project-display";
-import { SOURCE_FILE_FORMATS_LABEL } from "@/utils/source-files";
+import { getProjectDisplayName } from "@/utils/projects/project-display";
+import { SOURCE_FILE_FORMATS_LABEL } from "@/utils/projects/source-files";
 
 export function WelcomeCanvas({
   projectTitle,

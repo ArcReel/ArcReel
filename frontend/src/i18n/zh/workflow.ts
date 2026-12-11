@@ -230,6 +230,8 @@ export default {
   'tier_units_one': '{{count}} 个单元',
   'tier_units_other': '{{count}} 个单元',
   'tier_cost': '约 {{cost}}',
+  tier_subscription: "套餐包含",
+  tier_subscription_estimate: "套餐包含（等价参考约 {{cost}}）",
   'tier_cost_unknown': '报价不可用',
   'tier_unpriced_one': '另有 {{count}} 个单元未定价，未计入',
   'tier_unpriced_other': '另有 {{count}} 个单元未定价，未计入',

@@ -3,8 +3,6 @@
 每次调用返回新的副本，用例在副本上改出要验证的情形。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 DATASET_VERSION = "2026-10-14T08:00:00Z"

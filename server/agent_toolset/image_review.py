@@ -1,18 +1,21 @@
 """看图工具的声明：把资产图或分镜图以图片内容块交给 Agent 看。"""
 
-from __future__ import annotations
-
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
-from server.media_tools.image_review import (
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolImage
+from server.services.media.image_review import (
     DEFAULT_IMAGES_PER_PAGE,
     MAX_IMAGE_EDGE,
     MAX_IMAGES_PER_CALL,
     InspectImagesRequest,
+    InspectImagesResult,
     inspect_images,
-    inspect_images_images,
     inspect_images_projection,
     inspect_images_summary,
 )
+
+
+def inspect_images_images(value: InspectImagesResult) -> list[ToolImage]:
+    return [ToolImage(data=image.jpeg, mime_type="image/jpeg") for image in value.images if image.jpeg is not None]
+
 
 INSPECT_IMAGES = ToolDeclaration(
     name="inspect_images",

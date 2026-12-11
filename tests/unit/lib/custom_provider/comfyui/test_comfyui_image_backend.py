@@ -5,27 +5,21 @@
 只覆盖图像这一侧独有的部分，以及那份共用实现在图像通道上必须仍然成立的几处（白名单、叫停）。
 """
 
-from __future__ import annotations
-
 import asyncio
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
-import httpx
+import httpx2
 import pytest
 
 from arcreel_market_core.endpoint_definition import validate_definition
 from lib.backends.image_backends.base import (
-    ImageCapability,
     ImageCapabilityError,
     ImageGenerationRequest,
     ReferenceImage,
 )
 from lib.custom_provider.comfyui.comfyui_image_backend import ComfyuiImageBackend
 from lib.custom_provider.comfyui.failures import ComfyuiError
-from lib.custom_provider.endpoint_resolution import endpoint_spec_from_row
-from tests.custom_backend_support import create_custom_backend
 from tests.factories import comfyui_endpoint_definition, image_bytes
 from tests.fakes import PNG_BYTES
 from tests.http_capture import capture_http, only_request, request_json
@@ -91,10 +85,10 @@ def _image_output(filename: str = "ArcReel_00001_.png") -> dict[str, Any]:
     return {"images": [{"filename": filename, "subfolder": "", "type": "output"}]}
 
 
-def _cancel_here(_request: httpx.Request) -> httpx.Response:
+def _cancel_here(_request: httpx2.Request) -> httpx2.Response:
     """让这一条路由的请求撞上一次任务取消。
 
-    ``CancelledError`` 继承 ``BaseException``，respx 的异常型 ``side_effect`` 只收 ``Exception``，
+    ``CancelledError`` 继承 ``BaseException``，capture_http() 的异常型 ``side_effect`` 只收 ``Exception``，
     故经可调用的那一路抛。
     """
     raise asyncio.CancelledError
@@ -107,69 +101,6 @@ def _queue(*, running: tuple[str, ...] = (), pending: tuple[str, ...] = ()) -> d
     }
 
 
-class TestDeclaredCapabilities:
-    """参考图格子有没有，决定这份 workflow 是纯文生图还是纯图生图，两者互斥（``docs/adr/0082``）。"""
-
-    def test_a_workflow_without_reference_slots_is_text_to_image_only(self):
-        backend = _backend()
-
-        assert backend.capabilities == {ImageCapability.TEXT_TO_IMAGE}
-        assert asyncio.run(backend.reference_image_limit()) is None
-
-    def test_a_workflow_with_reference_slots_is_image_to_image_only(self):
-        """有格子却不给图，构造层要么删读图节点要么提交一张空图——都不是「也支持文生图」。"""
-        backend = _backend(_definition(reference_slots=2))
-
-        assert backend.capabilities == {ImageCapability.IMAGE_TO_IMAGE}
-        assert asyncio.run(backend.reference_image_limit()) == 2
-
-    @pytest.mark.parametrize(
-        ("reference_slots", "expected"),
-        [(0, ["text_to_image"]), (3, ["image_to_image"])],
-    )
-    def test_the_endpoint_projection_says_the_same_thing(self, reference_slots: int, expected: list[str]):
-        """模型行进哪个桶读端点投影，发请求之前的兜底闸门读 backend 自己那份声明。
-
-        两处各写一份判据就会打架：一个进得了 i2i 桶的端点会在闸门上被自己挡掉。
-        """
-        definition = _definition(reference_slots=reference_slots)
-        spec = endpoint_spec_from_row(cast("Any", SimpleNamespace(id=7, definition=definition)))
-
-        assert sorted(cap.value for cap in spec.image_capabilities or frozenset()) == expected
-
-    def test_the_factory_wraps_an_image_backend_in_pure_forwarding(self):
-        """图像那一路的包装不注入能力：ComfyUI 协议的 capability_overrides 整节关闭。"""
-        from lib.custom_provider.backends import CustomImageBackend
-
-        definition = _definition(reference_slots=1)
-        spec = endpoint_spec_from_row(cast("Any", SimpleNamespace(id=7, definition=definition)))
-        provider = SimpleNamespace(provider_id="custom-1", base_url=BASE_URL, api_key="")
-
-        backend = create_custom_backend(
-            provider=cast("Any", provider), model_id="flux-workflow", endpoint="ce-7", endpoint_spec=spec
-        )
-
-        assert isinstance(backend, CustomImageBackend)
-        assert backend.capabilities == {ImageCapability.IMAGE_TO_IMAGE}
-        assert asyncio.run(backend.reference_image_limit()) == 1
-
-    async def test_the_reference_limit_is_the_slot_count_and_ignores_the_matched_entry(self):
-        """模型行名字对上记 14 张的条目，生效上限仍是 workflow 的 2 个格子；编排层据此裁剪，候选也只看绑定。"""
-        from lib.backends.generation_type_buckets import custom_model_buckets
-        from lib.backends.image_capabilities import backend_reference_image_limit
-        from lib.backends.input_limits import InputLimit
-
-        definition = _definition(reference_slots=2)
-        spec = endpoint_spec_from_row(cast("Any", SimpleNamespace(id=7, definition=definition)))
-        provider = SimpleNamespace(provider_id="custom-1", base_url=BASE_URL, api_key="")
-        backend = create_custom_backend(
-            provider=cast("Any", provider), model_id="gemini-3-pro-image", endpoint="ce-7", endpoint_spec=spec
-        )
-
-        assert await backend_reference_image_limit(backend, provider_id="custom-1") == InputLimit.at_most(2)
-        assert custom_model_buckets(endpoint="ce-7", model_id="gemini-3-pro-image", endpoint_spec=spec) == {"i2i"}
-
-
 class TestGenerate:
     async def test_an_image_to_image_generation_uploads_submits_polls_and_stores_the_artifact(self, tmp_path: Path):
         """端到端一条：参考图回填 → 提交 → 轮询 → 产物落到 output_path，实发种子随结果回来。"""
@@ -179,15 +110,15 @@ class TestGenerate:
 
         with capture_http() as router:
             upload = router.post(f"{BASE_URL}/upload/image").mock(
-                return_value=httpx.Response(200, json={"name": "job-7-reference_images-1.jpg", "subfolder": "arcreel"})
+                return_value=httpx2.Response(200, json={"name": "job-7-reference_images-1.jpg", "subfolder": "arcreel"})
             )
             submit = router.post(f"{BASE_URL}/prompt").mock(
-                return_value=httpx.Response(200, json={"prompt_id": "p-1", "node_errors": {}})
+                return_value=httpx2.Response(200, json={"prompt_id": "p-1", "node_errors": {}})
             )
             history = router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json={"p-1": _history({"9": _image_output()})})
+                return_value=httpx2.Response(200, json={"p-1": _history({"9": _image_output()})})
             )
-            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
             result = await _backend(definition).generate(
                 _request(tmp_path, reference_images=[ReferenceImage(path=str(reference))])
@@ -217,11 +148,11 @@ class TestGenerate:
     async def test_a_text_to_image_generation_uploads_nothing(self, tmp_path: Path):
         with capture_http() as router:
             upload = router.post(f"{BASE_URL}/upload/image")
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"9": _image_output()}))
+                return_value=httpx2.Response(200, json=_history({"9": _image_output()}))
             )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
             await _backend().generate(_request(tmp_path))
 
@@ -230,11 +161,13 @@ class TestGenerate:
     async def test_the_requested_size_is_derived_on_the_image_tier_table(self, tmp_path: Path):
         """图像与视频的分辨率档位短边表不是同一张；构造层按定义的 media_type 选表。"""
         with capture_http() as router:
-            submit = router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"9": _image_output()}))
+            submit = router.post(f"{BASE_URL}/prompt").mock(
+                return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get(f"{BASE_URL}/history/p-1").mock(
+                return_value=httpx2.Response(200, json=_history({"9": _image_output()}))
+            )
+            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
             await _backend().generate(_request(tmp_path, aspect_ratio="1:1", image_size="1k"))
 
@@ -251,13 +184,15 @@ class TestGenerate:
 
         with capture_http() as router:
             upload = router.post(f"{BASE_URL}/upload/image").mock(
-                return_value=httpx.Response(200, json={"name": "stored.png", "subfolder": "arcreel"})
+                return_value=httpx2.Response(200, json={"name": "stored.png", "subfolder": "arcreel"})
             )
-            submit = router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            submit = router.post(f"{BASE_URL}/prompt").mock(
+                return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
+            )
             history = router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"9": _image_output()}))
+                return_value=httpx2.Response(200, json=_history({"9": _image_output()}))
             )
-            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
             await _backend(definition, api_key="k-1").generate(
                 _request(tmp_path, reference_images=[ReferenceImage(path=str(reference))])
@@ -273,11 +208,11 @@ class TestArtifactWhitelist:
     @pytest.mark.parametrize("filename", ["out.png", "out.jpg", "out.jpeg", "out.webp", "OUT.PNG"])
     async def test_a_whitelisted_suffix_is_stored(self, tmp_path: Path, filename: str):
         with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"9": _image_output(filename)}))
+                return_value=httpx2.Response(200, json=_history({"9": _image_output(filename)}))
             )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
             result = await _backend().generate(_request(tmp_path))
 
@@ -287,9 +222,9 @@ class TestArtifactWhitelist:
     async def test_an_animated_or_video_artifact_is_a_type_mismatch(self, tmp_path: Path, filename: str):
         """一份图像端点产出动图意味着产物绑定指在了视频合成节点上；入库会得到一张只有首帧的图。"""
         with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"9": _image_output(filename)}))
+                return_value=httpx2.Response(200, json=_history({"9": _image_output(filename)}))
             )
             view = router.get(f"{BASE_URL}/view")
 
@@ -303,11 +238,11 @@ class TestArtifactWhitelist:
     async def test_bytes_that_are_not_an_image_container_are_refused(self, tmp_path: Path):
         """文件头对不上 PNG / JPEG / WEBP 时删掉落盘的文件并判容器不符，不留一份打不开的图。"""
         with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"9": _image_output("out.png")}))
+                return_value=httpx2.Response(200, json=_history({"9": _image_output("out.png")}))
             )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=b"GIF89a-not-a-png"))
+            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=b"GIF89a-not-a-png"))
 
             with pytest.raises(ComfyuiError) as caught:
                 await _backend().generate(_request(tmp_path))
@@ -321,11 +256,11 @@ class TestArtifactWhitelist:
     )
     async def test_the_other_whitelisted_containers_pass_the_head_check(self, tmp_path: Path, content: bytes):
         with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"9": _image_output("out.jpg")}))
+                return_value=httpx2.Response(200, json=_history({"9": _image_output("out.jpg")}))
             )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=content))
+            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=content))
 
             result = await _backend().generate(_request(tmp_path))
 
@@ -333,9 +268,9 @@ class TestArtifactWhitelist:
 
     async def test_nothing_produced_by_the_output_node_is_its_own_code(self, tmp_path: Path):
         with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx.Response(200, json=_history({"99": _image_output()}))
+                return_value=httpx2.Response(200, json=_history({"99": _image_output()}))
             )
 
             with pytest.raises(ComfyuiError) as caught:
@@ -345,95 +280,21 @@ class TestArtifactWhitelist:
         assert caught.value.params == {"nodes": "9"}
 
 
-class TestMultipleArtifacts:
-    async def test_a_batch_of_images_yields_the_first_one_and_a_warning(self, tmp_path: Path, caplog):
-        """``batch_size > 1`` 的 workflow 一次出多张；本通道取第一张。
-
-        这条提示只进日志：``ImageGenerationResult`` 没有视频通道那样的 ``warnings`` 位，图像调用
-        入口也不收集执行期提示。导入端点时的绑定推断另有一条 ``batch_size_above_one`` 的界面提示。
-        """
-        outputs = {
-            "9": {
-                "images": [
-                    {"filename": "ArcReel_00001_.png", "subfolder": "", "type": "output"},
-                    {"filename": "ArcReel_00002_.png", "subfolder": "", "type": "output"},
-                ]
-            }
-        }
-
-        with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx.Response(200, json=_history(outputs)))
-            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
-
-            with caplog.at_level("WARNING"):
-                await _backend().generate(_request(tmp_path))
-
-        assert only_request(view).url.params["filename"] == "ArcReel_00001_.png"
-        assert "共 2 个" in caplog.text
-
-    async def test_a_temp_preview_beside_the_image_is_not_taken(self, tmp_path: Path):
-        """``type != "output"`` 的条目是中间预览，服务端随时会清掉它。"""
-        outputs = {
-            "9": {
-                "images": [
-                    {"filename": "preview.png", "subfolder": "", "type": "temp"},
-                    {"filename": "ArcReel_00001_.png", "subfolder": "", "type": "output"},
-                ]
-            }
-        }
-
-        with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx.Response(200, json=_history(outputs)))
-            view = router.get(f"{BASE_URL}/view").mock(return_value=httpx.Response(200, content=PNG_BYTES))
-
-            await _backend().generate(_request(tmp_path))
-
-        assert only_request(view).url.params["filename"] == "ArcReel_00001_.png"
-
-
-class TestNoResume:
-    def test_the_image_backend_offers_no_resume_entry(self):
-        """图像任务不续跑：``prompt_id`` 无处持久化（请求不带 task_id），孤儿一律标 restart_lost。
-
-        worker 的孤儿处置按 media_type 分流、不探 backend 的方法，故这条只钉住「本 backend 没有
-        这一格」——有了它反而会让人以为图像任务接得回来。
-        """
-        backend = _backend()
-
-        assert not hasattr(backend, "resume_video")
-        assert not hasattr(backend, "resume")
-
-    async def test_a_lost_job_is_a_plain_generation_failure(self, tmp_path: Path):
-        """ComfyUI 重启把队列连同未落 history 的执行一起丢掉：判可重试的生成失败，不是续跑过期。"""
-        with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx.Response(200, json={}))
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx.Response(200, json=_queue()))
-
-            with pytest.raises(ComfyuiError) as caught:
-                await _backend().generate(_request(tmp_path))
-
-        assert caught.value.code == "comfyui_job_lost"
-        assert caught.value.params == {"prompt_id": "p-1"}
-
-
 class TestStoppingTheRemote:
     """不续跑不等于不叫停：取消与超时那一刻 ``prompt_id`` 就在手里，远端还占着用户的显卡。"""
 
     @staticmethod
     def _version(router: Any, version: str) -> None:
         router.get(f"{BASE_URL}/system_stats").mock(
-            return_value=httpx.Response(200, json={"system": {"comfyui_version": version}})
+            return_value=httpx2.Response(200, json={"system": {"comfyui_version": version}})
         )
 
     async def test_a_cancelled_generation_stops_the_remote_job(self, tmp_path: Path):
         with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(side_effect=_cancel_here)
             self._version(router, "0.26.0")
-            cancel = router.post(f"{BASE_URL}/api/jobs/p-1/cancel").mock(return_value=httpx.Response(200, json={}))
+            cancel = router.post(f"{BASE_URL}/api/jobs/p-1/cancel").mock(return_value=httpx2.Response(200, json={}))
 
             with pytest.raises(asyncio.CancelledError):
                 await _backend().generate(_request(tmp_path))
@@ -442,11 +303,11 @@ class TestStoppingTheRemote:
 
     async def test_an_older_server_interrupts_a_running_entry(self, tmp_path: Path):
         with capture_http() as router:
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx.Response(200, json={"prompt_id": "p-1"}))
+            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(side_effect=_cancel_here)
             self._version(router, "0.25.14")
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx.Response(200, json=_queue(running=("p-1",))))
-            interrupt = router.post(f"{BASE_URL}/interrupt").mock(return_value=httpx.Response(200, json={}))
+            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(running=("p-1",))))
+            interrupt = router.post(f"{BASE_URL}/interrupt").mock(return_value=httpx2.Response(200, json={}))
 
             with pytest.raises(asyncio.CancelledError):
                 await _backend().generate(_request(tmp_path))

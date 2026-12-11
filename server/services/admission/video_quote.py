@@ -6,8 +6,6 @@
 之间变了（换了模型、改了编排时长），准入照常重新要求确认。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -63,6 +61,8 @@ class VideoUnitQuote:
     def unpriced(self) -> bool:
         """会入队、却报不出价：Agent 须如实告知用户这一单元的费用未知，不能当作 0。"""
 
+        if self.cost is not None and self.cost.get("billing_mode") == "subscription":
+            return False
         return self.outcome is VideoQuoteOutcome.GENERATE and self.priced_cost is None
 
     @property
@@ -180,6 +180,10 @@ def _unit_line(unit: VideoUnitQuote) -> str:
     cost = unit.cost
     if cost is None:
         price = "未定价（无法为这次请求报价）"
+    elif cost.get("billing_mode") == "subscription":
+        price = "套餐包含"
+        if cost.get("api_equivalent_amount") is not None:
+            price += f"（等价参考约 {cost['api_equivalent_amount']} {cost['currency']}）"
     elif cost.get("amount") is None:
         price = f"未定价（原因：{cost.get('unpriced_reason')}）"
     else:

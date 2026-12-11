@@ -4,8 +4,6 @@
 此后生成的规划没有确认指纹，一律待确认，经覆盖确认才整集替换。
 """
 
-from __future__ import annotations
-
 from contextlib import ExitStack
 from typing import Any
 

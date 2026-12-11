@@ -1,7 +1,5 @@
 """读一份定义的媒体类型：索引投影、端点投影与镜像列共用这一份实现。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping
 from typing import Any
 

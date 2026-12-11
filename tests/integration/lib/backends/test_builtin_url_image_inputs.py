@@ -1,17 +1,14 @@
 """内置高频通道 URL 传图、MiniMax H3 JSON 变体、Grok SDK、直签零回源、asset:// 优先级、压缩跳过与安全续跑集成测试。"""
 
-from __future__ import annotations
-
 import hashlib
 import io
 import json
 import logging
 from pathlib import Path
 from typing import Any, ClassVar
-from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from PIL import Image
@@ -59,17 +56,18 @@ from lib.material.external_image_supply import (
 )
 from lib.material.storage import ObjectLocator
 from lib.project.project_manager import ProjectManager
-from server.routers import external_image_relay
+from server.routers.providers import external_image_relay
 from tests.fakes import (
+    ark_video_routes,
     bind_session_factory,
     bounded_poll_clock,
-    captured_ark_clients,
     captured_grok_clients,
+    captured_provider_job_ids,
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
 )
-from tests.http_capture import capture_http
+from tests.http_capture import capture_http, only_request, request_json
 
 
 def _solid_png(color: tuple[int, int, int]) -> bytes:
@@ -93,6 +91,10 @@ S3_CONN = {
     "access_key_id": "TEST-S3-AK-4215",
     "secret_access_key": "TEST-S3-SECRET-4215",
 }
+
+
+_ARK_TASKS = "https://ark.cn-beijing.volces.com/api/v3/contents/generations/tasks"
+_ARK_IMAGES = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
 
 
 class _MemoryBucket:
@@ -163,14 +165,14 @@ async def _fetch_public_relay_without_cookie(
     session_factory: async_sessionmaker[AsyncSession],
     data_root: Path,
     external_url: str,
-) -> httpx.Response:
+) -> httpx2.Response:
     """用不带任何登录 Cookie/Token 的独立 HTTP 客户端拉取外发载荷里的单文件回源 URL。"""
     parsed = urlsplit(external_url)
     path_and_query = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
     app = _build_unauthenticated_relay_app(session_factory)
-    transport = httpx.ASGITransport(app=app)
+    transport = httpx2.ASGITransport(app=app)
     use_project_manager(monkeypatch, ProjectManager(data_root=data_root))
-    async with httpx.AsyncClient(transport=transport, base_url="http://relay.local") as client:
+    async with httpx2.AsyncClient(transport=transport, base_url="http://relay.local") as client:
         return await client.get(path_and_query)
 
 
@@ -275,12 +277,12 @@ async def test_minimax_h3_json_url_variant_frozen_fetch_after_delete_and_log_red
     default_ct: list[str] = []
     with capture_http() as router:
 
-        def _capture_default(req: httpx.Request) -> httpx.Response:
+        def _capture_default(req: httpx2.Request) -> httpx2.Response:
             default_ct.append(req.headers.get("content-type", ""))
-            return httpx.Response(200, json={"data": [{"url": "https://cdn.minimax.test/out1.png"}]})
+            return httpx2.Response(200, json={"data": [{"url": "https://cdn.minimax.test/out1.png"}]})
 
         router.post("https://api.minimax.test/v1/images/edits").mock(side_effect=_capture_default)
-        router.get("https://cdn.minimax.test/out1.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+        router.get("https://cdn.minimax.test/out1.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
         await default_backend.generate(
             ImageGenerationRequest(
                 prompt="edit hero",
@@ -304,13 +306,13 @@ async def test_minimax_h3_json_url_variant_frozen_fetch_after_delete_and_log_red
         capture_http() as router,
     ):
 
-        def _capture_json(req: httpx.Request) -> httpx.Response:
+        def _capture_json(req: httpx2.Request) -> httpx2.Response:
             captured_ct.append(req.headers.get("content-type", ""))
             captured_json.update(json.loads(req.content))
-            return httpx.Response(200, json={"data": [{"url": "https://cdn.minimax.test/out2.png"}]})
+            return httpx2.Response(200, json={"data": [{"url": "https://cdn.minimax.test/out2.png"}]})
 
         router.post("https://api.minimax.test/v1/images/edits").mock(side_effect=_capture_json)
-        router.get("https://cdn.minimax.test/out2.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+        router.get("https://cdn.minimax.test/out2.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
         await url_backend.generate(
             ImageGenerationRequest(
                 prompt="edit hero via url",
@@ -366,18 +368,20 @@ async def test_grok_video_sdk_url_params_and_frozen_fetch(
         response=video_pb2.VideoResponse(video=video_pb2.GeneratedVideo(url="https://vidgen.x.ai/out.mp4", duration=5)),
     )
 
-    async def _fake_start(**kwargs: Any):
-        captured_kwargs.append(kwargs)
-        return deferred_pb2.StartDeferredResponse(request_id="req-grok-1")
+    class _FakeGrokVideoService:
+        async def start(self, **kwargs: Any):
+            captured_kwargs.append(kwargs)
+            return deferred_pb2.StartDeferredResponse(request_id="req-grok-1")
 
-    mock_client = MagicMock()
-    mock_client.video = MagicMock(
-        start=AsyncMock(side_effect=_fake_start),
-        get=AsyncMock(return_value=done_resp),
-    )
+        async def get(self, *_args: Any, **_kwargs: Any):
+            return done_resp
+
+    class _FakeGrokClient:
+        def __init__(self) -> None:
+            self.video = _FakeGrokVideoService()
 
     with (
-        captured_grok_clients("lib.backends.video_backends.grok", mock_client),
+        captured_grok_clients("lib.backends.video_backends.grok", _FakeGrokClient()),
         external_image_lease_context(
             holder_kind="task",
             holder_id="test-holder",
@@ -386,7 +390,7 @@ async def test_grok_video_sdk_url_params_and_frozen_fetch(
         ),
         capture_http() as router,
     ):
-        router.get("https://vidgen.x.ai/out.mp4").mock(return_value=httpx.Response(200, content=b"mp4-grok"))
+        router.get("https://vidgen.x.ai/out.mp4").mock(return_value=httpx2.Response(200, content=b"mp4-grok"))
 
         classic_default = GrokVideoBackend(api_key="xai-key")
         await classic_default.generate(
@@ -448,29 +452,7 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
     bucket_store.calls.clear()
     caplog.set_level(logging.INFO)
 
-    ark_create_kwargs: list[dict[str, Any]] = []
-
-    def _ark_create(**kwargs: Any):
-        ark_create_kwargs.append(kwargs)
-        return MagicMock(id="cgt-ark-1")
-
-    def _ark_get(*, task_id: str):
-        return MagicMock(
-            status="succeeded",
-            content=MagicMock(video_url="https://ark-cdn.example/v.mp4"),
-            duration=5,
-            ratio="16:9",
-            resolution="720p",
-            usage=MagicMock(completion_tokens=100),
-            error=None,
-        )
-
-    mock_ark = MagicMock()
-    mock_ark.content_generation.tasks.create = MagicMock(side_effect=_ark_create)
-    mock_ark.content_generation.tasks.get = MagicMock(side_effect=_ark_get)
-
     with (
-        captured_ark_clients("lib.backends.video_backends.ark", mock_ark),
         external_image_lease_context(
             holder_kind="task",
             holder_id="test-holder",
@@ -479,7 +461,8 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
         ),
         capture_http() as router,
     ):
-        router.get("https://ark-cdn.example/v.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+        submit = ark_video_routes(router, "cgt-ark-1", "https://ark-cdn.example/v.mp4", tokens=100)
+        router.get("https://ark-cdn.example/v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
         ark_vid = Seedance2VideoBackend(api_key="ark-key", model="doubao-seedance-2-0").with_prefer_image_url(True)
         await ark_vid.generate(
             VideoGenerationRequest(
@@ -491,7 +474,7 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             )
         )
 
-    image_items = [c for c in ark_create_kwargs[0]["content"] if c.get("type") == "image_url"]
+    image_items = [c for c in request_json(only_request(submit))["content"] if c.get("type") == "image_url"]
     assert len(image_items) == 2
     assert image_items[0]["image_url"]["url"] == "asset://volc-asset-001"
     assert image_items[1]["image_url"]["url"].startswith(
@@ -507,19 +490,11 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
         session_factory=db_factory,
         data_root=tmp_path / "data",
     ):
-        ark_img_calls: list[dict[str, Any]] = []
-        mock_ark_img = MagicMock()
-        mock_ark_img.images.generate = MagicMock(
-            side_effect=lambda **kw: (
-                ark_img_calls.append(kw),
-                MagicMock(data=[MagicMock(url="https://ark-cdn.example/i.png", b64_json=None)]),
-            )[1]
-        )
-        with (
-            captured_ark_clients("lib.backends.image_backends.ark", mock_ark_img),
-            capture_http() as router,
-        ):
-            router.get("https://ark-cdn.example/i.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+        with capture_http() as router:
+            image_submit = router.post(_ARK_IMAGES).respond(
+                200, json={"data": [{"url": "https://ark-cdn.example/i.png"}]}
+            )
+            router.get("https://ark-cdn.example/i.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
             await (
                 ArkImageBackend(api_key="ark-key")
                 .with_prefer_image_url(True)
@@ -531,7 +506,7 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
                     )
                 )
             )
-        ark_img_val = ark_img_calls[0]["image"]
+        ark_img_val = request_json(only_request(image_submit))["image"]
         ark_img_url = ark_img_val[0] if isinstance(ark_img_val, list) else ark_img_val
         assert ark_img_url.startswith(f"https://{BUCKET}.s3.example/")
 
@@ -540,13 +515,13 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             router.post("https://dashscope.test/api/v1/services/aigc/multimodal-generation/generation").mock(
                 side_effect=lambda r: (
                     ds_img_body.update(json.loads(r.content)),
-                    httpx.Response(
+                    httpx2.Response(
                         200,
                         json={"output": {"choices": [{"message": {"content": [{"image": "https://ds.test/i.png"}]}}]}},
                     ),
                 )[1]
             )
-            router.get("https://ds.test/i.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get("https://ds.test/i.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
             await (
                 DashScopeImageBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
                 .with_prefer_image_url(True)
@@ -568,15 +543,15 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             router.post("https://dashscope.test/api/v1/services/aigc/video-generation/video-synthesis").mock(
                 side_effect=lambda r: (
                     ds_vid_body.update(json.loads(r.content)),
-                    httpx.Response(200, json={"output": {"task_id": "ds-job-1"}}),
+                    httpx2.Response(200, json={"output": {"task_id": "ds-job-1"}}),
                 )[1]
             )
             router.get("https://dashscope.test/api/v1/tasks/ds-job-1").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200, json={"output": {"task_status": "SUCCEEDED", "video_url": "https://ds.test/v.mp4"}}
                 )
             )
-            router.get("https://ds.test/v.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get("https://ds.test/v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
             await (
                 DashScopeVideoBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
                 .with_prefer_image_url(True)
@@ -598,15 +573,15 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             router.post("https://vidu.test/ent/v2/img2video").mock(
                 side_effect=lambda r: (
                     vidu_body.update(json.loads(r.content)),
-                    httpx.Response(200, json={"task_id": "vidu-j1"}),
+                    httpx2.Response(200, json={"task_id": "vidu-j1"}),
                 )[1]
             )
             router.get("https://vidu.test/ent/v2/tasks/vidu-j1/creations").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200, json={"state": "success", "creations": [{"url": "https://vidu.test/v.mp4"}]}
                 )
             )
-            router.get("https://vidu.test/v.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get("https://vidu.test/v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
             await (
                 ViduVideoBackend(api_key="vidu-k", base_url="https://vidu.test/ent/v2")
                 .with_prefer_image_url(True)
@@ -624,11 +599,11 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             router.post("https://kling.test/v1/videos/image2video").mock(
                 side_effect=lambda r: (
                     kling_body.update(json.loads(r.content)),
-                    httpx.Response(200, json={"code": 0, "data": {"task_id": "kling-j1"}}),
+                    httpx2.Response(200, json={"code": 0, "data": {"task_id": "kling-j1"}}),
                 )[1]
             )
             router.get("https://kling.test/v1/videos/image2video/kling-j1").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "code": 0,
@@ -639,7 +614,7 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
                     },
                 )
             )
-            router.get("https://kling.test/v.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get("https://kling.test/v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
             await (
                 KlingVideoBackend(access_key="ak", secret_key="sk", base_url="https://kling.test/v1")
                 .with_prefer_image_url(True)
@@ -655,15 +630,15 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
 
             or_body: dict[str, Any] = {}
             router.get("https://openrouter.test/api/v1/images/models").mock(
-                return_value=httpx.Response(200, json={"data": []})
+                return_value=httpx2.Response(200, json={"data": []})
             )
             router.post("https://openrouter.test/api/v1/images").mock(
                 side_effect=lambda r: (
                     or_body.update(json.loads(r.content)),
-                    httpx.Response(200, json={"data": [{"url": "https://or.test/out.png"}]}),
+                    httpx2.Response(200, json={"data": [{"url": "https://or.test/out.png"}]}),
                 )[1]
             )
-            router.get("https://or.test/out.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get("https://or.test/out.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
             await (
                 OpenRouterImageBackend(api_key="or-k", base_url="https://openrouter.test/api/v1")
                 .with_prefer_image_url(True)
@@ -681,13 +656,13 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             router.post("https://oa-chat.test/v1/chat/completions").mock(
                 side_effect=lambda r: (
                     oa_body.update(json.loads(r.content)),
-                    httpx.Response(
+                    httpx2.Response(
                         200,
                         json={"choices": [{"message": {"content": "![img](https://oa-chat.test/out.png)"}}]},
                     ),
                 )[1]
             )
-            router.get("https://oa-chat.test/out.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get("https://oa-chat.test/out.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
             await (
                 OpenAIChatImageBackend(api_key="oa-k", base_url="https://oa-chat.test/v1", model="gpt-image-chat")
                 .with_prefer_image_url(True)
@@ -709,11 +684,11 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             router.post("https://mm-vid.test/v2/video_generation").mock(
                 side_effect=lambda r: (
                     mm_vid_body.update(json.loads(r.content)),
-                    httpx.Response(200, json={"task_id": "mm-j1", "base_resp": {"status_code": 0}}),
+                    httpx2.Response(200, json={"task_id": "mm-j1", "base_resp": {"status_code": 0}}),
                 )[1]
             )
             router.get("https://mm-vid.test/v2/query/video_generation/mm-j1").mock(
-                return_value=httpx.Response(
+                return_value=httpx2.Response(
                     200,
                     json={
                         "task": {"status": "succeeded", "content": {"url": "https://mm-vid.test/out.mp4"}},
@@ -721,7 +696,7 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
                     },
                 )
             )
-            router.get("https://mm-vid.test/out.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+            router.get("https://mm-vid.test/out.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
             mm_vid_backend = DeclarativeVideoBackend(
                 api_key="mm-k",
                 base_url="https://mm-vid.test",
@@ -768,9 +743,9 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
         capture_http() as router,
     ):
         t2i_route = router.post("https://api.minimax.test/v1/images/generations").mock(
-            return_value=httpx.Response(200, json={"data": [{"url": "https://cdn.test/t2i.png"}]})
+            return_value=httpx2.Response(200, json={"data": [{"url": "https://cdn.test/t2i.png"}]})
         )
-        router.get("https://cdn.test/t2i.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+        router.get("https://cdn.test/t2i.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
         out, _ = await gen.generate_image_async(
             prompt="pure text",
             resource_type="storyboards",
@@ -781,7 +756,7 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
         assert t2i_route.call_count == 1
 
         edit_route = router.post("https://api.minimax.test/v1/images/edits").mock(
-            return_value=httpx.Response(200, json={"data": [{"url": "https://cdn.test/never.png"}]})
+            return_value=httpx2.Response(200, json={"data": [{"url": "https://cdn.test/never.png"}]})
         )
         with pytest.raises(ExternalImageSupplyUnavailableError):
             await gen.generate_image_async(
@@ -792,25 +767,7 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
             )
         assert edit_route.call_count == 0
 
-    ark_create_mock = MagicMock(return_value=MagicMock(id="cgt-t2v-1"))
-    ark_get_mock = MagicMock(
-        return_value=MagicMock(
-            status="succeeded",
-            content=MagicMock(video_url="https://ark-cdn.example/t2v.mp4"),
-            duration=5,
-            ratio="16:9",
-            resolution="720p",
-            seed=None,
-            usage=MagicMock(completion_tokens=50),
-            error=None,
-        )
-    )
-    mock_ark_adm = MagicMock()
-    mock_ark_adm.content_generation.tasks.create = ark_create_mock
-    mock_ark_adm.content_generation.tasks.get = ark_get_mock
-
     with (
-        captured_ark_clients("lib.backends.video_backends.ark", mock_ark_adm),
         external_image_lease_context(
             holder_kind="task",
             holder_id="test-holder",
@@ -819,7 +776,8 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
         ),
         capture_http() as router,
     ):
-        router.get("https://ark-cdn.example/t2v.mp4").mock(return_value=httpx.Response(200, content=b"mp4-t2v"))
+        submit = ark_video_routes(router, "cgt-t2v-1", "https://ark-cdn.example/t2v.mp4", tokens=50)
+        router.get("https://ark-cdn.example/t2v.mp4").mock(return_value=httpx2.Response(200, content=b"mp4-t2v"))
         ark_vid = Seedance2VideoBackend(api_key="ark-k", model="doubao-seedance-2-0").with_prefer_image_url(True)
         vid_gen = MediaGenerator(project_path=project_path, video_backend=ark_vid, video_provider_id="ark")
         vid_gen.ledger = Ledger(session_factory=db_factory)
@@ -832,7 +790,7 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
             duration_seconds=5,
         )
         assert t2v_out.is_file()
-        assert ark_create_mock.call_count == 1
+        assert submit.call_count == 1
 
         asset_out, *_ = await vid_gen.generate_video_async(
             prompt="all asset refs",
@@ -844,7 +802,7 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
             duration_seconds=5,
         )
         assert asset_out.is_file()
-        assert ark_create_mock.call_count == 2
+        assert submit.call_count == 2
 
         with pytest.raises(ExternalImageSupplyUnavailableError):
             await vid_gen.generate_video_async(
@@ -856,7 +814,7 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
                 reference_image_asset_uris=[None],
                 duration_seconds=5,
             )
-        assert ark_create_mock.call_count == 2
+        assert submit.call_count == 2
 
     async with db_factory() as session:
         acct = AssetLibraryAccount(
@@ -1032,9 +990,9 @@ async def test_per_slot_8mib_compression_skip_and_413_downshift_boundary(
             start_size, end_size = await asyncio.to_thread(_measure)
             self.calls.append((start_size, end_size))
             if self._fail_first_with_413 and len(self.calls) == 1:
-                req = httpx.Request("POST", "https://mixed.test/submit")
-                resp = httpx.Response(413, request=req)
-                raise httpx.HTTPStatusError("Payload Too Large", request=req, response=resp)
+                req = httpx2.Request("POST", "https://mixed.test/submit")
+                resp = httpx2.Response(413, request=req)
+                raise httpx2.HTTPStatusError("Payload Too Large", request=req, response=resp)
 
             def _write() -> None:
                 request.output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1087,7 +1045,7 @@ async def test_per_slot_8mib_compression_skip_and_413_downshift_boundary(
             session_factory=db_factory,
             data_root=data_root,
         ),
-        pytest.raises(httpx.HTTPStatusError),
+        pytest.raises(httpx2.HTTPStatusError),
     ):
         await gen2.generate_video_async(
             prompt="all url 413",
@@ -1118,19 +1076,9 @@ async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
     frame = project_path / "frame.png"
     frame.write_bytes(PNG_BYTES)
 
-    ambiguous_posts = 0
-
-    def _ambiguous_create(**_kwargs: Any):
-        nonlocal ambiguous_posts
-        ambiguous_posts += 1
-        raise httpx.ReadTimeout("timed out after send")
-
-    mock_ark_amb = MagicMock()
-    mock_ark_amb.content_generation.tasks.create = MagicMock(side_effect=_ambiguous_create)
-
     with (
         bounded_poll_clock(),
-        captured_ark_clients("lib.backends.video_backends.ark", mock_ark_amb),
+        capture_http() as router,
         external_image_lease_context(
             holder_kind="task",
             holder_id="task-amb-1",
@@ -1138,8 +1086,9 @@ async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
             data_root=data_root,
         ),
     ):
+        post = router.post(_ARK_TASKS).mock(side_effect=httpx2.ReadTimeout("timed out after send"))
         ark_amb = Seedance2VideoBackend(api_key="ark-key", model="doubao-seedance-2-0").with_prefer_image_url(True)
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx2.ReadTimeout):
             await ark_amb.generate(
                 VideoGenerationRequest(
                     prompt="ambiguous",
@@ -1149,40 +1098,16 @@ async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
                 )
             )
 
-    assert ambiguous_posts == 3
+    assert post.call_count == 3
     async with db_factory() as session:
         lease = (
             await session.execute(select(ExternalImageLease).where(ExternalImageLease.holder_key == "task:task-amb-1"))
         ).scalar_one()
         assert lease.outcome == "ambiguous"
 
-    resume_posts = 0
-    captured_job_id: list[str] = []
-
-    def _create_ok(**_kwargs: Any):
-        nonlocal resume_posts
-        resume_posts += 1
-        return MagicMock(id="cgt-resume-99")
-
-    def _poll_then_succeed(*, task_id: str):
-        assert task_id == "cgt-resume-99"
-        return MagicMock(
-            status="succeeded",
-            content=MagicMock(video_url="https://ark-cdn.example/resumed.mp4"),
-            duration=5,
-            ratio="16:9",
-            resolution="720p",
-            seed=None,
-            usage=MagicMock(completion_tokens=80),
-            error=None,
-        )
-
-    mock_ark_res = MagicMock()
-    mock_ark_res.content_generation.tasks.create = MagicMock(side_effect=_create_ok)
-    mock_ark_res.content_generation.tasks.get = MagicMock(side_effect=_poll_then_succeed)
-
     with (
-        captured_ark_clients("lib.backends.video_backends.ark", mock_ark_res),
+        capture_http() as router,
+        captured_provider_job_ids() as jobs,
         external_image_lease_context(
             holder_kind="task",
             holder_id="test-holder",
@@ -1191,16 +1116,22 @@ async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
         ),
     ):
         ark_res = Seedance2VideoBackend(api_key="ark-key", model="doubao-seedance-2-0").with_prefer_image_url(True)
-        async with external_image_url_session(task_id="task-res-1") as url_session:
-            url = await url_session.issue_url(frame)
-            url_session.mark_submitting()
-            created = mock_ark_res.content_generation.tasks.create(
-                model=ark_res.model, content=[{"type": "image_url", "image_url": {"url": url}}]
+        submit = router.post(_ARK_TASKS).respond(200, json={"id": "cgt-resume-99"})
+        router.get(_ARK_TASKS + "/cgt-resume-99").mock(
+            side_effect=[
+                httpx2.Response(200, content=b"interrupted poll"),
+                httpx2.Response(
+                    200, json={"status": "succeeded", "content": {"video_url": "https://ark-cdn.example/resumed.mp4"}}
+                ),
+            ]
+        )
+        with pytest.raises(json.JSONDecodeError):
+            await ark_res.generate(
+                VideoGenerationRequest(
+                    prompt="p", output_path=tmp_path / "video.mp4", start_image=frame, task_id="task-res-1"
+                )
             )
-            url_session.mark_submitted()
-            captured_job_id.append(created.id)
-
-        assert resume_posts == 1
+        assert submit.call_count == 1
 
         frame.unlink()
         async with db_factory() as session:
@@ -1209,23 +1140,22 @@ async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
 
         gen_res = MediaGenerator(project_path=project_path, video_backend=ark_res, video_provider_id="ark")
         gen_res.ledger = Ledger(session_factory=db_factory)
-        with capture_http() as router:
-            router.get("https://ark-cdn.example/resumed.mp4").mock(
-                return_value=httpx.Response(200, content=b"mp4-resumed")
-            )
-            out_path, version, *_ = await gen_res.resume_video_async(
-                job_id=captured_job_id[0],
-                prompt="resumed",
-                resource_type="videos",
-                resource_id="E1S05",
-                duration=5,
-                aspect_ratio="16:9",
-            )
+        router.get("https://ark-cdn.example/resumed.mp4").mock(
+            return_value=httpx2.Response(200, content=b"mp4-resumed")
+        )
+        out_path, version, *_ = await gen_res.resume_video_async(
+            job_id=jobs[0]["job_id"],
+            prompt="resumed",
+            resource_type="videos",
+            resource_id="E1S05",
+            duration=5,
+            aspect_ratio="16:9",
+        )
 
     assert out_path.is_file()
     assert out_path.read_bytes() == b"mp4-resumed"
     assert version >= 1
-    assert resume_posts == 1
+    assert submit.call_count == 1
 
 
 async def test_async_polling_failure_after_submit_marks_lease_ambiguous(
@@ -1243,13 +1173,9 @@ async def test_async_polling_failure_after_submit_marks_lease_ambiguous(
     frame = tmp_path / "start.png"
     frame.write_bytes(PNG_BYTES)
 
-    mock_ark = MagicMock()
-    mock_ark.content_generation.tasks.create = MagicMock(return_value=MagicMock(id="cgt-poll-fail-1"))
-    mock_ark.content_generation.tasks.get = MagicMock(side_effect=RuntimeError("poll network timeout"))
-
     with (
         bounded_poll_clock(),
-        captured_ark_clients("lib.backends.video_backends.ark", mock_ark),
+        capture_http() as router,
         external_image_lease_context(
             holder_kind="task",
             holder_id="task-poll-fail",
@@ -1257,6 +1183,8 @@ async def test_async_polling_failure_after_submit_marks_lease_ambiguous(
             data_root=data_root,
         ),
     ):
+        router.post(_ARK_TASKS).respond(200, json={"id": "cgt-poll-fail-1"})
+        router.get(_ARK_TASKS + "/cgt-poll-fail-1").mock(side_effect=httpx2.ReadTimeout("poll network timeout"))
         ark_vid = Seedance2VideoBackend(api_key="ark-key", model="doubao-seedance-2-0").with_prefer_image_url(True)
         with pytest.raises((RuntimeError, TimeoutError)):
             await ark_vid.generate(
@@ -1291,8 +1219,40 @@ async def test_unreadable_success_keeps_lease_ambiguous(tmp_path, db_factory, ch
         ),
         capture_http() as router,
     ):
-        post = router.post().mock(return_value=httpx.Response(200, text="unreadable"))
+        post = router.post().mock(return_value=httpx2.Response(200, text="unreadable"))
         with pytest.raises(json.JSONDecodeError):
+            await backend.generate(
+                ImageGenerationRequest(
+                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
+                )
+            )
+    assert post.call_count == 1
+    async with db_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "ambiguous"
+
+
+@pytest.mark.parametrize(
+    ("response", "exc_match"),
+    [
+        (httpx2.Response(200, text="<html>not json</html>"), r"Expecting value"),
+        (httpx2.Response(200, json=["not", "a", "dict"]), r"不是 JSON 对象"),
+    ],
+)
+async def test_ark_unreadable_or_non_dict_200_keeps_lease_ambiguous(tmp_path, db_factory, response, exc_match):
+    async with db_factory() as session:
+        await set_public_base_url(session, PUBLIC_BASE_URL)
+        await session.commit()
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(PNG_BYTES)
+    backend = ArkImageBackend(api_key="fixture").with_prefer_image_url(True)
+    with (
+        external_image_lease_context(
+            holder_kind="task", holder_id="ark-parse", session_factory=db_factory, data_root=tmp_path
+        ),
+        capture_http() as router,
+    ):
+        post = router.post(_ARK_IMAGES).mock(return_value=response)
+        with pytest.raises(ValueError, match=exc_match):
             await backend.generate(
                 ImageGenerationRequest(
                     prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
@@ -1336,22 +1296,21 @@ async def test_cancelled_image_lease_uses_submit_phase(tmp_path, db_factory, pha
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == expected
 
 
-@pytest.mark.parametrize("error", [TimeoutError("timed out"), httpx.ReadTimeout("read timeout")])
+@pytest.mark.parametrize("error", [TimeoutError("timed out"), httpx2.ReadTimeout("read timeout")])
 async def test_ark_image_read_timeout_retries_single_layer_and_keeps_lease_ambiguous(tmp_path, db_factory, error):
     async with db_factory() as session:
         await set_public_base_url(session, PUBLIC_BASE_URL)
         await session.commit()
     ref = tmp_path / "ref.png"
     ref.write_bytes(PNG_BYTES)
-    client = MagicMock()
-    client.images.generate.side_effect = error
     with (
         bounded_poll_clock(),
-        captured_ark_clients("lib.backends.image_backends.ark", client),
+        capture_http() as router,
         external_image_lease_context(
             holder_kind="task", holder_id="timeout", session_factory=db_factory, data_root=tmp_path
         ),
     ):
+        submit = router.post(_ARK_IMAGES).mock(side_effect=error)
         backend = ArkImageBackend(api_key="fixture").with_prefer_image_url(True)
         with pytest.raises(type(error)):
             await backend.generate(
@@ -1359,7 +1318,7 @@ async def test_ark_image_read_timeout_retries_single_layer_and_keeps_lease_ambig
                     prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
                 )
             )
-    assert client.images.generate.call_count == 3
+    assert submit.call_count == 3
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "ambiguous"
 
@@ -1382,10 +1341,10 @@ async def test_kling_download_failure_preserves_terminal_lease(tmp_path, db_fact
         capture_http() as router,
     ):
         submit = router.post("https://kling.test/v1/images/generations").mock(
-            return_value=httpx.Response(200, json={"code": 0, "data": {"task_id": "job"}})
+            return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "job"}})
         )
         router.get("https://kling.test/v1/images/generations/job").mock(
-            return_value=httpx.Response(
+            return_value=httpx2.Response(
                 200,
                 json={
                     "code": 0,
@@ -1396,8 +1355,8 @@ async def test_kling_download_failure_preserves_terminal_lease(tmp_path, db_fact
                 },
             )
         )
-        download = router.get("https://cdn.test/out.png").mock(return_value=httpx.Response(400))
-        with pytest.raises(httpx.HTTPStatusError):
+        download = router.get("https://cdn.test/out.png").mock(return_value=httpx2.Response(400))
+        with pytest.raises(httpx2.HTTPStatusError):
             await backend.generate(
                 ImageGenerationRequest(
                     prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
@@ -1414,8 +1373,6 @@ async def test_kling_download_failure_preserves_terminal_lease(tmp_path, db_fact
     [(True, 400, "ambiguous"), (True, 200, "ambiguous"), (False, 400, "rejected"), (False, 200, "settled")],
 )
 async def test_builtin_cross_attempt_lease(tmp_path, db_factory, channel, timed_out, status, expected):
-    from volcenginesdkarkruntime._exceptions import ArkAPIStatusError
-
     async with db_factory() as session:
         await set_public_base_url(session, PUBLIC_BASE_URL)
         await session.commit()
@@ -1435,19 +1392,19 @@ async def test_builtin_cross_attempt_lease(tmp_path, db_factory, channel, timed_
         capture_http() as router,
         bounded_poll_clock(),
     ):
-        replies = [httpx.ReadTimeout("timeout")] if timed_out else []
+        replies = [httpx2.ReadTimeout("timeout")] if timed_out else []
         post = router.post().mock(
-            side_effect=[*replies, httpx.Response(status, json=payload if status == 200 else {"error": "rejected"})]
+            side_effect=[*replies, httpx2.Response(status, json=payload if status == 200 else {"error": "rejected"})]
         )
         if status == 200:
-            router.get(cdn).mock(return_value=httpx.Response(200, content=PNG_BYTES))
+            router.get(cdn).mock(return_value=httpx2.Response(200, content=PNG_BYTES))
         call = backend.with_prefer_image_url(True).generate(
             ImageGenerationRequest(
                 prompt="cat", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
             )
         )
         if status == 400:
-            with pytest.raises((httpx.HTTPStatusError, ArkAPIStatusError)):
+            with pytest.raises(httpx2.HTTPStatusError):
                 await call
         else:
             assert (await call).image_path.is_file()
@@ -1458,17 +1415,18 @@ async def test_builtin_cross_attempt_lease(tmp_path, db_factory, channel, timed_
 
 @pytest.mark.parametrize("channel", ["http_video", "sdk_video", "image"])
 @pytest.mark.parametrize("mode", ["ambiguous", "downshift", "direct"])
-async def test_413_after_submit_attempt(tmp_path, channel, mode):
+async def test_413_after_submit_attempt(tmp_path, db_factory, channel, mode):
     from openai import APIStatusError
 
     from lib.backends.video_backends.openai import OpenAIVideoBackend
-    from lib.references.reference_compression import ReferenceSpec, RefRole
 
-    ref = tmp_path / "ref.png"
+    project_path = tmp_path / "proj_413"
+    project_path.mkdir(parents=True, exist_ok=True)
+    (project_path / "project.json").write_text(json.dumps({"name": "proj_413"}), encoding="utf-8")
+    ref = project_path / "ref.png"
     ref.write_bytes(PNG_BYTES)
     base = "https://upstream.test/v1" if channel == "sdk_video" else "https://upstream.test/api/v1"
     unsafe = []
-    levels = []
     with capture_http() as router, bounded_poll_clock():
         if channel == "image":
             backend = DashScopeImageBackend(api_key="fixture", base_url=base)
@@ -1489,7 +1447,7 @@ async def test_413_after_submit_attempt(tmp_path, channel, mode):
                 "created_at": 1,
             }
 
-        def generate(path):
+        def generate_direct(path):
             if channel == "image":
                 return backend.generate(
                     ImageGenerationRequest(
@@ -1508,45 +1466,53 @@ async def test_413_after_submit_attempt(tmp_path, channel, mode):
                 )
             )
 
-        async def call(items):
-            levels.append(items[0].path)
-            return await generate(items[0].path)
-
-        reject = httpx.Response(413, json={"error": {"message": "payload too large"}})
+        reject = httpx2.Response(413, json={"error": {"message": "payload too large"}})
         if mode == "downshift":
-            replies = [reject, httpx.Response(200, json=payload)]
+            replies = [reject, httpx2.Response(200, json=payload)]
             if channel == "image":
-                router.get("https://cdn.test/out.png").mock(return_value=httpx.Response(200, content=PNG_BYTES))
+                router.get("https://cdn.test/out.png").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
             elif channel == "http_video":
                 router.get(f"{base}/tasks/job").mock(
-                    return_value=httpx.Response(
+                    return_value=httpx2.Response(
                         200, json={"output": {"task_status": "SUCCEEDED", "video_url": "https://cdn.test/out.mp4"}}
                     )
                 )
-                router.get("https://cdn.test/out.mp4").mock(return_value=httpx.Response(200, content=b"mp4"))
+                router.get("https://cdn.test/out.mp4").mock(return_value=httpx2.Response(200, content=b"mp4"))
             else:
                 router.get(f"{base}/videos/job").mock(
-                    return_value=httpx.Response(200, json={**payload, "status": "completed"})
+                    return_value=httpx2.Response(200, json={**payload, "status": "completed"})
                 )
-                router.get(f"{base}/videos/job/content").mock(return_value=httpx.Response(200, content=b"mp4"))
+                router.get(f"{base}/videos/job/content").mock(return_value=httpx2.Response(200, content=b"mp4"))
         else:
-            replies = [httpx.ReadTimeout("timeout"), reject]
+            replies = [httpx2.ReadTimeout("timeout"), reject]
         post = router.post().mock(side_effect=replies)
         if mode == "direct":
-            with pytest.raises((httpx.HTTPStatusError, APIStatusError)):
-                await generate(ref)
+            with pytest.raises((httpx2.HTTPStatusError, APIStatusError)):
+                await generate_direct(ref)
             if channel != "image":
                 assert unsafe == [True]
         else:
-            run = MediaGenerator(project_path=tmp_path)._run_with_reference_compression(
-                specs=[ReferenceSpec(ref, RefRole.FRAME)], provider_id=None, build_and_call=call
-            )
-            if mode == "downshift":
-                await run
-                assert len(levels) == 2
-                assert (tmp_path / ("out.png" if channel == "image" else "out.mp4")).is_file()
+            if channel == "image":
+                gen = MediaGenerator(project_path=project_path, image_backend=backend, image_provider_id="dashscope")
+                gen.ledger = Ledger(session_factory=db_factory)
+                run = gen.generate_image_async(
+                    prompt="cat", resource_type="storyboards", resource_id="E1S01", reference_images=[ref]
+                )
             else:
-                with pytest.raises((httpx.HTTPStatusError, APIStatusError)):
+                provider_id = "dashscope" if channel == "http_video" else "openai"
+                gen = MediaGenerator(project_path=project_path, video_backend=backend, video_provider_id=provider_id)
+                gen.ledger = Ledger(session_factory=db_factory)
+                run = gen.generate_video_async(
+                    prompt="cat",
+                    resource_type="videos",
+                    resource_id="E1S01",
+                    start_image=str(ref),
+                    duration_seconds=8,
+                )
+            if mode == "downshift":
+                out_path, *_ = await run
+                assert out_path.is_file()
+            else:
+                with pytest.raises((httpx2.HTTPStatusError, APIStatusError)):
                     await run
-                assert len(levels) == 1
         assert post.call_count == 2

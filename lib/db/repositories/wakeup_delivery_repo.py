@@ -1,8 +1,5 @@
 """Async repository for per-session completion wakeup deliveries."""
 
-from __future__ import annotations
-
-import json
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -42,14 +39,7 @@ class WakeupDeliveryRecord:
 
 
 def _row_to_record(row: AgentWakeupDelivery) -> WakeupDeliveryRecord:
-    payload: dict[str, Any] | None = None
-    if row.terminal_payload_json:
-        try:
-            loaded = json.loads(row.terminal_payload_json)
-            if isinstance(loaded, dict):
-                payload = loaded
-        except ValueError:
-            payload = None
+    payload = row.terminal_payload_json if isinstance(row.terminal_payload_json, dict) else None
     return WakeupDeliveryRecord(
         delivery_id=row.delivery_id,
         origin_session_id=row.origin_session_id,
@@ -189,11 +179,10 @@ class WakeupDeliveryRepository(BaseRepository):
         return [_row_to_record(row) for row in result.scalars().all()]
 
     async def save_terminal_payload(self, delivery_id: str, terminal_payload: dict[str, Any]) -> bool:
-        encoded = json.dumps(terminal_payload, ensure_ascii=False)
         result = await self.session.execute(
             update(AgentWakeupDelivery)
             .where(AgentWakeupDelivery.delivery_id == delivery_id)
-            .values(terminal_payload_json=encoded, updated_at=utc_now())
+            .values(terminal_payload_json=terminal_payload, updated_at=utc_now())
         )
         await self.session.commit()
         return rowcount(result) == 1
@@ -201,7 +190,6 @@ class WakeupDeliveryRepository(BaseRepository):
     async def claim_for_dispatch(self, delivery_id: str, *, terminal_payload: dict[str, Any]) -> bool:
         """Atomically transition ``pending`` -> ``dispatched``; only one caller wins."""
         now = utc_now()
-        encoded = json.dumps(terminal_payload, ensure_ascii=False)
         result = await self.session.execute(
             update(AgentWakeupDelivery)
             .where(
@@ -210,7 +198,7 @@ class WakeupDeliveryRepository(BaseRepository):
             )
             .values(
                 status="dispatched",
-                terminal_payload_json=encoded,
+                terminal_payload_json=terminal_payload,
                 dispatch_attempt_count=AgentWakeupDelivery.dispatch_attempt_count + 1,
                 dispatched_at=now,
                 updated_at=now,
@@ -249,7 +237,7 @@ class WakeupDeliveryRepository(BaseRepository):
             "updated_at": now,
         }
         if terminal_payload is not None:
-            values["terminal_payload_json"] = json.dumps(terminal_payload, ensure_ascii=False)
+            values["terminal_payload_json"] = terminal_payload
         result = await self.session.execute(
             update(AgentWakeupDelivery)
             .where(

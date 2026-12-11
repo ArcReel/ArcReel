@@ -1,7 +1,5 @@
 """统一的 JSON 读写工具，提供严格加载与原子写入。"""
 
-from __future__ import annotations
-
 import json
 import os
 import tempfile
@@ -45,8 +43,13 @@ def load_json_or_none(path: Path) -> Any | None:
     """容错加载 JSON：读取或解析失败返回 None。"""
     try:
         return load_json(path)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except OSError, UnicodeDecodeError, json.JSONDecodeError:
         return None
+
+
+def serialize_json_bytes(data: Any) -> bytes:
+    """Serialize JSON matching ``atomic_write_json``'s exact platform byte layout."""
+    return json.dumps(data, ensure_ascii=False, indent=2).replace("\n", os.linesep).encode("utf-8")
 
 
 def atomic_write_json(path: Path, data: Any) -> None:

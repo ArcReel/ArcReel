@@ -11,8 +11,6 @@ workflow 要的是像素；项目只给时长，workflow 要的是帧数；种�
 可比。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import logging

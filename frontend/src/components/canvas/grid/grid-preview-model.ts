@@ -1,4 +1,4 @@
-import type { GridGeneration } from "@/types/grid";
+import type { GridGeneration } from "@/types/generation/grid";
 import type { ProjectData } from "@/types/project";
 import { previewAspect } from "@/utils/preview-aspect";
 

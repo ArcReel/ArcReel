@@ -14,8 +14,6 @@
 的模板引擎在它够不到的那一侧。凭证的写法与它的校验因此不会各持一份对「什么是合法占位符」的理解。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass

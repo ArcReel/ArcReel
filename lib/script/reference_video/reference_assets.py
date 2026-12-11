@@ -1,7 +1,5 @@
 """视频单元参考图候选展开与文件可用性水合（纯资产解析，不依赖配置解析与运行时）。"""
 
-from __future__ import annotations
-
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,7 +79,7 @@ class FilesystemReferenceAssets:
     def is_available(self, asset: ResolvedReferenceAsset) -> bool:
         try:
             path = safe_join(self._project_path, asset.path)
-        except (OSError, PathTraversalError, TypeError):
+        except OSError, PathTraversalError, TypeError:
             return False
         return material_file_present(path)
 
@@ -91,7 +89,7 @@ def _candidate_path(project_path: Path, value: object) -> Path | None:
         return None
     try:
         return safe_join(project_path, value)
-    except (OSError, PathTraversalError, TypeError):
+    except OSError, PathTraversalError, TypeError:
         return None
 
 

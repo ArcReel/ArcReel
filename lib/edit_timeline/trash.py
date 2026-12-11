@@ -5,8 +5,6 @@
 渲染文件随新 ID 加回、不带登记。显示名在集内被占用时加「 (n)」后缀。
 """
 
-from __future__ import annotations
-
 import contextlib
 import os
 import secrets

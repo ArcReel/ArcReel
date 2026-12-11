@@ -17,8 +17,6 @@
 - 项目根目录的 `CLAUDE.md`：内嵌 Agent 的配置由启动时的配置同步改写。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 from collections.abc import Iterable, Mapping
@@ -33,7 +31,7 @@ from lib.project.project_migrations.backups import is_kept_copy_name
 
 logger = logging.getLogger(__name__)
 
-_PROFILE_SYNCED_ROOT_FILES = frozenset({"CLAUDE.md"})
+_PROFILE_SYNCED_ROOT_FILES = frozenset({"AGENTS.md", "CLAUDE.md"})
 
 
 def project_last_activity_at(

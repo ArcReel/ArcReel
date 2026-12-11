@@ -8,8 +8,6 @@
 纯逻辑：不碰数据库、不发请求、不读环境。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Iterator, Mapping
 from functools import cache

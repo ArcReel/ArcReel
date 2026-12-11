@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded
 ---
 
 # 源码注释逐步减少，长期决策写入 ADR
+
+> **已退役（#4404）**：机械注释棘轮（`ARC001`、`scripts/audit_comments.py` 与 `scripts/source_comments.py`）连同 `tree-sitter-language-pack` 依赖已在 1.0.0 Wave 0 护栏净减中移除。现行约定见 [通用代码规范](../standards/general.md)：允许保留简洁的「为什么」注释（如锁顺序、回滚理由、协议怪癖），复述代码的噪音注释按需通过 `pstack/no-comments` 巡检清理；难以逆转的长期架构决策仍写入 ADR。
 
 源码与配置中的注释容易随实现漂移，应优先用命名、类型和测试表达意图。难以逆转、仅读代码无法推断且有真实取舍的决策，写入对应主题的 ADR。清理过时注释时，若发现实现依赖带已知缺陷的权宜做法，将影响与验收条件写入议题。
 

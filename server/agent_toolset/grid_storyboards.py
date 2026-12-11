@@ -1,10 +1,8 @@
 """宫格分镜工具的声明：查询明细列表、生成与单张重绘宫格联合图，经用户同意后切分落格。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
 from server.agent_toolset.media_generation import generation_tool
-from server.media_tools.grid import (
+from server.services.grid.grid_operations import (
     GenerateGridRequest,
     ListGridsRequest,
     RegenerateGridRequest,

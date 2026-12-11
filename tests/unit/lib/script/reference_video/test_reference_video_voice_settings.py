@@ -1,7 +1,5 @@
 """渲染层声音输入档值对象：能力 dict 取值与无声判据。"""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.script.reference_video.voice_settings import VoiceRenderSettings

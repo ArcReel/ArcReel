@@ -1,7 +1,5 @@
 """公开 custom endpoint skill 的 HTTP CLI 契约。"""
 
-from __future__ import annotations
-
 import json
 import os
 import subprocess
@@ -17,7 +15,7 @@ from lib import PROJECT_ROOT
 SCRIPT = (
     PROJECT_ROOT
     / "agent_runtime_profile"
-    / ".claude"
+    / ".agents"
     / "skills"
     / "adapt-custom-endpoint"
     / "scripts"

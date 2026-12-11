@@ -1,7 +1,5 @@
 """剪映草稿导出与下载的领域错误：问题码稳定，HTTP、Agent 工具与队列任务各自映射。"""
 
-from __future__ import annotations
-
 from typing import Any, Literal
 
 type JianyingDraftErrorCode = Literal[

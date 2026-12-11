@@ -1,7 +1,5 @@
 """Alembic 迁移起点快照缓存的增量复用与副本隔离契约测试。"""
 
-from __future__ import annotations
-
 from collections.abc import Callable
 from pathlib import Path
 

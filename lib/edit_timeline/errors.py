@@ -1,7 +1,5 @@
 """剪辑时间线命令的领域错误：问题码稳定，HTTP 与 Agent 工具各自映射。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any, Literal
 

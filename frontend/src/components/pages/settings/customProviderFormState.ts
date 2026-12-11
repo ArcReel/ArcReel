@@ -1,7 +1,8 @@
 import { uid } from "@/utils/id";
 import { parseDurationInput } from "@/utils/duration_format";
-import { parseMultiplier } from "@/utils/multiplier";
+import { parseMultiplier } from "@/utils/providers/multiplier";
 import type {
+  BillingMode,
   CapabilityOverrides,
   CustomProviderInfo,
   CustomProviderModelInput,
@@ -42,6 +43,7 @@ export interface CustomProviderFormValue {
   baseUrl: string;
   apiKey: string;
   noApiKey: boolean;
+  billingMode: BillingMode;
   models: ModelRow[];
   imageMaxWorkers: string;
   videoMaxWorkers: string;
@@ -124,6 +126,7 @@ export function formFromProvider(
     baseUrl: provider.base_url,
     apiKey: "",
     noApiKey: false,
+    billingMode: provider.billing_mode ?? "metered",
     models: [],
     imageMaxWorkers: workersToStr(provider.image_max_workers),
     videoMaxWorkers: workersToStr(provider.video_max_workers),
@@ -139,6 +142,7 @@ export function newProviderForm(initialBaseUrl?: string, initialEndpoint?: Endpo
     baseUrl: initialBaseUrl ?? "",
     apiKey: "",
     noApiKey: false,
+    billingMode: "metered",
     models: initialEndpoint ? [newModelRow({ endpoint: initialEndpoint })] : [],
     imageMaxWorkers: "",
     videoMaxWorkers: "",

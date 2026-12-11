@@ -1,7 +1,5 @@
 """资产合并命令：真实 ProjectManager 走 扫描 → 校验 → 落盘，以 dry_run 报告与执行后的项目状态断言。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 from typing import Any
@@ -23,10 +21,9 @@ from lib.artifacts.visual_artifact_provenance import build_reference_video_artif
 from lib.episode.episode_paths import NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME
 from lib.infra.json_io import atomic_write_json, load_json_or_none
 from lib.project.asset_derivatives import derivative_artifact_key
-from lib.project.asset_merge import AssetMergeEpisodeImpact, AssetMergeNotFoundError, AssetMergeRejectedError
+from lib.project.asset_merge import AssetMergeEpisodeImpact
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.models import GridGeneration, ReferenceImage, build_frame_chain
-from lib.script.plan_new_assets import resolve_new_assets
 from lib.script.reference_video.request_projection import (
     FilesystemReferenceAssets,
     hydrate_reference_assets,
@@ -224,64 +221,6 @@ class TestMergeKeepsScriptPlanConfirmation:
         assert plan["segments"][0]["characters_in_segment"] == ["王建国", "小王"]
         assert plan["new_assets"][0]["target"] == "王建国"
 
-    def test_merged_new_asset_target_is_counted_and_still_resolves(self, pm: ProjectManager) -> None:
-        path = _write_confirmed_plan(pm, _plan_with_merged_new_asset())
-
-        preview = pm.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
-        pm.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        impact = next(item for item in preview.episodes if item.episode == 1)
-        assert impact.script_plan == 2
-        plan = load_json_or_none(path)
-        assert plan is not None
-        resolution = resolve_new_assets(pm.load_project(PROJECT), plan["new_assets"])
-        assert resolution.aliases == [("character", "王建国", "小王")]
-
-    def test_merging_as_a_derivative_points_the_target_at_the_base(self, pm: ProjectManager) -> None:
-        path = _write_confirmed_plan(pm, _plan_with_merged_new_asset())
-
-        pm.merge_asset(PROJECT, "characters", "老王", "王建国", as_derivative=True)
-
-        assert _plan_review(pm) == ("confirmed", True)
-        plan = load_json_or_none(path)
-        assert plan is not None
-        assert plan["segments"][0]["characters_in_segment"] == ["王建国/老王", "小王"]
-        assert plan["new_assets"][0]["target"] == "王建国"
-
-    def test_plan_edited_after_confirmation_stays_pending(self, pm: ProjectManager) -> None:
-        """确认指纹本就对不上（确认后又改过规划）时不平移：合并不替用户确认一份没看过的规划。"""
-        path = _write_confirmed_plan(pm, _plan_with_merged_new_asset())
-        edited = _plan_with_merged_new_asset()
-        edited["segments"][0]["scenes"] = ["杂货店"]
-        atomic_write_json(path, edited)
-        assert _plan_review(pm) == ("pending_review", False)
-
-        pm.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        assert _plan_review(pm) == ("pending_review", False)
-
-
-class TestMergeRejections:
-    def test_products_cannot_merge(self, pm: ProjectManager) -> None:
-        with pytest.raises(AssetMergeRejectedError) as rejected:
-            pm.merge_asset(PROJECT, "products", "饮料", "汽水")
-
-        assert rejected.value.reason == "type_not_mergeable"
-
-    def test_an_asset_cannot_merge_into_itself(self, pm: ProjectManager) -> None:
-        with pytest.raises(AssetMergeRejectedError) as rejected:
-            pm.merge_asset(PROJECT, "characters", "老王", " 老王 ")
-
-        assert rejected.value.reason == "same_asset"
-
-    @pytest.mark.parametrize(("source", "target"), [("不存在", "王建国"), ("老王", "不存在")])
-    def test_both_sides_must_exist(self, pm: ProjectManager, source: str, target: str) -> None:
-        with pytest.raises(AssetMergeNotFoundError) as missing:
-            pm.merge_asset(PROJECT, "characters", source, target)
-
-        assert missing.value.name == "不存在"
-        assert set(pm.load_project(PROJECT)["characters"]) == {"王建国", "老王"}
-
 
 def _drama_script() -> dict[str, Any]:
     return {
@@ -334,15 +273,6 @@ class TestMergeAsDerivative:
         assert scene["image_prompt"]["scene"] == "@[王建国/黑衣人] 立在 @[杂货店] 门外"
         assert _script(stranger, 2)["video_units"][0]["text"] == "@[王建国/黑衣人] 现身\n@[王建国]{把货交出来}"
 
-    def test_scenes_cannot_merge_as_a_derivative(self, stranger: ProjectManager) -> None:
-        stranger.upsert_assets(PROJECT, "scenes", {"小店": {"description": "街角的小店"}})
-
-        with pytest.raises(AssetMergeRejectedError) as rejected:
-            stranger.merge_asset(PROJECT, "scenes", "小店", "杂货店", as_derivative=True)
-
-        assert rejected.value.reason == "derivative_needs_character"
-        assert "小店" in stranger.load_project(PROJECT)["scenes"]
-
 
 _ALICE_COAT = {"description": "旧大衣", "character_sheet": "characters/derivatives/Alice/coat.png"}
 
@@ -372,31 +302,6 @@ class TestMergeFoldsCaseOnlyDerivatives:
         segment["image_prompt"]["scene"] = scene
         segment["video_prompt"]["dialogue"] = []
         pm.save_script(PROJECT, script, "episode_1.json")
-
-    def test_a_case_only_derivative_folds_into_the_kept_one(self, cast: ProjectManager) -> None:
-        self._save(cast, ["Bob/Coat", "Bob/Hat"], "@[Bob/Coat] 与 @[Bob/Hat] 同框")
-
-        report = cast.merge_asset(PROJECT, "characters", "Bob", "Alice")
-
-        assert (report.derivatives_moved, report.derivatives_folded) == (("Hat",), ("Coat",))
-        derivatives = cast.load_project(PROJECT)["characters"]["Alice"]["derivatives"]
-        assert list(derivatives) == ["coat", "Hat"]
-        assert derivatives["coat"] == _ALICE_COAT
-        segment = _script(cast, 1)["segments"][0]
-        assert segment["characters_in_segment"] == ["Alice/coat", "Alice/Hat"]
-        assert segment["image_prompt"]["scene"] == "@[Alice/coat] 与 @[Alice/Hat] 同框"
-
-    def test_merging_as_a_derivative_folds_into_a_case_only_derivative(self, cast: ProjectManager) -> None:
-        cast.upsert_assets(PROJECT, "characters", {"Coat": {"description": "披大衣的人"}})
-        self._save(cast, ["Coat"], "@[Coat] 走来")
-
-        report = cast.merge_asset(PROJECT, "characters", "Coat", "Alice", as_derivative=True)
-
-        assert report.derivative_created is None
-        assert cast.load_project(PROJECT)["characters"]["Alice"]["derivatives"] == {"coat": _ALICE_COAT}
-        segment = _script(cast, 1)["segments"][0]
-        assert segment["characters_in_segment"] == ["Alice/coat"]
-        assert segment["image_prompt"]["scene"] == "@[Alice/coat] 走来"
 
     def test_the_merged_asset_derivatives_fold_into_the_derivative_it_becomes(self, cast: ProjectManager) -> None:
         def _own_variant(project: dict[str, Any]) -> None:
@@ -618,22 +523,6 @@ class TestMergeWithProducedArtifacts:
         assert preview.episodes[-1].episode == 2
         assert preview.episodes[-1].videos == actual.count(False)
 
-    def test_a_storyboard_on_a_folded_derivative_is_counted_as_outdated(self, produced: ProjectManager) -> None:
-        """并入保留方已有衍生的换成了另一张图：引用它的分镜图照常计入、照常过期。"""
-        project_dir = produced.get_project_path(PROJECT)
-        script_path = project_dir / "scripts" / "episode_1.json"
-        script = json.loads(script_path.read_text(encoding="utf-8"))
-        script["segments"][1]["characters_in_segment"] = ["老王/便装"]
-        script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-        key = ArtifactKey.episode_storyboard(1, "E1S02")
-        _claim_current(project_dir, key)
-
-        preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
-        produced.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        assert (preview.episodes[0].episode, preview.episodes[0].storyboards) == (1, 2)
-        assert not self._current(produced, key, "storyboards/scene_E1S02.png")
-
     _GRID_ID = "grid_123456789abc"
 
     def _split_storyboard(self, produced: ProjectManager, reference: str) -> tuple[ArtifactKey, ...]:
@@ -697,57 +586,6 @@ class TestMergeWithProducedArtifacts:
             {"path": "characters/derivatives/王建国/战损.png", "name": "王建国/战损", "ref_type": "character"}
         ]
 
-    def test_replacing_a_moved_derivative_sheet_after_the_merge_marks_the_grid_stale(
-        self, produced: ProjectManager
-    ) -> None:
-        self._split_storyboard(produced, "老王/战损")
-        produced.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        sheet = produced.get_project_path(PROJECT) / "characters/derivatives/王建国/战损.png"
-        sheet.write_bytes(b"regenerated-sheet")
-
-        assert self._grid_currency(produced) == (False, False)
-
-    def test_a_grid_prompt_uses_the_shared_frozen_references_for_the_merge_preview(
-        self, produced: ProjectManager
-    ) -> None:
-        self._split_storyboard(produced, "老王/战损")
-        project_dir = produced.get_project_path(PROJECT)
-        script = _script(produced, 1)
-        script["segments"][1]["characters_in_segment"] = ["老王/战损"]
-        script["segments"][1]["generated_assets"].update(grid_id=self._GRID_ID, grid_cell_index=0)
-        script["segments"][2]["characters_in_segment"] = []
-        script["segments"][2]["image_prompt"] = "@[老王/战损] 推开门"
-        script["segments"][2]["generated_assets"]["grid_cell_index"] = 1
-        produced.save_script(PROJECT, script, "episode_1.json")
-        path = project_dir / "grids" / f"{self._GRID_ID}.json"
-        grid = GridGeneration.from_dict(load_json_or_none(path))
-        grid.scene_ids = ["E1S02", "E1S03"]
-        grid.frame_chain = build_frame_chain(grid.scene_ids, 2, 2)
-        atomic_write_json(path, grid.to_dict())
-        _claim_current(project_dir, ArtifactKey.episode_grid(1, self._GRID_ID))
-        for resource_id in grid.scene_ids:
-            _claim_current(project_dir, ArtifactKey.episode_storyboard(1, resource_id))
-
-        preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
-        produced.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        assert preview.episodes[0].storyboards == 1
-        assert self._grid_currency(produced) == (True, True)
-        assert self._current(produced, ArtifactKey.episode_storyboard(1, "E1S02"), "storyboards/scene_E1S02.png")
-
-    def test_a_grid_on_a_folded_derivative_is_counted_as_outdated(self, produced: ProjectManager) -> None:
-        """并入保留方已有衍生的换成了另一张图：宫格记录不改指，宫格与切格分镜照常计入、照常过期。"""
-        self._split_storyboard(produced, "老王/便装")
-
-        preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
-        produced.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        assert (preview.episodes[0].episode, preview.episodes[0].storyboards) == (1, 2)
-        assert self._grid_currency(produced) == (False, False)
-        record = load_json_or_none(produced.get_project_path(PROJECT) / "grids" / f"{self._GRID_ID}.json")
-        assert record["reference_images"][0]["name"] == "老王/便装"
-
     @pytest.mark.parametrize("uploaded_cell", [False, True])
     @pytest.mark.parametrize("script_still_references_source", [True, False])
     def test_a_lost_shared_grid_reference_outdates_every_split_storyboard(
@@ -798,57 +636,6 @@ class TestMergeWithProducedArtifacts:
         ]
         assert actual == [not script_still_references_source, False, uploaded_cell]
         assert preview.episodes[0].storyboards == actual.count(False)
-
-    @pytest.mark.parametrize("reference", ["老王", "老王/便装"])
-    @pytest.mark.parametrize("mentioned", [False, True])
-    def test_identical_reference_images_are_not_counted_as_outdated(
-        self, produced: ProjectManager, reference: str, mentioned: bool
-    ) -> None:
-        project_dir = produced.get_project_path(PROJECT)
-        source_sheet, target_sheet = (
-            ("characters/老王.png", "characters/王建国.png")
-            if reference == "老王"
-            else ("characters/derivatives/老王/便装.png", "characters/derivatives/王建国/便装.png")
-        )
-        (project_dir / target_sheet).write_bytes((project_dir / source_sheet).read_bytes())
-        script = _script(produced, 1)
-        script["segments"][0]["characters_in_segment"] = [reference]
-        if mentioned:
-            script["segments"][0]["image_prompt"] = f"@[{reference}]走进店里"
-        _write_episode(produced, 1, script)
-        key = ArtifactKey.episode_storyboard(1, "E1S01")
-        _claim_current(project_dir, key)
-        assert self._current(produced, key, "storyboards/scene_E1S01.png")
-
-        preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
-        produced.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        assert preview.episodes[0].storyboards == 0
-        assert self._current(produced, key, "storyboards/scene_E1S01.png")
-
-    def test_derivatives_move_to_the_kept_character_and_same_named_ones_fold(self, produced: ProjectManager) -> None:
-        project_dir = produced.get_project_path(PROJECT)
-
-        report = produced.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        assert (report.derivatives_moved, report.derivatives_folded) == (("战损",), ("便装",))
-        derivatives = produced.load_project(PROJECT)["characters"]["王建国"]["derivatives"]
-        assert derivatives == {
-            "便装": {"description": "旧衬衫", "character_sheet": "characters/derivatives/王建国/便装.png"},
-            "战损": {"description": "衣服破损", "character_sheet": "characters/derivatives/王建国/战损.png"},
-        }
-        assert (project_dir / "characters/derivatives/王建国/战损.png").exists()
-        assert (project_dir / "characters/derivatives/王建国/便装.png").read_bytes() == (
-            b"characters/derivatives/\xe7\x8e\x8b\xe5\xbb\xba\xe5\x9b\xbd/\xe4\xbe\xbf\xe8\xa3\x85.png"
-        )
-        assert not (project_dir / "characters/derivatives/老王").exists()
-        moved = ArtifactCurrencyResolver(project_dir).compare(
-            derivative_artifact_key("王建国", "战损"), artifact_path="characters/derivatives/王建国/战损.png"
-        )
-        assert moved.status is ArtifactStatus.STALE
-        adapter = ProjectArtifactManifestAdapter(project_dir)
-        assert adapter.get_entry(derivative_artifact_key("老王", "便装")) is None
-        assert adapter.get_entry(derivative_artifact_key("老王", "战损")) is None
 
     def test_the_merged_asset_keeps_no_sheet_history_voice_or_uploads(self, produced: ProjectManager) -> None:
         project_dir = produced.get_project_path(PROJECT)

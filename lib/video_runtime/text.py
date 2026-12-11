@@ -1,7 +1,5 @@
 """文本目标的配置读取、纯能力内核快照与通道装配（ADR 0049、0104）。"""
 
-from __future__ import annotations
-
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Generator

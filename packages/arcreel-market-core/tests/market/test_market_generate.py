@@ -1,7 +1,5 @@
 """索引生成器：从 ``endpoints/<slug>/`` 目录投影出索引，产物必过整体校验。"""
 
-from __future__ import annotations
-
 import json
 from io import BytesIO
 from pathlib import Path

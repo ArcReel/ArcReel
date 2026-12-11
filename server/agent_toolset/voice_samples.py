@@ -1,9 +1,7 @@
 """角色声音样例两步工具的声明：生成候选（Step 1）与确认采用（Step 2）严格分离。"""
 
-from __future__ import annotations
-
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
-from server.media_tools.voice_samples import (
+from server.services.assets.voice_samples import (
     ConfirmCharacterVoiceSampleRequest,
     GenerateCharacterVoiceSampleRequest,
     confirm_character_voice_sample,

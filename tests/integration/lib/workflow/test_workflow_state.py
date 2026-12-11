@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 import json
 import os
@@ -1394,6 +1392,9 @@ async def test_unreferenced_sheet_is_never_planned_or_hashed(tmp_path: Path, mon
         return []
 
     monkeypatch.setattr(artifact_planner, "visual_file_digest", check_digest)
+    monkeypatch.setattr("lib.artifacts.planner_context.visual_file_digest", check_digest)
+    monkeypatch.setattr("lib.artifacts.planner_assets.visual_file_digest", check_digest)
+    monkeypatch.setattr("lib.artifacts.planner_media.visual_file_digest", check_digest)
     monkeypatch.setattr(artifact_planner.TargetStatePlanner, "resolve_key", check_key)
     monkeypatch.setattr("server.services.project.workflow_planner.get_active_tasks_for_resources", no_tasks)
     service = WorkflowStateService(pm)
@@ -2488,8 +2489,10 @@ def test_workflow_status_does_not_persist_read_time_script_migrations(tmp_path: 
 
 
 def test_unmigrated_project_reports_only_the_migration_blocker(tmp_path: Path) -> None:
-    """产物清单是读取已生成产物的唯一口径：schema 未到 8 的项目没有可读的登记，
+    """产物清单是读取已生成产物的唯一口径：schema 低于支持基线的项目没有可读的登记，
     get_status 只报「未迁移」这一条阻断，不按文件是否在磁盘上倒推任何产物状态。"""
+    from lib.project.project_schema import unsupported_project_schema_message
+
     pm, project_path = _make_project(tmp_path, "narration")
     _write_source(pm, project_path)
     _write_artifact(project_path, resource_relative_path("storyboards", "E1S01"))
@@ -2498,10 +2501,7 @@ def test_unmigrated_project_reports_only_the_migration_blocker(tmp_path: Path) -
     status = WorkflowStateService(pm).get_status("demo")
     assert [blocker.code for blocker in status.blockers] == [MIGRATION_FAILURE_CODE]
     assert status.blockers[0].path == MIGRATION_FAILURE_FILENAME
-    assert status.blockers[0].reason == (
-        f"project schema v7 has not been upgraded to v{CURRENT_PROJECT_SCHEMA_VERSION}; "
-        "produced artifacts cannot be read until it is"
-    )
+    assert status.blockers[0].reason == unsupported_project_schema_message(7)
     assert status.next_action.type == RETRY_MIGRATION_ACTION
     assert status.artifacts["script"] == {"state": "missing"}
     assert status.artifacts["storyboards"] == {"current_ids": [], "missing_ids": [], "stale_ids": []}
@@ -2744,9 +2744,9 @@ def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
     from fastapi.testclient import TestClient
 
     from lib.artifacts.artifact_planner import TargetStatePlanner
-    from server.auth import CurrentUserInfo, get_current_user
-    from server.error_handlers import register_error_handlers
-    from server.routers import projects
+    from server.http.auth import CurrentUserInfo, get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.projects import projects
     from tests.fakes import use_project_manager
 
     pm, path = _make_project(tmp_path, "narration")
@@ -2780,14 +2780,16 @@ def test_large_ledger_plans_only_returned_target_and_visible_unfinished_rows(
     atomic_write_json(manifest_path, manifest)
     pm.update_project("demo", lambda project: project.update(episodes=ledger))
 
-    script_reads = []
-    snapshot = ProjectArtifactManifestAdapter.inspect_artifact_snapshot
+    script_reads: list[str] = []
+    original_open = os.open
 
-    def observed_snapshot(adapter, path):
-        script_reads.append(path)
-        return snapshot(adapter, path)
+    def observed_open(target: object, *args: object, **kwargs: object) -> int:
+        name = Path(os.fsdecode(target)).name
+        if name == "episode_1.json":
+            script_reads.append("scripts/episode_1.json")
+        return original_open(target, *args, **kwargs)
 
-    monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact_snapshot", observed_snapshot)
+    monkeypatch.setattr(os, "open", observed_open)
     scopes = []
     init = TargetStatePlanner.__init__
 
@@ -2903,17 +2905,14 @@ def test_window_completion_and_auto_target_agree_with_explicit_full_status(
     elif case == "unreadable_video":
         video_path = path / resource_relative_path("videos", "E1S01")
         video_path.write_bytes(b"changed media")
-        from lib.artifacts.artifact_manifest import ArtifactBlocker, ArtifactObservation
+        original_open = os.open
 
-        inspect = ProjectArtifactManifestAdapter.inspect_artifact_content
+        def unreadable_open(target: object, *args: object, **kwargs: object) -> int:
+            if Path(os.fsdecode(target)).name == video_path.name:
+                raise PermissionError("injected media read error")
+            return original_open(target, *args, **kwargs)
 
-        def unreadable(adapter, artifact_path, **kwargs):
-            if artifact_path == video_path.relative_to(path).as_posix():
-                blocker = ArtifactBlocker("artifact_unreadable", artifact_path, "injected media read error")
-                return ArtifactObservation(artifact_path, present=False, blocker=blocker)
-            return inspect(adapter, artifact_path, **kwargs)
-
-        monkeypatch.setattr(ProjectArtifactManifestAdapter, "inspect_artifact_content", unreadable)
+        monkeypatch.setattr(os, "open", unreadable_open)
     elif case == "unsafe_video":
         script = pm.load_script_readonly("demo", "episode_1.json")
         script["segments"][0]["generated_assets"]["video_clip"] = "../outside"

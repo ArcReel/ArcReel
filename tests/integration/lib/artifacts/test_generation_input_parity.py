@@ -4,8 +4,6 @@
 资产图与上一分镜图。生成输入有缺口的目标照常登记，缺口记在依据里，生成仍被拒（ADR 0098）。
 """
 
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -178,56 +176,11 @@ def test_executor_registration_basis_equals_the_planner_expected_basis(tmp_path:
     assert _registration_basis(project_dir) == expected
 
 
-def test_activation_sees_the_sheets_and_previous_storyboard_planned_in_the_same_round(tmp_path: Path) -> None:
-    """激活模式：清单尚未写入，规划器按本轮已规划的条目判定可用。"""
-
-    project_dir = _project_dir(tmp_path, target_generated=True)
-
-    plan = plan_artifact_target_state(project_dir)
-    activate_artifact_target_state(project_dir, bump_schema=False, plan=plan)
-
-    assert plan.entries[TARGET_KEY].basis_digest == _registration_basis(project_dir).digest
-
-
 def _absent(basis: ArtifactBasis | None) -> list[object]:
     assert basis is not None
     inputs = basis.to_evidence_dict()["inputs"]
     assert isinstance(inputs, dict)
     return inputs.get("absent", [])
-
-
-def test_activation_registers_a_sheet_and_its_storyboard_despite_an_empty_description(tmp_path: Path) -> None:
-    """生成缺口只拦生成：描述为空的资产图与引用它的分镜图照常登记，缺口记在依据里。"""
-
-    project_dir = _project_dir(tmp_path, target_generated=True)
-    project = _read_json(project_dir / "project.json")
-    project["scenes"]["祠堂"]["description"] = ""
-    _write_json(project_dir / "project.json", project)
-    sheet_key = ArtifactKey.asset_sheet("scene", "祠堂")
-
-    plan = plan_artifact_target_state(project_dir)
-    activate_artifact_target_state(project_dir, bump_schema=False, plan=plan)
-
-    assert {sheet_key, TARGET_KEY} <= set(plan.entries)
-    assert not [item for item in plan.skipped if item.resource_id in {"祠堂", "E1S02"}]
-    assert _absent(resolve_current_artifact_basis(project_dir, sheet_key)) == [
-        {"code": "asset_description_required", "type": "scene", "id": "祠堂"}
-    ]
-    resolver = ArtifactCurrencyResolver(project_dir)
-    assert resolver.compare(sheet_key, artifact_path="scenes/祠堂.png").status.value == "current"
-    assert resolver.compare(TARGET_KEY, artifact_path="storyboards/scene_E1S02.png").status.value == "current"
-    project = _read_json(project_dir / "project.json")
-    refusal = asset_sheet_input(
-        project, asset_type="scene", name="祠堂", observation=project_input_observation(project_dir)
-    ).refusal
-    assert refusal is not None
-    assert refusal.codes == ("asset_description_required",)
-
-    project["scenes"]["祠堂"]["description"] = "古旧祠堂"
-    _write_json(project_dir / "project.json", project)
-
-    resolver = ArtifactCurrencyResolver(project_dir)
-    assert resolver.compare(sheet_key, artifact_path="scenes/祠堂.png").status.value == "stale"
 
 
 def test_activation_registers_a_storyboard_with_a_pending_prompt_and_an_unregistered_reference(
@@ -324,36 +277,6 @@ def test_sheet_registration_basis_equals_the_planner_expected_basis(tmp_path: Pa
 
     assert expected is not None
     assert _sheet_registration_basis(project_dir, key, reference_count) == expected
-
-
-@pytest.mark.parametrize(("key", "reference_count"), _SHEET_TARGETS)
-def test_activation_registers_sheets_and_derivatives_planned_after_their_owner(
-    tmp_path: Path, key, reference_count
-) -> None:
-    """激活模式：衍生经本轮已规划的本体资产图判定可用，与执行器同一依据。"""
-
-    project_dir = _project_dir(tmp_path)
-
-    plan = plan_artifact_target_state(project_dir)
-    activate_artifact_target_state(project_dir, bump_schema=False, plan=plan)
-
-    assert plan.entries[key].basis_digest == _sheet_registration_basis(project_dir, key, reference_count).digest
-
-
-def test_activation_registers_a_derivative_whose_owner_sheet_lost_its_original(tmp_path: Path) -> None:
-    project_dir = _project_dir(tmp_path)
-    (project_dir / "characters" / "refs" / "张三.png").unlink()
-
-    plan = plan_artifact_target_state(project_dir)
-    activate_artifact_target_state(project_dir, bump_schema=False, plan=plan)
-
-    owner, derivative = ArtifactKey.asset_sheet("character", "张三"), ArtifactKey.asset_sheet("character", "张三/劲装")
-    assert {owner, derivative} <= set(plan.entries)
-    assert not [item for item in plan.skipped if item.kind == "asset-sheet"]
-    assert _absent(resolve_current_artifact_basis(project_dir, owner)) == [
-        {"code": "asset_original_missing", "type": "character", "id": "张三"}
-    ]
-    assert _absent(resolve_current_artifact_basis(project_dir, derivative)) == []
 
 
 def test_moving_a_shot_stales_the_storyboards_whose_previous_storyboard_changed(tmp_path: Path) -> None:

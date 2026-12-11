@@ -5,7 +5,7 @@ import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { useAppStore } from "@/stores/app-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
-import type { ExternalSourceChange } from "@/types/episodes-view";
+import type { ExternalSourceChange } from "@/types/projects/episodes-view";
 import { errMsg } from "@/utils/async";
 
 import { useSourceFileChange } from "./useSourceFileChange";

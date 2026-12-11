@@ -1,7 +1,5 @@
 """Active narration-audio task observation shared by transport entry points."""
 
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Iterable
 from pathlib import PurePosixPath

@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { SourceFileImpact } from "@/types/episodes-view";
+import type { SourceFileImpact } from "@/types/projects/episodes-view";
 
 import { ImpactConfirmDialog } from "./ImpactConfirmDialog";
 

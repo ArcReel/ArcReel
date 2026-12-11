@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
+import { reportNonAbortError } from "@/utils/async";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { CapabilityKey, CatalogEntryHit, NewCatalogEntry, ProviderModelItem } from "@/types";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
-import { FactField } from "./ProviderModelEntryInfo";
+import { FactField } from "./FactField";
 import { PriceEditor } from "./price-editor/PriceEditor";
 import { isPriceTableValid, priceForSave, priceTableOf, type PriceTable } from "./price-editor/priceTable";
 import { MEDIA_LABEL_KEY } from "./providerModelDisplay";
@@ -82,6 +83,7 @@ function ManualEntryForm({
   const [lookup, setLookup] = useState<{ key: string; existing: CatalogEntryHit | null } | null>(null);
 
   const setValidity = useCallback((key: string, valid: boolean) => {
+    if (key === "durations") setDurationsTouched(true);
     setInvalidKeys((prev) => {
       if (prev.has(key) === !valid) return prev;
       const next = new Set(prev);
@@ -103,8 +105,9 @@ function ManualEntryForm({
           setFacts((prev) => ({ ...prev, durations: hints.durations }));
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         // 提示只是辅助：查不到时不拦用户，保存时服务端仍会核对
+        reportNonAbortError("manual-entry-dialog:lookup-catalog", err, controller.signal);
       });
     return () => controller.abort();
   }, [lookupName, media, durationsTouched]);
@@ -223,10 +226,7 @@ function ManualEntryForm({
               dimension={key}
               value={facts[key]}
               resolutions={resolutions}
-              onChange={(next) => {
-                if (key === "durations") setDurationsTouched(true);
-                setFacts((prev) => ({ ...prev, [key]: next }));
-              }}
+              onChange={(next) => setFacts((prev) => ({ ...prev, [key]: next }))}
               validityKey={key}
               onValidityChange={setValidity}
               official={

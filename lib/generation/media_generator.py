@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from PIL import Image
 
@@ -123,13 +123,18 @@ async def _discard_staged_output(path: Path | None) -> None:
 
 
 @asynccontextmanager
-async def _remove_staged_output_on_error(path: Path | None):
+async def _remove_staged_output_on_error(
+    path: Path | None,
+    *,
+    should_remove: Callable[[], bool] | None = None,
+):
     """Remove a formal-output staging file whenever the guarded operation aborts."""
 
     try:
         yield
     except BaseException:
-        await _discard_staged_output(path)
+        if should_remove is None or should_remove():
+            await _discard_staged_output(path)
         raise
 
 
@@ -137,8 +142,8 @@ def _is_413(exc: BaseException) -> bool:
     """识别请求体超限（HTTP 413）。
 
     先从异常通用属性提取状态码：``status_code``（OpenAI/xai SDK + 规整后的 vidu/dashscope）/
-    ``response.status_code``（httpx.HTTPStatusError）/ ``code``（google-genai APIError）——
-    覆盖默认 provider gemini 及各 SDK 类后端，而非只认 httpx（与 lib/backends/video_backends/ark.py 的
+    ``response.status_code``（httpx2.HTTPStatusError）/ ``code``（google-genai APIError）——
+    覆盖默认 provider gemini 及各 SDK 类后端，而非只认 httpx2（与 lib/backends/video_backends/ark.py 的
     状态码提取口径一致）。状态码缺失时退回短语匹配，但不用裸 "413" 子串——避免被字节数 /
     请求 ID（如 "41300 bytes"）误命中。
     """
@@ -152,7 +157,7 @@ def _is_413(exc: BaseException) -> bool:
     try:
         if status is not None and int(status) == 413:
             return True
-    except (ValueError, TypeError):
+    except ValueError, TypeError:
         pass
     msg = str(exc).lower()
     return "request entity too large" in msg or "payload too large" in msg
@@ -224,7 +229,7 @@ def _aligned_reference_asset_uris(
     return list(asset_uris)
 
 
-def _merge_result_provenance(version_metadata: dict[str, Any], result: "VideoGenerationResult") -> None:
+def _merge_result_provenance(version_metadata: dict[str, Any], result: VideoGenerationResult) -> None:
     """把只有生成过一次才知道的事实并进版本元数据，在落盘之前。
 
     元数据的其余部分在提交之前就已定稿（它们是请求的一部分），而实发种子与实发 workflow 的指纹
@@ -239,7 +244,7 @@ def _merge_result_provenance(version_metadata: dict[str, Any], result: "VideoGen
     version_metadata.update(result.provenance or {})
 
 
-def _collect_result_warnings(warnings: list[dict[str, Any]] | None, result: "VideoGenerationResult") -> None:
+def _collect_result_warnings(warnings: list[dict[str, Any]] | None, result: VideoGenerationResult) -> None:
     """把 backend 执行期产生的提示并进调用方的收集器，交由它落到任务 ``result.warnings``。
 
     收集器由调用方传入而不是从这里返回：视频两条路的返回值都是定死的四元组，再加一位会波及每一个
@@ -278,17 +283,17 @@ class MediaGenerator:
         self,
         project_path: Path,
         rate_limiter: RateLimiter | None = None,
-        image_backend: Optional["ImageBackend"] = None,
+        image_backend: ImageBackend | None = None,
         video_backend=None,
-        audio_backend: Optional["AudioBackend"] = None,
+        audio_backend: AudioBackend | None = None,
         *,
-        config_resolver: Optional["ConfigResolver"] = None,
+        config_resolver: ConfigResolver | None = None,
         user_id: str = DEFAULT_USER_ID,
         image_provider_id: str | None = None,
         video_provider_id: str | None = None,
         audio_provider_id: str | None = None,
-        image_snapshot: "CapabilitySnapshot | None" = None,
-        video_snapshot: "CapabilitySnapshot | None" = None,
+        image_snapshot: CapabilitySnapshot | None = None,
+        video_snapshot: CapabilitySnapshot | None = None,
         video_limits: tuple[int, int] | None = None,
     ):
         """
@@ -336,6 +341,7 @@ class MediaGenerator:
         *,
         formal_output: bool,
         task_id: str | None,
+        clear_existing: bool = True,
     ) -> tuple[Path | None, Path]:
         """Return an optional same-directory staging path and the path the backend must write."""
 
@@ -344,7 +350,8 @@ class MediaGenerator:
         if task_id is None:
             raise ValueError("formal video output requires a task_id")
         staged_output_path = task_video_staging_path(output_path, task_id)
-        _remove_task_video_staging_path(staged_output_path)
+        if clear_existing:
+            _remove_task_video_staging_path(staged_output_path)
         return staged_output_path, staged_output_path
 
     @staticmethod
@@ -519,6 +526,58 @@ class MediaGenerator:
             commit_formal_output=commit_formal_output,
         )
 
+    async def _finalize_video_output(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+        prompt: str,
+        output_path: Path,
+        staged_output_path: Path | None,
+        duration_seconds: int,
+        version_metadata: dict[str, Any],
+        formal_output: bool,
+        task_id: str | None,
+        video_uri: str | None,
+        warnings: list[dict[str, Any]] | None,
+        before_formal_commit: Callable[[Path, int, Mapping[str, Any]], Awaitable[None]] | None,
+        commit_formal_output: Callable[[Path, Path, int, Mapping[str, Any]], PaidVersionCommit] | None,
+    ) -> PaidVersionCommit:
+        await self._trash_if_target_deleted(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            staged_file=staged_output_path,
+            task_id=task_id,
+        )
+        await self._prepare_formal_video_commit(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            prompt=prompt,
+            output_path=output_path,
+            staged_output_path=staged_output_path,
+            duration_seconds=duration_seconds,
+            version_metadata=version_metadata,
+            before_formal_commit=before_formal_commit,
+        )
+
+        self._attach_formal_video_metadata(
+            version_metadata,
+            formal_output=formal_output,
+            task_id=task_id,
+            video_uri=video_uri,
+            warnings=warnings,
+        )
+        return await self._commit_video_output_version(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            prompt=prompt,
+            output_path=output_path,
+            staged_output_path=staged_output_path,
+            duration_seconds=duration_seconds,
+            version_metadata=version_metadata,
+            commit_formal_output=commit_formal_output,
+        )
+
     async def _prepare_formal_video_commit(
         self,
         *,
@@ -601,7 +660,7 @@ class MediaGenerator:
         """确保输出目录存在"""
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    async def _reference_limits(self, provider_id: str | None) -> "PayloadLimits":
+    async def _reference_limits(self, provider_id: str | None) -> PayloadLimits:
         """解析参考上传副本的 PayloadLimits。
 
         无 config_resolver（零配置场景）→ 保守通用默认，不触 DB。其余情形统一交给
@@ -620,14 +679,14 @@ class MediaGenerator:
     async def _run_with_reference_compression(
         self,
         *,
-        specs: "list[ReferenceSpec]",
+        specs: list[ReferenceSpec],
         provider_id: str | None,
-        build_and_call: "Callable[[list[CompressedRef]], Awaitable[Any]]",
+        build_and_call: Callable[[list[CompressedRef]], Awaitable[Any]],
         before_submit: Callable[[], Awaitable[None]] | None = None,
         provider_resubmit_is_unsafe: Callable[[], bool] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
-        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
-        session_factory: "AsyncSessionFactory | None" = None,
+        frozen_images: Mapping[Path, FrozenImageDescriptor] | None = None,
+        session_factory: AsyncSessionFactory | None = None,
     ) -> Any:
         """对参考上传副本做主动压缩 + 预检降档 + 被动 413 兜底，再调用 backend。
 
@@ -664,7 +723,7 @@ class MediaGenerator:
         effective_descriptors: dict[Path, FrozenImageDescriptor] = dict(frozen_images or {})
         effective_specs = list(specs)
 
-        async def _call_once(compressed: "list[CompressedRef]") -> Any:
+        async def _call_once(compressed: list[CompressedRef]) -> Any:
             nonlocal submit_boundary_crossed
             if not submit_boundary_crossed:
                 submit_boundary_crossed = True
@@ -768,7 +827,7 @@ class MediaGenerator:
         before_submit: Callable[[], Awaitable[None]] | None = None,
         quality: str | None = None,
         reference_sources: Mapping[str, Path] | None = None,
-        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
+        frozen_images: Mapping[Path, FrozenImageDescriptor] | None = None,
         **version_metadata,
     ) -> tuple[Path, int]:
         """
@@ -865,7 +924,7 @@ class MediaGenerator:
                 ),
             ) as call:
 
-                def _call_image(compressed: "list[CompressedRef]"):
+                def _call_image(compressed: list[CompressedRef]):
                     return image_backend.generate(
                         ImageGenerationRequest(
                             prompt=prompt,
@@ -1029,8 +1088,8 @@ class MediaGenerator:
             await _discard_staged_output(staged_path)
 
     async def choose_reference_image_assets(
-        self, sources: "Sequence[ReferenceImageSource]"
-    ) -> "tuple[ReferenceAssetChoice | None, ...]":
+        self, sources: Sequence[ReferenceImageSource]
+    ) -> tuple[ReferenceAssetChoice | None, ...]:
         """按视频 backend 实际使用的推理凭证，为将要发出的参考图选用供应商素材关联。
 
         与 ``sources`` 等长同序；可用关联给出素材引用，没有适用关联为 None。适用关联尚未可用或入库失败时抛
@@ -1071,7 +1130,7 @@ class MediaGenerator:
         commit_formal_output: Callable[[Path, Path, int, Mapping[str, Any]], PaidVersionCommit] | None = None,
         warnings: list[dict[str, Any]] | None = None,
         reference_sources: Mapping[str, Path] | None = None,
-        frozen_images: "Mapping[Path, FrozenImageDescriptor] | None" = None,
+        frozen_images: Mapping[Path, FrozenImageDescriptor] | None = None,
         billed_audio: bool | None = None,
         **version_metadata,
     ) -> tuple[Path, int, Any, str | None]:
@@ -1107,7 +1166,7 @@ class MediaGenerator:
         """
         try:
             duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             duration_int = DEFAULT_PLANNED_DURATION_SECONDS
 
         output_path = await run_sync_transaction(
@@ -1247,11 +1306,13 @@ class MediaGenerator:
 
             effective_generate_audio = ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
 
+        staged_output_owned = before_submit is None
         staged_output_path, backend_output_path = await run_sync_transaction(
             self._prepare_video_output,
             output_path,
             formal_output=formal_output,
             task_id=task_id,
+            clear_existing=staged_output_owned,
         )
         if before_formal_commit is not None and staged_output_path is None:
             raise ValueError("before_formal_commit requires formal video output")
@@ -1263,7 +1324,7 @@ class MediaGenerator:
         video_ref = None
         video_uri: str | None = None
         async with (
-            _remove_staged_output_on_error(staged_output_path),
+            _remove_staged_output_on_error(staged_output_path, should_remove=lambda: staged_output_owned),
             self.ledger.record(
                 project_name=self.project_name,
                 call_type="video",
@@ -1319,7 +1380,7 @@ class MediaGenerator:
                 nonlocal provider_resubmit_unsafe
                 provider_resubmit_unsafe = True
 
-            def _call_video(compressed: "list[CompressedRef]"):
+            def _call_video(compressed: list[CompressedRef]):
                 start_arg = compressed[start_spec_idx].path if start_spec_idx is not None else None
                 end_arg = compressed[end_spec_idx].path if end_spec_idx is not None else None
                 ref_arg = (
@@ -1354,10 +1415,14 @@ class MediaGenerator:
                 return video_backend.generate(request)
 
             async def _before_first_submit() -> None:
+                nonlocal staged_output_owned
                 if before_submit is not None:
                     checkpoint_metadata = await before_submit()
                     if checkpoint_metadata is not None:
                         version_metadata.update(checkpoint_metadata)
+                if staged_output_path is not None and not staged_output_owned:
+                    await run_sync_transaction(_remove_task_video_staging_path, staged_output_path)
+                    staged_output_owned = True
 
             from lib.backends.external_image_inputs import resolve_external_image_session_factory
 
@@ -1375,20 +1440,15 @@ class MediaGenerator:
                     ),
                 )
             except BaseException:
-                await _discard_staged_output(staged_output_path)
+                if staged_output_owned:
+                    await _discard_staged_output(staged_output_path)
                 raise
             video_uri = result.video_uri
             _merge_result_provenance(version_metadata, result)
             _collect_result_warnings(warnings, result)
             call.success(result, usage=backend_metered_usage(video_backend, sent_request[0], result))
 
-        await self._trash_if_target_deleted(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            staged_file=staged_output_path,
-            task_id=task_id,
-        )
-        await self._prepare_formal_video_commit(
+        committed = await self._finalize_video_output(
             resource_type=resource_type,
             resource_id=resource_id,
             prompt=prompt,
@@ -1396,24 +1456,11 @@ class MediaGenerator:
             staged_output_path=staged_output_path,
             duration_seconds=duration_int,
             version_metadata=version_metadata,
-            before_formal_commit=before_formal_commit,
-        )
-
-        self._attach_formal_video_metadata(
-            version_metadata,
             formal_output=formal_output,
             task_id=task_id,
             video_uri=video_uri,
             warnings=warnings,
-        )
-        committed = await self._commit_video_output_version(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            prompt=prompt,
-            output_path=output_path,
-            staged_output_path=staged_output_path,
-            duration_seconds=duration_int,
-            version_metadata=version_metadata,
+            before_formal_commit=before_formal_commit,
             commit_formal_output=commit_formal_output,
         )
 
@@ -1431,7 +1478,7 @@ class MediaGenerator:
         resolution: str | None = None,
         task_id: str | None = None,
         submitted_base_url: str | None = None,
-        audio_track: "VideoAudioMode | None" = None,
+        audio_track: VideoAudioMode | None = None,
         poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS,
         formal_output: bool = False,
         before_formal_commit: Callable[[Path, int, Mapping[str, Any]], Awaitable[None]] | None = None,
@@ -1465,7 +1512,7 @@ class MediaGenerator:
 
         try:
             duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             duration_int = DEFAULT_PLANNED_DURATION_SECONDS
 
         if self._video_backend is None:
@@ -1550,13 +1597,7 @@ class MediaGenerator:
                 job_id,
             )
 
-        await self._trash_if_target_deleted(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            staged_file=staged_output_path,
-            task_id=task_id,
-        )
-        await self._prepare_formal_video_commit(
+        committed = await self._finalize_video_output(
             resource_type=resource_type,
             resource_id=resource_id,
             prompt=prompt,
@@ -1564,24 +1605,11 @@ class MediaGenerator:
             staged_output_path=staged_output_path,
             duration_seconds=duration_int,
             version_metadata=version_metadata,
-            before_formal_commit=before_formal_commit,
-        )
-
-        self._attach_formal_video_metadata(
-            version_metadata,
             formal_output=formal_output,
             task_id=task_id,
             video_uri=video_uri,
             warnings=warnings,
-        )
-        committed = await self._commit_video_output_version(
-            resource_type=resource_type,
-            resource_id=resource_id,
-            prompt=prompt,
-            output_path=output_path,
-            staged_output_path=staged_output_path,
-            duration_seconds=duration_int,
-            version_metadata=version_metadata,
+            before_formal_commit=before_formal_commit,
             commit_formal_output=commit_formal_output,
         )
 

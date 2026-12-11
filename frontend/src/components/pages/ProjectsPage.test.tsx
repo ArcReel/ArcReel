@@ -215,7 +215,7 @@ describe("ProjectsPage", () => {
     });
     vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
     vi.spyOn(API, "getSystemConfig").mockResolvedValue({
-      settings: { anthropic_api_key: { is_set: false, masked: null } },
+      settings: { agent_configured: false },
     } as never);
 
     await useConfigStatusStore.getState().fetch();

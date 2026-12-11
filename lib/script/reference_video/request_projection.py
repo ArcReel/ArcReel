@@ -9,9 +9,8 @@ fingerprint 或可执行请求快照；worker 开始处理时必须重新投影�
 配置装配的调用通道核对，执行侧以实际调用通道核对（见 :data:`ReferenceAssetLinkCheck`）。
 """
 
-from __future__ import annotations
-
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -485,7 +484,10 @@ class ReferenceUnitRequestProjector:
         facts: VideoRequestFacts | None = None
         try:
             evaluated = await self._request_facts(hydrated_generation_type)
-        except Exception:
+        except (ValueError, LookupError, RuntimeError) as exc:
+            logging.getLogger(__name__).debug(
+                "video request facts unavailable for %s: %s", hydrated_generation_type, exc
+            )
             evaluated = VideoRequestFactsFailure(
                 "reference_capability_unavailable", (("capability", hydrated_generation_type),)
             )

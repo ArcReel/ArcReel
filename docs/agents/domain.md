@@ -14,12 +14,12 @@
 
 ## 从任务定位关键决策
 
-- 解析供应商模型、判断输入可用性、解释费用 → [模型目录](../adr/0099-model-catalog-shared-entries-per-model.md)、[能力来源](../adr/0104-capability-sources-split-by-dimension.md)、[价目表](../adr/0100-price-table-meters-and-dimensions.md)。
+- 解析供应商模型、判断输入可用性、解释费用 → [统一 API 供应商与双平面计费](../adr/0138-unified-api-provider-system-and-dual-plane-billing.md)、[模型目录](../adr/0099-model-catalog-shared-entries-per-model.md)、[能力来源](../adr/0104-capability-sources-split-by-dimension.md)、[价目表](../adr/0100-price-table-meters-and-dimensions.md)。
 - 处理剧本、内容确认或提示词编写 → [正式脚本与视觉提示词](../adr/0080-review-confirm-materializes-script-prompt-authoring-fills-pending.md)、[视频单元](../adr/0064-video-unit-body-is-the-only-truth.md)、[发声归属](../adr/0089-single-speech-owner-per-video-unit-narration-delivery-per-project.md)。
-- 判断产物时效、迁移或恢复项目 → [产物生命周期](../adr/0062-artifact-lifecycle-and-currency.md)、[存量补录](../adr/0098-backfill-keeps-existing-content-gaps-only-gate-generation.md)、[项目归档](../adr/0119-archives-carry-content-not-storage-locators.md)。
+- 判断产物时效、迁移或恢复项目 → [项目结构迁移](project-migrations.md)、[产物生命周期](../adr/0062-artifact-lifecycle-and-currency.md)、[存量补录](../adr/0098-backfill-keeps-existing-content-gaps-only-gate-generation.md)、[项目归档](../adr/0119-archives-carry-content-not-storage-locators.md)。
 - 更换素材存储、外部图片 URL 供给或供应商素材关联 → [素材存储与供应商素材关联](../adr/0108-material-storage-independent-of-provider-registration.md)、[素材关联与入库](../adr/0111-asset-upload-job-and-link-share-one-record.md)、[远端内容版本](../adr/0116-remote-content-versions-saved-by-formal-commit-with-object-references.md)、[外部图片 URL 供给](../adr/0131-external-image-url-supply-and-generation-url-inputs.md)、[项目媒体定位解耦](../adr/0132-project-media-storage-locators-decoupled-from-version-history.md)。
 - 提交、取消或接续生成 → [批量视频准入](../adr/0061-batch-video-admission-all-or-nothing.md)、[排队任务取消](../adr/0006-cancel-only-queued-tasks.md)、[在途任务恢复](../adr/0007-orphan-tasks-not-requeued-on-restart.md)、[任务活跃快照与资产占用](../adr/0126-task-active-snapshot-and-asset-occupancy-guards.md)。
-- 修改会话、工具或凭证边界 → [会话运行时](../adr/0046-session-manager-decomposition-boundaries.md)、[工具声明](../adr/0087-agent-toolset-single-declaration.md)、[能力边界与四层 Harness](../adr/0134-agent-capability-boundary-and-four-layer-harness.md)、[凭证隔离](../adr/0027-provider-secrets-banned-from-process-env.md)。
+- 修改会话、工具、记忆或凭证边界 → [多引擎运行时与接入](../adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)、[会话级回环 MCP](../adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md)、[双作用域 LLM Wiki 记忆](../adr/0137-dual-scope-llm-wiki-agent-memory.md)、[会话运行时](../adr/0046-session-manager-decomposition-boundaries.md)、[工具声明与统一异步契约](../adr/0087-agent-toolset-single-declaration.md)、[能力边界与四层 Harness](../adr/0134-agent-capability-boundary-and-four-layer-harness.md)、[凭证隔离](../adr/0027-provider-secrets-banned-from-process-env.md)。
 
 ## 把内容写回负责的位置
 

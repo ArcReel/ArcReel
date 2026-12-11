@@ -1,7 +1,5 @@
 """Async repository for agent sessions."""
 
-from __future__ import annotations
-
 import uuid
 from typing import Any
 
@@ -24,8 +22,14 @@ def _row_to_dict(row: AgentSession) -> dict[str, Any]:
         "superseded_by": row.superseded_by,
         "fork_parent_session_id": row.fork_parent_session_id,
         "fork_anchor_uuid": row.fork_anchor_uuid,
+        "source_kind": row.source_kind or ("provider" if row.provider_id else "direct"),
         "engine_kind": row.engine_kind,
         "connection_id": row.connection_id,
+        "provider_id": row.provider_id,
+        "credential_type": row.credential_type,
+        "credential_id": row.credential_id,
+        "wire_protocol": row.wire_protocol,
+        "state_namespace": row.state_namespace,
         "engine_thread_id": row.engine_thread_id,
         "account_ref": row.account_ref,
         "permission_mode": row.permission_mode or DEFAULT_PERMISSION_MODE,
@@ -50,8 +54,14 @@ class SessionRepository(BaseRepository):
         *,
         fork_parent_session_id: str | None = None,
         fork_anchor_uuid: str | None = None,
+        source_kind: str = "direct",
         engine_kind: str = "claude_code",
         connection_id: int | None = None,
+        provider_id: str | None = None,
+        credential_type: str | None = None,
+        credential_id: int | None = None,
+        wire_protocol: str | None = None,
+        state_namespace: str | None = None,
         engine_thread_id: str | None = None,
         account_ref: str | None = None,
         permission_mode: str = DEFAULT_PERMISSION_MODE,
@@ -68,8 +78,14 @@ class SessionRepository(BaseRepository):
             status="idle",
             fork_parent_session_id=fork_parent_session_id,
             fork_anchor_uuid=fork_anchor_uuid,
+            source_kind=source_kind,
             engine_kind=engine_kind,
             connection_id=connection_id,
+            provider_id=provider_id,
+            credential_type=credential_type,
+            credential_id=credential_id,
+            wire_protocol=wire_protocol,
+            state_namespace=state_namespace,
             engine_thread_id=engine_thread_id,
             account_ref=account_ref,
             permission_mode=permission_mode,
@@ -136,6 +152,7 @@ class SessionRepository(BaseRepository):
         engine_thread_id: str | None = None,
         account_ref: str | None = None,
         engine_kind: str | None = None,
+        permission_mode: str | None = None,
     ) -> bool:
         values: dict[str, Any] = {"updated_at": AgentSession.updated_at}
         if engine_thread_id is not None:
@@ -144,6 +161,8 @@ class SessionRepository(BaseRepository):
             values["account_ref"] = account_ref
         if engine_kind is not None:
             values["engine_kind"] = engine_kind
+        if permission_mode is not None:
+            values["permission_mode"] = permission_mode
         result = await self.session.execute(
             update(AgentSession).where(AgentSession.sdk_session_id == session_id).values(**values)
         )
@@ -154,9 +173,15 @@ class SessionRepository(BaseRepository):
         self,
         session_id: str,
         *,
-        connection_id: int | None,
-        model: str | None,
-        reasoning_effort: str | None,
+        source_kind: str = "direct",
+        connection_id: int | None = None,
+        provider_id: str | None = None,
+        credential_type: str | None = None,
+        credential_id: int | None = None,
+        wire_protocol: str | None = None,
+        state_namespace: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
         permission_mode: str | None = None,
         engine_kind: str | None = None,
         account_ref: str | None = None,
@@ -167,7 +192,13 @@ class SessionRepository(BaseRepository):
     ) -> bool:
         stmt = update(AgentSession).where(AgentSession.sdk_session_id == session_id)
         values: dict[str, Any] = {
+            "source_kind": source_kind,
             "connection_id": connection_id,
+            "provider_id": provider_id,
+            "credential_type": credential_type,
+            "credential_id": credential_id,
+            "wire_protocol": wire_protocol,
+            "state_namespace": state_namespace,
             "model": model,
             "reasoning_effort": reasoning_effort,
         }
@@ -183,6 +214,7 @@ class SessionRepository(BaseRepository):
             values["updated_at"] = AgentSession.updated_at
             stmt = stmt.where(
                 AgentSession.connection_id.is_(None),
+                AgentSession.provider_id.is_(None),
                 AgentSession.model.is_(None),
                 AgentSession.reasoning_effort.is_(None),
             )
@@ -193,7 +225,7 @@ class SessionRepository(BaseRepository):
             await self.session.commit()
         return rowcount(result) > 0
 
-    async def update_context_usage(self, session_id: str, context_usage_json: str | None) -> bool:
+    async def update_context_usage(self, session_id: str, context_usage_json: dict[str, Any] | None) -> bool:
         result = await self.session.execute(
             update(AgentSession)
             .where(AgentSession.sdk_session_id == session_id)

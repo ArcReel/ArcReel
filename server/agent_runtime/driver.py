@@ -1,7 +1,5 @@
 """Multi-engine AgentEngineDriver contract, capability matrix, and driver registry."""
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,17 +8,20 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from pydantic import BaseModel, Field
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.credential_tiers import AgentPricing
 from lib.agent.permissions import (
     DEFAULT_PERMISSION_MODE,
     ApprovalCategory,
     ApprovalDecision,
     PermissionMode,
+    PermissionModeUnsupportedError,
+    resolve_effective_permission_mode,
 )
+from lib.agent.pricing import AgentPricing, UpstreamApiBinding
 from lib.i18n import DEFAULT_LOCALE
 
 if TYPE_CHECKING:
     from lib.db.models.agent_connection import AgentConnection
+    from lib.mcp_registry.models import ResolvedMcpServer
 
 
 class EngineError(RuntimeError):
@@ -59,6 +60,15 @@ class EngineAccountMismatchError(EngineError):
         )
 
 
+class CapabilityUnsupportedError(EngineError):
+    """Engine does not support a requested session operation declared in ``EngineCapabilities``."""
+
+    def __init__(self, capability: str, *, engine_kind: str) -> None:
+        self.capability = capability
+        self.engine_kind = engine_kind
+        super().__init__(f"agent engine {engine_kind!r} does not support capability {capability!r}")
+
+
 class EngineCapabilities(BaseModel):
     """Explicit observable capability matrix declared by each engine driver."""
 
@@ -78,6 +88,21 @@ class EngineCapabilities(BaseModel):
     supports_context_usage: bool = True
     usage_reporting: Literal["per_request", "per_turn", "unavailable"] = "per_request"
     supports_account_limits: bool = False
+
+    def resolve_permission_mode(self, requested: PermissionMode) -> PermissionMode:
+        return resolve_effective_permission_mode(
+            requested,
+            engine_kind=self.engine_kind,
+            supported_modes=self.supported_permission_modes,
+            enforces_approval_required=self.enforces_approval_required,
+        )
+
+    def display_permission_mode(self, configured: PermissionMode) -> PermissionMode:
+        """Preview a safe downgrade while keeping unstartable configurations readable."""
+        try:
+            return self.resolve_permission_mode(configured)
+        except PermissionModeUnsupportedError:
+            return configured
 
 
 class ApprovalRequest(BaseModel):
@@ -148,7 +173,7 @@ class OAuthLoginStart(BaseModel):
     mode: Literal["browser", "remote_callback"]
     status: Literal["pending", "completed", "failed"]
     authorize_url: str | None = None
-    instructions: str | None = None
+    user_code: str | None = None
     account_ref: str | None = None
     account_label: str | None = None
     plan_tier: str | None = None
@@ -166,12 +191,15 @@ class EngineSessionSpec:
     user_id: str
     role: Literal["main", "general", "review"] = "main"
     connection: AgentConnection | None = None
+    api_binding: UpstreamApiBinding | None = None
     model: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
     locale: str = DEFAULT_LOCALE
     mcp_url: str | None = None
     mcp_bearer_token: str | None = None
+    mcp_servers: tuple[ResolvedMcpServer, ...] = ()
+    explicit_cli_path: str | None = None
     resume_thread_id: str | None = None
     fork_from_thread_id: str | None = None
     fork_anchor_uuid: str | None = None
@@ -288,12 +316,17 @@ class DriverRegistry:
     def list_capabilities(self) -> list[EngineCapabilities]:
         return [driver.capabilities for driver in self._drivers.values()]
 
+    @property
+    def engine_kinds(self) -> frozenset[str]:
+        return frozenset(self._drivers)
+
 
 __all__ = [
     "AccountLimitWindow",
     "AgentEngineDriver",
     "ApprovalRequest",
     "ApprovalResolution",
+    "CapabilityUnsupportedError",
     "DriverRegistry",
     "EngineAccountMismatchError",
     "EngineAuthProbe",

@@ -3,13 +3,11 @@
 自定义供应商的调用通道大多复用内置调用通道的实现，计量就取那条通道的声明：视频取 ``metered_usage``，图片的
 预估取 ``estimate_usage``，结算时图片通道自己在结果里带 ``usage``。声明式视频端点按定义上报。其余通道（ComfyUI、
 声明式图片）没有声明，按通用口径上报：视频报发出的时长、分辨率与是否有声，图片报一张输出与
-参考图张数；图片通道有声明时也补上这两项张数。计量项的单价由对应条目的价目表决定，价目表不按它计价的计数类
+参考图张数；图片通道上报用量时也补上这两项张数。计量项的单价由对应条目的价目表决定，价目表不按它计价的计数类
 计量项不计费。
 
 结算与预估走同一组函数，两边口径一致。
 """
-
-from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
@@ -124,7 +122,7 @@ def custom_video_usage(
         try:
             usage = metering(model, request, result, entry=entry)
             return _with_video_audio(usage, request, result)
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             logger.debug("调用通道不认得模型 %s 的计量，改按通用口径上报", model, exc_info=True)
     return _with_video_audio(generic_video_usage(request, result), request, result)
 
@@ -147,18 +145,17 @@ def _with_video_audio(usage: Usage, request: VideoGenerationRequest, result: Vid
 
 
 def custom_image_estimate(metering_backend: object | None, facts: ImageRequestFacts) -> Usage:
-    """一次自定义图片请求的预估用量：调用通道有 ``estimate_usage`` 时取它并补齐张数（见 :func:`with_image_counts`），
-    否则取通用口径。"""
+    """通道显式返回空用量时保持未定价，非空用量补齐张数，通道没有估算器或不认得模型时取通用口径。"""
     estimate = getattr(metering_backend, "estimate_usage", None) if metering_backend is not None else None
-    usage: Usage | None = None
     if callable(estimate):
         try:
             estimated = estimate(facts)
-        except (ValueError, KeyError):
+        except ValueError, KeyError:
             logger.debug("调用通道不认得模型 %s 的预估用量，改按通用口径", facts.model, exc_info=True)
         else:
-            usage = estimated if isinstance(estimated, Usage) else None
-    return with_image_counts(usage, facts.reference_count)
+            if isinstance(estimated, Usage):
+                return estimated if estimated == Usage() else with_image_counts(estimated, facts.reference_count)
+    return generic_image_usage(facts.reference_count)
 
 
 @dataclass(frozen=True, slots=True)

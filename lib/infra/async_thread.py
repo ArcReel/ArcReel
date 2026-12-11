@@ -1,12 +1,12 @@
 """Bridges for non-interruptible synchronous transactions in async workflows."""
 
-from __future__ import annotations
-
 import asyncio
-import contextlib
+import logging
 import threading
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, Self
+
+logger = logging.getLogger(__name__)
 
 
 class EventLoopBridge:
@@ -84,8 +84,10 @@ async def settle_transaction[T](awaitable: Awaitable[T], /) -> T:
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
-        with contextlib.suppress(Exception):
+        try:
             await run_noninterruptible_async(worker)
+        except Exception:
+            logger.debug("settled transaction failed while draining caller cancellation", exc_info=True)
         raise
 
 

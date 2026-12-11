@@ -6,9 +6,15 @@ paths:
   - "README.md"
   - "CONTRIBUTING.md"
   - "docs/**"
+  - "AGENTS.md"
+  - "GLOSSARY.md"
   - "**/CLAUDE.md"
+  - ".claude/rules/**"
+  - ".agents/skills/**/*.md"
+  - "agent_runtime_profile/**/*.md"
 ---
 
 # 中文文案
 
-修改中文界面文案、用户文档或 Agent 文档时，遵循 [中文技术写作](../../.agents/skills/tech-doc-style-chinese/SKILL.md) 和 [ArcReel 文案规范](../../docs/standards/copy.md)。具体写作检查流程见对应 skill。
+- **中文界面文案与用户文档**：遵循 [tech-doc-style-chinese](../../.agents/skills/tech-doc-style-chinese/SKILL.md) 与 [文案规范](../../docs/standards/copy.md)。
+- **Agent 指令、技能与规则文档**：遵循 [writing-for-agents](../../.agents/skills/writing-for-agents/SKILL.md)。

@@ -5,8 +5,6 @@
 ``pyproject.toml`` ``[tool.importlinter]`` 分层契约。
 """
 
-from __future__ import annotations
-
 import asyncio
 import copy
 import logging
@@ -210,7 +208,7 @@ async def finalize_external_image_leases(
 def is_definite_external_submit_rejection(exc: BaseException) -> bool:
     """判断提交阶段异常是否属于上游明确未受理（可安全按 ``rejected`` 立即清理租约）。
 
-    兼容 httpx、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
+    兼容 httpx2、OpenAI 兼容 SDK（``status_code`` 属性）与 gRPC（如 ``xai_sdk`` 错误码），不引入第三方 SDK 依赖。
     """
     if isinstance(exc, asyncio.CancelledError):
         return False
@@ -226,7 +224,8 @@ def is_definite_external_submit_rejection(exc: BaseException) -> bool:
             code_name = getattr(grpc_code, "name", None)
             if isinstance(code_name, str):
                 return code_name in _DEFINITE_GRPC_REJECTION_CODES
-        except Exception:
+        except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            logger.debug("ignoring non-gRPC code() failure during rejection check: %s", exc)
             return False
     return False
 

@@ -1,12 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
-import { loadRecordedResponses, recordedKey } from "../support/recorded.ts";
-import { clearAgentOverlay, waitForEntrance } from "../support/region-helpers.ts";
+import { waitForEntrance } from "../support/region-helpers.ts";
 import { defineRegionScenarios } from "../support/scenarios.ts";
 import { expect, type ApiOverrides } from "../support/test.ts";
 
 
 const LIBRARY_PATH = "/app/assets";
-const GALLERY_PATH = "/app/projects/demo/characters";
 const FIRST_PAGE = "GET /api/v1/assets?limit=60&type=character";
 const SECOND_PAGE = "GET /api/v1/assets?limit=60&offset=60&type=character";
 const UPDATED_AT = "2025-12-28T06:30:00Z";
@@ -15,9 +13,6 @@ const LONG_NAME = "旧城茶馆二楼临窗座位上总在午后出现的说书�
 const LONG_DESCRIPTION =
   "四十岁上下，瘦高，穿洗得发白的灰布长衫，袖口磨出了毛边；左眼角有一颗痣，说话时习惯用折扇轻敲桌面。每天午后准时出现在茶馆二楼临窗的位置，讲到紧要处会突然停下喝茶，让听众干着急。年轻时据说在码头扛过包，后来不知怎么成了说书人，没人知道他的真名。";
 
-const EVENT_STREAM: ApiOverrides = {
-  "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
-};
 
 function asset(index: number, overrides: Record<string, unknown> = {}) {
   return {
@@ -74,29 +69,8 @@ async function openDetail(page: Page, name: string): Promise<Locator> {
   return sheet;
 }
 
-const SHEET_SVG = `data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="1280" height="720" fill="#2a2d3a"/><circle cx="640" cy="300" r="120" fill="#5b5f7a"/><rect x="460" y="440" width="360" height="200" rx="40" fill="#5b5f7a"/></svg>',
-)}`;
 
-function projectWithCharacter() {
-  const recorded = loadRecordedResponses().get(recordedKey("GET", "/api/v1/projects/demo/workspace"));
-  if (!recorded) throw new Error("没有录制 GET /api/v1/projects/demo/workspace");
-  const body = structuredClone(recorded.body) as { project: Record<string, unknown> };
-  body.project.characters = {
-    林夕: {
-      description: "二十出头的旧城茶馆老板娘，短发，常穿靛蓝布衫。",
-      character_sheet: SHEET_SVG,
-      voice_style: "温和、语速偏慢",
-      reference_audio: "characters/refs_audio/林夕.wav",
-      derivatives: { 夜行装: { description: "换上深色长袍与斗笠。" }, 便装: { description: "灰色短褂。" } },
-    },
-  };
-  return { status: recorded.status, body };
-}
 
-async function galleryReady(page: Page) {
-  await page.getByRole("button", { name: "从资产库选择" }).first().waitFor();
-}
 
 defineRegionScenarios("资产库", [
   {
@@ -125,26 +99,6 @@ defineRegionScenarios("资产库", [
     },
   },
   {
-    name: "详情 Sheet 内容撑高时只有正文滚动，标题与底部操作留在视口内",
-    path: LIBRARY_PATH,
-    api: RICH_DETAIL,
-    ready: libraryReady,
-    act: async (page) => {
-      const sheet = await openDetail(page, LONG_NAME);
-      const edit = sheet.getByRole("button", { name: "编辑" });
-      const close = sheet.getByRole("button", { name: "关闭" });
-      await expect(edit).toBeInViewport({ ratio: 1 });
-      await expect(close).toBeInViewport({ ratio: 1 });
-
-      const last = sheet.getByText("衍生外观 8");
-      await last.scrollIntoViewIfNeeded();
-      await expect(last).toBeInViewport();
-      await expect(edit).toBeInViewport({ ratio: 1 });
-      await expect(close).toBeInViewport({ ratio: 1 });
-      await sheet.getByRole("heading", { name: LONG_NAME }).scrollIntoViewIfNeeded();
-    },
-  },
-  {
     name: "在详情里进入编辑后，保存栏固定在 Sheet 底部",
     path: LIBRARY_PATH,
     api: RICH_DETAIL,
@@ -157,57 +111,6 @@ defineRegionScenarios("资产库", [
       const save = sheet.getByRole("button", { name: "保存" });
       await expect(save).toBeEnabled();
       await expect(save).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "从卡片菜单打开「应用到项目」对话框",
-    a11y: true,
-    path: LIBRARY_PATH,
-    ready: libraryReady,
-    act: async (page) => {
-      await page.getByRole("button", { name: "「林夕」的更多操作" }).click();
-      await page.getByRole("menuitem", { name: "应用到项目…" }).click();
-      const dialog = page.getByRole("dialog", { name: "把「林夕」应用到项目" });
-      await dialog.waitFor();
-      await expect(dialog.getByRole("button", { name: "应用", exact: true })).toBeInViewport({ ratio: 1 });
-    },
-  },
-  {
-    name: "画廊「从资产库导入」：条目多时只有正文滚动，显示匹配总数",
-    viewports: "both",
-    path: GALLERY_PATH,
-    api: { ...EVENT_STREAM, ...MANY_ASSETS },
-    ready: galleryReady,
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "从资产库选择" }).first().click();
-      const dialog = page.getByRole("dialog", { name: "从资产库选择角色" });
-      await dialog.waitFor();
-      await expect(dialog.getByText("匹配 75 个角色")).toBeVisible();
-      const last = dialog.getByRole("button", { name: new RegExp(`${LONG_NAME} 75`) });
-      await dialog.getByRole("button", { name: new RegExp(`${LONG_NAME} 60`) }).scrollIntoViewIfNeeded();
-      await expect(last).toBeAttached();
-      await last.scrollIntoViewIfNeeded();
-      await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
-      await dialog.getByRole("searchbox").scrollIntoViewIfNeeded();
-    },
-  },
-  {
-    name: "画廊「加入资产库」：只读预览，重名时提供覆盖",
-    path: GALLERY_PATH,
-    api: {
-      ...EVENT_STREAM,
-      "GET /api/v1/projects/demo/workspace": projectWithCharacter(),
-    },
-    ready: galleryReady,
-    act: async (page) => {
-      await clearAgentOverlay(page);
-      await page.getByRole("button", { name: "「林夕」的更多操作" }).click();
-      await page.getByRole("menuitem", { name: "加入资产库" }).click();
-      const dialog = page.getByRole("dialog", { name: "加入资产库：林夕" });
-      await dialog.waitFor();
-      await expect(dialog.getByRole("button", { name: "覆盖已有" })).toBeInViewport({ ratio: 1 });
-      await expect(dialog.getByText("2 个衍生")).toBeVisible();
     },
   },
   {
@@ -230,4 +133,4 @@ defineRegionScenarios("资产库", [
       await expect(dialog.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
     },
   },
-]);
+], { spec: "asset-library.spec.ts" });

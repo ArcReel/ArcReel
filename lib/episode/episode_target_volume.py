@@ -15,8 +15,6 @@
 同一公式对它只是粗略换算，因此措辞一律写成软目标、允许浮动，不写成精确对应。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal

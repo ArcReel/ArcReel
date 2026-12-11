@@ -10,9 +10,8 @@ BGM 按片段起点混入整集音频，音量是登记时缓存的响度增益�
 与剪映草稿用同一份摆放：旁白从承载片段的起点整段混入，越界如实渲染；字幕跟随旁白或按源素材时间烧入。
 """
 
-from __future__ import annotations
-
 import asyncio
+import errno
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -457,14 +456,19 @@ class FinalCutService:
         async def accept_step(output: Path) -> FinalCutAcceptance:
             return await accept_final_cut(output, plan, spawn=self._spawn)
 
-        rendered = await commit_rendered_artifact(
-            project_dir,
-            key=final_cut_key(inputs.episode, inputs.timeline_id, variant),
-            artifact_path=final_cut_artifact_path(inputs.episode, inputs.timeline_id, variant),
-            basis=basis,
-            render=render_step,
-            accept=accept_step,
-        )
+        try:
+            rendered = await commit_rendered_artifact(
+                project_dir,
+                key=final_cut_key(inputs.episode, inputs.timeline_id, variant),
+                artifact_path=final_cut_artifact_path(inputs.episode, inputs.timeline_id, variant),
+                basis=basis,
+                render=render_step,
+                accept=accept_step,
+            )
+        except OSError as exc:
+            if exc.errno == errno.ENAMETOOLONG or getattr(exc, "winerror", None) == 206:
+                raise FinalCutError.path_too_long() from exc
+            raise
         return FinalCutRender(
             episode=inputs.episode,
             timeline_id=inputs.timeline_id,

@@ -12,8 +12,6 @@
 可配的取值路径可验（``docs/adr/0081``），模式矩阵在 :mod:`.modes` 里已把它挡掉。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from random import Random

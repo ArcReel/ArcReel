@@ -1,7 +1,5 @@
 """目录查询相关的错误。"""
 
-from __future__ import annotations
-
 
 class ModelNotInCatalogError(ValueError):
     """内置供应商的模型引用不在该供应商的模型清单中（已改名或从未收录；已下线的见 :class:`ModelDiscontinuedError`）。

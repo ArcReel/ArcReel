@@ -3,8 +3,6 @@
 视频单元只持久化正文，参考图与发声归属都由本模块从正文读时派生（见 ADR 0064）：解析结果
 不落盘，改正文即改一切派生物。"""
 
-from __future__ import annotations
-
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
@@ -53,11 +51,10 @@ def _is_legacy_mention_char(ch: str) -> bool:
     return ch == "_" or (ch.isascii() and ch.isalnum()) or ("\u4e00" <= ch <= "\u9fff")
 
 
-def _next_positions(text: str, targets: set[str]) -> list[int]:
-    next_pos = [len(text)] * (len(text) + 1)
-    for i in range(len(text) - 1, -1, -1):
-        next_pos[i] = i if text[i] in targets else next_pos[i + 1]
-    return next_pos
+def _find_or_end(text: str, target: str, start: int) -> int:
+    """``text`` 中 ``start`` 起第一个 ``target`` 的位置；没有时返回 ``len(text)``。"""
+    pos = text.find(target, start)
+    return len(text) if pos == -1 else pos
 
 
 def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
@@ -69,41 +66,38 @@ def _iter_mentions(text: str) -> Iterator[tuple[int, int, str]]:
     because the editor only writes `@[名称]` and the runtime contract stays on a
     single wrapped form.
     """
-    next_square = _next_positions(text, {"]"})
-    next_line_break = _next_positions(text, {"\r", "\n"})
-    i = 0
-    while i < len(text):
-        if text[i] != "@":
-            i += 1
+    n = len(text)
+    next_close = next_lf = next_cr = -1
+    i = text.find("@")
+    while i != -1:
+        if (i > 0 and _is_ascii_word_char(text[i - 1])) or i + 1 >= n:
+            i = text.find("@", i + 1)
             continue
 
-        if i > 0 and _is_ascii_word_char(text[i - 1]):
-            i += 1
-            continue
-
-        if i + 1 >= len(text):
-            i += 1
-            continue
-
-        opener = text[i + 1]
-        if opener == "[":
+        if text[i + 1] == "[":
             start = i + 2
-            close = next_square[start]
-            if start < close < next_line_break[start]:
+            if next_close < start:
+                next_close = _find_or_end(text, "]", start)
+            if next_lf < start:
+                next_lf = _find_or_end(text, "\n", start)
+            if next_cr < start:
+                next_cr = _find_or_end(text, "\r", start)
+            close = next_close
+            if start < close < min(next_lf, next_cr):
                 yield i, close + 1, text[start:close]
-                i = close + 1
+                i = text.find("@", close + 1)
                 continue
-            i += 1
+            i = text.find("@", i + 1)
             continue
 
         j = i + 1
-        while j < len(text) and _is_legacy_mention_char(text[j]):
+        while j < n and _is_legacy_mention_char(text[j]):
             j += 1
         if j > i + 1:
             yield i, j, text[i + 1 : j]
-            i = j
+            i = text.find("@", j)
             continue
-        i += 1
+        i = text.find("@", i + 1)
 
 
 @dataclass(frozen=True)

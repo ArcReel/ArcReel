@@ -10,8 +10,6 @@
 不复制任何约束——模型变更即校验变更（单一真相源）。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -51,7 +49,7 @@ def _select_model(script: dict[str, Any]) -> type[BaseModel]:
 
     判别**数据形状优先**(详见 `resolve_script_kind` docstring):video_units 唯一存在时才路由
     reference,否则按 content_mode → segments/scenes(空场景 drama 仍走 DramaEpisodeScript)。
-    ``generation_mode`` 不参与判别——caller 端的生成路径(server/media_tools/videos.py 等)自己按
+    ``generation_mode`` 不参与判别——caller 端的生成路径(server/services/media/videos.py 等)自己按
     generation_mode 分流;此函数只决定**结构校验**用哪个 Pydantic 模型。
     """
     return _KIND_MODEL[resolve_script_kind(script)]

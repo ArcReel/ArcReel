@@ -30,7 +30,7 @@ gh pr checks <PR> --json name,workflow
 
 ## 3. 写项目策略
 
-- **`codex_high_risk_behaviors`**（Codex 为 `targeted` 时）：从产品定位、架构文档和项目的教训库中归纳 3–6 类做错代价高、单看 diff 难以发现的跨边界行为，每类配一个端到端的问题示例。归纳不出时留空数组 `[]`，Codex 只在主审出现覆盖缺口时触发。
+- **`codex_high_risk_behaviors`**（Codex 为 `targeted` 时）：从产品定位、架构文档和历史真实故障中归纳 3–6 类做错代价高、单看 diff 难以发现的跨边界行为，每类配一个端到端的问题示例。归纳不出时留空数组 `[]`，Codex 只在主审出现覆盖缺口时触发。
 - **`codeql_false_positives`**（启用 CodeQL 时）：初始化时留空数组 `[]`。只由维护者添加：写明规则 id、污点链终点与使保护成立的不变量。
 
 ## 4. 写入

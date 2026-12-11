@@ -17,8 +17,6 @@
 时效解析器——规划器调用它时不会递归回到自己。
 """
 
-from __future__ import annotations
-
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path

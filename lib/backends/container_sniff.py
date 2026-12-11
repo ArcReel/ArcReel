@@ -9,8 +9,6 @@
 故带 GIF / HEIC 与按扩展名回落的兼容口径；本模块只认成片与分镜图这几种容器，认不出就说认不出。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 
 CONTAINER_HEAD_BYTES = 12

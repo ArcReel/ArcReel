@@ -5,8 +5,6 @@ content semantics. Execution configuration does not participate in the currency 
 existing structured artifact.
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Literal
 

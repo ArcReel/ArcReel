@@ -8,8 +8,6 @@
   4. 整段不挂起（sync 自死锁回归）。
 """
 
-from __future__ import annotations
-
 import threading
 from pathlib import Path
 

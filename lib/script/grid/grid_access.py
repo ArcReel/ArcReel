@@ -5,8 +5,6 @@
 本模块只承担「这个项目此刻允不允许改写宫格」的策略。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 from lib.infra.api_errors import BadRequestError

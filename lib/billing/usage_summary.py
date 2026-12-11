@@ -5,8 +5,6 @@
 在 Python 侧聚合还回避了 SQLite 与 PostgreSQL 日期函数的方言差异。
 """
 
-from __future__ import annotations
-
 import math
 from collections import defaultdict
 from collections.abc import Callable
@@ -397,6 +395,10 @@ def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> 
     output_tokens = 0
     cache_read_tokens = 0
     cache_write_tokens = 0
+    text_calls = 0
+    image_calls = 0
+    video_calls = 0
+    audio_calls = 0
     for row in rows:
         if row.billing_mode != "subscription":
             continue
@@ -404,8 +406,22 @@ def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> 
         output_tokens += row.output_tokens
         cache_read_tokens += row.cache_read_tokens
         cache_write_tokens += row.cache_write_tokens
+        if row.media_type == "text":
+            text_calls += 1
+        elif row.media_type == "image":
+            image_calls += 1
+        elif row.media_type == "video":
+            video_calls += 1
+        elif row.media_type == "audio":
+            audio_calls += 1
+    media_calls = image_calls + video_calls + audio_calls
     return {
         "calls": kpi.subscription_calls,
+        "text_calls": text_calls,
+        "media_calls": media_calls,
+        "image_calls": image_calls,
+        "video_calls": video_calls,
+        "audio_calls": audio_calls,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "cache_read_tokens": cache_read_tokens,

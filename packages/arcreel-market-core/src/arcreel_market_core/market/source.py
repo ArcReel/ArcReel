@@ -4,13 +4,11 @@
 不过）时不再跑逐文件规则。
 """
 
-from __future__ import annotations
-
-import json
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
 from .entry import check_entry_definition
+from .fetch import MarketPayloadNotJsonError, decode_json_payload
 from .icon import inspect_icon
 from .index import ENDPOINT_ENTRY_TYPE, InvalidIndexError, UnsupportedIndexSchemaError, parse_index
 from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, join_path
@@ -19,11 +17,9 @@ from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, joi
 def read_json_file(path: Path) -> Any:
     """读一份 UTF-8 JSON 文件；读不到或解析不了（含嵌套过深）时抛 ``ValueError``，消息即原因。"""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return decode_json_payload(path.read_bytes())
+    except (OSError, MarketPayloadNotJsonError) as exc:
         raise ValueError(str(exc)) from exc
-    except RecursionError as exc:
-        raise ValueError("JSON nesting is too deep") from exc
 
 
 def read_index_document(root: Path) -> Any:
@@ -118,7 +114,7 @@ def _referenced_file(
         return None
     try:
         resolved = (root / relative).resolve()
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         issues.append(_index_issue(location, MarketIssueCode.FILE_MISSING, value=relative))
         return None
     if not resolved.is_relative_to(root_resolved):

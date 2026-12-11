@@ -1,7 +1,5 @@
 """进程级装入的先后：每次写入提交后重读整表再装入目录查询，并发的两次重读按开始读的先后生效。"""
 
-from __future__ import annotations
-
 from collections.abc import Awaitable, Callable
 
 

@@ -1,7 +1,5 @@
 """Unified presentation read-model contracts."""
 
-from __future__ import annotations
-
 import pytest
 
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor

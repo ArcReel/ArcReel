@@ -3,10 +3,8 @@
 消息载体（``ValidationMessage`` / ``MessageRef`` / ``MessageJoin``）在
 ``arcreel_market_core.validation_messages``，那里不携带翻译目录；本模块把它接到应用的
 ``lib.i18n``：:func:`default_translate` 是 Agent、CLI 与不带请求上下文的内部比对使用的默认语言
-（中文）translator，Web 边界改用 ``server.i18n.get_translator`` 按请求语言渲染。
+（中文）translator，Web 边界改用 ``server.http.i18n.get_translator`` 按请求语言渲染。
 """
-
-from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field

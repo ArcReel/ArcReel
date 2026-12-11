@@ -10,13 +10,15 @@
 重叠处同时响起，超出末尾的部分随成片截止。
 """
 
-from __future__ import annotations
-
+import asyncio
+import re
 import shutil
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from lib.artifacts.rendered_artifact import creating_render_paths, exceeds_legacy_windows_creation_limit
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.render_plan import PlannedClip, RenderPlan, RenderSegment
 from lib.final_cut.subtitles import BurnedSubtitle, ass_document
@@ -316,6 +318,13 @@ async def _run(
         raise FinalCutError("final_cut_render_failed", f"ffmpeg 渲染超时：{output.name}") from None
     if result.returncode != 0:
         stderr = result.stderr.decode(errors="replace").strip()[-_STDERR_TAIL:]
+        summary = stderr.rpartition("\n")[2]
+        if re.fullmatch(r"Error opening (?:input|output) files: File ?name too long", summary) or (
+            sys.platform == "win32"
+            and summary == "Error opening output files: No such file or directory"
+            and await asyncio.to_thread(exceeds_legacy_windows_creation_limit, output)
+        ):
+            raise FinalCutError.path_too_long()
         raise FinalCutError(
             "final_cut_render_failed",
             f"ffmpeg 渲染失败（退出码 {result.returncode}）：{stderr}",
@@ -378,14 +387,16 @@ async def render_plan_to_file(
 
 def _stage_subtitles(workspace: Path, document: str) -> None:
     """把 ASS 文档与随包字体放进工作目录；字体优先硬链接，跨卷时复制。"""
-    (workspace / SUBTITLE_DOCUMENT).write_text(document, encoding="utf-8")
+    ass = workspace / SUBTITLE_DOCUMENT
     fonts = workspace / SUBTITLE_FONTS_DIR
-    fonts.mkdir(exist_ok=True)
-    target = fonts / SUBTITLE_FONT_FILE.name
-    try:
-        target.hardlink_to(SUBTITLE_FONT_FILE)
-    except OSError:
-        shutil.copyfile(SUBTITLE_FONT_FILE, target)
+    target = fonts / "font.otf"
+    with creating_render_paths(ass, fonts, target):
+        ass.write_text(document, encoding="utf-8")
+        fonts.mkdir(exist_ok=True)
+        try:
+            target.hardlink_to(SUBTITLE_FONT_FILE)
+        except OSError:
+            shutil.copyfile(SUBTITLE_FONT_FILE, target)
 
 
 @dataclass(frozen=True, slots=True)

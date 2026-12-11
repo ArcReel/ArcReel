@@ -3,8 +3,6 @@
 每个码都有 ``val_market_<code>`` 消息键，新增码必须同步三种语言的消息。
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum

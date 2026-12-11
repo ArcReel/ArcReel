@@ -1,7 +1,5 @@
 """上传内容落盘：视频改名到位前接随包 ffmpeg 做 faststart；内存字节原子写入目标路径。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.infra.mp4_faststart import Mp4Layout, read_mp4_layout

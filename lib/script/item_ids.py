@@ -9,8 +9,6 @@
 项目回收站与剪辑时间线五个来源写入。
 """
 
-from __future__ import annotations
-
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any

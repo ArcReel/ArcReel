@@ -11,8 +11,6 @@ Covers:
    terminal result without ever re-dispatching or replaying paid tasks.
 """
 
-from __future__ import annotations
-
 import asyncio
 import sqlite3
 from typing import Any

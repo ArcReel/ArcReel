@@ -1,23 +1,25 @@
 import { useCallback, useMemo, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
-import { FileText, ListTree, Loader2, Plus } from "lucide-react";
+import { FileText, History, ListTree, Loader2, Plus } from "lucide-react";
 
 import { API } from "@/api";
 import { DetailPane } from "@/components/shared/master-detail/DetailPane";
 import type { SecondaryRailGroup } from "@/components/shared/master-detail/SecondaryRail";
 import { Button } from "@/components/ui/button";
 import { useAgentMemory, type AgentMemoryState } from "@/hooks/useAgentMemory";
-import type { AgentMemoryScope } from "@/types/agent-memory";
+import { useAppStore } from "@/stores/app-store";
+import type { AgentMemoryScope } from "@/types/agent/agent-memory";
+import { errMsg } from "@/utils/async";
 
 import { MemoryConfirmDialog, type MemoryConfirmRequest } from "./MemoryConfirmDialog";
 import { MemoryCreateForm } from "./MemoryCreateForm";
 import { MemoryFileEditor, type MemoryEditorLayout } from "./MemoryFileEditor";
 import {
-  INDEX_FILENAME,
   INDEX_LINE_LIMIT,
   MEMORY_FILE_PARAM,
   NEW_MEMORY_FILE,
+  isIndexFilename,
   memoryEntries,
   resolveSelection,
   type MemoryEntry,
@@ -30,12 +32,16 @@ export interface MemoryWorkspace extends AgentMemoryState {
   group: SecondaryRailGroup;
   activeId: string;
   hrefFor: (file: string) => string;
+  revision: number;
+  bumpRevision: () => void;
 }
 
 export function useMemoryWorkspace(scope: AgentMemoryScope, hrefFor: (file: string) => string): MemoryWorkspace {
   const { t } = useTranslation("dashboard");
   const memory = useAgentMemory(scope);
   const search = useSearch();
+  const [revision, setRevision] = useState(0);
+  const bumpRevision = useCallback(() => setRevision((value) => value + 1), []);
   const entries = useMemo(() => memoryEntries(memory.overview), [memory.overview]);
   const selection = resolveSelection(new URLSearchParams(search).get(MEMORY_FILE_PARAM), entries);
 
@@ -52,8 +58,17 @@ export function useMemoryWorkspace(scope: AgentMemoryScope, hrefFor: (file: stri
                 count: entry.lineCount,
                 limit: INDEX_LINE_LIMIT,
               })
-            : (entry.description ?? t("agent_memory_no_description")),
-        icon: entry.kind === "index" ? <ListTree className="size-4" /> : <FileText className="size-4" />,
+            : entry.kind === "log"
+              ? t("agent_memory_log_stats", { count: entry.lineCount })
+              : (entry.description ?? t("agent_memory_no_description")),
+        icon:
+          entry.kind === "index" ? (
+            <ListTree className="size-4" />
+          ) : entry.kind === "log" ? (
+            <History className="size-4" />
+          ) : (
+            <FileText className="size-4" />
+          ),
         href: hrefFor(entry.name),
       })),
       action: {
@@ -73,6 +88,8 @@ export function useMemoryWorkspace(scope: AgentMemoryScope, hrefFor: (file: stri
     group,
     activeId: selection.kind === "file" ? selection.entry.name : NEW_MEMORY_FILE,
     hrefFor,
+    revision,
+    bumpRevision,
   };
 }
 
@@ -107,16 +124,29 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
   const { t } = useTranslation("dashboard");
   const [, navigate] = useLocation();
   const [confirm, setConfirm] = useState<MemoryConfirmRequest | null>(null);
-  const { scope, reload, entries, selection, hrefFor } = workspace;
+  const { scope, reload, forget, entries, selection, hrefFor, bumpRevision } = workspace;
   const dir = workspace.overview?.path ?? "";
 
-  const onSaved = useCallback(() => void reload(), [reload]);
+  const onSaved = useCallback(() => {
+    void reload();
+    bumpRevision();
+  }, [bumpRevision, reload]);
+
+  const onRebuildIndex = useCallback(async () => {
+    try {
+      const result = await API.rebuildAgentMemoryIndex(scope);
+      bumpRevision();
+      useAppStore.getState().pushToast(t("agent_memory_rebuild_success", { count: result.indexed_files }), "success");
+    } catch (err) {
+      useAppStore.getState().pushToast(t("agent_memory_action_failed", { message: errMsg(err) }), "error");
+    }
+  }, [bumpRevision, scope, t]);
 
   const requestDelete = (name: string) =>
     setConfirm({
       title: t("agent_memory_delete_confirm_title", { name }),
       description: t(
-        name === INDEX_FILENAME
+        isIndexFilename(name)
           ? scope.level === "user"
             ? "agent_memory_delete_index_confirm_desc"
             : "agent_memory_delete_index_project_confirm_desc"
@@ -127,7 +157,10 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
       confirmLabel: scope.level === "user" ? t("common:delete") : t("file_view_move_to_trash"),
       run: async () => {
         await API.deleteAgentMemoryFile(scope, name);
+        forget(name);
+        navigate(hrefFor(""), { replace: true });
         await reload();
+        bumpRevision();
       },
     });
 
@@ -144,7 +177,10 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
       confirmLabel: t("agent_memory_clear"),
       run: async () => {
         await API.clearAgentMemory(scope);
+        forget();
+        navigate(hrefFor(""), { replace: true });
         await reload();
+        bumpRevision();
       },
     });
 
@@ -156,9 +192,12 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
         key={selection.entry.name}
         scope={scope}
         entry={selection.entry}
+        entries={entries}
+        hrefFor={hrefFor}
         dir={dir}
         layout={layout}
         onSaved={onSaved}
+        onRebuildIndex={() => void onRebuildIndex()}
         onDelete={() => requestDelete(selection.entry.name)}
         onClear={requestClear}
       />
@@ -173,6 +212,7 @@ export function MemoryDetail({ workspace, layout }: { workspace: MemoryWorkspace
         heading={heading}
         onCreated={async (name, signal) => {
           await reload();
+          bumpRevision();
           if (!signal.aborted) navigate(hrefFor(name), { replace: true });
         }}
       />

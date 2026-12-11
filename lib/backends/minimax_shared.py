@@ -15,8 +15,6 @@
 - v2 视频单步取 URL 状态机：submit→轮询 query 至 task.status=succeeded 直接取 task.content.url
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
@@ -30,13 +28,6 @@ _V2_SUFFIX = "/v2"
 MINIMAX_STATUS_SUCCESS = "Success"
 MINIMAX_STATUS_FAIL = "Fail"
 _TERMINAL_VIDEO_STATES = frozenset({MINIMAX_STATUS_SUCCESS, MINIMAX_STATUS_FAIL})
-
-MINIMAX_V2_STATUS_SUCCEEDED = "succeeded"
-MINIMAX_V2_STATUS_FAILED = "failed"
-MINIMAX_V2_STATUS_CANCELLED = "cancelled"
-_TERMINAL_V2_VIDEO_STATES = frozenset(
-    {MINIMAX_V2_STATUS_SUCCEEDED, MINIMAX_V2_STATUS_FAILED, MINIMAX_V2_STATUS_CANCELLED}
-)
 
 MINIMAX_VIDEO_POLL_INTERVAL_SECONDS = 10.0
 
@@ -235,34 +226,3 @@ def extract_minimax_download_url(retrieve_payload: dict) -> str:
         reason = _base_resp_error(retrieve_payload)
         raise RuntimeError(reason or f"MiniMax files/retrieve 响应缺少 download_url: {retrieve_payload}")
     return url
-
-
-def minimax_v2_video_status(payload: dict) -> str | None:
-    """查询响应 task.status（queued/running/succeeded/failed/cancelled）。"""
-    return _as_dict(payload.get("task")).get("status")
-
-
-def is_minimax_v2_video_terminal(payload: dict) -> bool:
-    """succeeded / failed / cancelled 为终态；queued / running（含未知）继续轮询。"""
-    return minimax_v2_video_status(payload) in _TERMINAL_V2_VIDEO_STATES
-
-
-def minimax_v2_video_failure_reason(payload: dict) -> str | None:
-    """status=failed/cancelled 或顶层 base_resp 硬错误 → 错误描述；否则 None。
-
-    取消态一并按失败处理：任务不会再产出视频，继续轮询只会等到超时。
-    """
-    status = minimax_v2_video_status(payload)
-    if status in (MINIMAX_V2_STATUS_FAILED, MINIMAX_V2_STATUS_CANCELLED):
-        task = _as_dict(payload.get("task"))
-        detail = task.get("error") or task.get("status_msg") or ""
-        return f"MiniMax 视频任务{status} task_id={task.get('id')}: {detail}".strip()
-    return _base_resp_error(payload)
-
-
-def extract_minimax_v2_download_url(query_payload: dict) -> str:
-    """从 status=succeeded 的查询响应提取 task.content.url（限时下载地址）。"""
-    url = _as_dict(_as_dict(query_payload.get("task")).get("content")).get("url")
-    if not url:
-        raise RuntimeError(f"MiniMax 视频任务完成但缺少 content.url: {query_payload}")
-    return str(url)

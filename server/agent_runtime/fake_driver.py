@@ -1,7 +1,5 @@
 """High-value FakeEngineDriver test seam implementing ``AgentEngineDriver`` in-process."""
 
-from __future__ import annotations
-
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable

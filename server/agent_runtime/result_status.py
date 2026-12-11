@@ -1,7 +1,5 @@
 """SDK result 消息到 ArcReel 会话终态的唯一映射。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Any, cast
 

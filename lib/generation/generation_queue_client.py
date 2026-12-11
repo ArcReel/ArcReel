@@ -5,8 +5,6 @@ All public functions are async wrappers around the async GenerationQueue.
 Skill scripts that run outside the event loop should use asyncio.run().
 """
 
-from __future__ import annotations
-
 import asyncio
 import logging
 import time
@@ -265,44 +263,6 @@ async def get_active_tasks_for_resources(
         script_file=script_file,
         user_id=user_id,
     )
-
-
-def _run_in_fresh_loop(coro):
-    """Run *coro* with ``asyncio.run()``, disposing stale pool connections first."""
-    from lib.db.engine import dispose_pool
-
-    dispose_pool()
-    return asyncio.run(coro)
-
-
-def _run_sync(coro):
-    """Run an async coroutine from synchronous code."""
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-
-    if loop is not None and loop.is_running():
-        import concurrent.futures
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(_run_in_fresh_loop, coro).result()
-    return _run_in_fresh_loop(coro)
-
-
-def enqueue_task_only_sync(**kwargs) -> dict[str, Any]:
-    """Sync wrapper for enqueue_task_only()."""
-    return _run_sync(enqueue_task_only(**kwargs))
-
-
-def wait_for_task_sync(task_id: str, poll_interval=None, **kwargs) -> dict[str, Any]:
-    """Sync wrapper for wait_for_task()."""
-    return _run_sync(wait_for_task(task_id, poll_interval, **kwargs))
-
-
-def enqueue_and_wait_sync(**kwargs) -> dict[str, Any]:
-    """Sync wrapper for enqueue_and_wait()."""
-    return _run_sync(enqueue_and_wait(**kwargs))
 
 
 _VIDEO_TASK_TYPES = frozenset({"video"})
@@ -858,35 +818,3 @@ async def batch_enqueue_and_wait(
             on_failure(br)
 
     return successes, failures
-
-
-def batch_enqueue_and_wait_sync(
-    *,
-    project_name: str,
-    specs: list[TaskSpec],
-    on_success: Callable[[BatchTaskResult], None] | None = None,
-    on_failure: Callable[[BatchTaskResult], None] | None = None,
-    batch_id: str | None = None,
-) -> tuple[list[BatchTaskResult], list[BatchTaskResult]]:
-    """Batch-enqueue all tasks then wait for all of them to complete.
-
-    Phase 1 — Sequential enqueue: iterate *specs* and call
-    ``enqueue_task_only`` for each.  If a spec has
-    *dependency_resource_id*, it is automatically resolved to the task_id
-    of a previously enqueued spec with that resource_id.
-
-    Phase 2 — Parallel wait: all ``wait_for_task`` coroutines run
-    concurrently via ``asyncio.gather`` in a **single event loop**, so all
-    asyncpg connections share the same loop — no cross-loop errors.
-
-    Returns ``(successes, failures)`` — two lists of ``BatchTaskResult``.
-    """
-    return _run_sync(
-        batch_enqueue_and_wait(
-            project_name=project_name,
-            specs=specs,
-            on_success=on_success,
-            on_failure=on_failure,
-            batch_id=batch_id,
-        )
-    )

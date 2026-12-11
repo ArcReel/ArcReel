@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Anchor, ChevronRight } from "lucide-react";
 import { Link } from "wouter";
 import { cn } from "cn";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
+import { reportNonAbortError } from "@/utils/async";
 import { episodeSourceOrigin } from "@/components/canvas/episode-page/episode-view";
 import { useStaysInEpisodeView } from "@/components/canvas/episode-page/EpisodeViewScope";
 import { ImpactConfirmDialog } from "@/components/canvas/episodes/ImpactConfirmDialog";
@@ -20,9 +22,9 @@ import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
 import type { EpisodeMeta } from "@/types";
-import type { SourceKind } from "@/types/episodes-view";
+import type { SourceKind } from "@/types/projects/episodes-view";
 import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
-import { episodeSourceCharCount } from "@/utils/text-task-progress";
+import { episodeSourceCharCount } from "@/utils/tasks/text-task-progress";
 
 
 
@@ -62,7 +64,7 @@ function GuideContent({ meta }: { meta: EpisodeMeta | undefined }) {
   );
 }
 
-function guideSummary(meta: EpisodeMeta | undefined, t: (key: string, options?: Record<string, unknown>) => string) {
+function guideSummary(meta: EpisodeMeta | undefined, t: TFunction<"dashboard">) {
   const beats = meta?.outline?.story_beats?.length ?? 0;
   return [
     beats > 0 ? t("episode_workspace_guide_beats", { count: beats }) : null,
@@ -327,7 +329,12 @@ function EpisodeSource({
     if (withoutSource) return;
     const controller = new AbortController();
     void API.getSourceContent(projectName, `episode_${episode}.txt`, { signal: controller.signal })
-      .catch(() => null)
+      .catch((err: unknown) => {
+        if (!(err instanceof ApiRequestError && err.status === 404)) {
+          reportNonAbortError("episode-source-review:get-source", err, controller.signal);
+        }
+        return null;
+      })
       .then((text) => {
         if (!controller.signal.aborted) setFetched({ key: `${projectName}::${episode}`, text });
       });

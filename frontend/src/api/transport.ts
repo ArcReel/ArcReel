@@ -171,3 +171,15 @@ export async function requestJson<T = unknown>(
   }
   return response.json() as Promise<T>;
 }
+
+export async function postFileUpload<T>(url: string, file: File): Promise<T> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const response = await fetch(`${API_BASE}${url}`, withAuth(url, { method: "POST", body: formData }));
+  await throwIfNotOk(response, i18n.t("errors:upload_failed"));
+  return (await response.json()) as T;
+}
+
+export const apiTransport = {
+  request: requestJson,
+};

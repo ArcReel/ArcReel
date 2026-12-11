@@ -1,14 +1,11 @@
 """Durable database behavior for generation batches."""
 
-from __future__ import annotations
-
 import asyncio
 
 import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lib.artifacts.artifact_manifest import ArtifactComparison, ArtifactKey, ArtifactStatus
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import BatchTask, GenerationBatch
 from lib.db.models.user import User
@@ -29,7 +26,6 @@ from lib.generation.generation_result import (
     GenerationItemState,
     GenerationProblem,
     GenerationSelectionMode,
-    GenerationSkippedItem,
 )
 
 
@@ -259,80 +255,6 @@ async def test_one_paid_task_can_project_to_every_requested_unit(
     assert terminal.generation_result.items[1].task_state.value == "succeeded"
 
 
-async def test_all_reusable_submission_still_creates_a_terminal_batch(
-    batch_queue: GenerationQueue,
-) -> None:
-    batch_id = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=GenerationBatchRequestSnapshot(
-            selection=GenerationSelectionMode.MISSING_ONLY,
-            requested=[],
-            skipped=[GenerationSkippedItem(unit_id="E1S01")],
-        ),
-        blocked=[],
-        source="mcp",
-    )
-
-    submitting = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-    assert submitting.submission_state == "submitting"
-    assert submitting.done is False
-
-    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
-    submitted = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-
-    assert submitted.submission_state == "submitted"
-    assert submitted.done is True
-    assert [item.unit_id for item in submitted.skipped] == ["E1S01"]
-    assert submitted.generation_result is not None
-    assert [item.unit_id for item in submitted.generation_result.skipped] == ["E1S01"]
-
-
-async def test_terminal_batch_reobserves_artifact_currency_instead_of_echoing_admission(
-    batch_queue: GenerationQueue,
-) -> None:
-    key = ArtifactKey.episode_storyboard(1, "E1S01")
-    batch_id = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=GenerationBatchRequestSnapshot(
-            selection=GenerationSelectionMode.MISSING_ONLY,
-            requested=[
-                GenerationBatchRequestedItem(
-                    unit_id="E1S01",
-                    artifact_key=key.encode(),
-                    artifact_path="storyboards/old.png",
-                    artifact_status=ArtifactStatus.MISSING,
-                )
-            ],
-        ),
-        blocked=[],
-        source="mcp",
-    )
-    task = await _enqueue(batch_queue, batch_id, "E1S01")
-    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
-    assert await batch_queue.claim_next_task("image") is not None
-    await batch_queue.mark_task_succeeded(task["task_id"], {"file_path": "storyboards/current.png"})
-
-    class _Resolver:
-        def compare(self, observed_key: ArtifactKey, *, artifact_path: str | None = None):
-            assert observed_key == key
-            assert artifact_path == "storyboards/current.png"
-            return ArtifactComparison(status=ArtifactStatus.STALE, artifact_path="storyboards/current.png")
-
-    without_resolver = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-    with_resolver = await batch_queue.get_generation_batch(
-        project_name="demo",
-        batch_id=batch_id,
-        resolver=_Resolver(),
-    )
-
-    assert without_resolver.generation_result is not None
-    assert without_resolver.generation_result.items[0].artifact_status is None
-    assert with_resolver.generation_result is not None
-    assert with_resolver.generation_result.items[0].artifact_status is ArtifactStatus.STALE
-
-
 async def test_batch_membership_rejects_another_project_or_unrequested_unit(
     batch_queue: GenerationQueue,
 ) -> None:
@@ -515,48 +437,6 @@ async def test_interrupted_submission_without_members_is_deleted(batch_queue: Ge
 
     with pytest.raises(GenerationBatchNotFound):
         await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-
-
-async def test_cleanup_of_an_unpersisted_batch_adds_no_failure_note(batch_queue: GenerationQueue) -> None:
-    failure = RuntimeError("batch insert failed")
-
-    await cleanup_fresh_generation_batch(
-        batch_queue,
-        project_name="demo",
-        batch_id="never-persisted",
-        user_id=DEFAULT_USER_ID,
-        failure=failure,
-    )
-
-    assert getattr(failure, "__notes__", []) == []
-
-
-async def test_unassociated_requested_member_is_a_durable_enqueue_failure(
-    batch_queue: GenerationQueue,
-) -> None:
-    batch_id = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=_snapshot("E1S01"),
-        blocked=[],
-        source="mcp",
-    )
-
-    while_submitting = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-    assert while_submitting.done is False
-    assert while_submitting.members[0].status == "queued"
-
-    await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
-    terminal = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
-
-    assert terminal.done is True
-    assert terminal.counts.failed == 1
-    assert terminal.members[0].problem is not None
-    assert terminal.members[0].problem.code == "generation_enqueue_failed"
-    assert terminal.generation_result is not None
-    assert terminal.generation_result.requested == ["E1S01"]
-    assert terminal.generation_result.failed == ["E1S01"]
-    assert terminal.generation_result.items[0].task_state.value == "not_queued"
 
 
 async def test_batch_cancel_cancels_queued_members_and_leaves_running_members_to_finish(

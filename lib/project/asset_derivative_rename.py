@@ -12,8 +12,6 @@
 改名时三样一起搬。
 """
 
-from __future__ import annotations
-
 import contextlib
 import os
 from collections.abc import Mapping, Sequence

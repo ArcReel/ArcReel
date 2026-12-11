@@ -8,60 +8,59 @@ sidebar_position: 3
 
 ArcReel 把 Agent（智能体）、文本生成、图像生成、视频生成和 TTS 分成独立能力。你可以为不同项目和媒体类型选择不同供应商，而不必把整条生产链绑定到一家平台。
 
-## 1. 先区分两类供应商 {#two-provider-categories}
+## 1. 统一供应商与智能体直连 {#two-provider-categories}
 
-### 1.1 Agent 供应商 {#assistant-providers}
+ArcReel 1.0.0 将所有 HTTP API 渠道收口为单一的**统一供应商**体系（内置供应商 + 自定义供应商），一次配置即可同时驱动文本、图片、视频、配音（TTS）与 ArcReel Agent；官方订阅 OAuth 登录与自定义本地 ACP 命令则留在独立的「智能体接入」中管理。
 
-在「设置 → ArcReel Agent」添加并启用一个 Agent 供应商凭证，用于项目对话、内容分析、脚本规划和任务编排。Agent 基于 Claude Agent SDK，可以接 Anthropic 官方服务或兼容网关。
+### 1.1 统一供应商（媒体、文本与 Agent API 模型） {#media-and-text-providers}
 
-每个 Agent 供应商对应一个 Anthropic 兼容网关；设置页中同一时间只有一个生效凭证，用作尚未单独切换过配置的新会话默认来源。凭证、主对话模型与推理强度随会话持久化：对话过程中可在输入栏直接切换当前会话使用的已保存 Agent 凭证、主对话模型与推理强度，子智能体等其余路由档位继续遵循该会话所选凭证的配置。成功切换后会更新后续新建会话的默认配置，但不改动实例级生效凭证与其他历史会话；历史会话在子进程退出或服务重启后恢复时仍使用其绑定的凭证，若所引凭证已被删除，则阻断发送并提示重新选择。在设置页启用另一个 Agent 凭证时，后续新会话将跟随该新启用凭证，已有会话保持原绑定不变。
+在「设置 → 供应商」配置内置供应商（按厂商分组并区分独立接入方案）或自定义供应商的密钥与启用模型，再在「设置 → 默认模型」为文本、图片、视频和旁白配音选择全局默认模型。同一套凭证下采用受支持 API 协议且有对应驱动承载的已启用文本模型会自动出现在 ArcReel Agent 对话选型器中（不包含使用服务账号认证的 Vertex AI），无需在智能体设置页重复录入密钥。
 
-#### 模型、供应商与接口协议 {#agent-protocol}
+每条内置凭证与自定义供应商均显式声明**计费模式（`billing_mode`）**：按量付费（`metered`）计入现金参考花费汇总，套餐 / 订阅（`subscription`，如 Agent Plan、Coding Plan、Token Plan）在套餐平面单独展示等价参考估算，不混入现金汇总。套餐方案的文本模型在非 Agent 流水线中不做硬拦截，选择时仅提示核对供应商条款。
 
-模型、供应商与接口协议是三件事：模型是模型厂商发布的生成能力，供应商是提供模型调用服务的一方，接口协议是双方约定的请求与响应格式。同一个模型可以由多家供应商提供，同一家供应商也可以对不同能力使用不同协议。
+### 1.2 智能体直连与四协议自动路由 {#assistant-providers}
 
-内置 Agent 只按 Anthropic Messages 协议调用：它向「API 代理地址 + `/v1/messages`」发请求，并要求收到 Anthropic 协议格式的响应。普通文本任务支持 OpenAI 兼容等多种协议，不代表 Agent 也能使用同一地址——只提供 OpenAI Chat Completions 兼容接口的供应商，不能直接当作 Agent 供应商使用。
+在「设置 → ArcReel Agent」仅管理非 API 供应商型的直连配置、CLI 生命周期与新会话默认配置：
 
-#### 接入兼容网关 {#agent-gateway}
+- **官方订阅 OAuth 登录**：直接复用 Claude Code、Codex 或 Antigravity 的官方订阅账号，自带状态目录隔离与账号额度窗口。
+- **自定义本地 ACP**：接入本地命令行 ACP 智能体。
 
-优先选择直接提供 Anthropic Messages 兼容入口的供应商。添加 Agent 供应商时，预设列表已经收录 Anthropic 官方与 GLM、DeepSeek、Kimi、MiniMax、Xiaomi MiMo、火山方舟 Coding Plan 和 Agent Plan 等兼容入口：选中预设后地址自动填好，只需填入密钥和默认模型。
+完整引擎选型、OAuth 登录与 MCP/记忆配置见[智能体引擎、MCP 与记忆](./agent-engines.md)。对话栏选型遵循轻量交互：订阅 OAuth 与本地 ACP 主动展示引擎类型；统一供应商的文本模型默认按线协议自动路由承载引擎并隐藏底层引擎，仅在支持多引擎的模型次级入口按需提供引擎覆写。
 
-要接入的兼容入口不在预设中时，选择「自定义配置」自行填写：
+会话来源、主对话模型、推理强度与权限模式随会话持久化：对话空闲时可在输入栏切换同引擎下的供应商模型、直连、推理强度或权限模式；若需更换底层智能体引擎，请新建会话。切换供应商生效凭证只影响后续新会话，不影响已绑定旧凭证的既有会话；原地修改同一套凭证的密钥、地址或计费模式时，支持恢复的空闲会话会在下次发送时自动重连并生效，轮次运行中（含等待审批）发出新消息会提示等待当前轮次结束后再继续；若所绑定凭证或直连已被删除，则阻断发送、非换源修改与自动唤醒并提示重新选择。
 
-- 「API 代理地址」填兼容入口的网关地址。输入框下方实时显示 Agent 实际请求的完整 Messages 地址；从供应商文档复制整条 `…/v1/messages` 端点时可以直接粘贴，保存时末尾这一段会被去掉。地址须是 http(s) 绝对地址，不能带查询参数、锚点或用户名密码。
-- 「密钥」填该入口要求的凭证。
-- 「默认模型」填该入口实际提供的模型名。「高级模型路由」可以把不同能力等级与子智能体分流到其他模型；每个档位按顺序取值：先用凭证上该档位填写的值，留空时回退到对应的旧系统设置（如 Haiku 档位的 `anthropic_default_haiku_model`），仍为空再按供应商类型处理——非官方供应商使用默认模型名，Anthropic 官方预设交给 Claude Code 决定。
-- 填好地址与密钥后可用「获取模型列表」从入口的 `/v1/models` 读取它报告的模型填充候选，仅供参考：入口不实现这个接口、或列表与实际可用模型不一致时，按其文档手动填写模型名。
+#### 线协议与自动引擎路由 {#agent-protocol}
 
-保存前用「发送测试消息」验证：它向 Agent 实际请求的 Messages 地址发一次可能计费的最小请求（上限 30 秒），并检查响应是否为 Anthropic 协议格式（取消仅停止本地跟踪，远端请求可能继续执行）。返回成功但格式不符时提示「该端点返回 OpenAI 兼容协议」，说明地址指向了其他协议的入口；模型相关提示优先核对模型名；限流与超时按提示稍后重试，超时说明服务可达、可直接保存后重试；其余情况对照状态码与原始错误信息核对密钥与地址。
+模型、供应商与接口协议是三件事：模型是模型厂商发布的生成能力，供应商是提供模型调用服务的一方，接口协议是双方约定的请求与响应格式。
+
+选用统一供应商的已启用文本模型驱动 ArcReel Agent 时，ArcReel 按模型声明的可用线协议自动路由到匹配的承载引擎（多协议模型可在对话栏次级入口按需覆写受支持引擎）：
+
+| 上游线协议 | 默认承载引擎 | 可选覆写引擎 | 适用服务 |
+| --- | --- | --- | --- |
+| Anthropic Messages | Claude Code | Pi | Anthropic 官方、智谱 GLM、DeepSeek、Kimi Code、MiniMax、小米 MiMo、火山方舟 Coding Plan / Agent Plan 及 Anthropic 兼容自定义供应商等 |
+| OpenAI Responses | Codex | Pi | OpenAI 官方与支持 Responses 协议的通道或网关 |
+| OpenAI Chat Completions / Gemini | Pi | — | OpenAI Chat Completions 兼容通道、Google AI Studio（Gemini）及多协议聚合站 |
+
+> `gemini-vertex`（Vertex AI 服务账号）当前不包含服务账号型 Agent 驱动，默认不暴露给 Agent 选型器，继续专用于媒体与文本流水线。
+
+#### 接入自定义 API 网关 {#agent-gateway}
+
+若使用官方内置清单之外的第三方中转站或聚合网关，直接在「设置 → 供应商」添加[自定义供应商](#custom-providers)即可同时供媒体流水线与 Agent 使用：
+
+- 「接口地址」填网关协议根地址，须为不带查询参数、锚点或用户名密码的 `http(s)` 绝对地址。
+- 「密钥」填该入口要求的密钥（与 ArcReel 为外部 Agent 签发的「访问令牌（API Key）」分开管理）。
+- 「计费模式」显式区分「按量付费（`metered`）」与「套餐 / 订阅（`subscription`）」，确保套餐密钥在全站（文本、媒体与 Agent）都不误计入现金参考花费汇总。
+- 「模型发现协议」支持 OpenAI 兼容、Anthropic 兼容与 Gemini 兼容；获取模型或手动添加文本模型后，在「模型设置」中核对主调用端点（如 `anthropic-messages`、OpenAI Chat / Responses 或 Gemini），并用「发送测试消息」验证文本生成连通性（该测试仅运行文本调用、不启动 Agent 驱动；会发送可能计费的最小请求，取消仅停止本地跟踪，远端请求可能继续执行）。如需用于 ArcReel Agent，请在对话选型器中确认该模型及路由可见，并通过真实对话验证 Agent 接入。
 
 #### 接入外部协议转换网关 {#agent-external-gateway}
 
-供应商不提供 Anthropic Messages 兼容入口、但你仍想用它驱动 Agent 时，可以自行运行一个提供该入口的外部协议转换网关，把其他协议的模型服务包装成兼容接口，再按上文「自定义配置」接入。常见方案与其官方文档入口：
-
-- LiteLLM：[Claude Agent SDK with LiteLLM](https://docs.litellm.ai/docs/tutorials/claude_agent_sdk)
-- Claude Code Router：[项目说明](https://github.com/musistudio/claude-code-router/blob/main/README.md)
-
-以 LiteLLM 为例：
-
-1. 按 LiteLLM 文档编写 `config.yaml` 并启动代理：启动前必须先设置 master key，可以用环境变量 `LITELLM_MASTER_KEY`，也可以在 `config.yaml` 中设置 `general_settings.master_key`；当前版本的 LiteLLM 在 master key 未设置、为空或是已知不安全值时拒绝启动。代理默认监听 `http://localhost:4000`，它就是对外提供的 Anthropic 兼容入口地址；
-2. 在「设置 → ArcReel Agent」添加 Agent 供应商，选择「自定义配置」；
-3. 「API 代理地址」填 `http://localhost:4000`（须是 ArcReel 服务实际可达的地址：容器部署时 `localhost` 指容器自身，应填网关所在主机对 ArcReel 可达的地址）；
-4. 「密钥」填第 1 步设置的 master key；改用虚拟密钥（virtual key）时，代理还须配置 PostgreSQL 数据库（`DATABASE_URL` 或 `general_settings.database_url`），并通过 `/key/generate` 创建密钥；
-5. 「默认模型」填 `config.yaml` 中 `model_list` 暴露的 `model_name`；
-6. 「发送测试消息」通过后保存，并将该供应商设为生效。
-
-外部协议转换网关是可选方案，不是 ArcReel 的内置功能：兼容性取决于模型、供应商与网关版本（包括流式响应与工具调用等细节），ArcReel 未对这些组合做端到端验证，不作为官方支持的接入方式。网关的搭建、升级与模型支持范围以各项目官方文档为准；接入后先用「发送测试消息」和几轮真实对话确认可用，再投入项目使用。
-
-### 1.2 媒体与文本供应商 {#media-and-text-providers}
-
-在「设置 → 供应商」配置文本、图片、视频和语音合成（TTS）用的凭证，再在「默认模型」选择每种用途所需的模型。生成模型使用各自的供应商配置，独立于 Agent 供应商。
+对于 Anthropic、OpenAI Responses、OpenAI Chat Completions 与 Gemini 协议，ArcReel 现已通过对应智能体引擎原生支持，通常不再需要额外架设外部协议转换网关。若仍有特殊私有协议需要经 LiteLLM 等代理转发，可直接添加为自定义供应商并填写代理地址（容器部署时填写网关所在主机对容器可达的地址），通过「发送测试消息」和真实对话确认后再投入使用。
 
 ## 2. 查看可用的供应商与模型 {#capability-matrix}
 
-在「设置 → 供应商」打开内置供应商详情，按文本、图片、视频或音频查看模型。列表显示当前版本开放的模型、价格摘要与状态。同一厂商有多个接入渠道时，左侧合并为一个入口并在详情页顶部提供渠道切换标签：在「Google Gemini」下切换「AI Studio」与「Vertex AI」，在「火山方舟」下切换「按量付费」与「Agent Plan」；各渠道的密钥、倍率与模型列表独立维护。要接入私有网关、本地模型服务或内置供应商未提供的协议，请看[自定义供应商](#custom-providers)。
+在「设置 → 供应商」打开内置供应商详情，按文本、图片、视频或音频查看当前版本开放的模型、价格摘要与状态。内置供应商按厂商分组展示：同一厂商拥有多个接入方案时，左侧折叠为一个厂商入口，详情页顶部提供二级方案切换标签（例如「Google Gemini」下切换「AI Studio / Vertex AI」，「火山方舟」下切换「按量付费 / Agent Plan / Coding Plan」，部分支持区域站点的方案可在凭证表单内按区域预设填写接口地址）。各方案的密钥、计费模式、倍率与模型列表独立维护且互不顶替。完整厂商与方案清单以「设置 → 供应商」为准；要接入私有网关、本地模型服务或内置供应商未提供的协议，请看[自定义供应商](#custom-providers)。
 
-方舟 Agent Plan 优先使用订阅额度，ArcReel 默认不估算调用费用。如果在方舟控制台为支持的模型开启超额后付费，套餐额度用尽后，方舟会对超额调用另行出账，实际费用以方舟账单为准。参见方舟的[超额后付费管理说明](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh)。使用限制以火山方舟[服务条款](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh)为准：限于最终用户交互式调用（未经明确支持或授权不得用于应用后端、批量处理、自动化或定时任务等非交互式调用），文本模型仅限用于认可的 AI 工具，API Key 仅限本人单席位使用，个人版含数据授权，视频生成需 Large 及以上套餐。
+方舟 Agent Plan 等套餐方案默认标记为「套餐 / 订阅（`subscription`）」，其调用不计入现金参考花费汇总，而是在套餐平面按模型目录原价单独展示 API 等价参考估算。如果在方舟控制台为支持的模型开启超额后付费，套餐额度用尽后，方舟会对超额调用另行出账，实际费用以方舟账单为准。参见方舟的[超额后付费管理说明](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh)。使用限制以火山方舟[服务条款](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh)为准：限于最终用户交互式调用（未经明确支持或授权不得用于应用后端、批量处理、自动化或定时任务等非交互式调用），文本模型仅限用于认可的 AI 工具，API Key 仅限本人单席位使用，个人版含数据授权，视频生成需 Large 及以上套餐。
 
 ## 3. 配置层级 {#configuration-layers}
 
@@ -127,6 +126,8 @@ ArcReel 会按用途选择生成模型：优先采用项目设置中的选择，
 **维护共享模型信息**
 
 可修改显示名称、能力、时长、分辨率、最大输出长度和价格。价格按计费项、币种与条件维护。缺少适用条件或单价时，会在使用记录里显示「未定价」。
+
+可选时长按正整数秒填写。用英文逗号分隔单值或闭区间，例如 `2-45, 60, 90-120`。每个列表展开后最多 1024 项，重复值也计入。按分辨率、参考图或尾帧设置的时长各自使用同一规则。保存后，连续秒数会合并显示为区间。
 
 文本模型已登记最大输出长度时，ArcReel 按登记值与 64,000 token 中的较小值设置请求上限并估算分集规划批次。未登记时，请求沿用上游默认值，Anthropic Messages 使用 16,384 token，分集规划按 8,192 token 估算批次。如果输出被截断且本窗仍有尝试次数，系统会将多集批次的目标集数减半重试一次。若仍被截断，可核对模型的最大输出长度或换用输出能力更高的模型。
 
@@ -321,7 +322,7 @@ Grok TTS 的配音语速范围是 0.7～1.5。超出范围时合成任务在提�
 npx skills add ArcReel/skills
 ```
 
-在安装列表中同时选择 `setup-arcreel-skills` 与 `adapt-custom-endpoint`。也可以直接[查看或下载同一份适配 skill 源文件](https://github.com/ArcReel/ArcReel/tree/main/agent_runtime_profile/.claude/skills/adapt-custom-endpoint)。
+在安装列表中同时选择 `setup-arcreel-skills` 与 `adapt-custom-endpoint`。也可以直接[查看或下载同一份适配 skill 源文件](https://github.com/ArcReel/ArcReel/tree/main/agent_runtime_profile/.agents/skills/adapt-custom-endpoint)。
 
 先使用 `setup-arcreel-skills` skill 完成 ArcReel MCP 接入；它会在当前工作区持久化同一连接，供 `adapt-custom-endpoint` 的本地脚本跨会话复用。
 
@@ -369,11 +370,11 @@ npx skills add ArcReel/skills
 
 参考生视频调用的详情按提交顺序列出参考音频，并显示音频在项目中的来源路径。
 
-ArcReel 从模型目录取单价，按可取得的用量和请求条件计量，例如 token、缓存、字符数、图片或参考图张数、分辨率、画质、有声与否和视频时长。缺少计量信息或没有适用单价时，调用会显示「未定价」。通过声明式端点或 ComfyUI 调用端点出图时，目录默认档可能与实际输出的分辨率不同。
+ArcReel 从模型目录取单价，按可取得的用量和请求条件计量，例如 token、缓存、字符数、图片或参考图张数、分辨率、画质、有声与否和视频时长。按量调用缺少计量信息或没有适用单价时，会显示「未定价」；套餐 / 订阅调用则显示「套餐包含」，不会显示「未定价」。通过声明式端点或 ComfyUI 调用端点出图时，目录默认档可能与实际输出的分辨率不同。
 
-- **生成费用**按目录单价乘以供应商倍率。自定义供应商的模型和在内置供应商下自己添加的模型还可设置模型倍率，两级倍率相乘。模型未对应到目录条目时，可以[关联模型或补充模型信息](#model-settings)。
-- **倍率更新**在生成调用结算时生效，已经记下的费用不重算。倍率通常默认为 1。方舟 Agent Plan 和 ComfyUI 的默认倍率为 0，表示 ArcReel 默认不估算费用。方舟超额调用可能账单另计，见[方舟 Agent Plan](#capability-matrix)。
-- **Agent 费用**按实际调用模型的 token 用量计价，每轮对话中每个模型各记一条，包含子智能体的请求。会话在连接建立时按该会话绑定的凭证读取倍率与模型绑定。未定价的档位可在 Agent 供应商详情中从模型目录选择条目。解除绑定后恢复按实际模型名对应。
+- **生成费用与双平面计费**：媒体与文本流水线在每次调用发起时冻结所用凭证或自定义供应商的 `billing_mode`、倍率与条目绑定；经统一供应商发起的 Agent 会话则在会话启动/恢复、切换配置或空闲时因凭证变更重建句柄时冻结上述计费快照（见下文「Agent 用量与费用」）。**按量付费（`metered`）**按目录单价乘以供应商倍率计算（自定义供应商模型和内置供应商下自行添加的模型还可设置模型倍率，两级倍率相乘；乘积为 `0` 时直接记 `0`），计入现金参考花费汇总；模型未对应到目录条目时，可以[关联模型或补充模型信息](#model-settings)。**套餐 / 订阅（`subscription`）**不计入现金参考花费汇总，也不标记为「未定价」：已结算记录在使用记录表展示「套餐包含」，能够按目录原价（固定倍率 `1`）推算参考值时在第二行展示带约数标记的本币等价估算，并在套餐汇总卡片按币种单独统计（标明为估算值，实际以供应商账单为准）。
+- **倍率更新**：倍率仅用于按量付费调用，通常默认为 `1`（自托管 ComfyUI 默认倍率为 `0`，表示默认不估算费用；方舟 Agent Plan 等套餐方案通过 `billing_mode = subscription` 归入套餐平面，默认倍率保持 `1`）。媒体与文本流水线的倍率在调用发起时冻结；Agent 会话在启动/恢复、切换配置或空闲重连时冻结，仅修改倍率不会触发既有驻留会话重建（同一驻留会话的后续轮次沿用原快照，直到重连、重建或切换配置）。已经记下的历史费用不重算。方舟超额调用可能账单另计，见[方舟 Agent Plan](#capability-matrix)。
+- **Agent 用量与费用**：按归一化 token 用量记录，每轮对话中每个模型各记一条，包含托管子会话的请求。会话在启动/冷恢复或切换配置时，从绑定的供应商模型凭证或直连冻结 `billing_mode`、按量倍率与条目绑定；若会话空闲时修改了绑定凭证的密钥、地址或 `billing_mode`，支持恢复的会话会在下次发送时感知凭证变化并重建句柄，同步按最新配置重新冻结（即使未在对话栏切换配置，后续用量也会落入新的计费平面）。官方订阅 OAuth 与本地 ACP 另按账号维度独立展示额度窗口（若支持）。未定价的模型可在对应供应商的「模型设置」中关联目录条目。
 
 ## 13. 故障排查 {#troubleshooting}
 

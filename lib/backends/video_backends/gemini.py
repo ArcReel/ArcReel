@@ -1,9 +1,8 @@
 """GeminiVideoBackend — 从 GeminiClient 提取的视频生成逻辑。"""
 
-from __future__ import annotations
-
 import asyncio
 import io
+import json
 import logging
 import os
 import shutil
@@ -11,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Buffer, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, BinaryIO, ClassVar
 
@@ -26,6 +26,7 @@ from arcreel_market_core.video_backend_contract import (
 from lib.backends.backend_runtime import (
     ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS,
     ProviderJobIdPersistenceMixin,
+    ReferenceImageData,
     faststart_video_artifact,
     is_retryable_http_status,
     poll_with_retry,
@@ -55,7 +56,6 @@ from lib.billing.metering import Usage
 from lib.capabilities.kernel import Endpoint
 from lib.config.url_utils import normalize_base_url
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
-from lib.infra.logging_utils import format_kwargs_for_log
 from lib.infra.retry import retry_async
 
 logger = logging.getLogger(__name__)
@@ -236,60 +236,54 @@ class GeminiVideoBackend(
 
     async def _create_task(self, request: VideoGenerationRequest) -> Any:
         """创建 Gemini 视频生成任务（按共享提交语义重试，SDK 内建/隐式重试已关闭）。"""
-        duration_str = str(request.duration_seconds)
-
-        config_params: dict = {
-            "aspect_ratio": request.aspect_ratio,
-            "duration_seconds": duration_str,
-        }
-        if request.resolution is not None:
-            config_params["resolution"] = request.resolution
-        if self._backend_type == "vertex":
-            config_params["generate_audio"] = request.generate_audio
-
         loaded = await asyncio.to_thread(read_video_images, request, self._video_model)
 
-        def image_param(path: Path):
-            image = loaded[Path(path)]
-            return self._types.Image(image_bytes=image.content, mime_type=image.mime)
+        if self._backend_type == "vertex":
 
-        if request.end_image is not None:
-            config_params["last_frame"] = image_param(request.end_image)
+            def image_param(path: Path):
+                image = loaded[Path(path)]
+                return self._types.Image(image_bytes=image.content, mime_type=image.mime)
 
-        if request.reference_images:
-            prepared_refs = [image_param(path) for path in request.reference_images]
-            config_params["reference_images"] = [
-                self._types.VideoGenerationReferenceImage(
-                    image=prepared,
-                    reference_type=self._types.VideoGenerationReferenceType.ASSET,
-                )
-                for prepared in prepared_refs
-            ]
-
-        config = self._types.GenerateVideosConfig(**config_params)
-
-        source = self._types.GenerateVideosSource(
-            prompt=request.prompt, image=image_param(request.start_image) if request.start_image else None
-        )
+            config_params: dict[str, Any] = {
+                "aspect_ratio": request.aspect_ratio,
+                "duration_seconds": str(request.duration_seconds),
+                "generate_audio": request.generate_audio,
+            }
+            if request.resolution is not None:
+                config_params["resolution"] = request.resolution
+            if request.end_image is not None:
+                config_params["last_frame"] = image_param(request.end_image)
+            if request.reference_images:
+                config_params["reference_images"] = [
+                    self._types.VideoGenerationReferenceImage(
+                        image=image_param(path),
+                        reference_type=self._types.VideoGenerationReferenceType.ASSET,
+                    )
+                    for path in request.reference_images
+                ]
+            config = self._types.GenerateVideosConfig(**config_params)
+            source = self._types.GenerateVideosSource(
+                prompt=request.prompt, image=image_param(request.start_image) if request.start_image else None
+            )
+            submit = partial(
+                self._client.aio.models.generate_videos, model=self._video_model, source=source, config=config
+            )
+        else:
+            payload = _aistudio_veo_payload(request, loaded)
+            submit = partial(self._submit_aistudio_veo, payload)
 
         logger.info(
-            "调用 %s 视频 SDK payload=%s",
+            "调用 %s 视频 model=%s, duration_seconds=%s, resolution=%s",
             self.name,
-            format_kwargs_for_log(
-                {
-                    "model": self._video_model,
-                    "prompt": request.prompt,
-                    "config": config_params,
-                    "has_start_image": request.start_image is not None,
-                    "reference_image_count": len(request.reference_images) if request.reference_images else 0,
-                }
-            ),
+            self._video_model,
+            request.duration_seconds,
+            request.resolution,
         )
 
         async def _submit_once() -> Any:
             if self._rate_limiter:
                 await self._rate_limiter.acquire_async(self._video_model)
-            return await self._client.aio.models.generate_videos(model=self._video_model, source=source, config=config)
+            return await submit()
 
         operation = await submit_sdk(
             _submit_once,
@@ -299,6 +293,15 @@ class GeminiVideoBackend(
         op_name = getattr(operation, "name", "unknown")
         logger.info("视频生成已提交, operation=%s", op_name)
         return operation
+
+    async def _submit_aistudio_veo(self, payload: dict[str, Any]):
+        """GenAI 3.x 只为 Vertex 封装 Veo 提交；AI Studio 中转端点沿用 predictLongRunning 协议。"""
+        from google.genai import _transformers
+
+        api = self._client._api_client
+        model_path = _transformers.t_model(api, self._video_model)
+        response = await api.async_request("post", f"{model_path}:predictLongRunning", payload, None)
+        return self._types.GenerateVideosOperation.from_api_response(json.loads(response.body or "{}"))
 
     async def _poll_until_done(self, operation: Any, request: VideoGenerationRequest) -> Any:
         """轮询任务状态直到完成并返回完成态 operation，瞬态错误仅重试当次轮询请求。"""
@@ -405,6 +408,26 @@ class GeminiVideoBackend(
             write_atomically(output_path, write)
 
 
+def _aistudio_veo_payload(request: VideoGenerationRequest, loaded: dict[Path, ReferenceImageData]) -> dict[str, Any]:
+    def image_part(path: Path) -> dict[str, str]:
+        image = loaded[Path(path)]
+        return {"bytesBase64Encoded": image.base64(), "mimeType": image.mime}
+
+    instance: dict[str, Any] = {"prompt": request.prompt}
+    if request.start_image:
+        instance["image"] = image_part(request.start_image)
+    if request.end_image:
+        instance["lastFrame"] = image_part(request.end_image)
+    if request.reference_images:
+        instance["referenceImages"] = [
+            {"image": image_part(path), "referenceType": "ASSET"} for path in request.reference_images
+        ]
+    parameters: dict[str, Any] = {"aspectRatio": request.aspect_ratio, "durationSeconds": request.duration_seconds}
+    if request.resolution is not None:
+        parameters["resolution"] = request.resolution
+    return {"instances": [instance], "parameters": parameters}
+
+
 class _DeadlineWriter(io.RawIOBase):
     """写入前比对墙钟期限的文件包装，期限已过即抛 ``TimeoutError``。
 
@@ -475,7 +498,7 @@ def _should_retry_gemini_poll(exc: Exception) -> bool:
 
 
 def _should_retry_gemini_download(exc: Exception) -> bool:
-    """Gemini 视频取件重试谓词：覆盖 urllib、httpx 与 SDK 状态/传输异常，确定性 4xx 快速失败。"""
+    """Gemini 视频取件重试谓词：覆盖 urllib、httpx2 与 SDK 状态/传输异常，确定性 4xx 快速失败。"""
     if isinstance(exc, urllib.error.HTTPError):
         return is_retryable_http_status(exc.code, retry_not_found=False)
     if isinstance(exc, (urllib.error.URLError, urllib.error.ContentTooShortError)):

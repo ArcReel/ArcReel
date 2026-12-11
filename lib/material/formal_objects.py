@@ -26,8 +26,6 @@
 - 跨项目消费者：使用前 :func:`add_reference`，不再使用时 :func:`remove_reference`，整体消失时 :func:`release_holder`。
 """
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json
@@ -50,6 +48,7 @@ from lib.db.base import utc_now
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectStorageConnection
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
+from lib.db.repositories.project_records import parse_deleted_project_name, purge_retired_project_records
 from lib.infra.api_errors import BadGatewayError, ConflictError
 from lib.infra.async_thread import EventLoopBridge, run_noninterruptible_async, run_sync_transaction
 from lib.infra.content_digest import sha256_file
@@ -478,7 +477,7 @@ def _enter_project(stack: ExitStack, project_path: Path):
         return None
     try:
         stack.enter_context(project_metadata_lock(project_path))
-    except (FileNotFoundError, ProjectDeletedDuringTaskError):
+    except FileNotFoundError, ProjectDeletedDuringTaskError:
         return None
     return stack.enter_context(VersionManager(project_path).locked_rows(remote_only=True))
 
@@ -673,7 +672,7 @@ def _project_paths_of(project_path_of: Callable[[str], Path], project_name: str)
     """引用方是项目时它的目录；不是项目（带冒号的键）或项目已不在时为空。"""
     try:
         return [project_path_of(project_name)]
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError, ValueError:
         return []
 
 
@@ -757,7 +756,12 @@ def _trash_uses(project_path: Path, uses: _Uses) -> None:
 
 
 async def _replace_holder_uses(
-    session_factory: AsyncSessionFactory, holder: str, uses: _Uses, states: frozenset[str]
+    session_factory: AsyncSessionFactory,
+    holder: str,
+    uses: _Uses,
+    states: frozenset[str],
+    *,
+    purge_retired_project: bool = False,
 ) -> set[int]:
     """把引用方 ``holder`` 在 ``states`` 里的引用改成恰好是 ``uses``，返回被撤下引用的对象 ID。不删除对象。
 
@@ -801,6 +805,8 @@ async def _replace_holder_uses(
                     object_id=object_id, project_name=holder, content_version_id=content_version_id, state=state
                 )
             )
+        if purge_retired_project:
+            await purge_retired_project_records(session, holder)
         await session.commit()
         return released
 
@@ -819,6 +825,7 @@ async def reconcile_project_references(
     """
     from lib.artifacts.formal_write import project_metadata_lock
     from lib.artifacts.version_manager import VersionManager
+    from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 
     session_factory = session_factory or _default_session_factory()
     bridge = EventLoopBridge.capture()
@@ -827,6 +834,7 @@ async def reconcile_project_references(
     def _locked() -> set[int]:
         if not (project_path / "project.json").is_file():
             raise FileNotFoundError(project_path)
+        assert_project_dir_schema_compatible(project_path, project_name=project_name)
         with project_metadata_lock(project_path), VersionManager(project_path).locked_rows(remote_only=True) as data:
             uses: _Uses = {}
             _add_active_rows(uses, data)
@@ -1129,7 +1137,9 @@ async def release_holder(holder: str, session_factory: AsyncSessionFactory | Non
     进行中提交的占用不撤，由该提交结算。
     """
     session_factory = session_factory or _default_session_factory()
-    released = await _replace_holder_uses(session_factory, holder, {}, _HELD_STATES)
+    released = await _replace_holder_uses(
+        session_factory, holder, {}, _HELD_STATES, purge_retired_project=parse_deleted_project_name(holder) is not None
+    )
     return await collect_unreferenced_objects(released, session_factory)
 
 
@@ -1147,13 +1157,15 @@ async def retain_formal_objects(
 
     单个项目失败只记日志，不影响其余项目。
     """
-    from lib.db.repositories.project_records import parse_deleted_project_name
     from lib.infra.data_root_layout import list_project_dirs
+    from lib.project.project_schema import project_dir_has_supported_schema
     from lib.project.project_trash import RETENTION
 
     session_factory = session_factory or _default_session_factory()
     deleted = 0
     for project_dir in await asyncio.to_thread(list_project_dirs, Path(projects_dir)):
+        if not await asyncio.to_thread(project_dir_has_supported_schema, project_dir):
+            continue
         try:
             deleted += await reconcile_and_collect(project_dir.name, project_dir, session_factory)
         except Exception:

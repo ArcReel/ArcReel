@@ -1,8 +1,7 @@
 """API call usage tracking ORM model."""
 
-from __future__ import annotations
-
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -51,8 +50,10 @@ class ApiCall(TimestampMixin, UserOwnedMixin, Base):
     cache_read_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_write_5m_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cache_write_1h_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    billing_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="metered", server_default="metered")
+    billing_mode: Mapped[str] = mapped_column(String, nullable=False, default="metered", server_default="metered")
     api_equivalent_cost: Mapped[float | None] = mapped_column(Float, nullable=True)
+    billing_snapshot_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    provider_display_name: Mapped[str | None] = mapped_column(String, nullable=True)
     __table_args__ = (
         Index("idx_api_calls_project_name", "project_name"),
         Index("idx_api_calls_call_type", "call_type"),

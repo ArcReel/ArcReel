@@ -3,8 +3,6 @@
 用法：``python -m scripts.market [--locale zh|en|vi] check|generate <dir>``。
 """
 
-from __future__ import annotations
-
 import argparse
 import runpy
 from collections.abc import Sequence

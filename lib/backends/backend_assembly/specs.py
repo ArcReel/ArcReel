@@ -1,7 +1,5 @@
 """内置供应商调用端点与后端注册表的映射。"""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -114,6 +112,7 @@ _IMAGE_ENDPOINTS = {
         "dashscope-wan-image",
         "dashscope-qwen-image-edit",
         "dashscope-vidu-image",
+        "dashscope-kling-image",
     ),
     "agnes": ("agnes-image-pixels", "agnes-image-tier"),
 }
@@ -162,6 +161,7 @@ for _provider, _endpoints in (
             "dashscope-reference-voice-video",
             "dashscope-wan3-video",
             "dashscope-pixverse-video",
+            "dashscope-happywan-video",
         ),
     ),
     ("agnes", ("agnes-video-2", "agnes-video-2-5")),
@@ -172,14 +172,24 @@ _specs += [_video_spec("minimax", endpoint, "declarative") for endpoint in _MINI
 _specs += [
     _text_spec("ark", "ark-chat", "openai"),
     _text_spec("ark-agent-plan", "ark-chat", "openai"),
+    _text_spec("ark-coding-plan", "ark-chat", "openai"),
     _text_spec("grok", "grok-chat"),
     _text_spec("agnes", "agnes-chat", "openai"),
     _text_spec("gemini-aistudio", "gemini-generate", _GEMINI_REGISTRY_BACKEND),
     _text_spec("gemini-vertex", "gemini-generate", _GEMINI_REGISTRY_BACKEND),
     _text_spec("openai", "openai-responses", "openai-responses"),
+    _text_spec("anthropic", "anthropic-messages", "anthropic"),
+    _text_spec("deepseek", "openai-chat", "openai"),
     _text_spec("dashscope", "dashscope-chat", "openai"),
     _text_spec("dashscope", "openai-chat", "openai"),
     _text_spec("minimax", "openai-chat", "openai"),
+    _text_spec("minimax-coding-plan", "openai-chat", "openai"),
+    _text_spec("zhipu", "openai-chat", "openai"),
+    _text_spec("zhipu-coding-plan", "openai-chat", "openai"),
+    _text_spec("moonshot", "openai-chat", "openai"),
+    _text_spec("kimi-code", "anthropic-messages", "anthropic"),
+    _text_spec("xiaomi", "openai-chat", "openai"),
+    _text_spec("xiaomi-token-plan", "openai-chat", "openai"),
 ]
 
 PROVIDER_ENDPOINT_SPECS: dict[tuple[str, str], ProviderSpec] = {

@@ -6,8 +6,6 @@
 内置火山方舟凭证与任意自定义供应商都可以由用户显式绑定。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 from dataclasses import dataclass

@@ -11,8 +11,6 @@
 记账失败只记日志：业务写入已经落盘，活动时间写不进去不应让这次写入报错。
 """
 
-from __future__ import annotations
-
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +35,7 @@ def recorded_project_activity(project_dir: Path) -> datetime | None:
     """账本里的最近活动时间（UTC）；没有账本或内容无法解析时为 None。"""
     try:
         raw = (project_dir / ACTIVITY_FILENAME).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return None
     try:
         parsed = datetime.fromisoformat(raw.strip())

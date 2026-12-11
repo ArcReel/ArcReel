@@ -9,8 +9,6 @@
 本模块只读写 ``project.json`` 的内存形态，不取锁；调用方在项目锁内使用。
 """
 
-from __future__ import annotations
-
 from collections.abc import Iterable, Mapping
 from typing import Any, Literal, TypeGuard
 

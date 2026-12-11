@@ -5,9 +5,21 @@ import type {
   ReferenceProjectionAdmission,
 } from "@/types";
 import i18n from "@/i18n";
-import { useProjectsStore } from "@/stores/projects-store";
-import { useItemLocationsStore } from "@/stores/item-locations-store";
-import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
+
+export interface DiagnosticItemLocator {
+  resolvePosition(unitId: string): number | undefined;
+  locateDiagnosticItems(
+    project: string | null,
+    result: SpeechAdmission | ScriptEditResult,
+    signal?: AbortSignal,
+  ): Promise<void>;
+}
+
+let diagnosticItemLocator: DiagnosticItemLocator | null = null;
+
+export function registerDiagnosticItemLocator(locator: DiagnosticItemLocator | null): void {
+  diagnosticItemLocator = locator;
+}
 
 export interface ErrorResponse {
   code?: string;
@@ -75,15 +87,7 @@ export interface ScriptEditResult {
 export async function locateDiagnosticItems(
   project: string | null, result: SpeechAdmission | ScriptEditResult, signal?: AbortSignal,
 ): Promise<void> {
-  const { currentProjectName, currentScripts } = useProjectsStore.getState();
-  if (!project || project !== currentProjectName || signal?.aborted) return;
-  const ids = result.problems.flatMap((problem) => {
-    const id = problem.unit_id;
-    if (problem.location_status === "deleted" || problem.location_status === "ambiguous") return [];
-    if (!id || typeof problem.position === "number" || !isLocatableItemId(id) || findEpisodeItem(currentScripts, id)) return [];
-    return [id];
-  });
-  if (ids.length) await useItemLocationsStore.getState().locateNow(project, ids, signal);
+  await diagnosticItemLocator?.locateDiagnosticItems(project, result, signal);
 }
 
 export class ScriptEditCommandError extends Error {
@@ -291,10 +295,8 @@ function formatSpeechAdmission(admission: SpeechAdmission): string {
       ? problem.position
       : typeof admission.position === "number" && (admission.item_id ?? admission.unit_id) === problem.unit_id
         ? admission.position
-        : findEpisodeItem(useProjectsStore.getState().currentScripts, problem.unit_id)?.position;
-  const projectName = useProjectsStore.getState().currentProjectName;
-  const cached = projectName ? useItemLocationsStore.getState().getLocation(projectName, problem.unit_id) : undefined;
-  return i18n.t(`dashboard:${key}`, { position: position ?? cached?.position ?? problem.unit_id, location });
+        : diagnosticItemLocator?.resolvePosition(problem.unit_id);
+  return i18n.t(`dashboard:${key}`, { position: position ?? problem.unit_id, location });
 }
 
 function formatScriptEditResult(result: ScriptEditResult): string {

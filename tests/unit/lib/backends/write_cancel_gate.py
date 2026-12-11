@@ -5,8 +5,6 @@
 再放行，断言任务正常结束且后续步骤照常执行。
 """
 
-from __future__ import annotations
-
 import asyncio
 import threading
 from collections.abc import Awaitable, Callable

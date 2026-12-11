@@ -5,8 +5,6 @@
 ``subtitleLayout``），改动时一并修改。
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 JIANYING_FONT_PX_PER_SIZE = 5

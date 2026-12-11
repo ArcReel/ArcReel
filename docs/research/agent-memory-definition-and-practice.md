@@ -1,6 +1,6 @@
 # Claude 记忆机制的官方材料
 
-本次调研于 2026-09-03 为 [#2308](https://github.com/ArcReel/ArcReel/issues/2308) 汇总 Anthropic 一手材料，涵盖 Claude Code、Claude 平台与 Claude.ai。三个产品的行为各自成立。ArcReel 的术语与实现见[术语表](../../GLOSSARY.md)和 [ADR 0074](../adr/0074-agent-memory-two-level-storage.md)。SDK 在固定版本下的行为证据另见[实测记录](agent-auto-memory-under-sdk.md)。
+本次调研于 2026-09-03 为 [#2308](https://github.com/ArcReel/ArcReel/issues/2308) 汇总 Anthropic 一手材料，涵盖 Claude Code、Claude 平台与 Claude.ai。三个产品的行为各自成立。ArcReel 现行术语与双作用域 LLM Wiki 记忆实现见[术语表](../../GLOSSARY.md)和 [ADR 0137](../adr/0137-dual-scope-llm-wiki-agent-memory.md)。历史 SDK 在固定版本下的行为证据另见[实测记录](agent-auto-memory-under-sdk.md)。
 
 | 问题 | 当时可确认的官方口径 |
 | --- | --- |

@@ -75,8 +75,11 @@ The default Compose configuration mounts:
 | Host Path | Container Path | Contents |
 |---|---|---|
 | `deploy/.env` | `/app/.env` | Authentication and runtime configuration |
-| `deploy/projects/` | `/app/projects` | Data root: projects, generated assets, the default SQLite database, logs, Vertex AI credentials, and all other runtime data |
-| `deploy/claude_data/` | `/root/.claude` | Agent runtime data |
+| `deploy/projects/` | `/app/projects` | Data root: projects, generated assets, the default SQLite database, logs, managed CLIs, Vertex AI credentials, and all other runtime data |
+| `deploy/claude_data/` | `/root/.claude` | Claude Code sign-in and runtime state |
+| `deploy/codex_data/` | `/root/.codex` | Codex sign-in and runtime state |
+| `deploy/gemini_data/` | `/root/.gemini` | Antigravity / Gemini sign-in and runtime state |
+| `deploy/pi_data/` | `/root/.pi` | Pi runtime state |
 
 `deploy/projects/` is ArcReel's data root (`ARCREEL_DATA_DIR`, `/app/projects` inside the container). Projects live in its `projects/` subdirectory, and all other runtime data sits alongside it:
 
@@ -158,7 +161,10 @@ curl http://localhost:1241/health
 |---|---|
 | `deploy/production/pgdata/` | PostgreSQL data directory |
 | `deploy/production/projects/` | Data root: projects, media assets, logs, Vertex AI credentials, and so on; same layout as the [default deployment](#sqlite-volumes), without the database |
-| `deploy/production/claude_data/` | Agent runtime data |
+| `deploy/production/claude_data/` | Claude Code runtime and sign-in state |
+| `deploy/production/codex_data/` | Codex runtime and sign-in state |
+| `deploy/production/gemini_data/` | Antigravity / Gemini runtime and sign-in state |
+| `deploy/production/pi_data/` | Pi runtime state |
 | `deploy/production/.env` | Authentication and database configuration |
 
 `pgdata/` stores only the PostgreSQL cluster, while `projects/` is the data root and stores project metadata, media assets, and the remaining runtime data. Both directories must be persisted and backed up together. The production deployment uses PostgreSQL through `DATABASE_URL` and does not use `deploy/production/projects/arcreel.db`. Do not copy SQLite files into `pgdata/`, and do not treat these two directories as interchangeable database backups.
@@ -259,7 +265,7 @@ Do not paste complete logs directly into a public issue. Remove the following be
 
 ### 5.1 Before Upgrading {#before-upgrade}
 
-1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes;
+1. Read the [CHANGELOG](https://github.com/ArcReel/ArcReel/blob/main/CHANGELOG.md) and the target release notes (when upgrading from a pre-1.0 release to 1.0.0, also read the [1.0.0 Upgrade and Migration Guide](../guide/upgrade-1.0.md));
 2. Check for breaking changes;
 3. Back up the data root and the database; see [Backup and Restore](#backup-and-restore);
 4. Record the current image version;
@@ -350,30 +356,24 @@ After confirming that the Vertex credentials work in Settings, delete `deploy/lo
 
 ### 5.5 Project Schema Migrations {#project-schema-migrations}
 
-Version 21 moves each project’s version history from `versions/versions.json` into a per-project SQLite database at `versions/history.sqlite3` (in WAL mode), independent of the instance-level SQLite or PostgreSQL database, and keeps a versioned backup beside the original file. If conflicting local version-database files already exist under `versions/` before the upgrade, ArcReel sets them aside under `.kept.v20-<timestamp>` and lists them in the migration report. If migration stops on corrupt history, it preserves the original files and backups so you can repair the history and restart to retry. Project ZIP archives continue to exchange version records as logical `versions/versions.json` payloads: exports generate JSON from a consistent snapshot of the project version database without packaging the live `history.sqlite3`, `-wal`, or `-shm` files, and imports validate and rebuild `versions/history.sqlite3` in a staging directory.
+ArcReel 1.0.0 directly supports project schema **`v22` (`v0.40.0` baseline)**:
 
-ArcReel upgrades project data automatically at startup. [Back up the data root and database](#backup-and-restore) before upgrading, and leave space for the migration. A large project may need a full directory copy, and the first startup can take longer.
-
-When a parent directory of the project or temporary archive extraction directory is accessed through a symbolic link, migration still assigns legacy scripts to the correct episodes and preserves their existing media content. Migration reassigns duplicate reference-video unit IDs in legacy ad projects. In-place migration preserves the readability of existing media references, so paths that were unreadable before migration remain unreadable afterward.
-
-When importing an older project ZIP with an artifact manifest, ArcReel verifies script, subtitle draft, and presentation files before migration. If a file matches its archived digest exactly and retains the same manifest key and path, ArcReel updates the content digest to match the migrated file.
+- **Incompatible project directories and offline ZIP archives (below `v22`, newer than the current schema version, or invalid `schema_version`)**: startup scanning (including encoding normalization, Agent profile sync, and backup cleanup), regular project writes, and archive import reject them **before mutating any file on disk**, leaving original directories, backup files, and ZIP archives untouched. For live deployments below `v22`, upgrade through `v0.40.0` first; for offline legacy ZIP archives, convert and re-export them in an isolated `v0.40.0` instance. See the [1.0.0 Upgrade and Migration Guide](../guide/upgrade-1.0.md#compatibility-baseline).
+- **Per-project version history and archive exchange**: each project stores its version history in a per-project SQLite database at `versions/history.sqlite3` (WAL mode), independent of the instance-level SQLite or PostgreSQL database. Project ZIP archives continue to exchange version records as logical `versions/versions.json` payloads: exports generate JSON from a consistent snapshot of the project version database without packaging live `history.sqlite3`, `-wal`, or `-shm` files, and imports validate and rebuild `versions/history.sqlite3` in a staging directory.
+- **Automatic upgrades and backups**: at startup, ArcReel only runs schema upgrades or pending checkpoint finalization on projects within the supported range (`v22` through the current project schema version). [Back up the data root and database](#backup-and-restore) before upgrading and leave enough free disk space for migrations.
 
 **Review migration results**
 
-- The project message about items adjusted during the upgrade opens a read-only migration report. “Adjusted” lists structural changes and kept copies. “Could not import” lists files preserved in place but left unregistered. Archive imports with these adjustments prompt for confirmation before completing. Cancel to discard that import.
-- When upgrading to project schema v22 or importing an older ZIP, zero-padded or non-canonical episode source filenames under `source/` (such as `episode_01.txt`) are normalized once to the canonical `source/episode_N.txt` path. Existing canonical files stay untouched, provably recreatable or byte-identical redundant aliases are cleaned up, and any other legacy files are preserved as `.kept.v21-<timestamp>` copies listed under “Adjusted” instead of remaining active episode files.
-- When upgrading to project schema v21 or importing an older ZIP, ArcReel moves retired drafts to the project trash on this instance and lists them under “Adjusted”. You can restore the original files within 30 days. If the original path is occupied, the restored file gets a new name. ZIP exports omit trash records.
-- After the v21 upgrade, narration audio currency follows the narration text. The migration preserves existing stale registrations and the model, voice, and speed used for each historical recording. Historical narration recordings moved to the project trash before the upgrade can still be restored and selected. Complete project overrides remain in effect. Incomplete overrides are cleared so generation uses the global narration settings.
-- After upgrading from an older release, check the global and project default models. ArcReel preserves the previously used models when it can reconstruct the choices. Select a model in Settings if the old choice could not be recovered. When importing an old project ZIP, ArcReel uses the recommendations at import time to fill in old selections. Check the project settings after import.
-- Project-level migration backups sit beside the modified files and end in `.bak.v<starting-version>-<timestamp>`. Copies kept to resolve conflicts end in `.kept.v<starting-version>-<timestamp>`. Project-level backups cover the files involved in the migration. Use the full pre-upgrade backup to restore the entire instance.
+- The project message about items adjusted during the upgrade opens a read-only migration report. “Adjusted” lists structural changes and kept copies. “Could not import” lists files preserved in place but left unregistered. Archive imports with these adjustments prompt for confirmation before completing; cancel to discard that import.
+- After upgrading from an older release, check the global and project default models. ArcReel preserves the previously used models when it can reconstruct the choices; select a model in Settings if the old choice could not be recovered.
+- Project-level migration backups sit beside modified files and end in `.bak.v<starting-version>-<timestamp>`. Copies kept to resolve conflicts end in `.kept.v<starting-version>-<timestamp>`. Project-level backups cover only files touched by the migration; use your full pre-upgrade backup to restore the entire instance.
 
 **Recover from a project migration failure**
 
-1. Keep the project directory, backups, and saved copies. Check the startup log for disk space, permissions, or damaged files. Leave the schema version as recorded.
-2. Resolve the problem and restart the service. ArcReel retries the migration.
-3. If the project directory disappears after a power loss or forced container stop, stop the service. Look next to the project directory for a directory starting with `.<project-name>.v6-rollback-`. If there are several, select the newest by modification time. Rename it to the original project name and start the service. Keep the hidden directories and avoid creating a project with that name until recovery is complete.
+1. Keep the project directory, backups, and saved copies. Check the startup log for disk space, permissions, project schema version, or damaged files. Do not hand-edit `schema_version` in `project.json`.
+2. If the log reports a project schema older than `v22`, open and upgrade the project in ArcReel `v0.40.0` first before switching back to 1.0.0. For disk space or permission issues, fix the problem and restart the service so ArcReel retries the migration.
 
-See the [project data migration reference](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/project-migrations.md) for version-specific behavior.
+See the [project data migration reference](https://github.com/ArcReel/ArcReel/blob/main/docs/agents/project-migrations.md) for implementation conventions.
 
 ### 5.6 Pin a Version {#pin-version}
 
@@ -389,7 +389,7 @@ Explicitly changing the version when upgrading reduces the risk of unintentional
 
 ## 6. Backup and Restore {#backup-and-restore}
 
-After the whole site is moved to a different absolute path, the application relocates the storage of existing Agent sessions to match the current project directories at startup, so conversations can continue with their context. Sessions of deleted projects follow the new name the project is restored under. With `ARCREEL_SDK_SESSION_STORE=off`, sessions are stored only in the SDK's local directory, so keep that directory when migrating (`claude_data/` for Docker, or `CLAUDE_CONFIG_DIR` or the default `~/.claude` for native deployments). When the same session has records in several source locations, or the destination already has a record, they are not merged automatically; a failed move logs a warning, and the service still starts.
+ArcReel stores UI session history in `agent_session_event_log` inside the database, while each agent engine's OAuth sign-in and native cold-resume state lives in its own state directory (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` by default for Docker, or each engine's default directory / configured `state_dir` for native or customized deployments). If any OAuth connection sets `state_dir` outside those four defaults or Compose mounts engine state directories to custom host paths, inspect the effective `docker compose config` and each connection's actual `state_dir`, include those mounted directories in your backup, and restore them to their configured paths when migrating or restoring to another host.
 
 After object storage is enabled under **Save new images to**, the content of remote images lives only in your S3-compatible object storage bucket; backups of the data root and the database contain only their records and a local cache that can be cleaned up. When restoring a backup, the connection must still point to the original bucket, and the objects in the bucket must be kept as well. ArcReel deletes image objects that are no longer used, so objects of projects or versions deleted after the backup may already be gone from the bucket, and those images cannot be read after restoring an older backup. If you need to restore to an earlier point in time, back up the objects under `arcreel-materials/` while writes are stopped (or enable versioning on the bucket), and put them back into the original bucket under the same keys when restoring; see [Save New Images to Object Storage](../guide/asset-storage.md#remote-image-storage).
 
@@ -397,7 +397,7 @@ Before backing up, use `docker compose config` to confirm which database and dat
 
 ### 6.1 Back Up a SQLite Deployment {#backup-sqlite}
 
-Back up the entire data root, including projects, the default SQLite database, logs, and Vertex credentials. Also archive the active Compose files, `.env`, and `claude_data/`.
+Back up the entire data root, including projects, the default SQLite database, logs, managed CLIs, and Vertex credentials. Also archive the active Compose files, `.env`, and the per-engine state directories (`claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/`).
 
 Run the commands from the active Compose directory. The initial deployment uses `deploy/` and its `projects/` subdirectory by default. Find the actual data root on the host, then stop writes. For a custom mount with `ARCREEL_DATA_DIR`, set `data_dir` to the corresponding absolute host path:
 
@@ -408,24 +408,33 @@ data_dir="$(cd projects && pwd)"
 docker compose stop arcreel
 ```
 
-Create the backup:
+Create the backup (the script runs in a subshell and archives whichever default engine state directories currently exist so pre-1.0 deployments that only have `claude_data` succeed cleanly; if `docker compose config` shows any engine state volume or custom `state_dir` mounted outside the current directory, or if you also back up object-storage images, complete those archives while ArcReel is still stopped and verify every command succeeds before restarting the service):
 
 ```bash
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
-umask 077
-mkdir -p backups
-chmod 700 backups
+(
+  set -euo pipefail
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" \
-  docker-compose.yml .env claude_data
+  config_items=(docker-compose.yml .env)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
 
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  tar -czf "backups/arcreel-config-${backup_stamp}.tar.gz" "${config_items[@]}"
+
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
 ```
 
 Archiving the entire `data_dir` after the service has stopped keeps the instance database `arcreel.db`, every project's version database `projects/<project-name>/versions/history.sqlite3`, and project media files at the same point in time. The configuration and data archives must use the same timestamp and be stored together. `umask 077` and backup directory mode `0700` restrict access to the credentials and project assets they contain. Both `arcreel.db` and each project's `versions/history.sqlite3` run in WAL mode; do not copy an individual `.db` or `.sqlite3` main file while ArcReel is writing to it. Committed transactions may still reside in the corresponding `-wal` file, and losing or mismatching `-wal` or `-shm` files can cause data loss or corruption. If downtime is not possible, use the SQLite Online Backup API (such as the `sqlite3` `.backup` command) or `VACUUM INTO` to create a consistent snapshot, or export a project ZIP archive for a single project instead of copying live database files directly with `cp`.
 
-Restart the service:
+Restart the service once all backups have succeeded (or if you abort the backup):
 
 ```bash
 docker compose start arcreel
@@ -441,27 +450,46 @@ To restore:
 
 These database commands apply only when ArcReel connects to the `postgres` service in the same Compose project. For any other PostgreSQL deployment, see [Back Up and Restore External PostgreSQL](#external-postgresql-backup-restore). The examples use `arcreel` as both the database name and user, and read the password from `POSTGRES_PASSWORD` in the PostgreSQL container. If you changed the database name or user, adjust `-d`, `-U`, and authentication in the backup and restore commands to match.
 
-Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running before you run `pg_dump` and archive the data root so PostgreSQL, every project's SQLite version database, and media files represent the same point in time, and to avoid archiving a live `history.sqlite3` with mismatched `-wal` state. Archive the data root actually mounted by Compose. For a custom mount, set `data_dir` to the absolute host path.
+Run these commands from the active production Compose directory. The initial deployment uses `deploy/production/` by default. Even when the instance uses PostgreSQL, each project's version history still lives in the data root at `projects/<project-name>/versions/history.sqlite3` (SQLite WAL mode) and is not included in `pg_dump`. Stop ArcReel while leaving PostgreSQL running, and keep ArcReel stopped until every backup completes (the SQL dump, configuration and engine state archives, data root archive, plus any extra custom `state_dir`/host-mount or object-storage backups) so PostgreSQL, every project's SQLite version database, engine state, and media files represent the same point in time and live `history.sqlite3` files are never archived with mismatched `-wal` state.
+
+1. Stop ArcReel while leaving PostgreSQL running:
 
 ```bash
-data_dir="$(pwd -P)/projects"
-# Custom data directory example: data_dir="/srv/arcreel/projects"
-umask 077
-mkdir -p backups
-chmod 700 backups
 docker compose stop arcreel
+```
 
-backup_stamp="$(date +%Y%m%d-%H%M%S)"
+2. Run the database and file archives in a subshell (skips new-engine directories absent on pre-1.0 deployments; if `docker compose config` shows any state directory or custom `state_dir` outside the current directory, or if object storage is enabled, complete those extra backups while ArcReel is still stopped before step 3):
 
-docker compose exec -T postgres sh -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
-  > "backups/arcreel-db-${backup_stamp}.sql"
+```bash
+(
+  set -euo pipefail
+  data_dir="$(pwd -P)/projects"
+  # Custom data directory example: data_dir="/srv/arcreel/projects"
+  umask 077
+  mkdir -p backups
+  chmod 700 backups
 
-tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" \
-  .env docker-compose.yml claude_data
-tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
-  -C "${data_dir}" .
+  backup_stamp="$(date +%Y%m%d-%H%M%S)"
 
+  docker compose exec -T postgres sh -c \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -h 127.0.0.1 -U arcreel -d arcreel' \
+    > "backups/arcreel-db-${backup_stamp}.sql"
+
+  config_items=(.env docker-compose.yml)
+  for state_dir in claude_data codex_data gemini_data pi_data; do
+    if [ -d "${state_dir}" ]; then
+      config_items+=("${state_dir}")
+    fi
+  done
+  tar -czf "backups/arcreel-files-${backup_stamp}.tar.gz" "${config_items[@]}"
+  tar -czf "backups/arcreel-projects-${backup_stamp}.tar.gz" \
+    -C "${data_dir}" .
+)
+```
+
+3. Restart ArcReel only after all backups (including any custom host mounts and object-storage backups) succeed—or if you decide to abort the backup:
+
+```bash
 docker compose start arcreel
 ```
 
@@ -469,13 +497,13 @@ Keep and restore the SQL dump, configuration archive, and data root archive with
 
 `pg_dump` reads `PGPASSWORD` through libpq. The command above sets it only for that `pg_dump` process inside the PostgreSQL container, allowing `docker compose exec -T` to run non-interactively without expanding the password into the host command line. For long-running host-side backup automation, use a PostgreSQL password file with `0600` permissions instead. Never put the password in a script or backup filename.
 
-If `tar` reports `Permission denied`, the mounted directory contains files created by the container's root user that the current host user cannot read. Rerun the corresponding `tar` command with `sudo`, then restrict read access to the backup file when finished.
+If `tar` reports `Permission denied`, the mounted directory contains files created by the container's root user that the current host user cannot read. Keep ArcReel stopped (or stop it again first), resolve the permission issue (or run with `sudo`), and rerun the entire step 2 backup block with a fresh timestamp before restricting read access to the backup files—never rerun a single `tar` command after restarting ArcReel. Start ArcReel in step 3 only after all backups succeed.
 
 ### 6.3 Restore PostgreSQL {#restore-postgresql}
 
 This section restores the `postgres` service managed by the same Compose project. For an external database, see [Back Up and Restore External PostgreSQL](#external-postgresql-backup-restore).
 
-Use the [archives and SQL dump with the same timestamp](#backup-postgresql). Start in the active production Compose directory and restore into a new sibling directory. Keep the original database and files for rollback. The steps use the default relative mount paths. For custom mounts, adjust the restored configuration to mount the extracted `projects/` and `claude_data/` in the new deployment directory, and point PostgreSQL to a new `pgdata/` path that does not yet exist in that directory. If you use image object storage, prepare [the objects from the same backup point](#backup-and-restore). The restored connection needs access to the matching images in the original bucket.
+Use the [archives and SQL dump with the same timestamp](#backup-postgresql). Start in the active production Compose directory and restore into a new sibling directory. Keep the original database and files for rollback. The steps use the default relative mount paths. For custom mounts, adjust the restored configuration to mount the extracted `projects/`, `claude_data/`, `codex_data/`, `gemini_data/`, and `pi_data/` directories in the new deployment directory, and point PostgreSQL to a new `pgdata/` path that does not yet exist in that directory. If you use image object storage, prepare [the objects from the same backup point](#backup-and-restore). The restored connection needs access to the matching images in the original bucket.
 
 Extract the archives into an empty directory and check the restored configuration and credentials. If the file archive already contains `projects/`, use that data root. Replace the timestamp below and run all steps in the same shell.
 
@@ -497,7 +525,10 @@ if [ ! -d "${restore_dir}/projects" ]; then
   mkdir "${restore_dir}/projects"
   tar -xzf "${projects_archive}" -C "${restore_dir}/projects"
 fi
-test -d "${restore_dir}/claude_data"
+# Keep restored engine state directories intact and create empty directories for any new engines absent from legacy archives
+for state_dir in claude_data codex_data gemini_data pi_data; do
+  mkdir -p "${restore_dir}/${state_dir}"
+done
 test ! -e "${restore_dir}/pgdata" && test ! -L "${restore_dir}/pgdata" || exit 1
 ```
 
@@ -614,36 +645,26 @@ server {
 
 Certificate configuration depends on your infrastructure. You can use ACME/Let's Encrypt or certificates managed by your cloud platform.
 
-## 8. Container Permissions and the Agent Sandbox {#container-permissions-and-sandbox}
+## 8. Container Permissions and Runtime Boundaries {#container-permissions-and-sandbox}
 
-ArcReel strictly checks the Agent sandbox at startup on Linux and macOS and refuses to start if the required tools are missing or unavailable. Native Windows does not provide `bwrap`, so ArcReel automatically falls back to a restricted Bash command allowlist. This mode supports only project creation and basic workflows; use WSL2 or Docker Desktop for production deployments.
+ArcReel 1.0.0 targets single-operator and small-team self-hosted deployments and has retired the legacy `bwrap` / `socat` / `sandbox-exec` kernel file sandbox and relaxed container privileges (`seccomp:unconfined`, `apparmor:unconfined`, `NET_ADMIN`). The official Docker Compose setup runs under Docker's default security profiles across Linux, macOS, and Windows.
 
-| Environment | Tool | Installation |
-|---|---|---|
-| macOS | `sandbox-exec` | Included with the operating system; no additional installation required |
-| Local development on Linux | `bwrap` + `socat` | Ubuntu/Debian: `sudo apt install bubblewrap socat`; Fedora: `sudo dnf install bubblewrap socat`; Arch: `sudo pacman -S bubblewrap socat` |
-| Docker | `bwrap` + `socat` | Included in the official image |
-| Native Windows | No `bwrap` sandbox | Automatically falls back to a Bash command allowlist; WSL2 / Docker Desktop recommended |
+Runtime safety relies on the following explicit controls:
 
-The official Compose configuration gives the Agent Bash sandbox:
-
-- `seccomp:unconfined`
-- `apparmor:unconfined`
-- `NET_ADMIN`
-
-These settings support `bwrap` isolation and nested network namespaces inside the container, but also give the container more privileges than a typical web application.
+- **Four-level ordered permission model**: sessions request `full-access` by default. A stricter mode can be selected in the composer or Settings. A session refuses to start if the engine cannot enforce an explicit `approval-required` request. The official container runs as root by default, and the Claude Code CLI prohibits `bypassPermissions` as root. When the server process runs as root, the Claude Code driver advertises only `approval-required` and `auto-accept-edits`, so the default request resolves to `auto-accept-edits`. When it runs as a non-root user, this restriction does not apply and the default request stays `full-access`. The composer shows the effective mode and offers `approval-required` for individual approvals. As root, Claude Code delegated child sessions (`delegate_task`) have no approval prompt: among calls that need approval, only ArcReel loopback MCP tools are allowed, and shell, other built-in, and third-party MCP tools are denied. File edits that `acceptEdits` accepts automatically are unaffected. Existing volumes keep their permissions.
+- **Process-environment secret isolation**: media provider secrets are banned from server and child process environment variables, and third-party MCP subprocesses do not receive `ARCREEL_API_TOKEN` or media provider secrets via environment variables. Environment-variable filtering does not provide file-level isolation: `stdio` third-party MCP subprocesses run as the same OS user as ArcReel and can read files accessible to that user (such as Vertex credential files under the data root); enable only trusted MCP servers and see the [threat model](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md);
+- **Explicit CLI path guard**: configured CLI paths are resolved via `realpath` and rejected if they point inside any project directory or inside the data root outside `runtime/managed-cli`;
+- **Multi-engine state volumes**: separate mounts for `.claude`, `.codex`, `.gemini`, and `.pi` preserve headless remote OAuth sign-in state across container rebuilds.
 
 Production recommendations:
 
-- Use a dedicated host or, at minimum, a well-isolated runtime environment;
+- Use a dedicated host or a well-isolated runtime environment;
 - Do not mount the Docker socket into the container;
-- Do not mount any additional, unnecessary host directories;
-- Restrict access to administrative pages;
-- Keep ArcReel and the base image up to date;
-- Give the Agent only the network and file access it needs;
+- Do not mount unnecessary host directories;
+- Restrict access to administrative pages and enable authentication plus HTTPS on remote hosts;
+- For team-shared instances, prefer metered unified provider API keys rather than sharing a single personal OAuth subscription;
+- Keep ArcReel, managed agent CLIs, and base images up to date;
 - Treat project input from unknown sources with caution.
-
-Although the Docker image includes `bwrap` and `socat`, user namespace or AppArmor policies on the host may still prevent the sandbox from starting. If startup fails, resolve the `SANDBOX_*` diagnostics shown in the service output. Do not bypass the checks by switching to privileged mode, and do not remove the official Compose sandbox configuration without understanding the consequences.
 
 ## 9. Monitoring Recommendations {#monitoring}
 
@@ -696,7 +717,7 @@ If the container has just started, check whether database migrations are still r
 
 ### Agent Requests Fail {#agent-request-fails}
 
-- Verify the Agent credentials;
+- Verify unified provider credentials and direct Agent connections (OAuth sign-in state or local ACP);
 - Check the Base URL and model name;
 - Check the network and proxy;
 - Check whether the provider is rate-limiting requests;

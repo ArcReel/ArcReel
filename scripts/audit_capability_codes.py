@@ -1,7 +1,5 @@
 """核对能力异常构造点、已登记错误码与各语言模板参数。"""
 
-from __future__ import annotations
-
 import ast
 import string
 import sys
