@@ -299,8 +299,8 @@ async def test_lock_deep_in_third_party_code():
 async def _assert_coverage_data_lock(core):
     import coverage
 
-    # 另一个线程持有 coverage 的数据锁时，事件循环线程进入被测协程，tracer 在 lock_data 里等这把锁；
-    # 7.18 起 lock_data 直接绑定 Lock.acquire，释放线程观察到该锁的拦截器进入原始调用后才放锁。
+    # 释放线程在 blockbuster 的 wrapper 执行到原始 acquire 时才放锁，
+    # 此时护栏已经检查过这把正被占用的锁。wrapper 的源码变更时，探针会有界失败。
     loop_thread = threading.get_ident()
     waited = threading.Event()
     done = threading.Event()

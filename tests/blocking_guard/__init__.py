@@ -83,11 +83,6 @@ _STDLIB_DIRS = tuple(
 # asyncpg 解析连接参数时在事件循环上探测 ~/.pgpass 与 ~/.postgresql 下的证书文件，每条新连接
 # 一次。违规会记到恰好让连接池新建连接的调用方头上，随运行顺序变化，也只在 PostgreSQL 下出现，
 # 只在 PostgreSQL 下出现的违规在 SQLite 的运行里看不到。
-# coverage 的 tracer 每进入或恢复一个被测帧，都经 lock_data 阻塞地获取自身的数据锁（concurrency 含
-# thread 时才有这把锁），工作线程上的 tracer 恰好持锁时事件循环线程就等它。违规会随线程交错落在任意
-# 被测协程头上，常见的是生成队列 worker 主循环在 await 处恢复的那一刻；这把锁只在开 coverage 的运行里
-# 存在，生产路径上没有。coverage 7.18 将 lock_data 改为直接绑定 Lock.acquire，C tracer 甚至没有
-# Python 栈帧；因此按活动 collector 的 data_lock 对象识别，其他锁和拦截点仍照常检查。
 _ALWAYS_ALLOWED_FRAMES: tuple[tuple[str, frozenset[str] | None], ...] = (
     ("posixpath.py", frozenset({"realpath", "_joinrealpath"})),
     ("<frozen posixpath>", frozenset({"realpath", "_joinrealpath"})),
@@ -156,6 +151,8 @@ class BlockingGuard:
         def predicate(*args: Any, **kwargs: Any) -> bool:
             # blockbuster 只在当前线程有运行中的事件循环时才走到这里，并在谓词期间
             # 屏蔽了嵌套拦截；返回 True 即放行原调用，所以这里只判定和记录，从不抛错。
+            # coverage 7.18 的 tracer 直接调用绑定的 Lock.acquire，栈里没有 lock_data。
+            # 按活动 collector 的数据锁对象识别，避免把测量工具内部的锁等待记到被测协程上。
             if not allowed(*args, **kwargs) and not (
                 call == "lock.acquire"
                 and args
