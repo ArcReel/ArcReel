@@ -4,7 +4,7 @@
 
 ## `v0.40.0/`（1.0.0 兼容基线黄金样本）
 
-`v0.40.0/` 目录下的 5 个样本均在独立临时目录中由 ArcReel `v0.40.0` 标签（提交 `199a2831a976dd4f3d98f0ecb459f532adbfb6ae`，Alembic head `e9a1c3f4d812`，项目 schema `22`）的真实运行时代码与依赖环境生成，不含任何真实密钥、邮箱或本机路径；媒体文件均为可由 `ffprobe` 解码的极小合法文件（2×2 PNG、8 kHz PCM WAV、64×64 H.264 MP4）。
+`v0.40.0/` 目录下的 6 个样本均在独立临时目录中由 ArcReel `v0.40.0` 标签（提交 `199a2831a976dd4f3d98f0ecb459f532adbfb6ae`，Alembic head `e9a1c3f4d812`，项目 schema `22`）的真实运行时代码与依赖环境生成，不含任何真实密钥、邮箱或本机路径；媒体文件均为可由 `ffprobe` 解码的极小合法文件（2×2 PNG、8 kHz PCM WAV、64×64 H.264 MP4）。
 
 ### 样本清单与摘要
 
@@ -15,6 +15,13 @@
 | `v0.40.0/project-dir-v22.zip` | 74,657 B | `003ebc8d4da8d919d1cf978a4760d616b9d3d90451401e5b4a3c029af9df6e8d` | 完整 `v0.40.0`（schema 22）项目目录树快照（含 `.arcreel_profile_manifest.json` 所列全部 23 个 `.claude/` 与 `CLAUDE.md` 文件，无归档信封），验证 `run_project_migrations()` 启动扫描加载与幂等迁移 |
 | `v0.40.0/export-full-v22.zip` | 16,025 B | `53d0b61bdeece108b7ef745234f272845a3d2ea5fddb7487b1b54fd410d0b7bf` | `v0.40.0` `ProjectArchiveService.export_project("golden-v040", scope="full")` 标准导出包（`format_version=2`，`schema_version=22`），验证 ZIP 导入入口与全部历史版本文件字节保留 |
 | `v0.40.0/project-trash-v22.zip` | 83,911 B | `23d73e24a466ea296a6db2338bc89b64d2f3a670fd09a47093e81d3f307a7ee1` | 经 `v0.40.0` `ProjectManager.delete_asset` 与 `delete_episode` 删除角色 `Chen` 及第 2 集后的项目目录快照（含 `.arcreel/trash/` 结构快照与完整 `.claude/` profile），验证回收站恢复入口 |
+| `v0.40.0/planning-v22.zip` | 7,213 B | `94ac61aaaa946bf9491a3e6ef3459845cc504d12d63d272e4603a0bf12778ae1` | 参考生视频完整归档。第 1 集同时含手改正式稿、变更后的规划与剪辑时间线，第 2 集只有规划，第 3 集规划已确认。 |
+
+### 单跳升级样本
+
+在 [生成脚本](generate_v040_fixtures.py) 中用旧版运行时生成完整归档，记录文件大小和 SHA-256。在 [test_v23_upgrade.py](../../integration/server/services/project/test_v23_upgrade.py) 中新增异步用例，调用 `await upgraded_v22(filename, digest, confirm=True)` 获取升级后的项目目录。仅在导入应要求确认报告时传入 `confirm=True`。
+
+同一份归档会分别经过启动扫描、ZIP 导入和整项目恢复。用例自动校验项目详情回读及再次扫描时 JSON 内容不变，再由各用例核对具体内容。默认使用 SQLite。设置 `DATABASE_URL` 为测试用 `postgresql+asyncpg://` 地址可验证 PostgreSQL。项目内的媒体版本库始终使用 SQLite。
 
 ### 构造内容与校验要点
 
@@ -33,7 +40,7 @@
    - 在 `v0.40.0` 源码下以 `ProjectManager` 创建旁白项目 `golden-v040`（2 位角色 `Lin`/`Chen`、1 个场景 `Harbor`、2 集脚本及源文），经 `VersionManager` 写入历史版本（含 `audio/E1S1` 的 v1/v2 双版本和 `videos/E1S1` 上传版本），经 `register_current_artifact` 注册 8 条正式产物清单，压实 `versions/history.sqlite3` 后打包完整目录快照（保留 `.claude/` 等全部 profile 文件，仅排除 `*.lock` 与 SQLite sidecar）；随后调用 `ProjectArchiveService.export_project("golden-v040", scope="full")` 生成 `export-full-v22.zip`；最后调用 `ProjectManager.delete_asset` 删除角色 `Chen`、`delete_episode` 删除第 2 集并打包含 `.arcreel/trash/` 的 `project-trash-v22.zip`。
    - 核验用例：[test_v040_golden_project_fixtures.py](../../integration/server/services/project/test_v040_golden_project_fixtures.py)。单独运行：`uv run python -m pytest -v tests/integration/server/services/project/test_v040_golden_project_fixtures.py`。
 3. **可执行复现步骤**：
-   - 仓库提供独立生成脚本 [generate_v040_fixtures.py](generate_v040_fixtures.py)（导出干净 `v0.40.0` 源码树并连同可选本地 PostgreSQL 16 容器一次生成全部 5 个样本，内置 `UsageRepository`、`ffprobe` 与 `.arcreel_profile_manifest.json` 完整性校验）。
+   - 仓库提供独立生成脚本 [generate_v040_fixtures.py](generate_v040_fixtures.py)（导出干净 `v0.40.0` 源码树并连同可选本地 PostgreSQL 16 容器一次生成全部 6 个样本，内置 `UsageRepository`、`ffprobe` 与 `.arcreel_profile_manifest.json` 完整性校验）。
    - 前置工具：`PATH` 中需提供 `ffprobe` 及支持 `libx264` 编码器的 `ffmpeg`（随包 FFmpeg 不提供 `ffprobe`）。
 
    ```bash
@@ -64,7 +71,7 @@
    rm -rf /tmp/arcreel-v0.40.0
    ```
 
-   - 重新生成后因数据库时间戳、导出信封与版本文件名含生成时间，需同步更新本文件与两个测试文件中的 SHA-256 摘要，并运行：
+   - 重新生成后因数据库时间戳、导出信封与版本文件名含生成时间，需同步更新本文件与对应测试文件中的 SHA-256 摘要，并运行：
      - `uv run python -m pytest -v tests/integration/lib/db/migrations/test_v040_golden_db_upgrade.py tests/integration/server/services/project/test_v040_golden_project_fixtures.py`
      - `uv run python scripts/nightly_invariants.py archives`
 
@@ -72,4 +79,4 @@
 
 | 样本 | 来源与用途 |
 | --- | --- |
-| `perf_before/` | 提交 `847b7e18d` 建立的重构前工作流与归档行为基线：`workflow-v2.zip` 为工作流基线，`current.zip` 与 `full.zip` 为导出归档基线（在 `tests/integration/lib/project/test_perf_before.py` 中以当前 schema 22 验证工作流快照与归档往返行为）。 |
+| `perf_before/` | 提交 `847b7e18d` 建立的重构前工作流与归档行为基线：`workflow-v2.zip` 为工作流基线，`current.zip` 与 `full.zip` 为导出归档基线（在 `tests/integration/lib/project/test_perf_before.py` 中以当前项目结构版本验证工作流快照与归档往返行为）。 |

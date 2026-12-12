@@ -695,6 +695,46 @@ def _pack_project_dir(project_dir: Path, zip_path: Path) -> None:
                 raise RuntimeError(f"Profile entry mismatch in {zip_path.name} for {rel}")
 
 
+def _generate_planning_archive(output_dir: Path, work_dir: Path) -> None:
+    """Build a reference-video project with a pending edit, a plan only and a confirmed plan."""
+    pm = importlib.import_module("lib.project.project_manager").ProjectManager(work_dir)
+    create_episode = importlib.import_module("lib.episode.episode_management").create_episode
+    review = importlib.import_module("lib.script.script_review")
+    edit = importlib.import_module("lib.edit_timeline")
+    name = "planning"
+    root = pm.create_project(name, content_mode="drama")
+    pm.create_project_metadata(name, "Planning", "Anime", "drama", extras={"generation_mode": "reference_video"})
+    for number in (1, 2, 3):
+        title = f"Harbor {number}"
+        create_episode(pm, name, title=title, source_text=f"Lantern {number}")
+        unit_id = pm.reserve_item_ids(name, number, "video_units", 4)[-1]
+        unit = {"unit_id": unit_id, "text": "First draft", "duration_seconds": 5}
+        plan = {"units": [unit]}
+        review.write_script_plan(root, number, plan)
+        if number == 2:
+            continue
+        fingerprint = review.content_fingerprint_of_data(plan)
+        script = {"episode": number, "title": title, "content_mode": "drama", "video_units": [unit]}
+        pm.save_script(name, script, f"episode_{number}.json")
+        pm.update_project(
+            name, lambda p, n=number, fp=fingerprint: review.apply_confirmation(p, n, fp, _FIXED_TS.isoformat())
+        )
+        if number == 1:
+            pm.update_script_locked(name, "episode_1.json", lambda s: s["video_units"][0].update(text="Hand edit"))
+            unit["unit_id"] = pm.reserve_item_ids(name, number, "video_units", 3)[-1]
+            unit["text"] = "Pending changes"
+            review.write_script_plan(root, number, plan)
+
+    asyncio.run(
+        edit.EditTimelineService(pm).create_from_script(
+            name, episode=1, name="Cut", author=edit.RevisionAuthor(kind="creator", user_id="u1")
+        )
+    )
+    archive = importlib.import_module("server.services.project.project_archive").ProjectArchiveService(pm)
+    path, _ = archive.export_project(name, scope="full")
+    shutil.move(path, output_dir / "planning-v22.zip")
+
+
 def _generate_project_archives(output_dir: Path, work_dir: Path) -> dict[str, Any]:
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     os.environ["ARCREEL_DATA_DIR"] = str(work_dir)
@@ -988,6 +1028,7 @@ def _generate_project_archives(output_dir: Path, work_dir: Path) -> dict[str, An
 
     _pack_project_dir(project_dir, output_dir / "project-trash-v22.zip")
 
+    _generate_planning_archive(output_dir, work_dir)
     return {"ffprobe": ffprobe_summary}
 
 
@@ -1075,6 +1116,7 @@ def main() -> None:
         "project-dir-v22.zip",
         "export-full-v22.zip",
         "project-trash-v22.zip",
+        "planning-v22.zip",
     ):
         fpath = output_dir / fname
         if fpath.exists():

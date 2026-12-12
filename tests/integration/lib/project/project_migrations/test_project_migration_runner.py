@@ -5,8 +5,11 @@ import os
 import time
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.i18n import _ as translate_key
@@ -20,9 +23,11 @@ from lib.project.project_migration_failure import (
     load_migration_verdict,
 )
 from lib.project.project_migration_guard import assert_project_migration_ok
+from lib.project.project_migration_report import visible_migration_report
 from lib.project.project_migrations.runner import (
     CURRENT_SCHEMA_VERSION,
     cleanup_stale_backups,
+    migrate_project_dir,
     migrate_project_with_verdict,
     run_project_migrations,
 )
@@ -33,6 +38,7 @@ from server.services.project.project_archive import (
     ProjectArchiveService,
     ProjectArchiveValidationError,
 )
+from tests.invariant_profiles import io_property_settings
 
 
 @pytest.fixture
@@ -102,7 +108,7 @@ def test_pre_v22_zip_archive_rejected_before_writing_any_file(
 @pytest.mark.parametrize(
     ("name", "bad_schema"),
     [
-        ("future-v23", CURRENT_SCHEMA_VERSION + 1),
+        ("future", CURRENT_SCHEMA_VERSION + 1),
         ("numeric-string", str(CURRENT_SCHEMA_VERSION)),
         ("empty", ""),
         ("bool-true", True),
@@ -112,7 +118,7 @@ def test_pre_v22_zip_archive_rejected_before_writing_any_file(
 def test_future_and_corrupt_schema_version_rejected_across_scanner_guard_summary_and_retry(
     tmp_projects: Path, name: str, bad_schema: object
 ):
-    """未来版本（v23）与非整数/损坏 schema_version 在扫描、只读摘要、写守卫与重试中均只读拒绝且不写 .migration_failure.json。"""
+    """未来版本与非整数/损坏 schema_version 在扫描、只读摘要、写守卫与重试中均只读拒绝且不写 .migration_failure.json。"""
     project_dir = _write_project(
         tmp_projects,
         name,
@@ -150,7 +156,7 @@ def test_future_and_corrupt_schema_version_rejected_across_scanner_guard_summary
 def test_project_manager_writes_refuse_incompatible_schema_without_touching_disk(
     tmp_projects: Path, bad_schema: object
 ):
-    """ProjectManager 写入口在取锁和写盘前拒绝 < v22 / > v22 / 损坏 schema_version，不留任何锁文件或目录改动。"""
+    """ProjectManager 写入口在取锁和写盘前拒绝 < v22 / > 当前版本 / 损坏 schema_version，不留任何锁文件或目录改动。"""
     project_dir = _write_project(
         tmp_projects,
         "blocked",
@@ -325,3 +331,76 @@ def test_cleanup_reclaims_every_backup_the_draft_rename_leaves_behind(tmp_projec
     cleanup_stale_backups(tmp_projects, max_age_days=7)
 
     assert [backup for backup in backups if backup.exists()] == []
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(
+    plan=st.sampled_from(
+        [
+            ("script_plan_segments.json", "segments", "segment_id", "S"),
+            ("script_plan_normalized_script.json", "scenes", "scene_id", "S"),
+            ("script_plan_reference_units.json", "units", "unit_id", "U"),
+        ]
+    ),
+    highest=st.integers(1, 1000),
+    target=st.sampled_from([".migration_report.json", "project.json"]),
+)
+def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highest, target):
+    filename, items, field, letter = plan
+    with TemporaryDirectory() as tmp:
+        entry = {"episode": 1, "item_id_high_water": 17, "stale_script_plan_revision": "old"}
+        root = _write_project(Path(tmp), "demo", {"schema_version": 22, "episodes": [entry]})
+        SQLiteHistory(root).create({})
+        draft = root / "drafts/episode_1" / filename
+        draft.parent.mkdir(parents=True)
+        draft.write_text(json.dumps({items: [{field: f"E1{letter}{highest}"}]}))
+        original = (root / "project.json").read_bytes(), draft.read_bytes()
+        replace = os.replace
+
+        interrupted = False
+
+        def interrupt(src, dst, **kwargs):
+            nonlocal interrupted
+            if Path(dst) == root / target and not interrupted:
+                interrupted = True
+                assert visible_migration_report(root) is None
+                raise OSError("disk full")
+            return replace(src, dst, **kwargs)
+
+        with pytest.MonkeyPatch.context() as failure:
+            failure.setattr(os, "replace", interrupt)
+            with pytest.raises(OSError, match="disk full"):
+                migrate_project_dir(root)
+        assert ((root / "project.json").read_bytes(), draft.read_bytes()) == original
+        assert visible_migration_report(root) is None
+        assert migrate_project_dir(root)
+        assert not migrate_project_dir(root)
+        assert not draft.exists()
+        project = json.loads((root / "project.json").read_bytes())
+        assert project["schema_version"] == 23
+        assert project["episodes"] == [{"episode": 1, "item_id_high_water": max(17, highest)}]
+        report = visible_migration_report(root)
+        assert report
+        assert [item.file for item in report.adjusted] == [draft.relative_to(root).as_posix()]
+
+
+def test_restoring_v22_episode_reports_only_its_discarded_plan(tmp_projects: Path):
+    root = _write_project(tmp_projects, "demo", {"schema_version": CURRENT_SCHEMA_VERSION, "episodes": []})
+    draft = "drafts/episode_2/script_plan_segments.json"
+    before = {"schema_version": 22, "episodes": [{"episode": 2, "script_file": "scripts/episode_2.json"}]}
+    record = project_trash.record_deletion(
+        root,
+        {"kind": "episode", "id": 2},
+        [],
+        snapshot=True,
+        before={"project.json": json.dumps(before).encode()},
+        archived_bytes={draft: b'{"segments": [{"segment_id":"E2S09"}]}', "source/episode_2.txt": b"text"},
+    )
+    project_trash.restore(root, record.id)
+    assert (root / "source/episode_2.txt").read_bytes() == b"text"
+    assert not (root / draft).exists()
+    assert json.loads((root / "project.json").read_bytes())["episodes"][0]["item_id_high_water"] == 9
+    report = visible_migration_report(root)
+    assert report
+    assert [item.file for item in report.adjusted] == [draft]

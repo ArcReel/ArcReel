@@ -3,7 +3,7 @@
 ArcReel 1.0.0 将项目结构兼容底线定在 ``v0.40.0``（``schema_version == 22``）：
 - ``schema_version < 22``（含缺失版本号）在写入任何文件前直接拒绝，提示先在 ``v0.40.0`` 中打开/导入并升级；
 - ``schema_version == 22`` 按需通过 :mod:`lib.project.history_activation` 激活逻辑版本历史并补完未完成的迁移报告；
-- 后续 ``v22 → v23`` 及更高版本的单跳迁移在此注册进 :data:`MIGRATORS`。
+- ``v22 → v23`` 一次提交全部领域的转换、报告和版本标记。
 """
 
 import json
@@ -15,10 +15,13 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lib.artifacts.formal_write import project_metadata_lock
 from lib.episode.episode_ledger import parse_positive_episode_num
 from lib.episode.episode_paths import episode_drafts_dir
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
+from lib.infra.json_io import atomic_write_json
 from lib.infra.path_safety import try_safe_join
+from lib.infra.project_write_journal import history_recovery_required
 from lib.project.history_activation import (
     activate_current_history,
     current_history_needs_activation,
@@ -33,15 +36,13 @@ from lib.project.project_migration_failure import (
     record_migration_failure,
 )
 from lib.project.project_migration_report import (
-    ArtifactBackfillOutcome,
-    MigrationAdjustment,
-    MigrationReport,
     build_migration_report,
     complete_migration_report,
     load_migration_report,
     merge_skipped,
     write_migration_report,
 )
+from lib.project.project_migrations import v22_to_v23
 from lib.project.project_migrations.backups import (
     ensure_versioned_backup,
     versioned_backup_candidates,
@@ -52,7 +53,6 @@ from lib.project.project_schema import (
     SQLITE_HISTORY_SCHEMA_VERSION,
     inspect_project_schema,
     parse_project_schema_version,
-    project_schema_uses_sqlite_history,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,21 +70,11 @@ _DRAFT_BACKUP_NAMES: tuple[str, ...] = (
     "step1_reference_units.invalid.json",
     "step1_reference_units.md",
     "step2_reference_script.invalid.json",
-    "script_plan_normalized_script.json",
-    "script_plan_normalized_script.invalid.json",
-    "script_plan_normalized_script.md",
-    "script_plan_segments.json",
-    "script_plan_segments.invalid.json",
-    "script_plan_segments.md",
-    "script_plan_reference_units.json",
-    "script_plan_reference_units.invalid.json",
-    "script_plan_reference_units.md",
+    *v22_to_v23.PLAN_FILES,
     "prompt_authoring_reference_script.invalid.json",
 )
 
-MIGRATORS: dict[int, Callable[[Path], ArtifactBackfillOutcome | None]] = {}
-_MIGRATORS_WITH_OWNED_BACKUP: frozenset[int] = frozenset()
-_MIGRATOR_PREFLIGHTS: dict[int, Callable[[Path], None]] = {}
+MIGRATORS: dict[int, Callable[[Path], v22_to_v23.Upgrade]] = {22: v22_to_v23.migrate}
 
 
 def _bound_script_sources(project_dir: Path) -> tuple[Path, ...]:
@@ -150,11 +140,6 @@ def _load_schema_version(project_dir: Path) -> int:
         return -1
 
 
-def _backup_project_json(project_dir: Path, from_version: int) -> None:
-    """同一起点版本、内容相同的 ``project.json`` 只留一份备份。"""
-    ensure_versioned_backup(project_dir / "project.json", from_version)
-
-
 def migrate_project_dir(
     project_dir: Path,
     *,
@@ -178,79 +163,45 @@ def migrate_project_dir(
         )
     assert status.version is not None
     version = status.version
-    if version == CURRENT_SCHEMA_VERSION:
+    if version == CURRENT_SCHEMA_VERSION and not history_recovery_required(project_dir):
         changed = False
-        if (
-            project_schema_uses_sqlite_history(version)
-            and not restoring_snapshot
-            and current_history_needs_activation(project_dir)
-        ):
+        if not restoring_snapshot and current_history_needs_activation(project_dir):
             changed = activate_current_history(project_dir)
         _finish_unfinished_report(project_dir)
         return changed
 
-    start_version = version
-    outcome: ArtifactBackfillOutcome | None = None
-    carried = load_migration_report(project_dir)
-    if carried is not None and not carried.complete:
-        start_version = min(start_version, carried.from_schema_version)
-        adjusted: list[MigrationAdjustment] = list(carried.adjusted)
-    else:
-        adjusted = []
-    try:
-        initial_version = version
-        while version < CURRENT_SCHEMA_VERSION:
-            preflight = _MIGRATOR_PREFLIGHTS.get(version)
-            if preflight:
-                preflight(project_dir)
-            if (
-                version == initial_version
-                and project_schema_uses_sqlite_history(version)
-                and not restoring_snapshot
-                and current_history_needs_activation(project_dir)
-            ):
-                activate_current_history(project_dir, record=adjusted)
-            if version not in _MIGRATORS_WITH_OWNED_BACKUP:
-                _backup_project_json(project_dir, version)
-            migrator = MIGRATORS.get(version)
-            if not migrator:
-                raise RuntimeError(f"no migrator from v{version}")
-            step_outcome = migrator(project_dir)
-            if step_outcome is not None:
-                if step_outcome.preserve_previous_skips:
-                    previous_report = load_migration_report(project_dir) if outcome is None else None
-                    previous_skips = (
-                        outcome.skipped
-                        if outcome is not None
-                        else (previous_report.skipped if previous_report is not None else ())
-                    )
-                    still_skipped = [skip for skip in previous_skips if skip.identity not in step_outcome.resolved]
-                    step_outcome = ArtifactBackfillOutcome(
-                        registered=step_outcome.registered,
-                        skipped=merge_skipped(still_skipped, step_outcome.skipped),
-                        resolved=step_outcome.resolved,
-                    )
-                outcome = step_outcome
-            version += 1
-        if outcome is not None or adjusted:
-            write_migration_report(
-                project_dir,
-                build_migration_report(
-                    outcome,
-                    previous=carried,
-                    from_schema_version=start_version,
-                    to_schema_version=CURRENT_SCHEMA_VERSION,
-                    adjusted=adjusted,
-                ),
-            )
+    # 激活历史库后才有项目写入日志。回收站的结构快照只改一次性暂存树，不激活历史库。
+    with project_metadata_lock(project_dir, journal=False):
+        if not restoring_snapshot and current_history_needs_activation(project_dir):
+            activate_current_history(project_dir)
         finish_history_upgrade(project_dir)
-    except BaseException:
-        finished = outcome if version >= CURRENT_SCHEMA_VERSION else None
-        if adjusted or finished is not None:
-            _record_unfinished_report(
-                project_dir, finished, adjusted, previous=carried, from_version=start_version, to_version=version
+        with project_metadata_lock(project_dir):
+            # 日志可能刚把已经写下的版本号回滚到了 v22，必须在恢复之后重读。
+            version = _load_schema_version(project_dir)
+            if version == CURRENT_SCHEMA_VERSION:
+                _finish_unfinished_report(project_dir)
+                return False
+            migrator = MIGRATORS.get(version)
+            if migrator is None:
+                raise RuntimeError(f"no migrator from v{version}")
+            project_file = project_dir / "project.json"
+            ensure_versioned_backup(project_file, version)
+            upgrade = migrator(project_dir)
+            previous = load_migration_report(project_dir)
+            report = build_migration_report(
+                None,
+                previous=previous if previous and not previous.acknowledged_at else None,
+                from_schema_version=version,
+                to_schema_version=CURRENT_SCHEMA_VERSION,
+                adjusted=upgrade.adjusted,
+                complete=False,
             )
-        raise
+            report.skipped = list(merge_skipped(report.skipped, upgrade.skipped))
+            write_migration_report(project_dir, report)
+            upgrade.project["schema_version"] = CURRENT_SCHEMA_VERSION
+            atomic_write_json(project_file, upgrade.project)
+            report.complete = True
+            write_migration_report(project_dir, report)
     return True
 
 
@@ -261,32 +212,6 @@ def _finish_unfinished_report(project_dir: Path) -> None:
         complete_migration_report(project_dir, to_schema_version=CURRENT_SCHEMA_VERSION)
     except OSError as exc:
         logger.warning("无法补写未完成的迁移报告：%s（%s）", project_dir, exc)
-
-
-def _record_unfinished_report(
-    project_dir: Path,
-    outcome: ArtifactBackfillOutcome | None,
-    adjusted: list[MigrationAdjustment],
-    *,
-    previous: MigrationReport | None,
-    from_version: int,
-    to_version: int,
-) -> None:
-    """链失败时留下已落盘的规整记录（链已走完时连同清单结果）；写不下只记日志，不盖过链本身的失败。"""
-    try:
-        write_migration_report(
-            project_dir,
-            build_migration_report(
-                outcome,
-                previous=previous,
-                from_schema_version=from_version,
-                to_schema_version=to_version,
-                adjusted=adjusted,
-                complete=False,
-            ),
-        )
-    except OSError as exc:
-        logger.warning("无法记下未完成迁移的规整记录：%s（%s）", project_dir, exc)
 
 
 def _append_error_log(project_dir: Path, tb: str) -> None:
@@ -355,7 +280,7 @@ def run_project_migrations(projects_dir: Path) -> MigrationSummary:
             assert status.version is not None
             version = status.version
             if version == CURRENT_SCHEMA_VERSION and not (
-                project_schema_uses_sqlite_history(version) and current_history_needs_activation(child)
+                history_recovery_required(child) or current_history_needs_activation(child)
             ):
                 clear_migration_failure(child)
                 _finish_unfinished_report(child)

@@ -2935,6 +2935,7 @@ export default {
   'migration_adjustment_episode_source_alias_preserved': '{{episode}}的旧命名原文 {{file}} 不再作为活动集文件，已另存为保留副本。',
   'migration_adjustment_episode_source_alias_preserved_unassigned': '未归属任何集的旧命名原文 {{file}} 不再作为活动集文件，已另存为保留副本。',
   'migration_adjustment_history_conflict_preserved': '已保留冲突的版本历史副本。',
+  'migration_adjustment_script_plan_discarded': '{{episode}}未确认的脚本规划草稿 {{file}} 已丢弃。',
   'migration_adjustment_retired_draft_trashed': '{{episode}}的旧隔离草稿 {{file}} 已移入项目回收站，可在 30 天内恢复。',
   'migration_adjustment_draft_name_conflict_resolved': '{{episode}}的脚本规划草稿有新旧两个文件名的两份，保留新的一份，旧的一份另存为备份。',
   'migration_adjustment_duplicate_episode_entry_removed': '{{episode}}在集列表里登记了两次，已去掉重复的一条；它的剧本 {{file}} 留在原处。',
