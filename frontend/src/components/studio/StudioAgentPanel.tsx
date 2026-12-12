@@ -54,7 +54,7 @@ function collectSubagents(turns: Turn[], draft: Turn | null): ContentBlock[] {
 
 /**
  * 新工作台的 Agent 面板。会话主体（消息流、提问、审批、输入框）与旧工作台共用 AgentConversation；
- * 这里只负责标题与开合、子会话导航，以及把画布选中项作为草稿引用附在消息前。
+ * 这里只负责标题与开合、子会话导航，以及把画布选中项作为草稿引用附在消息正文之后。
  * 占列时宽度来自列宽方案；视口 < 1180 时覆盖在侧栏右侧。打开与关闭由侧栏会话行经 openSession / closeAgent 驱动。
  */
 export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {

@@ -52,7 +52,6 @@ interface AgentComposerProps {
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
   /** 输入框上方的附加行，如工作台的草稿引用。 */
   top?: ReactNode;
-  /** 输入框是否有未发送文字，宿主据此冻结草稿引用。 */
   /** 草稿归属（项目 + 会话）；给出时文字存进 assistant store，换 key 时就地载入该会话的草稿。 */
   draftKey?: string;
 }
@@ -136,12 +135,14 @@ export function AgentComposer({
     removeImages,
     invalidatePendingTranscodes,
   } = useImageAttachments();
-  // 换会话时就地换成该会话的草稿，不重挂输入框：新会话首条发出后焦点仍留在输入框。附件不跟去别的会话。
+  // 换会话时就地换成该会话的草稿，不重挂输入框（附件区、斜杠菜单等状态跟着组件走）。
+  // 附件属于原会话：已完成的移除，转码中的作废，免得解码完成后落进新会话。
   const [shownDraftKey, setShownDraftKey] = useState(draftKey);
   if (draftKey !== shownDraftKey) {
     setShownDraftKey(draftKey);
     setText(draftKey ? (useAssistantStore.getState().composerDrafts[draftKey] ?? "") : "");
     if (images.length > 0) removeImages(images.map((image) => image.id));
+    invalidatePendingTranscodes();
   }
   const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.length > 0);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);

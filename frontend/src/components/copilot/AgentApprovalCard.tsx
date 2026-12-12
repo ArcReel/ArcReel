@@ -149,19 +149,23 @@ function GenerationScope({
         </span>
         <span className="font-medium text-foreground tabular-nums">{price}</span>
       </div>
+      {(units.length > 0 || skipReasons.length > 0) && (
+        // 全项目批量可能有几十个对象：明细在卡内滚动，金额与审批按钮始终留在可见处。
+        <div className="relative flex max-h-48 min-w-0 flex-col gap-1.5 overflow-y-auto overscroll-contain">
       {units.length > 0 && (
-        <ul className="flex flex-wrap gap-1" aria-label={t("agent_approval_targets_label")}>
+        <ul className="flex min-w-0 flex-wrap gap-1" aria-label={t("agent_approval_targets_label")}>
           {units.map(({ id, reason }) => {
             const missing = reason?.endsWith("_not_found") ?? false;
             const focus = missing ? null : targetFocus(request, id);
             const note = missing ? t("agent_approval_target_missing") : reason ? t("agent_approval_target_skipped") : null;
             return (
-              <li key={id}>
+              <li key={id} className="min-w-0 max-w-full">
                 {focus && onLocate ? (
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
+                    className="h-auto max-w-full whitespace-normal text-left break-all"
                     onClick={() => onLocate(focus)}
                     aria-label={t("agent_approval_locate", { id: label(id) })}
                   >
@@ -172,7 +176,7 @@ function GenerationScope({
                 ) : (
                   <span
                     className={cn(
-                      "inline-flex h-6 items-center gap-1 rounded-md border border-border px-2",
+                      "inline-flex min-h-6 max-w-full items-center gap-1 rounded-md border border-border px-2 break-all",
                       missing && "border-dashed text-muted-foreground line-through",
                     )}
                   >
@@ -188,9 +192,11 @@ function GenerationScope({
       {skipReasons.length > 0 && (
         <ul className="flex flex-col gap-0.5 text-muted-foreground">
           {skipReasons.map(({ id, text }) => (
-            <li key={id}>{t("agent_approval_skip_reason", { id, reason: text })}</li>
+            <li key={id} className="break-all">{t("agent_approval_skip_reason", { id, reason: text })}</li>
           ))}
         </ul>
+      )}
+        </div>
       )}
       <span className="text-muted-foreground">{t("agent_approval_estimate_note")}</span>
     </div>
