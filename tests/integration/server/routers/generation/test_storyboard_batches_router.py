@@ -275,3 +275,17 @@ async def test_asset_targets_are_unique_and_submit_rechecks_current_input(board_
     assert member["receipt"] == "blocked"
     assert member["problem"]["code"] == "asset_description_required"
     assert member["task"] is None
+
+
+async def test_asset_type_estimate_stays_within_that_category(board_client, board_projects):
+    board_projects.add_character(PROJECT, "Alice", "红衣")
+    board_projects.add_prop(PROJECT, "Lamp", "铜灯")
+    typed = (
+        await board_client.post(
+            f"{BASE}/estimate", json={"scope": "batch", "action": "asset", "asset_type": "character"}
+        )
+    ).json()
+    whole = (await board_client.post(f"{BASE}/estimate", json={"scope": "batch", "action": "asset"})).json()
+    assert typed["targets"] == [{"unit_id": "character/Alice"}]
+    assert typed["estimated_cost"] == {"CNY": pytest.approx(0.2)}
+    assert {row["unit_id"] for row in whole["targets"]} == {"character/Alice", "prop/Lamp"}
