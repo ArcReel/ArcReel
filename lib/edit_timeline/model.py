@@ -10,6 +10,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from lib.project.revision_store import AuthorKind, RevisionAuthor
+
 EDIT_TIMELINE_DOCUMENT_SCHEMA = 1
 
 MICROSECONDS_PER_SECOND = 1_000_000
@@ -168,16 +170,6 @@ class EditTimelineContent(_Frozen):
 def clip_number(clip_id: str) -> int:
     """片段编号里的序号：``c12`` / ``b3`` → 12 / 3。"""
     return int(clip_id[1:])
-
-
-type AuthorKind = Literal["creator", "arcreel_agent", "external_agent"]
-
-
-class RevisionAuthor(_Frozen):
-    """修订作者：创作者（Web）、ArcReel Agent 或外部 Agent。"""
-
-    kind: AuthorKind
-    user_id: str | None = None
 
 
 class TimelineRevision(_Frozen):
