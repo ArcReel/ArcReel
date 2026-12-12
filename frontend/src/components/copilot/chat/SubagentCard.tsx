@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { useArrivedFailures } from "./arrived-failures";
@@ -27,19 +27,11 @@ export function deriveDescription(block: ContentBlock): string {
   return fromInput || fromTask || fromPrompt;
 }
 
-type RenderSubBlock = (props: { block: ContentBlock; index: number; announce?: boolean }) => ReactNode;
+export function renderSubagent(block: ContentBlock, index: number) {
+  return <SubagentCard key={block.id ?? `block-${index}`} block={block} />;
+}
 
-const defaultRenderSubBlock: RenderSubBlock = ({ block, index, announce }) => (
-  <LeafContentBlockRenderer block={block} index={index} announce={announce} />
-);
-
-export function SubagentCard({
-  block,
-  renderBlock = defaultRenderSubBlock,
-}: {
-  block: ContentBlock;
-  renderBlock?: RenderSubBlock;
-}) {
+function SubagentCard({ block }: { block: ContentBlock }) {
   const { t } = useTranslation("dashboard");
   const sessionDone = useSessionDone();
   const status = deriveStatus(block, sessionDone);
@@ -75,7 +67,7 @@ export function SubagentCard({
   return (
     <WorkRow icon={SUBAGENT_ICON} name={t("subagent_card_label")} summary={summary} status={status}>
       {(subBlocks.length > 0 || conclusion) && (
-        <SubagentBody subBlocks={subBlocks} announced={announced} conclusion={conclusion} renderBlock={renderBlock} />
+        <SubagentBody subBlocks={subBlocks} announced={announced} conclusion={conclusion} />
       )}
     </WorkRow>
   );
@@ -86,17 +78,19 @@ export function SubagentBody({
   subBlocks,
   announced,
   conclusion,
-  renderBlock = defaultRenderSubBlock,
 }: {
   subBlocks: ContentBlock[];
   announced: ReadonlySet<ContentBlock>;
   conclusion: string;
-  renderBlock?: RenderSubBlock;
 }) {
   const { t } = useTranslation("dashboard");
   return (
     <>
-      {subBlocks.length > 0 && <SubTimeline blocks={subBlocks} announced={announced} renderBlock={renderBlock} />}
+      {subBlocks.length > 0 && (
+        <SubagentNavContext.Provider value={null}>
+          <SubTimeline blocks={subBlocks} announced={announced} />
+        </SubagentNavContext.Provider>
+      )}
       {conclusion && (
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="text-xs text-muted-foreground">{t("work_subagent_conclusion")}</p>
@@ -116,11 +110,9 @@ export function subagentConclusion(block: ContentBlock): string {
 function SubTimeline({
   blocks,
   announced,
-  renderBlock,
 }: {
   blocks: ContentBlock[];
   announced: ReadonlySet<ContentBlock>;
-  renderBlock: RenderSubBlock;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5 text-xs text-subtle-foreground">
@@ -129,7 +121,7 @@ function SubTimeline({
           <div key={items[0].index} className="flex min-w-0 flex-col">
             {items.map(({ block, index }) => (
               <div key={block.id ?? index} className="contents">
-                {renderBlock({ block, index, announce: announced.has(block) })}
+                <LeafContentBlockRenderer block={block} index={index} announce={announced.has(block)} renderSubagent={renderSubagent} />
               </div>
             ))}
           </div>
@@ -137,11 +129,12 @@ function SubTimeline({
           <TextBlock key={items[0].block.id ?? items[0].index} text={items[0].block.text} size="compact" />
         ) : (
           <div key={items[0].block.id ?? items[0].index} className="contents">
-            {renderBlock({
-              block: items[0].block,
-              index: items[0].index,
-              announce: announced.has(items[0].block),
-            })}
+            <LeafContentBlockRenderer
+              block={items[0].block}
+              index={items[0].index}
+              announce={announced.has(items[0].block)}
+              renderSubagent={renderSubagent}
+            />
           </div>
         ),
       )}

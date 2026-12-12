@@ -1,4 +1,4 @@
-import type { ContentBlock, Turn } from "@/types";
+import type { ContentBlock, TodoItem, Turn } from "@/types";
 import { composeAllTurns } from "./utils";
 
 
@@ -9,7 +9,7 @@ export interface DisplayItem {
 }
 
 /** 计划（TodoWrite）跟随消息流，只保留最新的一版；更早的版本整块不显示。 */
-export function isPlanBlock(block: ContentBlock): boolean {
+export function isPlanBlock(block: ContentBlock): block is ContentBlock & { input: { todos: TodoItem[] } } {
   return block.type === "tool_use" && block.name === "TodoWrite" && block.is_error !== true && Array.isArray(block.input?.todos);
 }
 
@@ -27,7 +27,7 @@ export function buildDisplayItems(turns: Turn[], draftTurn: Turn | null): Displa
   const items: DisplayItem[] = [];
   const all = composeAllTurns(turns, draftTurn);
   const plan = latestPlan(all);
-  const current = (block: ContentBlock) => !(block.type === "tool_use" && block.name === "TodoWrite" && block !== plan);
+  const current = (block: ContentBlock) => block === plan || !isPlanBlock(block);
   const visible = (block: ContentBlock) => isVisibleBlock(block) && current(block);
   all.forEach((composed, index) => {
     const streaming = composed === draftTurn;

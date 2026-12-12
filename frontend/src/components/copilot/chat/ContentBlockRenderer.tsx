@@ -1,6 +1,6 @@
 import type { ContentBlock } from "@/types";
 import { LeafContentBlockRenderer } from "./LeafContentBlockRenderer";
-import { SubagentCard } from "./SubagentCard";
+import { renderSubagent } from "./SubagentCard";
 
 interface ContentBlockRendererProps {
   block: ContentBlock;
@@ -16,13 +16,7 @@ export function ContentBlockRenderer({ block, index, streaming, announce }: Cont
       index={index}
       streaming={streaming}
       announce={announce}
-      renderSubagent={(subagentBlock, subagentIndex) => (
-        <SubagentCard
-          key={subagentBlock.id ?? `block-${subagentIndex}`}
-          block={subagentBlock}
-          renderBlock={(props) => <ContentBlockRenderer {...props} />}
-        />
-      )}
+      renderSubagent={renderSubagent}
     />
   );
 }

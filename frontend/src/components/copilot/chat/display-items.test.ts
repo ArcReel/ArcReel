@@ -14,6 +14,14 @@ const signedThinking: ContentBlock = { type: "thinking", thinking: "" };
 const interrupt: Turn = { type: "system", uuid: "sys-interrupt", content: [{ type: "interrupt_notice" }] };
 
 describe("buildDisplayItems", () => {
+  it("keeps a failed plan update alongside the last valid plan", () => {
+    const plan: ContentBlock = { type: "tool_use", name: "TodoWrite", input: { todos: [] } };
+    const latest = { ...plan, id: "latest" };
+    const failed = { ...plan, id: "failed", is_error: true, result: "write failed" };
+    const items = buildDisplayItems([assistant("a", [plan, latest, failed])], null);
+    expect(items[0].turn.content).toEqual([latest, failed]);
+  });
+
   it("merges consecutive assistant turns between two user messages into one round", () => {
     const toolUse: ContentBlock = { type: "tool_use", id: "tool-1", name: "Read", input: {} };
     const items = buildDisplayItems(

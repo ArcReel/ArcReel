@@ -21,6 +21,7 @@ import {
 import type { ContentBlock, EpisodeMeta, ItemLocation, TodoItem } from "@/types";
 import { episodeDisplayName, episodeItemLabel, type ProjectScripts } from "@/utils/episode-display";
 import { isLocatableItemId } from "@/utils/episode-item";
+import { isPlanBlock } from "./display-items";
 import { ARCREEL_TOOL_SUMMARIES } from "./arcreel-tool-summaries";
 import {
   SUMMARY_ENUM_KEYS,
@@ -34,7 +35,7 @@ export type { SummaryFormat, ToolInput };
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
 export function isWorkBlock(block: ContentBlock): boolean {
-  if (block.type === "tool_use" && block.name === "TodoWrite") return false;
+  if (isPlanBlock(block)) return false;
   return (
     block.type === "tool_use" ||
     block.type === "tool_result" ||
