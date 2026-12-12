@@ -11,6 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.add_column("batches", sa.Column("origin_input_command", sa.String()))
     op.create_table(
         "agent_session_inputs",
         sa.Column("id", sa.String(), primary_key=True),
@@ -26,10 +27,10 @@ def upgrade() -> None:
         sa.Column("revision", sa.Integer(), nullable=False),
         sa.Column("state", sa.String(), nullable=False),
         sa.Column("command_id", sa.String()),
-        sa.Column("batch_id", sa.String()),
         sa.UniqueConstraint("session_id", "client_key", name="uq_session_input_key"),
     )
 
 
 def downgrade() -> None:
     op.drop_table("agent_session_inputs")
+    op.drop_column("batches", "origin_input_command")

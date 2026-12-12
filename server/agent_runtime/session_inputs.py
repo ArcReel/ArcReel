@@ -1,6 +1,6 @@
 """Pending user inputs. The event log takes ownership after confirmed acceptance."""
 
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from sqlalchemy import delete, func, select, update
@@ -95,7 +95,7 @@ class SessionInputs:
                 .returning(SessionInput.command_id)
             )
 
-    async def settle(self, sid: str, command: str, state: str) -> None:
+    async def settle(self, sid: str, command: str, state: Literal["recorded", "queued", "accepted", "unknown"]) -> None:
         async with self._factory() as db, db.begin():
             if state == "recorded":
                 await db.execute(delete(SessionInput).filter_by(session_id=sid, command_id=command))
@@ -114,13 +114,17 @@ class SessionInputs:
             return list(await db.scalars(query))
 
     async def has_task_receipt(self, row: SessionInput) -> bool:
-        if not row.batch_id:
+        if not row.command_id:
             return False
         async with self._factory() as db:
             return bool(
                 await db.scalar(
                     select(BatchTask.task_id)
                     .join(GenerationBatch)
-                    .where(GenerationBatch.origin_session_id == row.session_id, BatchTask.batch_id == row.batch_id)
+                    .where(
+                        GenerationBatch.origin_session_id == row.session_id,
+                        GenerationBatch.origin_input_command == row.command_id,
+                    )
+                    .limit(1)
                 )
             )

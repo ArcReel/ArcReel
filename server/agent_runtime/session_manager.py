@@ -14,6 +14,7 @@ from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtoc
 from lib.agent.session_config import AgentSessionConfig
 from lib.billing.ledger import Ledger
 from lib.db import async_session_factory
+from lib.db.models.session import SessionInput
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRecord
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.data_root_layout import DataRootLayout
@@ -55,7 +56,7 @@ from server.agent_runtime.session_models import (
     default_driver_registry,
     make_session_channel,
 )
-from server.agent_runtime.session_queue_ops import SessionQueueOps
+from server.agent_runtime.session_queue_ops import DeliveryOutcome, SessionQueueOps
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.wakeup_delivery import (
     WAKEUP_CLIENT_KEY_PREFIX,
@@ -253,6 +254,10 @@ class SessionManager:
             "rev": managed.entry_pipeline.draft.rev,
         }
 
+    async def active_inputs(self, session_id: str) -> list[SessionInput]:
+        """Unknown deliveries remain visible for reconciliation but no longer hold the queue."""
+        return [row for row in await self.inputs.pending(session_id) if row.state != "unknown"]
+
     async def get_queued_messages_snapshot(self, session_id: str) -> list[dict[str, Any]]:
         return [payload(row) for row in await self.inputs.pending(session_id)]
 
@@ -429,7 +434,7 @@ class SessionManager:
 
     async def send_queued_message_now(
         self, meta: SessionMeta, message_id: str, revision: int | None, locale: str
-    ) -> str:
+    ) -> DeliveryOutcome | Literal["next"]:
         return await self._queue_ops.send_queued_message_now(meta, message_id, revision, locale)
 
     async def interrupt_session(self, session_id: str) -> SessionStatus:

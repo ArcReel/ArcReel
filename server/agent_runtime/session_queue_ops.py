@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+type DeliveryOutcome = Literal["sent", "queued", "unknown"]
+
 
 class SessionQueueOps:
     """Coordinate turn inputs, wakeups, queued message actions, approvals, questions, and interrupts."""
@@ -196,7 +198,7 @@ class SessionQueueOps:
                     except SQLAlchemyError, OSError:
                         logger.debug("persisting session title failed session_id=%s", session_id, exc_info=True)
 
-            if managed.status == "running" or managed.attention() or await self._host.inputs.pending(session_id):
+            if managed.status == "running" or managed.attention() or await self._host.active_inputs(session_id):
                 row = await self._host.inputs.enqueue(session_id, entry, client_key)
                 message = payload(row)
                 managed.channel.broadcast({"type": "queued_message", "op": "upsert", "message": message})
@@ -244,7 +246,7 @@ class SessionQueueOps:
             accepted = self._host._unrecorded_wakeups.get(session_id, {}).get(client_key)
             if accepted:
                 return InputReceipt(message_uuid=accepted.cli_uuid, accepted_by_engine=True)
-            if managed.status == "running" or managed.attention() or await self._host.inputs.pending(session_id):
+            if managed.status == "running" or managed.attention() or await self._host.active_inputs(session_id):
                 return InputReceipt(message_uuid="", accepted_by_engine=False)
 
             cli_uuid = str(uuid4())
@@ -314,12 +316,16 @@ class SessionQueueOps:
                     sid, row.entry, client_key=row.client_key
                 )
                 self._host.broadcast_external_entry(sid, recorded)
-            state = "recorded" if recorded and recorded.get("uuid") == row.id else "unknown"
+            state: Literal["recorded", "unknown"] = (
+                "recorded" if recorded and recorded.get("uuid") == row.id else "unknown"
+            )
             await self._host.inputs.settle(sid, row.command_id, state)
         if session_id:
             await self._host.publish_queue(session_id)
 
-    async def send_queued_message_now(self, meta: SessionMeta, mid: str, revision: int | None, locale: str) -> str:
+    async def send_queued_message_now(
+        self, meta: SessionMeta, mid: str, revision: int | None, locale: str
+    ) -> DeliveryOutcome | Literal["next"]:
         sid = meta.id
         row = next((item for item in await self._host.inputs.pending(sid) if item.id == mid), None)
         if row is None or row.state != "queued" or (revision is not None and row.revision != revision):
@@ -341,7 +347,7 @@ class SessionQueueOps:
         sid = managed.session_id
         if managed.status == "running" or managed.attention() or self._host.streams_stopped.is_set():
             return
-        rows = await self._host.inputs.pending(sid)
+        rows = await self._host.active_inputs(sid)
         if not rows or any(row.state != "queued" for row in rows):
             return
         try:
@@ -350,7 +356,7 @@ class SessionQueueOps:
             # An edit or deletion won the claim. Never send our stale snapshot.
             return
 
-    async def deliver(self, managed: ManagedSession, row: SessionInput, *, steer: bool) -> str:
+    async def deliver(self, managed: ManagedSession, row: SessionInput, *, steer: bool) -> DeliveryOutcome:
         sid = managed.session_id
         if self._host.sessions.get(sid) is not managed:
             raise QueuedMessageNotFoundError(row.id)
@@ -384,6 +390,9 @@ class SessionQueueOps:
             await self._host.publish_queue(sid)
             return "queued"
         except BaseException as exc:
+            if not steer:
+                # A later turn's tools cannot confirm this uncertain delivery.
+                managed.permissions.active_input_command = None
             await self._host.inputs.settle(sid, command, "unknown")
             await self._host.publish_queue(sid)
             if not isinstance(exc, Exception):

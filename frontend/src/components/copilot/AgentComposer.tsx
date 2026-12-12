@@ -21,7 +21,7 @@ import {
   useImageAttachments,
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
-import { useAssistantStore } from "@/stores/assistant-store";
+import { hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import type { AgentSessionConfigPatch, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
@@ -138,7 +138,8 @@ export function AgentComposer({
     if (images.length > 0) removeImages(images.map((image) => image.id));
     invalidatePendingTranscodes();
   }
-  const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.length > 0);
+  const showQueue = useAssistantStore((s) => s.queuedMessages.length > 0);
+  const hasQueuedMessages = useAssistantStore(hasActiveQueuedMessages);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
   const contextUsage = useAssistantStore((s) => s.contextUsage);
@@ -284,7 +285,7 @@ export function AgentComposer({
   }, [draftKey, text]);
 
   return (
-    <div hidden={hidden && !hasQueuedMessages} className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
+    <div hidden={hidden && !showQueue} className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
       <QueuedMessageTray
         onQueueAction={onQueueAction}
         questionPending={Boolean(hidden)}

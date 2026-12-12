@@ -73,6 +73,7 @@ class GenerationBatch(UserOwnedMixin, Base):
     )
     origin_session_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     origin_tool_call_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    origin_input_command: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

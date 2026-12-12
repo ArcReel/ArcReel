@@ -1,18 +1,32 @@
 import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from sqlalchemy import text
 
+from lib.db.base import DEFAULT_USER_ID
+from lib.db.repositories.task_repo import TaskRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
 from server.agent_runtime.wakeup_delivery import wakeup_client_key
 from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+from tests.invariant_profiles import io_property_settings
 
 
 @pytest.fixture
 async def conversation(tmp_path):
+    async with _conversation(tmp_path) as state:
+        yield state
+
+
+@asynccontextmanager
+async def _conversation(tmp_path):
     turns: asyncio.Queue[FakeTurnContext] = asyncio.Queue()
 
     async def manual_turn(ctx: FakeTurnContext) -> None:
@@ -209,3 +223,82 @@ async def test_pending_edits_survive_restart_and_only_the_claimed_revision_runs(
     finally:
         await restarted.shutdown()
         await engine.dispose()
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(receipts=st.lists(st.sampled_from(["a", "b", "other"]), unique=True))
+@example(receipts=["a"])
+@example(receipts=["other", "b"])
+async def test_overlapping_batches_confirm_only_the_command_with_a_task_member(receipts):
+    with TemporaryDirectory() as directory:
+        async with _conversation(Path(directory)) as state:
+            await _replay_receipts(state, receipts)
+
+
+async def _replay_receipts(state, receipts):
+    sid, first, service, driver, factory = state
+    manager = service.session_manager
+    driver.accept_inputs = False
+    await service.send_or_create("demo", "again", session_id=sid, client_key="again")
+    async with manager.stream_messages(sid) as stream:
+        finish_turn(first)
+        await wait_message(stream, "runtime_status", status="running")
+    command = first.handle.sent_messages[-1]["message_uuid"]
+
+    async with factory() as db:
+        repo = TaskRepository(db)
+
+        async def batch(bid, owner):
+            await repo.create_batch(
+                batch_id=bid,
+                project_name="demo",
+                operation="generate_assets",
+                requested={"requested": [{"unit_id": "hero"}]},
+                blocked=[],
+                source="session_mcp",
+                user_id=DEFAULT_USER_ID,
+                origin_session_id=sid,
+                origin_input_command=owner,
+            )
+
+        async def submit(bid):
+            return await repo.enqueue(
+                project_name="demo",
+                task_type="character",
+                media_type="image",
+                resource_id="hero",
+                source="session_mcp",
+                batch_id=bid,
+                batch_unit_id="hero",
+            )
+
+        await batch("old", first.message_uuid)
+        previous = await submit("old")
+        await batch("a", command)
+        await batch("b", command)
+        await manager.close_session(sid)
+        [pending] = await manager.get_queued_messages_snapshot(sid)
+        assert pending["state"] == "unknown"
+
+        confirmed = False
+        for bid in receipts:
+            if bid == "other":
+                await batch(bid, first.message_uuid)
+            reused = await submit(bid)
+            assert reused["task_id"] == previous["task_id"]
+            confirmed = confirmed or bid in ("a", "b")
+            await manager.reconcile_inputs(sid)
+            entry = await service.event_log_store.find_by_client_key(sid, "again")
+            if confirmed:
+                assert await manager.get_queued_messages_snapshot(sid) == []
+                assert entry["uuid"] == pending["id"]
+            else:
+                assert await manager.get_queued_messages_snapshot(sid) == [pending]
+                assert entry is None
+
+    await manager.reconcile_inputs(sid)
+    assert await manager.get_queued_messages_snapshot(sid) == ([] if confirmed else [pending])
+    entries = await service.event_log_store.list_after(sid)
+    assert sum(entry.get("uuid") == pending["id"] for entry in entries) == int(confirmed)
+    assert [m["content"] for handle in driver.handles for m in handle.sent_messages] == ["first", "again"]

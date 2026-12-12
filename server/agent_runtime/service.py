@@ -832,8 +832,7 @@ class AssistantService:
                 )
             meta = await self._ensure_session_config_initialized(meta)
             await self._require_session_connection_exists(meta)
-            queue = await self.session_manager.get_queued_messages_snapshot(session_id)
-            if any(item["state"] != "unknown" for item in queue):
+            if await self.session_manager.active_inputs(session_id):
                 raise QueuedMessagesPendingError(f"session {session_id} has queued messages")
 
             try:
@@ -1196,7 +1195,7 @@ class AssistantService:
             live_status = await self.session_manager.get_status(session_id) or meta.status
             if live_status == "running":
                 raise SessionBusyError(f"session {session_id} is running")
-            if await self.session_manager.get_queued_messages_snapshot(session_id):
+            if await self.session_manager.active_inputs(session_id):
                 raise SessionBusyError(f"session {session_id} has queued messages")
             if await self.session_manager.get_pending_questions_snapshot(session_id):
                 raise SessionBusyError(f"session {session_id} has pending questions")
