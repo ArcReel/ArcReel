@@ -112,7 +112,7 @@ for line in sys.stdin:
     elif method == "config/read":
         send({{"id": req_id, "result": {{"config": {{"mcp_servers": {{"arcreel": {{"enabled": True}}, "host_extra": {{"enabled": True}}}}}}}}}})
     elif method in ("thread/start", "thread/resume", "thread/fork"):
-        send({{"id": req_id, "result": {{"thread": {{"id": "codex-thread-1"}}}}}})
+        send({{"id": req_id, "result": {{"thread": {{"id": "codex-thread-1"}}, "approvalsReviewer": msg["params"].get("approvalsReviewer")}}}})
     elif method == "turn/start":
         send({{"id": req_id, "result": {{"turn": {{"id": "turn-1"}}}}}})
         send({{"method": "turn/started", "params": {{"turn": {{"id": "turn-1"}}}}}})
@@ -209,7 +209,7 @@ for line in sys.stdin:
             "id": "ui-apr-1",
             "method": "select",
             "title": "__ARCREEL_APPROVAL__:" + json.dumps({{"tool_name": "bash", "tool_call_id": "tc-1", "tool_input": {{"command": "echo hi"}}}}),
-            "options": ["allow_once", "allow_session", "allow_always", "deny"],
+            "options": ["allow_once", "allow_session", "deny"],
         }})
         apr_resp = json.loads(sys.stdin.readline())
         record["commands"].append(apr_resp)
@@ -280,8 +280,9 @@ def test_codex_independent_policy_mapping_and_fail_closed(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "reviewer"), [("full-access", "user"), ("auto", "auto_review")])
 async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode, reviewer
 ) -> None:
     monkeypatch.setenv("AUTH_PASSWORD", "super-secret-auth-pw")
     monkeypatch.setenv("DATABASE_URL", "postgresql://secret:pw@localhost/arcreel")
@@ -325,7 +326,7 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
         role="main",
         api_binding=binding,
         model="gpt-5.4",
-        permission_mode="full-access",
+        permission_mode=mode,
         mcp_url="http://127.0.0.1:18888/mcp",
         mcp_bearer_token="arcreel-sess-token-codex",
         on_approval=on_approval,
@@ -360,10 +361,13 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
     assert "sk-openai-responses-secret" not in " ".join(captured["args"])
     assert "arcreel-sess-token-codex" not in " ".join(captured["args"])
 
-    assert len(approvals) == 1
-    assert approvals[0].category == "mcp_elicitation"
+    for method in ("thread/start", "turn/start"):
+        params = next(item["params"] for item in captured["rpc"] if item.get("method") == method)
+        assert params["approvalsReviewer"] == reviewer
+    assert len(approvals) == (2 if mode == "auto" else 1)
+    assert approvals[-1].category == "mcp_elicitation"
     tool_approval_reply = next(r for r in captured["rpc"] if r.get("id") == 9000)
-    assert tool_approval_reply["result"] == {"action": "accept", "_meta": {"persist": "session"}}
+    assert tool_approval_reply["result"] == {"action": "accept"}
     assert len(questions) == 1
 
     probe = await driver.probe_auth(cli_path=str(fake_codex))

@@ -97,6 +97,7 @@ class SessionMeta(BaseModel):
     engine_thread_id: str | None = None
     account_ref: str | None = None
     permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    permission_fallback_reason: str | None = None
     archived_readonly: bool = False
     migration_status: str | None = None
     model: str | None = None
@@ -110,3 +111,29 @@ class SessionMeta(BaseModel):
     context_usage: ContextUsageSnapshot | None = None
     created_at: datetime
     updated_at: datetime
+
+    def config_payload(self) -> dict[str, Any]:
+        """Fields shared by initial SSE snapshots and driver renegotiation on resume."""
+        return self.model_dump(
+            mode="json",
+            include={
+                "source_kind",
+                "engine_kind",
+                "connection_id",
+                "provider_id",
+                "credential_type",
+                "credential_id",
+                "wire_protocol",
+                "model",
+                "reasoning_effort",
+                "permission_mode",
+                "permission_fallback_reason",
+                "connection_missing",
+                "account_changed",
+                "archived_readonly",
+                "capabilities",
+                "reasoning_efforts_known",
+                "allowed_reasoning_efforts",
+                "hide_reasoning_effort",
+            },
+        )

@@ -107,8 +107,6 @@ async def test_acp_driver_rejects_unsafe_project_executable_before_spawn(tmp_pat
         ("allow_once", [("always", "allow_always"), ("no", "reject_once")], None),
         ("allow_session", [("always", "allow_always"), ("no", "reject_once")], None),
         ("allow_once", [("once", "allow_once"), ("always", "allow_always")], "once"),
-        ("allow_always", [("once", "allow_once")], "once"),
-        ("allow_always", [("once", "allow_once"), ("always", "allow_always")], "always"),
         ("deny", [("always", "allow_always"), ("no", "reject_always")], "no"),
     ],
 )

@@ -380,12 +380,9 @@ export function createAssistantSessionActions(deps: {
     state.setError(null);
 
     try {
-      const result = await API.respondAssistantApproval(projectName, sessionId, approvalId, decision, feedback);
+      await API.respondAssistantApproval(projectName, sessionId, approvalId, decision, feedback);
       if (!operation.isCurrent()) return;
       stream.removeApproval(approvalId);
-      if (result.status === "rule_saved") {
-        useAppStore.getState().pushToast(t("agent_approval_rule_saved_after_cancel"), "info");
-      }
     } catch (err) {
       if (!operation.isCurrent() || store.getState().respondingApprovalId !== approvalId) return;
       store.getState().setRespondingApprovalId(null);

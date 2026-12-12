@@ -91,7 +91,7 @@ export function parsePermissionMode(raw: unknown): PermissionMode {
   if (typeof raw === "string" && (ALL_PERMISSION_MODES as readonly string[]).includes(raw)) {
     return raw as PermissionMode;
   }
-  return "full-access";
+  return "auto";
 }
 
 export function sessionMetaToConfig(meta: Record<string, unknown>): AgentSessionConfig {
@@ -117,6 +117,7 @@ export function sessionMetaToConfig(meta: Record<string, unknown>): AgentSession
     model: typeof meta.model === "string" && meta.model.trim() ? meta.model : null,
     reasoning_effort: parseReasoningEffort(meta.reasoning_effort),
     permission_mode: parsePermissionMode(meta.permission_mode),
+    permission_fallback_reason: typeof meta.permission_fallback_reason === "string" ? meta.permission_fallback_reason : null,
     connection_missing: Boolean(meta.connection_missing),
     account_changed: Boolean(meta.account_changed),
     archived_readonly: Boolean(meta.archived_readonly),
@@ -145,6 +146,7 @@ export function defaultsResponseToConfig(res: AgentSessionDefaultsResponse): Age
     model: res.model,
     reasoning_effort: res.reasoning_effort,
     permission_mode: parsePermissionMode(res.permission_mode),
+    permission_fallback_reason: res.permission_fallback_reason,
     connection_missing: false,
     account_changed: false,
     archived_readonly: false,
@@ -173,6 +175,7 @@ export function mergeSessionMetaWithConfig(
     model: next.model,
     reasoning_effort: next.reasoning_effort,
     permission_mode: next.permission_mode,
+    permission_fallback_reason: next.permission_fallback_reason,
     connection_missing: next.connection_missing,
     account_changed: next.account_changed,
     archived_readonly: next.archived_readonly,
@@ -192,7 +195,7 @@ export function buildDraftSessionConfigArg(draftConfig: AgentSessionConfig | nul
       !draftConfig.provider_id &&
       draftConfig.model === null &&
       draftConfig.reasoning_effort === null &&
-      draftConfig.permission_mode === "full-access")
+      draftConfig.permission_mode === "auto")
   ) {
     return undefined;
   }
@@ -204,7 +207,7 @@ export function buildDraftSessionConfigArg(draftConfig: AgentSessionConfig | nul
     ...(draftConfig.engine_kind ? { engine_kind: draftConfig.engine_kind } : {}),
     model: draftConfig.model,
     reasoning_effort: draftConfig.reasoning_effort,
-    permission_mode: draftConfig.permission_mode,
+    ...(draftConfig.permission_fallback_reason ? {} : { permission_mode: draftConfig.permission_mode }),
   };
 }
 
@@ -237,7 +240,7 @@ export function buildOptimisticNewSession(
     wire_protocol: draftConfig?.wire_protocol ?? null,
     model: draftConfig?.model ?? null,
     reasoning_effort: draftConfig?.reasoning_effort ?? null,
-    permission_mode: draftConfig?.permission_mode ?? "full-access",
+    permission_mode: draftConfig?.permission_mode ?? "auto",
     connection_missing: false,
     account_changed: false,
     archived_readonly: false,
@@ -268,7 +271,7 @@ export function buildOptimisticBranchSession(
     wire_protocol: origin?.wire_protocol ?? sessionConfig?.wire_protocol ?? null,
     model: origin?.model ?? sessionConfig?.model ?? null,
     reasoning_effort: origin?.reasoning_effort ?? sessionConfig?.reasoning_effort ?? null,
-    permission_mode: origin?.permission_mode ?? sessionConfig?.permission_mode ?? "full-access",
+    permission_mode: origin?.permission_mode ?? sessionConfig?.permission_mode ?? "auto",
     created_at: preserveCreatedAt ? (origin?.created_at ?? now) : now,
     updated_at: now,
   };
@@ -341,6 +344,8 @@ export function getPendingApprovalFromEvent(payload: Record<string, unknown>): P
   }
   return {
     approval_id: payload.approval_id,
+    delegated_session_id: typeof payload.delegated_session_id === "string" ? payload.delegated_session_id : null,
+    parent_tool_use_id: typeof payload.parent_tool_use_id === "string" ? payload.parent_tool_use_id : null,
     session_id: typeof payload.session_id === "string" ? payload.session_id : "",
     category: (typeof payload.category === "string" ? payload.category : "generic") as PendingApproval["category"],
     tool_name: payload.tool_name,

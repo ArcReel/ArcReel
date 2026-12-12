@@ -12,10 +12,12 @@ Covers:
 - Real loopback TCP listener + ultra-thin stdio-to-HTTP bridge.
 """
 
+import asyncio
 import logging
 import os
 import signal
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -31,13 +33,16 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.infra.logging_config import setup_logging
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.project.project_manager import ProjectManager
+from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
 from server.agent_runtime.delegation import (
     DELEGATE_TASK_TOOL_NAME,
     DelegatedExecutionOutcome,
     DelegatedSessionSpec,
     DelegatedTaskOrchestrator,
 )
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
 from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, EventLogStore
+from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator, WakeupDeliveryEnvelope
@@ -62,6 +67,8 @@ from server.mcp.session_mcp_stdio_bridge import (
 from server.services.runtime import Services
 from tests.factories import register_project_sources
 from tests.fakes import FakeConfigResolver, bind_session_factory
+from tests.integration.server.agent_runtime.test_multi_engine_runtime import _wait_idle
+from tests.integration.server.agent_runtime.test_session_delivery_consistency import wait_message
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -678,3 +685,205 @@ async def test_session_mcp_records_engine_tool_use_id_on_wakeup_delivery(
         assert deliveries[0].tool_call_id == expected
     else:
         assert deliveries[0].tool_call_id.startswith("call-")
+
+
+_MOVE = {"op": "move", "clip": "c1", "after": None}
+_EDIT = {"timeline": "tl-1", "summary": "move", "base_revision": 1, "operations": [_MOVE]}
+_MIXED = {**_EDIT, "operations": [_MOVE, {"op": "delete_bgm", "clip": "b1"}]}
+_GENERATE = {"type": "character", "names": ["A", "B"]}
+
+
+@pytest.fixture
+async def authorized_host(tmp_path):
+    from dataclasses import replace
+
+    from server.agent_toolset.toolset import AGENT_TOOLSET
+    from server.services.runtime import ToolOutcome, ToolProblem
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+
+    driver = FakeEngineDriver()
+    engine, factory, service, _, root = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    effects = []
+    projects = ProjectManager(root)
+    projects.create_project("work", content_mode="drama")
+    projects.create_project_metadata("work", "Work", "", "drama")
+
+    async def record(request, scope, caller, services):
+        effects.append(request)
+        return ToolOutcome(problem=ToolProblem("recorded", "Reached the test service"))
+
+    tools = {"get_project_content", "edit_timeline", "rename_timeline", "generate_assets"}
+    host = SessionMCPHost(
+        declarations=[replace(d, handler=record) for d in AGENT_TOOLSET if d.name in tools],
+        services_factory=lambda _: Services(projects=projects, capabilities=FakeConfigResolver()),
+    )
+    manager.configure_session_mcp(host.registry, lambda: "http://127.0.0.1/mcp")
+    host.set_orchestrator(
+        DelegatedTaskOrchestrator(
+            token_registry=host.registry,
+            mcp_url_provider=lambda: "http://127.0.0.1/mcp",
+            runner=DriverDelegatedSessionRunner(
+                drivers=manager.drivers, meta_store=service.meta_store, session_factory=factory
+            ),
+            session_factory=factory,
+        )
+    )
+    try:
+        yield service, driver, host, effects
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def _tools(host, spec):
+    async with (
+        await _connect_session_mcp(host, spec.mcp_bearer_token) as client,
+        Client(streamable_http_client(spec.mcp_url, http_client=client)) as session,
+    ):
+        yield session
+
+
+@pytest.mark.parametrize("engine", ["claude_code", "codex", "pi", "acp"])
+async def test_engine_permission_matrix(authorized_host, engine):
+    from server.agent_runtime.drivers.acp import negotiate_acp_capabilities
+    from server.agent_runtime.drivers.claude_code import CLAUDE_CODE_CAPABILITIES
+    from server.agent_runtime.drivers.codex import CODEX_CAPABILITIES
+    from server.agent_runtime.drivers.pi import PI_CAPABILITIES
+
+    service, driver, host, effects = authorized_host
+    manager = service.session_manager
+    driver.engine_kind = engine
+    manager.drivers.register(driver)
+    driver.capabilities = {
+        "claude_code": CLAUDE_CODE_CAPABILITIES,
+        "codex": CODEX_CAPABILITIES,
+        "pi": PI_CAPABILITIES,
+        "acp": negotiate_acp_capabilities({}, {"modes": {"availableModes": [{"id": "manual"}, {"id": "acceptEdits"}]}})[
+            0
+        ],
+    }[engine]
+    actions = [
+        ("get_project_content", {}, "read_only"),
+        ("edit_timeline", _EDIT, "edit"),
+        ("generate_assets", _GENERATE, "generate"),
+        ("edit_timeline", _MIXED, "destructive"),
+    ]
+    # Native auto engines elected to run all four calls. Pi must still ask about deletion.
+    for mode, allowed in [
+        ("approval-required", 1),
+        ("auto-accept-edits", 2),
+        ("auto", 3 if engine == "pi" else 4),
+        ("full-access", 4),
+    ]:
+        sid = await manager.send_new_session("work", "work", engine_kind=engine, permission_mode=mode)
+        fallback = engine == "acp" and mode in ("auto", "full-access")
+        meta = await service.get_session(sid)
+        assert meta.permission_mode == ("auto-accept-edits" if fallback else mode)
+        assert meta.engine_kind == engine
+        assert bool(meta.permission_fallback_reason) == fallback
+        async with (
+            asyncio.timeout(5),
+            host.run(),
+            _tools(host, driver.opened_specs[-1]) as session,
+            manager.stream_messages(sid) as stream,
+        ):
+            if mode == "auto":
+                # A native reviewer can also choose to ask. Static engines defer to tools/call.
+                callback = driver.opened_specs[-1].on_approval
+                decision = asyncio.create_task(
+                    callback(
+                        ApprovalRequest(
+                            approval_id="native",
+                            session_id=sid,
+                            category="mcp_elicitation",
+                            tool_name="mcp__arcreel__edit_timeline",
+                            tool_input=_MIXED,
+                        )
+                    )
+                )
+                if engine in ("claude_code", "codex"):
+                    prompt = (await wait_message(stream, "approval"))["approval"]
+                    assert prompt["category"] == "destructive"
+                    await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision="deny"))
+                    assert (await decision).decision == "deny"
+                else:
+                    assert (await decision).decision == "allow_once"
+            for index, (name, args, risk) in enumerate(actions):
+                effects.clear()
+                call = asyncio.create_task(session.call_tool(name, args))
+                if index >= (2 if fallback else allowed):
+                    prompt = (await wait_message(stream, "approval"))["approval"]
+                    assert prompt["category"] == risk
+                    await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision="deny"))
+                    assert (await call).structured_content["problem"]["code"] == "permission_denied"
+                    assert not effects
+                else:
+                    assert (await call).structured_content["problem"]["code"] == "recorded"
+                    assert len(effects) == 1
+        await manager.close_session(sid)
+
+
+async def test_session_grants_follow_request_risk_and_expire_on_tightening(authorized_host):
+    service, driver, host, _ = authorized_host
+    manager = service.session_manager
+    sid = await manager.send_new_session("work", "first", permission_mode="approval-required")
+    await _wait_idle(service, sid)
+    async with (
+        asyncio.timeout(5),
+        host.run(),
+        _tools(host, driver.opened_specs[-1]) as session,
+        manager.stream_messages(sid) as stream,
+    ):
+
+        async def respond(name, args, category, decision="deny"):
+            call = asyncio.create_task(session.call_tool(name, args))
+            prompt = (await wait_message(stream, "approval"))["approval"]
+            assert prompt["category"] == category
+            await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
+            await call
+
+        rename = {"timeline": "tl-1", "name": "new"}
+        await respond("edit_timeline", _EDIT, "edit", "allow_session")
+        assert (await session.call_tool("rename_timeline", rename)).structured_content["problem"]["code"] == "recorded"
+        await respond("edit_timeline", _MIXED, "destructive")
+        for mode in ("auto-accept-edits", "approval-required"):
+            await service.update_session_config("work", sid, permission_mode_provided=True, permission_mode=mode)
+        await respond("rename_timeline", rename, "edit")
+
+
+async def test_delegated_generation_needs_parent_approval_even_after_delegate_allowed_once(authorized_host):
+    service, driver, host, effects = authorized_host
+    manager = service.session_manager
+    sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits")
+    await _wait_idle(service, sid)
+
+    async def generate(ctx):
+        async with _tools(host, ctx.spec) as child:
+            result = await child.call_tool("generate_assets", _GENERATE)
+            ctx.emit({"type": "result", "result": result.structured_content["problem"]["code"]})
+
+    driver.turn_handler = generate
+    async with (
+        asyncio.timeout(5),
+        host.run(),
+        _tools(host, driver.opened_specs[-1]) as session,
+        manager.stream_messages(sid) as stream,
+    ):
+        call = asyncio.create_task(
+            session.call_tool(
+                "delegate_task", {"role": "general", "task": "generate", "mode": "wait"}, meta={"callId": "task-1"}
+            )
+        )
+        for decision in ("allow_once", "deny"):
+            prompt = (await wait_message(stream, "approval"))["approval"]
+            assert prompt["category"] == "generate"
+            assert prompt["session_id"] == sid
+            await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
+        result = (await call).structured_content["delegated_task"]
+        assert driver.opened_specs[-1].permission_mode == "auto-accept-edits"
+        assert prompt["delegated_session_id"] == result["delegated_session_id"]
+        assert prompt["parent_tool_use_id"] == "task-1"
+        assert result["summary"] == "permission_denied"
+        assert not effects

@@ -2,17 +2,14 @@ import asyncio
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.util import await_only
 
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
-from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineInputNotSentError
+from server.agent_runtime.driver import EngineInputNotSentError
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
 from server.agent_runtime.wakeup_delivery import wakeup_client_key
 from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
-from tests.unit.server.agent_runtime.cli_process_support import database_event
 
 
 @pytest.fixture
@@ -62,28 +59,6 @@ async def reject_user_writes(factory):
         "CREATE TRIGGER fail_user BEFORE INSERT ON agent_session_event_log WHEN NEW.entry_type = 'user' "
         "BEGIN SELECT RAISE(ABORT, 'rejected user entry'); END",
     )
-
-
-async def test_failed_permanent_approval_reaches_submitter_and_engine_and_prompts_again(conversation):
-    sid, first, service, _, factory = conversation
-    await change_db(
-        factory,
-        "CREATE TRIGGER fail_rule BEFORE INSERT ON system_setting WHEN NEW.key = 'agent_approval_always_rules' "
-        "BEGIN SELECT RAISE(ABORT, 'rejected rule'); END",
-    )
-    request = ApprovalRequest(approval_id="one", session_id=sid, category="command", tool_name="Bash")
-    async with service.session_manager.stream_messages(sid) as stream:
-        first_request = asyncio.create_task(first.request_approval(request))
-        await wait_message(stream, "approval")
-        with pytest.raises(IntegrityError, match="rejected rule"):
-            await service.respond_approval(sid, "one", ApprovalResolution(decision="allow_always"))
-        with pytest.raises(IntegrityError, match="rejected rule"):
-            await first_request
-        await wait_message(stream, "approval_resolved", decision="cancelled")
-        second = asyncio.create_task(first.request_approval(request.model_copy(update={"approval_id": "two"})))
-        assert (await wait_message(stream, "approval"))["approval"]["approval_id"] == "two"
-        await service.respond_approval(sid, "two", ApprovalResolution(decision="deny"))
-        assert (await second).decision == "deny"
 
 
 async def test_hot_switch_during_idle_usage_read_discards_old_snapshot(conversation):
@@ -274,35 +249,6 @@ async def test_confirmed_cancellation_at_disconnect_remains_available_for_resend
     resent = await service.resend_queued_message("demo", sid, queued["id"])
     assert resent["queued_message"]["state"] == "queued"
     assert [message["content"] for message in driver.handles[-1].sent_messages] == ["urgent"]
-
-
-async def test_committed_permanent_rule_is_reported_when_engine_cancels(conversation):
-    sid, first, service, _, factory = conversation
-    request = ApprovalRequest(approval_id="one", session_id=sid, category="command", tool_name="Bash")
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    def gate_commit(conn):
-        entered.set()
-        await_only(release.wait())
-
-    async with service.session_manager.stream_messages(sid) as stream, asyncio.timeout(5):
-        approval = asyncio.create_task(first.request_approval(request))
-        await wait_message(stream, "approval")
-        with database_event(factory.kw["bind"].sync_engine, "commit", gate_commit):
-            response = asyncio.create_task(
-                service.respond_approval(sid, "one", ApprovalResolution(decision="allow_always"))
-            )
-            try:
-                await entered.wait()
-                approval.cancel()
-                with pytest.raises(asyncio.CancelledError):
-                    await approval
-                await wait_message(stream, "approval_resolved", decision="cancelled")
-            finally:
-                release.set()
-            assert (await response)["status"] == "rule_saved"
-        following = await first.request_approval(request.model_copy(update={"approval_id": "two"}))
-        assert following.decision == "allow_once"
 
 
 async def test_fake_driver_cancel_returns_false_when_turn_starts_during_hook(tmp_path):

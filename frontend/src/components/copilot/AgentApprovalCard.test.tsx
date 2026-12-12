@@ -24,7 +24,7 @@ function makeApproval(overrides: Partial<PendingApproval> = {}): PendingApproval
 
 describe("AgentApprovalCard", () => {
 
-  it("emits allow_once, allow_session, allow_always, deny, and deny_with_feedback", () => {
+  it("emits allow_once, allow_session, deny, and deny_with_feedback", () => {
     const onRespond = vi.fn();
     render(<AgentApprovalCard pendingApproval={makeApproval()} responding={false} onRespond={onRespond} />);
 
@@ -33,9 +33,6 @@ describe("AgentApprovalCard", () => {
 
     fireEvent.click(screen.getByTestId("agent-approval-allow-session"));
     expect(onRespond).toHaveBeenLastCalledWith("apr-1", "allow_session", undefined);
-
-    fireEvent.click(screen.getByTestId("agent-approval-allow-always"));
-    expect(onRespond).toHaveBeenLastCalledWith("apr-1", "allow_always", undefined);
 
     fireEvent.click(screen.getByTestId("agent-approval-deny"));
     expect(onRespond).toHaveBeenLastCalledWith("apr-1", "deny", undefined);

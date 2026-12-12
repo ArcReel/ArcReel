@@ -142,16 +142,6 @@ export function AgentApprovalCard({
           size="xs"
           variant="outline"
           disabled={responding}
-          onClick={() => submit("allow_always")}
-          data-testid="agent-approval-allow-always"
-        >
-          {t("agent_approval_allow_always")}
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={responding}
           onClick={() => setFeedbackOpen((open) => !open)}
           data-testid="agent-approval-deny-feedback-toggle"
         >

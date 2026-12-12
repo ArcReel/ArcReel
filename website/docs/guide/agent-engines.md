@@ -30,7 +30,7 @@ ArcReel Agent 支持两类来源：
 
 > 统一供应商 API 密钥仅通过受控会话子进程环境或会话级临时配置注入，不会写入全局进程环境，也不会修改宿主机既有的 CLI 配置文件。
 
-同一项目下可并发运行绑定不同供应商凭证或智能体直连的多个会话。会话内空闲时可在对话栏切换同引擎下的供应商模型、直连、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `full-access`）；若需改用另一底层引擎，请新建会话。
+同一项目下可并发运行绑定不同供应商凭证或智能体直连的多个会话。会话内空闲时可在对话栏切换同引擎下的供应商模型、直连、推理强度与四级权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，默认 `auto`）；若需改用另一底层引擎，请新建会话。
 
 ### CLI 探测与托管安装 {#cli-lifecycle}
 

@@ -40,6 +40,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.script.source_loader import SourceLoader
+from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.delegation import (
     DELEGATE_TASK_RISK,
     DELEGATE_TASK_TOOL_NAME,
@@ -65,6 +66,7 @@ from server.agent_toolset.toolset import (
     SESSION_DENIED_UNSCOPED_TOOL_IDS,
     is_review_allowed,
     is_session_allowed,
+    tool_risk,
 )
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
 from server.mcp.tool_metadata import risk_description, tool_annotations, tool_description
@@ -92,6 +94,7 @@ class SessionMCPTokenGrant:
     data_root: Path
     user_id: str
     role: SessionRole
+    permissions: SessionPermissions
     parent_session_id: str | None = None
     parent_tool_call_id: str | None = None
     allowed_relay_servers: frozenset[str] = frozenset()
@@ -130,6 +133,7 @@ class SessionMCPTokenRegistry:
         role: SessionRole = "main",
         parent_session_id: str | None = None,
         parent_tool_call_id: str | None = None,
+        permissions: SessionPermissions | None = None,
         allowed_relay_servers: Iterable[str] = (),
     ) -> IssuedSessionToken:
         if not session_id.strip():
@@ -142,6 +146,7 @@ class SessionMCPTokenRegistry:
         digest = _hash_token(token)
         grant = SessionMCPTokenGrant(
             token_hash=digest,
+            permissions=permissions or SessionPermissions(),
             session_id=session_id,
             project_name=project_name,
             data_root=Path(data_root),
@@ -153,6 +158,8 @@ class SessionMCPTokenRegistry:
             created_at=time.monotonic(),
         )
         with self._lock:
+            if grant.permissions.parent:
+                grant.permissions.parent.children.add(session_id)
             self._by_hash[digest] = grant
             self._hashes_by_session.setdefault(session_id, set()).add(digest)
         return IssuedSessionToken(token=token, grant=grant)
@@ -172,6 +179,7 @@ class SessionMCPTokenRegistry:
             grant = self._by_hash.pop(digest, None)
             if grant is None:
                 return False
+            grant.permissions.close(grant.session_id)
             hashes = self._hashes_by_session.get(grant.session_id)
             if hashes is not None:
                 hashes.discard(digest)
@@ -186,13 +194,16 @@ class SessionMCPTokenRegistry:
                 return 0
             removed = 0
             for digest in hashes:
-                if self._by_hash.pop(digest, None) is not None:
+                if grant := self._by_hash.pop(digest, None):
+                    grant.permissions.close(grant.session_id)
                     removed += 1
             return removed
 
     def revoke_all(self) -> int:
         with self._lock:
             count = len(self._by_hash)
+            for grant in self._by_hash.values():
+                grant.permissions.close(grant.session_id)
             self._by_hash.clear()
             self._hashes_by_session.clear()
             return count
@@ -392,7 +403,13 @@ def build_session_mcp_server(
                 if isinstance(exc, ValidationError):
                     return _problem_call_result(invalid_request_problem(exc))
                 return _problem_call_result(ToolProblem("invalid_request", str(exc)))
-            outcome = await orchestrator.delegate(parsed, scope=scope, caller=caller)
+            if denial := await grant.permissions.authorize(
+                grant.session_id, tool_call_id, tool_name, arguments, DELEGATE_TASK_RISK
+            ):
+                return _problem_call_result(ToolProblem("permission_denied", denial))
+            outcome = await orchestrator.delegate(
+                parsed, scope=scope, caller=caller, parent_permissions=grant.permissions
+            )
             return _delegate_outcome_result(outcome)
 
         if tool_name in SESSION_DENIED_UNSCOPED_TOOL_IDS or (
@@ -420,6 +437,9 @@ def build_session_mcp_server(
                 )
             )
 
+        risk = tool_risk(tool_name, arguments) or declaration.risk
+        if denial := await grant.permissions.authorize(grant.session_id, tool_call_id, tool_name, arguments, risk):
+            return _problem_call_result(ToolProblem("permission_denied", denial))
         services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
         if isinstance(declaration, UnscopedToolDeclaration):
             outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)

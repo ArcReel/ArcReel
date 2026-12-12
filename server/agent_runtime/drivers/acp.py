@@ -30,7 +30,6 @@ from lib.agent.permissions import (
     PermissionMode,
     PermissionModeUnsupportedError,
     classify_tool_approval_category,
-    resolve_effective_permission_mode,
 )
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
@@ -203,7 +202,8 @@ def negotiate_acp_capabilities(
     )
 
     enforces_approval_required = True
-    supported_modes: list[PermissionMode] = list(PERMISSION_MODES)
+    supported_modes: list[PermissionMode] | None = None
+    native_auto = False
 
     perm_raw = (
         agent_caps.get("permissionCapabilities")
@@ -225,14 +225,10 @@ def negotiate_acp_capabilities(
         )
         if flag is False:
             enforces_approval_required = False
-        parsed_modes = _parse_supported_modes_list(
-            perm_raw.get("supportedPermissionModes") or perm_raw.get("supported_permission_modes")
-        )
-        if parsed_modes is not None:
-            supported_modes = parsed_modes
 
     for container in (
         agent_caps,
+        perm_raw if isinstance(perm_raw, dict) else {},
         meta,
         _extract_dict(meta, "arcreel"),
         _extract_dict(meta, "acp"),
@@ -249,8 +245,9 @@ def negotiate_acp_capabilities(
         )
         if flag is False:
             enforces_approval_required = False
+        native_auto |= _extract_bool(container, "nativeAuto", "native_auto") is True
         parsed_modes = _parse_supported_modes_list(
-            container.get("supportedPermissionModes") or container.get("supported_permission_modes")
+            container.get("supportedPermissionModes", container.get("supported_permission_modes"))
         )
         if parsed_modes is not None:
             supported_modes = parsed_modes
@@ -284,17 +281,24 @@ def negotiate_acp_capabilities(
                 if isinstance(opt, dict) and opt.get("id") == "model":
                     supports_set_model = True
 
-        if available_mode_ids is not None and _select_acp_mode_id("approval-required", available_mode_ids) is None:
-            enforces_approval_required = False
-
+    # ACP session modes are adapter-defined. A default or unknown mode cannot
+    # stand in for a more permissive one, and "auto" alone promises no classifier.
+    if supported_modes is None:
+        supported_modes = list(PERMISSION_MODES)
+    if session_result is not None and available_mode_ids is None:
+        # Without switchable modes only the current mode can be effective.
+        current = (current_mode_id or "manual",)
+        supported_modes = [mode for mode in supported_modes if _select_acp_mode_id(mode, current)]
+    if available_mode_ids is not None:
+        supported_modes = [mode for mode in supported_modes if _select_acp_mode_id(mode, available_mode_ids)]
     if not enforces_approval_required:
-        supported_modes = [mode for mode in supported_modes if mode != "approval-required"]
-    elif "approval-required" not in supported_modes:
-        enforces_approval_required = False
+        supported_modes = [mode for mode in supported_modes if mode == "full-access"]
+    enforces_approval_required = "approval-required" in supported_modes
 
     caps = EngineCapabilities(
         engine_kind="acp",
         supported_permission_modes=supported_modes,
+        native_auto=native_auto and "auto" in supported_modes,
         enforces_approval_required=enforces_approval_required,
         supports_input_receipt=True,
         supports_queue_withdrawal=False,
@@ -465,22 +469,22 @@ def _resolve_acp_launch_argv(
         if entry is not None:
             literal_args = list(entry.args)
 
-    if is_antigravity or spec.role == "review":
-        filtered = []
-        skip_dir_value = False
-        for arg in literal_args:
-            if skip_dir_value:
-                skip_dir_value = False
-                if not arg.startswith("--"):
-                    continue
-            flag, separator, _ = arg.partition("=")
-            if flag == "--dangerously-skip-permissions":
+    # Never bypass prompts at process launch, before session mode negotiation.
+    filtered = []
+    skip_dir_value = False
+    for arg in literal_args:
+        if skip_dir_value:
+            skip_dir_value = False
+            if not arg.startswith("--"):
                 continue
-            if is_antigravity and flag in {"--gemini-dir", "--gemini_dir"}:
-                skip_dir_value = not separator
-                continue
-            filtered.append(arg)
-        literal_args = filtered
+        flag, separator, _ = arg.partition("=")
+        if flag == "--dangerously-skip-permissions":
+            continue
+        if is_antigravity and flag in {"--gemini-dir", "--gemini_dir"}:
+            skip_dir_value = not separator
+            continue
+        filtered.append(arg)
+    literal_args = filtered
 
     if is_antigravity:
         owned_args = []
@@ -490,8 +494,6 @@ def _resolve_acp_launch_argv(
             owned_args.append("--process-per-session")
         if conn and conn.state_dir and conn.state_dir.strip():
             owned_args.extend(["--gemini-dir", conn.state_dir.strip()])
-        if spec.role != "review" and spec.permission_mode == "full-access":
-            owned_args.append("--dangerously-skip-permissions")
         boundary = literal_args.index("--") if "--" in literal_args else len(literal_args)
         literal_args[boundary:boundary] = owned_args
 
@@ -606,33 +608,6 @@ def _normalize_usage_dict(raw: Any) -> dict[str, int] | None:
     return usage
 
 
-def _infer_acp_permission_mode(mode_id: str | None) -> PermissionMode | None:
-    if not mode_id:
-        return None
-    normalized = mode_id.strip().lower()
-    if normalized in ("approval-required", "manual", "ask", "default", "plan", "approval_required", "interactive"):
-        return "approval-required"
-    if normalized in ("auto-accept-edits", "accept-edits", "acceptedits", "code"):
-        return "auto-accept-edits"
-    if normalized == "auto":
-        return "auto"
-    if normalized in ("full-access", "bypass", "bypasspermissions", "yolo"):
-        return "full-access"
-    return None
-
-
-def _remote_startup_permission_baseline(features: AcpNegotiatedFeatures) -> PermissionMode | None:
-    """以 agent 声明的当前模式（或无当前模式时可用模式集合的最宽松上界）作为启动收紧比较基线。"""
-    if features.current_mode_id is not None:
-        return _infer_acp_permission_mode(features.current_mode_id) or "full-access"
-    if features.available_mode_ids:
-        inferred: list[PermissionMode] = [
-            _infer_acp_permission_mode(mid) or "full-access" for mid in features.available_mode_ids
-        ]
-        return max(inferred, key=PERMISSION_MODES.index)
-    return None
-
-
 def _select_acp_mode_id(mode: PermissionMode, available_mode_ids: Sequence[str]) -> str | None:
     if not available_mode_ids:
         return None
@@ -647,9 +622,9 @@ def _select_acp_mode_id(mode: PermissionMode, available_mode_ids: Sequence[str])
             "approval_required",
             "interactive",
         ),
-        "auto-accept-edits": ("auto-accept-edits", "accept-edits", "acceptedits", "code", "default"),
-        "auto": ("auto", "default"),
-        "full-access": ("full-access", "bypass", "bypasspermissions", "yolo", "auto"),
+        "auto-accept-edits": ("auto-accept-edits", "accept-edits", "acceptedits"),
+        "auto": ("auto",),
+        "full-access": ("full-access", "bypass", "bypasspermissions", "yolo"),
     }
     for candidate in preferences[mode]:
         if candidate in by_lower:
@@ -685,7 +660,6 @@ def _select_permission_option_id(
     kind_preferences: dict[str, tuple[str, ...]] = {
         "allow_once": ("allow_once",),
         "allow_session": ("allow_once",),
-        "allow_always": ("allow_always", "allow_once"),
         "deny": ("reject_once", "reject_always"),
         "deny_with_feedback": ("reject_once", "reject_always"),
     }
@@ -868,7 +842,10 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             timeout_s=_RPC_INIT_TIMEOUT_S,
         )
         self._capabilities, self._features = negotiate_acp_capabilities(init_result)
-        self._effective_permission_mode = self._resolve_permission_mode(self._spec.permission_mode)
+        if self._spec.role != "review":
+            self._capabilities.resolve_permission_mode(self._spec.permission_mode)
+        else:
+            self._resolve_permission_mode(self._spec.permission_mode)
 
         mcp_servers = build_acp_mcp_servers(
             self._spec,
@@ -917,9 +894,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             self._engine_thread_id = sid.strip()
 
         self._capabilities, self._features = negotiate_acp_capabilities(init_result, session_result)
-        remote_baseline = _remote_startup_permission_baseline(self._features)
-        if remote_baseline is not None:
-            self._effective_permission_mode = remote_baseline
         await self.set_permission_mode(self._spec.permission_mode)
 
         acct_ref, _ = _derive_acp_account_ref(
@@ -1050,9 +1024,15 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     async def _handle_permission_request(self, params: dict[str, Any]) -> dict[str, Any]:
         raw_options = params.get("options")
         options = [opt for opt in raw_options if isinstance(opt, dict)] if isinstance(raw_options, list) else []
-        raw_tool_call = params.get("toolCall")
+        raw_tool_call = params.get("toolCall") or _extract_dict(params, "subject").get("toolCall")
         tool_call: dict[str, Any] = raw_tool_call if isinstance(raw_tool_call, dict) else {}
-        tool_name = str(tool_call.get("title") or tool_call.get("toolName") or tool_call.get("kind") or "tool")
+        tool_name = str(
+            tool_call.get("toolName")
+            or tool_call.get("name")
+            or tool_call.get("title")
+            or tool_call.get("kind")
+            or "tool"
+        )
         raw_input_obj = tool_call.get("rawInput")
         raw_input: dict[str, Any] = raw_input_obj if isinstance(raw_input_obj, dict) else {}
 
@@ -1062,7 +1042,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 options = [opt for opt in options if opt.get("kind") == "allow_once"]
             decision = "allow_once" if read_only else "deny"
         elif self._effective_permission_mode == "full-access":
-            decision = "allow_always"
+            decision = "allow_once"
         elif self._spec.on_approval is None:
             decision = "deny"
         else:
@@ -1419,34 +1399,30 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             and not self._capabilities.enforces_approval_required
         ):
             raise EngineConnectionError("ACP agent does not offer an enforceable approval-required mode")
-        return resolve_effective_permission_mode(
-            mode,
-            engine_kind="acp",
-            supported_modes=self._capabilities.supported_permission_modes,
-            enforces_approval_required=self._capabilities.enforces_approval_required,
-        )
+        try:
+            return self._capabilities.resolve_permission_mode(mode)
+        except PermissionModeUnsupportedError as exc:
+            raise EngineConnectionError(str(exc)) from exc
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
         effective = self._resolve_permission_mode(mode)
-        tightening = effective == "approval-required" or (
-            PERMISSION_MODES.index(effective) < PERMISSION_MODES.index(self._effective_permission_mode)
-        )
-        if self._engine_thread_id and self._features.available_mode_ids:
-            target_mode = _select_acp_mode_id(effective, self._features.available_mode_ids)
-            if target_mode is None and tightening:
+        available = self._features.available_mode_ids
+        while self._engine_thread_id and available:
+            target = _select_acp_mode_id(effective, available)
+            if not target:
                 raise EngineConnectionError(f"ACP agent exposes no session mode for {effective}")
-            if target_mode is not None:
-                try:
-                    await self._send_rpc(
-                        "session/set_mode",
-                        {"sessionId": self._engine_thread_id, "modeId": target_mode},
-                        timeout_s=_RPC_CONTROL_TIMEOUT_S,
-                    )
-                except Exception as exc:
-                    if tightening:
-                        raise EngineConnectionError(f"ACP agent failed to enter {effective} mode") from exc
-                    if not isinstance(exc, _AcpJsonRpcError):
-                        raise
+            try:
+                await self._send_rpc(
+                    "session/set_mode",
+                    {"sessionId": self._engine_thread_id, "modeId": target},
+                    timeout_s=_RPC_CONTROL_TIMEOUT_S,
+                )
+                break
+            except _AcpJsonRpcError as exc:
+                if effective == "approval-required":
+                    raise EngineConnectionError(f"ACP agent failed to enter {effective} mode") from exc
+                self._capabilities = self.capabilities.without_permission_mode(effective)
+                effective = self._resolve_permission_mode(mode)
         self._effective_permission_mode = effective
 
     async def get_context_usage(self) -> dict[str, Any] | None:

@@ -340,7 +340,7 @@ export const agentApi = {
     approvalId: string,
     decision: ApprovalDecision,
     feedback?: string | null
-  ): Promise<SuccessResponse & { status?: "accepted" | "rule_saved" }> {
+  ): Promise<SuccessResponse & { status?: "accepted" }> {
     return apiTransport.request(
       `${assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}/respond`,
       {
