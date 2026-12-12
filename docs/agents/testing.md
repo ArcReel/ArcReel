@@ -2,6 +2,12 @@
 
 启动器隔离、录制替身与高危域不变量契约见[测试规范](../standards/testing.md)。开发期间运行 `uv run python scripts/gate.py --changed [BASE]` 按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。仅全量后端与前端测试跨 worktree 争夺机器锁，静态检查与定向测试以单 worker 并行运行。
 
+## 判断是否需要补测
+
+用 [test-audit](../../.agents/skills/test-audit/SKILL.md) 核对现有用例能否保护本次新增或修改的行为。覆盖充分时，运行相关用例即可。审查时要求补测，应指出现有用例会漏掉的具体回归。
+
+在负责业务规则的层完整验证，其他层只验证各自的独立契约。仅输入和预期不同的场景优先扩展已有用例。若合并后难以看清操作步骤或定位失败，就分开写。
+
 ## 按任务选择验证入口
 
 | 任务或改动面 | 验证入口与盲区说明 |

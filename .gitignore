@@ -35,7 +35,8 @@ vertex_keys/
 !.env.example
 CLAUDE.local.md
 
-.codex/
+**/.codex/*
+!/.codex/config.toml
 
 frontend/node_modules/
 frontend/dist/

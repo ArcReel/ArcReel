@@ -9,7 +9,7 @@ paths:
   - "AGENTS.md"
   - "GLOSSARY.md"
   - "**/CLAUDE.md"
-  - ".claude/rules/**"
+  - ".agents/rules/**"
   - ".agents/skills/**/*.md"
   - "agent_runtime_profile/**/*.md"
 ---
