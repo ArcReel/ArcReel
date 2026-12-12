@@ -23,7 +23,6 @@ export default {
   "label.project_settings": "项目设置",
   "label.overview": "项目概览",
   "label.episode": "{{episode_name}}",
-  "label.script_plan": "{{episode_name}}的脚本规划",
 
   "entity.project": "项目",
   "entity.character": "角色",
@@ -35,9 +34,7 @@ export default {
   "entity.shot": "分镜",
   "entity.reference_unit": "视频单元",
   "entity.episode": "集",
-  "entity.script_plan": "脚本规划",
   "entity.overview": "项目概览",
-  "entity.draft": "脚本规划结果",
   "entity.grid": "多宫格分镜",
   "entity.task": "任务",
   "entity.fallback": "内容",

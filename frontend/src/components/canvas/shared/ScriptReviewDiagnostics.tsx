@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ArrowRight, Bot, CheckCircle2, Clock, Loader2, Lock, OctagonAlert, RotateCcw, Save } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, Lock, OctagonAlert, RotateCcw, Save } from "lucide-react";
 import { cn } from "cn";
 import type { DraftSoftViolation, ScriptReviewViolation } from "@/types";
 import {
@@ -36,7 +36,6 @@ interface ScriptReviewStatusHeaderProps {
   onConfirm: () => void;
   onRequestOverwrite: () => void;
   onReloadLatest: () => void;
-  onHandToAgent?: () => void;
   onOpenTimeline?: () => void;
   regenerateAction: ReactNode;
 }
@@ -109,14 +108,10 @@ function StatusHeaderSummary({
 function StatusHeaderBanner({
   confirmed,
   outdated,
-  hasBlocking,
-  dirty,
   busy,
   onReloadLatest,
 }: {
   outdated: boolean;
-  hasBlocking: boolean;
-  dirty: boolean;
   busy: boolean;
   onReloadLatest: () => void;
   confirmed: boolean;
@@ -149,9 +144,6 @@ function StatusHeaderBanner({
         </AlertDialog>
       </div>
     );
-  }
-  if (hasBlocking && dirty) {
-    return <p className="text-xs text-muted-foreground wrap-break-word">{t("review_dirty_agent_hint")}</p>;
   }
   return null;
 }
@@ -244,7 +236,6 @@ export function ScriptReviewStatusHeader({
   onConfirm,
   onRequestOverwrite,
   onReloadLatest,
-  onHandToAgent,
   onOpenTimeline,
   regenerateAction,
 }: ScriptReviewStatusHeaderProps) {
@@ -291,18 +282,6 @@ export function ScriptReviewStatusHeader({
             </Button>
           )}
           {regenerateAction}
-          {hasBlocking && onHandToAgent && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onHandToAgent}
-              disabled={busy || dirty}
-              title={dirty ? t("review_dirty_agent_hint") : undefined}
-            >
-              <Bot aria-hidden data-icon="inline-start" />
-              {t("review_hand_to_agent")}
-            </Button>
-          )}
           {!readOnly && dirty && (
             <Button variant="outline" size="sm" onClick={onSave} disabled={busy}>
               {saving ? (
@@ -332,8 +311,6 @@ export function ScriptReviewStatusHeader({
       <StatusHeaderBanner
         confirmed={confirmed}
         outdated={outdated}
-        hasBlocking={hasBlocking}
-        dirty={dirty}
         busy={busy}
         onReloadLatest={onReloadLatest}
       />

@@ -1,6 +1,3 @@
-import type { TFunction } from "i18next";
-import type { ScriptReviewViolation } from "@/types";
-
 export interface ReviewItemJump {
   index: number;
   label: string;
@@ -18,15 +15,4 @@ export function withUniqueKeys<T>(
     seen.set(raw, count);
     return { item, key: count === 1 ? raw : `${raw}#${String(count)}`, index };
   });
-}
-
-export function scriptPlanFixRequestText(
-  t: TFunction,
-  episodeRef: string,
-  blockingIssues: ScriptReviewViolation[],
-): string {
-  return [
-    t("dashboard:review_hand_to_agent_prefill_header", { episodeRef, count: blockingIssues.length }),
-    ...blockingIssues.map((issue, index) => `${index + 1}. ${issue.message}`),
-  ].join("\n");
 }

@@ -12,7 +12,7 @@ import {
   type RefreshProjectResult,
 } from "@/stores/projects-store";
 import { useCostStore } from "@/stores/cost-store";
-import { SCRIPT_PLAN_TASK_TYPES, useTasksStore } from "@/stores/tasks-store";
+import { useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
 import { errMsg } from "@/utils/async";
 import type {
@@ -36,21 +36,11 @@ const REFERENCE_ASSET_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = 
   "product",
 ]);
 
-const SCRIPT_PLAN_DEPENDENCY_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = new Set([
-  "character",
-  "scene",
-  "prop",
-  "product",
-  "project",
-]);
-
 const EPISODE_SCOPED_ENTITY_TYPES: ReadonlySet<ProjectChange["entity_type"]> = new Set([
   "segment",
   "drama_scene",
   "shot",
   "reference_unit",
-  "script_plan",
-  "draft",
   "grid",
 ]);
 
@@ -346,10 +336,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
           pending.snapshotReady = true;
           if (fingerprintChanged) {
             useItemLocationsStore.getState().invalidateEpisodes(projectName);
-            const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
-            for (const { episode } of episodes) {
-              pending.invalidationKeys.add(buildEntityRevisionKey("script_plan", `episode_${episode}`));
-            }
             pending.workspace = true;
             pending.scope = mergePendingScope(pending.scope, { projectWide: true, assets: true });
           }
@@ -365,10 +351,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
 
         useItemLocationsStore.getState().notifySnapshotReady(projectName, fingerprintChanged);
         if (fingerprintChanged) {
-          const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
-          invalidateEntities(
-            episodes.map(({ episode }) => buildEntityRevisionKey("script_plan", `episode_${episode}`)),
-          );
           void refreshProject({ projectWide: true, assets: true });
         } else if (hiddenSyncRef.current?.scope) {
           void refreshProject(hiddenSyncRef.current.scope);
@@ -432,55 +414,12 @@ export function useProjectEventsSSE(projectName?: string | null): void {
         const invalidationKeys = entityChanges.map((change) =>
           buildEntityRevisionKey(change.entity_type, change.entity_id),
         );
-        if (entityChanges.some((c) => SCRIPT_PLAN_DEPENDENCY_ENTITY_TYPES.has(c.entity_type))) {
-          const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
-          invalidationKeys.push(
-            ...episodes.map(({ episode }) => buildEntityRevisionKey("script_plan", `episode_${episode}`)),
-          );
-        }
-        for (const change of entityChanges) {
-          if (change.entity_type === "episode" && typeof change.episode === "number") {
-            invalidationKeys.push(buildEntityRevisionKey("script_plan", `episode_${change.episode}`));
-          }
-        }
-        const scriptPlanSuccessChanges = taskChanges.filter(
-          (c) => c.action === "task_succeeded" && SCRIPT_PLAN_TASK_TYPES.has(c.task_type ?? ""),
-        );
-        let scriptPlanRefreshScope: ProjectRefreshScope | null = null;
-        if (scriptPlanSuccessChanges.length > 0) {
-          const explicitEpisodes = scriptPlanSuccessChanges
-            .map((c) => c.episode)
-            .filter((ep): ep is number => typeof ep === "number");
-          if (explicitEpisodes.length === scriptPlanSuccessChanges.length) {
-            for (const ep of explicitEpisodes) {
-              invalidationKeys.push(buildEntityRevisionKey("script_plan", `episode_${ep}`));
-            }
-            scriptPlanRefreshScope = {
-              episodes: [...new Set(explicitEpisodes)],
-              assets: false,
-              projectWide: false,
-            };
-          } else {
-            const episodes = useProjectsStore.getState().currentProjectData?.episodes ?? [];
-            invalidationKeys.push(
-              ...episodes.map(({ episode }) => buildEntityRevisionKey("script_plan", `episode_${episode}`)),
-            );
-            scriptPlanRefreshScope =
-              episodes.length > 0
-                ? { episodes: episodes.map(({ episode }) => episode), assets: false, projectWide: false }
-                : { projectWide: true, assets: false };
-          }
-        }
 
         const hasReferenceUnitChange =
           entityChanges.some(
             (c) => c.entity_type === "reference_unit" || REFERENCE_ASSET_ENTITY_TYPES.has(c.entity_type),
           ) ||
-          taskChanges.some(
-            (c) =>
-              c.action === "task_succeeded" &&
-              (c.task_type === "reference_video" || c.task_type === "text_episode_script"),
-          );
+          taskChanges.some((c) => c.action === "task_succeeded" && c.task_type === "reference_video");
         const hasCompletionEvent = entityChanges.some((c) => COMPLETION_ACTIONS.has(c.action));
         const hasBilledVoiceSampleTerminal = taskChanges.some(
           (c) =>
@@ -494,11 +433,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
         const hasUsageRecord = payload.changes.some(isUsageRecordChange);
         const hasCostChange =
           hasCompletionEvent || hasBilledVoiceSampleTerminal || hasGridSplit || hasUsageRecord;
-        const entityRefreshScope = entityChanges.length > 0 ? deriveRefreshScope(entityChanges) : null;
-        const refreshScope =
-          entityRefreshScope && scriptPlanRefreshScope
-            ? mergePendingScope(entityRefreshScope, scriptPlanRefreshScope)
-            : (entityRefreshScope ?? scriptPlanRefreshScope);
+        const refreshScope = entityChanges.length > 0 ? deriveRefreshScope(entityChanges) : null;
 
         const groupedChanges = sortGroupedChanges(groupChangesByType(entityChanges));
 

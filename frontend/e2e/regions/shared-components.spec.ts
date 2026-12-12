@@ -239,14 +239,13 @@ defineRegionScenarios("共享组件：确认阻断项与新增资产", [
       const bar = reviewBar(page);
       await expect(bar.getByText("10 项确认阻断项")).toBeVisible();
       await expect(bar.getByRole("button", { name: "整集 · 2" })).toBeVisible();
-      await expect(bar.getByRole("button", { name: "交给 Agent 处理" })).toBeEnabled();
       await expect(bar.getByRole("button", { name: "确认脚本" })).toBeDisabled();
       await expect(page.getByText("本集缺少结尾钩子。")).toBeVisible();
       await expect(page.getByText("降级提示")).toBeVisible();
     },
   },
   {
-    name: "确认阻断项：空规划无条目时仍置顶展示整集阻断并支持交给 Agent 增量修复",
+    name: "确认阻断项：空规划无条目时仍置顶展示整集阻断",
     path: PLAN_PATH,
     api: EMPTY_PLAN_BLOCKING,
     ready: reviewBlockingReady,
@@ -257,9 +256,6 @@ defineRegionScenarios("共享组件：确认阻断项与新增资产", [
       await expect(bar.getByRole("button", { name: "整集 · 1" })).toBeVisible();
       await expect(bar.getByRole("button", { name: "确认脚本" })).toBeDisabled();
       await expect(page.getByText("脚本规划没有条目。添加至少一条后再确认。")).toBeVisible();
-      await bar.getByRole("button", { name: "交给 Agent 处理" }).click();
-      const composer = page.getByRole("combobox", { name: "Agent 输入" });
-      await expect(composer).toHaveValue(/patch_script_plan/);
     },
   },
   {

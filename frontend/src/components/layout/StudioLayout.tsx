@@ -20,7 +20,6 @@ import {
 import { GlobalHeader } from "./GlobalHeader";
 import { AssetSidebar } from "./AssetSidebar";
 import { TaskFailureListener } from "./TaskFailureListener";
-import { ScriptGenerationNoticeListener } from "./ScriptGenerationNoticeListener";
 import { WorkspaceResizeHandle } from "./WorkspaceResizeHandle";
 import {
   AGENT_PANEL_ID,
@@ -210,7 +209,6 @@ export function StudioLayout({ children }: StudioLayoutProps) {
   return (
     <div ref={shellRef} className="relative flex h-dvh flex-col overflow-hidden text-foreground">
       <TaskFailureListener projectName={sseProjectName} />
-      <ScriptGenerationNoticeListener />
       <GlobalHeader />
       <ResizablePanelGroup className="min-h-0 flex-1" onLayoutChanged={handleLayoutChanged}>
         <ResizablePanel

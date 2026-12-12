@@ -18,7 +18,6 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useScriptReviewDraft } from "@/hooks/useScriptReviewDraft";
 import { voidCall } from "@/utils/async";
 import { groupDraftViolations, groupSoftViolations } from "@/utils/draft-violations";
-import { prefillAssistant } from "@/components/shared/prefill-assistant";
 import { EpisodeDurationSummary } from "@/components/shared/EpisodeDurationSummary";
 import { ScriptPlanButton } from "@/components/canvas/shared/ScriptPlanButton";
 import { StartBlankScriptButton } from "@/components/canvas/shared/StartBlankScriptButton";
@@ -29,7 +28,7 @@ import {
   ReviewSoftViolationList,
   ScriptReviewStatusHeader,
 } from "@/components/canvas/shared/ScriptReviewDiagnostics";
-import { scriptPlanFixRequestText, withUniqueKeys } from "@/components/canvas/shared/script-review-diagnostics";
+import { withUniqueKeys } from "@/components/canvas/shared/script-review-diagnostics";
 import { ScriptOverwriteConfirmDialog } from "@/components/shared/ScriptOverwriteConfirmDialog";
 import { VideoModelUnresolvedNotice } from "@/components/shared/VideoModelUnresolvedNotice";
 import { useModelCapabilities, type DurationOutOfRangeReason } from "@/hooks/useModelCapabilities";
@@ -42,8 +41,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { sumItemDuration } from "@/utils/script-shape";
-import { useEpisodeLedger } from "@/hooks/useEpisodeLedger";
-import { episodeAgentRef } from "@/utils/episode-display";
 import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPositionBadge";
 import { UtteranceListEditor } from "./UtteranceListEditor";
 import { ReferencesSection } from "./ReferencesSection";
@@ -414,8 +411,6 @@ export function ScriptReviewGate({
   durationWarningReason,
 }: ScriptReviewGateProps) {
   const { t } = useTranslation("dashboard");
-  const episodeLedger = useEpisodeLedger();
-  const episodeRef = episodeAgentRef(episodeLedger, episode, t);
   const standaloneCapabilities = useModelCapabilities({
     projectName,
     enabled: videoModelUnresolved === undefined || durationOptions === undefined,
@@ -638,11 +633,6 @@ export function ScriptReviewGate({
         }}
         onRequestOverwrite={() => setOverwriteOpen(true)}
         onReloadLatest={reloadLatest}
-        onHandToAgent={
-          !confirmed && hasBlockingIssues
-            ? () => prefillAssistant(scriptPlanFixRequestText(t, episodeRef, blockingIssues))
-            : undefined
-        }
         onOpenTimeline={confirmed ? onOpenTimeline : undefined}
         regenerateAction={
           <>

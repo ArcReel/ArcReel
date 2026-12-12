@@ -109,7 +109,7 @@ describe("useScriptReviewDraft", () => {
     expect(result.current.dirty).toBe(true);
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
+      useCapabilitiesStore.getState().invalidate();
     });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     expect(result.current.draft?.scenes[0].utterances[0].text).toBe("我的本地编辑");
@@ -163,7 +163,7 @@ describe("useScriptReviewDraft", () => {
     await waitFor(() => expect(result.current.draft).not.toBeNull());
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
+      useCapabilitiesStore.getState().invalidate();
     });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 
@@ -212,7 +212,7 @@ describe("useScriptReviewDraft", () => {
       saving = result.current.save();
     });
     act(() => {
-      useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
+      useCapabilitiesStore.getState().invalidate();
     });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
 
@@ -235,7 +235,7 @@ describe("useScriptReviewDraft", () => {
     expect(save.mock.calls[1][3]).toBe("fp3");
   });
 
-  it("refreshes on script_plan invalidation, marks outdated when dirty, and preserves unsaved edits on 409 conflict", async () => {
+  it("marks the draft outdated and preserves unsaved edits on 409 conflict", async () => {
     const agentEdited = reviewState({ fingerprint: "fp2" });
     (agentEdited.content as DramaNormalizedScript).scenes[0].utterances[0].text = "agent 增量修改后的台词";
     const get = vi

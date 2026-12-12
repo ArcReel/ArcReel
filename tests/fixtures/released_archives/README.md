@@ -83,4 +83,4 @@
 
 | 样本 | 来源与用途 |
 | --- | --- |
-| `perf_before/` | 提交 `847b7e18d` 建立的重构前工作流与归档行为基线：`workflow-v2.zip` 为工作流基线，`current.zip` 与 `full.zip` 为导出归档基线（在 `tests/integration/lib/project/test_perf_before.py` 中以当前项目结构版本验证工作流快照与归档往返行为）。 |
+| `perf_before/` | 提交 `847b7e18d` 建立的重构前归档基线。`tests/integration/lib/project/test_perf_before.py` 按当前项目结构版本验证 `current.zip` 与 `full.zip` 的归档往返行为。 |

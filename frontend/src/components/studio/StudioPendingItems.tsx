@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight } from "lucide-react";
 import { projectsApi } from "@/api/projects";
+import { RequestErrorNotice } from "@/components/shared/RequestErrorNotice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -39,15 +40,20 @@ function rowKey(item: PendingItem) {
   return JSON.stringify([item.target, item.reason, item.action]);
 }
 
-function CanvasItems({ items }: { items: PendingItem[] }) {
+function CanvasItems({ items, scriptOnly }: { items: PendingItem[]; scriptOnly: boolean }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const key = `pending.gaps:${location.episode}`;
   const value = useStudioStore((s) => s.viewState[key]);
-  const hasShots = items.some((item) => item.shot_number);
+  const gaps = items.filter(({ target, stage, reason }) =>
+    "episode_id" in target && target.episode_id === location.episode &&
+    (stage === "script" || (!scriptOnly && (reason === "missing_video" || reason === "media_unavailable"))),
+  );
+  const hasShots = gaps.some((item) => item.shot_number);
   const filter = typeof value === "string" && hasShots ? value : "";
   const scroll = useStudioScrollMemory<HTMLDivElement>(key);
-  const visible = items.filter((item) => !filter || item.shot_number?.toLowerCase().includes(filter.trim().toLowerCase()));
+  if (!gaps.length) return null;
+  const visible = gaps.filter((item) => !filter || item.shot_number?.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
     <div className="flex min-h-0 flex-col gap-2" data-testid="studio-failure-canvas">
       {hasShots ? (
@@ -69,36 +75,32 @@ function CanvasItems({ items }: { items: PendingItem[] }) {
   );
 }
 
-function PendingList({ close, scriptOnly }: { close?: () => void; scriptOnly?: boolean }) {
+function PendingList(props: { close: () => void } | { scriptOnly: boolean }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
   const project = useStudioProject();
   const scripts = useProjectsStore((s) => s.currentScripts);
   const [attempt, retry] = useState(0);
-  const [items, setItems] = useState<PendingItem[] | "error" | null>(null);
+  const [items, setItems] = useState<PendingItem[] | { error: unknown } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     projectsApi.getPendingItems(location.project, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setItems(data.pending_items); },
-      () => { if (!controller.signal.aborted) setItems("error"); },
+      (error: unknown) => { if (!controller.signal.aborted) setItems({ error }); },
     );
     return () => controller.abort();
   }, [location.project, project, scripts, attempt]);
 
-  if (items === "error") return (
-    <div role="alert" className="flex items-center justify-between gap-2 text-sm">
-      {t("pending_error")}
-      <Button variant="outline" size="sm" onClick={() => retry(attempt + 1)}>{t("common:retry")}</Button>
-    </div>
+  if (!items) return "close" in props ? <p role="status">{t("common:loading")}</p> : null;
+  if ("error" in items) return (
+    <RequestErrorNotice
+      error={items.error}
+      summary={t("pending_error")}
+      action={{ label: t("common:retry"), onClick: () => retry(attempt + 1) }}
+    />
   );
-  if (!items) return close ? <p role="status">{t("common:loading")}</p> : null;
-  if (!close) {
-    const gaps = items.filter(({ target, stage, reason }) =>
-      "episode_id" in target && target.episode_id === location.episode &&
-      (stage === "script" || (!scriptOnly && (reason === "missing_video" || reason === "media_unavailable"))),
-    );
-    return gaps.length ? <CanvasItems items={gaps} /> : null;
-  }
+  if ("scriptOnly" in props) return <CanvasItems items={items} scriptOnly={props.scriptOnly} />;
+  const { close } = props;
   if (!items.length) return <p className="text-muted-foreground">{t("pending_empty")}</p>;
   return STUDIO_STAGES.map((stage) => {
     const group = items.filter((item) => item.stage === stage);

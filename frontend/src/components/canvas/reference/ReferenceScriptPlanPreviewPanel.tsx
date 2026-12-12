@@ -15,7 +15,6 @@ import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useScriptReviewDraft } from "@/hooks/useScriptReviewDraft";
 import { voidCall } from "@/utils/async";
 import { draftViolationMessage, groupDraftViolations, groupSoftViolations } from "@/utils/draft-violations";
-import { prefillAssistant } from "@/components/shared/prefill-assistant";
 import { sumItemDuration } from "@/utils/script-shape";
 import { EpisodeDurationSummary } from "@/components/shared/EpisodeDurationSummary";
 import { ScriptOverwriteConfirmDialog } from "@/components/shared/ScriptOverwriteConfirmDialog";
@@ -32,13 +31,11 @@ import {
   ReviewSoftViolationList,
   ScriptReviewStatusHeader,
 } from "@/components/canvas/shared/ScriptReviewDiagnostics";
-import { scriptPlanFixRequestText, withUniqueKeys } from "@/components/canvas/shared/script-review-diagnostics";
+import { withUniqueKeys } from "@/components/canvas/shared/script-review-diagnostics";
 import { ScriptHighlight } from "@/components/shared/ScriptHighlight";
 import { toScriptLines, type MentionLookup } from "@/hooks/useUnitPromptHighlight";
 import { dialogueSpeakers, extractMentions, normalizeAssetName } from "@/utils/reference-mentions";
 import { NewAssetsSection, type NewAssetEntryRefs } from "@/components/canvas/shared/NewAssetsSection";
-import { useEpisodeLedger } from "@/hooks/useEpisodeLedger";
-import { episodeAgentRef } from "@/utils/episode-display";
 import { ItemPositionBadge } from "@/components/shared/episode-item/ItemPositionBadge";
 import { tierProblemText } from "./unit-tier-problem";
 import { ReferenceSplitAlert } from "./ReferenceSplitAlert";
@@ -352,8 +349,6 @@ export function ReferenceScriptPlanPreviewPanel({
   onOpenTimeline,
 }: ReferenceScriptPlanPreviewPanelProps) {
   const { t } = useTranslation("dashboard");
-  const episodeLedger = useEpisodeLedger();
-  const episodeRef = episodeAgentRef(episodeLedger, episode, t);
   const standaloneCapabilities = useModelCapabilities({
     projectName,
     enabled: videoModelUnresolved === undefined || planningDurations === undefined,
@@ -569,11 +564,6 @@ export function ReferenceScriptPlanPreviewPanel({
         }}
         onRequestOverwrite={() => setOverwriteOpen(true)}
         onReloadLatest={reloadLatest}
-        onHandToAgent={
-          !confirmed && hasBlockingIssues
-            ? () => prefillAssistant(scriptPlanFixRequestText(t, episodeRef, blockingIssues))
-            : undefined
-        }
         onOpenTimeline={confirmed ? onOpenTimeline : undefined}
         regenerateAction={
           <>

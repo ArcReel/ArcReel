@@ -18,19 +18,22 @@ function diagnosticText(error: unknown): string | null {
 
 export function RequestErrorNotice({
   error,
+  summary,
   action,
   className,
 }: {
   error: unknown;
+  summary?: string;
   action?: { label: string; onClick: () => void };
   className?: string;
 }) {
   const { t } = useTranslation("common");
-  const detail = diagnosticText(error);
+  const message = errMsg(error);
+  const detail = diagnosticText(error) ?? (summary && summary !== message ? message : null);
   return (
     <div role="alert" className={cn("flex flex-col gap-1 text-sm text-warn", className)}>
       <div className="flex items-center gap-3">
-        <span className="min-w-0 flex-1 wrap-break-word">{errMsg(error)}</span>
+        <span className="min-w-0 flex-1 wrap-break-word">{summary ?? message}</span>
         {action && (
           <Button variant="outline" size="sm" onClick={action.onClick}>
             {action.label}
