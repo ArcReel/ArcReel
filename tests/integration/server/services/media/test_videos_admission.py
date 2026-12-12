@@ -1,5 +1,6 @@
 """视频准入、逐目标提交和调用方隔离。"""
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -14,6 +15,7 @@ from tests.integration.server.agent_tool_support import (
     fake_reference_projection,
     reference_video_script,
     run_generate_videos,
+    session_mcp_client,
     use_reference_route,
 )
 
@@ -109,6 +111,22 @@ def _enqueue_reference_video_as_web(fake_ctx: ToolHarness) -> Any:
         script_file=_WEB_SCRIPT_FILE,
         provider_id="fake",
     )
+
+
+async def test_submit_generation_waiting_for_duration_confirmation_is_not_an_error(idle_fake_ctx, monkeypatch):
+    ctx = idle_fake_ctx
+    use_reference_route(ctx)
+    ctx.pm.script_payload = reference_video_script()
+    use_reference_projection(monkeypatch, fake_reference_projection(slot_for=lambda *_: SimpleNamespace(seconds=8)))
+    async with session_mcp_client(
+        project_name=ctx.project_name, data_root=ctx.data_root, services_factory=lambda _: ctx.services
+    ) as session:
+        pending = await session.call_tool(
+            "submit_generation", {"scope": "single", "action": "video", "episode_id": 1, "unit_ids": ["E1U1"]}
+        )
+    assert not pending.is_error
+    assert pending.structured_content["batch_admission"]["decision"] == "confirmation_required"
+    assert pending.structured_content["generation_batch"]["members"][0]["task_id"] is None
 
 
 async def test_web_route_enqueue_dedupes_to_the_task_the_agent_tool_already_queued(
