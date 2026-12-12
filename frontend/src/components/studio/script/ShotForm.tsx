@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
 import { useStudio } from "../studio-context";
-import { shapes, type Kind, type Line, type Shot } from "./content";
+import { shapes, shotAssetFields, type Kind, type Line, type Shot } from "./content";
 
 interface Props {
   kind: Kind;
@@ -49,7 +49,6 @@ export function ShotForm({ kind, value, patch, split }: Props) {
       controller.abort();
     };
   }, [id, kind, location.project, value]);
-  const fields = cast ? [cast, "scenes", "props", ...(kind === "shots" ? ["products_in_shot"] : [])] : [];
   return (
     <div className="@container space-y-4 text-sm">
       <label className="grid gap-1.5 font-medium">
@@ -140,9 +139,9 @@ export function ShotForm({ kind, value, patch, split }: Props) {
       </p>
       {cast && (
         <div className="grid gap-3 @sm:grid-cols-2">
-          {fields.map((field) => (
+          {shotAssetFields(kind).map(({ key: field, label }) => (
             <label key={field} className="grid min-w-0 gap-1">
-              {t(`script_${field.startsWith("characters_") ? "characters" : field}`)}
+              {t(label)}
               <Input
                 defaultValue={(value[field] as string[] | undefined)?.join(", ") ?? ""}
                 placeholder={t("script_names")}

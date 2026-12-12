@@ -24,6 +24,17 @@ export const shapes = {
   video_units: { id: "unit_id", body: "text", cast: null },
 } as const;
 
+export function shotAssetFields(kind: Kind) {
+  const { cast } = shapes[kind];
+  if (!cast) return [];
+  return [
+    { key: cast, label: "script_characters" },
+    { key: "scenes", label: "script_scenes" },
+    { key: "props", label: "script_props" },
+    ...(kind === "shots" ? [{ key: "products_in_shot", label: "script_products_in_shot" }] : []),
+  ];
+}
+
 export function kindOf(project: ProjectData, script?: EpisodeScript): Kind {
   if (script && "video_units" in script) return "video_units";
   if (script) return "segments" in script ? "segments" : "shots" in script ? "shots" : "scenes";

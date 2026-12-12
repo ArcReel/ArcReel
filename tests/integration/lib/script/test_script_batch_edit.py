@@ -5,6 +5,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from lib.artifacts.artifact_manifest import (
     MANIFEST_FILENAME,
@@ -25,6 +27,7 @@ from lib.script.script_batch_edit import (
     ScriptBatchEditor,
     script_revision,
 )
+from tests.invariant_profiles import io_property_settings
 
 
 def _segment(segment_id: str, *, text: str = "风吹过旷野。") -> dict[str, Any]:
@@ -52,6 +55,10 @@ def _script() -> dict[str, Any]:
 
 @pytest.fixture
 def editor(tmp_path: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
+    return _make_editor(tmp_path)
+
+
+def _make_editor(tmp_path: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
     pm = ProjectManager(str(tmp_path))
     pm.create_project("demo", content_mode="narration")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -649,31 +656,58 @@ def test_later_operations_in_the_batch_address_the_issued_id(
     ]
 
 
-def test_undo_generation_keeps_interleaved_edits_and_rejects_partial_undo(editor):
-    pm, service, path = editor
-    store = RevisionStore(path, "script", "1")
+@pytest.mark.invariant
+@io_property_settings()
+@given(
+    writes=st.lists(st.sampled_from(["E1S01", "E1S02", "E1S03"]), max_size=5),
+    contested=st.sampled_from(["E1S01", "E1S03"]),
+    revert=st.booleans(),
+)
+@example(writes=["E1S01"], contested="E1S01", revert=False)
+@example(writes=[], contested="E1S03", revert=True)
+def test_undo_generation_keeps_interleaved_edits_and_rejects_partial_undo(writes, contested, revert):
+    with TemporaryDirectory() as directory:
+        pm, service, path = _make_editor(Path(directory))
+        store = RevisionStore(path, "script", "1")
 
-    def edit(item, text, group=None):
-        result = service.execute(
-            "demo", _command(pm, [{"op": "update", "id": item, "fields": {"novel_text": text}}]), generation_id=group
-        )
-        assert result.success
-        return result.revision
+        def update(item, text):
+            return {"op": "update", "id": item, "fields": {"novel_text": text}}
 
-    first = edit("E1S01", "初稿", "run")
-    edit("E1S02", "手改")
-    edit("E1S01", "续写", "run")
-    last = edit("E1S03", "结尾", "run")
-    undo = [{"op": "undo_generation", "revision": last}]
-    store.pin(first, "render")
-    assert service.execute("demo", _command(pm, undo)).success
-    saved = pm.load_script("demo", "episode_1.json")
-    assert [s["novel_text"] for s in saved["segments"]] == ["风吹过旷野。", "手改", "风吹过旷野。"]
-    assert store.read(first).task_ids == {"render"}
-    store.release(first, "render")
-    edit("E1S01", "开始", "retry")
-    latest = edit("E1S03", "结束", "retry")
-    current = edit("E1S01", "已改")
-    rejected = service.execute("demo", _command(pm, [{"op": "undo_generation", "revision": latest}]))
-    assert rejected.problems[0].code == "revision_conflict"
-    assert store.history()[-1].number == current
+        def edit(item, text, group=None):
+            result = service.execute("demo", _command(pm, [update(item, text)]), generation_id=group)
+            assert result.success
+            return result.revision
+
+        manual = "手改"
+        pending = _command(pm, [update("E1S02", manual)])
+        first = edit("E1S01", "初稿", "run")
+        assert service.execute("demo", pending).success
+        for i, item in enumerate(writes):
+            if item == "E1S02":
+                manual = f"手改 {i}"
+                edit(item, manual)
+            else:
+                edit(item, f"续写 {i}", "run")
+        last = edit("E1S03", "结尾", "run")
+        store.pin(first, "render")
+        undone = service.execute("demo", _command(pm, [{"op": "undo_generation", "revision": last}]))
+        assert undone.success
+        assert undone.revision > last
+        saved = pm.load_script("demo", "episode_1.json")
+        assert [s["novel_text"] for s in saved["segments"]] == ["风吹过旷野。", manual, "风吹过旷野。"]
+        assert store.read(first).task_ids == {"render"}
+        store.release(first, "render")
+
+        edit("E1S01", "开始", "retry")
+        latest = edit("E1S03", "结束", "retry")
+        stale = _command(pm, [update("E1S02", "不可落盘"), update(contested, "过期")])
+        current = edit(contested, "已改")
+        if revert:
+            current = edit(contested, "开始" if contested == "E1S01" else "结束")
+        before = pm.load_script("demo", "episode_1.json")
+        undo = _command(pm, [{"op": "undo_generation", "revision": latest}])
+        for command in (stale, undo):
+            rejected = service.execute("demo", command)
+            assert rejected.problems[0].code == "revision_conflict"
+            assert rejected.revision == store.history()[-1].number == current
+            assert pm.load_script("demo", "episode_1.json") == before

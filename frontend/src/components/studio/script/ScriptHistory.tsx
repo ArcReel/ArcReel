@@ -4,7 +4,7 @@ import { episodesApi } from "@/api/episodes";
 import type { EpisodeScriptSnapshot, ScriptEditOperation, ScriptRevision } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { useStudio } from "../studio-context";
-import { identity, rows, textFor, type Kind, type Shot } from "./content";
+import { identity, rows, shotAssetFields, textFor, type Kind, type Shot } from "./content";
 
 type History = EpisodeScriptSnapshot & { history: ScriptRevision[] };
 type Props = {
@@ -16,24 +16,16 @@ type Props = {
 export function ShotSummary({ kind, shot }: { kind: Kind; shot?: Shot }) {
   const { t } = useTranslation("dashboard");
   if (!shot) return <span className="text-muted-foreground">—</span>;
-  const fields = [
-    "characters_in_scene",
-    "characters_in_segment",
-    "characters_in_shot",
-    "scenes",
-    "props",
-    "products_in_shot",
-  ];
   return (
     <div className="min-w-0 space-y-2 whitespace-pre-wrap wrap-anywhere text-sm">
       <strong>
         {identity(shot, kind)} · {shot.duration_seconds ?? "—"} s
       </strong>
       <p>{textFor(shot, kind)}</p>
-      {fields.map((key) =>
+      {shotAssetFields(kind).map(({ key, label }) =>
         Array.isArray(shot[key]) && shot[key].length > 0 ? (
           <p key={key}>
-            {t(`script_${key.startsWith("characters_") ? "characters" : key}`)} · {shot[key].join(", ")}
+            {t(label)} · {shot[key].join(", ")}
           </p>
         ) : null,
       )}
