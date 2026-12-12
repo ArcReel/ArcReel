@@ -185,6 +185,10 @@ def public_history(entries: tuple[RevisionInfo, ...]) -> tuple[RevisionSummary, 
     return tuple(RevisionSummary.model_validate(e.model_dump()) for e in entries)
 
 
+class ScriptRevisionNotFound(Exception):
+    """脚本存在，但指定修订不存在或已清理。"""
+
+
 def read_history(
     project_dir: Path, script: dict, number: int | None = None
 ) -> tuple[dict, tuple[RevisionSummary, ...]]:
@@ -201,5 +205,8 @@ def read_history(
             ),
         )
     if number is not None and number != script_revision(script):
-        return dict(store.read(number).content), public_history(history)
+        try:
+            script = dict(store.read(number).content)
+        except (KeyError, FileNotFoundError) as exc:
+            raise ScriptRevisionNotFound(number) from exc
     return script, public_history(history)

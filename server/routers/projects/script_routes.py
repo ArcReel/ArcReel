@@ -22,7 +22,7 @@ from lib.project.project_manager import get_project_manager
 from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item, script_revision
 from lib.script.script_editor import resolve_items
-from lib.script.script_history import read_history
+from lib.script.script_history import ScriptRevisionNotFound, read_history
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers.episodes._script_edits import (
@@ -125,7 +125,9 @@ async def script_history(name: str, script_file: str, revision: int | None = Que
 
     try:
         return await asyncio.to_thread(read)
-    except (FileNotFoundError, KeyError) as exc:
+    except ScriptRevisionNotFound as exc:
+        raise NotFoundError("script_revision_not_found", revision=revision) from exc
+    except FileNotFoundError as exc:
         raise NotFoundError("script_not_found", name=script_file) from exc
 
 

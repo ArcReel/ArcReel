@@ -287,6 +287,16 @@ class TestPatchEpisodeScript:
         assert [segment["segment_id"] for segment in saved] == ["E1S01", "E1S02", "E1S04"]
         assert saved[0]["image_prompt"] == "@[无名路人]回头"
 
+    async def test_regeneration_uses_committed_prompt_changes(self, ctx: ToolHarness) -> None:
+        base = script_revision(_load(ctx))
+        edits = _updates({"E1S01": {"video_prompt": "出门"}, "E1S02": {"image_prompt": "场景描述"}})
+        edited = (await _patch(ctx, edits)).value
+        assert edited
+        assert edited.regeneration_required_ids == ("E1S01",)
+        restored = (await _patch(ctx, [{"op": "restore", "revision": base}])).value
+        assert restored
+        assert restored.regeneration_required_ids == ("E1S01",)
+
     async def test_unknown_id_rolls_back_whole_batch(self, ctx: ToolHarness) -> None:
         """一批里含未命中 id → 整批零落盘（同批的合法编辑也回滚），错误定位到该 id。"""
         result = _rejected(
@@ -325,6 +335,16 @@ class TestPatchEpisodeScript:
 
 class TestPatchEpisodeMeta:
     """patch_episode_meta：编辑剧本顶层 title，白名单兜底，写盘自动镜像到 project.json。"""
+
+    async def test_shot_undo_rejects_title_only_revision_without_writing(self, ctx: ToolHarness) -> None:
+        result = await run_declared_tool(
+            PATCH_EPISODE_META, ctx, {"script": "episode_1.json", "field": "title", "value": "新标题"}
+        )
+        assert result.value
+        before = _load(ctx)
+        rejected = _rejected(await _patch(ctx, [{"op": "undo", "revision": script_revision(before)}]))
+        assert rejected.problems[0].reason == "no_shot_changes"
+        assert _load(ctx) == before
 
     async def test_rejects_path_in_script_arg(self, ctx: ToolHarness) -> None:
         out = await run_declared_tool(

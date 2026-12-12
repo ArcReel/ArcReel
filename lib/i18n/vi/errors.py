@@ -53,6 +53,7 @@ MESSAGES = {
     "title_required": "Tên dự án không được để trống",
     "project_exists": "Dự án '{name}' đã tồn tại",
     "script_not_found": "Kịch bản '{name}' không tồn tại",
+    "script_revision_not_found": "Không tìm thấy phiên bản sửa {revision} của kịch bản. Hãy chọn một phiên bản có sẵn trong lịch sử.",
     "script_item_not_found": "Không có phân cảnh '{id}' trong kịch bản này",
     "storyboard_script_required": "Kịch bản này không phải kịch bản từ ảnh phân cảnh sang video; hãy thêm hoặc xóa đơn vị video tham chiếu trên canvas video tham chiếu",
     "narration_segment_text_required": "Hãy nhập văn bản lời dẫn trước khi thêm phân cảnh lời dẫn",
