@@ -41,6 +41,15 @@ def script_plan_spec_for_modes(
     return cast(ScriptPlanKind, content_mode), SCRIPT_PLAN_FILENAMES[content_mode]
 
 
+def _project_plan_spec(project: dict[str, Any]) -> tuple[ScriptPlanKind | None, str | None]:
+    content_mode = project.get("content_mode")
+    generation_mode = "reference_video" if is_reference_video_project(project) else "storyboard"
+    return script_plan_spec_for_modes(
+        content_mode if isinstance(content_mode, str) else None,
+        generation_mode,
+    )
+
+
 def script_plan_kind(project: dict[str, Any]) -> ScriptPlanKind | None:
     """项目的 script_plan 变体；无结构化 script_plan 中间态（如 ad）时返回 None。
 
@@ -49,23 +58,13 @@ def script_plan_kind(project: dict[str, Any]) -> ScriptPlanKind | None:
     SCRIPT_PLAN_FILENAMES 成员（ad）即无 script_plan，reference_video 亦不适用。变体由项目两轴唯一决定，
     不随集号变化。
     """
-    content_mode = project.get("content_mode")
-    generation_mode = "reference_video" if is_reference_video_project(project) else "storyboard"
-    kind, _filename = script_plan_spec_for_modes(
-        content_mode if isinstance(content_mode, str) else None,
-        generation_mode,
-    )
+    kind, _ = _project_plan_spec(project)
     return kind
 
 
 def script_plan_path(project_path: Path, project: dict[str, Any], episode: int) -> Path | None:
     """该集结构化 script_plan 中间态文件路径；不适用 gate 时返回 None。"""
-    content_mode = project.get("content_mode")
-    generation_mode = "reference_video" if is_reference_video_project(project) else "storyboard"
-    _kind, filename = script_plan_spec_for_modes(
-        content_mode if isinstance(content_mode, str) else None,
-        generation_mode,
-    )
+    _, filename = _project_plan_spec(project)
     if filename is None:
         return None
     return episode_drafts_dir(project_path, episode) / filename

@@ -41,8 +41,8 @@ ENDPOINTS = (
     "units",
 )
 COMPUTE_MARKERS = {
-    "workspace": ("lib.workflow.workflow_state", "WorkflowStateService", "get_project_summary"),
-    "project": ("lib.workflow.workflow_state", "WorkflowStateService", "get_project_summary"),
+    "workspace": ("lib.project.project_summary", "ProjectSummaryService", "get_project_summary"),
+    "project": ("lib.project.project_summary", "ProjectSummaryService", "get_project_summary"),
     "cost": ("server.services.admission.cost_estimation", "CostEstimationService", "compute"),
     "wf_status": ("lib.workflow.workflow_state", "WorkflowStateService", "read_status"),
     "wf_ep_status": ("lib.workflow.workflow_state", "WorkflowStateService", "read_status"),
@@ -196,7 +196,8 @@ def build(
     from lib.episode.episode_sources import discover_sources
     from lib.infra.json_io import atomic_write_json
     from lib.project.project_manager import ProjectManager
-    from lib.script import script_review
+    from lib.script.formal_script import content_fingerprint
+    from lib.script.script_plan_files import apply_confirmation
 
     history: dict[str, Any] = {}
     rnd = random.Random(7)
@@ -316,14 +317,14 @@ def build(
         batch.update(versions)
         store.save(batch)
     revisions = {
-        n: script_review.content_fingerprint(path / "drafts" / f"episode_{n}" / "script_plan_reference_units.json")
+        n: content_fingerprint(path / "drafts" / f"episode_{n}" / "script_plan_reference_units.json")
         for n in range(1, episodes + 1)
     }
 
     def _confirm(project: dict[str, Any]) -> None:
         for n, rev in revisions.items():
             assert rev is not None
-            script_review.apply_confirmation(project, n, rev, "2026-10-01T00:00:00Z")
+            apply_confirmation(project, n, rev, "2026-10-01T00:00:00Z")
 
     pm.update_project(PROJECT, _confirm)
     activate_artifact_target_state(path, bump_schema=False)
