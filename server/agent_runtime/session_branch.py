@@ -1,4 +1,4 @@
-"""Native session branching service backed by ``agent_session_event_log`` and driver native fork."""
+"""Branch at the selected message, using a native anchor only for an exact prefix."""
 
 import logging
 from dataclasses import dataclass
@@ -56,19 +56,20 @@ class SessionBranchService:
             if index == 0:
                 return meta, None
             anchor = await self._event_log.resolve_prefix_anchor(session_id, entries[:index])
-            if not meta.engine_thread_id or not anchor:
-                raise BranchAnchorError("Native thread or message binding unavailable for the selected prefix")
-            return meta, anchor
+            return meta, anchor if meta.engine_thread_id else None
         raise BranchAnchorError(f"anchor {anchor_entry_uuid} is not a user message of session {session_id}")
 
-    async def branch(self, session_id: str, anchor_user_entry_uuid: str) -> BranchedSession:
+    async def branch(self, session_id: str, anchor_user_entry_uuid: str, *, native: bool = True) -> BranchedSession:
         meta, anchor_uuid = await self.validate_rewrite_anchor(session_id, anchor_user_entry_uuid)
+        if not native:
+            anchor_uuid = None
         new_session_id = str(uuid4())
         try:
             entries_copied = await self._event_log.store.copy_prefix_before_anchor(
                 session_id,
                 new_session_id,
                 anchor_user_entry_uuid,
+                native=bool(anchor_uuid),
             )
             if entries_copied < 0:
                 raise BranchAnchorError(
@@ -78,7 +79,7 @@ class SessionBranchService:
             await self._meta_store.create(
                 meta.project_name,
                 new_session_id,
-                title=meta.title,
+                title=meta.title if entries_copied else "",
                 fork_parent_session_id=session_id,
                 fork_anchor_uuid=anchor_uuid,
                 source_kind=meta.source_kind,
@@ -102,7 +103,7 @@ class SessionBranchService:
             await self.discard(session_id, new_session_id)
             raise
 
-        fork_from_thread_id = meta.engine_thread_id if entries_copied > 0 else None
+        fork_from_thread_id = meta.engine_thread_id if anchor_uuid else None
         logger.info(
             "branch session: origin=%s new=%s entries=%d",
             session_id,
@@ -111,7 +112,7 @@ class SessionBranchService:
         )
         return BranchedSession(
             session_id=new_session_id,
-            resumable=entries_copied > 0,
+            resumable=bool(fork_from_thread_id),
             fork_from_thread_id=fork_from_thread_id,
             fork_anchor_uuid=anchor_uuid if entries_copied > 0 else None,
         )

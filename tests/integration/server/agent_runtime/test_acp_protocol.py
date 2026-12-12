@@ -410,7 +410,7 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
         assert handle.capabilities.supports_native_fork is False
 
         receipt = await handle.send_message("TRIGGER_APPROVAL TRIGGER_QUESTION hello", message_uuid="u-1")
-        assert receipt.accepted_by_engine is True
+        assert receipt.accepted_by_engine is False
         frames = await _collect_until_idle(handle)
 
         assert any(f.get("type") == "stream_event" for f in frames)

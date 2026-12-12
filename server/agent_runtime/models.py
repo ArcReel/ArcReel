@@ -1,6 +1,6 @@
 """Agent runtime data models."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
@@ -43,34 +43,18 @@ class Heartbeat:
     """Periodic heartbeat emitted when no live messages arrive within idle_timeout."""
 
 
-QueuedMessageState = Literal["queued", "unsent"]
-WithdrawalIntent = Literal["edit", "delete"]
-
-
 @dataclass(slots=True)
-class QueuedMessage:
-    """In-memory queued user message awaiting acceptance by the agent engine."""
+class InFlightInput:
+    """Correlation for an in-flight command. Pending user inputs live in SessionInputs."""
 
     entry: dict[str, Any]
     cli_uuid: str
-    content: str | list[dict[str, Any]] = ""
-    client_key: str | None = None
-    state: QueuedMessageState = "queued"
-    withdrawal: WithdrawalIntent | Literal["send_now"] | None = None
-    withdrawing: bool = False
-    withdrawn: bool = False
-    id: str = field(init=False)
+    client_key: str
+    wakeup: bool = False
 
-    def __post_init__(self) -> None:
-        self.id = str(self.entry["uuid"])
-
-    def to_payload(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "content": self.entry.get("content", []),
-            "timestamp": self.entry.get("timestamp"),
-            "state": self.state,
-        }
+    @property
+    def id(self) -> str:
+        return str(self.entry["uuid"])
 
 
 SessionStreamEvent = SubscriptionReady | LiveMessage | Heartbeat

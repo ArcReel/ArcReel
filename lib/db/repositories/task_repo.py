@@ -15,6 +15,7 @@ from sqlalchemy.orm import aliased
 from lib.backends.providers import CallStatus
 from lib.db.base import DEFAULT_USER_ID, as_utc, dt_to_iso, utc_now
 from lib.db.models.api_call import ApiCall
+from lib.db.models.session import SessionInput
 from lib.db.models.task import BatchTask, GenerationBatch, Task, WorkerLease
 from lib.db.models.wakeup_delivery import AgentWakeupDelivery
 from lib.db.repositories.base import BaseRepository, rowcount
@@ -318,6 +319,7 @@ class TaskRepository(BaseRepository):
         submission_state: str = "submitting",
         origin_session_id: str | None = None,
         origin_tool_call_id: str | None = None,
+        origin_input_command: str | None = None,
     ) -> None:
         self.session.add(
             GenerationBatch(
@@ -336,6 +338,14 @@ class TaskRepository(BaseRepository):
         )
         if origin_session_id:
             await self.session.flush()
+            if origin_input_command:
+                await self.session.execute(
+                    update(SessionInput)
+                    .filter_by(session_id=origin_session_id, command_id=origin_input_command)
+                    # A later empty submission cannot displace an existing receipt.
+                    .where(~select(BatchTask.task_id).where(BatchTask.batch_id == SessionInput.batch_id).exists())
+                    .values(batch_id=batch_id)
+                )
             self.session.add(
                 AgentWakeupDelivery(
                     delivery_id=uuid.uuid4().hex,

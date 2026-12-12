@@ -90,7 +90,7 @@ CLAUDE_CODE_CAPABILITIES = EngineCapabilities(
     supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
     enforces_approval_required=True,
     supports_input_receipt=True,
-    supports_queue_withdrawal=True,
+    supports_steer=True,
     supports_interrupt=True,
     supports_cold_resume=True,
     supports_native_fork=True,
@@ -296,6 +296,7 @@ def _normalize_cli_message(raw: dict[str, Any]) -> dict[str, Any]:
         inner = raw_inner if isinstance(raw_inner, dict) else {}
         out = {
             "type": "user",
+            "engine_receipt": True,
             "content": inner.get("content", raw.get("content", "")),
             "uuid": raw.get("uuid"),
             "timestamp": raw.get("timestamp") or utc_now_iso(),
@@ -816,11 +817,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         if priority is not None:
             frame["priority"] = priority
         await self._write_json_line(frame)
-        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
-
-    async def cancel_queued_message(self, message_uuid: str) -> bool:
-        resp = await self._send_control_request({"subtype": "cancel_async_message", "message_uuid": message_uuid})
-        return resp.get("cancelled") is True
+        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=False, queued=True)
 
     async def interrupt(self) -> None:
         await self._send_control_request({"subtype": "interrupt"})

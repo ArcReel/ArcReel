@@ -17,17 +17,16 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import {
-  imagePayloadToAttachment,
   MAX_ATTACHED_IMAGES,
   useImageAttachments,
   type AttachedImage,
 } from "@/hooks/useImageAttachments";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { AgentSessionConfigPatch, ContentBlock, QueuedMessageWithdrawal, SkillInfo } from "@/types";
+import type { AgentSessionConfigPatch, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentSessionConfigBar } from "./AgentSessionConfigBar";
 import { ContextUsageIndicator } from "./ContextUsageIndicator";
-import { turnImageAttachments, turnPlainText } from "./chat/utils";
+import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { QueuedMessageTray } from "./QueuedMessageTray";
 import { isCommittedSlashCommand, SlashCommandMenu, useSlashCommands } from "./SlashCommandMenu";
 
@@ -41,14 +40,12 @@ interface AgentComposerProps {
   running: boolean;
   sending: boolean;
   supportsInterrupt?: boolean;
-  supportsQueueWithdrawal?: boolean;
+  supportsSteer?: boolean;
   placeholder: string;
   hidden?: boolean;
   onSend: (text: string, images?: AttachedImage[]) => Promise<boolean>;
   onInterrupt: () => void;
-  onWithdrawQueued: (id: string, intent: QueuedMessageWithdrawal) => Promise<void>;
-  onResendQueued: (id: string) => Promise<void>;
-  onSendQueuedNow: (id: string) => Promise<void>;
+  onQueueAction: AssistantSessionApi["updateQueuedMessage"];
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
   /** 输入框上方的附加行，如工作台的草稿引用。 */
   top?: ReactNode;
@@ -88,14 +85,12 @@ export function AgentComposer({
   running,
   sending,
   supportsInterrupt = true,
-  supportsQueueWithdrawal = true,
+  supportsSteer = false,
   placeholder,
   hidden,
   onSend,
   onInterrupt,
-  onWithdrawQueued,
-  onResendQueued,
-  onSendQueuedNow,
+  onQueueAction,
   onSwitchConfig,
   top,
   draftKey,
@@ -130,7 +125,6 @@ export function AgentComposer({
     error: attachError,
     isReading,
     addFiles,
-    appendImages,
     removeImage,
     removeImages,
     invalidatePendingTranscodes,
@@ -208,24 +202,6 @@ export function AgentComposer({
       inject(state.input);
     });
   }, [closeSlash]);
-
-  useEffect(() => {
-    const appendAll = (appends: ContentBlock[][]) => {
-      for (const content of appends) {
-        const appended = turnPlainText({ type: "user", content });
-        if (appended) setText((current) => (current.trim() ? `${current.trimEnd()}\n${appended}` : appended));
-        appendImages(turnImageAttachments({ type: "user", content }).map(imagePayloadToAttachment));
-      }
-    };
-    appendAll(useAssistantStore.getState().takeComposerAppends());
-    return useAssistantStore.subscribe((state, prev) => {
-      if (state.composerAppends.length === 0 || state.composerAppends === prev.composerAppends) return;
-      void Promise.resolve().then(() => {
-        appendAll(useAssistantStore.getState().takeComposerAppends());
-        requestAnimationFrame(() => textareaRef.current?.focus());
-      });
-    });
-  }, [appendImages]);
 
   const selectSlashCommand = useCallback(
     (command: string) => {
@@ -310,12 +286,10 @@ export function AgentComposer({
   return (
     <div hidden={hidden && !hasQueuedMessages} className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
       <QueuedMessageTray
-        onWithdraw={onWithdrawQueued}
-        onResend={onResendQueued}
-        onSendNow={onSendQueuedNow}
+        onQueueAction={onQueueAction}
         questionPending={Boolean(hidden)}
-        editDisabled={sending}
-        supportsQueueWithdrawal={supportsQueueWithdrawal}
+        running={running}
+        supportsSteer={supportsSteer}
       />
       <div hidden={hidden}>
         {top}

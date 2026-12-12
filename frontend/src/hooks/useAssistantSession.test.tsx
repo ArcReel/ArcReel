@@ -59,7 +59,7 @@ function userEntry(seq: number, text: string): TimelineEntry {
 }
 
 function queuedMessage(id: string, text: string): QueuedMessage {
-  return { id, content: [{ type: "text", text }], timestamp: "2026-02-01T00:00:00Z", state: "queued" };
+  return { id, content: [{ type: "text", text }], timestamp: "2026-02-01T00:00:00Z", state: "queued", revision: 0 };
 }
 
 function mockIdleSession(entries: TimelineEntry[] = []) {
@@ -196,39 +196,22 @@ describe("useAssistantSession", () => {
       return { ...hook, stream };
     }
 
-    it("syncs queue tray snapshots, upserts, and removals, and deduplicates edit-to-composer between HTTP and SSE", async () => {
+    it("syncs queue tray snapshots, upserts, and removals, and targets the displayed revision on edit", async () => {
       const { result, stream } = await openRunningWithQueue();
       act(() => {
         stream.emit("queue_upsert", { session_id: "session-1", message: queuedMessage("u-2", "再改第 4 镜") });
       });
       expect(useAssistantStore.getState().queuedMessages.map((m) => m.id)).toEqual(["u-1", "u-2"]);
 
-      vi.spyOn(API, "withdrawQueuedMessage").mockResolvedValue({
-        session_id: "session-1",
-        id: "u-1",
-        outcome: "withdrawn",
-        message: queuedMessage("u-1", "第 3 镜改成黄昏"),
-      });
-      await act(async () => {
-        await result.current.withdrawQueuedMessage("u-1", "edit");
-      });
+      const edit = vi.spyOn(API, "updateQueuedMessage").mockResolvedValue({ id: "u-1" });
+      const original = useAssistantStore.getState().queuedMessages[0];
+      const change = { text: "新稿", images: [] };
+      await act(async () => { await result.current.updateQueuedMessage(original, change); });
+      expect(edit).toHaveBeenCalledWith("demo", "session-1", original, change);
       act(() => {
-        stream.emit("queue_remove", {
-          session_id: "session-1",
-          id: "u-1",
-          withdrawn: "edit",
-          message: queuedMessage("u-1", "第 3 镜改成黄昏"),
-        });
-        // Another page edits u-2 -> dropped from tray without touching this page's composer
-        stream.emit("queue_remove", {
-          session_id: "session-1",
-          id: "u-2",
-          withdrawn: "edit",
-          message: queuedMessage("u-2", "再改第 4 镜"),
-        });
+        stream.emit("queue", { session_id: "session-1", messages: [queuedMessage("u-1", "新稿")] });
+        stream.emit("queue_remove", { session_id: "session-1", id: "u-1" });
       });
-
-      expect(useAssistantStore.getState().composerAppends).toEqual([[{ type: "text", text: "第 3 镜改成黄昏" }]]);
       expect(useAssistantStore.getState().queuedMessages).toEqual([]);
     });
   });
@@ -543,7 +526,8 @@ describe("useAssistantSession", () => {
       });
       expect(rewriteSpy.mock.calls[1][5]).toBe(rewriteSpy.mock.calls[0][5]);
       expect(useAssistantStore.getState().currentSessionId).toBe("session-2");
-      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-2", "session-3"]);
+      expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-2", "session-1", "session-3"]);
+      expect(useAssistantStore.getState().sessions[1].archived_readonly).toBe(true);
 
       // Delayed rewrite after switching away reconciles list without yanking current session
       const staleRewrite = createDeferred<AcceptedMessageResponse & { origin_session_id: string | null }>();

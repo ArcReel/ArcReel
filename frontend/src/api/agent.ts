@@ -7,10 +7,8 @@ import type {
   ImagePayload,
   EntriesResponse,
   AcceptedMessageResponse,
-  QueuedMessageWithdrawal,
-  QueuedMessageResendResponse,
-  QueuedMessageWithdrawalResponse,
-  QueuedMessageSendNowResponse,
+  QueuedMessage,
+  QueuedMessageAction,
   SkillInfo,
   CliEngineStatus,
   CliJobStatus,
@@ -273,38 +271,16 @@ export const agentApi = {
     );
   },
 
-  async withdrawQueuedMessage(
+  async updateQueuedMessage(
     projectName: string,
     sessionId: string,
-    messageId: string,
-    intent: QueuedMessageWithdrawal
-  ): Promise<QueuedMessageWithdrawalResponse> {
-    const path = `${assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/queued-messages/${encodeURIComponent(messageId)}`;
-    return intent === "edit"
-      ? apiTransport.request(`${path}/edit`, { method: "POST" })
-      : apiTransport.request(path, { method: "DELETE" });
-  },
-
-  async resendQueuedMessage(
-    projectName: string,
-    sessionId: string,
-    messageId: string
-  ): Promise<QueuedMessageResendResponse> {
-    return apiTransport.request(
-      `${assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/queued-messages/${encodeURIComponent(messageId)}/resend`,
-      { method: "POST" }
-    );
-  },
-
-  async sendQueuedMessageNow(
-    projectName: string,
-    sessionId: string,
-    messageId: string
-  ): Promise<QueuedMessageSendNowResponse> {
-    return apiTransport.request(
-      `${assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/queued-messages/${encodeURIComponent(messageId)}/send-now`,
-      { method: "POST" }
-    );
+    { id, revision }: QueuedMessage,
+    action: QueuedMessageAction,
+  ): Promise<{ id: string; outcome?: "next" | "sent" | "queued" | "unknown" }> {
+    const path = `${assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/queued-messages/${encodeURIComponent(id)}`;
+    if (action === "send") return apiTransport.request(`${path}/send-now?revision=${revision}`, { method: "POST" });
+    if (action === "delete") return apiTransport.request(`${path}?revision=${revision}`, { method: "DELETE" });
+    return apiTransport.request(path, { method: "PATCH", body: JSON.stringify({ ...action, revision }) });
   },
 
   async interruptAssistantSession(

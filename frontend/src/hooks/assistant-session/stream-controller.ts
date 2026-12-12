@@ -40,9 +40,6 @@ export interface AssistantStreamController {
   syncPendingQuestion: (question: PendingQuestion | null) => void;
   clearPendingInteractions: () => void;
   removeApproval: (id: string) => void;
-  trackPendingEdit: (messageId: string) => void;
-  consumePendingEdit: (messageId: string) => boolean;
-  untrackPendingEdit: (messageId: string) => void;
 }
 
 export function createAssistantStreamController(deps: {
@@ -51,7 +48,6 @@ export function createAssistantStreamController(deps: {
 }): AssistantStreamController {
   const { store, onTerminalFromRunning } = deps;
   const configRevision = createConfigRevisionTracker();
-  const pendingEdits = new Set<string>();
 
   let stream: SseStreamHandle | null = null;
   let streamSessionId: string | null = null;
@@ -136,13 +132,6 @@ export function createAssistantStreamController(deps: {
     },
     queue_remove(payload) {
       if (typeof payload.id !== "string") return;
-      if (
-        pendingEdits.delete(payload.id) &&
-        payload.withdrawn === "edit" &&
-        isQueuedMessage(payload.message)
-      ) {
-        store.getState().appendToComposer(payload.message.content);
-      }
       store.getState().removeQueuedMessage(payload.id);
     },
     question(payload) {
@@ -245,12 +234,5 @@ export function createAssistantStreamController(deps: {
     syncPendingQuestion,
     clearPendingInteractions,
     removeApproval,
-    trackPendingEdit: (messageId) => {
-      pendingEdits.add(messageId);
-    },
-    consumePendingEdit: (messageId) => pendingEdits.delete(messageId),
-    untrackPendingEdit: (messageId) => {
-      pendingEdits.delete(messageId);
-    },
   };
 }

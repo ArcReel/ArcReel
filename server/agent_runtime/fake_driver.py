@@ -69,9 +69,6 @@ class FakeEngineSessionHandle:
         self.interrupted = False
         self.active_model = spec.model
         self.active_permission_mode = self._effective_permission_mode
-        self._waiting: dict[str, asyncio.Task[None] | None] = {}
-        self._started: set[str] = set()
-        self._cancelled: set[str] = set()
         self._turn_tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -126,7 +123,6 @@ class FakeEngineSessionHandle:
             queued=not accepted,
         )
         if not accepted:
-            self._waiting[message_uuid] = None
             return receipt
 
         ctx = FakeTurnContext(
@@ -138,14 +134,11 @@ class FakeEngineSessionHandle:
         )
         handler = self._driver.turn_handler or self._default_turn_handler
         task = asyncio.create_task(self._run_turn(handler, ctx))
-        self._waiting[message_uuid] = task
         self._turn_tasks.add(task)
         task.add_done_callback(self._turn_tasks.discard)
         return receipt
 
     async def _run_turn(self, handler: TurnHandler, ctx: FakeTurnContext) -> None:
-        self._waiting.pop(ctx.message_uuid, None)
-        self._started.add(ctx.message_uuid)
         try:
             await handler(ctx)
         except asyncio.CancelledError:
@@ -240,19 +233,6 @@ class FakeEngineSessionHandle:
         )
         self.push_event({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
-    async def cancel_queued_message(self, message_uuid: str) -> bool:
-        if message_uuid not in self._waiting:
-            return False
-        if self._driver.before_cancel_queued is not None:
-            await self._driver.before_cancel_queued(self, message_uuid)
-        if message_uuid in self._started or message_uuid in self._cancelled:
-            return False
-        self._cancelled.add(message_uuid)
-        task = self._waiting.pop(message_uuid, None)
-        if task is not None:
-            task.cancel()
-        return True
-
     async def interrupt(self) -> None:
         self.interrupted = True
         for task in list(self._turn_tasks):
@@ -306,7 +286,6 @@ class FakeEngineSessionHandle:
         if self._turn_tasks:
             await asyncio.gather(*self._turn_tasks, return_exceptions=True)
         self._turn_tasks.clear()
-        self._waiting.clear()
         self.end_event_stream()
 
 
@@ -321,6 +300,7 @@ class FakeEngineDriver:
             supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
             enforces_approval_required=True,
             supports_account_limits=True,
+            supports_steer=True,
         )
     )
     current_account_ref: str | None = "claude.ai:org-test:acct1"
@@ -335,7 +315,6 @@ class FakeEngineDriver:
     turn_handler: TurnHandler | None = None
     context_usage: Callable[[], Awaitable[dict[str, Any] | None]] | None = None
     before_start: Callable[[FakeEngineSessionHandle], Awaitable[None]] | None = None
-    before_cancel_queued: Callable[[FakeEngineSessionHandle, str], Awaitable[None]] | None = None
     fail_next_start: BaseException | None = None
     fail_next_send: BaseException | None = None
     fail_next_set_model: BaseException | None = None

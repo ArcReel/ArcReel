@@ -92,7 +92,7 @@ ACP_BASE_CAPABILITIES = EngineCapabilities(
     supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
     enforces_approval_required=True,
     supports_input_receipt=True,
-    supports_queue_withdrawal=False,
+    supports_steer=False,
     supports_interrupt=True,
     supports_cold_resume=True,
     supports_native_fork=False,
@@ -301,7 +301,7 @@ def negotiate_acp_capabilities(
         native_auto=native_auto and "auto" in supported_modes,
         enforces_approval_required=enforces_approval_required,
         supports_input_receipt=True,
-        supports_queue_withdrawal=False,
+        supports_steer=False,
         supports_interrupt=True,
         supports_cold_resume=supports_cold_resume,
         supports_native_fork=False,
@@ -702,6 +702,7 @@ _terminate_process = terminate_subprocess
 class _TurnAccumulator:
     message_uuid: str
     message_id: str
+    accepted: bool = False
     started_stream: bool = False
     blocks: list[dict[str, Any]] = field(default_factory=list)
     emitted_tool_ids: set[str] = field(default_factory=set)
@@ -1099,6 +1100,13 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             }
         )
 
+    def _confirm_prompt(self, turn: _TurnAccumulator) -> None:
+        if not turn.accepted:
+            turn.accepted = True
+            self._event_queue.put_nowait(
+                {"type": "command_lifecycle", "command_uuid": turn.message_uuid, "state": "accepted"}
+            )
+
     def _handle_session_update(self, params: Any) -> None:
         if self._suppressing_replay or not isinstance(params, dict):
             return
@@ -1109,6 +1117,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         update: dict[str, Any] = raw_update if isinstance(raw_update, dict) else params
         kind = str(update.get("sessionUpdate") or update.get("type") or "")
 
+        if kind in ("agent_message_chunk", "agent_thought_chunk", "tool_call"):
+            self._confirm_prompt(turn)
         if kind == "agent_message_chunk":
             chunk = _extract_chunk_text(update)
             if not chunk:
@@ -1232,14 +1242,13 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         if not self._engine_thread_id:
             raise EngineInputNotSentError("ACP session has not been initialized")
 
-        queued = self._turn_lock.locked()
         task = asyncio.create_task(
             self._run_prompt_turn(content, message_uuid=message_uuid),
             name=f"acp-turn-{message_uuid[:8]}",
         )
         self._turn_tasks.add(task)
         task.add_done_callback(self._turn_tasks.discard)
-        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=queued)
+        return InputReceipt(message_uuid=message_uuid, accepted_by_engine=False, queued=True)
 
     async def _run_prompt_turn(self, content: str | list[dict[str, Any]], *, message_uuid: str) -> None:
         async with self._turn_lock:
@@ -1251,18 +1260,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             )
             self._active_turn = turn
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "running"})
-            self._event_queue.put_nowait(
-                {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"}
-            )
-            self._event_queue.put_nowait(
-                {
-                    "type": "user",
-                    "uuid": message_uuid,
-                    "content": content,
-                    "timestamp": utc_now_iso(),
-                }
-            )
-
             prefix = ""
             if self._system_prompt_pending and self._spec.append_system_prompt:
                 prefix = self._spec.append_system_prompt
@@ -1301,6 +1298,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 return
 
             self._active_turn = None
+            self._confirm_prompt(turn)
             resp_usage = _normalize_usage_dict(resp.get("usage") or _extract_dict(resp, "_meta").get("usage"))
             final_usage = resp_usage or turn.usage
             if not turn.blocks and isinstance(resp.get("output"), str) and resp["output"].strip():
@@ -1356,10 +1354,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 }
             self._event_queue.put_nowait(result_frame)
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "idle"})
-
-    async def cancel_queued_message(self, message_uuid: str) -> bool:
-        del message_uuid
-        return False
 
     async def interrupt(self) -> None:
         if self._engine_thread_id and self._process is not None and self._process.returncode is None:

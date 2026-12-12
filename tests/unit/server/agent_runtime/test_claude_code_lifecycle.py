@@ -189,32 +189,6 @@ async def test_cancelled_mcp_creation_waits_for_writer_and_removes_artifact(tmp_
     assert not (tmp_path / "config").exists()
 
 
-async def test_fake_withdraws_only_messages_still_waiting(tmp_path):
-    from server.agent_runtime.fake_driver import FakeEngineDriver
-
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def run(ctx):
-        entered.set()
-        await release.wait()
-
-    driver = FakeEngineDriver(turn_handler=run)
-    spec = EngineSessionSpec(session_id="s", project_name="p", data_root=tmp_path, project_cwd=tmp_path, user_id="u")
-    handle = await driver.open_session(spec)
-    try:
-        await handle.send_message("first", message_uuid="started")
-        await asyncio.wait_for(entered.wait(), 2)
-        assert not await handle.cancel_queued_message("started")
-        driver.accept_inputs = False
-        await handle.send_message("next", message_uuid="pending")
-        assert await handle.cancel_queued_message("pending")
-        assert not await handle.cancel_queued_message("pending")
-        assert not await handle.cancel_queued_message("unknown")
-    finally:
-        release.set()
-        await handle.close()
-
-
 async def test_both_timed_out_auth_commands_are_reaped(monkeypatch):
     processes = []
 

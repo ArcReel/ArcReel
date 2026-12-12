@@ -116,7 +116,7 @@ class SessionRepository(BaseRepository):
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        stmt = select(AgentSession).where(AgentSession.superseded_by.is_(None))
+        stmt = select(AgentSession)
         if project_name:
             stmt = stmt.where(AgentSession.project_name == project_name)
         if status:
@@ -261,7 +261,7 @@ class SessionRepository(BaseRepository):
         await self.session.execute(
             update(AgentSession)
             .where(AgentSession.superseded_by == session_id)
-            .values(superseded_by=successor, updated_at=utc_now())
+            .values(superseded_by=successor, archived_readonly=True, updated_at=utc_now())
         )
         result = await self.session.execute(sa_delete(AgentSession).where(AgentSession.sdk_session_id == session_id))
         await self.session.commit()

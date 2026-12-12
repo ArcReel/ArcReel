@@ -33,6 +33,7 @@ class SessionPermissions:
     _child_prompts: set[asyncio.Future[ApprovalResolution]] = field(default_factory=set, init=False)
     closed: bool = False
     ready: bool = True
+    active_input_command: str | None = None
 
     def activate(self, requested: PermissionMode, caps: EngineCapabilities) -> None:
         self.mode = caps.resolve_permission_mode(requested)

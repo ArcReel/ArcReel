@@ -5,7 +5,6 @@ import { API } from "@/api";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { AgentComposer } from "./AgentComposer";
 
-const noop = async () => {};
 
 function renderComposer(draftKey?: string) {
   return render(
@@ -17,9 +16,7 @@ function renderComposer(draftKey?: string) {
       placeholder=""
       onSend={async () => true}
       onInterrupt={() => {}}
-      onWithdrawQueued={noop}
-      onResendQueued={noop}
-      onSendQueuedNow={noop}
+      onQueueAction={async () => true}
       onSwitchConfig={async () => true}
     />,
   );

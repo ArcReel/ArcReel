@@ -223,11 +223,11 @@ defineRegionScenarios("Agent 消息区", [
     api: API,
     ready: messagesReady,
     act: async (page) => {
-      await page.getByRole("button", { name: "编辑此消息并从这里重新发送" }).last().click();
+      await page.getByRole("button", { name: "停止并从此处继续" }).last().click();
       const editor = page.getByRole("textbox", { name: "改写消息内容" });
       await expect(editor).toBeFocused();
       await expect(editor).toHaveValue("继续，但只改开场三个镜头。");
-      await expect(page.getByText("此消息之后的对话将被丢弃")).toBeVisible();
+      await expect(page.getByText("原会话将保留为只读")).toBeVisible();
     },
   },
   {

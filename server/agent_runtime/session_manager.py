@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -28,16 +28,16 @@ from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.models import (
     ContextUsageSnapshot,
     Heartbeat,
+    InFlightInput,
     LiveMessage,
-    QueuedMessage,
     SessionMeta,
     SessionStatus,
     SessionStreamEvent,
     SubscriptionReady,
-    WithdrawalIntent,
 )
 from server.agent_runtime.session_config_switcher import SessionConfigSwitcher
 from server.agent_runtime.session_event_loop import SessionEventLoop
+from server.agent_runtime.session_inputs import SessionInputs, payload
 from server.agent_runtime.session_lifecycle import SessionLifecycle
 from server.agent_runtime.session_models import (
     AgentStartupError,
@@ -45,8 +45,6 @@ from server.agent_runtime.session_models import (
     PendingApproval,
     PendingQuestion,
     QueuedMessageNotFoundError,
-    QueuedMessageWithdrawalPendingError,
-    SendNowOutcome,
     SessionArchivedError,
     SessionBusyError,
     SessionCapacityError,
@@ -54,14 +52,12 @@ from server.agent_runtime.session_models import (
     SessionTranscriptTransferError,
     SwitchMode,
     UnrecordedMessageError,
-    WithdrawalOutcome,
     default_driver_registry,
     make_session_channel,
 )
 from server.agent_runtime.session_queue_ops import SessionQueueOps
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.wakeup_delivery import (
-    ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT,
     WAKEUP_CLIENT_KEY_PREFIX,
     wakeup_client_key,
 )
@@ -93,8 +89,8 @@ class SessionManager:
         self.idle_timeout_seconds: float | None = idle_timeout_seconds
 
         self.sessions: dict[str, ManagedSession] = {}
-        self._pending_messages: dict[str, list[QueuedMessage]] = {}
-        self._unrecorded_inputs: dict[str, dict[str, QueuedMessage | None]] = {}
+        self.inputs = SessionInputs(self._db_session_factory())
+        self._unrecorded_wakeups: dict[str, dict[str, InFlightInput]] = {}
         self._wakeup_reconcile: Callable[[str], None] | None = None
         self._pending_channels: dict[str, SseChannel] = {}
         self._config_epoch = str(uuid4())
@@ -124,8 +120,7 @@ class SessionManager:
 
     def forget_config_revision(self, session_id: str) -> None:
         self._config_revisions.pop(session_id, None)
-        self._pending_messages.pop(session_id, None)
-        self._unrecorded_inputs.pop(session_id, None)
+        self._unrecorded_wakeups.pop(session_id, None)
 
     def configure_session_mcp(
         self,
@@ -139,7 +134,7 @@ class SessionManager:
     def set_wakeup_reconcile_listener(self, listener: Callable[[str], None] | None) -> None:
         self._wakeup_reconcile = listener
 
-    def _notify_wakeup_release(self, session_id: str, queued: QueuedMessage) -> None:
+    def _notify_wakeup_release(self, session_id: str, queued: InFlightInput) -> None:
         if self._wakeup_reconcile is not None and (queued.client_key or "").startswith(WAKEUP_CLIENT_KEY_PREFIX):
             self._wakeup_reconcile(session_id)
 
@@ -213,15 +208,6 @@ class SessionManager:
         channel = (
             self.sessions[session_id].channel if session_id in self.sessions else self._pending_channels.get(session_id)
         )
-        if entry.get("subtype") == ENTRY_SUBTYPE_WAKEUP_TERMINAL_RESULT:
-            key = wakeup_client_key(str(entry.get("delivery_id")))
-            managed = self.sessions.get(session_id)
-            messages = managed.queued_messages if managed else self._pending_messages.get(session_id, [])
-            for queued in tuple(messages):
-                if queued.client_key == key and queued.state == "unsent":
-                    messages.remove(queued)
-                    if channel is not None:
-                        channel.broadcast({"type": "queued_message", "op": "remove", "id": queued.id})
         if channel is not None:
             channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": entry})
 
@@ -267,10 +253,35 @@ class SessionManager:
             "rev": managed.entry_pipeline.draft.rev,
         }
 
-    def get_queued_messages_snapshot(self, session_id: str) -> list[dict[str, Any]]:
+    async def get_queued_messages_snapshot(self, session_id: str) -> list[dict[str, Any]]:
+        return [payload(row) for row in await self.inputs.pending(session_id)]
+
+    async def publish_queue(self, session_id: str) -> None:
         managed = self.sessions.get(session_id)
-        messages = managed.queued_messages if managed else self._pending_messages.get(session_id, [])
-        return [q.to_payload() for q in messages if not q.withdrawn]
+        channel = managed.channel if managed else self._pending_channels.get(session_id)
+        if channel is not None:
+            messages = await self.get_queued_messages_snapshot(session_id)
+            channel.broadcast({"type": "queued_message", "op": "reorder", "messages": messages})
+
+    async def retire_session(self, meta: SessionMeta) -> None:
+        """Revoke the old engine's MCP access and update other open tabs after branching."""
+        sid = meta.id
+        await self.close_session(sid, reason="session superseded")
+        if channel := self._pending_channels.get(sid):
+            self._config_revisions[sid] = self.config_revision(sid) + 1
+            channel.broadcast(
+                {
+                    "type": "session_config",
+                    "session_id": sid,
+                    "config_epoch": self.config_epoch,
+                    "config_revision": self.config_revision(sid),
+                    **meta.config_payload(),
+                    "archived_readonly": True,
+                }
+            )
+
+    async def reconcile_inputs(self, session_id: str | None = None) -> None:
+        await self._queue_ops.reconcile_inputs(session_id)
 
     async def get_pending_questions_snapshot(self, session_id: str) -> list[dict[str, Any]]:
         managed = self.sessions.get(session_id)
@@ -283,9 +294,7 @@ class SessionManager:
         managed = self.sessions.get(session_id)
         if managed is None:
             return False
-        return any(
-            q.client_key == client_key and not q.withdrawn and q.state == "queued" for q in managed.queued_messages
-        )
+        return any(q.client_key == client_key for q in managed.awaiting_receipts.values())
 
     async def get_pending_approvals_snapshot(self, session_id: str) -> list[dict[str, Any]]:
         managed = self.sessions.get(session_id)
@@ -301,28 +310,20 @@ class SessionManager:
         managed = self.sessions.get(session_id)
         return managed.context_usage if managed is not None else None
 
-    def find_queued_message_by_client_key(self, session_id: str, client_key: str) -> dict[str, Any] | None:
-        managed = self.sessions.get(session_id)
-        messages = managed.queued_messages if managed else self._pending_messages.get(session_id, [])
-        for q in messages:
-            if q.client_key == client_key and not q.withdrawn:
-                return {"queued_message": q.to_payload()}
-        return None
-
     async def find_accepted_message(self, session_id: str, client_key: str) -> dict[str, Any] | None:
-        queued = self.find_queued_message_by_client_key(session_id, client_key)
-        if queued is not None:
-            return queued
+        row = await self.inputs.find(session_id, client_key)
+        if row is not None and row.state != "accepted":
+            return {"queued_message": payload(row)}
         entry = await self.event_log_store.find_by_client_key(session_id, client_key)
         if entry is not None:
             return {"entry": entry}
-        if client_key in self._unrecorded_inputs.get(session_id, {}):
+        if row is not None:
             raise UnrecordedMessageError(client_key)
         return None
 
     async def confirm_wakeup_received(self, delivery: WakeupDeliveryRecord) -> bool:
         key = wakeup_client_key(delivery.delivery_id)
-        return self._unrecorded_inputs.get(delivery.origin_session_id, {}).get(key) is not None
+        return self._unrecorded_wakeups.get(delivery.origin_session_id, {}).get(key) is not None
 
     async def send_new_session(
         self,
@@ -426,32 +427,10 @@ class SessionManager:
     ) -> Literal["accepted"]:
         return await self._queue_ops.respond_approval(session_id, approval_id, resolution)
 
-    async def withdraw_queued_message(
-        self,
-        session_id: str,
-        message_id: str,
-        intent: WithdrawalIntent,
-    ) -> tuple[WithdrawalOutcome, QueuedMessage | None]:
-        return await self._queue_ops.withdraw_queued_message(session_id, message_id, intent)
-
-    async def resend_queued_message(
-        self,
-        session_id: str,
-        message_id: str,
-        *,
-        meta: SessionMeta,
-        locale: str = DEFAULT_LOCALE,
-    ) -> QueuedMessage:
-        return await self._queue_ops.resend_queued_message(session_id, message_id, meta=meta, locale=locale)
-
     async def send_queued_message_now(
-        self,
-        session_id: str,
-        message_id: str,
-        *,
-        before_deliver: Callable[[], Awaitable[SessionMeta]] | None = None,
-    ) -> SendNowOutcome:
-        return await self._queue_ops.send_queued_message_now(session_id, message_id, before_deliver=before_deliver)
+        self, meta: SessionMeta, message_id: str, revision: int | None, locale: str
+    ) -> str:
+        return await self._queue_ops.send_queued_message_now(meta, message_id, revision, locale)
 
     async def interrupt_session(self, session_id: str) -> SessionStatus:
         return await self._queue_ops.interrupt_session(session_id)
@@ -510,8 +489,6 @@ __all__ = [
     "PendingApproval",
     "PendingQuestion",
     "QueuedMessageNotFoundError",
-    "QueuedMessageWithdrawalPendingError",
-    "SendNowOutcome",
     "SessionArchivedError",
     "SessionBusyError",
     "SessionCapacityError",
@@ -520,5 +497,4 @@ __all__ = [
     "SessionTranscriptTransferError",
     "SwitchMode",
     "UnrecordedMessageError",
-    "WithdrawalOutcome",
 ]

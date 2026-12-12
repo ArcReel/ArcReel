@@ -45,7 +45,7 @@ from server.agent_runtime.failure_observation import (
 )
 from server.agent_runtime.models import (
     ContextUsageSnapshot,
-    QueuedMessage,
+    InFlightInput,
     SessionAttention,
     SessionStatus,
 )
@@ -70,10 +70,6 @@ class UnrecordedMessageError(Exception):
 
 class QueuedMessageNotFoundError(Exception):
     """Queued message not found in the active session."""
-
-
-class QueuedMessageWithdrawalPendingError(Exception):
-    """Withdrawal for this queued message is already in progress."""
 
 
 class SessionBusyError(RuntimeError):
@@ -118,8 +114,6 @@ class AgentStartupError(RuntimeError):
 
 
 SwitchMode = Literal["hot", "reconnect", "noop"]
-WithdrawalOutcome = Literal["withdrawn", "accepted"]
-SendNowOutcome = Literal["sent", "accepted"]
 
 
 def make_agent_startup_error(
@@ -323,7 +317,7 @@ class ManagedSession:
     pending_questions: dict[str, PendingQuestion] = field(default_factory=dict)
     pending_approvals: dict[str, PendingApproval] = field(default_factory=dict)
     session_allowed_rules: set[str] = field(default_factory=set)
-    queued_messages: list[QueuedMessage] = field(default_factory=list)
+    awaiting_receipts: dict[str, InFlightInput] = field(default_factory=dict)
     sent_message_entries: dict[str, str] = field(default_factory=dict)
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     entry_pipeline: SessionEntryPipeline | None = None
@@ -346,6 +340,7 @@ class ManagedSession:
     reasoning_effort: ReasoningEffort | None = None
     mcp_token: str | None = None
     engine_turn_open: bool = False
+    deferred_idle: bool = False
     usage_meter: TurnUsageMeter = field(default_factory=lambda: TurnUsageMeter(resumed=False))
     context_usage: ContextUsageSnapshot | None = None
     persisted_context_usage: ContextUsageSnapshot | None = None
@@ -392,22 +387,12 @@ class ManagedSession:
     def can_evict(self, *, idle_before: float | None = None) -> bool:
         return (
             self.status != "running"
-            and not self.queued_messages
+            and not self.awaiting_receipts
             and not self.pending_questions
             and not self.pending_approvals
             and not self.permissions.children
             and (idle_before is None or self.last_activity < idle_before)
         )
-
-    def find_queued_message(
-        self, *, cli_uuid: str | None = None, message_id: str | None = None
-    ) -> QueuedMessage | None:
-        for queued in self.queued_messages:
-            if (cli_uuid is not None and queued.cli_uuid == cli_uuid) or (
-                message_id is not None and queued.id == message_id
-            ):
-                return queued
-        return None
 
 
 __all__ = [
@@ -416,8 +401,6 @@ __all__ = [
     "PendingApproval",
     "PendingQuestion",
     "QueuedMessageNotFoundError",
-    "QueuedMessageWithdrawalPendingError",
-    "SendNowOutcome",
     "SessionArchivedError",
     "SessionBusyError",
     "SessionCapacityError",
@@ -425,7 +408,6 @@ __all__ = [
     "SessionTranscriptTransferError",
     "SwitchMode",
     "UnrecordedMessageError",
-    "WithdrawalOutcome",
     "_credential_fingerprint",
     "agent_model_call",
     "build_append_system_prompt",

@@ -79,7 +79,7 @@ class EngineCapabilities(BaseModel):
     native_auto: bool = False
     enforces_approval_required: bool = True
     supports_input_receipt: bool = True
-    supports_queue_withdrawal: bool = True
+    supports_steer: bool = False
     supports_interrupt: bool = True
     supports_cold_resume: bool = True
     supports_native_fork: bool = True
@@ -257,8 +257,6 @@ class EngineSessionHandle(Protocol):
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt: ...
-
-    async def cancel_queued_message(self, message_uuid: str) -> bool: ...
 
     async def interrupt(self) -> None: ...
 

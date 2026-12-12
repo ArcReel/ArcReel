@@ -67,6 +67,7 @@ class CallerContext:
     batch_waiter: BatchWaiter | None = None
     session_id: str | None = None
     tool_call_id: str | None = None
+    input_command: str | None = None
     role: Literal["main", "general", "review"] = "main"
     parent_session_id: str | None = None
     parent_tool_call_id: str | None = None
