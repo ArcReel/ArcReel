@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.model import EditTimelineDocument, is_timeline_id
 from lib.infra.json_io import atomic_write_json
+from lib.project.focus import TimelineTarget
 from lib.project.project_activity import record_project_activity
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
 from lib.project.project_manager import ProjectManager
@@ -144,9 +145,12 @@ class EditTimelineStore:
         path = self._episode_dir(document.episode) / f"{document.id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(path, document.model_dump(mode="json"))
-        self.changed(document.episode)
+        self.changed(
+            document.episode,
+            target=TimelineTarget(episode_id=document.episode, timeline_id=document.id, version=document.latest.number),
+        )
 
-    def changed(self, episode: int) -> None:
+    def changed(self, episode: int, *, target: TimelineTarget | None = None) -> None:
         """该集的剪辑时间线有增删改：记项目活动并发刷新信号。"""
         record_project_activity(self._project_dir)
         emit_project_change_batch(
@@ -159,6 +163,8 @@ class EditTimelineStore:
                     "episode": episode,
                     **build_change_label("episode", episode=episode),
                     "focus": None,
+                    "target": target.model_dump() if target else None,
+                    "fields": ["edit_timelines"],
                     "important": False,
                 }
             ],

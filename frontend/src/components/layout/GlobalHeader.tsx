@@ -3,6 +3,7 @@ import { Link, useLocation } from "wouter";
 import { ChevronLeft, Download, Library, Loader2, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ROUTE_APP_ASSETS, ROUTE_APP_PROJECTS, ROUTE_APP_SETTINGS, episodeEditViewPath } from "@/app-routes";
+import { openFocusTarget } from "@/actions/open-focus-target";
 import { DocsIconLink } from "@/components/shared/DocsIconLink";
 import { UsageHeaderEntry } from "@/components/usage/UsageHeaderEntry";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -28,7 +29,6 @@ export function GlobalHeader() {
   const [location, setLocation] = useLocation();
   const { currentProjectData, currentProjectName } = useProjectsStore();
   const setUsagePanelOpen = useAppStore((s) => s.setUsagePanelOpen);
-  const triggerScrollTo = useAppStore((s) => s.triggerScrollTo);
   const isConfigComplete = useConfigStatusStore((s) => s.isComplete);
   const fetchConfigStatus = useConfigStatusStore((s) => s.fetch);
   const demoMode = useDemoWorkbench();
@@ -69,16 +69,7 @@ export function GlobalHeader() {
   const handleNotificationNavigate = (notification: WorkspaceNotification) => {
     const target = notification.target;
     if (!target) return;
-    startTransition(() => {
-      setLocation(target.route);
-    });
-    triggerScrollTo({
-      type: target.type,
-      id: target.id,
-      route: target.route,
-      highlight_style: target.highlight_style ?? "flash",
-      expires_at: Date.now() + 3000,
-    });
+    openFocusTarget(target, (route) => startTransition(() => setLocation(route)));
   };
 
   return (

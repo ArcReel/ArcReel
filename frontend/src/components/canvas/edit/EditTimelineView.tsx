@@ -15,7 +15,7 @@ import type {
   EditTimelineReadout,
   EditTimelineSummary,
 } from "@/types/edit-timeline";
-import { LINK_TIME_PARAM, LINK_TIMELINE_PARAM, parseSeconds } from "@/utils/app-link";
+import { LINK_CLIP_PARAM, LINK_TIME_PARAM, LINK_TIMELINE_PARAM, parseSeconds } from "@/utils/app-link";
 import { errMsg } from "@/utils/async";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
 import type { PreviewAspect } from "@/utils/preview-aspect";
@@ -65,6 +65,7 @@ interface EditTimelineViewProps {
 }
 
 interface LinkJump {
+  clipId: string | null;
   timelineId: string | null;
   seconds: number | null;
 }
@@ -93,21 +94,23 @@ export function EditTimelineView({
   const routeProject = useParams<{ projectName?: string }>().projectName;
   const linkForOtherProject = routeProject !== undefined && routeProject !== projectName;
   const linkTimeline = searchParams.get(LINK_TIMELINE_PARAM);
+  const linkClip = searchParams.get(LINK_CLIP_PARAM);
   const linkTime = searchParams.get(LINK_TIME_PARAM);
   const [jump, setJump] = useState<LinkJump | null>(null);
   useEffect(() => {
     if (linkForOtherProject || (linkTimeline === null && linkTime === null)) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- 订阅地址栏的一次性参数：读入后清掉，再点同一条链接才能重新触发
-    setJump({ timelineId: linkTimeline || null, seconds: parseSeconds(linkTime) });
+    setJump({ timelineId: linkTimeline || null, clipId: linkTimeline ? linkClip : null, seconds: parseSeconds(linkTime) });
     setSearchParams(
       (params) => {
         params.delete(LINK_TIMELINE_PARAM);
         params.delete(LINK_TIME_PARAM);
+        params.delete(LINK_CLIP_PARAM);
         return params;
       },
       { replace: true },
     );
-  }, [linkForOtherProject, linkTimeline, linkTime, setSearchParams]);
+  }, [linkForOtherProject, linkTimeline, linkClip, linkTime, setSearchParams]);
   const handleDeleted = useCallback(() => {
     setChosenId(null);
     setRetry((n) => n + 1);
@@ -351,14 +354,17 @@ function TimelinePreview({
   const { seek } = playback;
   useEffect(() => {
     if (!seekRequest) return;
-    if (seekRequest.seconds !== null) {
-      seek(seekRequest.seconds);
-      const location = locate(plan, seekRequest.seconds);
+    const clip = seekRequest.clipId ? readout.clips.find((item) => item.id === seekRequest.clipId) : null;
+    const seconds = seekRequest.clipId ? clip?.start : seekRequest.seconds;
+    if (seconds != null) {
+      seek(seconds);
+      const location = locate(plan, seconds);
+      const selected = clip?.id ?? (location && plan.segments[location.index].clipId);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- 一次性的链接定位：移动播放头的同时选中对应片段
-      if (location) setSelectedClipId(plan.segments[location.index].clipId);
+      if (selected) setSelectedClipId(selected);
     }
     onSeekHandled();
-  }, [seekRequest, seek, plan, onSeekHandled]);
+  }, [seekRequest, seek, plan, readout.clips, onSeekHandled]);
 
   const trimIgnored = useMemo(() => issueClipIds(readout, "trim_ignored"), [readout]);
   const unused = useMemo(() => unusedUnitIds(readout), [readout]);

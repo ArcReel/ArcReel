@@ -4,7 +4,6 @@ import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "@/stores/app-store";
 import { useAssetSheetBatchStore, type TrackedAssetSheetBatch } from "@/stores/asset-sheet-batch-store";
 import { useTasksStore, type TasksRefreshScope } from "@/stores/tasks-store";
-import { assetNotificationTarget } from "@/utils/tasks/task-target";
 import type { TaskItem } from "@/types";
 
 const TERMINAL_RESULTS = new Set(["succeeded", "failed", "cancelled", "missing"]);
@@ -80,7 +79,7 @@ function BatchNotification({ batch, scope }: { batch: TrackedAssetSheetBatch; sc
 
     batches.settle(batch, tasks.recentTaskIds, retainOffPageIds);
     useAppStore.getState().pushNotification(text, tone, {
-      target: focus ? assetNotificationTarget(focus.asset_type, focus.name) : null,
+      target: focus ? { kind: "asset", asset_type: focus.asset_type, asset_id: focus.name } : null,
     });
   }, [batch, rows, scope, t, tracked]);
 

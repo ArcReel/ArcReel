@@ -78,7 +78,8 @@ const NOTICE_EVENTS = [
     batch_id: "batch-1",
     fingerprint: "fp-2",
     generated_at: "2026-01-01T08:00:01Z",
-    source: "agent",
+    source: "worker",
+    origin: { kind: "agent", session_id: "agent-1" },
     changes: [
       projectChange({
         entity_type: "drama_scene",
@@ -90,7 +91,7 @@ const NOTICE_EVENTS = [
         label_params: { id: NOTICE_SHOT },
         script_file: "scripts/episode_1.json",
         episode: 1,
-        focus: { pane: "episode", episode: 1, anchor_type: "segment", anchor_id: NOTICE_SHOT },
+        target: { kind: "shot", episode_id: 1, shot_id: NOTICE_SHOT },
       }),
       projectChange({
         entity_type: "character",
@@ -98,7 +99,7 @@ const NOTICE_EVENTS = [
         entity_id: NOTICE_CHARACTER,
         label_key: "named_entity_character",
         label_params: { id: NOTICE_CHARACTER },
-        focus: { pane: "characters", anchor_type: "character", anchor_id: NOTICE_CHARACTER },
+        target: { kind: "asset", asset_type: "character", asset_id: NOTICE_CHARACTER },
       }),
     ],
   })}`,
@@ -238,7 +239,8 @@ defineRegionScenarios("工作区顶栏", [
     ready: shellReady,
     act: async (page) => {
       await deliverNoticeEventsOnce(page);
-      await expect(bell(page)).toHaveAccessibleName("工作区通知，未读 4 条");
+      await expect(bell(page)).toHaveAccessibleName("工作区通知，未读 2 条");
+      await expect(page).toHaveURL(new RegExp(`${CHARACTERS_PATH}$`));
       await clearAgentOverlay(page);
       const panel = page.getByRole("dialog", { name: "工作区通知" });
       const view = (text: string) =>

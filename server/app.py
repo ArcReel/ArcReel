@@ -81,7 +81,12 @@ from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.source_loader.migration import migrate_project_source_encoding, migrate_project_source_encoding_once
 from server.http.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
 from server.http.cors_config import resolve_cors_policy
-from server.http.dependencies import project_reads, require_project_migration_ok, require_valid_project_name
+from server.http.dependencies import (
+    bind_window_origin,
+    project_reads,
+    require_project_migration_ok,
+    require_valid_project_name,
+)
 from server.http.error_handlers import register_error_handlers
 from server.http.shutdown import ShutdownController
 from server.mcp.remote_mcp import mount_remote_mcp, remote_mcp_host
@@ -395,7 +400,7 @@ app = FastAPI(
     description="AI 视频生成工作空间的 Web 管理界面",
     version="1.0.0",
     lifespan=lifespan,
-    dependencies=[Depends(require_valid_project_name)],
+    dependencies=[Depends(require_valid_project_name), Depends(bind_window_origin)],
 )
 
 _allow_origins, _allow_credentials = resolve_cors_policy()

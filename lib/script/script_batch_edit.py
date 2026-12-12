@@ -36,6 +36,8 @@ from lib.infra.content_digest import (
 from lib.infra.path_safety import try_safe_join
 from lib.infra.validation_messages import default_translate
 from lib.project.data_validator import DataValidator
+from lib.project.focus import ShotTarget
+from lib.project.project_change_hints import build_change_label, changed_fields, emit_project_change_batch
 from lib.project.project_manager import EpisodeScriptReboundError, ProjectManager
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
@@ -49,6 +51,7 @@ from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_
 from lib.script.reference_video.draft_validation import is_verbatim_source_anchor
 from lib.script.script_editor import ScriptEditError, new_item_id, patch_field, resolve_items
 from lib.script.script_models import PENDING_AUTHORING_FIELD
+from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS
 from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_mentions import storyboard_mention_warnings
 from lib.speech.speech_composition import SpeechAdmission, admit_script_unit, refresh_video_unit_replan_state
@@ -198,6 +201,52 @@ def script_revision(script: object) -> str:
     return prefixed_canonical_json_digest(script)
 
 
+def _shot_changes(
+    original: dict[str, Any], candidate: dict[str, Any], affected: list[str], episode: int, filename: str, revision: str
+) -> list[dict[str, Any]]:
+    """用本次提交的前后镜头计算字段；重新读盘可能已经是下一位作者的版本。"""
+    items, key, kind = resolve_items(candidate)
+    before = {
+        item[key]: item for item in original.get(kind, []) if isinstance(item, dict) and isinstance(item.get(key), str)
+    }
+    after = {item[key]: item for item in items if isinstance(item, dict) and isinstance(item.get(key), str)}
+    changes = []
+    for item_id in affected:
+        if item_id not in before and item_id not in after:
+            continue
+        old, new = before.get(item_id, {}), after.get(item_id, {})
+        action = "deleted" if item_id not in after else "created" if item_id not in before else "updated"
+        changes.append(
+            {
+                "entity_type": SKELETON_ENTITY_TYPES[kind],
+                "entity_id": item_id,
+                "action": action,
+                "important": action != "deleted",
+                "episode": episode,
+                "script_file": filename,
+                "target": ShotTarget(episode_id=episode, shot_id=item_id, version=revision).model_dump(
+                    exclude_none=True
+                ),
+                "fields": changed_fields(old, new),
+                **build_change_label(SKELETON_ITEM_LABEL_KEYS[kind], id=item_id),
+            }
+        )
+    if list(before) != list(after):
+        changes.append(
+            {
+                "entity_type": "episode",
+                "entity_id": str(episode),
+                "action": "updated",
+                "important": False,
+                "episode": episode,
+                "script_file": filename,
+                "fields": [kind],
+                **build_change_label("episode", episode=episode),
+            }
+        )
+    return changes
+
+
 class ScriptBatchEditor:
     """Preflight and commit ordered script operations through one deep public interface."""
 
@@ -295,6 +344,7 @@ class ScriptBatchEditor:
                 project_name,
                 resolve_script_file,
                 on_commit=finalize_manifest,
+                emit_change=False,  # 提交后按实际受影响的镜头发布，避免多窗口写入被轮询合并。
             ) as candidate:
                 before_revision = script_revision(candidate)
                 episode_value = candidate.get("episode")
@@ -562,6 +612,11 @@ class ScriptBatchEditor:
             )
 
         revision = script_revision(candidate)
+        if episode_number and episode_number > 0 and revision != before_revision:
+            emit_project_change_batch(
+                project_name,
+                _shot_changes(original, candidate, affected_ids, episode_number, resolved_script, revision),
+            )
         return ScriptBatchEditResult(
             success=True,
             script=resolved_script,

@@ -12,7 +12,8 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
-from lib.project.project_change_hints import emit_project_change_batch
+from lib.project.focus import WorkerSource
+from lib.project.project_change_hints import change_origin, emit_project_change_batch
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,8 @@ def emit_task_terminal_events(events: Iterable[dict[str, Any]]) -> None:
 
     for project_name, changes in by_project.items():
         try:
-            emit_project_change_batch(project_name, changes)
+            task_id = changes[0]["entity_id"] if len(changes) == 1 else None
+            with change_origin(WorkerSource(task_id=task_id)):
+                emit_project_change_batch(project_name, changes, source="worker")
         except Exception:
             logger.exception("发送任务终态项目事件失败 project=%s count=%d", project_name, len(changes))

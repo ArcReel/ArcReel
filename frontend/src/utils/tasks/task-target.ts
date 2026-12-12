@@ -5,7 +5,7 @@ import {
   WORKSPACE_ROUTE_PROPS,
   WORKSPACE_ROUTE_SCENES,
 } from "@/app-routes";
-import type { ItemLocation, ProjectData, TaskItem, WorkspaceNotificationTarget } from "@/types";
+import type { FocusTarget, ItemLocation, ProjectData, TaskItem, WorkspaceFocusTargetInput } from "@/types";
 import {
   episodeDisplayName,
   episodeItemLabel,
@@ -26,7 +26,7 @@ const ASSET_ROUTES: Record<"character" | "scene" | "prop" | "product", string> =
 export function assetNotificationTarget(
   assetType: keyof typeof ASSET_ROUTES,
   name: string,
-): WorkspaceNotificationTarget {
+): WorkspaceFocusTargetInput & { route: string } {
   return { type: assetType, id: name, route: ASSET_ROUTES[assetType], highlight_style: "flash" };
 }
 
@@ -88,69 +88,26 @@ export function stripScriptsPrefix(path: string): string {
   return path.replace(/^scripts\//, "");
 }
 
-function resolveEpisodeRoute(
-  projectData: ProjectData | null,
-  scriptFile: string | null,
-): string | null {
-  if (!projectData || !scriptFile) return null;
-  const normalized = stripScriptsPrefix(scriptFile);
-  const ep = projectData.episodes.find(
-    (e) => stripScriptsPrefix(e.script_file) === normalized,
-  );
-  return ep ? `/episodes/${ep.episode}` : null;
-}
-
-export function buildTaskFailureTarget(
-  task: TaskItem,
-  projectData: ProjectData | null,
-): WorkspaceNotificationTarget | null {
-  switch (task.task_type) {
+export function buildTaskFailureTarget(task: TaskItem, projectData: ProjectData | null): FocusTarget | null {
+  const resource = task.task_type === "image_edit" ? task.resource_type : task.task_type;
+  switch (resource) {
     case "character":
     case "scene":
     case "prop":
     case "product":
-      return {
-        type: task.task_type,
-        id: task.resource_id,
-        route: ASSET_ROUTES[task.task_type],
-        highlight_style: "flash",
-      };
+      return { kind: "asset", asset_type: resource, asset_id: task.resource_id };
+    case "grid":
     case "storyboard":
-    case "video": {
-      const route = resolveEpisodeRoute(projectData, task.script_file);
-      return route
-        ? { type: "segment", id: task.resource_id, route, highlight_style: "flash" }
-        : null;
-    }
-    case "grid": {
-      const route = resolveEpisodeRoute(projectData, task.script_file);
-      return route ? { type: "grid", id: task.resource_id, route } : null;
-    }
+    case "video":
     case "reference_video": {
-      const route = resolveEpisodeRoute(projectData, task.script_file);
-      return route ? { type: "reference_unit", id: task.resource_id, route } : null;
-    }
-    case "image_edit": {
-      switch (task.resource_type) {
-        case "character":
-        case "scene":
-        case "prop":
-        case "product":
-          return {
-            type: task.resource_type,
-            id: task.resource_id,
-            route: ASSET_ROUTES[task.resource_type],
-            highlight_style: "flash",
-          };
-        case "storyboard": {
-          const route = resolveEpisodeRoute(projectData, task.script_file);
-          return route
-            ? { type: "segment", id: task.resource_id, route, highlight_style: "flash" }
-            : null;
-        }
-        default:
-          return null;
-      }
+      const file = task.script_file && stripScriptsPrefix(task.script_file);
+      const episodeId = task.episode ?? (file && projectData?.episodes.find(
+        (ep) => stripScriptsPrefix(ep.script_file) === file,
+      )?.episode);
+      if (!episodeId) return null;
+      return resource === "grid"
+        ? { kind: "episode", episode_id: episodeId }
+        : { kind: "shot", episode_id: episodeId, shot_id: task.item_id ?? task.resource_id };
     }
     default:
       return null;

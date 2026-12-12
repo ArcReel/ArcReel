@@ -3,13 +3,14 @@ Lightweight project change hint bus used by the workspace realtime layer.
 """
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from threading import RLock
 from typing import Any, Literal
 
 from lib.i18n import DEFAULT_LOCALE, _
+from lib.project.focus import ChangeSource, UnknownSource, WindowSource, WorkerSource
 
 logger = logging.getLogger(__name__)
 
@@ -25,9 +26,38 @@ _current_source: ContextVar[ProjectChangeSource] = ContextVar(
     "project_change_source",
     default="filesystem",
 )
+_origin: ContextVar[ChangeSource | None] = ContextVar("change_origin", default=None)
+
+
+@contextmanager
+def change_origin(origin: ChangeSource):
+    """入口绑定写入者，内部服务的粗粒度 webui/worker 标签不能覆盖它。"""
+    token = _origin.set(origin)
+    try:
+        yield
+    finally:
+        _origin.reset(token)
+
+
+def current_origin(source: ProjectChangeSource) -> ChangeSource:
+    if origin := _origin.get():
+        return origin
+    if source == "webui":
+        return WindowSource()
+    if source == "worker":
+        return WorkerSource()
+    return UnknownSource()
+
+
 _listeners: list[ProjectChangeListener] = []
 _batch_listeners: list[ProjectChangeBatchListener] = []
 _listeners_lock = RLock()
+
+
+def changed_fields(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """只广播有变化的字段名，区分缺失与显式 null。"""
+    missing = object()
+    return sorted(key for key in before.keys() | after.keys() if before.get(key, missing) != after.get(key, missing))
 
 
 def build_change_label(label_key: str, **params: Any) -> dict[str, Any]:

@@ -1,13 +1,15 @@
 import { create } from "zustand";
 import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 import type {
+  FocusTarget,
   PlaybackStartRequest,
   WorkspaceFocusTarget,
   WorkspaceFocusTargetInput,
   WorkspaceNotification,
   WorkspaceNotificationInput,
-  WorkspaceNotificationTarget,
 } from "@/types";
+
+type AssistantFocus = Extract<FocusTarget, { kind: "session" | "approval" }>;
 
 interface ToastAction {
   label: string;
@@ -79,7 +81,7 @@ interface AppState {
   pushNotification: (
     text: string,
     tone?: Toast["tone"],
-    options?: { target?: WorkspaceNotificationTarget | null },
+    options?: { target?: WorkspaceNotification["target"] },
   ) => string;
   updateNotificationText: (id: string, text: string) => void;
   workspaceNotifications: WorkspaceNotification[];
@@ -89,6 +91,8 @@ interface AppState {
   removeWorkspaceNotification: (id: string) => void;
   clearWorkspaceNotifications: () => void;
 
+  assistantFocus: AssistantFocus | null;
+  requestAssistantFocus: (target: AssistantFocus) => void;
   assistantPanelOpen: boolean;
   toggleAssistantPanel: () => void;
   setAssistantPanelOpen: (open: boolean) => void;
@@ -217,6 +221,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   clearWorkspaceNotifications: () => set({ workspaceNotifications: [] }),
 
+  assistantFocus: null,
+  requestAssistantFocus: (target) => set({ assistantFocus: { ...target }, assistantPanelOpen: true }),
   assistantPanelOpen: readPersistedAssistantPanelOpen() ?? true,
   toggleAssistantPanel: () =>
     set((s) => {

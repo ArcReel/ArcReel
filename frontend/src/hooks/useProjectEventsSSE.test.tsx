@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router, useLocation } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API, type ProjectEventStreamOptions } from "@/api";
-import { LeaveGuardProvider, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
+import { withAuth } from "@/api/transport";
 import { useProjectEventsSSE } from "./useProjectEventsSSE";
 import { useAppStore } from "@/stores/app-store";
 import { useItemLocationsStore } from "@/stores/item-locations-store";
@@ -174,13 +174,14 @@ describe("useProjectEventsSSE", () => {
         fingerprint: "fp-fail-focus",
         generated_at: "2026-03-01T00:00:00Z",
         source: "filesystem",
+        origin: { kind: "unknown" },
         changes: [
           {
             entity_type: "character",
             action: "created",
             entity_id: "hero",
             label: "角色「hero」",
-            focus: { pane: "characters", anchor_type: "character", anchor_id: "hero" },
+            target: { kind: "asset", asset_type: "character", asset_id: "hero" },
             important: true,
           },
         ],
@@ -214,87 +215,40 @@ describe("useProjectEventsSSE", () => {
     expect(useAppStore.getState().scrollTarget).toBeNull();
   });
 
-  it("preserves a newer queued focus target when an earlier in-flight refresh fails", async () => {
-    const stream = mockProjectEventStream();
-    const d1 = createDeferred<GetWorkspaceResult>();
-    const d2 = createDeferred<GetWorkspaceResult>();
-    const getProjectSpy = vi
-      .spyOn(API, "getWorkspace")
-      .mockReturnValueOnce(d1.promise)
-      .mockReturnValueOnce(d2.promise);
-
-    renderHarness("/");
-
-    act(() => {
-      stream.options?.onChanges?.({
-        project_name: "demo",
-        batch_id: "batch-fail-1",
-        fingerprint: "fp-fail-1",
-        generated_at: "2026-03-01T00:00:00Z",
-        source: "filesystem",
-        changes: [
-          {
-            entity_type: "character",
-            action: "created",
-            entity_id: "hero",
-            label: "角色「hero」",
-            focus: { pane: "characters", anchor_type: "character", anchor_id: "hero" },
-            important: true,
-          },
-        ],
+  it.each(["self", "other", "agent", "worker"] as const)(
+    "刷新受影响的集，保留当前视图和选择，仅为外来写入提供可点击的通知 (%s)",
+    async (writer) => {
+      const windowId = new Headers(withAuth("/projects/demo/script-edits", { method: "POST" }).headers)
+        .get("X-ArcReel-Window-Id");
+      expect(windowId).toBeTruthy();
+      const origin = writer === "agent" ? { kind: "agent", session_id: "agent-2" } as const
+        : writer === "worker" ? { kind: "worker", task_id: "task-2" } as const
+        : { kind: "webui", window_id: writer === "self" ? windowId : "another" } as const;
+      const stream = mockProjectEventStream();
+      useProjectsStore.getState().setCurrentProject("demo", {
+        ...makeGetWorkspaceResult("Demo").project,
+        episodes: [1, 2].map((episode) => ({ episode, title: String(episode), script_file: `episode_${episode}.json` })),
       });
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      stream.options?.onChanges?.({
-        project_name: "demo",
-        batch_id: "batch-ok-2",
-        fingerprint: "fp-ok-2",
-        generated_at: "2026-03-01T00:00:01Z",
-        source: "filesystem",
-        changes: [
-          {
-            entity_type: "scene",
-            action: "updated",
-            entity_id: "酒馆",
-            label: "场景「酒馆」",
-            focus: { pane: "scenes", anchor_type: "scene", anchor_id: "酒馆" },
-            important: true,
-          },
-        ],
+      renderHarness("/episodes/1");
+      useAppStore.getState().triggerScrollTo({ type: "segment", id: "E1S05" });
+      const target = { kind: "shot", episode_id: 2, shot_id: "E2U8", shot_number: "03", version: 7 } as const;
+      await act(async () => {
+        stream.options?.onChanges?.({
+          project_name: "demo", batch_id: "b", fingerprint: "fp", generated_at: "2026-03-01T00:00:00Z",
+          source: origin.kind === "webui" ? "webui" : "worker", origin,
+          changes: [{
+            entity_type: "reference_unit", entity_id: "E2U8", episode: 2, target, important: true,
+            action: writer === "worker" ? "reference_video_ready" : "updated", label: "镜头",
+          }],
+        });
       });
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      d1.reject(new Error("first batch failed"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(useAppStore.getState().toast?.tone).toBe("warning");
-    });
-    expect(screen.getByTestId("location")).toHaveTextContent("/");
-    expect(useAppStore.getState().scrollTarget).toBeNull();
-
-    await act(async () => {
-      d2.resolve(makeGetWorkspaceResult("R2"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId("location")).toHaveTextContent("/scenes");
-    });
-    expect(useAppStore.getState().scrollTarget).toEqual(
-      expect.objectContaining({
-        type: "scene",
-        id: "酒馆",
-        route: "/scenes",
-      }),
-    );
-    expect(getProjectSpy).toHaveBeenCalledTimes(2);
-  });
+      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { episodes: [2], signal: expect.any(AbortSignal) });
+      expect(screen.getByTestId("location")).toHaveTextContent("/episodes/1");
+      const state = useAppStore.getState();
+      expect(state.scrollTarget?.id).toBe("E1S05");
+      expect(state.workspaceNotifications.map((n) => n.target)).toEqual(writer === "self" ? [] : [target]);
+    },
+  );
 
   it.each([
     {
@@ -334,6 +288,7 @@ describe("useProjectEventsSSE", () => {
             fingerprint: "fp-completion",
             generated_at: "2026-03-01T00:00:00Z",
             source: "worker",
+            origin: { kind: "worker" },
             changes: [
               {
                 entity_type: entityType,
@@ -341,7 +296,6 @@ describe("useProjectEventsSSE", () => {
                 entity_id: entityId,
                 label,
                 episode: 1,
-                focus: null,
                 important: true,
               },
             ],
@@ -359,197 +313,6 @@ describe("useProjectEventsSSE", () => {
       expect(debouncedFetchSpy).toHaveBeenCalledWith("demo");
     },
   );
-
-  it("干净的兄弟 LeaveGuardProvider 不会掩盖当前作用域内的未保存修改", async () => {
-    const stream = mockProjectEventStream();
-    const saveNothing = async () => true;
-    function DirtyUnit() {
-      useLeaveGuard({ dirty: true, save: saveNothing });
-      return null;
-    }
-    const { hook } = memoryLocation({ path: "/episodes/1" });
-    render(
-      <Router hook={hook}>
-        <LeaveGuardProvider>
-          <DirtyUnit />
-          <HookHarness projectName="demo" />
-        </LeaveGuardProvider>
-        <LeaveGuardProvider>
-          <div data-testid="clean-sibling" />
-        </LeaveGuardProvider>
-      </Router>,
-    );
-
-    act(() => {
-      stream.options?.onChanges?.({
-        project_name: "demo",
-        batch_id: "batch-dirty-scoped",
-        fingerprint: "fp-dirty-scoped",
-        generated_at: "2026-03-01T00:00:00Z",
-        source: "filesystem",
-        changes: [
-          {
-            entity_type: "scene",
-            action: "updated",
-            entity_id: "酒馆",
-            label: "场景「酒馆」",
-            focus: { pane: "scenes", anchor_type: "scene", anchor_id: "酒馆" },
-            important: true,
-          },
-        ],
-      });
-    });
-
-    await waitFor(() => {
-      expect(useAppStore.getState().workspaceNotifications[0]?.target?.id).toBe("酒馆");
-    });
-    expect(screen.getByTestId("location")).toHaveTextContent("/episodes/1");
-    expect(useAppStore.getState().scrollTarget).toBeNull();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-  });
-
-  it("一次不带聚焦目标的刷新（如 onSnapshot）落定时，不应抢先消费更晚一批 onChanges 排队的目标", async () => {
-    const stream = mockProjectEventStream();
-
-    const d1 = createDeferred<GetWorkspaceResult>();
-    const d2 = createDeferred<GetWorkspaceResult>();
-    const getProjectSpy = vi
-      .spyOn(API, "getWorkspace")
-      .mockReturnValueOnce(d1.promise)
-      .mockReturnValueOnce(d2.promise);
-
-    renderHarness("/");
-
-    act(() => {
-      stream.options?.onSnapshot?.(
-        { project_name: "demo", fingerprint: "fp-a", generated_at: "2026-03-01T00:00:00Z" },
-      );
-    });
-    expect(getProjectSpy).not.toHaveBeenCalled();
-
-    act(() => {
-      stream.options?.onSnapshot?.(
-        { project_name: "demo", fingerprint: "fp-b", generated_at: "2026-03-01T00:00:01Z" },
-      );
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      stream.options?.onChanges?.(
-        {
-          project_name: "demo",
-          batch_id: "batch-race",
-          fingerprint: "fp-race",
-          generated_at: "2026-03-01T00:00:00Z",
-          source: "filesystem",
-          changes: [
-            {
-              entity_type: "character",
-              action: "created",
-              entity_id: "hero",
-              label: "角色「hero」",
-              focus: { pane: "characters", anchor_type: "character", anchor_id: "hero" },
-              important: true,
-            },
-          ],
-        },
-      );
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      d1.resolve(makeGetWorkspaceResult("R1"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(screen.getByTestId("location")).toHaveTextContent("/");
-
-    await act(async () => {
-      d2.resolve(makeGetWorkspaceResult("R2"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId("location")).toHaveTextContent("/characters");
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not navigate to a stale focus target once a later SSE batch has queued a newer one", async () => {
-    const stream = mockProjectEventStream();
-
-    const d1 = createDeferred<GetWorkspaceResult>();
-    const d2 = createDeferred<GetWorkspaceResult>();
-    const getProjectSpy = vi
-      .spyOn(API, "getWorkspace")
-      .mockReturnValueOnce(d1.promise)
-      .mockReturnValueOnce(d2.promise);
-
-    renderHarness("/");
-
-    act(() => {
-      stream.options?.onChanges?.(
-        {
-          project_name: "demo",
-          batch_id: "batch-stale",
-          fingerprint: "fp-stale-1",
-          generated_at: "2026-03-01T00:00:00Z",
-          source: "filesystem",
-          changes: [
-            {
-              entity_type: "character",
-              action: "created",
-              entity_id: "hero",
-              label: "角色「hero」",
-              focus: { pane: "characters", anchor_type: "character", anchor_id: "hero" },
-              important: true,
-            },
-          ],
-        },
-      );
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(1);
-
-    act(() => {
-      stream.options?.onChanges?.(
-        {
-          project_name: "demo",
-          batch_id: "batch-stale-2",
-          fingerprint: "fp-stale-2",
-          generated_at: "2026-03-01T00:00:00Z",
-          source: "filesystem",
-          changes: [
-            {
-              entity_type: "scene",
-              action: "updated",
-              entity_id: "酒馆",
-              label: "场景「酒馆」",
-              focus: { pane: "scenes", anchor_type: "scene", anchor_id: "酒馆" },
-              important: true,
-            },
-          ],
-        },
-      );
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      d1.resolve(makeGetWorkspaceResult("R1"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(screen.getByTestId("location")).toHaveTextContent("/");
-
-    await act(async () => {
-      d2.resolve(makeGetWorkspaceResult("R2"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId("location")).toHaveTextContent("/scenes");
-    });
-    expect(getProjectSpy).toHaveBeenCalledTimes(2);
-  });
 
   it("closes the stream handle after the project_deleted termination event", () => {
     const stream = mockProjectEventStream();
@@ -585,7 +348,6 @@ describe("useProjectEventsSSE", () => {
         action: "task_succeeded",
         entity_id: "task-1",
         label: "task-1",
-        focus: null,
         important: false,
         ...overrides,
       };
@@ -603,6 +365,7 @@ describe("useProjectEventsSSE", () => {
             fingerprint: "fp-task",
             generated_at: "2026-03-01T00:00:00Z",
             source: "worker",
+            origin: { kind: "worker" },
             changes,
           },
         );
@@ -645,7 +408,6 @@ describe("useProjectEventsSSE", () => {
             entity_id: "1",
             label: "第 1 集",
             episode: 1,
-            focus: null,
             important: false,
           },
         ]);
@@ -742,7 +504,6 @@ describe("useProjectEventsSSE", () => {
         action: "recorded",
         entity_id: "1",
         label: "1",
-        focus: null,
         important: false,
         status: "success",
         ...overrides,
@@ -761,6 +522,7 @@ describe("useProjectEventsSSE", () => {
             fingerprint: "fp-usage",
             generated_at: "2026-03-01T00:00:00Z",
             source: "worker",
+            origin: { kind: "worker" },
             changes,
           },
         );
@@ -812,6 +574,7 @@ describe("useProjectEventsSSE", () => {
             fingerprint: `fp-bg-${episode}`,
             generated_at: "2026-03-01T00:00:00Z",
             source: "filesystem",
+            origin: { kind: "unknown" },
             changes: [
               {
                 entity_type: "episode",
@@ -819,7 +582,6 @@ describe("useProjectEventsSSE", () => {
                 action: "updated",
                 entity_id: String(episode),
                 label: `第 ${episode} 集`,
-                focus: null,
                 important: false,
               },
             ],

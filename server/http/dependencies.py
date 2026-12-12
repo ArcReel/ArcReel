@@ -1,6 +1,7 @@
 """Shared FastAPI dependency factories."""
 
 import asyncio
+import re
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -10,11 +11,23 @@ from starlette.requests import HTTPConnection
 from lib.config.service import ConfigService
 from lib.db import get_async_session
 from lib.infra.api_errors import BadRequestError
+from lib.project.focus import WindowSource
+from lib.project.project_change_hints import change_origin
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import assert_project_migration_ok
 from server.services.project.coalesce import RequestCoalescer
 
 _READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+async def bind_window_origin(request: Request):
+    """窗口标识只用于事件归因；缺失或非法时不回显，也不作为授权依据。"""
+    window_id = request.headers.get("X-ArcReel-Window-Id", "")
+    if request.method in _READ_ONLY_METHODS or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", window_id):
+        yield
+        return
+    with change_origin(WindowSource(window_id=window_id)):
+        yield
 
 
 async def project_reads(request: Request) -> RequestCoalescer:

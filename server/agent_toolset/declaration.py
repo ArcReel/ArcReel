@@ -11,6 +11,7 @@
 
 import base64
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -18,6 +19,8 @@ from pydantic import BaseModel, ValidationError
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
+from lib.project.focus import AgentSource, McpSource
+from lib.project.project_change_hints import change_origin
 from server.services.runtime import (
     CallerContext,
     ProjectScope,
@@ -193,6 +196,14 @@ def _validated_request[RequestT: BaseModel](
         return request_error(exc)
 
 
+def _caller_origin(caller: CallerContext):
+    if caller.is_arcreel_agent and caller.session_id:
+        return change_origin(AgentSource(session_id=caller.session_id))
+    if caller.source == "mcp":
+        return change_origin(McpSource())
+    return nullcontext()
+
+
 async def invoke_declaration(
     declaration: ToolDeclaration[Any, Any],
     arguments: Mapping[str, Any],
@@ -208,7 +219,8 @@ async def invoke_declaration(
         return ToolOutcome(problem=request)
     if isinstance(declaration.migration, Blocked) and (problem := await migration_gate(scope, services)) is not None:
         return ToolOutcome(problem=problem)
-    return await declaration.handler(ToolRequest(request), scope, caller, services)
+    with _caller_origin(caller):
+        return await declaration.handler(ToolRequest(request), scope, caller, services)
 
 
 async def invoke_unscoped_declaration(
@@ -221,7 +233,8 @@ async def invoke_unscoped_declaration(
     request = _validated_request(declaration.request_model, arguments)
     if isinstance(request, ToolProblem):
         return ToolOutcome(problem=request)
-    return await declaration.handler(ToolRequest(request), caller, services)
+    with _caller_origin(caller):
+        return await declaration.handler(ToolRequest(request), caller, services)
 
 
 __all__ = [

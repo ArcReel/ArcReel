@@ -1,8 +1,7 @@
-import { startTransition, useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "wouter";
 import { API } from "@/api";
-import { useHasUnsavedChanges } from "@/hooks/leave-guard-context";
+import { isCurrentWindowChange } from "@/utils/projects/change-source";
 import type { SseStreamHandle } from "@/utils/sse-stream";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -16,26 +15,15 @@ import { useCostStore } from "@/stores/cost-store";
 import { SCRIPT_PLAN_TASK_TYPES, useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
 import { errMsg } from "@/utils/async";
-import {
-  WORKSPACE_ROUTE_CHARACTERS,
-  WORKSPACE_ROUTE_EPISODES,
-  WORKSPACE_ROUTE_PRODUCTS,
-  WORKSPACE_ROUTE_PROPS,
-  WORKSPACE_ROUTE_SCENES,
-} from "@/app-routes";
 import type {
   ItemLocation,
   ProjectChange,
   ProjectChangeBatchPayload,
-  ProjectChangeFocus,
-  ProjectChangePane,
   WorkspaceFocusTarget,
-  WorkspaceNotificationTarget,
 } from "@/types";
 import {
   buildEntityRevisionKey,
   COMPLETION_ACTIONS,
-  formatGroupedDeferredText,
   formatGroupedNotificationText,
   groupChangesByType,
   type GroupedProjectChange,
@@ -172,37 +160,6 @@ function getChangePriority(change: ProjectChange): number {
   return CHANGE_PRIORITY[`${change.entity_type}:${change.action}`] ?? Number.MAX_SAFE_INTEGER;
 }
 
-function isNavigableChange(change: ProjectChange): boolean {
-  if (COMPLETION_ACTIONS.has(change.action)) {
-    return false;
-  }
-  return Boolean(change.focus?.anchor_type && change.focus?.anchor_id);
-}
-
-const PANE_ROUTES: Record<ProjectChangePane, (focus: ProjectChangeFocus) => string | null> = {
-  characters: () => `/${WORKSPACE_ROUTE_CHARACTERS}`,
-  scenes: () => `/${WORKSPACE_ROUTE_SCENES}`,
-  props: () => `/${WORKSPACE_ROUTE_PROPS}`,
-  products: () => `/${WORKSPACE_ROUTE_PRODUCTS}`,
-  episode: (focus) =>
-    typeof focus.episode === "number" ? `/${WORKSPACE_ROUTE_EPISODES}/${focus.episode}` : null,
-};
-
-function buildNotificationTarget(change: ProjectChange): WorkspaceNotificationTarget | null {
-  const focus = change.focus;
-  if (!focus?.anchor_type || !focus.anchor_id) return null;
-
-  const route = PANE_ROUTES[focus.pane]?.(focus);
-  if (!route) return null;
-
-  return {
-    type: focus.anchor_type,
-    id: focus.anchor_id,
-    route,
-    highlight_style: "flash",
-  };
-}
-
 function getGroupPriority(group: GroupedProjectChange): number {
   return Math.min(
     ...group.changes.map((change) => getChangePriority(change)),
@@ -219,29 +176,6 @@ function sortGroupedChanges(
 
 function hasImportantChanges(group: GroupedProjectChange): boolean {
   return group.changes.some((change) => change.important);
-}
-
-function getPrimaryGroupTarget(
-  group: GroupedProjectChange,
-): WorkspaceNotificationTarget | null {
-  const primaryChange =
-    group.changes.find((change) => isNavigableChange(change)) ?? null;
-  return primaryChange ? buildNotificationTarget(primaryChange) : null;
-}
-
-function isWorkspaceEditing(hasUnsavedChanges: () => boolean): boolean {
-  if (hasUnsavedChanges()) return true;
-  const active = document.activeElement;
-  if (active instanceof HTMLElement) {
-    const tagName = active.tagName.toLowerCase();
-    if (tagName === "input" || tagName === "textarea" || tagName === "select") {
-      return true;
-    }
-    if (active.isContentEditable) {
-      return true;
-    }
-  }
-  return Boolean(document.querySelector("[data-workspace-editing='true']"));
 }
 
 interface PendingHiddenSync {
@@ -290,17 +224,9 @@ export function useProjectEventsSSE(projectName?: string | null): void {
   useEffect(() => {
     tEventsRef.current = tEvents;
   }, [tEvents]);
-  const [, setLocation] = useLocation();
-  const hasUnsavedChanges = useHasUnsavedChanges();
-  const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
-  useEffect(() => {
-    hasUnsavedChangesRef.current = hasUnsavedChanges;
-  }, [hasUnsavedChanges]);
   const invalidateEntities = useAppStore((s) => s.invalidateEntities);
-  const triggerScrollTo = useAppStore((s) => s.triggerScrollTo);
   const clearScrollTarget = useAppStore((s) => s.clearScrollTarget);
   const pushNotification = useAppStore((s) => s.pushNotification);
-  const pushWorkspaceNotification = useAppStore((s) => s.pushWorkspaceNotification);
   const clearWorkspaceNotifications = useAppStore((s) => s.clearWorkspaceNotifications);
   const setAssistantToolActivitySuppressed = useAppStore(
     (s) => s.setAssistantToolActivitySuppressed,
@@ -308,39 +234,11 @@ export function useProjectEventsSSE(projectName?: string | null): void {
 
   const sourceRef = useRef<SseStreamHandle | null>(null);
   const lastFingerprintRef = useRef<string | null>(null);
-  const queuedFocusRef = useRef<WorkspaceNotificationTarget | null>(null);
   const hiddenSyncRef = useRef<PendingHiddenSync | null>(null);
-
-  const executeFocus = useCallback(
-    (target: WorkspaceNotificationTarget) => {
-      startTransition(() => {
-        setLocation(target.route);
-      });
-      triggerScrollTo({
-        type: target.type,
-        id: target.id,
-        route: target.route,
-        highlight_style: target.highlight_style ?? "flash",
-        expires_at: Date.now() + 3000,
-      });
-    },
-    [setLocation, triggerScrollTo],
-  );
-
-  const flushQueuedFocus = useCallback(() => {
-    const target = queuedFocusRef.current;
-    if (!target) return;
-    queuedFocusRef.current = null;
-    if (isWorkspaceEditing(hasUnsavedChangesRef.current)) {
-      return;
-    }
-    executeFocus(target);
-  }, [executeFocus]);
 
   const refreshProject = useCallback(
     async (scope: ProjectRefreshScope): Promise<RefreshProjectResult> => {
       if (!projectName) return "cancelled";
-      const focusSnapshot = queuedFocusRef.current;
       let scriptCancelledAfterCommit = false;
       const pending = hiddenSyncRef.current;
       const retryWorkspace = pending?.workspace;
@@ -356,13 +254,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
         onError: (err) =>
           pushNotification(tRef.current("project_sync_failed", { message: errMsg(err) }), "warning"),
       });
-      if (queuedFocusRef.current === focusSnapshot) {
-        if (result === "success") {
-          flushQueuedFocus();
-        } else {
-          queuedFocusRef.current = null;
-        }
-      }
       if (pending && retryWorkspace && hiddenSyncRef.current === pending) {
         if (result === "success" || scriptCancelledAfterCommit) {
           notifications.forEach((notify) => notify());
@@ -374,18 +265,16 @@ export function useProjectEventsSSE(projectName?: string | null): void {
       }
       return scriptCancelledAfterCommit ? "success" : result;
     },
-    [flushQueuedFocus, projectName, pushNotification],
+    [projectName, pushNotification],
   );
 
   useEffect(() => {
     lastFingerprintRef.current = null;
-    queuedFocusRef.current = null;
     hiddenSyncRef.current = emptyHiddenSync();
     const pending = useAppStore.getState().scrollTarget;
     if (pending && !keepsPendingFocus(pending, projectName)) clearScrollTarget(pending.request_id);
     clearWorkspaceNotifications();
     return () => {
-      queuedFocusRef.current = null;
       hiddenSyncRef.current = emptyHiddenSync();
       const target = useAppStore.getState().scrollTarget;
       if (target?.project === undefined) clearScrollTarget();
@@ -609,28 +498,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
 
         const groupedChanges = sortGroupedChanges(groupChangesByType(entityChanges));
 
-        const notifyChanges = entityChanges.length > 0 && payload.source !== "webui";
-        const workspaceNotifications: { group: (typeof groupedChanges)[number]; target: WorkspaceNotificationTarget }[] =
-          [];
-
-        if (notifyChanges) {
-          const nextFocusTarget =
-            groupedChanges
-              .map((group) => {
-                const target = getPrimaryGroupTarget(group);
-                if (!target) {
-                  return null;
-                }
-                workspaceNotifications.push({ group, target });
-                return target;
-              })
-              .find(Boolean) ?? null;
-
-          if (!isDocumentHidden()) {
-            queuedFocusRef.current = isWorkspaceEditing(hasUnsavedChangesRef.current) ? null : nextFocusTarget;
-          }
-        }
-
+        const notifyChanges = entityChanges.length > 0 && !isCurrentWindowChange(payload.origin);
         const deliverNotifications = () => {
           if (disposed) return;
           const { currentProjectData, currentScripts } = useProjectsStore.getState();
@@ -642,13 +510,8 @@ export function useProjectEventsSSE(projectName?: string | null): void {
             pushNotification(
               formatGroupedNotificationText(group, tEventsRef.current, episodeLedger, currentScripts),
               "success",
+              { target: group.changes.find((c) => c.action !== "deleted" && c.target)?.target },
             );
-          }
-          for (const { group, target } of workspaceNotifications) {
-            pushWorkspaceNotification({
-              text: formatGroupedDeferredText(group, tEventsRef.current, episodeLedger, currentScripts),
-              target,
-            });
           }
         };
 
@@ -727,9 +590,7 @@ export function useProjectEventsSSE(projectName?: string | null): void {
     invalidateEntities,
     projectName,
     pushNotification,
-    pushWorkspaceNotification,
     refreshProject,
     setAssistantToolActivitySuppressed,
-    setLocation,
   ]);
 }

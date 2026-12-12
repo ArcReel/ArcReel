@@ -13,6 +13,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from lib.project.focus import WorkerSource
+from lib.project.project_change_hints import change_origin
+
 
 class ProjectDeletedDuringTaskError(RuntimeError):
     """任务认领的项目已在任务执行期间删除。"""
@@ -49,7 +52,8 @@ def claim_task_project(task_id: str, project_name: str | None) -> Generator[Task
     claim = TaskProjectClaim(task_id, project_name)
     token = _current_claim.set(claim)
     try:
-        yield claim
+        with change_origin(WorkerSource(task_id=task_id)):
+            yield claim
     finally:
         _current_claim.reset(token)
         with _revoked_lock:

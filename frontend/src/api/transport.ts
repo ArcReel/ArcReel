@@ -1,3 +1,4 @@
+import { clientWindowId } from "@/utils/projects/change-source";
 
 import { getToken, clearToken } from "@/utils/auth";
 import type { SseStreamError } from "@/utils/sse-stream";
@@ -89,6 +90,7 @@ export function withAuth(endpoint: string, options: RequestInit = {}): RequestIn
   }
   const token = getToken();
   const headers = new Headers(options.headers);
+  if (method !== "GET" && method !== "HEAD") headers.set("X-ArcReel-Window-Id", clientWindowId);
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }

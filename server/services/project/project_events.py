@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict
+
 from lib import PROJECT_ROOT
 from lib.artifacts.artifact_manifest import (
     MANIFEST_FILENAME,
@@ -25,9 +27,12 @@ from lib.artifacts.artifact_manifest import (
 from lib.episode.episode_paths import AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES
 from lib.infra.content_digest import FileIdentity, file_identity, file_version
 from lib.infra.path_safety import try_safe_join
+from lib.project.asset_types import ASSET_SPECS
+from lib.project.focus import AssetTarget, ChangeSource, EpisodeTarget, FocusTarget, ShotTarget, UnknownSource
 from lib.project.project_change_hints import (
     ProjectChangeBatch,
     ProjectChangeSource,
+    current_origin,
     register_project_change_batch_listener,
     register_project_change_listener,
 )
@@ -176,6 +181,46 @@ def _change_identity(change: dict[str, Any]) -> tuple[Any, Any, Any]:
     return (change.get("entity_type"), action, change.get("entity_id"))
 
 
+class ProjectChange(BaseModel):
+    """各实体保留专有数据，共用定位、字段和通知契约。"""
+
+    model_config = ConfigDict(extra="allow")
+    entity_type: str
+    entity_id: str
+    action: str
+    label: str
+    important: bool
+    target: FocusTarget | None = None
+    fields: list[str] | None = None
+
+
+class ProjectChangeBatchPayload(BaseModel):
+    project_name: str
+    batch_id: str
+    fingerprint: str
+    generated_at: str
+    source: ProjectChangeSource
+    origin: ChangeSource
+    changes: list[ProjectChange]
+
+
+def _event_target(change: dict[str, Any]) -> FocusTarget | None:
+    """补齐生成回执和快照差分的定位，不用序号反推 ID。"""
+    entity = change.get("entity_type")
+    item_id = change.get("item_id") or change.get("entity_id")
+    if not isinstance(item_id, str) or not item_id:
+        return None
+    if entity in ASSET_SPECS:
+        return AssetTarget(asset_type=entity, asset_id=item_id)
+    episode = change.get("episode")
+    if type(episode) is int and episode > 0:
+        if entity in SKELETON_ENTITY_TYPES.values():
+            return ShotTarget(episode_id=episode, shot_id=item_id)
+        if entity in {"episode", "grid"}:
+            return EpisodeTarget(episode_id=episode)
+    return None
+
+
 @dataclass
 class _ProjectChannel:
     sse: SseChannel
@@ -183,7 +228,7 @@ class _ProjectChannel:
     scan_now: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     inflight_batch_identities: Counter[tuple[Any, Any, Any]] = field(default_factory=Counter)
-    pending_sources: set[ProjectChangeSource] = field(default_factory=set)
+    pending_sources: set[ChangeSource] = field(default_factory=set)
     task: asyncio.Task | None = None
     snapshot: ProjectSnapshot | None = None
     input_stamp: ProjectInputStamp | None = None
@@ -415,7 +460,7 @@ class ProjectEventService:
         loop.call_soon_threadsafe(
             self._apply_hint,
             project_name,
-            source,
+            current_origin(source),
             changed_paths,
         )
 
@@ -431,14 +476,14 @@ class ProjectEventService:
         loop.call_soon_threadsafe(
             self._apply_emitted_batch,
             project_name,
-            source,
+            current_origin(source),
             changes,
         )
 
     def _apply_hint(
         self,
         project_name: str,
-        source: ProjectChangeSource,
+        source: ChangeSource,
         changed_paths: tuple[str, ...],
     ) -> None:
         channel = self._channels.get(project_name)
@@ -456,7 +501,7 @@ class ProjectEventService:
     def _apply_emitted_batch(
         self,
         project_name: str,
-        source: ProjectChangeSource,
+        source: ChangeSource,
         changes: tuple[ProjectChangeBatch, ...],
     ) -> None:
         channel = self._channels.get(project_name)
@@ -479,7 +524,7 @@ class ProjectEventService:
         self,
         project_name: str,
         channel: _ProjectChannel,
-        source: ProjectChangeSource,
+        source: ChangeSource,
         changes: tuple[ProjectChangeBatch, ...],
         identities: Counter[tuple[Any, Any, Any]],
     ) -> None:
@@ -531,7 +576,7 @@ class ProjectEventService:
         channel: _ProjectChannel,
         *,
         fingerprint: str,
-        source: ProjectChangeSource,
+        source: ChangeSource,
         changes: list[dict[str, Any]],
     ) -> None:
         """向订阅者广播一批变更（轮询扫描与显式重建两条路径共用同一 payload 形状）。"""
@@ -549,15 +594,20 @@ class ProjectEventService:
                 position=location["position"],
                 episode=change.get("episode") or location["episode"],
             )
+        for change in changes:
+            if not change.get("target") and (target := _event_target(change)):
+                change["target"] = target.model_dump(exclude_none=True)
         payload = {
             "project_name": project_name,
             "batch_id": uuid.uuid4().hex,
             "fingerprint": fingerprint,
             "generated_at": _utc_now_iso(),
-            "source": source,
+            "source": "webui" if source.kind == "webui" else "filesystem" if source.kind == "unknown" else "worker",
+            "origin": source.model_dump(exclude_none=True),
             "changes": changes,
         }
-        channel.sse.broadcast(("changes", payload))
+        batch = ProjectChangeBatchPayload.model_validate(payload)
+        channel.sse.broadcast(("changes", batch.model_dump(exclude_unset=True)))
 
     def _sweep_uncovered_changes(
         self,
@@ -689,7 +739,7 @@ class ProjectEventService:
         project_name: str,
         channel: _ProjectChannel,
         snapshot: ProjectSnapshot,
-        covered_sources: set[ProjectChangeSource],
+        covered_sources: set[ChangeSource],
     ) -> None:
         """在事件循环线程中更新 channel 状态并广播变更。"""
         previous = channel.snapshot
@@ -698,7 +748,7 @@ class ProjectEventService:
         if previous is None or previous.fingerprint == snapshot.fingerprint:
             return
 
-        changes = diff_snapshots(previous, snapshot)
+        changes = self._sweep_uncovered_changes(previous, snapshot, channel.inflight_batch_identities)
         if not changes:
             return
 
@@ -721,19 +771,8 @@ class ProjectEventService:
             "generated_at": _utc_now_iso(),
         }
 
-    @classmethod
-    def _settled_source(
-        cls, channel: _ProjectChannel, covered_sources: set[ProjectChangeSource]
-    ) -> ProjectChangeSource:
-        """一轮读盘的来源：读盘前换出的标记，加上读盘期间已送达、仍留给下一轮的标记。"""
-        return cls._resolve_batch_source(covered_sources | channel.pending_sources)
-
     @staticmethod
-    def _resolve_batch_source(
-        pending_sources: set[ProjectChangeSource],
-    ) -> ProjectChangeSource:
-        if "worker" in pending_sources:
-            return "worker"
-        if "webui" in pending_sources:
-            return "webui"
-        return "filesystem"
+    def _settled_source(channel: _ProjectChannel, covered_sources: set[ChangeSource]) -> ChangeSource:
+        """扫描可能合并多个写入。无法唯一归因时，不把别人的改动当成本窗口写入。"""
+        sources = covered_sources | channel.pending_sources
+        return next(iter(sources)) if len(sources) == 1 else UnknownSource()

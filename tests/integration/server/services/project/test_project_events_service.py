@@ -4,7 +4,7 @@ import json
 import threading
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.artifact_activation import register_current_artifact, register_current_resource_artifact
@@ -12,6 +12,7 @@ from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.edit_timeline import EditTimelineService
 from lib.generation.generation_queue import GenerationQueue
+from lib.project.focus import WorkerSource
 from lib.project.project_change_hints import (
     emit_project_change_batch,
     emit_project_change_hint,
@@ -22,7 +23,7 @@ from lib.project.project_summary import ProjectSummaryService
 from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService, workflow_finished
 from server.agent_toolset.edit_timelines import MANAGE_TIMELINE
-from server.http.dependencies import require_project_migration_ok
+from server.http.dependencies import bind_window_origin, require_project_migration_ok
 from server.routers.projects import edit_timelines
 from server.services.project.project_events import (
     PROJECT_DELETED_EVENT,
@@ -148,7 +149,7 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
                     )
                     assert created.problem is None
                 else:
-                    app = FastAPI()
+                    app = FastAPI(dependencies=[Depends(bind_window_origin)])
                     override_auth(app)
                     app.dependency_overrides[require_project_migration_ok] = lambda: None
                     app.dependency_overrides[edit_timelines.get_edit_timeline_service] = lambda: EditTimelineService(pm)
@@ -158,7 +159,9 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
                     app.include_router(edit_timelines.router)
                     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                         response = await client.post(
-                            "/projects/demo/episodes/1/edit-timelines", json={"from": "script", "name": "完整版"}
+                            "/projects/demo/episodes/1/edit-timelines",
+                            headers={"X-ArcReel-Window-Id": "tab-2"},
+                            json={"from": "script", "name": "完整版"},
                         )
                     assert response.status_code == 201
             event_name, payload = await _next_event(stream, timeout=1)
@@ -166,6 +169,12 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
             assert payload["source"] == ("worker" if entry == "agent" else "webui")
             assert payload["changes"][0]["entity_type"] == "episode"
             assert payload["changes"][0]["episode"] == 1
+            target = payload["changes"][0]["target"]
+            assert target["kind"] == "timeline"
+            assert target["episode_id"] == 1
+            assert target["version"] == 1
+            if entry == "http":
+                assert payload["origin"] == {"kind": "webui", "window_id": "tab-2"}
             after = await planner.get_plan("demo", request, queue=queue)
             assert after.next_action.type == "none"
             assert workflow_finished(after.status)
@@ -568,7 +577,7 @@ class TestProjectEventService:
 
             service._apply_emitted_batch(
                 "demo",
-                "worker",
+                WorkerSource(),
                 (
                     {
                         "entity_type": "segment",

@@ -68,7 +68,7 @@ describe("useTaskFailureNotifications", () => {
       });
     });
     await waitFor(() => expect(useAppStore.getState().workspaceNotifications).toHaveLength(1));
-    expect(useAppStore.getState().workspaceNotifications[0].target).toMatchObject({ id: "E1S02" });
+    expect(useAppStore.getState().workspaceNotifications[0].target).toMatchObject({ kind: "shot", shot_id: "E1S02", episode_id: 1 });
   });
 
   it("ignores tasks from other projects", () => {

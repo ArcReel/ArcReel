@@ -18,13 +18,12 @@ from typing import Any
 
 from lib.episode.episode_ids import item_id_episode, item_id_within_episode
 from lib.infra.content_digest import canonical_json_digest
-from lib.project.asset_derivatives import DERIVATIVE_ID_SEPARATOR, derivative_artifact_id, derivative_table
+from lib.project.asset_derivatives import derivative_artifact_id, derivative_table
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, AssetSpec
-from lib.project.project_change_hints import build_change_label
+from lib.project.project_change_hints import build_change_label, changed_fields
 from lib.project.project_manager import ProjectManager
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import (
-    SKELETON_ANCHOR_TYPES,
     SKELETON_ENTITY_TYPES,
     SKELETON_ITEM_LABEL_KEYS,
     SKELETONS,
@@ -128,7 +127,6 @@ def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[
                 before["assets"].get(spec.asset_type, {}),
                 after["assets"].get(spec.asset_type, {}),
                 asset_type=spec.asset_type,
-                pane=spec.bucket_key,
                 label_key=f"named_entity_{spec.asset_type}",
             )
         )
@@ -138,14 +136,22 @@ def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[
                     before["derivatives"].get(spec.asset_type, {}),
                     after["derivatives"].get(spec.asset_type, {}),
                     asset_type=spec.asset_type,
-                    pane=spec.bucket_key,
                     label_key=f"named_entity_{spec.asset_type}_derivative",
                 )
             )
     if before["settings"] != after["settings"]:
-        changes.append(_change("project", "updated", "project", "project_settings", focus=None, important=False))
+        changes.append(
+            _change(
+                "project",
+                "updated",
+                "project",
+                "project_settings",
+                important=False,
+                fields=changed_fields(before["settings"], after["settings"]),
+            )
+        )
     if before["overview"] != after["overview"]:
-        changes.append(_change("overview", "updated", "overview", "overview", focus=None, important=False))
+        changes.append(_change("overview", "updated", "overview", "overview", important=False, fields=["overview"]))
     changes.extend(
         _dedupe_episode_updates(
             _diff_episodes(before["episodes"], after["episodes"]) + _diff_scripts(before["scripts"], after["scripts"])
@@ -227,23 +233,26 @@ def _diff_assets(
     current: Mapping[str, Any],
     *,
     asset_type: str,
-    pane: str,
     label_key: str,
 ) -> list[dict[str, Any]]:
-    def focus(entity_id: str) -> dict[str, Any]:
-        owner = entity_id.partition(DERIVATIVE_ID_SEPARATOR)[0]
-        return {"pane": pane, "anchor_type": asset_type, "anchor_id": owner}
-
     changes = [
-        _change(asset_type, "created", name, label_key, {"id": name}, focus=focus(name), important=True)
+        _change(asset_type, "created", name, label_key, {"id": name}, important=True)
         for name in sorted(current.keys() - previous.keys())
     ]
     changes.extend(
-        _change(asset_type, "deleted", name, label_key, {"id": name}, focus=None, important=False)
+        _change(asset_type, "deleted", name, label_key, {"id": name}, important=False)
         for name in sorted(previous.keys() - current.keys())
     )
     changes.extend(
-        _change(asset_type, "updated", name, label_key, {"id": name}, focus=focus(name), important=True)
+        _change(
+            asset_type,
+            "updated",
+            name,
+            label_key,
+            {"id": name},
+            important=True,
+            fields=changed_fields(previous[name], current[name]),
+        )
         for name in sorted(previous.keys() & current.keys())
         if previous[name] != current[name]
     )
@@ -257,7 +266,6 @@ def _episode_change(action: str, episode: int, *, script_file: object, important
         str(episode),
         "episode",
         {"episode": episode},
-        focus=None,
         important=important,
         script_file=script_file if isinstance(script_file, str) else None,
         episode=episode,
@@ -329,18 +337,12 @@ def _item_change(
 ) -> dict[str, Any]:
     kind = script["kind"]
     episode = script["episode"]
-    focus = (
-        None
-        if action == "deleted"
-        else {"pane": "episode", "episode": episode, "anchor_type": SKELETON_ANCHOR_TYPES[kind], "anchor_id": item_id}
-    )
     return _change(
         SKELETON_ENTITY_TYPES[kind],
         action,
         item_id,
         SKELETON_ITEM_LABEL_KEYS[kind],
         {"id": item_id},
-        focus=focus,
         important=important,
         script_file=script_file,
         episode=episode,
@@ -366,7 +368,6 @@ def _diff_script_plans(previous: Mapping[str, str], current: Mapping[str, str]) 
                 f"episode_{episode}",
                 "script_plan",
                 {"episode": episode},
-                focus=None,
                 important=False,
                 episode=episode,
             )
@@ -381,8 +382,8 @@ def _change(
     label_key: str,
     label_params: dict[str, Any] | None = None,
     *,
-    focus: dict[str, Any] | None,
     important: bool,
+    fields: list[str] | None = None,
     script_file: str | None = None,
     episode: object = None,
 ) -> dict[str, Any]:
@@ -391,9 +392,10 @@ def _change(
         "action": action,
         "entity_id": entity_id,
         **build_change_label(label_key, **(label_params or {})),
-        "focus": focus,
         "important": important,
     }
+    if fields:
+        change["fields"] = fields
     if script_file:
         change["script_file"] = script_file
     if isinstance(episode, int):

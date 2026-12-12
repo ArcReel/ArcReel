@@ -472,7 +472,7 @@ test("直达单集与写后同步仅请求活动脚本，单集变更只补取�
     await viewTabs(page).waitFor();
     const changes = [{ entity_type: "segment", entity_id: "E1S01", item_id: "E1S01", position: 1,
       episode: 1, action: "updated", important: false, label: "E1S01" }];
-    const payload = { project_name: "demo", source: "webui", batch_id: "edit-1", fingerprint: "updated", changes };
+    const payload = { project_name: "demo", source: "webui", origin: { kind: "webui", window_id: "other" }, batch_id: "edit-1", fingerprint: "updated", changes };
     await route.fulfill({ contentType: "text/event-stream", body: `event: changes\ndata: ${JSON.stringify(payload)}\n\n` });
   });
   await page.goto(EPISODE_PATH);

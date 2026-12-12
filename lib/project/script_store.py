@@ -519,6 +519,7 @@ class ProjectScriptStore(ProjectStore):
         resolve_script_file: Callable[[dict], str],
         *,
         validate: bool = True,
+        emit_change: bool = True,
         on_commit: Callable[[Path], None] | None = None,
     ):
         """统一「脚本锁 → 项目锁」顺序下，解析 episode→script_file 并对剧本做读-改-写。
@@ -575,10 +576,11 @@ class ProjectScriptStore(ProjectStore):
                 atomic_write_json(project_path, project)
                 if on_commit is not None:
                     on_commit(script_path)
-            emit_project_change_hint(
-                project_name,
-                changed_paths=[f"scripts/{script_path.name}", self.PROJECT_FILE],
-            )
+            if emit_change:
+                emit_project_change_hint(
+                    project_name,
+                    changed_paths=[f"scripts/{script_path.name}", self.PROJECT_FILE],
+                )
 
     @staticmethod
     def filename_episode(script_filename: str) -> int | None:

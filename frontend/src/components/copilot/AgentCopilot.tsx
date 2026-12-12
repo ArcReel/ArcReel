@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Archive, GitBranch, History, PanelRightClose, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import type { AttachedImage } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import type { ApprovalDecision, ImagePayload } from "@/types";
+import type { ApprovalDecision, FocusTarget, ImagePayload } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentApprovalCard } from "./AgentApprovalCard";
 import { AgentComposer, type AgentComposerHandle } from "./AgentComposer";
@@ -31,7 +31,12 @@ export function AgentCopilot() {
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
   const pendingQuestion = useAssistantStore((s) => s.pendingQuestion);
   const answeringQuestion = useAssistantStore((s) => s.answeringQuestion);
-  const pendingApproval = useAssistantStore((s) => s.pendingApprovals[0]);
+  const [requested, setRequested] = useState<Extract<FocusTarget, { kind: "approval" }> | null>(null);
+  const pendingApproval = useAssistantStore((s) =>
+    s.pendingApprovals.find((item) =>
+      requested?.session_id === s.currentSessionId && item.approval_id === requested.approval_id,
+    ) ?? s.pendingApprovals[0],
+  );
   const respondingApprovalId = useAssistantStore((s) => s.respondingApprovalId);
   const error = useAssistantStore((s) => s.error);
   const sessionListError = useAssistantStore((s) => s.sessionListError);
@@ -139,6 +144,17 @@ export function AgentCopilot() {
     },
     [switchSession],
   );
+
+  const focusSession = useEffectEvent((focus: Extract<FocusTarget, { kind: "session" | "approval" }>) => {
+    setRequested(focus.kind === "approval" ? focus : null);
+    handlePickSession(focus.session_id);
+  });
+  useEffect(() => useAppStore.subscribe((state, previous) => {
+    const focus = state.assistantFocus;
+    if (focus && focus !== previous.assistantFocus) {
+      focusSession(focus);
+    }
+  }), []);
 
   const handleNewSession = useCallback(() => {
     setHistoryOpen(false);

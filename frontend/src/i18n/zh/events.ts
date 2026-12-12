@@ -56,23 +56,10 @@ export default {
   "single.deleted": "{{label}}已删除",
   "single.updated": "{{label}}已更新",
 
-  "deferred.storyboard_ready": "AI 刚生成了 {{label}} 的分镜图，点击查看",
-  "deferred.video_ready": "AI 刚生成了 {{label}} 的视频，点击查看",
-  "deferred.generated": "{{label}} 已生成",
-  "deferred.completed": "{{label}} 已完成",
-  "deferred.created": "AI 刚新增了 {{label}}，点击查看",
-  "deferred.deleted": "AI 刚删除了 {{label}}，点击查看",
-  "deferred.updated": "AI 刚更新了 {{label}}，点击查看",
-
   "group.generated": "已生成 {{count}} 个{{entity}}：{{summary}}",
   "group.created": "新增了 {{count}} 个{{entity}}：{{summary}}",
   "group.deleted": "删除了 {{count}} 个{{entity}}：{{summary}}",
   "group.updated": "更新了 {{count}} 个{{entity}}：{{summary}}",
-
-  "group_deferred.generated": "AI 刚生成了 {{count}} 个{{entity}}：{{summary}}，点击查看",
-  "group_deferred.created": "AI 刚新增了 {{count}} 个{{entity}}：{{summary}}，点击查看",
-  "group_deferred.deleted": "AI 刚删除了 {{count}} 个{{entity}}：{{summary}}，点击查看",
-  "group_deferred.updated": "AI 刚更新了 {{count}} 个{{entity}}：{{summary}}，点击查看",
 
   "list.separator": "、",
   "list.more_suffix": "…等",

@@ -206,23 +206,3 @@ export function formatGroupedNotificationText(
     summary: summarizeGroupNames(group, t, episodes, scripts),
   });
 }
-
-export function formatGroupedDeferredText(
-  group: GroupedProjectChange,
-  t: EventsT,
-  episodes: EpisodeLedger = [],
-  scripts: ProjectScripts = {},
-): string {
-  if (group.changes.length === 1) {
-    const change = group.changes[0];
-    return t(`deferred.${singleTextKey(change.action)}`, {
-      label: resolveChangeLabel(change, t, episodes, scripts),
-    });
-  }
-
-  return t(`group_deferred.${groupTextKey(group)}`, {
-    count: group.changes.length,
-    entity: getEntityLabel(group, t),
-    summary: summarizeGroupNames(group, t, episodes, scripts),
-  });
-}

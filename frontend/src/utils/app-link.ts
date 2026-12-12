@@ -17,6 +17,7 @@ import {
 } from "@/app-routes";
 
 export const LINK_TIMELINE_PARAM = EPISODE_VIEW_TIMELINE_PARAM;
+export const LINK_CLIP_PARAM = "clip";
 export const LINK_TIME_PARAM = "t";
 export const LINK_UNIT_PARAM = "unit";
 

@@ -68,6 +68,18 @@ describe("GlobalHeader", () => {
     }
   });
 
+  it("点击通知才按原集和参考镜头 ID 打开，不使用镜号", async () => {
+    const user = userEvent.setup();
+    useAppStore.getState().pushNotification("已生成", "success", {
+      target: { kind: "shot", episode_id: 3, shot_id: "E3U7", shot_number: "02" },
+    });
+    const location = renderHeader();
+    await user.click(screen.getByRole("button", { name: /工作区通知/ }));
+    await user.click(await screen.findByRole("button", { name: "查看" }));
+    expect(location.history?.at(-1)).toBe("/episodes/3");
+    expect(useAppStore.getState().scrollTarget).toMatchObject({ type: "reference_unit", id: "E3U7" });
+  });
+
   it("prefers the project title over the internal project name", async () => {
     useProjectsStore.setState({
       currentProjectName: "halou-92d19a04",

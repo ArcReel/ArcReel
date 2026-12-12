@@ -375,7 +375,7 @@ export function createAssistantSessionActions(deps: {
     if (!projectName || !sessionId || !operation.isCurrent()) return;
 
     const state = store.getState();
-    if (state.pendingApprovals[0]?.approval_id !== approvalId || state.respondingApprovalId === approvalId) return;
+    if (state.respondingApprovalId || !state.pendingApprovals.some((item) => item.approval_id === approvalId)) return;
     state.setRespondingApprovalId(approvalId);
     state.setError(null);
 

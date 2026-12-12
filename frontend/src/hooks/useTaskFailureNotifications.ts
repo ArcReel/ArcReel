@@ -80,9 +80,9 @@ export function useTaskFailureNotifications(projectName?: string | null): void {
             episodeNum !== null
               ? {
                   target: {
-                    type: "reference_unit",
-                    id: partial.failedUnits[0].unit_id,
-                    route: `/episodes/${episodeNum}`,
+                    kind: "shot",
+                    shot_id: partial.failedUnits[0].unit_id,
+                    episode_id: episodeNum,
                   },
                 }
               : undefined,

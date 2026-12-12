@@ -1,17 +1,8 @@
+import type { ChangeSource, FocusTarget } from "./focus";
 import type { ItemLocationStatus } from "../project";
 import type { PresentationResourceType } from "../generation/presentation";
 
 export type ProjectEventSource = "webui" | "worker" | "filesystem";
-
-export type ProjectChangePane = "characters" | "scenes" | "props" | "products" | "episode";
-
-export interface ProjectChangeFocus {
-  pane: ProjectChangePane;
-  episode?: number;
-  anchor_type?: "character" | "scene" | "prop" | "product" | "segment" | "reference_unit";
-  anchor_id?: string;
-  tab?: string;
-}
 
 export interface ProjectChange {
   entity_type:
@@ -58,7 +49,8 @@ export interface ProjectChange {
   location_status?: ItemLocationStatus;
   task_type?: string;
   status?: string;
-  focus?: ProjectChangeFocus | null;
+  target?: FocusTarget | null;
+  fields?: string[];
   important: boolean;
   asset_fingerprints?: Record<string, number>;
 }
@@ -69,6 +61,7 @@ export interface ProjectChangeBatchPayload {
   fingerprint: string;
   generated_at: string;
   source: ProjectEventSource;
+  origin: ChangeSource;
   changes: ProjectChange[];
 }
 
@@ -118,20 +111,13 @@ export interface PlaybackStartRequest {
   seconds: number | null;
 }
 
-export interface WorkspaceNotificationTarget {
-  type: WorkspaceFocusTarget["type"];
-  id: string;
-  route: string;
-  highlight_style?: WorkspaceFocusTarget["highlight_style"];
-}
-
 export interface WorkspaceNotification {
   id: string;
   text: string;
   tone: "info" | "success" | "error" | "warning";
   created_at: number;
   read: boolean;
-  target?: WorkspaceNotificationTarget | null;
+  target?: FocusTarget | null;
 }
 
 export interface WorkspaceNotificationInput {

@@ -3,6 +3,7 @@ export * from "./projects/script";
 export * from "./generation/task";
 export * from "./agent/assistant";
 export * from "./projects/workspace";
+export * from "./projects/focus";
 export * from "./system/system";
 export * from "./projects/prompt-template";
 export * from "./system/api-key";

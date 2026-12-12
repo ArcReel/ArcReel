@@ -82,13 +82,6 @@ SKELETON_ENTITY_TYPES: dict[str, str] = {
     "video_units": "reference_unit",
 }
 
-SKELETON_ANCHOR_TYPES: dict[str, str] = {
-    "segments": "segment",
-    "scenes": "segment",
-    "shots": "segment",
-    "video_units": "reference_unit",
-}
-
 
 def _validate_registry() -> None:
     """import 期表自洽校验：四骨架齐全、字段合法。失败即启动炸。"""
@@ -103,7 +96,6 @@ def _validate_registry() -> None:
     for name, table in (
         ("SKELETON_ITEM_LABEL_KEYS", SKELETON_ITEM_LABEL_KEYS),
         ("SKELETON_ENTITY_TYPES", SKELETON_ENTITY_TYPES),
-        ("SKELETON_ANCHOR_TYPES", SKELETON_ANCHOR_TYPES),
     ):
         if set(table) != expected:
             raise RuntimeError(f"{name} 骨架种类不齐：期望 {expected}，实际 {set(table)}")

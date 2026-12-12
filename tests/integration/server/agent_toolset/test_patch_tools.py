@@ -4,6 +4,7 @@
 ``ToolOutcome`` 与落盘结果（结构「不更坏」校验、upsert 校验真实生效），不 mock 私有方法。
 """
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,8 @@ from lib.script.script_batch_edit import script_revision
 from server.agent_toolset.repair_channel import PATCH_EPISODE_META, PATCH_PROJECT
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.services.episodes.script_editing import ScriptPatchResult
-from server.services.runtime import ToolOutcome
+from server.services.project.project_events import ProjectEventService
+from server.services.runtime import CallerContext, ToolOutcome
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool, session_mcp_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -129,6 +131,38 @@ def _problem_code(outcome: ToolOutcome[ScriptPatchResult]) -> str:
     assert outcome.value is None
     assert outcome.problem is not None
     return outcome.problem.code
+
+
+@pytest.mark.parametrize(
+    ("caller", "origin"),
+    [
+        (CallerContext(user_id="a", source="session_mcp", session_id="s1"), {"kind": "agent", "session_id": "s1"}),
+        (CallerContext(user_id="a", source="mcp"), {"kind": "mcp"}),
+    ],
+)
+async def test_reference_edit_broadcasts_committed_shot_and_caller(ref_ctx, caller, origin):
+    ref_ctx.caller = caller
+    events = ProjectEventService(data_root=ref_ctx.data_root, poll_interval=30)
+    await events.start()
+    try:
+        async with events.stream_events("demo") as stream:
+            assert (await anext(stream))[0] == "snapshot"
+            outcome = await _patch(ref_ctx, _updates({"E1U2": {"text": "转身走出房门"}}))
+            assert outcome.value
+            assert outcome.value.success
+            name, batch = await asyncio.wait_for(anext(stream), 2)
+            assert name == "changes"
+            assert batch["origin"] == origin
+            shot = next(c for c in batch["changes"] if c["entity_type"] == "reference_unit")
+            assert shot["target"] == {
+                "kind": "shot",
+                "episode_id": 1,
+                "shot_id": "E1U2",
+                "version": outcome.value.revision,
+            }
+            assert shot["fields"] == ["text"]
+    finally:
+        await events.shutdown()
 
 
 class TestPatchEpisodeScript:

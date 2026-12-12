@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import i18n from "@/i18n";
 import type { ProjectChange } from "@/types";
 import {
-  formatGroupedDeferredText,
   formatGroupedNotificationText,
   groupChangesByType,
   type EventsT,
@@ -37,7 +36,6 @@ function makeChange(overrides: Partial<ProjectChange> = {}): ProjectChange {
     label_key: "named_entity_character",
     label_params: { id: "张三" },
     important: true,
-    focus: null,
     ...overrides,
   };
 }
@@ -174,14 +172,11 @@ describe("project-changes utils", () => {
         }),
       ]);
 
-      const rendered = groups.flatMap((group) => [
-        formatGroupedNotificationText(group, localized, [], SCRIPTS),
-        formatGroupedDeferredText(group, localized, [], SCRIPTS),
-      ]);
+      const rendered = groups.map((group) => formatGroupedNotificationText(group, localized, [], SCRIPTS));
 
-      expect(rendered).toHaveLength(8);
+      expect(rendered).toHaveLength(4);
       expect(rendered[0]).toBe(expectedSingle);
-      expect(rendered[4]).toBe(expectedGroup);
+      expect(rendered[2]).toBe(expectedGroup);
       for (const text of rendered) {
         expect(text).not.toMatch(/[一-鿿]/);
       }

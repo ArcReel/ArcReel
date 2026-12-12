@@ -782,6 +782,17 @@ describe("EditTimelineView", () => {
       expect(window.location.search).toBe("?view=edit");
     });
 
+    it("按片段 ID 定位到指定时间线，即使链接的时间点已落到另一片段", async () => {
+      mockTimelines();
+      window.history.replaceState(null, "", "/?view=edit&tl=tl-00000001&clip=d2&t=0");
+
+      renderView();
+
+      await waitFor(() => expect(screen.getByTestId("edit-clip-d2")).toHaveAttribute("aria-pressed", "true"));
+      expect(playheadSeconds()).toBeCloseTo(2, 1);
+      expect(window.location.search).toBe("?view=edit");
+    });
+
     it("只带时间点时在当前剪辑时间线上定位", async () => {
       mockTimelines();
       window.history.replaceState(null, "", "/?view=edit&t=5");
