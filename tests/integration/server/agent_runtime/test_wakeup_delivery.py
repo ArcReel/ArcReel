@@ -77,19 +77,6 @@ async def _seed_session(meta_store: SessionMetaStore, session_id: str, project_n
     ("operation", "task_type", "media_type", "unit_id", "task_result", "expected_kind"),
     [
         (
-            "generate_episode_script",
-            "text_episode_script",
-            "text",
-            "episode-1",
-            {
-                "message": "部分完成",
-                "outcome": "partial",
-                "written_ids": ["E1U1"],
-                "failed_units": [{"unit_id": "E1U2", "reason": "rate_limit"}],
-            },
-            "script_authoring",
-        ),
-        (
             "plan_episodes",
             "text_episode_plan",
             "text",

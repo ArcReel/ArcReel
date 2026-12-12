@@ -17,7 +17,7 @@ from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import migrate_project_dir, run_project_migrations
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from lib.workflow.workflow_state import WorkflowStateService
+from lib.project.project_summary import ProjectSummaryService
 from server.services.project.project_archive import ARCHIVE_MANIFEST_NAME, ProjectArchiveService
 
 pytestmark = pytest.mark.released_archive
@@ -199,10 +199,11 @@ def _assert_complete_project_state(
     manager = ProjectManager(project_dir.parent.parent)
     loaded = manager.load_project(project_dir.name)
     assert loaded["title"] == "Golden v0.40.0 Fixture"
-    ep1_status = WorkflowStateService(manager).get_status(project_dir.name, 1)
-    assert ep1_status.artifacts["storyboards"]["current_ids"] == ["E1S1"]
-    assert ep1_status.artifacts["audio"]["current_ids"] == ["E1S1"]
-    assert ep1_status.artifacts["videos"]["current_ids"] == ["E1S1"]
+    episode = ProjectSummaryService(manager).get_project_summary(project_dir.name).episodes[0]
+    assert episode.script_status == "generated"
+    assert episode.storyboards.available == episode.videos.available == 1
+    assert episode.storyboards.stale == episode.videos.stale == 0
+    assert manager.load_script_readonly(project_dir.name, "episode_1.json")["segments"][0]["segment_id"] == "E1S1"
 
 
 def test_v040_project_dir_startup_load_and_idempotent_migration(tmp_path: Path) -> None:

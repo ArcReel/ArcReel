@@ -1,4 +1,4 @@
-"""脚本及脚本规划共用的增量编辑操作。"""
+"""正式脚本的增量编辑操作。"""
 
 from typing import Any, Literal
 

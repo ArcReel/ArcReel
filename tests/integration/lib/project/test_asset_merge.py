@@ -18,23 +18,16 @@ from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionM
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.artifacts.visual_artifact_provenance import build_reference_video_artifact_visual_basis
-from lib.episode.episode_paths import NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME
 from lib.infra.json_io import atomic_write_json, load_json_or_none
 from lib.project.asset_derivatives import derivative_artifact_key
 from lib.project.asset_merge import AssetMergeEpisodeImpact
 from lib.project.project_manager import ProjectManager
-from lib.script.formal_script import content_fingerprint
 from lib.script.grid.models import GridGeneration, ReferenceImage, build_frame_chain
 from lib.script.reference_video.request_projection import (
     FilesystemReferenceAssets,
     hydrate_reference_assets,
     resolve_reference_assets,
     unit_reference_declarations,
-)
-from lib.script.script_plan_files import apply_confirmation, script_plan_path
-from lib.script.script_review import (
-    formal_script_plan_confirmed,
-    review_status,
 )
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
 from lib.speech.speech_composition import admit_script_unit
@@ -110,13 +103,6 @@ class TestMergeIntoAsset:
     def test_merging_rewrites_every_reference_and_records_the_merged_names_as_aliases(self, pm: ProjectManager) -> None:
         pm.save_script(PROJECT, _narration_script(), "episode_1.json")
         pm.save_script(PROJECT, _reference_script(), "episode_2.json")
-        draft_dir = pm.get_project_path(PROJECT) / "drafts" / "episode_2"
-        draft_dir.mkdir(parents=True)
-        atomic_write_json(
-            draft_dir / "script_plan_reference_units.json",
-            {"units": [{"unit_id": "E2U1", "text": "@[老王] 清点货架", "duration_seconds": 8}]},
-        )
-
         pm.merge_asset(PROJECT, "characters", "老王", "王建国")
 
         project = pm.load_project(PROJECT)
@@ -129,26 +115,10 @@ class TestMergeIntoAsset:
         assert segment["image_prompt"]["scene"] == "@[王建国] 推开 @[杂货店] 的门"
         assert segment["video_prompt"]["dialogue"][0]["speaker"] == "王建国"
         assert _script(pm, 2)["video_units"][0]["text"] == "@[王建国] 走进 @[杂货店]\n@[王建国]{今天进货}"
-        draft = load_json_or_none(draft_dir / "script_plan_reference_units.json")
-        assert draft == {"units": [{"unit_id": "E2U1", "text": "@[王建国] 清点货架", "duration_seconds": 8}]}
 
     def test_dry_run_reports_per_episode_without_writing_and_matches_the_execution(self, pm: ProjectManager) -> None:
         pm.save_script(PROJECT, _narration_script(), "episode_1.json")
         pm.save_script(PROJECT, _reference_script(), "episode_2.json")
-        drafts = pm.get_project_path(PROJECT) / "drafts"
-        (drafts / "episode_1").mkdir(parents=True)
-        atomic_write_json(
-            drafts / "episode_1" / "script_plan_segments.json",
-            {"segments": [{"segment_id": "E1S01", "characters_in_segment": ["老王"]}]},
-        )
-        legacy_invalid = drafts / "episode_1" / NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME
-        legacy_payload = {"segments": [{"segment_id": "E1S01", "characters_in_segment": ["老王"]}]}
-        atomic_write_json(legacy_invalid, legacy_payload)
-        (drafts / "episode_2").mkdir(parents=True)
-        atomic_write_json(
-            drafts / "episode_2" / "script_plan_reference_units.json",
-            {"units": [{"unit_id": "E2U1", "text": "@[老王] 清点货架", "duration_seconds": 8}]},
-        )
         project_before = pm.load_project(PROJECT)
 
         preview = pm.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
@@ -156,8 +126,8 @@ class TestMergeIntoAsset:
         assert preview.dry_run is True
         assert preview.aliases_added == ("老王", "王叔")
         assert preview.episodes == (
-            AssetMergeEpisodeImpact(episode=1, script=1, script_plan=1, prompt_text=1, speaker=1),
-            AssetMergeEpisodeImpact(episode=2, prompt_text=3),
+            AssetMergeEpisodeImpact(episode=1, script=1, prompt_text=1, speaker=1),
+            AssetMergeEpisodeImpact(episode=2, prompt_text=2),
         )
         assert pm.load_project(PROJECT) == project_before
         assert _script(pm, 1)["segments"][0]["characters_in_segment"] == ["老王", "王建国"]
@@ -166,59 +136,6 @@ class TestMergeIntoAsset:
 
         assert executed.dry_run is False
         assert (executed.episodes, executed.aliases_added) == (preview.episodes, preview.aliases_added)
-        plan = load_json_or_none(drafts / "episode_1" / "script_plan_segments.json")
-        assert plan == {"segments": [{"segment_id": "E1S01", "characters_in_segment": ["王建国"]}]}
-        assert load_json_or_none(legacy_invalid) == legacy_payload
-
-
-def _write_confirmed_plan(pm: ProjectManager, plan: dict[str, Any]) -> Path:
-    """写下第 1 集的正式脚本规划并确认它。"""
-    pm.save_script(PROJECT, _narration_script(), "episode_1.json")
-    project_dir = pm.get_project_path(PROJECT)
-    path = script_plan_path(project_dir, pm.load_project(PROJECT), 1)
-    assert path is not None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(path, plan)
-    fingerprint = content_fingerprint(path)
-    assert fingerprint is not None
-
-    def confirm(project: dict[str, Any]) -> None:
-        apply_confirmation(project, 1, fingerprint, "2026-10-01T00:00:00+00:00")
-
-    pm.update_project(PROJECT, confirm)
-    return path
-
-
-def _plan_review(pm: ProjectManager) -> tuple[str, bool]:
-    """第 1 集的内容确认状态，以及正式脚本规划是否因已确认而只读。"""
-    project_dir = pm.get_project_path(PROJECT)
-    project = pm.load_project(PROJECT)
-    return review_status(project_dir, project, 1), formal_script_plan_confirmed(project_dir, project, 1)
-
-
-def _plan_with_merged_new_asset() -> dict[str, Any]:
-    return {
-        "segments": [{"segment_id": "E1S01", "characters_in_segment": ["老王", "小王"], "scenes": [], "props": []}],
-        "new_assets": [
-            {"type": "character", "name": "小王", "decision": "merge", "reason": "同一人", "target": "老王"}
-        ],
-    }
-
-
-class TestMergeKeepsScriptPlanConfirmation:
-    """合并只换资产的名字：已确认的集不退回待确认，规划里「并入」项的目标随之改指保留方。"""
-
-    def test_confirmed_episode_stays_confirmed_and_read_only(self, pm: ProjectManager) -> None:
-        path = _write_confirmed_plan(pm, _plan_with_merged_new_asset())
-        assert _plan_review(pm) == ("confirmed", True)
-
-        pm.merge_asset(PROJECT, "characters", "老王", "王建国")
-
-        assert _plan_review(pm) == ("confirmed", True)
-        plan = load_json_or_none(path)
-        assert plan is not None
-        assert plan["segments"][0]["characters_in_segment"] == ["王建国", "小王"]
-        assert plan["new_assets"][0]["target"] == "王建国"
 
 
 def _drama_script() -> dict[str, Any]:

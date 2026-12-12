@@ -130,7 +130,7 @@ def is_reference_video_project(project: Mapping[str, Any]) -> bool:
 
     project.json 的 ``generation_mode`` 是该判定的唯一真相源：模式创建即定、之后不可变，
     整个项目按同一生成模式生成；广告/短片的剧本骨架也不携带剧本级 ``generation_mode`` 戳
-    （见 ``script_generator``），只看剧本判不出参考生视频。
+    ，只看剧本判不出参考生视频。
     """
     return project.get("generation_mode") == "reference_video"
 
@@ -773,7 +773,7 @@ class ProjectScriptStore(ProjectStore):
         return self.item_id_floor(project, script, episode)
 
     def reserve_item_ids(self, project_name: str, episode: int, kind: str, count: int) -> list[str]:
-        """为剧本之外先占号的写入点（脚本规划草稿）发 ``count`` 个新编号，并把本集最大号推进到最后一个。
+        """为剧本之外先占号的写入点发 ``count`` 个新编号，并把本集最大号推进到最后一个。
 
         集不在账本里时不记最大号：剧本首次落盘时建条目，届时按剧本里的编号补记。
         """

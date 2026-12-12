@@ -626,7 +626,7 @@ async def _list_grid_versions(
             resource_id,
             label="多宫格联合图",
             hint="请先核对项目的 grid_id",
-            action="get_workflow_plan",
+            action="get_project_content",
         )
     return ToolOutcome(
         value=ResourceVersionListResult(
@@ -662,7 +662,7 @@ async def _restore_grid_version(
             resource_id,
             label="多宫格联合图",
             hint="请先核对项目的 grid_id",
-            action="get_workflow_plan",
+            action="get_project_content",
         )
     try:
         restored = await restore_non_typed_media_resource(

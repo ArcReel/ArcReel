@@ -4,19 +4,12 @@ import asyncio
 import hashlib
 import json
 import os
-import re
 import stat
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from lib.episode.episode_paths import (
-    REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
-    REFERENCE_VIDEO_SCRIPT_PLAN_LEGACY_FILENAME,
-    SCRIPT_PLAN_FILENAMES,
-    SCRIPT_PLAN_LEGACY_FILENAMES,
-)
 from lib.infra.content_digest import prefixed, prefixed_canonical_json_digest
 from lib.infra.path_safety import safe_join
 from lib.infra.schema_guards import is_str
@@ -40,7 +33,7 @@ class ListProjectFilesRequest(BaseModel):
 
     scope: Literal["all", "source"] = Field(
         default="all",
-        description="列出范围：all 列出全部业务文本文件（project.json、source/、scripts/、drafts/），source 仅列出 source/ 源文",
+        description="列出范围：all 列出全部业务文本文件（project.json、source/、scripts/），source 仅列出 source/ 源文",
     )
 
 
@@ -88,16 +81,7 @@ class ProjectFileContent(BaseModel):
     content: Any
 
 
-_EPISODE_DIR_RE = re.compile(r"episode_[1-9][0-9]*\Z")
 BUSINESS_FILE_MAX_BYTES = 50 * 1024 * 1024
-_SCRIPT_PLAN_BUSINESS_FILENAMES = frozenset(
-    {
-        *SCRIPT_PLAN_FILENAMES.values(),
-        *(name for names in SCRIPT_PLAN_LEGACY_FILENAMES.values() for name in names),
-        REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
-        REFERENCE_VIDEO_SCRIPT_PLAN_LEGACY_FILENAME,
-    }
-)
 
 
 def _business_path_parts(value: str) -> tuple[str, ...]:
@@ -111,12 +95,6 @@ def _business_path_parts(value: str) -> tuple[str, ...]:
         parts == ("project.json",)
         or (len(parts) == 2 and parts[0] == "source" and pure.suffix.lower() in {".txt", ".md"})
         or (len(parts) == 2 and parts[0] == "scripts" and pure.suffix.lower() == ".json")
-        or (
-            len(parts) == 3
-            and parts[0] == "drafts"
-            and _EPISODE_DIR_RE.fullmatch(parts[1]) is not None
-            and parts[2] in _SCRIPT_PLAN_BUSINESS_FILENAMES
-        )
     )
     if not allowed:
         raise ValueError("path 不在业务文件白名单内")
@@ -200,12 +178,6 @@ def _business_file_entries(
         directory = project_dir / dirname
         if directory.is_dir() and not directory.is_symlink():
             candidates.extend(directory.iterdir())
-    drafts = project_dir / "drafts"
-    if not source_only and drafts.is_dir() and not drafts.is_symlink():
-        for episode_dir in drafts.iterdir():
-            if episode_dir.is_dir() and not episode_dir.is_symlink() and _EPISODE_DIR_RE.fullmatch(episode_dir.name):
-                candidates.extend(episode_dir.iterdir())
-
     entries: list[ProjectFileEntry] = []
     for candidate in candidates:
         try:
@@ -233,7 +205,7 @@ def file_problem(name: str, exc: BaseException) -> ToolProblem:
     if isinstance(exc, (TypeError, ValueError)):
         return ToolProblem(
             "unsafe_path",
-            f"{exc}；仅允许读取 list_project_files 范围内的项目业务文本文件（project.json、source/、scripts/、drafts/episode_N/script_plan*.json）",
+            f"{exc}；仅允许读取 list_project_files 范围内的项目业务文本文件（project.json、source/、scripts/）",
             action="list_project_files",
         )
     return ToolProblem("internal_error", f"{name} 失败: {exc}")
@@ -278,7 +250,7 @@ async def get_episode_script(
         return ToolOutcome(
             problem=ToolProblem(
                 "file_not_found",
-                f"剧本文件 {filename!r} 不存在；请先调用 get_workflow_plan 或完成脚本规划并转为正式剧本后再读取。",
+                f"剧本文件 {filename!r} 不存在；请先核对集号或新建空白脚本。",
             )
         )
     except (TypeError, ValueError) as exc:

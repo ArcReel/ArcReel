@@ -32,14 +32,11 @@ from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_failure import MigrationFailureRecord
 from lib.project.project_migration_guard import project_migration_failure
 from server.services.admission.video_batch_admission import generation_action_for
-from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, WorkflowPlanner
 from server.services.tasks.worker_runtime import ArtifactDownloadRetrier, get_active_generation_worker
 
 PositiveEpisode = Annotated[int, Field(strict=True, ge=1)]
 logger = logging.getLogger(__name__)
-EPISODE_ID_DESCRIPTION = (
-    "集 ID：一集的内部标识，取自项目详情 episodes[].episode 或制作计划的 episode_id，不是播出顺序中的第几集"
-)
+EPISODE_ID_DESCRIPTION = "集 ID：一集的内部标识，取自项目详情 episodes[].episode ，不是播出顺序中的第几集"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +91,6 @@ class CallerContext:
 @dataclass(frozen=True, slots=True)
 class Services:
     projects: ProjectManager
-    workflow_planner: WorkflowPlanner
     capabilities: ConfigResolver
     queue: GenerationQueue = field(default_factory=get_generation_queue)
     sessions: AsyncSessionFactory = field(default_factory=lambda: async_session_factory)
@@ -105,8 +101,7 @@ class Services:
         """生产缺省协作者：该项目管理器的工作流规划器、读数据库的配置解析器、绑定该项目目录的生成队列与会话工厂。"""
         return cls(
             projects=projects,
-            workflow_planner=WorkflowPlanner(projects),
-            capabilities=DEFAULT_WORKFLOW_CONFIG,
+            capabilities=ConfigResolver(async_session_factory),
             queue=get_generation_queue()
             if projects is get_project_manager()
             else GenerationQueue(project_manager=projects),

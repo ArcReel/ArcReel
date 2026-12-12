@@ -551,7 +551,7 @@ class TestProjectsRouter:
         assert problem["code"] == "mixed_speech"
         assert problem["operation_index"] == 0
         assert problem["reason"] == "character_and_narrator_mixed"
-        assert problem["next_action"] == "replan_unit"
+        assert problem["action"] == "replan_unit"
         assert pm.load_script(project_name, script_file) == before
 
 

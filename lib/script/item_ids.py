@@ -4,8 +4,8 @@
 存量拆分条目还可能带 ``_k`` 后缀。每集用过的最大主序号记在 ``project.json`` 该集账本条目的
 :data:`ITEM_ID_HIGH_WATER_FIELD`，只升不降；新条目一律从它往后取号，两种字母共用一个序号线。
 
-剧本每次落盘时，``ProjectManager`` 把它抬到剧本里的最大主序号；剧本之外先占号的写入点（脚本规划
-草稿）经 ``ProjectManager.reserve_item_ids`` 取号。升级前的存量由迁移按剧本、版本历史、产物清单、
+剧本每次落盘时，``ProjectManager`` 把它抬到剧本里的最大主序号；剧本之外先占号的写入点
+经 ``ProjectManager.reserve_item_ids`` 取号。升级前的存量由迁移按剧本、版本历史、产物清单、
 项目回收站与剪辑时间线五个来源写入。
 """
 

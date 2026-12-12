@@ -21,14 +21,10 @@ from typing import Any, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lib.episode.episode_paths import (
-    EPISODE_DRAFT_DIR_PATTERN,
-    SCRIPT_PLAN_PRODUCT_FILENAMES,
-    episode_drafts_dir,
     episode_script_relpath,
 )
 from lib.infra.path_safety import safe_exists
 from lib.infra.text_utils import normalize_newlines
-from lib.project.project_schema import parse_project_schema_version
 
 _STRICT_CONFIG = ConfigDict(extra="forbid")
 
@@ -101,55 +97,6 @@ class EpisodeOutline(BaseModel):
 
 
 NEXT_EPISODE_OUTLINE_BY_ORDER_SCHEMA_VERSION = 16
-
-
-def episode_outline_context(
-    project: Mapping[str, Any], episode: int
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """从分集账本提取 ``(本集大纲, 下集大纲)`` 作为剧本内容生成（script_plan）的规划输入。
-
-    大纲 dict 含 ``title`` / ``hook`` / ``story_beats`` / ``next_episode_teaser``。本集条目无任何
-    规划数据（旧式条目，规划工具尚未写入）时第一项为 None。下集取播出顺序中紧接的那一集：
-    有规划数据给大纲，没有给标题，都没有、或本集是末集时第二项为 None。
-    内容抽取前移后由 script_plan（normalize）消费——剧本内容（分镜边界 / 口播）须覆盖故事节点、
-    末场落地集尾钩子；prompt_authoring 仅出视觉、不再需要大纲。
-    """
-
-    def _entry(ep_num: int) -> Mapping[str, Any]:
-        return next(
-            (e for e in (project.get("episodes") or []) if isinstance(e, Mapping) and e.get("episode") == ep_num),
-            {},
-        )
-
-    def _context(entry: Mapping[str, Any]) -> dict[str, Any] | None:
-        raw_outline = entry.get("outline")
-        outline = raw_outline if isinstance(raw_outline, Mapping) else {}
-        raw_beats = outline.get("story_beats")
-        story_beats = [beat for beat in raw_beats if isinstance(beat, str)] if isinstance(raw_beats, list) else []
-        ctx: dict[str, Any] = {
-            "title": entry.get("title"),
-            "hook": entry.get("hook"),
-            "story_beats": story_beats,
-            "next_episode_teaser": outline.get("next_episode_teaser"),
-        }
-        if not ctx["hook"] and not ctx["story_beats"] and not ctx["next_episode_teaser"]:
-            return None
-        return ctx
-
-    if parse_project_schema_version(project) < NEXT_EPISODE_OUTLINE_BY_ORDER_SCHEMA_VERSION:
-        return _context(_entry(episode)), _context(_entry(episode + 1))
-
-    following: Mapping[str, Any] = {}
-    entries = [e for e in (project.get("episodes") or []) if isinstance(e, Mapping)]
-    for index, entry in enumerate(entries[:-1]):
-        if entry.get("episode") == episode:
-            following = entries[index + 1]
-            break
-    next_context = _context(following)
-    title = following.get("title")
-    if next_context is None and isinstance(title, str) and title.strip():
-        next_context = {"title": title, "hook": None, "story_beats": [], "next_episode_teaser": None}
-    return _context(_entry(episode)), next_context
 
 
 def normalize_source_text(text: str) -> str:
@@ -268,12 +215,7 @@ def discover_episode_files(project_dir: Path, *, include_symlinks: bool = False)
 
 
 def discover_product_episode_nums(project_dir: Path) -> set[int]:
-    """枚举磁盘上有下游产物（剧本 JSON / script_plan 草稿目录）的集号，不依赖账本条目。
-
-    账本丢失条目（写坏/手工误删）但 ``scripts/episode_N.json`` 或
-    ``drafts/episode_N/`` 仍在磁盘时，仅从账本条目与 ``source/episode_N.txt`` 取候选
-    集号会漏掉这类孤儿产物，使其消费状态判定被跳过。
-    """
+    """枚举磁盘上已有脚本的集号，包含账本丢失的条目。"""
     nums: set[int] = set()
     scripts_dir = project_dir / "scripts"
     if scripts_dir.is_dir():
@@ -281,33 +223,24 @@ def discover_product_episode_nums(project_dir: Path) -> set[int]:
             match = _SCRIPT_FILE_RE.fullmatch(path.name)
             if match and path.is_file():
                 nums.add(int(match.group(1)))
-    drafts_dir = project_dir / "drafts"
-    if drafts_dir.is_dir():
-        for path in drafts_dir.iterdir():
-            match = EPISODE_DRAFT_DIR_PATTERN.fullmatch(path.name)
-            if match and path.is_dir() and any((path / name).is_file() for name in SCRIPT_PLAN_PRODUCT_FILENAMES):
-                nums.add(int(match.group(1)))
     return nums
 
 
 def has_downstream_products(project_dir: Path, episode_num: int, entry: Mapping[str, Any]) -> bool:
-    """该集是否已有下游产物（剧本 JSON / script_plan 中间文件；媒体必经剧本，剧本存在即覆盖）。
+    """该集是否已有下游产物（剧本 JSON；媒体必经剧本，剧本存在即覆盖）。
 
     磁盘证据优先于账本状态：账本损坏（状态缺失/错乱）时仍能判定该集是否已被消费。
     """
     script_file = entry.get("script_file")
     if isinstance(script_file, str) and safe_exists(project_dir, script_file):
         return True
-    if (project_dir / episode_script_relpath(episode_num)).is_file():
-        return True
-    drafts_dir = episode_drafts_dir(project_dir, episode_num)
-    return drafts_dir.is_dir() and any((drafts_dir / name).is_file() for name in SCRIPT_PLAN_PRODUCT_FILENAMES)
+    return (project_dir / episode_script_relpath(episode_num)).is_file()
 
 
 def episode_has_products(
     project_dir: Path, episode_num: int, entry: Mapping[str, Any], *, product_nums: Collection[int]
 ) -> bool:
-    """一集有产物：账本标 consumed，或磁盘上已有剧本 / script_plan（含补零的剧本文件名）。
+    """一集有产物：账本标 consumed，或磁盘上已有剧本（含补零的剧本文件名）。
 
     ``product_nums`` 取自 :func:`discover_product_episode_nums`，由调用方一次算好。手工切分、重新规划与重置按同一口径
     判定被替换的旧切出集是转为无原文的集还是直接移除。

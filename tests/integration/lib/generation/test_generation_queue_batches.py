@@ -314,14 +314,14 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
 
     first_batch = await batch_queue.create_generation_batch(
         project_name="demo",
-        operation="generate_episode_script",
+        operation="plan_episodes",
         requested=_snapshot("episode-1"),
         blocked=[],
         source="embedded",
     )
     first = await batch_queue.enqueue_task(
         project_name="demo",
-        task_type="text_episode_script",
+        task_type="text_episode_plan",
         media_type="text",
         resource_id="episode-1",
         payload={"episode": 1, "instructions": None},
@@ -330,7 +330,7 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
     )
     other_batch = await batch_queue.create_generation_batch(
         project_name="demo",
-        operation="generate_episode_script",
+        operation="plan_episodes",
         requested=_snapshot("episode-1"),
         blocked=[],
         source="embedded",
@@ -338,7 +338,7 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
     )
     other = await batch_queue.enqueue_task(
         project_name="demo",
-        task_type="text_episode_script",
+        task_type="text_episode_plan",
         media_type="text",
         resource_id="episode-1",
         payload={"episode": 1, "instructions": None},
@@ -358,14 +358,14 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
 async def test_text_dedup_rejects_different_request_facts(batch_queue: GenerationQueue) -> None:
     first = await batch_queue.enqueue_task(
         project_name="demo",
-        task_type="text_episode_script",
+        task_type="text_episode_plan",
         media_type="text",
         resource_id="episode-1",
         payload={"episode": 1, "instructions": "first"},
     )
     repeated = await batch_queue.enqueue_task(
         project_name="demo",
-        task_type="text_episode_script",
+        task_type="text_episode_plan",
         media_type="text",
         resource_id="episode-1",
         payload={"episode": 1, "instructions": "first", "projects_root": "/same-projects"},
@@ -376,7 +376,7 @@ async def test_text_dedup_rejects_different_request_facts(batch_queue: Generatio
     with pytest.raises(ActiveTaskRequestConflict):
         await batch_queue.enqueue_task(
             project_name="demo",
-            task_type="text_episode_script",
+            task_type="text_episode_plan",
             media_type="text",
             resource_id="episode-1",
             payload={"episode": 1, "instructions": "different"},

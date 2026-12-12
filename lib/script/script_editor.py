@@ -86,8 +86,7 @@ def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
         raise ScriptEditError("patch_episode_script 不可改 end_frame_image；尾帧的设置/清除是独立的显式动作")
     if value is None and parts in (["image_prompt"], ["video_prompt"]):
         raise ScriptEditError(
-            f"patch_episode_script 不可把 {parts[0]} 清成 null；待生成态只由脚本规划机械转换写入，"
-            "要重写请给出新的提示词"
+            f"patch_episode_script 不可把 {parts[0]} 清成 null；待生成态只允许在创建条目时写入，要重写请给出新的提示词"
         )
     if parts[0] in {"segment_id", "scene_id", "unit_id", "shot_id"}:
         raise ScriptEditError(

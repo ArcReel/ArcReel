@@ -16,7 +16,6 @@ from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_migration_failure import load_migration_failure
 from lib.project.project_migrations import migrate_project_with_verdict
 from lib.speech.narration_config import NarrationConfigError
-from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from server.services.project.entry import NARRATION_CONFIG_PROBLEMS
 from server.services.project.project_settings_patch import (
     AGENT_PROJECT_SETTINGS as PROJECT_SETTINGS,
@@ -106,10 +105,6 @@ class PatchProjectRequest(BaseModel):
 class PatchProjectResult(ToolMessage):
     operation: Literal["assets", "settings", "overview"]
     changes: dict[str, Any]
-
-
-class RetryProjectMigrationResult(ToolMessage):
-    workflow_plan: WorkflowPlan
 
 
 def _format_settings(changes: dict[str, tuple[str, Any]]) -> str:
@@ -276,7 +271,7 @@ async def patch_project(
 
 
 async def run_project_migration_retry(project_dir: Path) -> ToolProblem | None:
-    """Run the project migration chain only; separate from Agent workflow-plan readback."""
+    """Run the project migration chain."""
     try:
         failure = await run_sync_transaction(migrate_project_with_verdict, project_dir)
     except Exception as exc:
@@ -293,26 +288,11 @@ async def retry_project_migration(
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
-) -> ToolOutcome[RetryProjectMigrationResult]:
+) -> ToolOutcome[ToolMessage]:
     project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
     if problem := await run_project_migration_retry(project_dir):
         return ToolOutcome(problem=problem)
-    try:
-        plan = await services.workflow_planner.get_plan(
-            scope.project_name,
-            WorkflowPlanRequest(),
-            user_id=_caller.user_id,
-            queue=services.queue,
-            config_resolver=services.capabilities,
-        )
-    except Exception as exc:
-        return ToolOutcome(problem=unexpected_problem("retry_project_migration", exc))
-    return ToolOutcome(
-        value=RetryProjectMigrationResult(
-            message="✅ 数据升级已完成，项目解除阻断。当前制作计划：\n" + plan.model_dump_json(),
-            workflow_plan=plan,
-        )
-    )
+    return ToolOutcome(value=ToolMessage(message="✅ 数据升级已完成，项目解除阻断。"))
 
 
 __all__ = [
@@ -321,7 +301,6 @@ __all__ = [
     "PROJECT_SETTINGS",
     "PatchProjectRequest",
     "PatchProjectResult",
-    "RetryProjectMigrationResult",
     "patch_project",
     "retry_project_migration",
     "run_project_migration_retry",

@@ -6,11 +6,11 @@ from collections.abc import Awaitable, Callable, Collection
 from datetime import timedelta
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, String, case, cast, func, literal, select, text, update
-from sqlalchemy import bindparam as sa_bindparam
+from sqlalchemy import ColumnElement, String, case, cast, func, literal, select, update
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from lib.backends.providers import CallStatus
 from lib.db.base import DEFAULT_USER_ID, as_utc, dt_to_iso, utc_now
@@ -27,6 +27,15 @@ logger = logging.getLogger(__name__)
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
 ACTIVE_TASK_SNAPSHOT_LIMIT = 5000
+
+
+def _retired_text_task(task_type: str, payload: object) -> bool:
+    return task_type in {
+        "text_drama_script_plan",
+        "text_narration_script_plan",
+        "text_reference_script_plan",
+        "text_episode_script",
+    } or (task_type == "text_episode_plan" and "replan" in _as_dict(payload))
 
 
 def _active_dedupe_clauses(
@@ -563,43 +572,37 @@ class TaskRepository(BaseRepository):
         """
         now = utc_now()
 
-        params: dict[str, Any] = {"media_type": media_type}
-        provider_filter = ""
+        dependency = aliased(Task)
+        candidate = (
+            select(Task.task_id, Task.task_type, Task.payload_json if media_type == "text" else literal(None))
+            .outerjoin(dependency, dependency.task_id == Task.dependency_task_id)
+            .where(
+                Task.status == "queued",
+                Task.media_type == media_type,
+                Task.dependency_task_id.is_(None) | (dependency.status == "succeeded"),
+            )
+            .order_by(Task.queued_at)
+            .limit(1)
+        )
         if pool_full_providers:
-            provider_filter = "AND (tasks.provider_id IS NULL OR tasks.provider_id NOT IN :providers)"
-            params["providers"] = tuple(pool_full_providers)
-        ownership_filter = ""
+            candidate = candidate.where(Task.provider_id.is_(None) | Task.provider_id.not_in(pool_full_providers))
         if owned_task_ids:
-            ownership_filter = "AND tasks.task_id NOT IN :owned_ids"
-            params["owned_ids"] = tuple(owned_task_ids)
+            candidate = candidate.where(Task.task_id.not_in(owned_task_ids))
 
-        raw_stmt = text(f"""
-            SELECT tasks.task_id
-            FROM tasks
-            LEFT JOIN tasks AS dependency
-              ON dependency.task_id = tasks.dependency_task_id
-            WHERE tasks.status = 'queued'
-              AND tasks.media_type = :media_type
-              {provider_filter}
-              {ownership_filter}
-              AND (
-                tasks.dependency_task_id IS NULL
-                OR dependency.status = 'succeeded'
-              )
-            ORDER BY tasks.queued_at ASC
-            LIMIT 1
-        """)
-        if "providers" in params:
-            raw_stmt = raw_stmt.bindparams(sa_bindparam("providers", expanding=True))
-        if "owned_ids" in params:
-            raw_stmt = raw_stmt.bindparams(sa_bindparam("owned_ids", expanding=True))
-
-        result = await self.session.execute(raw_stmt, params)
-        row = result.first()
-        if not row:
-            return None
-
-        target_task_id = row[0]
+        # v22 文本任务没有安全的执行入口。直接从 queued 落终态，不占槽、不产生 started_at。
+        while True:
+            row = (await self.session.execute(candidate)).first()
+            if row is None:
+                return None
+            target_task_id, task_type, payload = row
+            if media_type != "text" or not _retired_text_task(task_type, payload):
+                break
+            error = encode_failure("legacy_text_task_retired")
+            if await self._mark_failed_from_status(
+                task_id=target_task_id, error_message=error, expected_status="queued"
+            ):
+                await self._cascade_failed_queued(task_id=target_task_id, error_message=error)
+            await self.session.commit()
 
         update_result = await self.session.execute(
             update(Task)

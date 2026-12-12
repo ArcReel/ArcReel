@@ -23,7 +23,6 @@ from lib.episode.episode_manual_split import (
     render_manual_split_impact_text,
     split_episode,
 )
-from lib.episode.episode_replan import replan_candidate_summary
 from lib.episode.episode_source_commands import (
     EpisodeSourceError,
     adopt_source_file_as_episode,
@@ -63,11 +62,10 @@ router = APIRouter()
 
 @router.get("/projects/{name}/episodes-view")
 async def get_episodes_view(name: str, _t: Translator) -> dict[str, Any]:
-    """整本源文按集分段、每集的体量与首尾句、``source/`` 里没有登记的文本文件、新的分集方案 ``replan``，
+    """整本源文按集分段、每集的体量与首尾句、``source/`` 里没有登记的文本文件，
     以及在服务之外被改动过的文件 ``external_changes``。
 
-    ``replan`` 是悬而未决的重新规划候选的摘要与逐集变化（见 :func:`lib.episode.episode_replan.replan_candidate_summary`），
-    没有候选时为 null。``external_changes`` 按文件顺序列出 ``changed_outside`` 的文件：``impact`` 是按快照对齐算出的
+    ``external_changes`` 按文件顺序列出 ``changed_outside`` 的文件：``impact`` 是按快照对齐算出的
     受影响集清单（含服务端成文的 ``text``），``revision`` 原样带给 ``accept-external`` 即确认；算不出清单时两者为
     null，``problem`` 是原因。
     """
@@ -99,7 +97,6 @@ async def get_episodes_view(name: str, _t: Translator) -> dict[str, Any]:
         layout = build_episode_layout(project_dir, project)
         return {
             **asdict(layout),
-            "replan": replan_candidate_summary(project_dir, project),
             "external_changes": [
                 _external_change(manager, project, file.name) for file in layout.files if file.changed_outside
             ],
@@ -246,7 +243,6 @@ async def manual_split(name: str, req: ManualSplitRequest, _t: Translator) -> di
 
 class SetSourceFileKindRequest(BaseModel):
     source_kind: SourceKind
-    confirm: bool = False
 
 
 @router.put(
@@ -256,23 +252,19 @@ class SetSourceFileKindRequest(BaseModel):
 async def set_source_file_kind(
     name: str, filename: str, req: SetSourceFileKindRequest, _t: Translator
 ) -> dict[str, Any]:
-    """改整本源文文件的源文件类型（只对剧情演绎开放）；不改源文指纹，也不动分集账本。
-
-    会让已开始制作的集的脚本规划判 stale 而 ``confirm`` 为 false 时不写入，返回 ``needs_confirmation``
-    与这些集的集 ID（``affected_episodes``）。
-    """
+    """改整本源文文件的源文件类型（只对剧情演绎开放）；不改源文指纹，也不动分集账本。"""
 
     def _sync() -> dict[str, Any]:
         manager = get_project_manager()
         if not manager.project_exists(name):
             raise NotFoundError("project_not_found", name=name)
         with project_change_source("webui"):
-            change = set_whole_source_file_kind(manager, name, filename, req.source_kind, confirm=req.confirm)
+            applied = set_whole_source_file_kind(manager, name, filename, req.source_kind)
         return {
             "success": True,
-            "applied": change.applied,
-            "needs_confirmation": change.changed and not change.applied,
-            "affected_episodes": change.affected_episodes,
+            "applied": applied,
+            "needs_confirmation": False,
+            "affected_episodes": [],
         }
 
     try:

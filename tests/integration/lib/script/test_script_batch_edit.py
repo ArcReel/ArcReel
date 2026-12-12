@@ -58,9 +58,6 @@ def editor(tmp_path: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
     pm.create_project("demo", content_mode="narration")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     project_dir = pm.get_project_path("demo")
-    script_plan = project_dir / "drafts" / "episode_1" / "script_plan_segments.json"
-    script_plan.parent.mkdir(parents=True, exist_ok=True)
-    script_plan.write_text(json.dumps({"segments": [{"segment_id": "E1S01"}]}), encoding="utf-8")
     pm.save_script("demo", _script(), "episode_1.json")
     (project_dir / ".arcreel_artifacts.json").unlink()
     source = project_dir / "source" / "episode_1.txt"
@@ -600,7 +597,7 @@ def test_source_text_not_in_source_is_rejected_with_its_location(tmp_path: Path)
     assert problem.operation_index == 1
     assert problem.unit_id == "E1U1"
     assert problem.locations[0].path == ("video_units", 0, "source_text")
-    assert problem.next_action == "fix_operation"
+    assert problem.action == "fix_operation"
     assert script_path.read_bytes() == before
 
 

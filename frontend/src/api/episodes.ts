@@ -389,9 +389,11 @@ export const episodesApi = {
     projectName: string,
     options: { signal?: AbortSignal } = {}
   ): Promise<EpisodesView> {
-    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/episodes-view`, {
+    const view = await apiTransport.request<EpisodesView>(`/projects/${encodeURIComponent(projectName)}/episodes-view`, {
       signal: options.signal,
     });
+    // 旧工作台用 null 表示没有候选方案。服务端已停用重规划，不再返回此字段。
+    return { ...view, replan: view.replan ?? null };
   },
 
   async manualSplit(

@@ -56,7 +56,7 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     risk=ToolRisk.READ_ONLY,
     description=(
         "查询全项目资产图状态（角色/场景/道具/商品及衍生：current / stale / missing / blocked、generating 与缺描述统计），"
-        "语义区别于 get_workflow_plan 仅报告目标集引用资产。支持按 type / episode_id / only_pending 筛选。只读；升级失败时返回 project_migration_failed。"
+        "支持按 type / episode_id / only_pending 筛选。只读；升级失败时返回 project_migration_failed。"
     ),
     request_model=AssetSheetStatusRequest,
     migration=READ_CHECK,

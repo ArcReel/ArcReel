@@ -137,7 +137,7 @@ Upload a short chapter as whole-source text, then plan the episodes to produce. 
 
 #### Finished Screenplay {#source-screenplay}
 
-Use Drama mode and upload the script with its characters, scenes, and dialogue. Set the source type to Screenplay, then check dialogue and voice-over against the original during content confirmation.
+Choose Drama and upload your screenplay with characters, scenes and dialogue. Set the source type to Screenplay and check dialogue and voice-over against the original as you write.
 
 #### Ad or Short Video {#source-ad}
 
@@ -163,7 +163,7 @@ Tell the Agent the aspect ratio, audience, and target duration. In Narration or 
 
 After choosing **Stop planning** in Episodes, you can close the popover or leave the page. The current section finishes, and the episodes planned so far are kept. When replanning, choose **Stop generating** to keep the candidate generated so far. You can resume from the saved progress later.
 
-Open the episode you want to produce. In Narration and Drama projects, run Script Planning, then check shot durations, dialogue, and newly identified assets in Content Review. Choose **Confirm Script** to create the formal script (or **Replace Existing Script** when a formal script already exists). Ads and short videos generate a formal script directly. Check the result in the workspace. See [Content Structure](./workflows.md#stage-content-structure) for review criteria.
+Choose an episode. Start with a blank script or ask the Agent to edit the existing script. Check shot durations, dialogue and asset references. For an ad or short video, also check product references.
 
 ### 5.3 Character, Scene, and Prop Assets {#character-scene-prop-assets}
 

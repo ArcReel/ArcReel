@@ -22,7 +22,6 @@ from lib.project.project_migration_failure import (
     load_migration_verdict,
 )
 from lib.references.reference_catalog import build_reference_catalog
-from lib.script import script_plan_files
 from lib.script.script_models import get_generated_assets, script_duration_total
 from lib.script.script_skeleton import SKELETONS, ensure_route_skeleton, resolve_kind_items
 
@@ -31,7 +30,7 @@ class ProjectSummaryRequestError(ValueError):
     """请求的集号无效或与摘要范围冲突。"""
 
 
-EpisodeScriptStatus = Literal["none", "segmented", "generated"]
+EpisodeScriptStatus = Literal["none", "generated"]
 
 EpisodeProductionStatus = Literal["draft", "scripted", "in_production", "completed"]
 ProjectSummaryCurrency = Literal["verified", "registered"]
@@ -95,14 +94,8 @@ class EpisodesSummary(BaseModel):
 class ProjectSummary(BaseModel):
     """项目在广度视图上的投影：资产可用计数、分集汇总与各集进度。
 
-    与 ``WorkflowStatus`` 同源不同粒度——后者回答「这个项目下一步做什么」，本模型回答
-    「几十个项目各自完成了几集、手上有多少可用产物」；项目的进度就是各集的进度。因此它只读
-    项目元数据、各集脚本、产物清单与剪辑时间线的文件名：源文正文与源文修订号（sha256）不参与，否则列出
-    N 个项目就要读 N 份小说。剪辑时间线不解析内容，文件损坏只在制作状态里报 issue。
-
-    「源文是否还有未规划的原文」只能由源文得出，本投影读取写账本的命令记在 ``project.json`` 里的结论
-    （``source_remaining``），与制作状态的「继续分集规划」同一判定；源文在 ArcReel 之外被改动、账本
-    尚未更新时两处可能短暂不一致。产物口径本身两处一致：可用与 stale 都取自同一份产物清单。
+    只读项目元数据、各集脚本、产物清单与剪辑时间线的文件名。为避免列出 N 个项目就要读 N 份小说，
+    是否仍有未规划原文取自项目账本的 ``source_remaining``。在服务之外改动源文后，该值可能暂时滞后。
 
     产物判定有两种口径（``ProjectSummaryCurrency``）：``verified`` 逐件与规范状态比对，能
     区分 current 与 stale；``registered`` 只看清单登记与文件在场，产物比对不产生 stale。
@@ -374,7 +367,7 @@ class ProjectSummaryService(ProjectFactsReader):
         preloaded_scripts: Mapping[str, dict[str, Any] | None] | None,
         workspace_ctx: _WorkspaceSummaryContext | None = None,
     ) -> EpisodeSummary:
-        script_status = self._episode_script_status(project, project_path, number, entry, resolver)
+        script_status = self._episode_script_status(number, entry, resolver)
         script = None
         items: list[dict[str, Any]] = []
         kind: str | None = None
@@ -520,36 +513,14 @@ class ProjectSummaryService(ProjectFactsReader):
             return None
 
     def _episode_script_status(
-        self,
-        project: dict[str, Any],
-        project_path: Path,
-        number: int,
-        entry: dict[str, Any],
-        resolver: ArtifactComparer | None,
+        self, number: int, entry: dict[str, Any], resolver: ArtifactComparer | None
     ) -> EpisodeScriptStatus:
-        """由 script_plan 与正式脚本的产物态派生该集的脚本进度。
-
-        集规划状态为 stale 且脚本规划尚未重建的集（重新规划后原文范围已失效）回到 none：它的
-        下游要重做。判定与顶栏同用 ``stale_episode_plan``，重建完成后按常规产物态派生。
-        """
-
-        if (
-            project.get("content_mode") != "ad"
-            and script_plan_files.stale_episode_plan(project_path, project, number, entry)[0]
-        ):
-            return "none"
         script_file = entry.get("script_file")
         if resolver is not None and isinstance(script_file, str) and script_file:
             state = self._artifact_state(resolver, ArtifactKey.episode_script(number), script_file, [])
             if state in {ArtifactStatus.CURRENT.value, ArtifactStatus.STALE.value}:
                 return "generated"
-        script_plan = script_plan_files.script_plan_path(project_path, project, number)
-        if script_plan is None or resolver is None:
-            return "none"
-        state = self._artifact_state(
-            resolver, ArtifactKey.episode_script_plan(number), script_plan.relative_to(project_path).as_posix(), []
-        )
-        return "segmented" if state in {ArtifactStatus.CURRENT.value, ArtifactStatus.STALE.value} else "none"
+        return "none"
 
     @classmethod
     def _migration_blocked_summary(

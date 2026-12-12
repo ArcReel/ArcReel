@@ -68,8 +68,6 @@ from server.agent_toolset.toolset import (
 )
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
 from server.mcp.tool_metadata import risk_description, tool_annotations, tool_description
-from server.services.project.coalesce import RequestCoalescer, application_reads
-from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, WorkflowPlanner
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
@@ -319,21 +317,12 @@ def _delegate_outcome_result(outcome: ToolOutcome[Any]) -> types.CallToolResult:
 def _services_for_grant(
     grant: SessionMCPTokenGrant,
     services_factory: Callable[[SessionMCPTokenGrant], Services] | None,
-    reads: RequestCoalescer | None = None,
 ) -> Services:
     if services_factory is not None:
         return services_factory(grant)
     projects = get_project_manager()
     if projects.data_root.resolve() != grant.data_root.resolve():
         projects = ProjectManager(grant.data_root)
-    if reads is not None:
-        defaults = Services.defaults(projects)
-        return Services(
-            projects=projects,
-            workflow_planner=WorkflowPlanner(projects, reads),
-            capabilities=DEFAULT_WORKFLOW_CONFIG,
-            queue=defaults.queue,
-        )
     return Services.defaults(projects)
 
 
@@ -344,7 +333,6 @@ def build_session_mcp_server(
     orchestrator: DelegatedTaskOrchestrator | None = None,
 ) -> Server:
     """Build the low-level MCP ``Server`` whose tools & scope resolve dynamically per bearer token."""
-    captured_reads = application_reads.get()
     declared = {d.name: d for d in declarations}
     session_allowed = {name: d for name, d in declared.items() if is_session_allowed(d)}
     review_allowed = {name: d for name, d in declared.items() if is_review_allowed(d)}
@@ -432,8 +420,7 @@ def build_session_mcp_server(
                 )
             )
 
-        reads = application_reads.get() or captured_reads
-        services = await asyncio.to_thread(_services_for_grant, grant, services_factory, reads)
+        services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
         if isinstance(declaration, UnscopedToolDeclaration):
             outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
         else:

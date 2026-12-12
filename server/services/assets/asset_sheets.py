@@ -1,9 +1,6 @@
 """Host-neutral tools for asset sheet status inspection and image generation.
 
-``get_asset_sheet_status`` replaces both the bare HTTP bypass
-``GET /projects/{project_name}/asset-sheets/status`` and the legacy string-only
-``list_pending_assets`` tool: by default it covers the entire project (distinct from
-``get_workflow_plan``'s target-episode-referenced subset), while supporting optional
+``get_asset_sheet_status`` covers the entire project by default and supports
 ``episode_id`` / ``type`` / ``only_pending`` / ``include_derivative_references`` filters.
 ``generate_assets`` addresses one asset by its qualified ``<type>/<name>`` unit ID
 (a derivative is ``character/<owner>/<derivative>``).
@@ -67,7 +64,7 @@ class AssetSheetStatusRequest(BaseModel):
     )
     episode_id: PositiveEpisode | SkipJsonSchema[None] = Field(
         default=None,
-        description="可选集 ID；省略时查询全项目资产（与 get_workflow_plan 仅报目标集引用资产区分），给出时仅覆盖该集引用资产",
+        description="可选集 ID；省略时查询全项目资产，给出时仅覆盖该集引用资产",
     )
     only_pending: bool = Field(
         default=False,

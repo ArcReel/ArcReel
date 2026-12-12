@@ -1,35 +1,11 @@
-"""定向工具的声明：制作计划、模型能力与统一提示词预览。"""
+"""定向工具的声明：模型能力与统一提示词预览。"""
 
-from pydantic import BaseModel
-
-from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from server.agent_toolset.declaration import READ_CHECK, Exempt, ToolDeclaration, ToolRisk
 from server.services.project.orientation import (
     ModelCapabilitiesRequest,
     PromptPreviewRequest,
     get_model_capabilities,
     get_prompt_preview,
-    get_workflow_plan,
-)
-
-
-class WorkflowPlanOutput(BaseModel):
-    workflow_plan: WorkflowPlan
-
-
-GET_WORKFLOW_PLAN = ToolDeclaration(
-    name="get_workflow_plan",
-    risk=ToolRisk.READ_ONLY,
-    description=(
-        "读取项目权威制作计划：现状、操作准入 status.operations、步骤、阻断项、活动任务与建议 next_action。"
-        "资产图与资产任务仅覆盖目标集引用资产（查全项目资产进度请用 get_asset_sheet_status）。"
-        "只读；数据升级失败时仅报告 project_migration_failed。"
-    ),
-    request_model=WorkflowPlanRequest,
-    output_model=WorkflowPlanOutput,
-    migration=READ_CHECK,
-    domain_key="workflow_plan",
-    handler=get_workflow_plan,
 )
 
 GET_MODEL_CAPABILITIES = ToolDeclaration(
@@ -61,11 +37,10 @@ GET_PROMPT_PREVIEW = ToolDeclaration(
     handler=get_prompt_preview,
 )
 
-ORIENTATION_TOOLS = (GET_WORKFLOW_PLAN, GET_MODEL_CAPABILITIES, GET_PROMPT_PREVIEW)
+ORIENTATION_TOOLS = (GET_MODEL_CAPABILITIES, GET_PROMPT_PREVIEW)
 
 __all__ = [
     "GET_MODEL_CAPABILITIES",
     "GET_PROMPT_PREVIEW",
-    "GET_WORKFLOW_PLAN",
     "ORIENTATION_TOOLS",
 ]

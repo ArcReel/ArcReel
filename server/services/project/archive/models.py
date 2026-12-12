@@ -313,7 +313,7 @@ def registry_supported_durations(project: dict[str, Any]) -> list[int] | None:
 
     只读 project.json 与 registry，不经能力合成也不收窄：导入在没有配置库会话的线程里跑，
     取不到视频请求事实，这份全集只用于给存量 per-shot 时长收编取档。参考生视频项目的单元按
-    可用参考图落 r2v 或 i2v，取两桶声明全集的并集，任一桶查不到时为 None，与在线内容确认同口径。
+    可用参考图落 r2v 或 i2v，取两桶声明全集的并集，任一桶查不到时为 None。
     """
     if project.get("generation_mode") != "reference_video":
         return _registry_bucket_durations(project)

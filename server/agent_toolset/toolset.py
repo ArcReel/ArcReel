@@ -30,11 +30,9 @@ from server.agent_toolset.project_entry import PROJECT_ENTRY_TOOLS
 from server.agent_toolset.project_trash import PROJECT_TRASH_TOOLS
 from server.agent_toolset.repair_channel import REPAIR_CHANNEL_TOOLS
 from server.agent_toolset.resource_versions import RESOURCE_VERSION_TOOLS
-from server.agent_toolset.script_authoring import SCRIPT_AUTHORING_TOOLS
 from server.agent_toolset.script_editing import SCRIPT_EDITING_TOOLS
 from server.agent_toolset.video_review import VIDEO_REVIEW_TOOLS
 from server.agent_toolset.voice_samples import VOICE_SAMPLE_TOOLS
-from server.agent_toolset.workflow_completion import WORKFLOW_COMPLETION_TOOLS
 
 AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *PROJECT_ENTRY_TOOLS,
@@ -53,11 +51,9 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *EDIT_TIMELINE_TOOLS,
     *FINAL_CUT_TOOLS,
     *JIANYING_DRAFT_TOOLS,
-    *SCRIPT_AUTHORING_TOOLS,
     *REPAIR_CHANNEL_TOOLS,
     *SCRIPT_EDITING_TOOLS,
     *EPISODE_PLANNING_TOOLS,
-    *WORKFLOW_COMPLETION_TOOLS,
     *PROJECT_TRASH_TOOLS,
     *AGENT_MEMORY_TOOLS,
 )

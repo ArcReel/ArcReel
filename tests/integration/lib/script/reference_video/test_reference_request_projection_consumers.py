@@ -11,7 +11,7 @@ from lib.generation.generation_queue import reference_projection_for_queued_task
 from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
 from server.agent_toolset.declaration import invoke_declaration
-from server.agent_toolset.media_generation import GENERATE_VIDEOS
+from server.agent_toolset.media_generation import SUBMIT_VIDEO_GENERATION
 from server.http.auth import CurrentUserInfo
 from server.routers.generation import reference_videos
 from server.services.admission.cost_estimation import CostEstimationService, VideoRequestQuote
@@ -139,7 +139,7 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
 
         agent_ctx = ToolHarness(project_name="demo", data_root=tmp_path, pm=pm)
         agent_outcome = await invoke_declaration(
-            GENERATE_VIDEOS,
+            SUBMIT_VIDEO_GENERATION,
             {
                 "script": "episode_1.json",
                 "target": {"scope": "scene", "ids": ["E1U1"]},

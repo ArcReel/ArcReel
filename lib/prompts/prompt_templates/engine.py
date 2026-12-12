@@ -35,8 +35,6 @@ TemplateAxis = Literal["content_mode", "generation_mode", "source_kind", "asset_
 TemplateStage = Literal[
     "source_overview",
     "episode_plan",
-    "script_plan",
-    "prompt_authoring",
     "asset_sheet",
     "storyboard_image",
     "grid",
@@ -56,11 +54,7 @@ class AgentToolTrigger(_Trigger):
     """Agent 调用 MCP 工具时渲染；``name`` 是工具名。"""
 
     kind: Literal["agent_tool"]
-    name: Literal[
-        "plan_episodes",
-        "generate_script_plan",
-        "generate_episode_script",
-    ]
+    name: Literal["plan_episodes",]
 
 
 class UserActionTrigger(_Trigger):

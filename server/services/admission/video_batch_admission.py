@@ -964,7 +964,7 @@ def build_storyboard_video_specs(
 
     发声准入在这里执行，与参考生视频由 ``reference_unit_task_spec`` 承担的位置对应：
     构造 TaskSpec 的这一步是「这个 unit 能不能被请求」的唯一口径，四个 storyboard 入口
-    （整集 / 全部 / 点名 / 单条）与只读的工作流计划都经由它，混合发声与 needs_replan 因此
+    （整集 / 全部 / 点名 / 单条）都经由它，混合发声与 needs_replan 因此
     在任何入口都会在建任务之前扣住整批，计划预告的准入结论也与真正提交时一致。
     """
 

@@ -47,7 +47,6 @@ MODULES = [
     "lib.prompts.prompt_utils",
     "lib.backends.providers",
     "lib.infra.retry",
-    "lib.script.script_generator",
     "lib.script.script_models",
     "lib.script.storyboard_sequence",
     "lib.prompts.style_templates",

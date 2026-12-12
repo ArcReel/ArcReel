@@ -57,7 +57,7 @@ def _locate_shot(
 
     参考生视频路径无首尾帧概念，一律拒绝。该判定按 project.json 的生成模式
     （``is_reference_video_project``）作出，不看剧本级 ``generation_mode`` 戳——ad 创作类型的
-    剧本骨架不携带该戳（见 ``script_generator``），只看剧本会放过「ad + 参考生视频」组合，让用户
+    剧本骨架不携带该戳，只看剧本会放过「ad + 参考生视频」组合，让用户
     设下一个生成时永不被消费的尾帧。各创作类型共用这一口径。
     """
     manager = projects or get_project_manager()

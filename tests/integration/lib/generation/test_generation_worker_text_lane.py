@@ -38,7 +38,7 @@ async def test_backlog_keeps_queued_tasks_cancellable_and_drains_all_admitted_ta
         return await queue.enqueue_task(
             project_name=f"project-{index % 2}",
             resource_id=f"episode-{index}",
-            task_type="text_episode_script",
+            task_type="text_episode_plan",
             media_type="text",
             provider_id="text",
         )
@@ -142,7 +142,7 @@ async def test_records_execution_model_after_queueing_and_logs_only_safe_fields(
     rows = [
         await queue.enqueue_task(
             project_name="project",
-            task_type="text_episode_script",
+            task_type="text_episode_plan",
             resource_id=str(idx),
             media_type="text",
             provider_id=old,
@@ -193,7 +193,65 @@ async def test_records_execution_model_after_queueing_and_logs_only_safe_fields(
         assert started["status"] == "running"
         assert started["queue_ms"] >= 0
         assert resolved["provider_id"] == terminal["provider_id"] == actual
-        assert terminal["task_type"] == "text_episode_script"
+        assert terminal["task_type"] == "text_episode_plan"
         assert terminal["status"] == ("failed" if idx else "succeeded")
         assert terminal["failure_code"] == (None, "text_output_truncated", "unclassified")[idx]
         assert terminal["execution_ms"] >= 0
+
+
+async def test_upgrade_retires_queued_legacy_text_before_claim_and_runs_normal_planning(file_db_factory, monkeypatch):
+    from lib.db.repositories.task_repo import TaskRepository
+    from lib.generation.task_failure import parse_failure
+    from tests.fakes import bind_session_factory
+
+    bind_session_factory(monkeypatch, file_db_factory)
+    queue = GenerationQueue(session_factory=file_db_factory)
+    # 旧类型已从入队契约移除，直接预置升级前数据库里的排队记录。
+    async with file_db_factory() as session:
+        repository = TaskRepository(session)
+        legacy = [
+            await repository.enqueue(
+                project_name="book", resource_id=str(index), task_type=kind, media_type="text", payload=payload
+            )
+            for index, (kind, payload) in enumerate(
+                [
+                    ("text_drama_script_plan", {}),
+                    ("text_narration_script_plan", {}),
+                    ("text_reference_script_plan", {}),
+                    ("text_episode_script", {"episode": 1}),
+                    ("text_episode_plan", {"replan": "candidate"}),
+                ]
+            )
+        ]
+    normal = await queue.enqueue_task(
+        project_name="book",
+        resource_id="episode-planning",
+        task_type="text_episode_plan",
+        media_type="text",
+        payload={"continue_to_end": True},
+    )
+    executed = []
+    planned = asyncio.Event()
+
+    async def execute(task, *, claimed_provider_id):
+        executed.append(task["task_id"])
+        if task["task_id"] == normal["task_id"]:
+            planned.set()
+        return {}
+
+    worker = GenerationWorker(
+        queue=queue, capacity=CapacityTable.from_env(), executor=execute, resume_executor=refuse_resume_execution
+    )
+    await worker.start()
+    try:
+        await asyncio.wait_for(planned.wait(), timeout=8)
+    finally:
+        await worker.stop()
+    assert executed == [normal["task_id"]]
+    for task in legacy:
+        receipt = await queue.get_task(task["task_id"])
+        assert receipt
+        assert receipt["status"] == "failed"
+        assert receipt["finished_at"]
+        assert receipt["started_at"] is None
+        assert parse_failure(receipt["error_message"]) == ("legacy_text_task_retired", {})

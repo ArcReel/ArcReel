@@ -193,7 +193,7 @@ describe("API", () => {
           unit_id: "E1S01",
           locations: [{ path: ["utterances", 0, "text"], line: null }],
           reason: "character_and_narrator_mixed",
-          next_action: "replan_unit",
+          action: "replan_unit",
         }],
       };
       const projection = {

@@ -67,16 +67,16 @@ class TestDeclaredResolver:
 class TestScriptResolver:
     """取证解析阶梯逐台阶（判别顺序 1→4 + 终兜底）。"""
 
-    def test_script_plan_video_units_alone(self):
+    def test_video_units_alone(self):
         assert resolve_script_kind({"video_units": []}) == "video_units"
 
-    def test_script_plan_floating_video_units_does_not_hijack_storyboard(self):
+    def test_floating_video_units_does_not_hijack_storyboard(self):
         assert resolve_script_kind({"video_units": [], "segments": [], "content_mode": "narration"}) == "segments"
 
-    def test_script_plan_floating_video_units_hijack_guard_without_content_mode(self):
+    def test_floating_video_units_hijack_guard_without_content_mode(self):
         assert resolve_script_kind({"video_units": [], "segments": []}) == "segments"
 
-    def test_prompt_authoring_content_mode_authority(self):
+    def test_content_mode_authority(self):
         assert resolve_script_kind({"content_mode": "ad"}) == "shots"
         assert resolve_script_kind({"content_mode": "drama"}) == "scenes"
         assert resolve_script_kind({"content_mode": "narration", "segments": []}) == "segments"
@@ -140,7 +140,6 @@ class TestRouteSkeletonGate:
         assert exc.value.expected == "segments"
         assert exc.value.actual == "video_units"
         assert "骨架" in str(exc.value)
-        assert "重新拆分" in str(exc.value)
         assert "查看" in str(exc.value)
 
     def test_storyboard_script_on_reference_route_is_rejected(self):
@@ -149,7 +148,6 @@ class TestRouteSkeletonGate:
             ensure_route_skeleton(script, "narration", "reference_video")
         assert exc.value.expected == "video_units"
         assert exc.value.actual == "segments"
-        assert "generate_script_plan" in str(exc.value)
 
     def test_storyboard_route_rejects_script_without_any_skeleton_array(self):
         script = {"content_mode": "narration", "title": "第一集"}

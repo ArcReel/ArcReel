@@ -12,7 +12,6 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from lib.project.project_manager import ProjectManager
 from server.mcp.remote_mcp import build_remote_mcp_server, remote_mcp_app
 from server.mcp.session_mcp import SESSION_MCP_PATH, SessionMCPHost, SessionMCPTokenRegistry
-from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import Services
 from tests.fakes import FakeConfigResolver
 
@@ -53,7 +52,7 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
         monkeypatch.delenv(env_key, raising=False)
 
     pm = _seed_projects(tmp_path)
-    services = Services(projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver())
+    services = Services(projects=pm, capabilities=FakeConfigResolver())
     registry = SessionMCPTokenRegistry()
     session_host = SessionMCPHost(registry=registry, services_factory=lambda _grant: services)
     tok_a = registry.issue(session_id="sess-a", project_name="proj-a", data_root=pm.data_root, role="main")

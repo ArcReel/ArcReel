@@ -76,12 +76,11 @@ class ReferenceChanges:
 class AssetMergeEpisodeImpact:
     """合并对一集的影响：各处改写的引用数，以及将从现行转为过期的分镜图与视频数。
 
-    ``script_plan`` / ``script`` / ``draft`` 只数引用数组（按所在文件分），说话人与记号
+    ``script`` 只数引用数组，``draft`` 为旧工作台保留零值，说话人与记号
     不分文件，分别计入 ``speaker`` 与 ``prompt_text``，各项之和即这一集的引用改写总数。
     """
 
     episode: int
-    script_plan: int = 0
     script: int = 0
     draft: int = 0
     prompt_text: int = 0
@@ -91,7 +90,7 @@ class AssetMergeEpisodeImpact:
 
     @property
     def references(self) -> int:
-        return self.script_plan + self.script + self.draft + self.prompt_text + self.speaker
+        return self.script + self.draft + self.prompt_text + self.speaker
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +176,7 @@ def merge_payload_references(
     as_derivative: bool = False,
     derivatives: DerivativeMergePlan,
 ) -> ReferenceChanges:
-    """就地把剧本 / 草稿载荷里指向被并方的引用改指保留方，返回各落点的改写数。
+    """就地把剧本载荷里指向被并方的引用改指保留方，返回各落点的改写数。
 
     落点与重命名同一份（:func:`lib.script.script_references.iter_reference_sites`）。与重命名不同的是
     保留方本来就可能写在同一个引用数组里，改写后按比对坐标去重，只留第一次出现的那个。旧式剧本内嵌
@@ -221,7 +220,7 @@ def merge_payload_references(
             source,
             target,
             as_derivative=as_derivative,
-            speaker=kind in ("speaker", "target"),
+            speaker=kind == "speaker",
             derivatives=derivatives,
         )
         if merged is None:

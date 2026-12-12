@@ -18,7 +18,7 @@ Each file is labeled with its role in the project:
 
 | Role | Meaning | Can it be deleted in the file view? |
 | --- | --- | --- |
-| Structure file | The project's structural data, such as `project.json`, scripts, script plans, the version history record, the artifact manifest, and edit timelines | No |
+| Structure file | The project's structural data, such as `project.json`, scripts, the version history record, the artifact manifest, and edit timelines | No |
 | In use | A file the project is using, such as a storyboard image, a video, or an asset sheet | No; you can jump to the screen that owns it |
 | Past version | One version in a resource's version history | Yes, except the current version |
 | Unreferenced | A file that no project data, artifact manifest, or version history refers to, such as a stray file written by the Agent | Yes |
@@ -54,7 +54,7 @@ After you delete an unreferenced file or a past version, the file returns to its
 
 ### Episodes {#episodes}
 
-On the episode page or in the **Episodes** view, choose **Move to project trash**. The episode's source text, script, script plan, edit timelines and final cuts, grids, and the media and version history of its storyboards and video units become one deletion record. An episode retired by choosing **Delete them too** when you adopt a new re-plan is handled the same way.
+On the episode page or in the **Episodes** view, choose **Move to project trash**. The episode's source text, script, edit timelines and final cuts, grids, and the media and version history of its storyboards and video units become one deletion record.
 
 A restored episode keeps its original episode ID and is placed at the end of the playback order. It always comes back as an episode with its own source text, and its pre-deletion source text becomes the episode's source. If the episode was originally cut from the whole source, that passage stays uncut and does not compete for the source range with episodes planned later.
 
@@ -74,7 +74,7 @@ A derivative that was deleted on its own needs its character to still exist. If 
 
 ### Restoring after an asset merge {#after-merge}
 
-During a merge, references to the merged asset in every episode's script plan, final script, and prompt text are already rewritten to point to the kept asset. The merged asset's description, sheet and version history, voice settings, reference image, and reference audio move to the project trash as one deletion record.
+During a merge, references to the merged asset in every episode's final script, and prompt text are already rewritten to point to the kept asset. The merged asset's description, sheet and version history, voice settings, reference image, and reference audio move to the project trash as one deletion record.
 
 When you restore the merged asset, the system only adds:
 
@@ -86,8 +86,6 @@ When you restore the merged asset, the system only adds:
 ### Storyboards and video units {#entries}
 
 When you remove a storyboard or a video unit in the storyboard detail or the reference-to-video workbench, it becomes one deletion record together with its storyboard image, end frame, video, voice-over, thumbnails, subtitles, presentation, and version history. An entry without any media still becomes a record.
-
-Confirming a script plan for the first time does not write to the project trash. When content confirmation or a full regeneration overwrites an existing final script, ArcReel saves one record for that overwrite containing the pre-overwrite formal script and any removed current or past media files. You can identify each file by its original path in the project trash and download it individually; storyboard images and videos can be uploaded manually to a chosen target in the workspace, while the formal script cannot be uploaded directly for reuse, and old entries and relationships are not put back automatically. Actively removing an individual storyboard or video unit still uses direct restore as described below.
 
 A restored entry returns to its original episode and is inserted after its original previous entry. If it was first, it goes back to the front; if the previous entry is gone, it is placed at the end of the episode. When several adjacent entries were removed in one batch, restore them in their original order so the position is closest to what it was before the deletion.
 
@@ -101,10 +99,9 @@ Storyboard and video unit numbers are only ever assigned, never reused, so a res
 
 If the episode, storyboard, or character they belong to no longer exists, these three types of records fall back to restoring files only; see [Records that cannot be restored with their original structure](#degraded).
 
-### Source files and planning drafts {#sources-and-drafts}
+### Source files {#sources-and-drafts}
 
 - Source files: when you delete a source file in the **Episodes** view, or upload a file with the same name to replace an old one, the source text and its original upload become one deletion record. A restored source file always comes back as a source file that is not part of the whole source. You decide in the **Episodes** view whether to add it to the whole source, use it as an episode's source, or delete it, so a restore never changes how episode sources are cut. If the original path is taken, the source file and its original upload are renamed together to `name (n)`.
-- Planning drafts: when you discard an unconfirmed script plan or choose **Start from blank**, the discarded script plan becomes a deletion record. A restore needs the episode it belongs to to still exist. If the original path is free, the script plan returns there and its artifact registration is restored with it. If the path already holds a file, it is restored as `name (n)`, as an unreferenced file without registration.
 
 ### Edit timelines {#edit-timelines}
 

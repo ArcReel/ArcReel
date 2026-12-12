@@ -106,11 +106,7 @@ def install_progress_recording() -> None:
     class _RecordingQueue(GenerationQueue):
         """Gate worker claims to the explicit progress-recording window.
 
-        Keeping the worker online (lease active) while pausing claims outside
-        ``/__record/start-progress`` ensures subsequent submission recordings
-        such as ``POST .../script-plan`` always observe the deterministic
-        ``queued`` state instead of racing the background worker loop into
-        ``running``.
+        Only the progress sample needs a worker claim.
         """
 
         def __init__(self) -> None:
@@ -165,10 +161,10 @@ def install_progress_recording() -> None:
         try:
             enqueued = await worker.queue.enqueue_task(
                 project_name="progress-demo",
-                task_type="text_episode_script",
+                task_type="text_episode_plan",
                 media_type="text",
-                resource_id="episode-1",
-                payload={"episode": 1},
+                resource_id="episode-planning",
+                payload={},
             )
             progress_task_id = str(enqueued["task_id"])
             worker.wake()

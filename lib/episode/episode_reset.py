@@ -13,7 +13,7 @@
 落在当前源文界内、沿源文位置前进——任一不满足都无法安全推算「保留到哪、退回到哪」，直接拒绝执行
 （账本不改动）并指引改用全量重置。接续规划的起点由账本推导，随之退到保留段最后一个切出集的结尾。
 
-被清除的切出集按被替换的旧集处理：有产物的（账本标 consumed，或磁盘上已有剧本 / script_plan）转为无原文的集、
+被清除的切出集按被替换的旧集处理：有产物的（账本标 consumed，或磁盘上已有剧本）转为无原文的集、
 标 stale，产物与产物清单里的登记都仍归它，按原相对顺序移到播出顺序末尾；没有产物的移出账本。两种重置都不回退
 项目历史最高号（``lib.episode.episode_ids``）：被清除的集 ID 不再分配，重新规划出的集取新 ID，旧 ID 的产物不会
 被新集认领。
@@ -24,7 +24,7 @@
 
 被清除的切出集的集文件按「是否可从账本重造」分流：逐个比对集文件与账本切片的字节，
 一致时删除；无法重造的文件改名留底。下游产物（剧本 JSON、
-script_plan 中间文件、媒体）一律不删，产物清单不动。
+媒体）一律不删，产物清单不动。
 """
 
 import logging
@@ -57,7 +57,6 @@ from lib.episode.episode_sources import (
     whole_source_files,
 )
 from lib.project.project_manager import ProjectManager
-from lib.script import script_plan_files
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +120,7 @@ def _scan(project_dir: Path, project: Mapping[str, Any], *, retained: frozenset[
     """扫描账本与磁盘得出处置计划。纯读：不改入参、不动文件。
 
     已消费判定取账本状态与磁盘产物的并集——账本损坏时 ``ledger_status`` 未必可信，
-    磁盘上的剧本 / script_plan 产物才是「这一集已经被消费过」的硬证据。
+    磁盘上的剧本 产物才是「这一集已经被消费过」的硬证据。
 
     ``retained`` 是部分重置保留段的集 ID（全量重置为空）：保留段的账本条目、派生文件与
     下游产物不参与本次扫描——它们既不计入已消费判定，也不进入删除/留底候选。
@@ -362,7 +361,7 @@ def reset_episode_planning(
     见 :func:`_resolve_partial_reset` 的前置校验；校验不通过时指名具体原因并指引改用全量
     重置，账本不被改动。被清除的集 ID 不会被再次分配，重新规划出的集取历史最高号之后的新 ID。
 
-    两种模式都对波及已消费集（账本标 consumed 或磁盘已有剧本 / script_plan 产物）且未
+    两种模式都对波及已消费集（账本标 consumed 或磁盘已有剧本 产物）且未
     ``confirm_consumed`` 时不执行，返回 :class:`ResetConfirmationRequired` 等待
     显式确认；确认后执行，已消费集转为无原文的集并标 stale，下游产物与产物清单里的登记一律保留。
 
@@ -434,7 +433,7 @@ def reset_episode_planning(
             ):
                 entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.NONE.value
                 entry.pop("source_range", None)
-                script_plan_files.mark_ledger_stale(project_dir, p, entry, num)
+                entry["ledger_status"] = "stale"
                 retired.append(entry)
                 retired_nums.append(num)
         p["episodes"] = [*kept, *retired]

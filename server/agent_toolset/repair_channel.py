@@ -86,7 +86,7 @@ RETRY_PROJECT_MIGRATION = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         "重跑项目数据升级链（幂等）。修复失败明细中可经修复通道修改的问题后调用；"
-        "成功返回最新 workflow_plan，失败返回带结构化 details 的 project_migration_failed。"
+        "成功返回升级完成回执，失败返回带结构化 details 的 project_migration_failed。"
     ),
     request_model=NoArguments,
     migration=Exempt("修复入口本身：重跑升级链正是解除迁移阻断的途径。"),

@@ -18,7 +18,6 @@ from lib.project.asset_derivatives import (
 )
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_manager import ProjectManager
-from lib.workflow.workflow_state import WorkflowStateService
 from server.services.currency.upload_finalize import (
     commit_manual_derivative_upload,
     install_manual_asset_sheet_upload,
@@ -117,7 +116,6 @@ def test_backfill_claims_uploaded_sheets_by_the_upload_and_leaves_unrecorded_she
 def test_archive_import_reaches_the_backfill_conclusion(tmp_path, scope, envelope):
     pm = ProjectManager(tmp_path / "projects")
     project_dir = _backfilled_project(pm)
-    source_status = WorkflowStateService(pm).get_status("demo")
     service = ProjectArchiveService(pm)
     archive_path, _ = service.export_project("demo", scope=scope)
     if not envelope:
@@ -130,11 +128,6 @@ def test_archive_import_reaches_the_backfill_conclusion(tmp_path, scope, envelop
 
     imported_dir = pm.get_project_path("demo")
     assert _statuses(imported_dir, _EXPECTED) == _EXPECTED
-    imported_status = WorkflowStateService(pm).get_status("demo")
-    assert imported_status.blockers == source_status.blockers == []
-    assert imported_status.content == source_status.content
-    assert imported_status.next_action == source_status.next_action
-    assert imported_status.artifacts["asset_sheets"] == source_status.artifacts["asset_sheets"]
 
     def _edit(project: dict) -> None:
         project["characters"]["Bob"]["description"] = "白发老者"

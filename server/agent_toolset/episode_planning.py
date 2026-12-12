@@ -28,7 +28,7 @@ PLAN_EPISODES = ToolDeclaration(
     risk=ToolRisk.GENERATE,
     description=(
         "按整本源文文件清单读取下一 50000 字符窗口，调用文本模型切分完整剧情弧的分集并派生 source/episode_{id}.txt。"
-        "instructions 不持久化，多批规划每批均须带上；源文指纹变化或存在未处理候选方案时拒绝（前者改用 reset_episode_planning 重置）。"
+        "instructions 不持久化，多批规划每批均须带上；源文指纹变化时拒绝，可用 reset_episode_planning 重置。"
         + TEXT_OUTPUT_TRUNCATED_NOTE
     ),
     request_model=PlanEpisodesRequest,

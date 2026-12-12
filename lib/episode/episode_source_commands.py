@@ -5,14 +5,12 @@
 - 集页填写：无原文的集填上原文后转为自带原文的集；自带原文的集改写原文；切出集的集文件是派生物，
   不经这里改写（:func:`set_episode_source_text`）。
 - 源文件类型：剧情演绎项目登记原文时一并记类型，缺省为小说；整本源文文件的类型可以单独改
-  （:func:`set_whole_source_file_kind`）。改类型不改源文指纹，也不动账本；会让已有脚本规划的集判 stale 时
-  先确认。
+  （:func:`set_whole_source_file_kind`）。改类型不改源文指纹，也不动账本。
 
 写源文与改 ``project.json`` 在同一把项目锁内完成（``ProjectManager.locked_source_registration``）。
 """
 
 from contextlib import ExitStack
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -33,17 +31,13 @@ from lib.episode.episode_sources import (
     whole_source_files,
 )
 from lib.episode.source_kinds import (
-    DEFAULT_SOURCE_KIND,
     SourceKind,
-    entry_source_kind,
-    episodes_from_whole_source_file,
     record_episode_kind,
     record_whole_source_file_kind,
     source_kind_applies,
     whole_source_file_kind,
 )
 from lib.infra.path_safety import PathTraversalError, safe_join
-from lib.script import script_plan_files
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -159,15 +153,6 @@ def add_own_source_episode(
     return episode
 
 
-@dataclass(frozen=True)
-class EpisodeSourceWrite:
-    """集页写本集原文的结果。"""
-
-    applied: bool
-    origin: SourceOrigin
-    affected_episodes: list[int]
-
-
 def set_episode_source_text(
     pm: ProjectManager,
     project_name: str,
@@ -175,13 +160,11 @@ def set_episode_source_text(
     text: str,
     *,
     source_kind: SourceKind | None = None,
-    confirm: bool = False,
-) -> EpisodeSourceWrite:
+) -> SourceOrigin:
     """集页填写或改写本集原文：写集文件，无原文的集转为自带原文的集。
 
     切出集的集文件由账本派生，改动要走分集规划，这里拒绝。无原文的集在盘上恰有同名文件时，那份文件不是
     本集原文，先改名留底再写。剧情演绎项目同时记 ``source_kind``：缺省时保留已有类型，没有记录时记小说。
-    改类型会让已开始制作的本集（已有脚本规划）的脚本规划判 stale 时，``confirm`` 为 False 就不写入。
     """
     normalized = _require_text(text)
     project_dir = pm.get_project_path(project_name)
@@ -203,23 +186,12 @@ def set_episode_source_text(
                 "episode_source_derived",
                 f"集（id={episode}）切自整本源文，集原文由分集规划派生，不能直接改写",
             )
-        affected = (
-            [episode]
-            if source_kind is not None
-            and source_kind_applies(project)
-            and (entry_source_kind(project, entry) or DEFAULT_SOURCE_KIND) != source_kind
-            and (plan := script_plan_files.script_plan_path(project_dir, project, episode)) is not None
-            and plan.is_file()
-            else []
-        )
-        if affected and not confirm:
-            return EpisodeSourceWrite(applied=False, origin=origin, affected_episodes=affected)
         write_episode_source_file(
             project_dir, episode, normalized, archive_existing=origin is SourceOrigin.NONE, undo=undo
         )
         entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.OWN.value
         record_episode_kind(project, entry, source_kind)
-    return EpisodeSourceWrite(applied=True, origin=SourceOrigin.OWN, affected_episodes=affected)
+    return SourceOrigin.OWN
 
 
 def _unregistered_source_path(project_dir: Path, project: dict[str, Any], filename: str) -> Path:
@@ -305,22 +277,10 @@ def adopt_source_file_as_episode(pm: ProjectManager, project_name: str, filename
         return episode
 
 
-@dataclass(frozen=True)
-class SourceKindChange:
-    """改整本源文文件类型的结果。"""
-
-    changed: bool
-    applied: bool
-    affected_episodes: list[int]
-
-
-def set_whole_source_file_kind(
-    pm: ProjectManager, project_name: str, filename: str, source_kind: SourceKind, *, confirm: bool
-) -> SourceKindChange:
+def set_whole_source_file_kind(pm: ProjectManager, project_name: str, filename: str, source_kind: SourceKind) -> bool:
     """改整本源文文件 ``source/<filename>`` 的类型。
 
-    只改清单项上的记录，不改源文指纹，也不动账本。文件在服务之外被改动过、还没有更新分集账本时拒绝。会让已开始制作的集（已有脚本规划）的脚本规划判
-    stale 时，``confirm`` 为 False 就不写入，只返回这些集；没有这类集时直接写入。只有剧情演绎项目有类型。
+    只改清单项上的记录，不改源文指纹，也不动账本。文件在服务之外被改动过、还没有更新分集账本时拒绝。返回是否有修改。只有剧情演绎项目有类型。
     """
     project_dir = pm.get_project_path(project_name)
     rel = f"source/{filename}"
@@ -330,28 +290,18 @@ def set_whole_source_file_kind(
         if rel not in whole_source_files(project):
             raise EpisodeSourceError("source_file_not_found", f"整本源文里没有这个文件：{filename}")
         if whole_source_file_kind(project, rel) == source_kind:
-            return SourceKindChange(changed=False, applied=False, affected_episodes=[])
+            return False
         if any(
             doc.rel_path == rel and changed_outside_service(project_dir, project, doc)
             for doc in discover_sources(project_dir, project)
         ):
             raise EpisodeSourceError("source_changed_outside", f"源文件在服务之外被改动过：{filename}")
-        affected = [
-            episode
-            for episode in episodes_from_whole_source_file(project, rel)
-            if (plan := script_plan_files.script_plan_path(project_dir, project, episode)) is not None
-            and plan.is_file()
-        ]
-        if affected and not confirm:
-            return SourceKindChange(changed=True, applied=False, affected_episodes=affected)
         record_whole_source_file_kind(project, rel, source_kind)
-    return SourceKindChange(changed=True, applied=True, affected_episodes=affected)
+    return True
 
 
 __all__ = [
     "EpisodeSourceError",
-    "EpisodeSourceWrite",
-    "SourceKindChange",
     "add_own_source_episode",
     "adopt_source_file_as_episode",
     "adopt_source_file_as_whole_source",

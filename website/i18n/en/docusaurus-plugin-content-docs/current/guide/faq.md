@@ -181,7 +181,7 @@ A scanned PDF with no extractable text cannot be used directly and must go throu
 
 Start with Production Status in the episode and any failed tasks. Follow the workspace messages to clear prerequisites:
 
-1. In Narration or Drama, confirm the script plan first. Edit an existing formal script on the timeline. To replace it with a new plan, confirm that plan again.
+1. Check whether the episode has a script. Start with a blank script or edit the existing one.
 2. Check the assets referenced in the script and their required asset sheets. Storyboard to Video also needs a usable storyboard image.
 3. Wait for queued or running tasks. If a task failed, open its details and fix the input or configuration it identifies.
 
@@ -191,7 +191,7 @@ See [Production Stages](./workflows.md#production-stages) for what to review at 
 
 Image, video, and audio jobs use independent task channels. Only queued tasks can be canceled. Once a task starts running, it can no longer be canceled: the provider call already sent runs to completion and its result is saved as an artifact, so the cost already incurred is not wasted. If you are not satisfied with the result, switch back to an earlier version in the version history or regenerate. If you cancel a task with dependencies, the UI lists the queued downstream tasks that will be canceled with it.
 
-Long-text tasks such as episode planning, script planning, and prompt authoring show live waiting phases and elapsed time while running. If a task reaches the local wait limit, ArcReel stops waiting locally and warns that the provider may still complete and charge for the request—check the result before retrying.
+Long-text tasks such as episode planning show live waiting phases and elapsed time while running. If a task reaches the local wait limit, ArcReel stops waiting locally and warns that the provider may still complete and charge for the request—check the result before retrying.
 
 The task panel does not have one retry button that works for every task type. After a failure, expand the error details, correct the configuration or input, then regenerate from the corresponding asset, storyboard, or video action. Do not click Generate repeatedly before understanding the cause.
 

@@ -1,4 +1,4 @@
-"""资产设定图、结构化脚本规划、分镜图与宫格图目标态规划。"""
+"""资产设定图、分镜图与宫格图目标态规划。"""
 
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -13,8 +13,6 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.artifact_provenance import (
     build_ad_episode_script_basis,
     build_episode_script_basis,
-    build_script_plan_basis,
-    decode_script_plan_source,
 )
 from lib.artifacts.generation_input import (
     ImageGenerationInput,
@@ -25,7 +23,6 @@ from lib.artifacts.generation_input import (
 from lib.artifacts.input_gap import InputGap
 from lib.artifacts.planner_context import (
     GRID_RECORD_RE,
-    EpisodeBinding,
     EpisodeScriptInputs,
     PlannerBase,
     PlannerInputObservation,
@@ -46,8 +43,6 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_style_description,
     visual_file_digest,
 )
-from lib.episode.episode_paths import episode_source_relpath
-from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin, episode_entry, episode_source_origin
 from lib.project.asset_derivatives import (
     DERIVATIVE_ASSET_TYPE,
     derivative_artifact_id,
@@ -66,7 +61,6 @@ from lib.project.project_migration_report import MigrationSkippedArtifact
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
 from lib.references.reference_admission import SHEET_MISSING_CODE
 from lib.references.reference_catalog import build_reference_catalog
-from lib.script import script_plan_files
 from lib.script.grid.layout import grid_aspect_ratio_for
 from lib.script.grid.models import GridGeneration
 from lib.script.storyboard_sequence import get_storyboard_items
@@ -323,58 +317,6 @@ class AssetAndGridPlannerMixin(PlannerBase):
                     script_basis,
                 )
         self._planned.add("structured-content")
-
-    def _plan_script_plans(self) -> None:
-        for binding in self.bindings:
-            if self.episode_scope is None or binding.episode == self.episode_scope:
-                self._plan_one_script_plan(binding)
-
-    def _plan_one_script_plan(self, binding: EpisodeBinding) -> None:
-        if self.project.get("content_mode") not in {"narration", "drama"}:
-            return
-        script_plan_path = script_plan_files.script_plan_path(self.project_dir, self.project, binding.episode)
-        if script_plan_path is None:
-            return
-        script_plan_rel = script_plan_path.relative_to(self.project_dir).as_posix()
-        observation = self.observe(self._pending_source(script_plan_rel))
-        script_plan_key = ArtifactKey.episode_script_plan(binding.episode)
-        if observation.blocker is not None and self._activation_mode:
-            self._skip_blocked(script_plan_key, script_plan_rel, observation.blocker)
-            return
-        if observation.blocker is not None or not observation.present:
-            return
-        try:
-            script_plan_raw = self._read_dependency(script_plan_rel, "formal script_plan")
-            self._parse_json(script_plan_raw, f"formal script_plan {script_plan_rel}")
-        except ValueError:
-            if not self._activation_mode:
-                raise
-            self._skip(script_plan_key, script_plan_rel, "script_plan draft cannot be read", category="unreadable")
-            return
-        entry = episode_entry(self.project, binding.episode)
-        if entry is not None and SOURCE_ORIGIN_FIELD in entry and episode_source_origin(entry) is SourceOrigin.NONE:
-            return
-        source_rel = episode_source_relpath(binding.episode)
-        source_observation = self.observe(source_rel)
-        if source_observation.blocker is None and source_observation.present:
-            source_raw = self._read_dependency(source_rel, "episode source")
-            try:
-                source_content = decode_script_plan_source(source_raw)
-            except UnicodeDecodeError as exc:
-                if not self._activation_mode:
-                    raise ValueError(f"episode source {source_rel} is not UTF-8") from exc
-                self._skip(script_plan_key, script_plan_rel, f"episode source {source_rel} is not UTF-8")
-                return
-            try:
-                script_plan_basis = build_script_plan_basis(
-                    source_content,
-                    episode=binding.episode,
-                    project=self.project,
-                )
-            except TypeError, ValueError:
-                pass
-            else:
-                self._add_if_present(script_plan_key, script_plan_rel, script_plan_basis)
 
     def _plan_storyboards(self, target: str | None = None) -> None:
         if "storyboards" in self._planned:

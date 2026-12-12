@@ -252,7 +252,6 @@ class UpdateEpisodeRequest(BaseModel):
 class UpdateEpisodeSourceRequest(BaseModel):
     text: str
     source_kind: SourceKind | None = None
-    confirm: bool = False
 
 
 __all__ = [

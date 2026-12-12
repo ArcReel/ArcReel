@@ -235,7 +235,7 @@ test("sibling derivatives can run together and voice can finish off the first ta
   await release(request, [base.task_id]);
 });
 
-test("batch settlement and workflow leave the running state after task results fall off the recent page", async ({ page, request }) => {
+test("batch settlement sends a notification after task results fall off the recent page", async ({ page, request }) => {
   const project = "batch-workflow";
   const projectApi = await createProject(request, project, "批次与制作进度");
   await post(request, `${projectApi}/episodes`, { title: "第一集" });
@@ -264,17 +264,10 @@ test("batch settlement and workflow leave the running state after task results f
   const before = await recentIds(request, project);
   for (const id of ids) expect(before).not.toContain(id);
   await page.getByRole("button", { name: /^1 第一集/ }).click();
-  await page.getByTestId("workflow-panel").click();
-  const workflow = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "制作进度", exact: true }) });
-  await expect(workflow.getByText(/角色 · (生成中|排队中)/)).toHaveCount(2);
-
   await release(request, ids, "failure");
-  await expect(workflow.getByText(/角色 · (生成中|排队中)/)).toHaveCount(0, { timeout: 15_000 });
-  await expect(workflow).toBeVisible();
   const recent = await recentIds(request, project);
   for (const id of ids) expect(recent).not.toContain(id);
 
-  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /^工作区通知/ }).click();
   const notifications = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "工作区通知" }) });
   await expect(notifications.getByText("资产图批量生成结束：0 张已生成，2 张失败")).toHaveCount(1);

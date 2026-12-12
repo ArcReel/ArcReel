@@ -71,7 +71,7 @@ export interface ScriptEditProblem {
   location_status?: ItemLocationStatus;
   locations: SpeechAdmissionLocation[];
   reason: string;
-  next_action: string;
+  action: string;
 }
 
 export interface ScriptEditResult {
@@ -322,7 +322,7 @@ function formatScriptEditResult(result: ScriptEditResult): string {
         position: problem.position,
         locations: problem.locations,
         reason: problem.reason,
-        action: problem.next_action,
+        action: problem.action,
       }));
     return formatSpeechAdmission({
       allowed: false,

@@ -23,5 +23,4 @@ MESSAGES = {
     "event_label_project_settings": "Настройки проекта",
     "event_label_overview": "Обзор проекта",
     "event_label_episode": "Серия (id={episode})",
-    "event_label_script_plan": "План сценария серии (id={episode})",
 }

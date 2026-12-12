@@ -29,8 +29,6 @@ from lib.artifacts.artifact_manifest import ArtifactKind, ProjectArtifactManifes
 from lib.bgm.library import PROJECT_BGM_FIELD
 from lib.episode.episode_ids import item_id_episode
 from lib.episode.episode_paths import (
-    SCRIPT_PLAN_PRODUCT_FILENAMES,
-    episode_drafts_dir,
     episode_source_relpath,
 )
 from lib.episode.episode_sources import (
@@ -305,9 +303,6 @@ class ReferenceIndex:
         for entry in _ledger(project):
             episode = entry["episode"]
             owner = FileOwner("episode", episode=episode)
-            for filename in SCRIPT_PLAN_PRODUCT_FILENAMES:
-                draft = episode_drafts_dir(project_dir, episode) / filename
-                self._mark(draft.relative_to(project_dir).as_posix(), FileRole.STRUCTURE, owner)
             script_file = _normalize(entry.get("script_file"))
             if script_file is None:
                 continue

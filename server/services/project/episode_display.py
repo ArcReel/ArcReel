@@ -16,7 +16,7 @@ _ITEM_REF = re.compile(r"(?<![A-Za-z0-9])E(\d+)([A-Z](?:\d+|##))")
 _SCRIPT_REF = re.compile(r"(?:scripts/)?episode_(\d+)\.json")
 _EPISODE_PATH = re.compile(r"episode[_-](\d+)")
 _TEXT_FIELDS = frozenset(
-    {"detail", "diagnostic", "message", "error_message", "reason", "repair_reason", "label", "text", "next_action"}
+    {"detail", "diagnostic", "message", "error_message", "reason", "repair_reason", "label", "text", "action"}
 )
 _DATA_FIELDS = frozenset({"params", "error_params", "content", "inputs", "last_provider_response"})
 
