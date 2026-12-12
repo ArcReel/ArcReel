@@ -278,7 +278,7 @@ DEP004 = [
 [tool.ruff]
 line-length = 120
 src = [".", "packages/arcreel-market-core/src", "packages/arcreel-catalog-core/src"]
-exclude = [".worktrees", ".claude/worktrees", ".agents/skills"]
+exclude = [".worktrees", ".claude/worktrees", ".agents/skills", "docs/design"]
 
 [tool.ruff.lint]
 select = [
