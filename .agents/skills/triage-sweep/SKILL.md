@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 ## 0. 读取配置
 
-读项目的 `docs/agents/triage-labels.md`（`setup-matt-pocock-skills` 产出的分诊标签约定）及其「巡检」一节：范围来源、必需检查、等待天数、跳过的标签。没有「巡检」一节时先按 [setup.md](references/setup.md) 初始化。
+读项目的 `docs/agents/triage-labels.md`（`setup-matt-pocock-skills` 产出的分诊标签约定）及其「巡检」一节：范围来源、必需检查、等待天数、跳过的标签，以及可选的上游初判标记和活动基准。没有「巡检」一节时先按 [setup.md](references/setup.md) 初始化。
 
 再读项目中已安装的 `triage` skill 的 SKILL.md 及它引用的模板（通常位于 `.agents/skills/triage/` 或对应 harness 的 skills 目录）：它是用户调用的 skill，不能由你直接触发，所以按文件执行。下文的「Triage Notes」「agent brief」「AI 标注」都按它的模板写。
 
@@ -31,10 +31,13 @@ disable-model-invocation: true
 | 对象 | 处理 |
 | --- | --- |
 | 维护者已把 `needs-triage` 换成其他状态、还没有对应巡检评论 | 第 5 步 |
+| 带 `needs-triage` 且符合项目配置的上游初判标记的开放 issue | 按下方规则检查活动 |
 | 带 `needs-triage`、维护者尚未处理，作者在最后一条巡检评论后有新提交、回复或正文修改 | 第 2 步重新初判 |
 | 没有状态标签的 issue 与外部 PR | 第 2 步 |
 | 带 `needs-info` | 第 4 步 |
 | 带 `ready-for-agent`、正在等待作者（必需检查或修改意见）的外部 PR | 第 4 步 |
+
+上游已初判的 issue 以最后一条巡检评论为基准，首次巡检用项目指定的上游初判基准。此后有新评论或正文修改，或无法确认基准或变更情况时，进入第 2 步。否则保留标签，不发评论，直接列入第 6 步待办。
 
 **完成**：对象清单已列出，每个对象标明对应的处理。
 
@@ -85,9 +88,9 @@ disable-model-invocation: true
 
 用中文输出摘要，只列有变化的对象和待维护者处理的事项：
 
-- 新转交到 `needs-triage` 的对象，各附一行建议；
+- 新转交到 `needs-triage` 的对象和第 1 步直接列入待办的上游议题，按链接去重，各附一行建议；
 - 作者失联：建议接手或关闭；
 - 自动处理的对象与动作（转 issue、关闭、执行的维护者决定）；
 - 建议补录到范围来源的拒绝理由。
 
-全部对象都没有变化时，只输出一行：`分诊巡检：无变化`。
+全部对象都没有变化且没有待办时，只输出一行：`分诊巡检：无变化`。

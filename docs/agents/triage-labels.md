@@ -21,4 +21,5 @@
 - 必需检查：`license/cla`（最新提交缺少该状态时，可访问 `https://cla-assistant.io/check/ArcReel/ArcReel?pullRequest=<PR 号>` 触发重检；仍缺失时不按未签署处理，并将链接列入巡检摘要）
 - 等待天数：14
 - 跳过的标签：`Spec`、`parked`
-- 上游已初判标记：正文中含 `<!-- community-bot -->` 且已带 `needs-triage` 的 issue，在无新增评论或正文修改时跳过重复初判，直接纳入巡检摘要的待维护者处理清单。
+- 上游初判标记：带 `needs-triage` 且正文含 `<!-- community-bot -->` 的 issue。上游在建单时完成初判，首次巡检以 issue 的 `createdAt` 为基准，之后优先用最后一条巡检评论的创建时间。
+- 比较评论创建时间与正文最后编辑时间（`lastEditedAt`，明确为 `null` 表示未编辑）。标签变化也会更新 `updatedAt`，不能据此推断正文修改。基准后无新评论或正文修改时，跳过重复初判，直接列入待维护者处理清单。有变化或无法核实时重新初判。
