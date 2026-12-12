@@ -56,6 +56,14 @@ The default Docker data root is `projects/` under the Compose directory. The sam
 
 Configure API keys under Settings → Providers ([Unified Providers](./providers.md#media-and-text-providers)) to cover text, image, video, narration, and ArcReel Agent from one place. If you prefer to drive the Agent with an official OAuth subscription or a local ACP command, configure a [direct Agent connection](./providers.md#assistant-providers) under Settings → ArcReel Agent. If generation fails, first check which model Project Settings actually selects.
 
+### Can I use ArcReel Agent with only an OpenAI-compatible endpoint? {#openai-compatible-agent}
+
+Yes. Check whether your provider supports Chat Completions or Responses. A service that only offers `/chat/completions` works without an Anthropic endpoint.
+
+1. Under Settings → Providers, [connect your custom API gateway](./providers.md#agent-gateway) and enable a text model. Check its primary call endpoint in Model Settings. Model discovery alone does not confirm protocol compatibility.
+2. Check the [engine CLI](./agent-engines.md#cli-lifecycle) under Settings → ArcReel Agent. Chat Completions uses Pi. Responses defaults to Codex.
+3. Start a new conversation, select the model, and send a message. “Send Test Message” on the provider page only checks text generation. A real conversation verifies that the Agent can start and reply.
+
 ### How do I make the Agent start or resume production? {#start-or-resume-assistant}
 
 Open the Agent on the right side of the project and simply ask it to “start production” or “continue production.” The Agent checks the project's current state, resumes from the first incomplete stage, and waits for confirmation when the screenplay, assets, or storyboards need review.
