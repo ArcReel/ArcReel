@@ -14,6 +14,8 @@ import type {
   ReferenceUnitPromptPreview,
   VideoCapabilities,
   EpisodeItemRef,
+  GenerationEstimate,
+  GenerationEstimateRequest,
 } from "@/types";
 import type {
   GridCapability,
@@ -552,6 +554,19 @@ export const generationApi = {
       `/projects/${encodeURIComponent(projectName)}/tasks/cancel-all`,
       { method: "POST" }
     );
+  },
+
+  /** 单动作、批量与导出共用的预检：只读，返回可执行目标、跳过原因和估算金额（未知不计 0）。 */
+  async estimateGeneration(
+    projectName: string,
+    request: GenerationEstimateRequest,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<GenerationEstimate> {
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/generation/estimate`, {
+      method: "POST",
+      body: JSON.stringify(request),
+      signal: options.signal,
+    });
   },
 
   async getCostEstimate(

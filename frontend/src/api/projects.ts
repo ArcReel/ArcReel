@@ -19,7 +19,7 @@ import type {
   ProjectEventSnapshotPayload,
   ProjectDeletedPayload,
   TaskProgress,
-  AssistantSessionResumedPayload,
+  AssistantSessionActivityPayload,
 } from "@/types";
 import type {
   PresentationReadModel,
@@ -727,8 +727,8 @@ export const projectsApi = {
           case "task_progress":
             options.onTaskProgress?.(payload as unknown as TaskProgress);
             break;
-          case "assistant_session_resumed":
-            options.onAssistantSessionResumed?.(payload as unknown as AssistantSessionResumedPayload);
+          case "assistant_session_activity":
+            options.onAssistantSessionActivity?.(payload as unknown as AssistantSessionActivityPayload);
             break;
           default:
             break;

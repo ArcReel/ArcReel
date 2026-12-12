@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   AgentSessionConfig,
+  AssistantSessionActivityPayload,
   ContentBlock,
   ContextUsageSnapshot,
   DraftDeltaPayload,
@@ -29,7 +30,8 @@ export type StartupFailureOrigin = "send" | "rewrite" | "summary_branch";
 
 export type SessionResumeSignal =
   | { kind: "resumed"; projectName: string; sessionId: string }
-  | { kind: "resync"; projectName: string };
+  | { kind: "resync"; projectName: string }
+  | { kind: "list"; projectName: string };
 
 interface AssistantState {
   sessions: SessionMeta[];
@@ -121,6 +123,8 @@ interface AssistantState {
   setIsDraftSession: (draft: boolean) => void;
   notifySessionResumed: (projectName: string, sessionId: string) => void;
   requestSessionResync: (projectName: string) => void;
+  /** 项目事件流报来的会话状态；不认识的会话（别的窗口新建）改为重新拉取列表。 */
+  applySessionActivity: (payload: AssistantSessionActivityPayload) => void;
   takeSessionResumeSignals: () => SessionResumeSignal[];
 }
 
@@ -351,6 +355,15 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resumed", projectName, sessionId }] })),
     requestSessionResync: (projectName) =>
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resync", projectName }] })),
+    applySessionActivity: ({ project_name: projectName, session_id: id, status, attention, resumed }) => {
+      const { sessions, sessionResumeSignals } = get();
+      const signals: SessionResumeSignal[] = resumed ? [{ kind: "resumed", projectName, sessionId: id }] : [];
+      if (!sessions.some((s) => s.id === id)) signals.push({ kind: "list", projectName });
+      set({
+        sessions: sessions.map((s) => (s.id === id ? { ...s, status, attention } : s)),
+        ...(signals.length > 0 ? { sessionResumeSignals: [...sessionResumeSignals, ...signals] } : {}),
+      });
+    },
     takeSessionResumeSignals: () => {
       const signals = get().sessionResumeSignals;
       if (signals.length > 0) set({ sessionResumeSignals: [] });

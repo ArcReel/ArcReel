@@ -58,6 +58,8 @@ export interface AgentDirectConnectionOption {
 export interface AgentModelOptionsResponse {
   direct_connections: AgentDirectConnectionOption[];
   provider_groups: AgentProviderGroup[];
+  /** 收藏键：direct:<连接 ID> 或 provider:<供应商>:<模型>。 */
+  favorites?: string[];
 }
 
 export interface AgentConnection {

@@ -20,7 +20,14 @@ export interface SessionOperation {
 }
 
 export interface AssistantSessionLifecycle {
-  activateProject: (projectName: string, getT: () => TFunction<"dashboard">) => () => void;
+  /** selectSession=false 时只加载列表，由调用方（新工作台的地址）决定打开哪个会话。 */
+  activateProject: (
+    projectName: string,
+    getT: () => TFunction<"dashboard">,
+    options?: { selectSession?: boolean },
+  ) => () => void;
+  /** 草稿首条消息拿到会话 ID 后登记为已加载，按 ID 切换时不再重载。 */
+  markLoaded: (sessionId: string) => void;
   handleResumeSignals: (projectName: string | null) => void;
   sessionOperation: (projectName: string | null) => SessionOperation;
   invalidateSession: () => void;
@@ -52,6 +59,7 @@ export function createAssistantSessionLifecycle(deps: {
   let projectAbortOwner: string | null = null;
   let sessionsWriteVersion = 0;
   let loadedSessionId: string | null = null;
+  let selectOnLoad = true;
   let deferredResume: { projectName: string; sessionId: string } | null = null;
   const deletingCurrent: Record<string, number> = {};
   const deferredRefresh = new Set<string>();
@@ -239,6 +247,10 @@ export function createAssistantSessionLifecycle(deps: {
         store.getState().setSessions(sessions);
       }
       store.getState().setSessionListError(null);
+      if (!selectOnLoad) {
+        if (ownsLoadingIndicator && !loadSignal.aborted) store.getState().setMessagesLoading(false);
+        return;
+      }
 
       // Keep an active session, a user-initiated navigation/new draft, or an in-flight draft send undisturbed.
       if (
@@ -288,7 +300,12 @@ export function createAssistantSessionLifecycle(deps: {
     }
   };
 
-  const activateProject = (projectName: string, getT: () => TFunction<"dashboard">) => {
+  const activateProject = (
+    projectName: string,
+    getT: () => TFunction<"dashboard">,
+    options: { selectSession?: boolean } = {},
+  ) => {
+    selectOnLoad = options.selectSession ?? true;
     const currentProjectAbort = new AbortController();
     projectAbort = currentProjectAbort;
     projectAbortOwner = projectName;
@@ -326,10 +343,11 @@ export function createAssistantSessionLifecycle(deps: {
 
   const handleResumeSignals = (projectName: string | null) => {
     const signals = store.getState().takeSessionResumeSignals();
+    if (signals.some((s) => s.kind === "list" && s.projectName === projectName)) refreshSessions(projectName);
     const sessionId = store.getState().currentSessionId;
     if (!projectName || !sessionId) return;
     const relevant = signals.some(
-      (s) => s.projectName === projectName && (s.kind === "resync" || s.sessionId === sessionId),
+      (s) => s.projectName === projectName && (s.kind === "resync" || (s.kind === "resumed" && s.sessionId === sessionId)),
     );
     if (!relevant) return;
     if (store.getState().messagesLoading) {
@@ -453,6 +471,9 @@ export function createAssistantSessionLifecycle(deps: {
     loadSessionDefaults,
     invalidateDefaults,
     getProjectSignal: () => projectAbort?.signal,
+    markLoaded: (sessionId) => {
+      loadedSessionId = sessionId;
+    },
     createNewSession,
     retrySessionList,
     switchSession,

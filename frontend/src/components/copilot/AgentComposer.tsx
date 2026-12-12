@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { ArrowUp, Loader2, Paperclip, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -50,6 +50,10 @@ interface AgentComposerProps {
   onResendQueued: (id: string) => Promise<void>;
   onSendQueuedNow: (id: string) => Promise<void>;
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
+  /** 输入框上方的附加行，如工作台的草稿引用。 */
+  top?: ReactNode;
+  /** 输入框是否有未发送文字，宿主据此冻结草稿引用。 */
+  onDraftChange?: (hasText: boolean) => void;
 }
 
 interface SlashToken {
@@ -93,6 +97,8 @@ export function AgentComposer({
   onResendQueued,
   onSendQueuedNow,
   onSwitchConfig,
+  top,
+  onDraftChange,
 }: AgentComposerProps) {
   const { t } = useTranslation("dashboard");
   const groupRef = useRef<HTMLDivElement>(null);
@@ -171,7 +177,11 @@ export function AgentComposer({
   useEffect(() => {
     return useAssistantStore.subscribe((state, prev) => {
       if (!state.input || state.input === prev.input) return;
-      setText(state.input);
+      const injected = state.input;
+      // 预填只补充，不覆盖用户尚未发送的草稿。
+      setText((current) =>
+        !current.trim() ? injected : current.includes(injected) ? current : `${current.trimEnd()}\n${injected}`,
+      );
       closeSlash();
       void Promise.resolve().then(() => {
         useAssistantStore.getState().setInput("");
@@ -274,6 +284,10 @@ export function AgentComposer({
   };
 
   const hasAttachments = images.length > 0;
+  const hasDraft = text.trim().length > 0;
+  useEffect(() => {
+    onDraftChange?.(hasDraft);
+  }, [hasDraft, onDraftChange]);
 
   return (
     <div hidden={hidden && !hasQueuedMessages} className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
@@ -286,6 +300,7 @@ export function AgentComposer({
         supportsQueueWithdrawal={supportsQueueWithdrawal}
       />
       <div hidden={hidden}>
+        {top}
         {connectionMissing && (
           <div className="mb-2" data-testid="agent-connection-missing-banner">
             <InlineWarning

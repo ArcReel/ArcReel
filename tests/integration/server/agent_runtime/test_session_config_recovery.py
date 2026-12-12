@@ -131,3 +131,46 @@ async def test_reconnect_resolves_approval_answered_during_snapshot_replay(runti
                     break
             else:
                 pytest.fail("reconnect stream closed before resolving the answered approval")
+
+
+async def test_closed_panel_reads_status_and_pending_approval_from_project_activity(runtime):
+    """侧栏不订阅会话流：列表与项目活动事件要分出运行中、等你确认和结束。"""
+    service, driver = runtime
+    activity: list[tuple[str, dict]] = []
+    waiting, completed = asyncio.Event(), asyncio.Event()
+
+    def listen(project: str, payload: dict) -> None:
+        activity.append((project, payload))
+        if payload["attention"] == "approval":
+            waiting.set()
+        if payload["status"] == "completed":
+            completed.set()
+
+    service.session_manager.set_activity_listener(listen)
+    approved = asyncio.Event()
+
+    async def ask(ctx: FakeTurnContext):
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        await ctx.request_approval(
+            ApprovalRequest(approval_id="gen", session_id=ctx.spec.session_id, category="generate", tool_name="x")
+        )
+        approved.set()
+        ctx.emit({"type": "result", "subtype": "success", "is_error": False, "result": "ok"})
+        ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    driver.turn_handler = ask
+    meta = await service.meta_store.create("demo", "approvals", model="model")
+    await service.send_or_create("demo", "Generate", session_id=meta.id)
+    async with asyncio.timeout(5):
+        await waiting.wait()
+    [listed] = await service.list_sessions("demo")
+    assert (listed.status, listed.attention) == ("running", "approval")
+
+    await service.respond_approval(meta.id, "gen", ApprovalResolution(decision="allow_once"))
+    async with asyncio.timeout(5):
+        await approved.wait()
+        await completed.wait()
+    [listed] = await service.list_sessions("demo")
+    assert (listed.status, listed.attention) == ("completed", None)
+    assert {project for project, _ in activity} == {"demo"}
+    assert [(p["status"], p["attention"]) for _, p in activity][-2:] == [("running", None), ("completed", None)]

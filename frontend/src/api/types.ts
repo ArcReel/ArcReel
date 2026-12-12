@@ -1,7 +1,7 @@
 
 import type {
   TaskProgress,
-  AssistantSessionResumedPayload,
+  AssistantSessionActivityPayload,
   EpisodeScript,
   ModelSettingEntry,
   NarrationDelivery,
@@ -124,7 +124,7 @@ export interface ProjectEventStreamOptions {
   onTaskProgress?: (payload: TaskProgress) => void;
   onChanges?: (payload: ProjectChangeBatchPayload) => void;
   onProjectDeleted?: (payload: ProjectDeletedPayload) => void;
-  onAssistantSessionResumed?: (payload: AssistantSessionResumedPayload) => void;
+  onAssistantSessionActivity?: (payload: AssistantSessionActivityPayload) => void;
   onError?: (error: SseStreamError) => void;
 }
 

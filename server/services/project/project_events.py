@@ -47,7 +47,7 @@ PROJECT_EVENTS_POLL_SECONDS = 0.5
 _PROJECT_QUEUE_SIZE = 100
 
 PROJECT_DELETED_EVENT = "project_deleted"
-ASSISTANT_SESSION_RESUMED_EVENT = "assistant_session_resumed"
+ASSISTANT_SESSION_ACTIVITY_EVENT = "assistant_session_activity"
 
 ProjectStateReader = Callable[[str], ProjectState]
 _ExplicitBatch = tuple[ChangeSource, tuple[ProjectChangeBatch, ...]]
@@ -397,13 +397,12 @@ class ProjectEventService:
         channel = self._channels.get(project_name)
         return locate_items(channel.snapshot if channel else None, ids)
 
-    def publish_assistant_session_resumed(self, project_name: str, session_id: str) -> None:
-        """向项目订阅者广播会话回到 running；没有订阅者时丢弃。须在事件循环线程调用。"""
+    def publish_assistant_session_activity(self, project_name: str, payload: dict[str, Any]) -> None:
+        """向项目订阅者广播会话状态与待确认事项；没有订阅者时丢弃。须在事件循环线程调用。"""
         channel = self._channels.get(project_name)
         if channel is None:
             return
-        payload = {"project_name": project_name, "session_id": session_id, "status": "running"}
-        channel.sse.broadcast((ASSISTANT_SESSION_RESUMED_EVENT, payload))
+        channel.sse.broadcast((ASSISTANT_SESSION_ACTIVITY_EVENT, {"project_name": project_name, **payload}))
 
     def _on_hint(
         self,

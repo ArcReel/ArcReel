@@ -41,9 +41,11 @@ interface WorkRowProps {
   summary?: string;
   status: WorkStatus;
   children?: ReactNode;
+  /** 提供时整行是进入详情的按钮（新工作台的只读子会话），不再原地展开。 */
+  onOpen?: () => void;
 }
 
-export function WorkRow({ icon: Icon, name, summary, status, children }: WorkRowProps) {
+export function WorkRow({ icon: Icon, name, summary, status, children, onOpen }: WorkRowProps) {
   const failed = status === "error";
   const iconSize = children ? undefined : "size-3 shrink-0";
   const head = (
@@ -56,6 +58,15 @@ export function WorkRow({ icon: Icon, name, summary, status, children }: WorkRow
       <WorkStatusMark status={status} iconSize={iconSize} />
     </>
   );
+
+  if (onOpen) {
+    return (
+      <Button variant="ghost" size="xs" className="-ml-2 max-w-full" onClick={onOpen}>
+        {head}
+        <ChevronRight data-icon="inline-end" aria-hidden />
+      </Button>
+    );
+  }
 
   if (!children) {
     return (

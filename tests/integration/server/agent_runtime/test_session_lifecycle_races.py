@@ -348,7 +348,7 @@ async def test_reconnect_config_switch_preserves_original_when_engine_starts_run
 
             original_handle = driver.handles[0]
             autonomous_running = asyncio.Event()
-            manager.set_autonomous_turn_listener(lambda _project, _sid: autonomous_running.set())
+            manager.set_activity_listener(lambda _project, activity: activity["resumed"] and autonomous_running.set())
             switch_task = asyncio.create_task(
                 service.update_session_config(
                     "demo",
@@ -434,7 +434,7 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
                     initial_meta = await service.meta_store.get("epoch-inv")
                     assert initial_meta is not None
                     turn_started = asyncio.Event()
-                    manager.set_autonomous_turn_listener(lambda _project, _sid: turn_started.set())
+                    manager.set_activity_listener(lambda _project, activity: activity["resumed"] and turn_started.set())
 
                     switch_task = asyncio.create_task(
                         service.update_session_config(
@@ -551,7 +551,9 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
 
                         manager._lifecycle.load_runtime_source_and_settings = _slow_load
                         turn_started = asyncio.Event()
-                        manager.set_autonomous_turn_listener(lambda _project, _sid: turn_started.set())
+                        manager.set_activity_listener(
+                            lambda _project, activity: activity["resumed"] and turn_started.set()
+                        )
 
                         switch_task = asyncio.create_task(
                             service.update_session_config(

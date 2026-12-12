@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
 import { useArrivedFailures } from "./arrived-failures";
@@ -8,7 +8,10 @@ import { WorkRow, useSessionDone } from "./WorkRow";
 import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./work-label";
 
 
-function deriveStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
+/** 新工作台提供：子 Agent 在消息里只留一行入口，点开进入只读子会话；旧工作台原地展开。 */
+export const SubagentNavContext = createContext<((blockId: string) => void) | null>(null);
+
+export function deriveStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
   const task = block.task_info;
   if (task?.task_status === "failed" || block.is_error) return "error";
   if (task?.task_status === "completed" || block.result !== undefined) return "ok";
@@ -16,7 +19,7 @@ function deriveStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
   return sessionDone ? "stopped" : "running";
 }
 
-function deriveDescription(block: ContentBlock): string {
+export function deriveDescription(block: ContentBlock): string {
   const input = block.input ?? {};
   const fromInput = typeof input.description === "string" ? input.description : "";
   const fromTask = block.task_info?.description ?? "";
@@ -40,6 +43,7 @@ export function SubagentCard({
   const { t } = useTranslation("dashboard");
   const sessionDone = useSessionDone();
   const status = deriveStatus(block, sessionDone);
+  const openSubagent = useContext(SubagentNavContext);
 
   const arrived = useArrivedFailures();
   const subTurns = block.sub_turns ?? [];
@@ -49,29 +53,64 @@ export function SubagentCard({
       turn.uuid !== undefined && arrived.has(turn.uuid) && Array.isArray(turn.content) ? turn.content : [],
     ),
   );
-  const conclusion = (typeof block.result === "string" ? block.result : (block.task_info?.summary ?? "")).trim();
+  const conclusion = subagentConclusion(block);
   const tokens = status === "running" ? block.task_info?.usage?.total_tokens : undefined;
   const summary = [deriveDescription(block), tokens != null ? t("subagent_tokens", { count: tokens }) : ""]
     .filter(Boolean)
     .join(" · ");
 
+  if (openSubagent && block.id) {
+    const id = block.id;
+    return (
+      <WorkRow
+        icon={SUBAGENT_ICON}
+        name={t("subagent_card_label")}
+        summary={summary}
+        status={status}
+        onOpen={() => openSubagent(id)}
+      />
+    );
+  }
+
   return (
     <WorkRow icon={SUBAGENT_ICON} name={t("subagent_card_label")} summary={summary} status={status}>
       {(subBlocks.length > 0 || conclusion) && (
-        <>
-          {subBlocks.length > 0 && <SubTimeline blocks={subBlocks} announced={announced} renderBlock={renderBlock} />}
-          {conclusion && (
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <p className="text-xs text-muted-foreground">{t("work_subagent_conclusion")}</p>
-              <div className="text-xs text-subtle-foreground">
-                <TextBlock text={conclusion} size="compact" />
-              </div>
-            </div>
-          )}
-        </>
+        <SubagentBody subBlocks={subBlocks} announced={announced} conclusion={conclusion} renderBlock={renderBlock} />
       )}
     </WorkRow>
   );
+}
+
+/** 子 Agent 的过程与结论；旧工作台在卡片里展开，新工作台在只读子会话里整页显示。 */
+export function SubagentBody({
+  subBlocks,
+  announced,
+  conclusion,
+  renderBlock = defaultRenderSubBlock,
+}: {
+  subBlocks: ContentBlock[];
+  announced: ReadonlySet<ContentBlock>;
+  conclusion: string;
+  renderBlock?: RenderSubBlock;
+}) {
+  const { t } = useTranslation("dashboard");
+  return (
+    <>
+      {subBlocks.length > 0 && <SubTimeline blocks={subBlocks} announced={announced} renderBlock={renderBlock} />}
+      {conclusion && (
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <p className="text-xs text-muted-foreground">{t("work_subagent_conclusion")}</p>
+          <div className="text-xs text-subtle-foreground">
+            <TextBlock text={conclusion} size="compact" />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function subagentConclusion(block: ContentBlock): string {
+  return (typeof block.result === "string" ? block.result : (block.task_info?.summary ?? "")).trim();
 }
 
 function SubTimeline({

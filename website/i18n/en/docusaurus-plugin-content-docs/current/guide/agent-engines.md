@@ -30,7 +30,7 @@ ArcReel Agent supports two source categories:
 
 > Unified provider API keys are injected only into the isolated session subprocess environment or session-scoped temporary config. ArcReel never writes them into the global process environment and never modifies your host CLI configuration files.
 
-You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same engine, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `auto`) from the chat composer; to switch to a different underlying engine, start a new session.
+You can run multiple sessions bound to different provider credentials or direct Agent connections concurrently within the same project. While a session is idle, you can switch provider models or direct connections on the same engine, reasoning effort, and the four-level permission mode (`approval-required` < `auto-accept-edits` < `auto` < `full-access`, defaulting to `auto`) from the chat composer; to switch to a different underlying engine, start a new session. Models you favorite in the model picker stay favorited across all sessions. If the current engine does not support the selected permission mode, the session uses a safer mode the engine supports, and the chat composer shows the mode in effect and why; if the engine cannot enforce `approval-required`, the session refuses to start instead of downgrading.
 
 ### CLI Detection and Managed Installation {#cli-lifecycle}
 

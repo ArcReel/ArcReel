@@ -215,3 +215,14 @@ async def test_local_acp_connection_test_fails_when_session_handshake_fails(
     assert payload["overall"] == "fail"
     assert payload["diagnosis"] == "acp_handshake_failed"
     assert payload["messages_probe"]["success"] is False
+
+
+async def test_model_favorites_persist_in_order_without_duplicates(agent_config_client) -> None:
+    saved = await agent_config_client.put(
+        "/api/v1/agent/model-favorites",
+        json={"favorites": ["provider:openai:gpt-5", "direct:3", "provider:openai:gpt-5"]},
+    )
+    assert saved.status_code == 200
+    assert saved.json() == {"favorites": ["provider:openai:gpt-5", "direct:3"]}
+    options = await agent_config_client.get("/api/v1/agent/model-options")
+    assert options.json()["favorites"] == ["provider:openai:gpt-5", "direct:3"]

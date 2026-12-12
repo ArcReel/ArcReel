@@ -11,6 +11,7 @@ from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, Eng
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_toolset.declaration import ToolRisk
 from server.agent_toolset.toolset import tool_risk
+from server.services.media.generation import generation_request_for_tool
 
 DELEGATE_TASK_TOOL_NAME = "delegate_task"
 DELEGATE_TASK_RISK = ToolRisk.GENERATE
@@ -53,6 +54,13 @@ class SessionPermissions:
     async def _ask(self, request: ApprovalRequest) -> ApprovalResolution:
         if self.prompt is None or self.unavailable:
             return ApprovalResolution(decision="deny")
+        if request.category == "generate" and request.estimate_request is None:
+            name = request.tool_name.removeprefix("mcp__arcreel__").removeprefix("mcp_arcreel_")
+            estimate = generation_request_for_tool(name, request.tool_input)
+            if estimate is not None:
+                request = request.model_copy(
+                    update={"estimate_request": estimate.model_dump(mode="json", exclude_none=True)}
+                )
         if self.parent:
             request = request.model_copy(
                 update={"delegated_session_id": request.session_id, "parent_tool_use_id": self.parent_tool_use_id}

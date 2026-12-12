@@ -293,7 +293,7 @@ defineRegionScenarios("Agent 输入区", [
       await withPanelWidth(page, 320, queueReady);
       const panel = agentPanel(page);
       const label = "权限模式：每次审批";
-      const mode = panel.getByRole("combobox", { name: label });
+      const mode = panel.getByRole("button", { name: label });
       await expect(mode).toBeDisabled();
       await expect(mode).toHaveAttribute("title", label);
       await expect(mode).toBeInViewport({ ratio: 1 });
@@ -305,12 +305,11 @@ defineRegionScenarios("Agent 输入区", [
     },
   },
   {
-    name: "展开待办清单后问卷压缩题目区，按钮仍可用",
+    name: "未完成的计划在消息流里默认展开，问卷按钮仍可用",
     path: EPISODE_PATH,
     api: ASK_API,
     ready: questionReady,
     act: async (page) => {
-      await todoRow(page).click();
       const list = page.getByRole("region", { name: "待办清单" });
       await expect(list).toContainText("整理改动清单交给你确认");
       await waitForEntrance(list);

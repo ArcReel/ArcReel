@@ -236,10 +236,12 @@ class SessionLifecycle:
                 answer_future=fut,
             )
             managed.channel.broadcast({"type": "ask_user_question", **normalized_payload})
+            self._host.notify_activity(session_id)
             try:
                 return await fut
             finally:
                 managed.pending_questions.pop(question_id, None)
+                self._host.notify_activity(session_id)
 
         async def _on_approval(request: ApprovalRequest) -> ApprovalResolution:
             managed = managed_holder[0]
@@ -261,6 +263,7 @@ class SessionLifecycle:
                     "approval": request.model_dump(mode="json"),
                 }
             )
+            self._host.notify_activity(session_id)
             try:
                 return await fut
             except BaseException:
@@ -276,6 +279,7 @@ class SessionLifecycle:
                 raise
             finally:
                 managed.pending_approvals.pop(request.approval_id, None)
+                self._host.notify_activity(session_id)
 
         return _on_question, _on_approval
 

@@ -133,6 +133,8 @@ class ApprovalRequest(BaseModel):
     decision_reason: str | None = None
     tool_use_id: str | None = None
     created_at: str = ""
+    estimate_request: dict[str, Any] | None = None
+    """付费生成审批用来报价的生成请求，与 POST generation/estimate 同形；无法对应时为空，价格显示未知。"""
 
     @property
     def grant_key(self) -> str:

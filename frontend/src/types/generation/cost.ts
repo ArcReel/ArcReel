@@ -47,3 +47,20 @@ export interface CostEstimateResponse {
   unpriced: { estimate: UnpricedModel[]; actual: UnpricedModel[] };
   missing_local_calls: boolean;
 }
+
+/** POST generation/estimate 的请求，与审批卡上的 estimate_request 同形。 */
+export interface GenerationEstimateRequest {
+  scope: "single" | "batch" | "export";
+  action: "storyboard" | "asset" | "video";
+  episode_id?: number;
+  unit_ids?: string[];
+  timeline_id?: string;
+  force?: boolean;
+}
+
+export interface GenerationEstimate {
+  targets: { unit_id: string }[];
+  skipped: { unit_id: string; reason: string }[];
+  estimated_cost: CostBreakdown | null;
+  unpriced_count: number;
+}

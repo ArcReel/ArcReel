@@ -1,6 +1,7 @@
 import type { ChangeSource, FocusTarget } from "./focus";
 import type { ItemLocationStatus } from "../project";
 import type { PresentationResourceType } from "../generation/presentation";
+import type { SessionAttention, SessionStatus } from "../agent/assistant";
 
 export type ProjectEventSource = "webui" | "worker" | "filesystem";
 
@@ -74,10 +75,13 @@ export interface ProjectDeletedPayload {
   project_name: string;
 }
 
-export interface AssistantSessionResumedPayload {
+export interface AssistantSessionActivityPayload {
   project_name: string;
   session_id: string;
-  status: "running";
+  status: SessionStatus;
+  attention: SessionAttention | null;
+  /** 引擎自行开始了新一轮（例如任务完成唤醒），当前打开的会话需要重新接上流。 */
+  resumed: boolean;
 }
 
 export interface WorkspaceFocusTarget {

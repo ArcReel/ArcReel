@@ -5,6 +5,7 @@ import type {
   AgentSessionDefaultsResponse,
   ContextUsageSnapshot,
   EngineCapabilities,
+  GenerationEstimateRequest,
   PendingApproval,
   PendingQuestion,
   PermissionMode,
@@ -359,6 +360,10 @@ export function getPendingApprovalFromEvent(payload: Record<string, unknown>): P
     decision_reason: typeof payload.decision_reason === "string" ? payload.decision_reason : null,
     tool_use_id: typeof payload.tool_use_id === "string" ? payload.tool_use_id : null,
     created_at: typeof payload.created_at === "string" ? payload.created_at : undefined,
+    estimate_request:
+      payload.estimate_request && typeof payload.estimate_request === "object"
+        ? (payload.estimate_request as GenerationEstimateRequest)
+        : null,
   };
 }
 

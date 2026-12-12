@@ -1,22 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronDown, Loader2, Shield, Terminal, UserCheck } from "lucide-react";
+import { AlertTriangle, Bot, Check, ChevronDown, Loader2, Search, Shield, Star, Terminal, UserCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { API } from "@/api";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import { Button } from "@/components/ui/button";
-import { InputGroupButton } from "@/components/ui/input-group";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type {
-  AgentDirectConnectionOption,
-  AgentEngineRouteOption,
-  AgentModelOption,
-  AgentModelOptionsResponse,
-  AgentProviderGroup,
-  AgentWireProtocol,
-} from "@/types/agent/agent-connection";
+import type { AgentModelOptionsResponse, AgentWireProtocol } from "@/types/agent/agent-connection";
 import {
   ALL_PERMISSION_MODES,
   type AgentModelCapabilitiesResponse,
@@ -26,8 +25,6 @@ import {
 } from "@/types";
 import { ALL_REASONING_EFFORTS, type ReasoningEffort } from "@/types/system/system";
 import { reportNonAbortError, voidCall } from "@/utils/async";
-
-const DEFAULT_EFFORT_SENTINEL = "__default__";
 
 export interface AgentSessionConfigBarProps {
   sessionConfig: AgentSessionConfig | null;
@@ -39,14 +36,27 @@ export interface AgentSessionConfigBarProps {
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
 }
 
-interface DraftSelection {
-  sourceKind: "direct" | "provider";
-  connectionId: number | null;
+/** 模型选择器里的一个可选项：直连接入自带模型，供应商模型按引擎路线接入。键与服务端收藏同形。 */
+interface Candidate {
+  key: string;
+  source: string;
+  sourceLabel: string;
+  label: string;
+  engineKind: string;
+  patch: AgentSessionConfigPatch;
+  engines: { engine_kind: string; wire_protocol: AgentWireProtocol }[];
   providerId: string | null;
+  connectionId: number | null;
   model: string | null;
-  wireProtocol: AgentWireProtocol | null;
-  engineKind: string | null;
 }
+
+interface Source {
+  key: string;
+  label: string;
+  icon: typeof Bot;
+}
+
+const FAVORITES = "favorites";
 
 function engineLabel(engineKind: string, presetId: string | null | undefined, t: (key: string) => string): string {
   if (engineKind === "claude_code") return t("dashboard:agent_engine_name_claude_code");
@@ -60,38 +70,61 @@ function engineLabel(engineKind: string, presetId: string | null | undefined, t:
   return engineKind;
 }
 
-function resolveTriggerLabel(
-  sessionConfig: AgentSessionConfig | null,
-  options: AgentModelOptionsResponse,
-  t: (key: string) => string,
-): string {
-  if (sessionConfig?.connection_missing) return t("dashboard:agent_connection_missing_trigger");
-
-  if (sessionConfig?.source_kind === "provider" && sessionConfig.provider_id) {
-    const group = options.provider_groups.find((g) => g.provider_id === sessionConfig.provider_id);
-    const modelOpt = group?.models.find((m) => m.model_id === sessionConfig.model);
-    if (modelOpt) return modelOpt.display_name || modelOpt.model_id;
-    if (sessionConfig.model?.trim()) return sessionConfig.model.trim();
-    if (group) return group.provider_name;
-    return sessionConfig.provider_id;
+function buildCatalog(options: AgentModelOptionsResponse, t: (key: string) => string) {
+  const sources: Source[] = [];
+  const candidates: Candidate[] = [];
+  for (const conn of options.direct_connections) {
+    const source = `direct:${conn.id}`;
+    sources.push({ key: source, label: conn.display_name, icon: conn.auth_mode === "local_acp" ? Terminal : UserCheck });
+    candidates.push({
+      key: source,
+      source,
+      sourceLabel: conn.display_name,
+      label: conn.model?.trim() || `${engineLabel(conn.engine_kind, conn.preset_id, t)} · ${t("dashboard:agent_switch_model_cli_default")}`,
+      engineKind: conn.engine_kind,
+      patch: { source_kind: "direct", connection_id: conn.id, model: conn.model ?? null },
+      engines: [],
+      providerId: null,
+      connectionId: conn.id,
+      model: conn.model ?? null,
+    });
   }
-
-  const direct =
-    sessionConfig?.connection_id != null
-      ? options.direct_connections.find((c) => c.id === sessionConfig.connection_id) ?? null
-      : null;
-  const model = sessionConfig?.model?.trim() || direct?.model?.trim() || "";
-  if (direct && model) return `${direct.display_name} · ${model}`;
-  if (direct) return direct.display_name;
-  if (model) return model;
-  return t("dashboard:agent_switch_model_cli_default");
+  for (const group of options.provider_groups) {
+    const source = `provider:${group.provider_id}`;
+    sources.push({ key: source, label: group.provider_name, icon: Bot });
+    for (const model of group.models) {
+      candidates.push({
+        key: `provider:${group.provider_id}:${model.model_id}`,
+        source,
+        sourceLabel: group.provider_name,
+        label: model.display_name || model.model_id,
+        engineKind: model.default_engine_kind,
+        patch: {
+          source_kind: "provider",
+          provider_id: group.provider_id,
+          model: model.model_id,
+          wire_protocol: model.default_wire_protocol,
+          engine_kind: model.default_engine_kind,
+        },
+        engines: model.engine_options,
+        providerId: group.provider_id,
+        connectionId: null,
+        model: model.model_id,
+      });
+    }
+  }
+  return { sources, candidates };
 }
 
-function useAgentModelOptions(pickerOpen: boolean): AgentModelOptionsResponse {
-  const [options, setOptions] = useState<AgentModelOptionsResponse>({
-    direct_connections: [],
-    provider_groups: [],
-  });
+function currentKey(config: AgentSessionConfig | null): string | null {
+  if (!config || config.connection_missing) return null;
+  if (config.source_kind === "provider" && config.provider_id) return `provider:${config.provider_id}:${config.model ?? ""}`;
+  return config.connection_id != null ? `direct:${config.connection_id}` : null;
+}
+
+function useAgentModelOptions(pickerOpen: boolean) {
+  const [options, setOptions] = useState<AgentModelOptionsResponse>({ direct_connections: [], provider_groups: [] });
+  const [favorites, setFavorites] = useState<string[]>([]);
   const controllerRef = useRef<AbortController | null>(null);
 
   const load = useCallback(() => {
@@ -100,148 +133,76 @@ function useAgentModelOptions(pickerOpen: boolean): AgentModelOptionsResponse {
     controllerRef.current = controller;
     API.getAgentModelOptions({ signal: controller.signal })
       .then((res) => {
-        if (!controller.signal.aborted) {
-          setOptions({
-            direct_connections: res.direct_connections ?? [],
-            provider_groups: res.provider_groups ?? [],
-          });
-        }
+        if (controller.signal.aborted) return;
+        setOptions({ direct_connections: res.direct_connections ?? [], provider_groups: res.provider_groups ?? [] });
+        setFavorites(res.favorites ?? []);
       })
-      .catch((err: unknown) => {
-        reportNonAbortError("agent-config-bar:list-options", err, controller.signal);
-      });
+      .catch((err: unknown) => reportNonAbortError("agent-config-bar:list-options", err, controller.signal));
   }, []);
 
   useEffect(() => {
     load();
     return () => controllerRef.current?.abort();
   }, [load]);
-
   useEffect(() => {
     if (pickerOpen) load();
   }, [pickerOpen, load]);
 
-  return options;
+  const toggleFavorite = useCallback((key: string) => {
+    setFavorites((current) => {
+      const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key];
+      API.updateAgentModelFavorites(next)
+        .then((res) => setFavorites(res.favorites))
+        .catch((err: unknown) => {
+          reportNonAbortError("agent-config-bar:favorites", err);
+          setFavorites(current);
+        });
+      return next;
+    });
+  }, []);
+
+  return { options, favorites, toggleFavorite };
 }
 
-function useCandidateCapabilities(open: boolean, draft: DraftSelection | null) {
-  const candidateKey = draft
-    ? `${draft.sourceKind}:${draft.connectionId ?? "null"}:${draft.providerId ?? "null"}:${draft.model ?? ""}:${draft.engineKind ?? ""}`
-    : "none";
+/** 右列的推理强度：当前模型用会话配置，其他候选按服务端能力查询；默认档读新会话默认值。 */
+function useCandidateEfforts(open: boolean, candidate: Candidate | null, config: AgentSessionConfig | null) {
+  const isCurrent = candidate !== null && candidate.key === currentKey(config);
   const [entry, setEntry] = useState<{ key: string; data: AgentModelCapabilitiesResponse | null } | null>(null);
+  const [defaultEffort, setDefaultEffort] = useState<ReasoningEffort | null>(null);
 
   useEffect(() => {
-    if (!open || !draft) return;
+    if (!open) return;
     const controller = new AbortController();
-    API.getAgentModelCapabilities(
-      draft.sourceKind === "provider"
-        ? {
-            source_kind: "provider",
-            provider_id: draft.providerId,
-            model: draft.model,
-            wire_protocol: draft.wireProtocol,
-            engine_kind: draft.engineKind,
-          }
-        : {
-            source_kind: "direct",
-            connection_id: draft.connectionId,
-            model: draft.model,
-          },
-      { signal: controller.signal },
-    )
-      .then((res) => {
-        if (!controller.signal.aborted) setEntry({ key: candidateKey, data: res });
-      })
+    API.getAgentSessionDefaults({ signal: controller.signal })
+      .then((res) => !controller.signal.aborted && setDefaultEffort(res.reasoning_effort ?? null))
+      .catch((err: unknown) => reportNonAbortError("agent-config-bar:defaults", err, controller.signal));
+    return () => controller.abort();
+  }, [open]);
+
+  const key = candidate?.key ?? null;
+  useEffect(() => {
+    if (!open || !candidate || isCurrent) return;
+    const controller = new AbortController();
+    API.getAgentModelCapabilities(candidate.patch, { signal: controller.signal })
+      .then((data) => !controller.signal.aborted && setEntry({ key: candidate.key, data }))
       .catch((err: unknown) => {
         reportNonAbortError("agent-config-bar:capabilities", err, controller.signal);
-        if (!controller.signal.aborted) setEntry({ key: candidateKey, data: null });
+        if (!controller.signal.aborted) setEntry({ key: candidate.key, data: null });
       });
     return () => controller.abort();
-  }, [open, draft, candidateKey]);
+  }, [open, candidate, isCurrent]);
 
-  return entry?.key === candidateKey ? entry.data : null;
+  const caps = isCurrent ? config : entry?.key === key ? entry.data : null;
+  return {
+    known: Boolean(caps?.reasoning_efforts_known),
+    hidden: Boolean(caps?.hide_reasoning_effort),
+    allowed: caps?.reasoning_efforts_known ? caps.allowed_reasoning_efforts : [...ALL_REASONING_EFFORTS],
+    loading: !isCurrent && candidate !== null && entry?.key !== key,
+    defaultEffort,
+  };
 }
 
-function baseDraftFromSession(
-  sessionConfig: AgentSessionConfig | null,
-  options: AgentModelOptionsResponse,
-): DraftSelection | null {
-  if (sessionConfig && !sessionConfig.connection_missing) {
-    if (sessionConfig.source_kind === "provider" && sessionConfig.provider_id) {
-      return {
-        sourceKind: "provider",
-        connectionId: null,
-        providerId: sessionConfig.provider_id,
-        model: sessionConfig.model ?? null,
-        wireProtocol: sessionConfig.wire_protocol ?? null,
-        engineKind: sessionConfig.engine_kind ?? null,
-      };
-    }
-    if (sessionConfig.connection_id != null) {
-      return {
-        sourceKind: "direct",
-        connectionId: sessionConfig.connection_id,
-        providerId: null,
-        model: sessionConfig.model ?? null,
-        wireProtocol: null,
-        engineKind: sessionConfig.engine_kind ?? null,
-      };
-    }
-  }
-
-  const firstGroup = options.provider_groups[0];
-  if (firstGroup && firstGroup.models.length > 0) {
-    const firstModel = firstGroup.models[0];
-    return {
-      sourceKind: "provider",
-      connectionId: null,
-      providerId: firstGroup.provider_id,
-      model: firstModel.model_id,
-      wireProtocol: firstModel.default_wire_protocol,
-      engineKind: firstModel.default_engine_kind,
-    };
-  }
-  const activeDirect = options.direct_connections.find((c) => c.is_active) ?? options.direct_connections[0];
-  if (activeDirect) {
-    return {
-      sourceKind: "direct",
-      connectionId: activeDirect.id,
-      providerId: null,
-      model: activeDirect.model ?? null,
-      wireProtocol: null,
-      engineKind: activeDirect.engine_kind,
-    };
-  }
-  return null;
-}
-
-function sameDraft(a: DraftSelection | null, config: AgentSessionConfig | null): boolean {
-  if (!a || !config || config.connection_missing) return false;
-  const configSourceKind = config.source_kind ?? (config.provider_id ? "provider" : "direct");
-  if (a.sourceKind !== configSourceKind) return false;
-  if (a.sourceKind === "direct") {
-    return a.connectionId === config.connection_id && (a.model ?? null) === (config.model ?? null);
-  }
-  return (
-    a.providerId === (config.provider_id ?? null) &&
-    (a.model ?? null) === (config.model ?? null) &&
-    (a.engineKind ?? null) === (config.engine_kind ?? null) &&
-    (a.wireProtocol ?? null) === (config.wire_protocol ?? null)
-  );
-}
-
-function findSelectedProviderModel(
-  draft: DraftSelection | null,
-  groups: AgentProviderGroup[],
-): { group: AgentProviderGroup; model: AgentModelOption } | null {
-  if (!draft || draft.sourceKind !== "provider" || !draft.providerId || !draft.model) return null;
-  const group = groups.find((g) => g.provider_id === draft.providerId);
-  const model = group?.models.find((m) => m.model_id === draft.model);
-  if (!group || !model) return null;
-  return { group, model };
-}
-
-export function AgentSessionConfigBar({
+function ModelPicker({
   sessionConfig,
   hasExistingSession,
   disabled,
@@ -251,327 +212,254 @@ export function AgentSessionConfigBar({
   onSwitchConfig,
 }: AgentSessionConfigBarProps) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const options = useAgentModelOptions(pickerOpen);
-  const [draftOverride, setDraftOverride] = useState<DraftSelection | null>(null);
+  const { options, favorites, toggleFavorite } = useAgentModelOptions(pickerOpen);
+  const { sources, candidates } = useMemo(() => buildCatalog(options, t), [options, t]);
+  const selectedKey = currentKey(sessionConfig);
+  const selected = candidates.find((c) => c.key === selectedKey) ?? null;
+  const [source, setSource] = useState<string>(FAVORITES);
+  const [query, setQuery] = useState("");
+  const [highlightKey, setHighlightKey] = useState<string | null>(null);
+  const highlight = candidates.find((c) => c.key === (highlightKey ?? selectedKey)) ?? null;
+  const efforts = useCandidateEfforts(pickerOpen, highlight, sessionConfig);
+  const lockedEngine =
+    hasExistingSession && sessionConfig?.engine_kind !== "legacy_sdk" ? (sessionConfig?.engine_kind ?? null) : null;
+  const controlsDisabled = disabled || switching;
 
-  const baseDraft = useMemo(() => baseDraftFromSession(sessionConfig, options), [sessionConfig, options]);
-  const draft = pickerOpen && draftOverride ? draftOverride : baseDraft;
-
+  const handleOpenChange = (next: boolean) => {
+    if (next && (switching || disabled)) return;
+    if (next) {
+      setQuery("");
+      setHighlightKey(null);
+      setSource(favorites.length > 0 ? FAVORITES : (selected?.source ?? sources[0]?.key ?? FAVORITES));
+    }
+    onPickerOpenChange(next);
+  };
   useEffect(() => {
     if (disabled && pickerOpen) onPickerOpenChange(false);
   }, [disabled, pickerOpen, onPickerOpenChange]);
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (switching) return;
-    if (nextOpen && disabled) return;
-    setDraftOverride(null);
-    onPickerOpenChange(nextOpen);
+  const lockReason = (candidate: Candidate) => {
+    if (!lockedEngine) return null;
+    const supported = candidate.engines.length > 0
+      ? candidate.engines.some((route) => route.engine_kind === lockedEngine)
+      : candidate.engineKind === lockedEngine;
+    return supported ? null : t("dashboard:agent_switch_cross_engine_locked");
   };
-
-  const controlsDisabled = disabled || switching;
-  const lockedEngine =
-    hasExistingSession && sessionConfig?.engine_kind !== "legacy_sdk" ? (sessionConfig?.engine_kind ?? null) : null;
-  const hasAnyOption = options.direct_connections.length > 0 || options.provider_groups.length > 0;
-  const selectedProviderModel = useMemo(
-    () => findSelectedProviderModel(draft, options.provider_groups),
-    [draft, options.provider_groups],
-  );
-  const previewCap = useCandidateCapabilities(pickerOpen, draft);
-
-  const hasChanges = Boolean(draft && (!lockedEngine || draft.engineKind === lockedEngine) && (sessionConfig?.connection_missing || !sameDraft(draft, sessionConfig)));
-  const currentEffort = sessionConfig?.reasoning_effort ?? null;
-  const effortWillReset = Boolean(
-    currentEffort &&
-      previewCap?.reasoning_efforts_known &&
-      !previewCap.allowed_reasoning_efforts.includes(currentEffort),
-  );
-  const showCacheWarning = Boolean(hasExistingSession && hasChanges);
-
-  const handleSelectDirect = (conn: AgentDirectConnectionOption) => {
-    setDraftOverride({
-      sourceKind: "direct",
-      connectionId: conn.id,
-      providerId: null,
-      model: conn.model ?? null,
-      wireProtocol: null,
-      engineKind: conn.engine_kind,
-    });
+  const lockedPatch = (candidate: Candidate): AgentSessionConfigPatch => {
+    const route = lockedEngine ? candidate.engines.find((r) => r.engine_kind === lockedEngine) : undefined;
+    return route ? { ...candidate.patch, engine_kind: route.engine_kind, wire_protocol: route.wire_protocol } : candidate.patch;
   };
+  const apply = (patch: AgentSessionConfigPatch) => voidCall(onSwitchConfig(patch));
 
-  const handleSelectProviderModel = (group: AgentProviderGroup, model: AgentModelOption) => {
-    const lockedRoute = lockedEngine
-      ? model.engine_options.find((opt) => opt.engine_kind === lockedEngine)
-      : undefined;
-    const chosen: AgentEngineRouteOption = lockedRoute ?? {
-      engine_kind: model.default_engine_kind,
-      wire_protocol: model.default_wire_protocol,
-    };
-    setDraftOverride({
-      sourceKind: "provider",
-      connectionId: null,
-      providerId: group.provider_id,
-      model: model.model_id,
-      wireProtocol: chosen.wire_protocol,
-      engineKind: chosen.engine_kind,
-    });
-  };
+  const needle = query.trim().toLocaleLowerCase();
+  const listed = needle
+    ? candidates.filter((c) => `${c.label} ${c.sourceLabel} ${c.model ?? ""}`.toLocaleLowerCase().includes(needle))
+    : source === FAVORITES
+      ? favorites.flatMap((key) => candidates.filter((c) => c.key === key))
+      : candidates.filter((c) => c.source === source);
 
-  const handleEngineOverrideChange = (nextEngine: string | null) => {
-    if (!nextEngine || !draft || !selectedProviderModel) return;
-    const opt = selectedProviderModel.model.engine_options.find((r) => r.engine_kind === nextEngine);
-    if (!opt) return;
-    setDraftOverride({
-      ...draft,
-      engineKind: opt.engine_kind,
-      wireProtocol: opt.wire_protocol,
-    });
-  };
-
-  const handleApply = () => {
-    if (controlsDisabled || !draft || !hasChanges) return;
-    const patch: AgentSessionConfigPatch =
-      draft.sourceKind === "provider"
-        ? {
-            source_kind: "provider",
-            provider_id: draft.providerId,
-            model: draft.model,
-            wire_protocol: draft.wireProtocol,
-            engine_kind: draft.engineKind,
-          }
-        : {
-            source_kind: "direct",
-            connection_id: draft.connectionId,
-            model: draft.model,
-          };
-    voidCall(
-      onSwitchConfig(patch).then((ok) => {
-        if (ok) {
-          setDraftOverride(null);
-          onPickerOpenChange(false);
-        }
-      }),
-    );
-  };
-
-  const triggerLabel = resolveTriggerLabel(sessionConfig, options, t);
-  const engineOverrideItems = useMemo(() => {
-    if (!selectedProviderModel) return [];
-    return selectedProviderModel.model.engine_options.map((opt) => ({
-      value: opt.engine_kind,
-      label: engineLabel(opt.engine_kind, null, t),
-    }));
-  }, [selectedProviderModel, t]);
+  const effortLabel = (effort: ReasoningEffort | null) =>
+    effort ? t(`dashboard:pm_cap_reasoning_effort_${effort}`) : t("dashboard:agent_reasoning_effort_engine");
+  const triggerLabel = sessionConfig?.connection_missing
+    ? t("dashboard:agent_connection_missing_trigger")
+    : [selected?.label ?? sessionConfig?.model ?? t("dashboard:agent_switch_model_cli_default"),
+       sessionConfig?.reasoning_effort ? effortLabel(sessionConfig.reasoning_effort) : null]
+        .filter(Boolean)
+        .join(" · ");
+  const SelectedIcon = sources.find((s) => s.key === selected?.source)?.icon ?? Bot;
+  const effortRows: (ReasoningEffort | null)[] = [null, ...efforts.allowed];
+  const defaultRow = efforts.defaultEffort && efforts.allowed.includes(efforts.defaultEffort) ? efforts.defaultEffort : null;
+  const highlightIsCurrent = highlight !== null && highlight.key === selectedKey;
+  const currentEffort = highlightIsCurrent ? (sessionConfig?.reasoning_effort ?? null) : undefined;
 
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-foreground">
-      <Popover open={pickerOpen} onOpenChange={handleOpenChange}>
-        <PopoverTrigger
-          render={
-            <InputGroupButton
-              size="xs"
-              disabled={controlsDisabled}
-              data-testid="agent-model-switcher-trigger"
-              aria-label={t("dashboard:agent_switch_model_connection", { current: triggerLabel })}
-              className="min-w-0 max-w-44 shrink justify-start"
-            />
-          }
-        >
-          {switching ? (
-            <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />
-          ) : sessionConfig?.connection_missing ? (
-            <AlertTriangle className="size-3 shrink-0 text-warn" aria-hidden />
-          ) : null}
-          <span className="min-w-0 flex-1">
-            <TruncatedText text={triggerLabel} focusable={false} />
-          </span>
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-        </PopoverTrigger>
-        <PopoverContent side="top" align="start" className="w-84">
-          {!hasAnyOption ? (
-            <p className="text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <div className="relative flex max-h-72 flex-col gap-3 overflow-y-auto pr-0.5">
-                {options.direct_connections.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <span className="px-1 text-xs font-medium text-muted-foreground">
-                      {t("dashboard:agent_picker_direct_group")}
-                    </span>
-                    {options.direct_connections.map((conn) => {
-                      const isSelected = draft?.sourceKind === "direct" && draft.connectionId === conn.id;
-                      const crossEngineLocked = Boolean(lockedEngine && conn.engine_kind !== lockedEngine);
-                      const Icon = conn.auth_mode === "local_acp" ? Terminal : UserCheck;
-                      return (
-                        <button
-                          key={`direct-${conn.id}`}
-                          type="button"
-                          disabled={controlsDisabled || crossEngineLocked}
-                          onClick={() => handleSelectDirect(conn)}
-                          data-testid={`agent-option-direct-${conn.id}`}
-                          title={crossEngineLocked ? t("dashboard:agent_switch_cross_engine_locked") : undefined}
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                            isSelected
-                              ? "bg-primary/10 text-foreground"
-                              : "text-foreground hover:bg-muted/70",
-                            crossEngineLocked && "cursor-not-allowed opacity-45",
-                          )}
-                        >
-                          <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                          <span className="min-w-0 flex-1 truncate">{conn.display_name}</span>
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                            {engineLabel(conn.engine_kind, conn.preset_id, t)}
-                          </span>
-                          {isSelected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {options.provider_groups.length > 0 && (
-                  <div className="flex flex-col gap-2">
-                    <span className="px-1 text-xs font-medium text-muted-foreground">
-                      {t("dashboard:agent_picker_api_group")}
-                    </span>
-                    {options.provider_groups.map((group) => (
-                      <div key={group.provider_id} className="flex flex-col gap-0.5">
-                        <div className="flex items-center justify-between gap-2 px-1.5 py-0.5">
-                          <span className="truncate text-xs font-medium text-subtle-foreground">
-                            {group.provider_name}
-                          </span>
-                          {group.billing_mode === "subscription" && (
-                            <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-xs text-muted-foreground">
-                              {t("dashboard:usage_subscription_badge")}
-                            </span>
-                          )}
-                        </div>
-                        {group.models.map((model) => {
-                          const isSelected =
-                            draft?.sourceKind === "provider" &&
-                            draft.providerId === group.provider_id &&
-                            draft.model === model.model_id;
-                          const supportsLockedEngine =
-                            !lockedEngine ||
-                            model.engine_options.some((opt) => opt.engine_kind === lockedEngine);
-                          const crossEngineLocked = !supportsLockedEngine;
-                          return (
-                            <button
-                              key={`${group.provider_id}/${model.model_id}`}
-                              type="button"
-                              disabled={controlsDisabled || crossEngineLocked}
-                              onClick={() => handleSelectProviderModel(group, model)}
-                              data-testid={`agent-option-model-${group.provider_id}-${model.model_id}`}
-                              title={crossEngineLocked ? t("dashboard:agent_switch_cross_engine_locked") : undefined}
-                              className={cn(
-                                "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-                                isSelected
-                                  ? "bg-primary/10 text-foreground"
-                                  : "text-foreground hover:bg-muted/70",
-                                crossEngineLocked && "cursor-not-allowed opacity-45",
-                              )}
-                            >
-                              <span className="min-w-0 flex-1 truncate">
-                                {model.display_name || model.model_id}
-                              </span>
-                              {isSelected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {selectedProviderModel && selectedProviderModel.model.engine_options.length > 1 && (
-                <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                  <label htmlFor="agent-engine-override-select" className="text-xs text-muted-foreground">
-                    {t("dashboard:agent_picker_engine_override_label")}
-                  </label>
-                  <Select
-                    items={engineOverrideItems}
-                    value={draft?.engineKind ?? selectedProviderModel.model.default_engine_kind}
-                    onValueChange={handleEngineOverrideChange}
-                    disabled={controlsDisabled || Boolean(lockedEngine)}
+    <Popover open={pickerOpen} onOpenChange={handleOpenChange}>
+      <PopoverTrigger
+        render={
+          <InputGroupButton
+            size="xs"
+            disabled={controlsDisabled}
+            data-testid="agent-model-switcher-trigger"
+            aria-label={t("dashboard:agent_switch_model_connection", { current: triggerLabel })}
+            className="min-w-0 max-w-48 shrink justify-start"
+          />
+        }
+      >
+        {switching ? (
+          <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden />
+        ) : sessionConfig?.connection_missing ? (
+          <AlertTriangle className="size-3 shrink-0 text-warn" aria-hidden />
+        ) : (
+          <SelectedIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+        )}
+        <span className="min-w-0 flex-1">
+          <TruncatedText text={triggerLabel} focusable={false} />
+        </span>
+        <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" className="w-[min(40rem,calc(100vw-2rem))]" data-testid="agent-model-picker">
+        {sources.length === 0 ? (
+          <p className="p-3 text-xs text-muted-foreground">{t("dashboard:agent_switch_no_connections")}</p>
+        ) : (
+          <div className="grid h-80 grid-cols-[9.5rem_minmax(0,1fr)_9rem] divide-x divide-border">
+            <div role="tablist" aria-orientation="vertical" aria-label={t("dashboard:agent_picker_sources")} className="relative flex flex-col gap-0.5 overflow-y-auto p-1.5">
+              {[{ key: FAVORITES, label: t("dashboard:agent_picker_favorites"), icon: Star }, ...sources].map((item) => {
+                const active = !needle && source === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setQuery("");
+                      setSource(item.key);
+                    }}
+                    className={cn(
+                      "flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50",
+                      active && "bg-primary/12 text-foreground",
+                    )}
                   >
-                    <SelectTrigger
-                      id="agent-engine-override-select"
-                      size="sm"
-                      className="w-36"
-                      data-testid="agent-engine-override-select"
+                    <item.icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex min-h-0 flex-col gap-1.5 p-1.5">
+              <InputGroup className="h-8 shrink-0">
+                <InputGroupAddon>
+                  <Search aria-hidden />
+                </InputGroupAddon>
+                <InputGroupInput
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={t("dashboard:agent_picker_search")}
+                  aria-label={t("dashboard:agent_picker_search")}
+                />
+              </InputGroup>
+              <ul aria-label={t("dashboard:agent_picker_models")} className="relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
+                {listed.length === 0 && (
+                  <li className="px-2 py-1.5 text-xs text-muted-foreground">
+                    {source === FAVORITES && !needle ? t("dashboard:agent_picker_favorites_empty") : t("dashboard:agent_picker_no_match")}
+                  </li>
+                )}
+                {listed.map((candidate) => {
+                  const reason = lockReason(candidate);
+                  const isSelected = candidate.key === selectedKey;
+                  const starred = favorites.includes(candidate.key);
+                  return (
+                    <li
+                      key={candidate.key}
+                      className={cn(
+                        "group/model flex min-w-0 items-center gap-1 rounded-md pr-1 hover:bg-muted/70",
+                        candidate.key === highlight?.key && "bg-muted",
+                      )}
+                      onPointerEnter={() => setHighlightKey(candidate.key)}
                     >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {engineOverrideItems.map((item) => (
-                        <SelectItem key={item.value} value={item.value}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-
-              {showCacheWarning && (
-                <div
-                  role="note"
-                  data-testid="agent-switch-cache-warning"
-                  className="flex items-start gap-2 rounded-md border border-warn/40 bg-warn/10 px-2.5 py-2 text-xs text-warn"
-                >
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  <span className="min-w-0 wrap-break-word">
-                    {t("dashboard:agent_switch_model_cache_warning")}
-                  </span>
-                </div>
-              )}
-
-              {effortWillReset && currentEffort && (
-                <p
-                  role="note"
-                  data-testid="agent-switch-effort-reset-hint"
-                  className="text-xs text-muted-foreground wrap-break-word"
-                >
-                  {t("dashboard:agent_switch_effort_will_reset_hint", {
-                    effort: t(`dashboard:pm_cap_reasoning_effort_${currentEffort}`),
-                  })}
+                      <button
+                        type="button"
+                        disabled={controlsDisabled || reason !== null}
+                        title={reason ?? undefined}
+                        aria-current={isSelected ? "true" : undefined}
+                        data-testid={`agent-option-${candidate.key}`}
+                        onFocus={() => setHighlightKey(candidate.key)}
+                        onClick={() => apply(lockedPatch(candidate))}
+                        className="flex min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <span className="flex w-full min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
+                          {isSelected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
+                        </span>
+                        {(needle || source === FAVORITES) && (
+                          <span className="max-w-full truncate text-muted-foreground">{candidate.sourceLabel}</span>
+                        )}
+                        {reason && <span className="max-w-full truncate text-muted-foreground">{reason}</span>}
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={starred}
+                        aria-label={t(starred ? "dashboard:agent_picker_unfavorite" : "dashboard:agent_picker_favorite", { name: candidate.label })}
+                        onClick={() => toggleFavorite(candidate.key)}
+                        className={cn(
+                          "grid size-6 shrink-0 place-items-center rounded-md outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/50",
+                          !starred && "opacity-0 group-hover/model:opacity-100 focus-visible:opacity-100",
+                        )}
+                      >
+                        <Star aria-hidden className={cn("size-3.5", starred ? "fill-current text-primary" : "text-muted-foreground")} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {hasExistingSession && (
+                <p role="note" data-testid="agent-switch-cache-warning" className="shrink-0 px-1 text-xs text-muted-foreground">
+                  {t("dashboard:agent_switch_model_cache_warning")}
                 </p>
               )}
-
-              <div className="flex items-center justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  disabled={switching}
-                  onClick={() => handleOpenChange(false)}
-                >
-                  {t("common:cancel")}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  disabled={controlsDisabled || !hasChanges}
-                  onClick={handleApply}
-                  data-testid="agent-model-switcher-apply"
-                >
-                  {switching && <Loader2 className="animate-spin" aria-hidden />}
-                  {t("dashboard:agent_switch_apply")}
-                </Button>
-              </div>
             </div>
-          )}
-        </PopoverContent>
-      </Popover>
-
-      <ReasoningEffortSelect sessionConfig={sessionConfig} disabled={controlsDisabled} onSwitchConfig={onSwitchConfig} />
-      <PermissionModeSelect sessionConfig={sessionConfig} disabled={controlsDisabled} onSwitchConfig={onSwitchConfig} />
-    </div>
+            <div className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5" aria-label={t("dashboard:agent_reasoning_effort_label")} role="group">
+              <p className="px-2 py-1 text-xs font-medium text-muted-foreground">{t("dashboard:agent_reasoning_effort_label")}</p>
+              {highlight && highlight.engines.length > 1 && highlightIsCurrent && !lockedEngine && (
+                <div className="mb-1 flex flex-wrap gap-1 px-1">
+                  {highlight.engines.map((route) => (
+                    <button
+                      key={route.engine_kind}
+                      type="button"
+                      aria-pressed={sessionConfig?.engine_kind === route.engine_kind}
+                      disabled={controlsDisabled}
+                      onClick={() => apply({ ...highlight.patch, engine_kind: route.engine_kind, wire_protocol: route.wire_protocol })}
+                      className="rounded-md border border-border px-1.5 py-0.5 text-xs aria-pressed:border-primary aria-pressed:text-primary"
+                    >
+                      {engineLabel(route.engine_kind, null, t)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!highlight ? null : efforts.hidden ? (
+                <p className="px-2 text-xs text-muted-foreground">{t("dashboard:agent_reasoning_effort_hidden")}</p>
+              ) : efforts.loading ? (
+                <Loader2 aria-hidden className="m-2 size-3.5 animate-spin text-muted-foreground" />
+              ) : (
+                <>
+                  {effortRows.map((effort) => {
+                    const lockedOut = lockReason(highlight) !== null;
+                    const active = currentEffort !== undefined && currentEffort === effort;
+                    return (
+                      <button
+                        key={effort ?? "engine"}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={controlsDisabled || lockedOut}
+                        onClick={() =>
+                          apply(highlightIsCurrent ? { reasoning_effort: effort } : { ...lockedPatch(highlight), reasoning_effort: effort })
+                        }
+                        className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-primary/12 disabled:opacity-45"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{effortLabel(effort)}</span>
+                        {effort === defaultRow && (
+                          <span className="shrink-0 text-muted-foreground">{t("dashboard:agent_reasoning_effort_default_short")}</span>
+                        )}
+                        {active && <Check aria-hidden className="size-3.5 shrink-0 text-primary" />}
+                      </button>
+                    );
+                  })}
+                  {!efforts.known && (
+                    <p className="px-2 pt-1 text-xs text-muted-foreground">{t("dashboard:agent_reasoning_effort_unknown")}</p>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
-function PermissionModeSelect({
+/** 权限芯片只写实际生效的档位；切换菜单说明每档含义，并给出引擎不支持时的回退原因。 */
+function PermissionChip({
   sessionConfig,
   disabled,
   onSwitchConfig,
@@ -579,123 +467,77 @@ function PermissionModeSelect({
   const { t } = useTranslation("dashboard");
   const currentMode: PermissionMode = sessionConfig?.permission_mode ?? "auto";
   const caps = sessionConfig?.capabilities;
-
-  const availableModes = useMemo(() => {
-    const raw = caps?.supported_permission_modes ?? [...ALL_PERMISSION_MODES];
-    return raw.filter((mode) => mode !== "approval-required" || (caps?.enforces_approval_required ?? true));
-  }, [caps]);
-
-  const items = useMemo(
-    () =>
-      availableModes.map((mode) => ({
-        value: mode,
-        label: t(`dashboard:agent_permission_mode_${mode.replace(/-/g, "_")}`),
-      })),
-    [availableModes, t],
-  );
-
-  if (!items.length) return null;
-
-  const currentLabel = t("dashboard:agent_permission_mode_label", {
-    mode: t(`dashboard:agent_permission_mode_${currentMode.replace(/-/g, "_")}`),
-  });
-
-  const handleModeChange = (next: string | null) => {
-    if (!next || disabled) return;
-    if (next === currentMode) return;
-    voidCall(onSwitchConfig({ permission_mode: next as PermissionMode }));
-  };
+  const supported = (mode: PermissionMode) =>
+    (caps?.supported_permission_modes ?? ALL_PERMISSION_MODES).includes(mode) &&
+    (mode !== "approval-required" || (caps?.enforces_approval_required ?? true));
+  const modeName = (mode: PermissionMode) => t(`dashboard:agent_permission_mode_${mode.replace(/-/g, "_")}`);
+  const label = t("dashboard:agent_permission_mode_label", { mode: modeName(currentMode) });
+  // 「每次审批」在不能拦截的引擎上按安全策略拒绝启动（不降级），发送前就在这里说明。
+  const blocked = Boolean(caps) && !supported(currentMode);
+  const note = sessionConfig?.permission_fallback_reason
+    ? t("dashboard:agent_permission_fallback")
+    : blocked
+      ? t("dashboard:agent_permission_current_unsupported", { mode: modeName(currentMode) })
+      : null;
 
   return (
-    <Select
-      items={items}
-      value={currentMode}
-      onValueChange={handleModeChange}
-      disabled={disabled || Boolean(sessionConfig?.connection_missing)}
-    >
-      <SelectTrigger
-        size="sm"
-        aria-label={currentLabel}
-        title={sessionConfig?.permission_fallback_reason ? t("dashboard:agent_permission_fallback") : currentLabel}
-        data-testid="agent-permission-mode-select"
-        className="max-w-28 shrink"
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <InputGroupButton
+            size="xs"
+            disabled={disabled || Boolean(sessionConfig?.connection_missing)}
+            aria-label={label}
+            title={label}
+            data-testid="agent-permission-chip"
+            className="max-w-32 shrink"
+          />
+        }
       >
-        <Shield className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-        <SelectValue className="hidden @min-[24rem]/agent:block" />
-      </SelectTrigger>
-      <SelectContent side="top" align="start">
-        {sessionConfig?.permission_fallback_reason && (
-          <p className="max-w-60 px-2 py-1 text-xs text-muted-foreground">{t("dashboard:agent_permission_fallback")}</p>
+        <Shield className={cn("size-3 shrink-0", note ? "text-warn" : "text-muted-foreground")} aria-hidden />
+        <span className="min-w-0 truncate @max-[22rem]/agent:sr-only">{modeName(currentMode)}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" className="w-72" data-testid="agent-permission-menu">
+        {note && (
+          <p role="note" className="px-2 pt-1.5 pb-1 text-xs text-warn">
+            {note}
+          </p>
         )}
-        {items.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+        <DropdownMenuGroup label={t("dashboard:agent_permission_title")}>
+          <DropdownMenuRadioGroup
+            value={currentMode}
+            onValueChange={(next: string) => {
+              if (next !== currentMode) voidCall(onSwitchConfig({ permission_mode: next as PermissionMode }));
+            }}
+          >
+            {ALL_PERMISSION_MODES.map((mode) => (
+              <DropdownMenuRadioItem key={mode} value={mode} disabled={!supported(mode)} closeOnClick className="items-start">
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span>{modeName(mode)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {supported(mode)
+                      ? t(`dashboard:agent_permission_desc_${mode.replace(/-/g, "_")}`)
+                      : t("dashboard:agent_permission_unsupported")}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-function ReasoningEffortSelect({
-  sessionConfig,
-  disabled,
-  onSwitchConfig,
-}: Pick<AgentSessionConfigBarProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
-  const { t } = useTranslation("dashboard");
-  const currentEffort = sessionConfig?.reasoning_effort ?? null;
-  const hideEffort = Boolean(sessionConfig?.hide_reasoning_effort);
-  const effortValue = currentEffort ?? DEFAULT_EFFORT_SENTINEL;
-
-  const effortItems = useMemo(() => {
-    const allowedEfforts = sessionConfig?.reasoning_efforts_known
-      ? sessionConfig.allowed_reasoning_efforts
-      : [...ALL_REASONING_EFFORTS];
-    const items: { value: string; label: string; menuLabel: string }[] = [
-      {
-        value: DEFAULT_EFFORT_SENTINEL,
-        label: t("dashboard:agent_reasoning_effort_default_short"),
-        menuLabel: t("dashboard:agent_reasoning_effort_default"),
-      },
-    ];
-    for (const level of allowedEfforts) {
-      const levelLabel = t(`dashboard:pm_cap_reasoning_effort_${level}`);
-      items.push({ value: level, label: levelLabel, menuLabel: levelLabel });
-    }
-    return items;
-  }, [sessionConfig, t]);
-
-  const handleEffortChange = (next: string | null) => {
-    if (!next || disabled) return;
-    const nextEffort: ReasoningEffort | null =
-      next === DEFAULT_EFFORT_SENTINEL ? null : (next as ReasoningEffort);
-    if (nextEffort === currentEffort) return;
-    voidCall(onSwitchConfig({ reasoning_effort: nextEffort }));
-  };
-
-  if (hideEffort) return null;
+export function AgentSessionConfigBar(props: AgentSessionConfigBarProps) {
   return (
-    <Select
-      items={effortItems}
-      value={effortValue}
-      onValueChange={handleEffortChange}
-      disabled={disabled || Boolean(sessionConfig?.connection_missing)}
-    >
-      <SelectTrigger
-        size="sm"
-        aria-label={t("dashboard:agent_reasoning_effort_label")}
-        data-testid="agent-reasoning-effort-select"
-        className="shrink-0"
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent side="top" align="start">
-        {effortItems.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
-            {item.menuLabel}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-foreground">
+      <ModelPicker {...props} />
+      <PermissionChip
+        sessionConfig={props.sessionConfig}
+        disabled={props.disabled || props.switching}
+        onSwitchConfig={props.onSwitchConfig}
+      />
+    </div>
   );
 }

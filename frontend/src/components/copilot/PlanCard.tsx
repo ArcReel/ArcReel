@@ -1,72 +1,41 @@
-import { useMemo, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Circle } from "lucide-react";
+import { useState } from "react";
+import { Check, ChevronDown, Circle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import type { TodoItem, Turn } from "@/types";
+import type { TodoItem } from "@/types";
 
 
-function extractLatestTodos(turns: Turn[], draftTurn: Turn | null): TodoItem[] | null {
-  const allTurns = draftTurn ? [...turns, draftTurn] : turns;
-
-  for (let i = allTurns.length - 1; i >= 0; i--) {
-    const turn = allTurns[i];
-    if (!Array.isArray(turn.content)) continue;
-    for (let j = turn.content.length - 1; j >= 0; j--) {
-      const block = turn.content[j];
-      if (block.type !== "tool_use" || block.name !== "TodoWrite" || block.is_error === true) {
-        continue;
-      }
-      const todos = block.input?.todos;
-      if (
-        Array.isArray(todos) &&
-        todos.every((item: unknown) => item && typeof item === "object" && "content" in item && "status" in item)
-      ) {
-        return todos as TodoItem[];
-      }
-    }
-  }
-  return null;
-}
-
-
-interface TodoProgressProps {
-  turns: Turn[];
-  draftTurn: Turn | null;
-}
-
-export function TodoProgress({ turns, draftTurn }: TodoProgressProps) {
+/** 消息流里最新的一版计划：未完成时默认展开，可折叠；不常驻在输入框上方。 */
+export function PlanCard({ todos }: { todos: TodoItem[] }) {
   const { t } = useTranslation("dashboard");
-  const [open, setOpen] = useState(false);
-  const todos = useMemo(() => extractLatestTodos(turns, draftTurn), [turns, draftTurn]);
-
-  if (!todos || todos.length === 0 || todos.every((todo) => todo.status === "completed")) return null;
-
   const done = todos.filter((todo) => todo.status === "completed").length;
+  const finished = done === todos.length;
+  const [open, setOpen] = useState(!finished);
   const current = todos.find((todo) => todo.status === "in_progress");
+  if (todos.length === 0) return null;
 
   return (
-    <div className="shrink-0 border-t border-border px-2 py-1">
+    <div data-testid="agent-plan" className="my-1 rounded-lg border border-border bg-card/60 px-1 py-0.5">
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="w-full justify-start" />}>
           {current ? (
             <span aria-hidden className="size-1.5 shrink-0 animate-breath rounded-full bg-primary" />
+          ) : finished ? (
+            <Check aria-hidden className="text-muted-foreground" />
           ) : (
             <Circle aria-hidden className="text-muted-foreground" />
           )}
+          <span className="shrink-0 font-medium text-foreground">{t("agent_plan_title")}</span>
           <span className="min-w-0 flex-1 truncate text-left font-normal text-subtle-foreground">
-            {current?.activeForm ?? t("task_in_progress_default")}
+            {current?.activeForm ?? (finished ? t("agent_plan_done") : t("task_in_progress_default"))}
           </span>
           <span className="shrink-0 font-normal tabular-nums text-muted-foreground">
             <span className="sr-only">{t("todo_progress_done")}</span>
             {done}/{todos.length}
           </span>
-          {open ? (
-            <ChevronDown aria-hidden data-icon="inline-end" className="text-muted-foreground" />
-          ) : (
-            <ChevronUp aria-hidden data-icon="inline-end" className="text-muted-foreground" />
-          )}
+          <ChevronDown aria-hidden data-icon="inline-end" className="text-muted-foreground transition-transform group-aria-expanded/button:rotate-180" />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div
@@ -74,7 +43,7 @@ export function TodoProgress({ turns, draftTurn }: TodoProgressProps) {
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
             tabIndex={0}
             aria-label={t("todo_list_label")}
-            className="relative max-h-[30cqh] overflow-y-auto rounded-md px-2 py-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="relative max-h-64 overflow-y-auto rounded-md px-2 py-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <ul className="flex flex-col gap-1">
               {todos.map((todo, index) => (

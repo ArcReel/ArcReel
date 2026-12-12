@@ -24,7 +24,11 @@ function createSessionRuntime() {
   return { lifecycle, actions };
 }
 
-export function useAssistantSession(projectName: string | null) {
+export type AssistantSessionApi = ReturnType<typeof useAssistantSession>;
+
+/** selectSession=false：只加载会话列表，打开哪个会话由调用方决定（新工作台以地址为准）。 */
+export function useAssistantSession(projectName: string | null, options: { selectSession?: boolean } = {}) {
+  const selectSession = options.selectSession ?? true;
   const { t } = useTranslation("dashboard");
   const [runtime] = useState(createSessionRuntime);
   const tRef = useRef(t);
@@ -38,8 +42,8 @@ export function useAssistantSession(projectName: string | null) {
       useAssistantStore.getState().setMessagesLoading(false);
       return;
     }
-    return runtime.lifecycle.activateProject(projectName, () => tRef.current);
-  }, [projectName, runtime]);
+    return runtime.lifecycle.activateProject(projectName, () => tRef.current, { selectSession });
+  }, [projectName, runtime, selectSession]);
 
   const pendingResumeSignals = useAssistantStore((s) => s.sessionResumeSignals);
   useEffect(() => {
