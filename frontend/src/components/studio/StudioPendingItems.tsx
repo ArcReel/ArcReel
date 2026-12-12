@@ -124,7 +124,7 @@ export function StudioNextStep() {
   const { location } = useStudio();
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={<Button size="sm" />} data-testid="studio-next-step">
+      <PopoverTrigger render={<Button size="sm" className="hover:bg-primary/90" />} data-testid="studio-next-step">
         {t("studio_next_step")}
         <ArrowRight aria-hidden data-icon="inline-end" />
       </PopoverTrigger>
