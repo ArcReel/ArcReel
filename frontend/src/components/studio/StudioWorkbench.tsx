@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, type CSSProperties } from "react";
-import { Redirect, useLocation, useSearch } from "wouter";
+import { Redirect, useLocation, useRouter } from "wouter";
 import { API } from "@/api";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
@@ -52,7 +52,10 @@ function stageColumns(
 
 export function StudioWorkbench() {
   const [pathname, navigate] = useLocation();
-  const search = useSearch();
+  // useSearch 会先执行 decodeURI，导致资产名里的字面量 %20 又被 URLSearchParams 解成空格。
+  const router = useRouter();
+  const useRawSearch = router.searchHook;
+  const search = useRawSearch(router);
   const location = useMemo(() => parseStudioLocation(pathname, search), [pathname, search]);
   if (!location) return <NotFoundPage />;
   return <StudioProject location={location} navigate={navigate} />;

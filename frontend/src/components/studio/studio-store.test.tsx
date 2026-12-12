@@ -97,11 +97,11 @@ describe("工作台定位", () => {
   });
 
   it("项目根重定向到首集后选中角色，检查器保留造型规范键", () => {
-    const router = renderWorkbench("?asset=" + encodeURIComponent("character:爱丽丝/礼服"));
+    const router = renderWorkbench("?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
     expect(router.history.at(-1)).toContain("/episodes/1/assets?");
     expect(screen.getByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
-    expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服");
+    expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
   });
 
   it("从分镜切到尚未写稿的集，结束加载并提示本集没有脚本", () => {
