@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import type { AttachedImage } from "@/hooks/useImageAttachments";
-import { useAssistantStore } from "@/stores/assistant-store";
+import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
+import { useProjectsStore } from "@/stores/projects-store";
 import type { ApprovalDecision, FocusTarget, ImagePayload } from "@/types";
 import { voidCall } from "@/utils/async";
 import { AgentApprovalCard } from "./AgentApprovalCard";
@@ -24,7 +25,6 @@ export interface AgentConversationProps {
   composerTop?: ReactNode;
   /** 发送前改写正文（附上冻结的对象引用）。 */
   prepareMessage?: (text: string) => string;
-  onDraftChange?: (hasText: boolean) => void;
   /** 审批卡上的对象定位（新工作台用 openFocus，旧工作台不提供）。 */
   onLocate?: (target: FocusTarget) => void;
   /** 发送、回答、审批后通知外壳（旧工作台借此收起会话历史）。 */
@@ -42,12 +42,13 @@ export function AgentConversation({
   readonly = false,
   composerTop,
   prepareMessage,
-  onDraftChange,
   onLocate,
   onActivity,
 }: AgentConversationProps) {
   const { t } = useTranslation(["dashboard", "common"]);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
+  const projectName = useProjectsStore((s) => s.currentProjectName);
+  const draftKey = composerDraftKey(projectName, currentSessionId);
   const sending = useAssistantStore((s) => s.sending);
   const sessionStatus = useAssistantStore((s) => s.sessionStatus);
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
@@ -179,6 +180,7 @@ export function AgentConversation({
         // 只读子会话里收起输入框但保留挂载，返回父会话时草稿还在。
         <div hidden={readonly}>
         <AgentComposer
+          draftKey={draftKey}
           ref={composerRef}
           hidden={Boolean(pendingQuestion || pendingApproval)}
           disabled={inputDisabled}
@@ -188,7 +190,6 @@ export function AgentConversation({
           supportsQueueWithdrawal={supportsQueueWithdrawal}
           placeholder={isRunning ? t("dashboard:generating_queue_hint") : t("dashboard:input_placeholder")}
           top={composerTop}
-          onDraftChange={onDraftChange}
           onSend={handleSend}
           onInterrupt={() => voidCall(api.interrupt())}
           onWithdrawQueued={api.withdrawQueuedMessage}

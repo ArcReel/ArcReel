@@ -48,6 +48,8 @@ interface AssistantState {
   queuedMessages: QueuedMessage[];
 
   input: string;
+  /** 未发送的输入框文字，按项目与会话分开保存；面板关闭或切换会话后回来仍在。 */
+  composerDrafts: Record<string, string>;
   composerAppends: ContentBlock[][];
   sending: boolean;
   interrupting: boolean;
@@ -96,6 +98,7 @@ interface AssistantState {
   removeQueuedMessage: (id: string) => void;
   hasLeftQueue: (id: string) => boolean;
   setInput: (input: string) => void;
+  setComposerDraft: (key: string, text: string) => void;
   appendToComposer: (content: ContentBlock[]) => void;
   takeComposerAppends: () => ContentBlock[][];
   setSending: (sending: boolean) => void;
@@ -126,6 +129,11 @@ interface AssistantState {
   /** 项目事件流报来的会话状态；不认识的会话（别的窗口新建）改为重新拉取列表。 */
   applySessionActivity: (payload: AssistantSessionActivityPayload) => void;
   takeSessionResumeSignals: () => SessionResumeSignal[];
+}
+
+/** 输入框草稿的归属：同一项目里每个会话（新会话为 draft）各有一份。 */
+export function composerDraftKey(project: string | null, sessionId: string | null): string {
+  return `${project ?? ""}:${sessionId ?? "draft"}`;
 }
 
 export const useAssistantStore = create<AssistantState>((set, get) => {
@@ -170,6 +178,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     historySeq: -1,
     queuedMessages: [],
     input: "",
+    composerDrafts: {},
     composerAppends: [],
     sending: false,
     interrupting: false,
@@ -302,6 +311,14 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     },
     hasLeftQueue: (id) => settledQueuedIds.has(id),
     setInput: (input) => set({ input }),
+    setComposerDraft: (key, text) => {
+      const drafts = get().composerDrafts;
+      if ((drafts[key] ?? "") === text) return;
+      const next = { ...drafts };
+      if (text) next[key] = text;
+      else delete next[key];
+      set({ composerDrafts: next });
+    },
     appendToComposer: (content) => set({ composerAppends: [...get().composerAppends, content] }),
     takeComposerAppends: () => {
       const appends = get().composerAppends;

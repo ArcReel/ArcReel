@@ -39,4 +39,4 @@ shadcn 文档与社区示例大多基于 Radix，而本仓库的原语底层采�
 - 新旧工作台共用 [AgentConversation](../../frontend/src/components/copilot/AgentConversation.tsx)（消息流、问卷、审批、输入框），外壳只负责标题、开合与导航。新工作台的会话运行时由壳层挂载一次，经 `useStudioAgent()` 取用，不要在挂载位里再调用 `useAssistantSession`。会话列表只在侧栏；地址的 `?session=&approval=` 是打开哪个会话、定位哪张审批的唯一来源。
 - 计划（TodoWrite）跟随消息流，只渲染最新一版的 [PlanCard](../../frontend/src/components/copilot/PlanCard.tsx)。新工作台的子智能体列在面板顶部，点开后以只读视图替换消息区，输入框隐藏但保持挂载，草稿不丢；子智能体发起的审批仍在父会话处理。
 - 生成类审批的估算请求由服务端随审批下发（`estimate_request`），卡片与付费按钮共用 `generation/estimate`；价格未知照常显示、不阻止批准。卡片上的对象来自这次调用的参数，定位走 `openFocus`，不读取画布当前选中项。
-- 外部预填（`assistant-store.setInput`）只在输入框为空时填入，已有草稿时追加到末尾。新工作台把画布选中项作为草稿引用附在消息末尾：输入框为空时跟随选中项，首次输入时冻结，之后选中项变化只提示并可一键改绑。
+- 外部预填（`assistant-store.setInput`）只在输入框为空时填入，已有草稿时追加到末尾；面板关闭时写入的预填由输入框挂载时接上。未发送的草稿按 `composerDraftKey`（项目 + 会话）存在 `composerDrafts`，输入框按同一 key 重挂，关闭面板或换会话再回来都会还原，不会串到别的会话。新工作台把画布选中项作为草稿引用附在消息末尾：输入框为空时跟随选中项，首次输入时冻结并随草稿按同一 key 保存，之后选中项变化只提示并可一键改绑。
