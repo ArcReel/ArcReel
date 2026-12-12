@@ -48,7 +48,7 @@ from lib.project.asset_derivatives import (
     derivative_table,
     split_derivative_artifact_id,
 )
-from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, resolve_asset_key
+from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, normalize_asset_name
 from lib.project.episode_asset_references import ReferencedAsset, episode_referenced_assets
 from lib.project.project_manager import ProjectManager, find_episode
 from lib.prompts.prompt_builders import build_character_derivative_prompt
@@ -209,23 +209,6 @@ def project_asset_sheet_units(project: Mapping[str, Any], asset_type: str | None
     return units
 
 
-def _resolve_named_unit_id(project: Mapping[str, Any], asset_type: str, name: str) -> str:
-    """把点名的名字解析成规范单元 ID；解析不到时保留原拼写，让结果逐项报告「不存在」。"""
-
-    bucket = project.get(ASSET_SPECS[asset_type].bucket_key)
-    owner_name, separator, derivative_name = name.partition("/")
-    owner_key = resolve_asset_key(bucket, owner_name)
-    if owner_key is None:
-        return asset_unit_id(asset_type, name)
-    if not separator:
-        return asset_unit_id(asset_type, owner_key)
-    table = derivative_table(bucket.get(owner_key) if isinstance(bucket, Mapping) else None)
-    derivative_key = resolve_asset_key(table, derivative_name)
-    if derivative_key is None:
-        return asset_unit_id(asset_type, name)
-    return asset_unit_id(asset_type, derivative_artifact_id(owner_key, derivative_key))
-
-
 def _referenced_unit_ids(referenced: frozenset[ReferencedAsset]) -> frozenset[str]:
     return frozenset(asset_unit_id(item.asset_type, item.name) for item in referenced)
 
@@ -319,9 +302,12 @@ def plan_asset_sheet_batch(
     requested_ids = list(scope.unit_ids) if scope.unit_ids else None
     if scope.names is not None:
         assert scope.asset_type is not None
-        requested_ids = list(
-            dict.fromkeys(_resolve_named_unit_id(project, scope.asset_type, name) for name in scope.names)
-        )
+        requested_ids = [asset_unit_id(scope.asset_type, name) for name in scope.names]
+    if requested_ids is not None:
+        # 点名与审批报价用的 unit_ids 走同一份解析：按 NFC 对到真实落盘的单元（同名多形式后写入的胜出，
+        # 与 resolve_asset_key 一致）；类型前缀与本体/衍生仍逐段区分，对不上的保留原拼写报「不存在」。
+        canonical = {normalize_asset_name(unit.unit_id): unit.unit_id for unit in units}
+        requested_ids = list(dict.fromkeys(canonical.get(normalize_asset_name(uid), uid) for uid in requested_ids))
     selection = select_generation_targets(
         candidates=[unit.candidate for unit in units],
         requested_ids=requested_ids,

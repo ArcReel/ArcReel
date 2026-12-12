@@ -4,6 +4,7 @@
 """
 
 import json
+import unicodedata
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -289,3 +290,23 @@ async def test_asset_type_estimate_stays_within_that_category(board_client, boar
     assert typed["targets"] == [{"unit_id": "character/Alice"}]
     assert typed["estimated_cost"] == {"CNY": pytest.approx(0.2)}
     assert {row["unit_id"] for row in whole["targets"]} == {"character/Alice", "prop/Lamp"}
+
+
+async def test_named_asset_estimate_resolves_unicode_equivalent_names_once(board_client, board_projects):
+    # 存量 key 是 NFD；审批卡按工具点名的 NFC 拼写报价，须对到同一个落盘对象，且等价拼写只算一次。
+    stored = unicodedata.normalize("NFD", "Héro")
+    board_projects.update_project(
+        PROJECT,
+        lambda p: p.update(
+            {"characters": {stored: {"description": "旅人", "derivatives": {"雨夜": {"description": "淋雨"}}}}}
+        ),
+    )
+    typed = unicodedata.normalize("NFC", "Héro")
+    ids = [f"character/{typed}", f"character/{stored}", f"character/{typed}/雨夜", "character/Nobody"]
+    quote = (
+        await board_client.post(f"{BASE}/estimate", json={"scope": "batch", "action": "asset", "unit_ids": ids})
+    ).json()
+    # 衍生与本体同批，依赖批内本体照常报价；不存在的名字仍逐项报出，不会放宽成整批。
+    assert quote["targets"] == [{"unit_id": f"character/{stored}"}, {"unit_id": f"character/{stored}/雨夜"}]
+    assert quote["estimated_cost"] == {"CNY": pytest.approx(0.6)}
+    assert quote["skipped"] == [{"unit_id": "character/Nobody", "reason": "generation_unit_not_found"}]
