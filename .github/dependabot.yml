@@ -1,12 +1,12 @@
 version: 2
 updates:
+  # 应用依赖按锁文件批量升级。常规 PR 上限为 0，安全更新仍按目录分组。
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 10
-    versioning-strategy: lockfile-only
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -16,124 +16,18 @@ updates:
       - "python:uv"
     commit-message:
       prefix: "chore(deps)"
-    # pydantic 精确锁定 pydantic-core 的版本，pydantic-core 只能随 pydantic 一起升级；
-    # 单独升级 pydantic-core 会把 pydantic 拉到与之配套的预发布版。只忽略版本更新：
-    # 不带 update-types 的 ignore 会连安全更新一起屏蔽。
-    ignore:
-      - dependency-name: "pydantic-core"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"
-          - "version-update:semver-patch"
-      - dependency-name: "packaging"
-        versions: [">=26"]
     groups:
-      fastapi-stack:
-        patterns:
-          - "fastapi"
-          - "starlette"
-          - "uvicorn"
-          - "pydantic*"
-          - "python-multipart"
-          - "python-dotenv"
-        update-types:
-          - "minor"
-          - "patch"
-      database:
-        patterns:
-          - "sqlalchemy*"
-          - "aiosqlite"
-          - "asyncpg"
-          - "alembic"
-        update-types:
-          - "minor"
-          - "patch"
-      ai-sdks:
-        patterns:
-          - "anthropic"
-          - "grpcio"
-          - "mcp"
-          - "google-genai"
-          - "openai"
-          - "xai-sdk"
-        update-types:
-          - "minor"
-          - "patch"
-      auth:
-        patterns:
-          - "pyjwt"
-          - "pwdlib*"
-          - "cryptography"
-        update-types:
-          - "minor"
-          - "patch"
-      media:
-        patterns:
-          - "Pillow"
-          - "numpy"
-          - "pyjianyingdraft"
-          - "imageio-ffmpeg"
-        update-types:
-          - "minor"
-          - "patch"
-      document-parsing:
-        patterns:
-          - "pdf-oxide"
-          - "mammoth"
-          - "docx2txt"
-          - "beautifulsoup4"
-          - "lxml"
-          - "charset-normalizer"
-        update-types:
-          - "minor"
-          - "patch"
-      backend-core:
-        patterns:
-          - "Jinja2"
-          - "PyYAML"
-          - "boto3"
-          - "botocore"
-          - "httpx2"
-          - "jsonpath-rfc9535"
-          - "jsonschema"
-          - "packaging"
-          - "portalocker"
-          - "socksio"
-        update-types:
-          - "minor"
-          - "patch"
-      dev-dependencies:
-        patterns:
-          - "anyio"
-          - "pytest*"
-          - "coverage"
-          - "hypothesis"
-          - "ruff"
-          - "basedpyright"
-          - "deptry"
-          - "psutil"
-          - "pre-commit"
-          - "python-docx"
-          - "import-linter"
-          - "blockbuster"
-          - "time-machine"
-        update-types:
-          - "minor"
-          - "patch"
-      all-other:
+      backend-security:
+        applies-to: security-updates
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 10
-    versioning-strategy: increase-if-necessary
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -143,124 +37,18 @@ updates:
       - "javascript"
     commit-message:
       prefix: "chore(deps)"
-    ignore:
-      - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "typescript"
-        versions: [">=7"]
     groups:
-      react:
-        patterns:
-          - "react"
-          - "react-dom"
-          - "@types/react"
-          - "@types/react-dom"
-        update-types:
-          - "minor"
-          - "patch"
-      i18n:
-        patterns:
-          - "i18next"
-          - "i18next-*"
-          - "react-i18next"
-        update-types:
-          - "minor"
-          - "patch"
-      ui-libs:
-        patterns:
-          - "lucide-react"
-          - "@lobehub/*"
-          - "@dnd-kit/*"
-          - "cmdk"
-          - "recharts"
-          - "react-resizable-panels"
-          - "streamdown"
-          - "driver.js"
-          - "@fontsource/*"
-          - "@fontsource-variable/*"
-        update-types:
-          - "minor"
-          - "patch"
-      shadcn-stack:
-        patterns:
-          - "@base-ui/react"
-          - "@shadcn/react"
-          - "shadcn"
-          - "cn"
-          - "class-variance-authority"
-          - "tw-animate-css"
-        update-types:
-          - "minor"
-          - "patch"
-      vite-tailwind:
-        patterns:
-          - "vite"
-          - "@vitejs/*"
-          - "tailwindcss"
-          - "@tailwindcss/*"
-        update-types:
-          - "minor"
-          - "patch"
-      testing:
-        patterns:
-          - "fast-check"
-          - "vitest"
-          - "@vitest/*"
-          - "@testing-library/*"
-          - "jsdom"
-        update-types:
-          - "minor"
-          - "patch"
-      # @playwright/test 升级时，.github/workflows/test.yml 中 frontend-e2e 的镜像版本要在同一 PR 里改成一致，
-      # 否则 CI 找不到浏览器。
-      e2e:
-        patterns:
-          - "@playwright/test"
-          - "@axe-core/*"
-          - "@types/node"
-        update-types:
-          - "minor"
-          - "patch"
-      eslint-stack:
-        patterns:
-          - "eslint"
-          - "eslint-*"
-          - "@eslint/*"
-          - "typescript-eslint"
-          - "globals"
-          - "@shadcn/lint"
-        update-types:
-          - "minor"
-          - "patch"
-      app-core:
-        patterns:
-          - "wouter"
-          - "zustand"
-          - "eventsource-parser"
-        update-types:
-          - "minor"
-          - "patch"
-      dev-dependencies:
-        dependency-type: "development"
+      frontend-security:
+        applies-to: security-updates
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
-      all-other:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "npm"
     directory: "/website"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
-    versioning-strategy: increase-if-necessary
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 7
       semver-major-days: 14
@@ -270,41 +58,11 @@ updates:
       - "javascript"
     commit-message:
       prefix: "chore(deps)"
-    # website 的 typescript 上限是 6.x：website/tsconfig.json 继承 @docusaurus/tsconfig，
-    # 后者在 compilerOptions 里设置 baseUrl —— 该选项在 TypeScript 6 被标记弃用
-    # （tsconfig.json 以 ignoreDeprecations: "6.0" 显式豁免），在 TypeScript 7 已移除，
-    # 加载即报 TS5102，无豁免手段。解锁条件：@docusaurus/tsconfig 去掉 baseUrl。
-    ignore:
-      - dependency-name: "typescript"
-        versions: [">=7"]
     groups:
-      docusaurus:
-        patterns:
-          - "@docusaurus/*"
-          - "@easyops-cn/docusaurus-search-local"
-        update-types:
-          - "minor"
-          - "patch"
-      react:
-        patterns:
-          - "react"
-          - "react-dom"
-        update-types:
-          - "minor"
-          - "patch"
-      dev-dependencies:
-        dependency-type: "development"
+      website-security:
+        applies-to: security-updates
         patterns:
           - "*"
-        update-types:
-          - "minor"
-          - "patch"
-      all-other:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
 
   - package-ecosystem: "github-actions"
     directory: "/"
