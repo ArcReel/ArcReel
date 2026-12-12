@@ -503,8 +503,7 @@ class ProjectEventService:
                         channel.defer_batch(batch)
                     return
 
-                channel.input_stamp = stamp
-                self._apply_scan_result(project_name, channel, snapshot, covered_sources, batch=batch)
+                await self._apply_scan_result(project_name, channel, stamp, snapshot, covered_sources, batch=batch)
         finally:
             channel.inflight_batches.remove(batch)
 
@@ -669,8 +668,7 @@ class ProjectEventService:
                             channel.pending_sources |= covered_sources
                             raise
                         if snapshot is not None:
-                            channel.input_stamp = stamp
-                            self._apply_scan_result(project_name, channel, snapshot, covered_sources)
+                            await self._apply_scan_result(project_name, channel, stamp, snapshot, covered_sources)
                 except asyncio.CancelledError:
                     raise
                 except FileNotFoundError:
@@ -694,16 +692,23 @@ class ProjectEventService:
         except asyncio.CancelledError:
             raise
 
-    def _apply_scan_result(
+    async def _apply_scan_result(
         self,
         project_name: str,
         channel: _ProjectChannel,
+        stamp: ProjectInputStamp,
         snapshot: ProjectSnapshot,
         covered_sources: set[ProjectChangeSource],
         *,
         batch: _ExplicitBatch | None = None,
     ) -> None:
         """在事件循环线程中更新基线，先交付显式批次，再补扫未覆盖的变更。"""
+        # 线程池可能在 to_thread 让出执行权前就完成读盘。持有重建锁让已排队的
+        # call_soon_threadsafe 回调先登记在途批次，避免扫描抢先广播同一变更。
+        await asyncio.sleep(0)
+        if self._channels.get(project_name) is not channel or not channel.sse.has_subscribers:
+            return
+        channel.input_stamp = stamp
         previous = channel.snapshot
         channel.snapshot = snapshot
         batches, channel.deferred_batches = channel.deferred_batches, []
