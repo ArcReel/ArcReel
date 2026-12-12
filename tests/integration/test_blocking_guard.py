@@ -162,8 +162,11 @@ async def read(path: str) -> dict:
 _PROBE = """
 import asyncio
 
+import linecache
+import os
 import sys
 import threading
+import time
 
 from fastapi.testclient import TestClient
 
@@ -293,27 +296,33 @@ async def test_lock_deep_in_third_party_code():
     await samples.acquire_via_vendor(_held_lock(), 8)
 
 
-async def test_coverage_data_lock():
+async def _assert_coverage_data_lock(core):
     import coverage
 
-    # 另一个线程持有 coverage 的数据锁时，事件循环线程进入被测协程，tracer 在 lock_data 里等这把锁；
-    # 释放线程看到它停在 lock_data 里才放锁。
+    # 释放线程在 blockbuster 的 wrapper 执行到原始 acquire 时才放锁，
+    # 此时护栏已经检查过这把正被占用的锁。wrapper 的源码变更时，探针会有界失败。
     loop_thread = threading.get_ident()
     waited = threading.Event()
     done = threading.Event()
 
     def release_once_waiting(data_lock):
-        while not done.is_set():
+        deadline = time.monotonic() + 5
+        while not done.is_set() and time.monotonic() < deadline:
             frame = sys._current_frames().get(loop_thread)
-            while frame is not None and frame.f_code.co_name != "lock_data":
-                frame = frame.f_back
-            if frame is not None:
+            if (
+                frame is not None
+                and frame.f_code.co_filename.replace(os.sep, "/").endswith("blockbuster/blockbuster.py")
+                and frame.f_code.co_name == "wrapper"
+                and frame.f_locals.get("args", ())[:1] == (data_lock,)
+                and linecache.getline(frame.f_code.co_filename, frame.f_lineno).strip() == "return func(*args, **kwargs)"
+            ):
                 waited.set()
                 break
             done.wait(0.001)
         data_lock.release()
 
     cov = coverage.Coverage(data_file=None, concurrency=["thread"], include=["*/blocking_samples.py"])
+    cov.set_option("run:core", core)
     cov.start()
     try:
         data_lock = cov._collector.data_lock
@@ -326,6 +335,18 @@ async def test_coverage_data_lock():
     finally:
         cov.stop()
     assert waited.is_set()
+
+
+async def test_coverage_sysmon_data_lock():
+    await _assert_coverage_data_lock("sysmon")
+
+
+async def test_coverage_ctrace_data_lock():
+    await _assert_coverage_data_lock("ctrace")
+
+
+async def test_coverage_pytrace_data_lock():
+    await _assert_coverage_data_lock("pytrace")
 """
 
 
@@ -406,7 +427,9 @@ def test_httpx2_linux_default_ssl_context_is_not_charged_to_the_caller(probe_run
 
 
 def test_coverage_waiting_for_its_own_data_lock_is_not_charged_to_the_measured_code(probe_run):
-    assert _outcomes(probe_run.stdout)["test_coverage_data_lock"] == "PASSED", probe_run.stdout
+    outcomes = _outcomes(probe_run.stdout)
+    for core in ("sysmon", "ctrace", "pytrace"):
+        assert outcomes[f"test_coverage_{core}_data_lock"] == "PASSED", probe_run.stdout
 
 
 def test_bounded_per_argument_cache_is_still_checked(probe_run):
