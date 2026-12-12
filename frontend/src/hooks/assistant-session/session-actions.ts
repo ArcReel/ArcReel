@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import { AgentFailureError, API } from "@/api";
 import type { AttachedImage } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
+import { hasActiveQueuedMessages } from "@/stores/assistant-store";
 import type {
   AgentSessionConfigPatch,
   ApprovalDecision,
@@ -429,7 +430,7 @@ export function createAssistantSessionActions(deps: {
       state.switchingConfig ||
       state.sending ||
       state.sessionStatus === "running" ||
-      state.queuedMessages.length > 0 ||
+      hasActiveQueuedMessages(state) ||
       state.pendingQuestion !== null ||
       state.pendingApprovals.length > 0
     ) {

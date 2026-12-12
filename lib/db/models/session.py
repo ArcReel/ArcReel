@@ -1,6 +1,6 @@
 """Agent session ORM model."""
 
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
@@ -59,8 +59,7 @@ class SessionInput(Base):
     entry: Mapped[dict[str, Any]] = mapped_column(JSON)
     position: Mapped[int] = mapped_column(Integer)
     revision: Mapped[int] = mapped_column(Integer, default=0)
-    state: Mapped[str] = mapped_column(String, default="queued")
+    state: Mapped[Literal["queued", "delivering", "accepted", "unknown"]] = mapped_column(String, default="queued")
     command_id: Mapped[str | None] = mapped_column(String)
-    batch_id: Mapped[str | None] = mapped_column(String)
 
     __table_args__ = (UniqueConstraint("session_id", "client_key", name="uq_session_input_key"),)

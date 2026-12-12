@@ -126,6 +126,10 @@ interface AssistantState {
   takeSessionResumeSignals: () => SessionResumeSignal[];
 }
 
+export function hasActiveQueuedMessages(state: AssistantState): boolean {
+  return state.queuedMessages.some((message) => message.state !== "unknown");
+}
+
 /** 输入框草稿的归属：同一项目里每个会话（新会话为 draft）各有一份。 */
 export function composerDraftKey(project: string | null, sessionId: string | null): string {
   return `${project ?? ""}:${sessionId ?? "draft"}`;

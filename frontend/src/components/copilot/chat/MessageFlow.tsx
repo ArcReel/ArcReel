@@ -12,7 +12,7 @@ import {
   MessageScrollerViewport,
   useMessageScroller,
 } from "@/components/ui/message-scroller";
-import { useAssistantStore } from "@/stores/assistant-store";
+import { hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import { AgentFailureCard } from "./AgentFailureCard";
 import { ArrivedFailuresContext } from "./arrived-failures";
 import { buildDisplayItems } from "./display-items";
@@ -50,7 +50,7 @@ function MessageFlowBody({ ref, onSubmitEdit, onRetryStartup }: MessageFlowProps
   const setEditingTurnUuid = useAssistantStore((s) => s.setEditingTurnUuid);
   const sending = useAssistantStore((s) => s.sending);
   const hasPendingQuestion = useAssistantStore((s) => Boolean(s.pendingQuestion));
-  const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.some((item) => item.state !== "unknown"));
+  const hasQueuedMessages = useAssistantStore(hasActiveQueuedMessages);
   const startupFailure = useAssistantStore((s) => s.startupFailure);
   const entries = useAssistantStore((s) => s.entries);
   const historySeq = useAssistantStore((s) => s.historySeq);

@@ -377,6 +377,31 @@ async def test_receipt_committed_after_reconcile_read_wins(runtime):
         assert (await WakeupDeliveryRepository(db).get(delivery_id)).status == "acknowledged"
 
 
+async def test_unknown_delivery_remains_visible_without_blocking_later_turns(runtime):
+    driver, _, service, _ = runtime
+    turns = asyncio.Queue()
+    driver.turn_handler = turns.put
+    manager = service.session_manager
+    async with asyncio.timeout(5):
+        sid = (await service.send_or_create("demo", "first"))["session_id"]
+        await turns.get()
+        driver.accept_inputs = False
+        queued = await service.send_or_create("demo", "uncertain", session_id=sid)
+        await service.send_queued_message_now("demo", sid, queued["queued_message"]["id"])
+        await manager.close_session(sid)
+        driver.accept_inputs = True
+        [unknown] = await manager.get_queued_messages_snapshot(sid)
+        assert unknown["state"] == "unknown"
+        await service.update_session_config("demo", sid, model_provided=True, model="claude-opus-4-6")
+        assert (await service.send_or_create("demo", "follow", session_id=sid))["status"] == "accepted"
+        follow = await turns.get()
+        assert (await service.send_or_create("demo", "next", session_id=sid))["status"] == "queued"
+        for state in ("running", "idle"):
+            follow.emit({"type": "system", "subtype": "session_state_changed", "state": state})
+        assert (await turns.get()).content == "next"
+        assert [msg["content"] for msg in follow.handle.sent_messages] == ["follow", "next"]
+
+
 @pytest.mark.parametrize("lost", ["dropped", "exit"])
 async def test_lost_wakeup_schedules_passive_presentation(runtime, lost):
     driver, factory, service, _ = runtime
