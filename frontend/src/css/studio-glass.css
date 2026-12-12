@@ -251,6 +251,39 @@ html[data-studio-glass] body {
     box-shadow: inset 0 1px 0 rgb(255 255 255 / .20), inset 0 0 0 1px rgb(255 255 255 / .08), 0 6px 18px -6px rgb(0 0 0 / .5);
 }
 
+/* ---------- 控制层浮层：Popover、下拉菜单、Select、Combobox 在作用域内用 Liquid Glass ----------
+   只覆盖控制层浮层；Dialog、Sheet、AlertDialog 等内容层保持实体。浮层正文可滚动，不加随内容滚动的高光伪元素。 */
+html[data-studio-glass] :is(
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="combobox-content"]
+) {
+    --muted-foreground: var(--sg-glass-ink-2);
+    color: var(--sg-ink);
+    background: var(--sg-glass-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(1.9);
+    backdrop-filter: blur(22px) saturate(1.9);
+    box-shadow: 0 0 0 1px var(--sg-glass-edge), var(--sg-glass-shadow);
+}
+html[data-studio-glass][data-sg-transparency="reduce"] :is(
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="combobox-content"]
+) {
+    background: var(--sg-glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html[data-studio-glass] :is([data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="select-content"], [data-slot="combobox-content"]) {
+        background: var(--sg-glass-solid);
+    }
+}
+
 /* ---------- 减少透明度：玻璃退为实体 ---------- */
 html[data-studio-glass][data-sg-transparency="reduce"] .glass-surface {
     background: var(--sg-glass-solid);

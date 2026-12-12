@@ -1,0 +1,46 @@
+import { createContext, useContext } from "react";
+import { useProjectsStore } from "@/stores/projects-store";
+import type { FocusTarget, ProjectData } from "@/types";
+import type { StudioLayoutPlan } from "./layout/plan-layout";
+import type { StudioLocation } from "./studio-location";
+
+/**
+ * 新工作台对各挂载位（阶段、检查器、素材库、Agent 面板、项目设置、任务）暴露的唯一上下文。
+ *
+ * - location：当前地址解析出的位置；改位置一律经 go()，地址是唯一来源。
+ * - layout：本帧的列宽方案（先计算再绘制），挂载内容按 layout 的宽度与形态排版，不自行测量视口。
+ * - openFocus()：用户明确点击通知、下一步、待处理项或 Agent 卡片时调用；压入返回点后跳到目标。
+ *   后台刷新与 SSE 不得调用（不切走当前视图）。
+ * - returnToOrigin()：回到最近一次 openFocus 之前的位置，并恢复登记的视图状态与滚动位置。
+ */
+export interface StudioContextValue {
+  location: StudioLocation;
+  layout: StudioLayoutPlan;
+  go: (next: StudioLocation, options?: { replace?: boolean }) => void;
+  openFocus: (target: FocusTarget) => void;
+  canReturn: boolean;
+  returnToOrigin: () => void;
+  dismissReturn: () => void;
+}
+
+export const StudioContext = createContext<StudioContextValue | null>(null);
+
+export function useStudio(): StudioContextValue {
+  const value = useContext(StudioContext);
+  if (!value) throw new Error("useStudio 只能在新工作台内使用");
+  return value;
+}
+
+/** 各阶段声明自己的列需求，列宽规划据此决定是否给检查器、素材库留列。 */
+export const STUDIO_STAGE_COLUMNS = {
+  script: { inspector: "always", bin: false },
+  assets: { inspector: "selection", bin: false },
+  shots: { inspector: "always", bin: false },
+  edit: { inspector: "always", bin: true },
+} as const satisfies Record<StudioLocation["stage"], { inspector: "always" | "selection"; bin: boolean }>;
+
+/** 当前项目的广度投影（`/workspace`）；未加载或属于其他项目时为 null。 */
+export function useStudioProject(): ProjectData | null {
+  const { location } = useStudio();
+  return useProjectsStore((s) => (s.currentProjectName === location.project ? s.currentProjectData : null));
+}

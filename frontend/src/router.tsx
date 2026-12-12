@@ -1,7 +1,6 @@
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { Route, Switch, Redirect, useLocation, useParams } from "wouter";
-import { useTranslation } from "react-i18next";
 import { StudioLayout } from "@/components/layout";
 import { StudioCanvasRouter } from "@/components/canvas/StudioCanvasRouter";
 import { ProjectsPage } from "@/components/pages/ProjectsPage";
@@ -12,31 +11,18 @@ import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTrackReturnTo } from "@/components/shared/page-shell/return-to";
-import {
-  buildDemoProjectData,
-  buildDemoScripts,
-  DEMO_PROJECT_NAME,
-  isDemoProject,
-} from "@/onboarding/demo-project";
-import { setApiReadOnly } from "@/api";
-import {
-  shouldLoadEpisodeScript,
-  normalizeScriptFile,
-  useProjectsStore,
-} from "@/stores/projects-store";
-import { useAppStore } from "@/stores/app-store";
-import { useAssistantStore } from "@/stores/assistant-store";
+import { DEMO_PROJECT_NAME, isDemoProject } from "@/onboarding/demo-project";
+import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
 import { useAuthStore } from "@/stores/auth-store";
-import { useCostStore } from "@/stores/cost-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useOnboardingStore } from "@/stores/onboarding-store";
-import { errMsg } from "@/utils/async";
 import { lazyNamed } from "@/utils/lazy-component";
 import {
   ROUTE_APP,
   ROUTE_APP_ASSETS,
   ROUTE_APP_PROJECTS,
   ROUTE_APP_SETTINGS,
+  ROUTE_APP_STUDIO,
   ROUTE_APP_STUDIO_GLASS,
   WORKSPACE_ROUTE_FILES,
   WORKSPACE_ROUTE_SETTINGS,
@@ -53,6 +39,8 @@ const StudioGlassPreviewPage = lazyNamed(
   () => import("@/components/pages/StudioGlassPreviewPage"),
   "StudioGlassPreviewPage",
 );
+const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
+const StudioWorkbench = lazyNamed(() => import("@/components/studio/StudioWorkbench"), "StudioWorkbench");
 const AssetLibraryPage = lazyNamed(() => import("@/components/pages/AssetLibraryPage"), "AssetLibraryPage");
 const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
 
@@ -136,104 +124,7 @@ function StudioWorkspace() {
   const params = useParams<{ projectName: string }>();
   const projectName = params.projectName ?? null;
   const [location] = useLocation();
-  const routeEpisode = parseWorkspaceEpisode(location);
-  const isOverviewRoute = location === "/";
-  const { setCurrentProject, setProjectDetailLoading } = useProjectsStore();
-  const currentProjectData = useProjectsStore((s) => s.currentProjectName === projectName ? s.currentProjectData : null);
-  const retryEpisodeProjection = useProjectsStore((s) => s.currentProjectName === projectName && s.currentProjectData !== null && !s.currentProjectData.status && !s.projectDetailLoading);
-  const { t } = useTranslation("onboarding");
-  const tRef = useRef(t);
-  useEffect(() => {
-    tRef.current = t;
-  }, [t]);
-
-  useEffect(() => {
-    if (!projectName) return;
-
-    const assistantState = useAssistantStore.getState();
-    assistantState.setSessions([]);
-    assistantState.setCurrentSessionId(null);
-    assistantState.resetTimeline();
-    assistantState.setSessionStatus(null);
-    assistantState.setIsDraftSession(false);
-
-    if (isDemoProject(projectName)) {
-      setApiReadOnly(true);
-      setProjectDetailLoading(false);
-      return () => {
-        setApiReadOnly(false);
-        setCurrentProject(null, null);
-      };
-    }
-
-    let disposed = false;
-    setApiReadOnly(false);
-    setProjectDetailLoading(true);
-    setCurrentProject(projectName, null);
-    void useProjectsStore
-      .getState()
-      .refreshProject(projectName, {
-        onError: (err) =>
-          useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(err) }), "error"),
-      })
-      .then(() => {
-        if (!disposed) setProjectDetailLoading(false);
-      });
-
-    return () => {
-      disposed = true;
-      useCostStore.getState().clear();
-      setCurrentProject(null, null);
-    };
-  }, [projectName, setCurrentProject, setProjectDetailLoading]);
-
-  useEffect(() => {
-    if (!projectName || isDemoProject(projectName)) return;
-    const store = useProjectsStore.getState();
-    if (routeEpisode === null) {
-      if (store.activeEpisodeScript.episode !== null || Object.keys(store.currentScripts).length > 0) {
-        store.clearActiveEpisodeScript();
-      }
-      if (isOverviewRoute && !currentProjectData && store.projectDetailLoading) {
-        void store.hydrateOverviewWorkspace(projectName);
-        return () => useProjectsStore.getState().cancelWorkspacePreviewHydration();
-      }
-      return;
-    }
-    if (!currentProjectData) {
-      void store.loadEpisodeScript(projectName, routeEpisode, `episode_${routeEpisode}.json`, {
-        speculative: true,
-      });
-    }
-    const epMeta = currentProjectData?.episodes.find((entry) => entry.episode === routeEpisode);
-    if (!currentProjectData || (!currentProjectData.status && epMeta && epMeta.script_status === undefined)) {
-      void store.hydrateEpisodeWorkspace(projectName, routeEpisode, {
-        onError: (error) =>
-          useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(error) }), "error"),
-      });
-      return () => useProjectsStore.getState().cancelWorkspacePreviewHydration();
-    }
-    const boundFile = normalizeScriptFile(epMeta?.script_file);
-    if (!epMeta || !shouldLoadEpisodeScript(epMeta) || !boundFile) {
-      if (
-        store.activeEpisodeScript.episode !== routeEpisode ||
-        store.activeEpisodeScript.status !== "missing" ||
-        Object.keys(store.currentScripts).length > 0
-      ) {
-        store.clearActiveEpisodeScript();
-      }
-      return;
-    }
-    void store.loadEpisodeScript(projectName, routeEpisode, boundFile, {
-      onError: (err) =>
-        useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(err) }), "error"),
-    });
-  }, [projectName, routeEpisode, isOverviewRoute, currentProjectData, retryEpisodeProjection]);
-
-  useEffect(() => {
-    if (!projectName || !isDemoProject(projectName)) return;
-    setCurrentProject(projectName, buildDemoProjectData(t), buildDemoScripts(t));
-  }, [projectName, setCurrentProject, t]);
+  useWorkspaceProjection(projectName, parseWorkspaceEpisode(location), location === "/");
 
   return (
     <StudioLayout>
@@ -285,6 +176,19 @@ export function AppRoutes() {
           <Route path={ROUTE_APP_STUDIO_GLASS}>
             <AuthGuard>
               <StudioGlassPreviewPage />
+            </AuthGuard>
+          </Route>
+
+          {/* 新工作台（Studio Glass）：与旧工作台并存，H2（#4517）切换为默认入口。 */}
+          <Route path={ROUTE_APP_STUDIO}>
+            <AuthGuard>
+              <StudioLobby />
+            </AuthGuard>
+          </Route>
+
+          <Route path={`${ROUTE_APP_STUDIO}/:projectName/*?`}>
+            <AuthGuard>
+              <StudioWorkbench />
             </AuthGuard>
           </Route>
 

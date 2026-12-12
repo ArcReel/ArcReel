@@ -1,0 +1,260 @@
+import type { Locator, Page } from "@playwright/test";
+import { recordedDemoEpisode, recordedDemoScript, workspaceOverride } from "../support/workspace-override.ts";
+import { FIXED_NOW, RECORDED_ACCESS_TOKEN } from "../support/recorded.ts";
+import { regionContractTag, regionSpecTier } from "../support/region-triage.ts";
+import { box, viewport, waitForEntrance } from "../support/region-helpers.ts";
+import { expect, expectReachableLayout, test, type ApiOverrides } from "../support/test.ts";
+import { VIEWPORT_CONTRACT_TAG } from "../support/viewports.ts";
+
+// 新工作台（Studio Glass）壳层：布局矩阵、让位顺序与两个断点、切集只加载本集投影。
+const TAGS = [VIEWPORT_CONTRACT_TAG, regionContractTag(regionSpecTier("studio-workbench.spec.ts"))];
+const LONG_TITLE = "雨夜里的旧城茶馆与修表匠的约定，巡夜人提着灯从箭楼下走过";
+const EPISODE_COUNT = 24;
+
+function episodeScript(episode: number) {
+  const base = recordedDemoScript().script;
+  return {
+    ...base,
+    episode,
+    title: `第 ${episode} 集`,
+    segments: Array.from({ length: 6 }, (_, i) => ({
+      segment_id: `E${episode}S0${i + 1}`,
+      novel_text: `第 ${episode} 集第 ${i + 1} 镜：茶馆的伙计把最后一张条凳搬进门里，听见远处传来三声更鼓。`,
+    })),
+  };
+}
+
+const firstEpisode = recordedDemoEpisode();
+const SESSIONS = [
+  { id: "s-run", title: "补齐第 1 集分镜图并检查人物造型是否一致", status: "running" },
+  { id: "s-err", title: "拆分第 2 集", status: "error" },
+  { id: "s-done", title: "查看袖口细节", status: "completed" },
+].map((session) => ({ ...session, project_name: "demo", created_at: FIXED_NOW, updated_at: FIXED_NOW }));
+
+const API: ApiOverrides = {
+  "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
+  "GET /api/v1/projects/demo/assistant/sessions": { status: 200, body: { sessions: SESSIONS } },
+  ...workspaceOverride(
+    {
+      episodes: Array.from({ length: EPISODE_COUNT }, (_, i) => ({
+        ...firstEpisode,
+        episode: i + 1,
+        title: `${LONG_TITLE}（${i + 1}）`,
+        script_file: `scripts/episode_${i + 1}.json`,
+      })),
+    },
+    {
+      scripts: Object.fromEntries(
+        Array.from({ length: EPISODE_COUNT }, (_, i) => [`scripts/episode_${i + 1}.json`, episodeScript(i + 1)]),
+      ),
+    },
+  ),
+};
+
+const shell = (page: Page) => page.getByTestId("studio-shell");
+const stage = (page: Page) => page.getByTestId("studio-stage");
+
+async function open(page: Page, api: { override(entries: ApiOverrides): void }, path: string, scheme: "light" | "dark") {
+  api.override(API);
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.addInitScript((token) => localStorage.setItem("arcreel_auth_token", token), RECORDED_ACCESS_TOKEN);
+  await page.goto(path);
+  await expect(page.getByTestId("studio-stage")).toBeVisible();
+  await waitForEntrance(page.locator("body"));
+}
+
+/** 文本被挤成一字一行（竖排断字）：同一文本节点占两行以上，且每行宽度不到两个半字。 */
+function findVerticalText() {
+  const broken: string[] = [];
+  const root = document.querySelector('[data-testid="studio-shell"]');
+  if (!root) return ["<no shell>"];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const text = (node.textContent ?? "").trim();
+    const parent = node.parentElement;
+    if ([...text].length < 2 || !parent || parent.closest(".sr-only") || !parent.checkVisibility()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0);
+    if (rects.length === 0) continue;
+    const fontSize = parseFloat(getComputedStyle(parent).fontSize);
+    const lines = new Set(rects.map((rect) => Math.round(rect.top))).size;
+    if (lines >= 2 && Math.max(...rects.map((rect) => rect.width)) < fontSize * 2.5) broken.push(text.slice(0, 24));
+  }
+  return broken;
+}
+
+/** 关键按钮的中心点必须能被真实点中（没有被其他层盖住）。 */
+async function expectHittable(page: Page, locator: Locator) {
+  await locator.scrollIntoViewIfNeeded();
+  const rect = await box(locator);
+  const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  const hit = await locator.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), point);
+  expect(hit, `中心点被遮挡：${await locator.evaluate((el) => el.outerHTML.slice(0, 120))}`).toBe(true);
+  return point;
+}
+
+async function expectShellInvariants(page: Page) {
+  await expectReachableLayout(page);
+  const stageMin = Number(await shell(page).getAttribute("data-stage-min"));
+  expect((await box(stage(page))).width).toBeGreaterThanOrEqual(stageMin);
+  expect(await page.evaluate(findVerticalText)).toEqual([]);
+  const keys = [
+    page.getByRole("button", { name: /^(收起侧栏|展开侧栏)$/ }),
+    page.getByRole("button", { name: /^第 1 集/ }),
+    page.getByRole("button", { name: "任务" }),
+    page.getByRole("button", { name: "项目设置" }),
+    page.getByTestId("studio-account"),
+    page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "脚本" }),
+    page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "剪辑" }),
+  ];
+  for (const key of keys) await expectHittable(page, key);
+}
+
+type Yield = { sidebar: string; agent: string; inspector: string; bin?: string; steps: string };
+
+// 分镜（9:16）与剪辑，Agent 打开。期望值即 Spec 的让位顺序：侧栏 → 检查器 → Agent → 素材库 → <1280 检查器抽屉。
+const SHOTS_YIELD: Record<number, Yield> = {
+  2560: { sidebar: "full", agent: "pref", inspector: "pref", steps: "" },
+  1920: { sidebar: "full", agent: "pref", inspector: "pref", steps: "" },
+  1440: { sidebar: "full", agent: "pref", inspector: "pref", steps: "" },
+  1280: { sidebar: "rail", agent: "pref", inspector: "pref", steps: "sidebar-rail" },
+  1180: { sidebar: "rail", agent: "min", inspector: "min", steps: "sidebar-rail inspector-min agent-min" },
+};
+const EDIT_YIELD: Record<number, Yield> = {
+  2560: { sidebar: "full", agent: "pref", inspector: "pref", bin: "full", steps: "" },
+  1920: { sidebar: "full", agent: "pref", inspector: "pref", bin: "full", steps: "" },
+  1440: { sidebar: "rail", agent: "pref", inspector: "min", bin: "full", steps: "sidebar-rail inspector-min" },
+  1280: { sidebar: "rail", agent: "min", inspector: "min", bin: "narrow", steps: "sidebar-rail inspector-min agent-min bin-narrow" },
+  1180: {
+    sidebar: "rail",
+    agent: "min",
+    inspector: "drawer",
+    bin: "narrow",
+    steps: "sidebar-rail inspector-min agent-min bin-narrow inspector-drawer",
+  },
+};
+
+async function expectYield(page: Page, expected: Yield) {
+  await expect(shell(page)).toHaveAttribute("data-sidebar", expected.sidebar);
+  await expect(shell(page)).toHaveAttribute("data-agent", expected.agent);
+  await expect(shell(page)).toHaveAttribute("data-inspector", expected.inspector);
+  if (expected.bin) await expect(shell(page)).toHaveAttribute("data-bin", expected.bin);
+  await expect(shell(page)).toHaveAttribute("data-steps", expected.steps);
+}
+
+test.describe("新工作台布局矩阵", () => {
+  for (const width of [1180, 1280, 1440, 1920, 2560]) {
+    for (const scheme of ["light", "dark"] as const) {
+      test.describe(`${width}x900 ${scheme}`, () => {
+        test.use({ viewport: { width, height: 900 } });
+
+        test("分镜 + Agent：让位顺序、舞台下限、无竖排断字、关键按钮可点中", { tag: TAGS }, async ({ page, api }) => {
+          await open(page, api, "/app/studio/demo/episodes/1/shots?session=s-run", scheme);
+          await expectYield(page, SHOTS_YIELD[width]);
+          await expect(page.getByTestId("studio-agent")).toBeVisible();
+          await expectShellInvariants(page);
+          await expectHittable(page, page.getByRole("button", { name: "关闭 Agent 面板" }));
+
+          // 真实鼠标切到资产阶段：资产未选中时没有检查器，舞台变宽
+          const assetsTab = page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "资产" });
+          const point = await expectHittable(page, assetsTab);
+          await page.mouse.click(point.x, point.y);
+          await expect(page).toHaveURL(/\/episodes\/1\/assets\?session=s-run$/);
+          await expect(shell(page)).toHaveAttribute("data-inspector", "off");
+        });
+
+        test("剪辑 + Agent：素材库让位与 1280 断点下的推开式抽屉", { tag: TAGS }, async ({ page, api }) => {
+          await open(page, api, "/app/studio/demo/episodes/1/edit?session=s-run", scheme);
+          const expected = EDIT_YIELD[width];
+          await expectYield(page, expected);
+          await expectShellInvariants(page);
+          if (expected.inspector !== "drawer") {
+            await expect(page.getByRole("button", { name: "打开检查器" })).toHaveCount(0);
+            return;
+          }
+          // 推开式抽屉：打开后检查器占列，侧栏、Agent 让到收窄形态，素材库暂收，舞台仍不低于下限
+          const toggle = page.getByRole("button", { name: "打开检查器" });
+          const point = await expectHittable(page, toggle);
+          await page.mouse.click(point.x, point.y);
+          await expect(shell(page)).toHaveAttribute("data-inspector-docked", "true");
+          await expect(shell(page)).toHaveAttribute("data-bin", "hidden");
+          await expect(page.getByTestId("studio-inspector")).toBeVisible();
+          await expectShellInvariants(page);
+          await expectHittable(page, page.getByRole("button", { name: "关闭检查器" }));
+          await page.keyboard.press("Escape");
+          await expect(shell(page)).toHaveAttribute("data-inspector-docked", "false");
+          await expect(page.getByTestId("studio-inspector")).toHaveCount(0);
+        });
+      });
+    }
+  }
+});
+
+test.describe("新工作台 1180 断点", () => {
+  test.use({ viewport: { width: 1179, height: 800 } });
+
+  test("小于 1180 时检查器与 Agent 都改为抽屉，覆盖舞台而不占列", { tag: TAGS }, async ({ page, api }) => {
+    await open(page, api, "/app/studio/demo/episodes/1/shots?session=s-run", "dark");
+    await expect(shell(page)).toHaveAttribute("data-layout-mode", "drawers");
+    await expect(shell(page)).toHaveAttribute("data-agent", "drawer");
+    await expect(shell(page)).toHaveAttribute("data-inspector", "drawer");
+    await expect(page.getByTestId("studio-agent")).toHaveAttribute("data-overlay", "true");
+    // Agent 与检查器都不占列：舞台 = 视口 − 侧栏 − 三个间隔
+    const stageWidth = (await box(stage(page))).width;
+    const sidebarWidth = (await box(page.getByTestId("studio-sidebar"))).width;
+    expect(Math.abs(stageWidth - (viewport(page).width - sidebarWidth - 3 * 8))).toBeLessThanOrEqual(1);
+
+    await page.getByRole("button", { name: "关闭 Agent 面板" }).click();
+    await expect(page).toHaveURL(/\/episodes\/1\/shots$/);
+    await expect(page.getByRole("button", { name: /^补齐第 1 集分镜图/ })).toBeFocused();
+
+    const toggle = page.getByRole("button", { name: "打开检查器" });
+    const point = await expectHittable(page, toggle);
+    await page.mouse.click(point.x, point.y);
+    const inspector = page.getByTestId("studio-inspector");
+    await expect(inspector).toHaveAttribute("data-overlay", "true");
+    await expectHittable(page, page.getByRole("button", { name: "关闭检查器" }));
+    expect((await box(stage(page))).width).toBe(stageWidth);
+    await expectReachableLayout(page);
+  });
+});
+
+test.describe("新工作台切集", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("冷开与切集都只加载本集投影，不读取其他集脚本或全项目详情", { tag: TAGS }, async ({ page, api }) => {
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/v1/projects/demo")) requests.push(`${url.pathname}${url.search}`);
+    });
+    await open(page, api, "/app/studio/demo/episodes/3/shots", "light");
+    await expect(page.getByRole("button", { name: "E3S01" })).toBeVisible();
+    const scripts = (list: string[]) => list.filter((path) => path.includes("/scripts/"));
+    expect(scripts(requests).every((path) => path.endsWith("/scripts/episode_3.json"))).toBe(true);
+    expect(requests).not.toContain("/api/v1/projects/demo");
+
+    // 侧栏自动把当前集滚到可见区域
+    await expect(page.getByRole("button", { name: /^第 3 集/ })).toBeInViewport();
+
+    requests.length = 0;
+    await page.getByRole("button", { name: /^第 12 集/ }).click();
+    await expect(page).toHaveURL(/\/episodes\/12\/shots$/);
+    await expect(page.getByRole("button", { name: "E12S01" })).toBeVisible();
+    expect(scripts(requests)).toEqual(["/api/v1/projects/demo/scripts/episode_12.json"]);
+    expect(requests.filter((path) => !path.startsWith("/api/v1/projects/demo/scripts/"))).toEqual(
+      requests.filter((path) => path === "/api/v1/projects/demo/workspace?episodes=12"),
+    );
+  });
+
+  test("项目根落到第 1 集脚本并替换历史，后退回到进入前的位置", { tag: TAGS }, async ({ page, api }) => {
+    await open(page, api, "/app/studio/demo/episodes/3/shots", "light");
+    await page.goto("/app/studio/demo");
+    await expect(page).toHaveURL(/\/app\/studio\/demo\/episodes\/1\/script$/);
+    await expect(page.getByRole("button", { name: /^第 1 集/ })).toHaveAttribute("aria-current", "true");
+    await page.goBack();
+    await expect(page).toHaveURL(/\/app\/studio\/demo\/episodes\/3\/shots$/);
+  });
+});

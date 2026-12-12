@@ -5,6 +5,8 @@ export const ROUTE_APP_SETTINGS = "/app/settings";
 export const ROUTE_APP_ASSETS = "/app/assets";
 /** Studio Glass 主题与品牌 token 的独立预览页；新工作台接入前用于切换与演示，不进入导航。 */
 export const ROUTE_APP_STUDIO_GLASS = "/app/studio-glass";
+/** 新工作台（Studio Glass）根路由：大厅挂载位；项目工作台在其下，路径解析见 components/studio/studio-location.ts。 */
+export const ROUTE_APP_STUDIO = "/app/studio";
 
 export const SETTINGS_SECTIONS = [
   "providers",

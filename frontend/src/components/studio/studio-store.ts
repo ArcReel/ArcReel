@@ -1,0 +1,135 @@
+import { useCallback, useEffect, useRef } from "react";
+import { create } from "zustand";
+import type { StudioSidebarPreference } from "./layout/plan-layout";
+
+/**
+ * 新工作台的壳层状态：本机布局偏好、推开式抽屉开合，以及「处理完返回原处」的返回栈。
+ *
+ * 返回点由地址（阶段、集、对象、会话）+ 视图状态（筛选、勾选等写在 viewState[key] 的值，key 全工作台唯一）
+ * + 滚动位置（经 useStudioScrollMemory 登记的滚动容器）组成。定位时压栈，返回时整体恢复。
+ * 切换项目或离开新工作台时清空；返回只恢复位置与视图状态，不回滚已完成的编辑。
+ */
+
+const SIDEBAR_KEY = "arcreel_studio_sidebar";
+const SESSIONS_KEY = "arcreel_studio_sessions_collapsed";
+const RETURN_STACK_LIMIT = 8;
+
+export interface StudioReturnPoint {
+  href: string;
+  viewState: Record<string, unknown>;
+  scroll: Record<string, { top: number; left: number }>;
+}
+
+interface StudioShellState {
+  project: string | null;
+  sidebarPreference: StudioSidebarPreference;
+  sessionsCollapsed: boolean;
+  inspectorDrawerOpen: boolean;
+  viewState: Record<string, unknown>;
+  returnStack: StudioReturnPoint[];
+  /** 最近一次停留的工作台地址；项目设置的「返回工作台」回到这里。 */
+  lastWorkbenchHref: string | null;
+  pendingScroll: StudioReturnPoint["scroll"];
+  setSidebarPreference: (preference: StudioSidebarPreference) => void;
+  setSessionsCollapsed: (collapsed: boolean) => void;
+  setInspectorDrawerOpen: (open: boolean) => void;
+  setViewState: (key: string, value: unknown) => void;
+  setLastWorkbenchHref: (href: string) => void;
+  enterProject: (project: string | null) => void;
+  pushReturnPoint: (href: string) => void;
+  popReturnPoint: () => StudioReturnPoint | null;
+  clearReturnPoints: () => void;
+  consumePendingScroll: (key: string) => { top: number; left: number } | null;
+}
+
+function readPreference(): StudioSidebarPreference {
+  const value = typeof localStorage === "undefined" ? null : localStorage.getItem(SIDEBAR_KEY);
+  return value === "rail" || value === "expanded" ? value : "auto";
+}
+
+function readSessionsCollapsed(): boolean {
+  return typeof localStorage !== "undefined" && localStorage.getItem(SESSIONS_KEY) === "1";
+}
+
+const scrollContainers = new Map<string, HTMLElement>();
+
+function readScroll(): StudioReturnPoint["scroll"] {
+  const scroll: StudioReturnPoint["scroll"] = {};
+  for (const [key, element] of scrollContainers) scroll[key] = { top: element.scrollTop, left: element.scrollLeft };
+  return scroll;
+}
+
+export const useStudioStore = create<StudioShellState>((set, get) => ({
+  project: null,
+  sidebarPreference: readPreference(),
+  sessionsCollapsed: readSessionsCollapsed(),
+  inspectorDrawerOpen: false,
+  viewState: {},
+  returnStack: [],
+  lastWorkbenchHref: null,
+  pendingScroll: {},
+  setSidebarPreference: (preference) => {
+    localStorage.setItem(SIDEBAR_KEY, preference);
+    set({ sidebarPreference: preference });
+  },
+  setSessionsCollapsed: (collapsed) => {
+    localStorage.setItem(SESSIONS_KEY, collapsed ? "1" : "0");
+    set({ sessionsCollapsed: collapsed });
+  },
+  setInspectorDrawerOpen: (open) => set({ inspectorDrawerOpen: open }),
+  setViewState: (key, value) => set((state) => ({ viewState: { ...state.viewState, [key]: value } })),
+  setLastWorkbenchHref: (href) => set({ lastWorkbenchHref: href }),
+  enterProject: (project) => {
+    if (get().project === project) return;
+    set({
+      project,
+      viewState: {},
+      returnStack: [],
+      lastWorkbenchHref: null,
+      pendingScroll: {},
+      inspectorDrawerOpen: false,
+    });
+  },
+  pushReturnPoint: (href) =>
+    set((state) => ({
+      returnStack: [...state.returnStack, { href, viewState: { ...state.viewState }, scroll: readScroll() }].slice(
+        -RETURN_STACK_LIMIT,
+      ),
+    })),
+  popReturnPoint: () => {
+    const stack = get().returnStack;
+    const point = stack.at(-1) ?? null;
+    if (!point) return null;
+    set({ returnStack: stack.slice(0, -1), viewState: point.viewState, pendingScroll: point.scroll });
+    return point;
+  },
+  clearReturnPoints: () => set({ returnStack: [] }),
+  consumePendingScroll: (key) => {
+    const pending = get().pendingScroll[key];
+    if (!pending) return null;
+    const { [key]: _consumed, ...rest } = get().pendingScroll;
+    set({ pendingScroll: rest });
+    return pending;
+  },
+}));
+
+/** 登记一个滚动容器：定位时记下它的滚动位置，返回原处时恢复。 */
+export function useStudioScrollMemory<T extends HTMLElement>(key: string) {
+  const elementRef = useRef<T | null>(null);
+  const pending = useStudioStore((state) => state.pendingScroll[key]);
+  useEffect(() => {
+    const element = elementRef.current;
+    if (!pending || !element) return;
+    const restored = useStudioStore.getState().consumePendingScroll(key);
+    if (restored) element.scrollTo({ top: restored.top, left: restored.left });
+  }, [key, pending]);
+  return useCallback(
+    (element: T | null) => {
+      const previous = elementRef.current;
+      elementRef.current = element;
+      if (element) scrollContainers.set(key, element);
+      else if (previous && scrollContainers.get(key) === previous) scrollContainers.delete(key);
+    },
+    [key],
+  );
+}

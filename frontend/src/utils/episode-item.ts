@@ -104,3 +104,17 @@ export function findEpisodeItem(scripts: Readonly<Record<string, unknown>>, item
   }
   return null;
 }
+
+/** 按当前顺序列出一集脚本里的镜头（稳定 ID 与摘录）；不认识的结构返回空列表。 */
+export function listEpisodeItems(script: unknown): Array<{ id: string; excerpt: string }> {
+  if (!script || typeof script !== "object") return [];
+  for (const [arrayKey, idKey] of ITEM_ARRAYS) {
+    const items = (script as Item)[arrayKey];
+    if (!Array.isArray(items)) continue;
+    return items.flatMap((item) => {
+      const id = (item as Item | null)?.[idKey];
+      return typeof id === "string" ? [{ id, excerpt: itemExcerpt(item as Item) }] : [];
+    });
+  }
+  return [];
+}
