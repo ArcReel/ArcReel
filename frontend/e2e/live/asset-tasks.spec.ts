@@ -77,7 +77,7 @@ function assetMenu(page: Page, name: string) {
 
 async function openCharacter(page: Page, name: string) {
   await page.getByRole("button", { name, exact: true }).click();
-  return page.getByRole("dialog", { name });
+  return page.getByRole("dialog", { name, exact: true });
 }
 
 function derivative(sheet: Locator, name: string) {
