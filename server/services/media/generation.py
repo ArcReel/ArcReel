@@ -289,7 +289,17 @@ async def _videos(
     if not preview:
         outcome = await submit_video_generation(ToolRequest(request), scope, caller, services)
         if isinstance(outcome.value, dict) and "generation_result" in outcome.value:
-            return await _empty_batch(scope, caller, services, outcome.value["generation_result"])
+            batch = await _empty_batch(scope, caller, services, outcome.value["generation_result"])
+            if admission := outcome.value.get("batch_admission"):
+                # 跨档待确认与拒绝都会产生受阻回执，保留准入结论供宿主区分。
+                return ToolOutcome(
+                    value={
+                        "generation_batch": batch.value,
+                        "batch_admission": admission,
+                        "summary": outcome.value["summary"],
+                    }
+                )
+            return batch
         return outcome
     result = await preview_video_generation(ToolRequest(request), scope, caller, services)
     if not isinstance(result.value, dict):

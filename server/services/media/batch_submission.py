@@ -79,16 +79,17 @@ def generation_summary(value: GenerationToolValue) -> str | None:
 
 
 def generation_is_error(value: GenerationToolValue) -> bool:
-    """终态结果未全部成功即为失败；等待用户确认的准入不算失败，批次句柄也不算。"""
-    if isinstance(value, GenerationBatchReadModel):
-        return False
-    result = value.get("generation_result")
-    admission = value.get("batch_admission")
-    return (
-        isinstance(result, GenerationBatchResult)
-        and not result.ok
-        and not (isinstance(admission, dict) and admission.get("decision") == "confirmation_required")
-    )
+    """批次到达终态后按逐项结果判错，等待用户确认的准入仍不算失败。"""
+    if isinstance(value, dict):
+        admission = value.get("batch_admission")
+        if isinstance(admission, dict) and admission.get("decision") == "confirmation_required":
+            return False
+        batch = value.get("generation_batch")
+        if not isinstance(batch, GenerationBatchReadModel):
+            result = value.get("generation_result")
+            return isinstance(result, GenerationBatchResult) and not result.ok
+        value = batch
+    return value.done and value.generation_result is not None and not value.generation_result.ok
 
 
 class GenerationBatchToolRequest(BaseModel):

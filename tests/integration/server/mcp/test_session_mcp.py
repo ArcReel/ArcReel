@@ -289,6 +289,15 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         assert batch_data["members"][0]["unit_id"] == "character/张三"
         assert batch_data["members"][0]["status"] == "queued"
 
+        pm.add_character("demo", "李四", "")
+        blocked = await session.call_tool(
+            "submit_generation", {"scope": "single", "action": "asset", "unit_ids": ["character/李四"]}
+        )
+        batch = blocked.structured_content["generation_batch"]
+        assert batch["done"]
+        assert batch["members"][0]["problem"]["code"] == "asset_description_required"
+        assert blocked.is_error is True
+
     async with db_factory() as db:
         deliveries = await WakeupDeliveryRepository(db).list_by_batch(batch_data["batch_id"])
     assert len(deliveries) == 1
