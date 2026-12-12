@@ -26,17 +26,14 @@ from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCas
 
 
 def _default_segments() -> list[dict[str, Any]]:
-    prompt = {
-        "scene": "旷野",
-        "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
-    }
+    prompt = "旷野"
     return [
         {
             "segment_id": "E1S01",
             "duration_seconds": 4,
             "novel_text": "风吹过旷野。",
             "image_prompt": prompt,
-            "video_prompt": {},
+            "video_prompt": "转身",
             "segment_break": False,
             "characters_in_segment": [],
             "scenes": [],
@@ -48,7 +45,7 @@ def _default_segments() -> list[dict[str, Any]]:
             "duration_seconds": 4,
             "novel_text": "风吹过旷野。",
             "image_prompt": prompt,
-            "video_prompt": {},
+            "video_prompt": "转身",
             "segment_break": False,
             "characters_in_segment": ["Alice"],
             "scenes": ["祠堂"],
@@ -60,7 +57,7 @@ def _default_segments() -> list[dict[str, Any]]:
             "duration_seconds": 4,
             "novel_text": "风吹过旷野。",
             "image_prompt": prompt,
-            "video_prompt": {},
+            "video_prompt": "转身",
             "segment_break": True,
             "characters_in_segment": ["Alice"],
             "scenes": ["祠堂"],
@@ -190,10 +187,7 @@ class TestGenerateRouter:
                 "/api/v1/projects/demo/generate/storyboard/E1S02",
                 json={
                     "script_file": "episode_1.json",
-                    "prompt": {
-                        "scene": "雨夜",
-                        "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-                    },
+                    "prompt": "雨夜",
                 },
             )
             assert sb.status_code == 200, sb.text
@@ -224,7 +218,7 @@ class TestGenerateRouter:
                 json={
                     "script_file": "episode_1.json",
                     "duration_seconds": 5,
-                    "prompt": {"action": "奔跑", "camera_motion": "Static", "ambiance_audio": "雨声"},
+                    "prompt": "奔跑",
                 },
             )
             assert video.status_code == 200, video.text
@@ -455,11 +449,8 @@ class TestGenerateRouter:
                 {
                     id_field: "E1S01",
                     narrator_field: "风吹过旷野。",
-                    "image_prompt": {
-                        "scene": "旷野",
-                        "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
-                    },
-                    "video_prompt": {"action": "风吹草动", "camera_motion": "Static"},
+                    "image_prompt": "旷野",
+                    "video_prompt": "风吹草动",
                     "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
                 }
             ],
@@ -472,11 +463,7 @@ class TestGenerateRouter:
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={
                     "script_file": "episode_1.json",
-                    "prompt": {
-                        "action": "阿离回头",
-                        "camera_motion": "Static",
-                        "dialogue": [{"speaker": "阿离", "line": "快走。"}],
-                    },
+                    "prompt": "阿离回头",
                 },
             )
 
@@ -653,9 +640,9 @@ class TestGenerateRouter:
             assert (
                 await client.post(
                     "/api/v1/projects/demo/generate/storyboard/E1S02",
-                    json={"script_file": "episode_1.json", "prompt": {"composition": {}}},
+                    json={"script_file": "episode_1.json", "prompt": {"scene": "旧对象"}},
                 )
-            ).status_code == 400
+            ).status_code == 422
             assert (
                 await client.post(
                     "/api/v1/projects/demo/generate/storyboard/E1S02",

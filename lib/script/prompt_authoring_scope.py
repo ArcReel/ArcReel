@@ -12,8 +12,8 @@ VISUAL_LAYER_FIELDS: dict[str, tuple[str, ...]] = {
 
 
 def visual_field_filled(value: Any) -> bool:
-    """视觉层字段已有内容：非空白字符串，或非空的结构化提示词。"""
-    return bool(value.strip() if isinstance(value, str) else value)
+    """视觉层字段已有内容：非空白字符串。"""
+    return isinstance(value, str) and bool(value.strip())
 
 
 def visual_layer_complete(kind: str, item: Mapping[str, Any]) -> bool:

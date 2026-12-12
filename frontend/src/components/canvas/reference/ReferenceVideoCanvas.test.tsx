@@ -573,7 +573,7 @@ describe("ReferenceVideoCanvas", () => {
       const unit = mkUnit("E1U1", "推门。");
       vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [unit], unit_capabilities: {} });
       const patch = vi.spyOn(API, "patchReferenceVideoUnit").mockResolvedValue({ unit: { ...unit, text: "推门而入。" }, unit_capability: makeReferenceUnitCapability("E1U1") });
-      const preview = vi.spyOn(API, "previewReferenceUnitPrompt").mockResolvedValue({ text: "最终提示词", is_text_form: true, unavailable: null, references: [], warnings: [] });
+      const preview = vi.spyOn(API, "previewReferenceUnitPrompt").mockResolvedValue({ text: "最终提示词", unavailable: null, references: [], warnings: [] });
       render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
       fireEvent.change(await screen.findByRole("combobox"), { target: { value: "推门而入。" } });
       fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));

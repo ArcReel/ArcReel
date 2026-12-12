@@ -43,11 +43,8 @@ def _make_script(episode: int, segment_ids: list[str], durations: list[int]) -> 
                 "characters_in_segment": [],
                 "scenes": [],
                 "props": [],
-                "image_prompt": {
-                    "scene": "s",
-                    "composition": {"shot_type": "w", "lighting": "n", "ambiance": "c"},
-                },
-                "video_prompt": {"action": "a", "camera_motion": "s"},
+                "image_prompt": "s",
+                "video_prompt": "a",
                 "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
             }
             for sid, dur in zip(segment_ids, durations, strict=True)

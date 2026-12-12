@@ -7,7 +7,7 @@ import type { RenderedPromptPreview } from "@/types";
 vi.mock("@/utils/clipboard", () => ({ copyText: vi.fn(() => Promise.resolve()) }));
 
 function rendered(overrides: Partial<RenderedPromptPreview> = {}): RenderedPromptPreview {
-  return { text: "Style: Anime\n\n最终提示词", unavailable: null, is_text_form: false, warnings: [], ...overrides };
+  return { text: "Style: Anime\n\n最终提示词", unavailable: null, warnings: [], ...overrides };
 }
 
 

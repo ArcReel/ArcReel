@@ -99,14 +99,14 @@ def _resolve_request_artifact_episode(
 
 
 class GenerateStoryboardRequest(BaseModel):
-    prompt: str | dict
+    prompt: str
     script_file: str
 
 
 class GenerateVideoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    prompt: str | dict
+    prompt: str
     script_file: str
     duration_seconds: int | None = Field(default=None, gt=0)
     seed: int | None = None

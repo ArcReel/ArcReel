@@ -30,7 +30,7 @@ def _currency(label: str, *, parent_version: int, episode: int = 1) -> VideoArti
         kind_version=1,
         inputs={
             "resource_id": label,
-            "visual_prompt": {"action": label, "camera_motion": "Static"},
+            "visual_prompt": label,
             "canvas": {"aspect_ratio": "9:16"},
             "frames": [{"role": "storyboard", "sha256": "a" * 64}],
         },

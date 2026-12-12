@@ -31,19 +31,8 @@ def _narration_script_payload(note: str | None = None) -> dict:
         "characters_in_segment": [],
         "scenes": [],
         "props": [],
-        "image_prompt": {
-            "scene": "荒野",
-            "composition": {
-                "shot_type": "Medium Shot",
-                "lighting": "暖光",
-                "ambiance": "薄雾",
-            },
-        },
-        "video_prompt": {
-            "action": "转身",
-            "camera_motion": "Static",
-            "ambiance_audio": "风声",
-        },
+        "image_prompt": "荒野",
+        "video_prompt": "转身",
         "generated_assets": {},
     }
     if note is not None:

@@ -32,11 +32,8 @@ def _segment(segment_id: str, *, text: str = "风吹过旷野。") -> dict[str, 
         "duration_seconds": 4,
         "novel_text": text,
         "characters_in_segment": [],
-        "image_prompt": {
-            "scene": "荒野",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+        "image_prompt": "荒野",
+        "video_prompt": "转身",
         "generated_assets": {},
     }
 
@@ -621,11 +618,8 @@ def test_source_text_from_another_episode_is_rejected(tmp_path: Path) -> None:
 
 
 _STORYBOARD_VISUAL = {
-    "image_prompt": {
-        "scene": "荒野",
-        "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-    },
-    "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+    "image_prompt": "荒野",
+    "video_prompt": "转身",
 }
 
 

@@ -133,7 +133,7 @@ def storyboard_checkpoint_json(
         kind_version=1,
         inputs={
             "resource_id": "E1S01",
-            "visual_prompt": {"action": "Run.", "camera_motion": "Static"},
+            "visual_prompt": "Run.",
             "canvas": {"aspect_ratio": "9:16"},
             "frames": [{"role": "storyboard", "sha256": "a" * 64}],
         },

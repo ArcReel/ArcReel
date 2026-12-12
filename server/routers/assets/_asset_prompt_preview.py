@@ -56,7 +56,7 @@ def register_asset_prompt_preview_routes(
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
         if loaded is None:
-            result = RenderedPrompt(unavailable=UNAVAILABLE_MISSING, is_text_form=True)
+            result = RenderedPrompt(unavailable=UNAVAILABLE_MISSING)
         else:
             project, project_path, asset_key, derivative_key = loaded
             result = await render_asset_prompt(
@@ -82,7 +82,6 @@ def register_asset_prompt_preview_routes(
                 if result.unavailable
                 else None
             ),
-            "is_text_form": result.is_text_form,
             "warnings": [render_message(w["key"], w["params"], translate, names) for w in result.warnings],
         }
 

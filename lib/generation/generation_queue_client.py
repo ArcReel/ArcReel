@@ -31,11 +31,6 @@ from lib.i18n import _ as translate_default
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_id_segments
-from lib.prompts.prompt_utils import (
-    is_structured_image_prompt,
-    is_structured_video_prompt,
-    require_storyboard_scene,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -265,35 +260,17 @@ async def get_active_tasks_for_resources(
     )
 
 
-_VIDEO_TASK_TYPES = frozenset({"video"})
-_IMAGE_STRUCTURED_TASK_TYPES = frozenset({"storyboard"})
 _TTS_TASK_TYPES = frozenset({"tts"})
 _ASSET_SHEET_TASK_TYPES = frozenset(ASSET_SPECS)
 
 
-def _validate_prompt(task_type: str, prompt: str | dict[str, Any] | None) -> None:
+def _validate_prompt(task_type: str, prompt: object) -> None:
     """Structural prompt validation, provider-agnostic and keyed by task type.
 
     Mirrors (and now owns) the rules that previously lived inline in the WebUI
     routes, so WebUI and SDK enqueue paths can't diverge. Raises
     :class:`TaskSpecValidationError` with an i18n message code on failure.
     """
-    if task_type in _VIDEO_TASK_TYPES:
-        if isinstance(prompt, dict):
-            if not is_structured_video_prompt(prompt):
-                raise TaskSpecValidationError("video_prompt_must_be_string_or_action_object")
-            if not str(prompt.get("action") or "").strip():
-                raise TaskSpecValidationError("video_prompt_action_empty")
-            dialogue = prompt.get("dialogue")
-            if dialogue is not None and not isinstance(dialogue, list):
-                raise TaskSpecValidationError("video_prompt_dialogue_array")
-        elif isinstance(prompt, str):
-            if not prompt.strip():
-                raise TaskSpecValidationError("prompt_text_empty")
-        else:
-            raise TaskSpecValidationError("prompt_must_be_string_or_object")
-        return
-
     if task_type in _ASSET_SHEET_TASK_TYPES:
         if prompt is not None:
             raise ValueError(f"{task_type} tasks read the stored description and take no prompt")
@@ -308,20 +285,8 @@ def _validate_prompt(task_type: str, prompt: str | dict[str, Any] | None) -> Non
             return
         raise TaskSpecValidationError("tts_prompt_must_be_string_or_null")
 
-    if task_type in _IMAGE_STRUCTURED_TASK_TYPES and isinstance(prompt, dict):
-        if not is_structured_image_prompt(prompt):
-            raise TaskSpecValidationError("prompt_must_be_string_or_scene_object")
-        try:
-            require_storyboard_scene(prompt)
-        except ValueError as exc:
-            raise TaskSpecValidationError("prompt_scene_empty") from exc
-        return
-
-    if isinstance(prompt, str):
-        if not prompt.strip():
-            raise TaskSpecValidationError("prompt_text_empty")
-        return
-    raise TaskSpecValidationError("prompt_must_be_string_or_object")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise TaskSpecValidationError("prompt_text_empty")
 
 
 class TaskSpecValidationError(ValueError):
@@ -383,7 +348,7 @@ class TaskSpec:
         task_type: str,
         media_type: str,
         resource_id: str,
-        prompt: str | dict[str, Any] | None = None,
+        prompt: str | None = None,
         script_file: str | None = None,
         source: str = "skill",
         extra_payload: dict[str, Any] | None = None,

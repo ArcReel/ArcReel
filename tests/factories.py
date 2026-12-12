@@ -549,7 +549,7 @@ def add_typed_video_version(
             if reference
             else {
                 "resource_id": resource_id,
-                "visual_prompt": {"action": "Run.", "camera_motion": "Static"},
+                "visual_prompt": "Run.",
                 "canvas": {"aspect_ratio": "9:16"},
                 "frames": [{"role": "storyboard", "sha256": "a" * 64}],
             }

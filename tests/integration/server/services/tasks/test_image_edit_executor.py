@@ -98,10 +98,7 @@ def _seed_edit_project(
         "segments": [
             {
                 "segment_id": "E1S01",
-                "image_prompt": {
-                    "scene": "山道",
-                    "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                },
+                "image_prompt": "山道",
                 "generated_assets": {"storyboard_image": "storyboards/scene_E1S01_first.png"},
             },
             {"segment_id": "E1S02", "generated_assets": {}},

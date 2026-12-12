@@ -49,7 +49,7 @@ def _storyboard_visual_basis(resource_id: str) -> ArtifactBasis:
         kind_version=1,
         inputs={
             "resource_id": resource_id,
-            "visual_prompt": {"action": "Alice crosses the room.", "camera_motion": "Static"},
+            "visual_prompt": "Alice crosses the room.",
             "canvas": {"aspect_ratio": "9:16"},
             "frames": [{"role": "storyboard", "sha256": "a" * 64}],
         },

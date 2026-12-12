@@ -69,8 +69,6 @@ def iter_reference_sites(
             if key == "image_prompt":
                 if isinstance(value, str):
                     yield "scene", value, _dict_writer(payload, key)
-                elif isinstance(value, dict) and isinstance(value.get("scene"), str):
-                    yield "scene", value["scene"], _dict_writer(value, "scene")
                 continue
             if key in _TEXT_ITEM_FIELDS and isinstance(value, list):
                 for item in value:

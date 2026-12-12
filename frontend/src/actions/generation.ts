@@ -118,7 +118,7 @@ function markResourcesByTaskId(
 export async function enqueueStoryboard(
   projectName: string,
   segmentId: string,
-  prompt: string | Record<string, unknown>,
+  prompt: string,
   scriptFile: string,
 ): Promise<EnqueueResult> {
   const res = await submit(
@@ -133,7 +133,7 @@ export async function enqueueStoryboard(
 export async function enqueueVideo(
   projectName: string,
   segmentId: string,
-  prompt: string | Record<string, unknown>,
+  prompt: string,
   scriptFile: string,
   durationSeconds?: number,
 ): Promise<EnqueueResult> {

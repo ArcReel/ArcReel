@@ -310,7 +310,7 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
                     "segment_id": sid,
                     "novel_text": f"shot {sid}",
                     "duration_seconds": 8,
-                    "video_prompt": {"action": f"initial-{sid}", "camera_motion": "Static"},
+                    "video_prompt": f"initial-{sid}",
                     "generated_assets": {"storyboard_image": rel_img},
                 }
             )
@@ -350,7 +350,7 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
         script = json.loads(script_path.read_text(encoding="utf-8"))
         for seg in script["segments"]:
             if seg["segment_id"] == shot_id:
-                seg["video_prompt"] = {"action": prompt_tag, "camera_motion": "Static"}
+                seg["video_prompt"] = prompt_tag
                 break
         script_path.write_text(json.dumps(script), encoding="utf-8")
 

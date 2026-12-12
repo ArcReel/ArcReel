@@ -46,6 +46,7 @@ _STORYBOARD_ITEM_KINDS = frozenset({"segments", "scenes", "shots"})
 _SHOT_UPDATABLE_FIELDS = (
     "section",
     "voiceover_text",
+    "utterances",
     "duration_seconds",
     "image_prompt",
     "video_prompt",
@@ -193,7 +194,6 @@ async def preview_script_item_prompts(
             "unavailable": render_generation_input_error(rendered.unavailable, rendered.unavailable_params, _t, names)
             if rendered.unavailable
             else None,
-            "is_text_form": rendered.is_text_form,
             "warnings": [render_message(warning["key"], warning["params"], _t, names) for warning in rendered.warnings],
         }
 
@@ -540,6 +540,7 @@ async def update_segment(
                 "duration_seconds",
                 "segment_break",
                 "novel_text",
+                "utterances",
                 "image_prompt",
                 "video_prompt",
             ):

@@ -14,16 +14,8 @@ function makeShot(overrides: Partial<AdShot> = {}): AdShot {
     scenes: [],
     props: [],
     products_in_shot: ["速干杯"],
-    image_prompt: {
-      scene: "速干杯特写",
-      composition: { shot_type: "Close-up", lighting: "顶光", ambiance: "清爽" },
-    },
-    video_prompt: {
-      action: "水珠滑落",
-      camera_motion: "Static",
-      ambiance_audio: "水声",
-      dialogue: [],
-    },
+    image_prompt: "速干杯特写",
+    video_prompt: "水珠滑落",
     ...overrides,
   };
 }
@@ -77,7 +69,7 @@ describe("ShotDetail 广告/短片", () => {
     expect(onUpdatePrompt).toHaveBeenCalledWith(
       "E1S01",
       expect.objectContaining({
-        video_prompt: expect.objectContaining({ dialogue: [{ speaker: "店员", line: "" }] }),
+        utterances: [{ kind: "dialogue", speaker: "店员", text: "" }],
       }),
     );
     expect(screen.queryByRole("button", { name: "清除台词" })).not.toBeInTheDocument();

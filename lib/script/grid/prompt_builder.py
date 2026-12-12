@@ -27,72 +27,19 @@ def pending_grid_prompt_ids(scenes: Sequence[Mapping[str, object]], id_field: st
     return [str(scene.get(id_field)) for scene in scenes if not scene.get("image_prompt")]
 
 
-def project_grid_image_prompt(image_prompt: object) -> str | dict[str, object]:
-    """Project grid image semantics into the canonical provider/basis shape.
-
-    ``None`` 是机械转换后的待生成态，没有可渲染、可取证的内容，与
-    :func:`lib.prompts.prompt_utils.project_storyboard_image_prompt` 同样拒绝，不能变成字面量 ``"None"``。
-    """
-
-    if image_prompt is None:
-        raise ValueError("grid image_prompt is pending; the cell has no prompt to render")
-    if not isinstance(image_prompt, Mapping):
-        return str(image_prompt)
-    scene = image_prompt.get("scene")
-    if scene is None:
-        scene = ""
-    if not isinstance(scene, str):
-        raise ValueError("grid image_prompt.scene must be a string")
-    raw_composition = image_prompt.get("composition")
-    if raw_composition is None:
-        raw_composition = {}
-    if not isinstance(raw_composition, Mapping):
-        raise ValueError("grid image_prompt.composition must be an object")
-    if any(not isinstance(key, str) for key in raw_composition):
-        raise ValueError("grid image_prompt.composition keys must be strings")
-    composition: dict[str, str] = {}
-    for key in sorted(raw_composition):
-        raw_value = raw_composition[key]
-        if raw_value is None:
-            continue
-        value = str(raw_value)
-        if value:
-            composition[key] = value
-    return {"scene": scene, "composition": composition}
+def project_grid_image_prompt(image_prompt: object) -> str:
+    if not isinstance(image_prompt, str):
+        raise ValueError("grid image_prompt must be a string")
+    return image_prompt
 
 
 def _extract_image_desc(scene: dict, references: Sequence[ReferenceImageSlot] = ()) -> str:
-    """Extract image description from a scene.
-
-    If image_prompt is a dict, join scene + composition fields.
-    If string, return as-is. ``@[登记名]`` in the scene text is rendered against *references*.
-    """
-    image_prompt = project_grid_image_prompt(scene.get("image_prompt", ""))
-    if isinstance(image_prompt, str):
-        return render_reference_mentions(image_prompt, references)
-    parts: list[str] = []
-    scene_text = image_prompt["scene"]
-    if scene_text:
-        parts.append(render_reference_mentions(str(scene_text), references))
-    composition = image_prompt["composition"]
-    if isinstance(composition, Mapping):
-        comp_parts = [f"{key}: {value}" for key, value in composition.items()]
-        if comp_parts:
-            parts.append("，".join(comp_parts))
-    return "；".join(parts) if parts else ""
+    return render_reference_mentions(project_grid_image_prompt(scene.get("image_prompt", "")), references)
 
 
 def _extract_action(scene: dict) -> str:
-    """Extract closing action from video_prompt.
-
-    If dict, return action field. If string, return as-is.
-    """
-    video_prompt = scene.get("video_prompt")
-    if video_prompt is None:
-        return ""
-    if isinstance(video_prompt, dict):
-        return str(video_prompt.get("action", ""))
-    return str(video_prompt)
+    prompt = scene.get("video_prompt")
+    return prompt if isinstance(prompt, str) else ""
 
 
 def _compute_panel_aspect(grid_aspect_ratio: str, rows: int, cols: int) -> str:

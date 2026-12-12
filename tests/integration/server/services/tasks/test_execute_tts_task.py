@@ -160,9 +160,9 @@ def tts_env(monkeypatch, tmp_path):
             {
                 "segment_id": "E1S01",
                 "novel_text": "却说天下大势，分久必合，合久必分。",
-                "video_prompt": {},
+                "video_prompt": "转身",
             },
-            {"segment_id": "E1S02", "novel_text": "   ", "video_prompt": {}},
+            {"segment_id": "E1S02", "novel_text": "   ", "video_prompt": "转身"},
         ],
     }
     _write_project(project_path, project)

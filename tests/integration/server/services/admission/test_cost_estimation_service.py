@@ -101,11 +101,8 @@ def _make_script(
                 "characters_in_segment": [],
                 "scenes": [],
                 "props": [],
-                "image_prompt": {
-                    "scene": "s",
-                    "composition": {"shot_type": "medium", "lighting": "l", "ambiance": "a"},
-                },
-                "video_prompt": {"action": "a", "camera_motion": "Static", "ambiance_audio": "aa"},
+                "image_prompt": "s",
+                "video_prompt": "a",
                 "generated_assets": assets,
             }
         )

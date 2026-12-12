@@ -29,10 +29,7 @@ def _script_dict() -> dict:
             "episode": 1,
             "duration_seconds": 4,
             "novel_text": "风吹过旷野。",
-            "image_prompt": {
-                "scene": f"scene {resource_id}",
-                "composition": {"shot_type": "Medium Shot", "lighting": "natural", "ambiance": "calm"},
-            },
+            "image_prompt": f"scene {resource_id}",
             "characters_in_segment": [],
             "scenes": [],
             "props": [],

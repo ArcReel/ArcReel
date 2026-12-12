@@ -68,15 +68,15 @@ describe("itemExcerpt", () => {
   });
 
   it("uses the visual description for drama scenes and the voiceover for ad shots", () => {
-    expect(itemExcerpt({ scene_id: "E1S01", scene_description: "雨夜，他独自走过街头", image_prompt: { scene: "x" } })).toBe(
+    expect(itemExcerpt({ scene_id: "E1S01", scene_description: "雨夜，他独自走过街头", image_prompt: "x" })).toBe(
       "雨夜，他独自走过街头",
     );
-    expect(itemExcerpt({ scene_id: "E1S01", image_prompt: { scene: "雨夜街头" } })).toBe("雨夜街头");
+    expect(itemExcerpt({ scene_id: "E1S01", image_prompt: "雨夜街头" })).toBe("雨夜街头");
     expect(itemExcerpt({ scene_id: "E1S01", image_prompt: "雨夜街头，霓虹" })).toBe("雨夜街头，霓虹");
-    expect(itemExcerpt({ shot_id: "E1S01", voiceover_text: "限时五折", image_prompt: { scene: "货架" } })).toBe(
+    expect(itemExcerpt({ shot_id: "E1S01", voiceover_text: "限时五折", image_prompt: "货架" })).toBe(
       "限时五折",
     );
-    expect(itemExcerpt({ shot_id: "E1S01", voiceover_text: " ", image_prompt: { scene: "货架" } })).toBe("货架");
+    expect(itemExcerpt({ shot_id: "E1S01", voiceover_text: " ", image_prompt: "货架" })).toBe("货架");
   });
 
   it("falls back to the source text for scenes whose visuals are not written yet", () => {

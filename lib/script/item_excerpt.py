@@ -50,13 +50,6 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _image_prompt_scene(item: Mapping[str, Any]) -> str:
-    prompt = item.get("image_prompt")
-    if isinstance(prompt, Mapping):
-        return _text(prompt.get("scene"))
-    return _text(prompt)
-
-
 def _body(item: Mapping[str, Any]) -> str:
     """条目正文：旁白取原文，剧情演绎取画面描述，广告/短片取口播，视频单元取正文。"""
     if "segment_id" in item:
@@ -64,8 +57,8 @@ def _body(item: Mapping[str, Any]) -> str:
     if "unit_id" in item:
         return _MENTION.sub(r"@\1", _text(item.get("text")))
     if "shot_id" in item:
-        return _text(item.get("voiceover_text")) or _image_prompt_scene(item)
-    return _text(item.get("scene_description")) or _image_prompt_scene(item) or _text(item.get("source_text"))
+        return _text(item.get("voiceover_text")) or _text(item.get("image_prompt"))
+    return _text(item.get("scene_description")) or _text(item.get("image_prompt")) or _text(item.get("source_text"))
 
 
 __all__ = ["find_item", "item_excerpt", "position_snapshot"]

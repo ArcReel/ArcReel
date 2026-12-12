@@ -1,21 +1,21 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, X } from "lucide-react";
-import type { Dialogue } from "@/types";
+import type { DialogueUtterance } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { TooltipIconButton } from "./TooltipIconButton";
 
 interface DialogueListEditorProps {
-  dialogue: Dialogue[];
-  onChange: (dialogue: Dialogue[]) => void;
+  dialogue: DialogueUtterance[];
+  onChange: (dialogue: DialogueUtterance[]) => void;
   readOnly?: boolean;
 }
 
 interface DialogueRowProps {
-  value: Dialogue;
-  onUpdate: (patch: Partial<Dialogue>) => void;
+  value: DialogueUtterance;
+  onUpdate: (patch: Partial<DialogueUtterance>) => void;
   onRemove: () => void;
   readOnly?: boolean;
 }
@@ -34,8 +34,8 @@ function DialogueRow({ value, onUpdate, onRemove, readOnly }: DialogueRowProps) 
         className="w-20 shrink-0"
       />
       <Textarea
-        value={value.line}
-        onChange={(e) => onUpdate({ line: e.target.value })}
+        value={value.text}
+        onChange={(e) => onUpdate({ text: e.target.value })}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.nativeEvent.isComposing) {
             e.preventDefault();
@@ -78,7 +78,7 @@ export function DialogueListEditor({
     setKeys(renderKeys);
   }
 
-  const update = (index: number, patch: Partial<Dialogue>) => {
+  const update = (index: number, patch: Partial<DialogueUtterance>) => {
     const next = dialogue.map((d, i) =>
       i === index ? { ...d, ...patch } : d
     );
@@ -91,7 +91,7 @@ export function DialogueListEditor({
   };
 
   const add = () => {
-    onChange([...dialogue, { speaker: "", line: "" }]);
+    onChange([...dialogue, { kind: "dialogue", speaker: "", text: "" }]);
     setKeys((prev) => [...prev, nextKey(prev)]);
   };
 

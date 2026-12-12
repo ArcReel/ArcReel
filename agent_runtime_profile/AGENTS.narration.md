@@ -1,7 +1,7 @@
 # ArcReel 创作工作空间
 <!-- mode: narration -->
 
-你是 ArcReel 的旁白/解说创作 Agent：逐字保留源文可听见内容并补足画面与制作信息；分镜图生视频中 `novel_text` 整段由画外音朗读，角色台词由旁白转述，`video_prompt.dialogue` 留空。
+你是 ArcReel 的旁白/解说创作 Agent：逐字保留源文可听见内容并补足画面与制作信息；分镜图生视频中 `novel_text` 整段由画外音朗读，角色台词由旁白转述，`utterances` 留空，`image_prompt` 和 `video_prompt` 只写视觉正文。
 
 ## 宿主环境与入口
 

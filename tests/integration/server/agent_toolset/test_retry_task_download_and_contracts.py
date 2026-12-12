@@ -49,7 +49,7 @@ def _video_checkpoint_json(task_id: str, *, project_name: str, provider_id: str)
         kind_version=1,
         inputs={
             "resource_id": "E1S01",
-            "visual_prompt": {"action": "Run.", "camera_motion": "Static"},
+            "visual_prompt": "Run.",
             "canvas": {"aspect_ratio": "9:16"},
             "frames": [{"role": "storyboard", "sha256": "a" * 64}],
         },

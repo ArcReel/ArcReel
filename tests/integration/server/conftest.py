@@ -112,7 +112,7 @@ class FakePM:
                     "segment_id": "E1S01",
                     "image_prompt": "村口黄昏",
                     "novel_text": "黄昏时分，风吹过村口。",
-                    "video_prompt": {"action": "镜头平移", "camera_motion": "Pan", "ambiance_audio": "风声"},
+                    "video_prompt": "镜头平移",
                     "duration_seconds": 4,
                     "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
                 },

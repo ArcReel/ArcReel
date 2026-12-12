@@ -16,11 +16,8 @@ function makeScene(durationSeconds: number): DramaScene {
     characters_in_scene: [],
     scenes: [],
     props: [],
-    image_prompt: {
-      scene: "重逢",
-      composition: { shot_type: "Medium Shot", lighting: "暖光", ambiance: "怀旧" },
-    },
-    video_prompt: { action: "推门而入", camera_motion: "Static", ambiance_audio: "", dialogue: [] },
+    image_prompt: "重逢",
+    video_prompt: "推门而入",
     utterances: [],
   };
 }

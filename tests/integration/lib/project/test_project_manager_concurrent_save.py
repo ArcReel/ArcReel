@@ -53,15 +53,8 @@ def _make_script(episode: int, payload_size: int) -> dict:
                 "duration_seconds": 4,
                 "novel_text": filler,
                 "characters_in_segment": ["角色A"],
-                "image_prompt": {
-                    "scene": filler,
-                    "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-                },
-                "video_prompt": {
-                    "action": "转身",
-                    "camera_motion": "Static",
-                    "ambiance_audio": "风声",
-                },
+                "image_prompt": filler,
+                "video_prompt": "转身",
             }
             for i in range(payload_size)
         ],

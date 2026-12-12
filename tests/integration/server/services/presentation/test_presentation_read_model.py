@@ -69,7 +69,7 @@ def _setup_narrator_project(
         "segment_id": "E1S01",
         "duration_seconds": 8,
         "novel_text": "一\n二二",
-        "video_prompt": {"action": "Clouds move", "camera_motion": "Static"},
+        "video_prompt": "Clouds move",
         "generated_assets": {
             "storyboard_image": "storyboards/scene_E1S01.png",
             "video_clip": "videos/scene_E1S01.mp4",

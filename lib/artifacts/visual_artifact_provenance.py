@@ -16,7 +16,7 @@ from lib.material.work_files import material_file_digest
 from lib.project.asset_types import ASSET_TYPES, asset_name_comparison_key, normalize_asset_name
 from lib.project.project_schema import parse_project_schema_version
 from lib.prompts.prompt_style import normalize_style_value
-from lib.prompts.prompt_utils import project_storyboard_image_prompt
+from lib.prompts.prompt_utils import require_image_prompt
 from lib.prompts.reference_image_numbering import reference_image_label
 from lib.script.grid.prompt_builder import project_grid_image_prompt
 from lib.script.reference_video.text_parser import render_matched_mentions, strip_speech_marks
@@ -248,7 +248,7 @@ def build_storyboard_image_visual_basis(
             raise ValueError("image_prompt is pending; a storyboard image has no visual basis yet")
         prompt, style_input = None, style
     else:
-        prompt, style_input = project_storyboard_image_prompt(image_prompt, style)
+        prompt, style_input = require_image_prompt(image_prompt), style
     inputs: dict[str, object] = {
         "resource_id": identity,
         "image_prompt": prompt,
@@ -421,16 +421,8 @@ def build_storyboard_video_artifact_visual_basis(
         if not visual_text:
             raise ValueError("visual_prompt must not be empty")
         projected_prompt = visual_text
-    elif isinstance(visual_prompt, Mapping):
-        action = str(visual_prompt.get("action") or "").strip()
-        if not action:
-            raise ValueError("visual_prompt.action must be a non-empty string")
-        projected_prompt = {
-            "action": action,
-            "camera_motion": str(visual_prompt.get("camera_motion") or "Static"),
-        }
     else:
-        raise ValueError("visual_prompt must be a string or structured object")
+        raise ValueError("visual_prompt must be a string")
     if storyboard_image is None and not absent:
         raise ValueError("a storyboard video basis without its storyboard image must record the gap")
     frame_evidence: list[dict[str, object]] = []
@@ -601,8 +593,6 @@ def without_asset_names(kind: str, inputs: Mapping[str, object]) -> dict[str, ob
     def render(prompt: object) -> object:
         if isinstance(prompt, str):
             return render_matched_mentions(prompt, labels.get)
-        if isinstance(prompt, Mapping) and isinstance(scene := prompt.get("scene"), str):
-            return {**prompt, "scene": render_matched_mentions(scene, labels.get)}
         return prompt
 
     def render_cell(cell: object) -> object:
@@ -684,11 +674,7 @@ def _project_grid_cells(members: Sequence[GridStoryboardVisual]) -> list[dict[st
 
 
 def _project_grid_action(video_prompt: object) -> str:
-    if video_prompt is None:
-        return ""
-    if isinstance(video_prompt, Mapping):
-        return str(video_prompt.get("action") or "")
-    return str(video_prompt)
+    return video_prompt if isinstance(video_prompt, str) else ""
 
 
 def _reference_evidence(references: Sequence[VisualReference]) -> list[dict[str, object]]:

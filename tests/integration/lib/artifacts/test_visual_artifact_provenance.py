@@ -128,15 +128,7 @@ def test_storyboard_image_basis_projects_content_canvas_and_actual_references(tm
     ):
         return build_storyboard_image_visual_basis(
             resource_id="E1S01",
-            image_prompt=image_prompt
-            or {
-                "scene": "阿黎站在雨中",
-                "composition": {
-                    "shot_type": "Medium Shot",
-                    "lighting": "冷光",
-                    "ambiance": "压抑",
-                },
-            },
+            image_prompt=image_prompt or "阿黎站在雨中",
             style=style,
             aspect_ratio=aspect_ratio,
             references=(
@@ -154,37 +146,25 @@ def test_storyboard_image_basis_projects_content_canvas_and_actual_references(tm
     assert build(style="写实").digest != baseline.digest
     assert build(sheet=changed_sheet).digest != baseline.digest
     assert build(aspect_ratio="9:16").digest != baseline.digest
-    assert (
-        build(
-            image_prompt={
-                "scene": "阿黎走出雨幕",
-                "composition": {
-                    "shot_type": "Medium Shot",
-                    "lighting": "冷光",
-                    "ambiance": "压抑",
-                },
-            }
-        ).digest
-        != baseline.digest
-    )
+    assert build(image_prompt="阿黎走出雨幕").digest != baseline.digest
 
 
 def _grid_members(*, second_image: str = "雨巷", first_action: str = "阿黎转身") -> tuple[GridStoryboardVisual, ...]:
     return (
         GridStoryboardVisual(
             resource_id="E1S01",
-            image_prompt={"scene": "屋顶", "composition": {"shot_type": "Wide Shot"}},
-            video_prompt={"action": first_action, "camera_motion": "Pan Left", "ambiance_audio": "雨声"},
+            image_prompt="屋顶",
+            video_prompt=first_action,
         ),
         GridStoryboardVisual(
             resource_id="E1S02",
-            image_prompt={"scene": second_image, "composition": {"shot_type": "Medium Shot"}},
-            video_prompt={"action": "推门", "camera_motion": "Static", "ambiance_audio": "脚步声"},
+            image_prompt=second_image,
+            video_prompt="推门",
         ),
         GridStoryboardVisual(
             resource_id="E1S03",
-            image_prompt={"scene": "门厅", "composition": {"shot_type": "Close-up"}},
-            video_prompt={"action": "灯熄灭", "camera_motion": "Static", "ambiance_audio": "钟声"},
+            image_prompt="门厅",
+            video_prompt="灯熄灭",
         ),
     )
 
@@ -271,7 +251,7 @@ def test_grid_member_tracks_transition_source_and_replaced_composite(tmp_path: P
 def _style_bound_bases(tmp_path: Path, *, style_description: str | None) -> tuple[str, str, str]:
     """宫格联合图、切格分镜、参考视频三类依据的固定输入；``None`` 表示调用方不传描述。
 
-    宫格两类依据按 v19 之前记资产名的口径构造：固定样本是那时登记的存量摘要。
+    宫格以纯文本正文计算，旧快照仍可以按历史版本读取。
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
     reference = tmp_path / "ref.png"
@@ -315,8 +295,8 @@ def _style_bound_bases(tmp_path: Path, *, style_description: str | None) -> tupl
 
 
 _EMPTY_DESCRIPTION_STYLE_BOUND_DIGESTS = (
-    "sha256-v1:fde8d88b4d4fd080b55ec7235d765758ffa3bd6c69da80addbd9d58f9ee10044",
-    "sha256-v1:f4a0eaf0e55365968ca3dc765bce0bea86e4d023920df9ef88765018bfae151e",
+    "sha256-v1:eaf28bb72f41ab67d7daf35e09c76f0d06dbd38c16c67bf5636d63bbb63d7345",
+    "sha256-v1:70883f8af46101d39ce92c4297b51bd381e8c24ec5f72ce0b939929c7209214c",
     "sha256-v1:32958d73d0a053a82bc86176f62ea977e5f9c10d97498c09b5a99f683d62b575",
 )
 
@@ -329,22 +309,12 @@ def test_grid_and_reference_video_bases_without_style_description_keep_fixed_dig
     assert _style_bound_bases(tmp_path, style_description=style_description) == _EMPTY_DESCRIPTION_STYLE_BOUND_DIGESTS
 
 
-def test_storyboard_video_visual_basis_excludes_sound_execution_and_duration(tmp_path: Path) -> None:
+def test_storyboard_video_visual_basis_tracks_prompt_canvas_and_frame(tmp_path: Path) -> None:
     start = tmp_path / "start.png"
     end = tmp_path / "end.png"
     start.write_bytes(b"start-frame")
     end.write_bytes(b"end-frame")
-    prompt = {
-        "action": "阿黎推开门",
-        "camera_motion": "Push In",
-        "ambiance_audio": "雨声",
-        "dialogue": [{"speaker": "阿黎", "line": "有人吗"}],
-        "voice_profiles": [{"Speaker": "阿黎", "Voice_Style": "低沉"}],
-        "provider": "ignored-provider",
-        "resolution": "1080p",
-        "seed": 7,
-        "duration_seconds": 8,
-    }
+    prompt = "阿黎推开门"
 
     def build(*, current_prompt: object = prompt, current_start: Path = start, aspect_ratio: str = "16:9"):
         return build_storyboard_video_artifact_visual_basis(
@@ -356,22 +326,7 @@ def test_storyboard_video_visual_basis_excludes_sound_execution_and_duration(tmp
         )
 
     baseline = build()
-    changed_sound_and_execution = build(
-        current_prompt={
-            **prompt,
-            "ambiance_audio": "钟声",
-            "dialogue": [{"speaker": "阿黎", "line": "快走"}],
-            "voice_profiles": [{"Speaker": "阿黎", "Voice_Style": "尖细"}],
-            "provider": "other-provider",
-            "resolution": "4k",
-            "seed": 99,
-            "duration_seconds": 12,
-        }
-    )
-
-    assert changed_sound_and_execution.digest == baseline.digest
-    assert build(current_prompt={**prompt, "action": "阿黎关上门"}).digest != baseline.digest
-    assert build(current_prompt={**prompt, "camera_motion": "Pan Left"}).digest != baseline.digest
+    assert build(current_prompt="阿黎关上门").digest != baseline.digest
     assert build(aspect_ratio="9:16").digest != baseline.digest
 
     start.write_bytes(b"changed-start-frame")
@@ -388,7 +343,7 @@ def test_storyboard_video_visual_basis_tracks_end_frame_presence_and_bytes(tmp_p
     def build(current_end: Path | None):
         return build_storyboard_video_artifact_visual_basis(
             resource_id="E1S01",
-            visual_prompt={"action": "起身", "camera_motion": "Static"},
+            visual_prompt="起身",
             storyboard_image=start,
             end_frame_image=current_end,
             aspect_ratio="16:9",
@@ -581,15 +536,15 @@ def test_video_components_compare_through_one_manifest_entry(tmp_path: Path) -> 
 
 _COMPLETE_INPUT_DIGESTS = {
     "asset": "sha256-v1:cef57d4f7802240b4d935f5bdeaf53bb2fc9f26d38f3b64f29895d17db3f8d8f",
-    "storyboard": "sha256-v1:4ada14699d5753069b4fb512ca31c1f1d862e3ace18d81b9835256552246f668",
+    "storyboard": "sha256-v1:8338dd08f5bfcc42c53a595d7924dd74d94e9d055960741925158546b8b8a451",
     "derivative": "sha256-v1:7ef038ef4a89c540b44daad246ec90c458c664ac950a818bb0a1815f5ee64e7d",
-    "grid": "sha256-v1:8711b1b53d6e2f22e4ec2e6da5c46fc796762bd00ea487af866ba5515b6cd13a",
-    "video_visual": "sha256-v1:ea1d43fdc619a5f06dbb7bce4d18ff6fc6c5291dcb4ac93159428f6f74dd1c00",
+    "grid": "sha256-v1:25c6b6d5359f1bd550316f449e0ce888332ecc0c994dd64d039de34eb6b03141",
+    "video_visual": "sha256-v1:58f75885f2a848814644d9459147a6474987bed67b1eb05399f6ed25a7da25eb",
 }
 
 
 def _complete_input_digests(tmp_path: Path, *, absent: tuple[InputGap, ...] = ()) -> dict[str, str]:
-    """固定样本是缺口记录之前登记的存量摘要；分镜图与宫格因此按 v19 之前记资产名的口径构造。"""
+    """以纯文本测试分镜图、宫格与视频依据，其他固定输入保持不变。"""
     image = tmp_path / "a.png"
     end_frame = tmp_path / "b.png"
     image.write_bytes(b"image-a")
@@ -609,7 +564,7 @@ def _complete_input_digests(tmp_path: Path, *, absent: tuple[InputGap, ...] = ()
         ).digest,
         "storyboard": build_storyboard_image_visual_basis(
             resource_id="E1S1",
-            image_prompt={"scene": "画面"},
+            image_prompt="画面",
             style="写实",
             style_description="电影感",
             aspect_ratio="9:16",
@@ -627,7 +582,7 @@ def _complete_input_digests(tmp_path: Path, *, absent: tuple[InputGap, ...] = ()
         ).digest,
         "grid": build_grid_composite_visual_basis(
             group_id="grid_1",
-            members=[GridStoryboardVisual("E1S1", {"scene": "画面"}, {"action": "走"})],
+            members=[GridStoryboardVisual("E1S1", "画面", "走")],
             rows=1,
             columns=1,
             style="写实",
@@ -639,7 +594,7 @@ def _complete_input_digests(tmp_path: Path, *, absent: tuple[InputGap, ...] = ()
         ).digest,
         "video_visual": build_storyboard_video_artifact_visual_basis(
             resource_id="E1S1",
-            visual_prompt={"action": "走", "camera_motion": "Static"},
+            visual_prompt="走",
             storyboard_image=image,
             end_frame_image=end_frame,
             aspect_ratio="9:16",
@@ -648,8 +603,8 @@ def _complete_input_digests(tmp_path: Path, *, absent: tuple[InputGap, ...] = ()
     }
 
 
-def test_complete_inputs_keep_the_digests_from_before_gaps_were_recorded(tmp_path: Path) -> None:
-    """输入完整时依据不写缺席键，摘要与缺口改为记录之前的固定样本相同。"""
+def test_complete_inputs_have_stable_digests(tmp_path: Path) -> None:
+    """输入完整时依据不写缺席键。"""
     assert _complete_input_digests(tmp_path) == _COMPLETE_INPUT_DIGESTS
 
 
@@ -674,14 +629,14 @@ def _named_image_bases(tmp_path: Path, name: str, *, asset_names: bool = False, 
         VisualReference(path=previous, role="previous_storyboard", logical_type="storyboard", logical_id="E1S00"),
     )
     members = [
-        GridStoryboardVisual("E1S1", {"scene": f"@[{name}]推门，@[路人]回头"}, {"action": "走"}),
-        GridStoryboardVisual("E1S2", f"@[{name}]坐下", {"action": "坐"}),
+        GridStoryboardVisual("E1S1", f"@[{name}]推门，@[路人]回头", "走"),
+        GridStoryboardVisual("E1S2", f"@[{name}]坐下", "坐"),
     ]
     grid_references = references[:1]
     return {
         "storyboard": build_storyboard_image_visual_basis(
             resource_id="E1S1",
-            image_prompt={"scene": f"@[{name}]推门，@[路人]回头"},
+            image_prompt=f"@[{name}]推门，@[路人]回头",
             style="写实",
             aspect_ratio="9:16",
             references=references,
@@ -723,5 +678,5 @@ def test_storyboard_and_grid_bases_do_not_depend_on_asset_names(tmp_path: Path) 
         assert redrawn[kind].digest != basis.digest, kind
         assert "Alice" not in basis.normalized_bytes().decode("utf-8"), kind
     inputs = json.loads(alice["storyboard"].normalized_bytes())["inputs"]
-    assert inputs["image_prompt"]["scene"] == "图1推门，@[路人]回头"
+    assert inputs["image_prompt"] == "图1推门，@[路人]回头"
     assert inputs["references"][1]["logical_identity"] == {"type": "storyboard", "id": "E1S00"}

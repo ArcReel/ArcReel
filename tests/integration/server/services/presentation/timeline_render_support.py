@@ -56,7 +56,7 @@ def narration_segment(segment_id: str, text: str) -> dict[str, Any]:
         "segment_id": segment_id,
         "duration_seconds": 4,
         "novel_text": text,
-        "video_prompt": {"action": "Clouds move", "camera_motion": "Static"},
+        "video_prompt": "Clouds move",
         "generated_assets": {
             "storyboard_image": f"storyboards/scene_{segment_id}.png",
             "video_clip": f"videos/scene_{segment_id}.mp4",
