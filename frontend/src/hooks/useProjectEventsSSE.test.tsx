@@ -4,6 +4,7 @@ import { Router, useLocation } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API, type ProjectEventStreamOptions } from "@/api";
 import { withAuth } from "@/api/transport";
+import { GridPreviewView } from "@/components/canvas/grid/GridPreviewView";
 import { useProjectEventsSSE } from "./useProjectEventsSSE";
 import { useAppStore } from "@/stores/app-store";
 import { useItemLocationsStore } from "@/stores/item-locations-store";
@@ -12,7 +13,7 @@ import { useCostStore } from "@/stores/cost-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import type { ProjectChange } from "@/types";
 import { seedTasks } from "@/test/task-state";
-import { makeTask, makeWorkspaceResponse } from "@/test/factories";
+import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/factories";
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
 
@@ -131,6 +132,32 @@ describe("useProjectEventsSSE", () => {
     expect(useTasksStore.getState().activeTaskIds.has(row.task_id)).toBe(true);
     expect(snapshot).toHaveBeenCalledTimes(1);
     useTasksStore.getState().setRefreshScope(null);
+  });
+
+  it("网格不在项目指纹内，重连时重读已打开的网格列表，隐藏期间合并到恢复可见时", async () => {
+    const stream = mockProjectEventStream();
+    const list = vi.spyOn(API, "listGrids").mockResolvedValue([]);
+    vi.spyOn(API, "getGridCapability").mockResolvedValue({ large_grid_allowed: false, max_cell_count: 9 });
+    const snapshot = () => stream.options?.onSnapshot?.({
+      project_name: "demo", fingerprint: "same", generated_at: "2026-03-01T00:00:00Z",
+    });
+    renderHarness();
+    render(<GridPreviewView projectName="demo" episode={1} segments={[makeNarrationSegment()]} contentMode="narration" />);
+    await act(async () => { snapshot(); });
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => { snapshot(); });
+    expect(list).toHaveBeenCalledTimes(2);
+
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      act(() => { snapshot(); snapshot(); });
+      expect(list).toHaveBeenCalledTimes(2);
+      visibility.mockReturnValue("visible");
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(list).toHaveBeenCalledTimes(3);
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it("invalidates episode script plan views when a reconnect snapshot shows missed changes", () => {

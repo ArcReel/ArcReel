@@ -338,6 +338,8 @@ export function useProjectEventsSSE(projectName?: string | null): void {
         useProjectsStore.getState().receiveScriptBaseline(projectName, payload.episode_script);
         const previousFingerprint = lastFingerprintRef.current;
         lastFingerprintRef.current = payload.fingerprint;
+        // 网格记录不参与项目指纹。重连后即使指纹未变，也可能错过了网格完成事件。
+        const reconnected = previousFingerprint !== null;
         const fingerprintChanged = Boolean(previousFingerprint && previousFingerprint !== payload.fingerprint);
         if (isDocumentHidden()) {
           const pending = hiddenSyncRef.current ??= emptyHiddenSync();
@@ -351,10 +353,11 @@ export function useProjectEventsSSE(projectName?: string | null): void {
             pending.workspace = true;
             pending.scope = mergePendingScope(pending.scope, { projectWide: true, assets: true });
           }
-          if (previousFingerprint) {
+          if (reconnected) {
             pending.tasks = true;
             pending.usage = true;
             pending.trash = true;
+            pending.grids = true;
           }
           useAssistantStore.getState().requestSessionResync(projectName);
           return;
@@ -370,10 +373,11 @@ export function useProjectEventsSSE(projectName?: string | null): void {
         } else if (hiddenSyncRef.current?.scope) {
           void refreshProject(hiddenSyncRef.current.scope);
         }
-        if (previousFingerprint) {
+        if (reconnected) {
           void useTasksStore.getState().refreshTasks();
           void useUsageHeaderStore.getState().refresh();
           useAppStore.getState().invalidateTrash();
+          useAppStore.getState().invalidateGrids();
         }
         useAssistantStore.getState().requestSessionResync(projectName);
       },
