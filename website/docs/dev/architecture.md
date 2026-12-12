@@ -109,7 +109,7 @@ flowchart TB
 
 Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST generation/submit` 提交。MCP 对应 `estimate_generation` 和 `submit_generation`。两端共用请求结构。用 `action` 选择设定图（`asset`）、分镜图（`storyboard`）或视频（`video`），用 `scope` 指定范围。
 
-- 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。
+- 单项（`single`）在 `unit_ids` 中指定一个目标。批量（`batch`）可以指定多个目标。分镜图和视频都要提供 `episode_id`。默认只补缺失，点名重做时传 `force: true`。设定图批量不点名时覆盖全项目，传 `asset_type` 只覆盖这一类。
 - 导出补片（`export`）传 `action: video` 和 `timeline_id`。服务端按片段列出 `gaps`，同一镜头只估算和提交一次。
 
 估算只读，返回可执行的 `targets`、带原因的 `skipped`、按币种汇总的 `estimated_cost` 和价格未知的目标数 `unpriced_count`。合计只含已知价格。提交时重新读取当前输入和模型，无需提供报价。视频跨档时，创作者确认的是 `confirmed_request_durations` 中的申请秒数。

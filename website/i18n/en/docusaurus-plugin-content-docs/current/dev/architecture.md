@@ -109,7 +109,7 @@ Projects reference material identities. Material storage holds the bytes, and ea
 
 Web uses the project endpoints `POST generation/estimate` and `POST generation/submit`. The corresponding MCP tools are `estimate_generation` and `submit_generation`. Both accept the same request. Set `action` to `asset`, `storyboard`, or `video` and choose a `scope`.
 
-- For `single`, specify one target in `unit_ids`. For `batch`, you can specify several. Storyboards and videos require an `episode_id`. By default, only missing outputs are generated. To regenerate named targets, pass `force: true`.
+- For `single`, specify one target in `unit_ids`. For `batch`, you can specify several. Storyboards and videos require an `episode_id`. By default, only missing outputs are generated. To regenerate named targets, pass `force: true`. An asset `batch` without named targets covers the whole project; pass `asset_type` to cover only that category.
 - For `export`, pass `action: video` and a `timeline_id`. The server lists `gaps` per clip and counts each shot once for estimation and submission.
 
 The read-only estimate returns eligible `targets`, `skipped` items with reasons, `estimated_cost` by currency, and the number of unpriced targets in `unpriced_count`. Totals include only known prices. Submission reads the current inputs and model again and requires no quote. When a video moves to another duration tier, the creator confirms the requested seconds in `confirmed_request_durations`.

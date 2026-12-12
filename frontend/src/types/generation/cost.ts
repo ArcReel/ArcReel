@@ -56,6 +56,8 @@ export interface GenerationEstimateRequest {
   unit_ids?: string[];
   timeline_id?: string;
   force?: boolean;
+  /** 只补这一类设定图；省略则覆盖全部类型。 */
+  asset_type?: "character" | "scene" | "prop" | "product";
 }
 
 export interface GenerationEstimate {

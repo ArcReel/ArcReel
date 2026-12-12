@@ -35,6 +35,7 @@ from server.services.admission.storyboard_batch import (
     StoryboardImageBatchPlan,
     load_storyboard_image_batch_plan,
 )
+from server.services.assets.asset_sheets import AssetType
 from server.services.media.batch_submission import GenerationToolValue, submit_media_generation
 from server.services.media.videos import (
     AllTarget,
@@ -58,6 +59,7 @@ class GenerationRequest(BaseModel):
     )
     timeline_id: str | None = Field(default=None, min_length=1)
     force: bool = Field(default=False, description="重做指定目标，默认只补缺失")
+    asset_type: AssetType | None = Field(default=None, description="只补这一类设定图；省略则覆盖全部类型")
     confirmed_request_durations: dict[str, PositiveInt] | None = None
 
     @model_validator(mode="after")
@@ -76,6 +78,8 @@ class GenerationRequest(BaseModel):
             raise ValueError("force requires explicit unit IDs")
         if self.action != "video" and self.confirmed_request_durations is not None:
             raise ValueError("duration applies only to video")
+        if self.asset_type is not None and (self.action != "asset" or self.episode_id is not None or ids):
+            raise ValueError("asset_type selects one asset category across the project")
         return self
 
 
@@ -99,8 +103,11 @@ def generation_request_for_tool(name: str, arguments: dict[str, object]) -> Gene
             names, kind = _ids(arguments.get("names")), arguments.get("type")
             if names and isinstance(kind, str):
                 return GenerationRequest.model_validate(_scoped("asset", [f"{kind}/{n}" for n in names], force=True))
-            if kind is None and arguments.get("episode_id") is not None:
+            if names is None and arguments.get("episode_id") is not None:
                 return GenerationRequest.model_validate(_scoped("asset", None, episode_id=arguments["episode_id"]))
+            if names is None:
+                # 不点名即补缺图（all 只是显式说法）；给了 type 只覆盖这一类，不放宽到全项目。
+                return GenerationRequest.model_validate(_scoped("asset", None, asset_type=kind))
             return None
         match = _SCRIPT_EPISODE.fullmatch(str(arguments.get("script") or ""))
         if match is None:
@@ -135,7 +142,12 @@ async def _images(
             services.queue,
             project_name=scope.project_name,
             user_id=caller.user_id,
-            scope=AssetSheetScope(episode_id=args.episode_id, unit_ids=tuple(args.unit_ids or ()), force=args.force),
+            scope=AssetSheetScope(
+                asset_type=args.asset_type,
+                episode_id=args.episode_id,
+                unit_ids=tuple(args.unit_ids or ()),
+                force=args.force,
+            ),
         )
         lanes = {key: "i2i" if plan.units[key].image_to_image else "t2i" for key in plan.target_ids}
         dependencies = plan.dependencies
