@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useLayoutEffect, useId, useState, type ReactNode } from "react";
 import { ArrowLeft, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -34,15 +34,16 @@ function readBrandPair(): BrandPair {
   };
 }
 
-function applyBrandPair(pair: BrandPair | null) {
+function applyBrandPair(pair: BrandPair) {
   const style = document.documentElement.style;
-  if (pair) {
-    style.setProperty("--sg-brand-light", pair.light);
-    style.setProperty("--sg-brand-dark", pair.dark);
-  } else {
-    style.removeProperty("--sg-brand-light");
-    style.removeProperty("--sg-brand-dark");
-  }
+  const restore = (["light", "dark"] as const).map((theme) => {
+    const name = `--sg-brand-${theme}`;
+    const value = style.getPropertyValue(name);
+    const priority = style.getPropertyPriority(name);
+    style.setProperty(name, pair[theme]);
+    return () => style.setProperty(name, value, priority);
+  });
+  return () => restore.forEach((reset) => reset());
 }
 
 export function StudioGlassPreviewPage() {
@@ -209,17 +210,15 @@ function MaterialsPanel() {
 function BrandPanel() {
   const { t } = useTranslation("dashboard");
   const [defaults] = useState(readBrandPair);
-  const [pair, setPair] = useState<BrandPair>(defaults);
+  const [override, setOverride] = useState<BrandPair | null>(null);
+  const pair = override ?? defaults;
   const [fillOnly, setFillOnly] = useState(true);
   const lightId = useId();
   const darkId = useId();
 
-  useEffect(() => () => applyBrandPair(null), []);
-
-  const update = (next: BrandPair | null) => {
-    setPair(next ?? defaults);
-    applyBrandPair(next);
-  };
+  useLayoutEffect(() => {
+    if (override) return applyBrandPair(override);
+  }, [override]);
 
   return (
     <Island title={t("studio_glass_brand")} className="@4xl:col-span-2">
@@ -227,14 +226,14 @@ function BrandPanel() {
       <div className="flex flex-wrap items-end gap-4">
         <label htmlFor={lightId} className="flex flex-col gap-1 text-xs text-muted-foreground">
           {t("studio_glass_brand_light")}
-          <input id={lightId} type="color" value={pair.light} className="h-8 w-16 rounded-md border border-border bg-transparent" onChange={(e) => update({ ...pair, light: e.target.value })} />
+          <input id={lightId} type="color" value={pair.light} className="h-8 w-16 rounded-md border border-border bg-transparent" onChange={(e) => setOverride({ ...pair, light: e.target.value })} />
         </label>
         <label htmlFor={darkId} className="flex flex-col gap-1 text-xs text-muted-foreground">
           {t("studio_glass_brand_dark")}
-          <input id={darkId} type="color" value={pair.dark} className="h-8 w-16 rounded-md border border-border bg-transparent" onChange={(e) => update({ ...pair, dark: e.target.value })} />
+          <input id={darkId} type="color" value={pair.dark} className="h-8 w-16 rounded-md border border-border bg-transparent" onChange={(e) => setOverride({ ...pair, dark: e.target.value })} />
         </label>
-        <Button variant="outline" onClick={() => update(BRAND_SAMPLE)}>{t("studio_glass_brand_sample")}</Button>
-        <Button variant="ghost" onClick={() => update(null)}>{t("studio_glass_brand_reset")}</Button>
+        <Button variant="outline" onClick={() => setOverride(BRAND_SAMPLE)}>{t("studio_glass_brand_sample")}</Button>
+        <Button variant="ghost" onClick={() => setOverride(null)}>{t("studio_glass_brand_reset")}</Button>
       </div>
       <div className="flex flex-wrap items-center gap-3 rounded-xl p-4 surface-well">
         <Button>{t("studio_glass_sample_generate")}</Button>

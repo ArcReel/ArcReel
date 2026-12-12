@@ -26,6 +26,16 @@ describe("planStudioLayout", () => {
     expect(plan(2560)).toMatchObject({ sidebarPx: 274, agentPx: 434, inspectorPx: 389, stageMin: 457, steps: [] });
   });
 
+  it("15px 字号下按实际列宽和间距让位，舞台达到下限才展开侧栏", () => {
+    for (const width of [1745, 1746, 1747]) {
+      const layout = plan(width, { ...EDIT, rootFontSize: 15 });
+      const { sidebarPx, agentPx, inspectorPx, binPx, gap, stagePx, stageMin } = layout;
+      expect(stagePx).toBe(width - sidebarPx - agentPx - inspectorPx - binPx - 6 * gap);
+      expect(stagePx).toBeGreaterThanOrEqual(stageMin);
+      expect(layout.sidebar).toBe(width < 1747 ? "rail" : "full");
+    }
+  });
+
   it("空间不足时严格按 侧栏 → 检查器 → Agent → 素材库 的顺序让位，且只让到够用为止", () => {
     // 1440 竖屏分镜：参考宽度下舞台 440，已够下限，不让位
     expect(plan(1440).steps).toEqual([]);

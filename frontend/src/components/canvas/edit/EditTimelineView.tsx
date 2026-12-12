@@ -145,13 +145,13 @@ export function EditTimelineView({
   const listFresh = list?.key === listKey;
   // react-doctor-disable-next-line react-doctor/no-effect-chain -- 地址栏的定位指令与异步读到的列表齐备后才能判定目标不存在，需要提示一次，提示是副作用只能放在 effect
   useEffect(() => {
-    if (!jump || !timelines) return;
+    if (!jump || !timelines || !listFresh) return;
     if (timelines.length === 0) {
       // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- 定位指令来自地址栏、列表异步到达，两者齐备时才能判定作废
       setJump(null); // eslint-disable-line react-hooks/set-state-in-effect -- 没有剪辑时间线可定位，作废这次定位
       return;
     }
-    if (jumpTimelineId !== null && jumpTarget === null && listFresh) {
+    if (jumpTimelineId !== null && jumpTarget === null) {
       useAppStore.getState().pushToast(t("edit_view_link_timeline_missing"), "warning");
       // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- 与上面的提示同属一次性通知：目标不存在时提示一次并作废定位
       setJump(null);
@@ -269,7 +269,9 @@ export function EditTimelineView({
             script={script}
             aspect={aspect}
             ttsNarration={ttsNarration}
-            seekRequest={jump && (jump.timelineId === null || jump.timelineId === selected.id) ? jump : null}
+            seekRequest={
+              current.key === readoutKey && jump && (jump.timelineId === null || jump.timelineId === selected.id) ? jump : null
+            }
             onSeekHandled={handleJumpApplied}
           />
         ) : current && "error" in current ? (

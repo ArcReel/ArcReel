@@ -13,6 +13,7 @@ import type {
   EditTimelineReadout,
   EditTimelineSummary,
 } from "@/types/edit-timeline";
+import { createDeferred } from "@/test/deferred";
 import { stubMediaElementPlayback } from "@/test/media-element";
 
 import { ClipInspector } from "./EditTimelineDetails";
@@ -791,6 +792,23 @@ describe("EditTimelineView", () => {
       await waitFor(() => expect(screen.getByTestId("edit-clip-d2")).toHaveAttribute("aria-pressed", "true"));
       expect(playheadSeconds()).toBeCloseTo(2, 1);
       expect(window.location.search).toBe("?view=edit");
+    });
+
+    it("刷新期间打开同一时间线的新片段链接，等新读数到达后再定位", async () => {
+      mockTimelines();
+      renderView();
+      await screen.findByTestId("edit-clip-c1");
+      const pending = createDeferred<EditTimelineReadout>();
+      vi.mocked(API.getEditTimeline).mockReturnValueOnce(pending.promise);
+      act(() => {
+        useProjectsStore.setState({ projectSnapshotRevisions: { demo: 1 } });
+        window.history.pushState(null, "", "/?view=edit&tl=tl-00000002&clip=d2");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      expect(screen.getByTestId("edit-clip-c1")).toBeInTheDocument();
+      pending.resolve({ ...OTHER_CUT, timeline: INITIAL_CUT.timeline, revision: 4, latest_revision: 4 });
+      await waitFor(() => expect(screen.getByTestId("edit-clip-d2")).toHaveAttribute("aria-pressed", "true"));
+      expect(playheadSeconds()).toBeCloseTo(2, 1);
     });
 
     it("只带时间点时在当前剪辑时间线上定位", async () => {

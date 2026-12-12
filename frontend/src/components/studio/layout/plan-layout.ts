@@ -99,10 +99,11 @@ interface Draft {
 export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const W = STUDIO_COLUMN_WIDTHS;
   const scale = input.rootFontSize / BASE_FONT_SIZE;
-  const px = (value: number) => value * scale;
+  // 预算按实际渲染的整数列宽和间距计算，避免分别取整后挤占舞台。
+  const px = (value: number) => Math.round(value * scale);
   const gap = px(W.gap);
-  const agentPref = Math.max(input.agentWidth ?? px(W.agent), px(W.agentMin));
-  const inspectorPref = Math.max(input.inspectorWidth ?? px(W.inspector), px(W.inspectorMin));
+  const agentPref = Math.max(Math.round(input.agentWidth ?? px(W.agent)), px(W.agentMin));
+  const inspectorPref = Math.max(Math.round(input.inspectorWidth ?? px(W.inspector)), px(W.inspectorMin));
   const stageMin = px(W.stageMin);
   const drawers = input.viewportWidth < STUDIO_DRAWERS_BELOW;
 
@@ -169,25 +170,24 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     if (draft.bin !== "off") draft.bin = "hidden";
   }
 
-  const round = Math.round;
   return {
     mode: drawers ? "drawers" : "columns",
     sidebar: draft.sidebar,
-    sidebarPx: round(width.sidebar()),
+    sidebarPx: width.sidebar(),
     canExpandSidebar,
     agent: draft.agent,
-    agentPx: round(width.agent()),
+    agentPx: width.agent(),
     inspector: draft.inspector === "docked" ? "drawer" : draft.inspector,
-    inspectorPx: round(width.inspector()),
+    inspectorPx: width.inspector(),
     inspectorDocked,
-    agentDrawerPx: round(px(W.agentMin)),
-    inspectorDrawerPx: round(px(W.inspectorMin)),
+    agentDrawerPx: px(W.agentMin),
+    inspectorDrawerPx: px(W.inspectorMin),
     bin: draft.bin,
-    binPx: round(width.bin()),
-    stagePx: round(stage()),
-    stageMin: round(stageMin),
-    stageWant: round(want),
-    gap: round(gap),
+    binPx: width.bin(),
+    stagePx: stage(),
+    stageMin,
+    stageWant: want,
+    gap,
     steps: taken,
   };
 }
