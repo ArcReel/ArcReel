@@ -69,15 +69,20 @@ export function ScriptHistory({ file, kind, commit }: Props) {
   const [pair, setPair] = useState<EpisodeScriptSnapshot[]>();
   const [failed, setFailed] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [retry, setRetry] = useState<{ target: number }>();
   useEffect(() => {
     let live = true;
     void episodesApi
       .getScriptHistory(location.project, file)
       .then((data) => {
         if (!live) return;
+        if (retry && !data.history.some((rev) => rev.number === retry.target)) {
+          setFailed(true);
+          return;
+        }
         setLatest(data);
-        setRight(data.revision);
-        setLeft(data.history.at(-2)?.number ?? data.revision);
+        setRight(retry?.target ?? data.revision);
+        setLeft(retry ? data.revision : (data.history.at(-2)?.number ?? data.revision));
       })
       .catch(() => {
         if (live) setFailed(true);
@@ -85,7 +90,7 @@ export function ScriptHistory({ file, kind, commit }: Props) {
     return () => {
       live = false;
     };
-  }, [location.project, file]);
+  }, [location.project, file, retry]);
   useEffect(() => {
     if (!latest || !left || !right) return;
     let live = true;
@@ -108,6 +113,13 @@ export function ScriptHistory({ file, kind, commit }: Props) {
     pair && pair[0].revision === left && pair[1].revision === right ? differences(pair[0], pair[1], kind) : null;
   const selected = latest.history.find((rev) => rev.number === right);
   const canUndo = latest.history.some((rev) => rev.number === right - 1);
+  const apply = async (op: "undo" | "undo_generation" | "restore") => {
+    setConfirm(false);
+    if (await commit(latest.revision, { op, revision: right })) return;
+    // 写入失败后保留操作目标，重新展示它与最新稿的差异，等作者再次决定。
+    setLatest(undefined);
+    setRetry({ target: right });
+  };
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
@@ -142,15 +154,12 @@ export function ScriptHistory({ file, kind, commit }: Props) {
           </span>
         )}
         {canUndo && (
-          <Button variant="outline" onClick={() => void commit(latest.revision, { op: "undo", revision: right })}>
+          <Button variant="outline" disabled={!changes} onClick={() => void apply("undo")}>
             {t("script_undo", { number: right })}
           </Button>
         )}
         {selected?.generation_id && (
-          <Button
-            variant="outline"
-            onClick={() => void commit(latest.revision, { op: "undo_generation", revision: right })}
-          >
+          <Button variant="outline" disabled={!changes} onClick={() => void apply("undo_generation")}>
             {t("script_undo_generation")}
           </Button>
         )}
@@ -158,9 +167,7 @@ export function ScriptHistory({ file, kind, commit }: Props) {
           <Button
             variant={confirm ? "destructive" : "outline"}
             disabled={!changes}
-            onClick={() =>
-              confirm ? void commit(latest.revision, { op: "restore", revision: right }) : setConfirm(true)
-            }
+            onClick={() => (confirm ? void apply("restore") : setConfirm(true))}
           >
             {t(confirm ? "script_replace" : "script_restore", { number: right })}
           </Button>
