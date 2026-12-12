@@ -232,15 +232,18 @@ function ShotsStage() {
   const { location, go } = useStudio();
   const result = useEpisodeShots();
   const { status, shots } = result;
-  const scrollRef = useStudioScrollMemory<HTMLDivElement>(shots.length ? `shots.list:${location.episode}` : null);
+  const scrollKey = `shots.list:${location.episode}`;
+  const scrollRef = useStudioScrollMemory<HTMLDivElement>(shots.length ? scrollKey : null);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
   const revealShot = useCallback((button: HTMLButtonElement | null) => {
     const store = useStudioStore.getState();
     if (!button || store.pendingShotHref !== buildStudioPath(location)) return;
+    // 返回时脚本可能仍在加载。新目标就绪后，旧位置不能再覆盖此次定位。
+    store.consumePendingScroll(scrollKey);
     store.setPendingShotHref(null);
     button.scrollIntoView({ block: "nearest" });
-  }, [location]);
+  }, [location, scrollKey]);
   return (
     <>
       <StageHeader title={t("studio_stage_shots")}>

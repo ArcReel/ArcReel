@@ -71,6 +71,10 @@ interface LinkJump {
 }
 
 type Loaded<T> = { key: string; value: T } | { key: string; error: string };
+type TimelineReadout = { key: string; timelineId: string } & (
+  | { value: EditTimelineReadout; error?: never }
+  | { error: string; value?: EditTimelineReadout }
+);
 
 export function EditTimelineView({
   projectName,
@@ -171,7 +175,7 @@ export function EditTimelineView({
   const selected = timelines?.find((item) => item.id === selectedId);
 
   const readoutKey = `${listKey}::${selectedId ?? ""}`;
-  const [readout, setReadout] = useState<(Loaded<EditTimelineReadout> & { timelineId: string }) | null>(null);
+  const [readout, setReadout] = useState<TimelineReadout | null>(null);
   useEffect(() => {
     if (!selectedId) return;
     const controller = new AbortController();
@@ -181,11 +185,12 @@ export function EditTimelineView({
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
-        setReadout((previous) =>
-          previous?.timelineId === selectedId && "value" in previous
-            ? previous
-            : { key: readoutKey, timelineId: selectedId, error: errMsg(cause) },
-        );
+        setReadout((previous) => ({
+          key: readoutKey,
+          timelineId: selectedId,
+          error: errMsg(cause),
+          value: previous?.timelineId === selectedId ? previous.value : undefined,
+        }));
       });
     return () => controller.abort();
   }, [projectName, readoutKey, selectedId]);
@@ -213,6 +218,9 @@ export function EditTimelineView({
   }
 
   const current = readout?.timelineId === selected.id ? readout : null;
+  // 后台刷新失败不打断预览。只有待定位的链接依赖这次读取时才提示重试。
+  const currentJump =
+    current?.key === readoutKey && jump && (jump.timelineId === null || jump.timelineId === selected.id) ? jump : null;
   const tabId = (timelineId: string) => `${tabIdPrefix}-tab-${timelineId}`;
   const panelId = `${tabIdPrefix}-panel`;
   const choose = (timelineId: string) => {
@@ -249,7 +257,7 @@ export function EditTimelineView({
         {renderActions?.({
           timelineId: selected.id,
           timelineName: selected.name,
-          issues: current && "value" in current ? current.value.issues : null,
+          issues: current?.value?.issues ?? null,
           showIssues,
         })}
       </div>
@@ -260,7 +268,10 @@ export function EditTimelineView({
         aria-labelledby={tabId(selected.id)}
         className="dark flex min-h-0 flex-1 flex-col bg-background px-4 pb-4 text-foreground edit-short:pb-2"
       >
-        {current && "value" in current ? (
+        {currentJump && current?.value && current.error !== undefined && (
+          <LoadFailed message={current.error} onRetry={reload} inline />
+        )}
+        {current?.value ? (
           <TimelinePreview
             key={selected.id}
             projectName={projectName}
@@ -269,12 +280,10 @@ export function EditTimelineView({
             script={script}
             aspect={aspect}
             ttsNarration={ttsNarration}
-            seekRequest={
-              current.key === readoutKey && jump && (jump.timelineId === null || jump.timelineId === selected.id) ? jump : null
-            }
+            seekRequest={current.error === undefined ? currentJump : null}
             onSeekHandled={handleJumpApplied}
           />
-        ) : current && "error" in current ? (
+        ) : current?.error !== undefined ? (
           <LoadFailed message={current.error} onRetry={reload} />
         ) : (
           <Centered>{t("edit_view_loading")}</Centered>
@@ -442,16 +451,17 @@ function Centered({ children }: { children: ReactNode }) {
   );
 }
 
-function LoadFailed({ message, onRetry }: { message: string; onRetry: () => void }) {
+function LoadFailed({ message, onRetry, inline = false }: { message: string; onRetry: () => void; inline?: boolean }) {
   const { t } = useTranslation("dashboard");
-  return (
-    <Centered>
-      <p role="alert" className="text-destructive">
+  const content = (
+    <>
+      <p role="alert" className={inline ? "min-w-0 truncate text-destructive" : "text-destructive"}>
         {t("edit_view_load_failed", { message })}
       </p>
       <Button variant="outline" size="sm" onClick={onRetry}>
         {t("edit_view_retry")}
       </Button>
-    </Centered>
+    </>
   );
+  return inline ? <div className="flex items-center gap-2 py-1 text-sm">{content}</div> : <Centered>{content}</Centered>;
 }
