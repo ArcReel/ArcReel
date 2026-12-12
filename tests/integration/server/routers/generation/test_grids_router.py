@@ -44,16 +44,8 @@ def _narration_script(count: int = 4) -> dict:
                 "characters_in_segment": [],
                 "scenes": [],
                 "props": [],
-                "image_prompt": {
-                    "scene": f"scene{i}",
-                    "composition": {"shot_type": "medium", "lighting": "natural", "ambiance": "calm"},
-                },
-                "video_prompt": {
-                    "action": f"action{i}",
-                    "camera_motion": "static",
-                    "ambiance_audio": "quiet",
-                    "dialogue": [],
-                },
+                "image_prompt": f"scene{i}",
+                "video_prompt": f"action{i}",
                 "generated_assets": {"storyboard_image": None, "video_clip": None, "status": "pending"},
             }
             for i in range(1, count + 1)

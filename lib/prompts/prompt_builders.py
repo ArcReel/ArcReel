@@ -12,8 +12,7 @@ from collections.abc import Sequence
 from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_templates.builtin import builtin_templates
 from lib.prompts.prompt_utils import (
-    image_prompt_to_yaml,
-    project_storyboard_image_prompt,
+    require_image_prompt,
     yaml_section,
 )
 from lib.prompts.reference_image_numbering import (
@@ -69,31 +68,17 @@ def render_storyboard_image_prompt(
 ) -> str:
     """分镜图最终提示词文本的唯一出口。
 
-    执行路径、Skill 入队校验与预览接口共用本函数：结构形态经项目风格投影为 YAML、文本形态原样
-    作提示词主体，两者同样注入项目风格、参考图类型声明与 ``Avoid`` 反向约束。``references``
-    是实际随请求发出的参考图列表（编排层最终装配序），其位置即「图N」编号：类型声明行
-    ``Reference_Images`` 插在风格块与 ``Scene`` 之间，正文的 ``@[名称]`` 换成对应编号、对不上
-    的渲染为裸名；没有参考图就没有声明行。商品参考图的保真要求并入声明行。
+    项目风格、实际参考图编号和负向约束只在发送时加入，保存的正文保留原始 mention。
     """
-
-    projected, projected_style = project_storyboard_image_prompt(image_prompt, style)
-    normalized_style = normalize_style_value(projected_style)
+    projected = require_image_prompt(image_prompt)
+    normalized_style = normalize_style_value(style)
     normalized_description = normalize_style_value(style_description)
     declaration = reference_images_declaration(references)
 
-    if isinstance(projected, dict):
-        projected["scene"] = render_reference_mentions(projected["scene"], references)
-        return image_prompt_to_yaml(
-            projected,
-            normalized_style,
-            reference_images=declaration,
-            style_description=normalized_description,
-        ).rstrip()
     return builtin_templates.render(
         "storyboard/image",
         style=normalized_style,
         style_description=normalized_description,
         reference_images=yaml_section({REFERENCE_IMAGES_KEY: declaration}) if declaration else "",
-        structured_body="",
         text_body=render_reference_mentions(projected, references),
     )

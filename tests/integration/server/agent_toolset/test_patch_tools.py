@@ -31,11 +31,8 @@ def _segment(segment_id: str, duration: int = 4) -> dict[str, Any]:
         "duration_seconds": duration,
         "novel_text": "原文",
         "characters_in_segment": ["角色A"],
-        "image_prompt": {
-            "scene": "场景描述",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+        "image_prompt": "场景描述",
+        "video_prompt": "转身",
     }
 
 
@@ -179,7 +176,7 @@ class TestPatchEpisodeScript:
             "script": "episode_1.json",
             "base_revision": revision.removeprefix("sha256-v1:") if spelling == "bare" else revision,
             "operations": [
-                {"op": "update", "id": "E1S01", "fields": {"image_prompt.scene": "@[无名路人]回头"}},
+                {"op": "update", "id": "E1S01", "fields": {"image_prompt": "@[无名路人]回头"}},
                 {"op": "insert", "after_id": "E1S01", "item": _segment("ignored")},
                 {"op": "split", "id": "E1S02", "parts": [_segment("a"), _segment("b")]},
                 {"op": "remove", "id": "E1S03"},
@@ -201,27 +198,25 @@ class TestPatchEpisodeScript:
         assert "重新生成" in summary
         saved = _load(ctx)["segments"]
         assert [segment["segment_id"] for segment in saved] == ["E1S01", "E1S02", "E1S04"]
-        assert saved[0]["image_prompt"]["scene"] == "@[无名路人]回头"
+        assert saved[0]["image_prompt"] == "@[无名路人]回头"
 
     async def test_unknown_id_rolls_back_whole_batch(self, ctx: ToolHarness) -> None:
         """一批里含未命中 id → 整批零落盘（同批的合法编辑也回滚），错误定位到该 id。"""
         result = _rejected(
-            await _patch(ctx, _updates({"E1S01": {"image_prompt.scene": "本应回滚"}, "E9": {"duration_seconds": 5}}))
+            await _patch(ctx, _updates({"E1S01": {"image_prompt": "本应回滚"}, "E9": {"duration_seconds": 5}}))
         )
 
         assert (result.problems[0].operation_index, result.problems[0].unit_id) == (1, "E9")
-        assert _load(ctx)["segments"][0]["image_prompt"]["scene"] == "场景描述"
+        assert _load(ctx)["segments"][0]["image_prompt"] == "场景描述"
 
     async def test_invalid_value_rolls_back_whole_batch(self, ctx: ToolHarness) -> None:
         """某条把合法剧本改非法（duration 越界）→ 写盘统一入口挡下，整批不落盘。"""
         _rejected(
-            await _patch(
-                ctx, _updates({"E1S01": {"duration_seconds": 999}, "E1S02": {"image_prompt.scene": "本应回滚"}})
-            )
+            await _patch(ctx, _updates({"E1S01": {"duration_seconds": 999}, "E1S02": {"image_prompt": "本应回滚"}}))
         )
         saved = _load(ctx)["segments"]
         assert saved[0]["duration_seconds"] == 4
-        assert saved[1]["image_prompt"]["scene"] == "场景描述"
+        assert saved[1]["image_prompt"] == "场景描述"
 
     async def test_rejects_path_in_script_arg(self, ctx: ToolHarness) -> None:
         assert (

@@ -158,14 +158,14 @@ export const generationApi = {
    * 生成分镜图
    * @param projectName - 项目名称
    * @param segmentId - 分镜 ID
-   * @param prompt - 图片生成 prompt（支持字符串或结构化对象）
+   * @param prompt - 图片生成 提示词正文（纯文本）
    * @param scriptFile - 剧本文件名
    * @enqueue
    */
   async generateStoryboard(
     projectName: string,
     segmentId: string,
-    prompt: string | Record<string, unknown>,
+    prompt: string,
     scriptFile: string
   ): Promise<{ success: boolean; task_id: string; deduped: boolean; message: string }> {
     return apiTransport.request(
@@ -181,7 +181,7 @@ export const generationApi = {
    * 生成视频
    * @param projectName - 项目名称
    * @param segmentId - 分镜 ID
-   * @param prompt - 视频生成 prompt（支持字符串或结构化对象）
+   * @param prompt - 视频生成 提示词正文（纯文本）
    * @param scriptFile - 剧本文件名
    * @param durationSeconds - 时长（秒）
    * @enqueue
@@ -189,7 +189,7 @@ export const generationApi = {
   async generateVideo(
     projectName: string,
     segmentId: string,
-    prompt: string | Record<string, unknown>,
+    prompt: string,
     scriptFile: string,
     durationSeconds: number = 4,
   ): Promise<{ success: boolean; task_id: string; deduped: boolean; message: string }> {

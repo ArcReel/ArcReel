@@ -26,18 +26,11 @@ function str(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function imagePromptScene(item: Item): string {
-  const prompt = item.image_prompt;
-  if (typeof prompt === "string") return prompt.trim();
-  if (prompt && typeof prompt === "object") return str((prompt as Item).scene);
-  return "";
-}
-
 function itemBody(item: Item): string {
   if ("segment_id" in item) return str(item.novel_text);
   if ("unit_id" in item) return str(item.text).replace(/@\[([^\]]*)\]/g, "@$1");
-  if ("shot_id" in item) return str(item.voiceover_text) || imagePromptScene(item);
-  return str(item.scene_description) || imagePromptScene(item) || str(item.source_text);
+  if ("shot_id" in item) return str(item.voiceover_text) || str(item.image_prompt);
+  return str(item.scene_description) || str(item.image_prompt) || str(item.source_text);
 }
 
 export function itemExcerpt(item: Item): string {

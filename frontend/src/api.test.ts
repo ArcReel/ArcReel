@@ -365,7 +365,7 @@ describe("API", () => {
       [undefined, "/api/v1/projects/demo%20project/characters/Hero%20One/prompt-preview"],
       ["Silver Cape", "/api/v1/projects/demo%20project/characters/Hero%20One/derivatives/Silver%20Cape/prompt-preview"],
     ])("posts asset prompt preview to the encoded path (%s)", async (derivativeName, expectedUrl) => {
-      const body = { text: "最终文本", unavailable: null, is_text_form: true, warnings: [] };
+      const body = { text: "最终文本", unavailable: null, warnings: [] };
       const fetchMock = vi.fn().mockResolvedValue(mockResponse({ jsonData: body }));
       vi.stubGlobal("fetch", fetchMock);
       const { signal } = new AbortController();

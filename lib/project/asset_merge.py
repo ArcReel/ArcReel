@@ -265,8 +265,7 @@ def visual_reference_signature(item: Mapping[str, Any], asset_type: str) -> tupl
     lists = tuple(
         tuple(item.get(name) or ()) for name in spec.reference_list_fields if isinstance(item.get(name), list)
     )
-    image_prompt = item.get("image_prompt")
-    scene = image_prompt.get("scene") if isinstance(image_prompt, Mapping) else image_prompt
+    scene = item.get("image_prompt")
     text = item.get("text")
     text_mentions = tuple(extract_mentions(text)) if isinstance(text, str) else ()
     return (lists, scene if isinstance(scene, str) else None, text_mentions)
@@ -295,8 +294,7 @@ def storyboard_reference_signature(
                 identities.get(asset_name_comparison_key(value), value) if isinstance(value, str) else value
                 for value in names
             ]
-    image_prompt = item.get("image_prompt")
-    scene = image_prompt.get("scene") if isinstance(image_prompt, Mapping) else image_prompt
+    scene = item.get("image_prompt")
     if isinstance(scene, str):
         remapped["image_prompt"] = remap_mentions(
             scene, lambda name, _speaker: f"@[{selected[name]}]" if name in selected else None
@@ -427,8 +425,7 @@ def grid_merge_references(
 
 def grid_storyboard_reference_signature(item: Mapping[str, Any], reference_names: Sequence[str]) -> str | None:
     """合并只改写本格画面提示词中的 mention；它按整组冻结参考图编号，不按本格引用数组编号。"""
-    image_prompt = item.get("image_prompt")
-    scene = image_prompt.get("scene") if isinstance(image_prompt, Mapping) else image_prompt
+    scene = item.get("image_prompt")
     if not isinstance(scene, str):
         return None
     labels: dict[str, str] = {}

@@ -56,7 +56,6 @@ from lib.generation.video_request_facts import (
     end_frame_duration_failure,
 )
 from lib.prompts.prompt_utils import (
-    is_structured_video_prompt,
     render_storyboard_video_prompt,
 )
 from lib.references.reference_admission import admit_storyboard_item
@@ -885,12 +884,6 @@ def storyboard_video_prompt(
     if not prompt:
         item_id = item.get("segment_id") or item.get("scene_id")
         raise ValueError(f"分镜缺少 video_prompt 字段: {item_id}")
-    if isinstance(prompt, dict) and not is_structured_video_prompt(prompt):
-        item_id = item.get("segment_id") or item.get("scene_id")
-        raise ValueError(f"分镜 video_prompt 为对象但格式不符合结构化规范: {item_id}")
-    if not isinstance(prompt, (dict, str)):
-        item_id = item.get("segment_id") or item.get("scene_id")
-        raise TypeError(f"分镜 video_prompt 类型无效（期望 str 或 dict）: {item_id}")
     return render_storyboard_video_prompt(prompt, item, content_mode=content_mode, voice_characters=voice_characters)
 
 

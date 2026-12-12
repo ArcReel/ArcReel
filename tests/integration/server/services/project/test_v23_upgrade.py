@@ -94,3 +94,60 @@ async def test_planning_upgrade(upgraded_v22):
         ("script_plan_discarded", 1),
         ("script_plan_discarded", 2),
     ]
+
+
+@pytest.mark.parametrize(
+    ("kind", "key", "digest"),
+    [
+        ("scenes", "scene", "62e429e9829c8c5077cce47a9087c6e718fd8c7f9c4b7842c33bc72f82f2103d"),
+        ("segments", "segment", "e3c0bbd8755a498fd9e2800d31dedcc836647088ed8c6df429b9d4018772bfc9"),
+        ("shots", "shot", "9b3843a8449e4a3cb2c927822d6729492267fca094521251a2eda618b1e57600"),
+        ("video_units", "unit", "824cbfc536d9e10b3bad33a176c748236f3b0d31b91ff71a3a157efb24757344"),
+    ],
+)
+async def test_formal_speech_survives_upgrade_once(upgraded_v22, kind, key, digest):
+    from lib.script.reference_video.prompt_render import render_video_unit_prompt
+    from lib.script.reference_video.script_preview import build_script_preview
+    from lib.script.reference_video.voice_settings import VoiceRenderSettings
+    from lib.script.script_structure_validator import validate_script_structure
+    from lib.speech.narration_delivery import canonical_narration_text
+    from lib.speech.speech_artifact_provenance import project_subtitle_utterances
+    from lib.speech.speech_composition import admit_script_unit
+    from server.services.admission.prompt_preview import preview_item_prompts
+    from server.services.admission.video_batch_admission import storyboard_video_prompt
+
+    root = await upgraded_v22(f"prompt-{key}-v22.zip", digest)
+    manager = ProjectManager(root.parent.parent)
+    script = manager.load_script_readonly(root.name, "episode_1.json")
+    project = manager.load_project(root.name)
+    assert validate_script_structure(script).valid
+    for item in script[kind]:
+        assert item["duration_seconds"] == 5
+        assert json.dumps(item).count("Wait here") == 1
+        speech = admit_script_unit(kind, item).preparation
+        assert [cue.text for cue in project_subtitle_utterances(speech)] == ["Wait here"]
+        if kind == "video_units":
+            assert item["unit_id"] == "E1U1"
+            assert item["source_text"] == "Lantern"
+            preview = build_script_preview(item["text"], project, VoiceRenderSettings())
+            assert [u.text for u in preview.utterances] == ["Wait here"]
+            assert render_video_unit_prompt(item, project, VoiceRenderSettings()).prompt.count("Wait here") == 1
+            continue
+        if kind == "scenes":
+            assert item["source_text"] == "Lantern"
+        elif kind == "segments":
+            assert item["novel_text"] == "Wait here"
+            assert canonical_narration_text(speech) == "Wait here"
+        else:
+            assert item["voiceover_text"] == ""
+        assert item[f"characters_in_{key}"] == ["Lin"]
+        assert item["image_prompt"] in (
+            "Hand edit",
+            "Scene: '@[Lin] at dusk'\nComposition:\n  shot_type: Close-up\n  lighting: Warm\n  ambiance: Calm",
+        )
+        assert item["video_prompt"] == "Action: Wave\nCamera_Motion: Pan Left\nAmbiance_Audio: Wind"
+        preview = await preview_item_prompts(root.name, "episode_1.json", item[f"{key}_id"], projects=manager)
+        request = storyboard_video_prompt(item, content_mode=script["content_mode"], voice_characters=None)
+        assert preview.video.text == request
+        assert request.count("Wait here") == (0 if kind == "segments" else 1)
+        assert request.count("Avoid:") == 1

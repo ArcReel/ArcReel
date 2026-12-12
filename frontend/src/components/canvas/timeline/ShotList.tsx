@@ -40,13 +40,7 @@ interface ShotListProps {
 }
 
 function getImagePromptScene(seg: Segment): string {
-  const ip = seg.image_prompt;
-  if (typeof ip === "string") return ip;
-  if (ip && typeof ip === "object") {
-    const scene = (ip as { scene?: unknown }).scene;
-    if (typeof scene === "string") return scene;
-  }
-  return "";
+  return seg.image_prompt ?? "";
 }
 
 function getSegmentText(seg: Segment, mode: ListContentMode): string {

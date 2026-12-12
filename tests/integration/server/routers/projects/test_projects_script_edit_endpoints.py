@@ -20,11 +20,8 @@ from tests.integration.server.routers.projects_router_support import (
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 _VISUAL = {
-    "image_prompt": {
-        "scene": "荒野",
-        "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-    },
-    "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+    "image_prompt": "荒野",
+    "video_prompt": "转身",
 }
 
 _ITEM_SHAPES = {
@@ -260,7 +257,7 @@ class TestProjectsRouter:
             assert resp_422.json()["detail"]["success"] is False
             assert ep10_path.read_text(encoding="utf-8") == ep10_before
 
-    def test_update_scene_legacy_mixed_utterances_and_prompt_rejection(self, tmp_path, monkeypatch):
+    def test_update_scene_keeps_mixed_utterances_and_rejects_object_prompt(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         mixed_utterances = [
             {"kind": "dialogue", "speaker": "Alice", "text": "你来了。"},
@@ -279,7 +276,7 @@ class TestProjectsRouter:
                         "scene_id": "E1S02",
                         "duration_seconds": 8,
                         "video_prompt": original_prompt,
-                        "voiceover": ["命运就此转向。"],
+                        "utterances": [],
                     },
                 ]
             ),
@@ -301,19 +298,13 @@ class TestProjectsRouter:
                     "script_file": "episode_1.json",
                     "updates": {
                         "video_prompt": {
-                            **original_prompt,
+                            "action": "转身",
                             "dialogue": [{"speaker": "Alice", "line": "跟紧我。"}],
                         }
                     },
                 },
             )
-            assert rejected.status_code == 409
-            detail = rejected.json()["detail"]
-            assert detail["problems"][0]["code"] == "mixed_speech"
-            assert detail["problems"][0]["locations"] == [
-                {"path": ["video_prompt", "dialogue", 0, "line"], "line": None},
-                {"path": ["voiceover", 0], "line": None},
-            ]
+            assert rejected.status_code == 422
             assert pm.load_script("ready", "episode_1.json")["scenes"][1]["video_prompt"] == original_prompt
 
     def test_update_shot_whitelist_legacy_speech_and_rejections(self, tmp_path, monkeypatch):
@@ -324,10 +315,7 @@ class TestProjectsRouter:
             scripts={"episode_1.json": _drama_script([{"scene_id": "001", "duration_seconds": 8}])},
         )
         ad_script = _ad_script(["E1S01", "E1S02"])
-        ad_script["shots"][1]["video_prompt"] = {
-            **_VISUAL["video_prompt"],
-            "dialogue": [{"speaker": "Alice", "line": "快走。"}],
-        }
+        ad_script["shots"][1]["utterances"] = [{"kind": "dialogue", "speaker": "Alice", "text": "快走。"}]
         ad_script["shots"][1]["needs_replan"] = True
         create_real_project(pm, "ad-ready", content_mode="ad", target_duration=60)
         pm.update_project("ad-ready", lambda p: p.update(products={"速干杯": {"description": "杯子"}}))
@@ -366,18 +354,14 @@ class TestProjectsRouter:
                     "updates": {
                         "voiceover_text": "口播 E1S02",
                         "note": "保留历史媒体",
-                        "video_prompt": {
-                            **_VISUAL["video_prompt"],
-                            "action": "慢慢转身",
-                            "dialogue": [{"speaker": "Alice", "line": "快走。"}],
-                        },
+                        "video_prompt": "慢慢转身",
                     },
                 },
             )
             assert legacy_ok.status_code == 200
             saved1 = pm.load_script("ad-ready", "episode_1.json")["shots"][1]
             assert saved1["note"] == "保留历史媒体"
-            assert saved1["video_prompt"]["action"] == "慢慢转身"
+            assert saved1["video_prompt"] == "慢慢转身"
             assert saved1["needs_replan"] is True
 
             before_drama = pm.load_script("ready", "episode_1.json")
@@ -492,7 +476,7 @@ class TestProjectsRouter:
                 "episode_1.json",
                 "/api/v1/projects/ready/segments/E1S01",
                 _narration_script([{"segment_id": "E1S01", "duration_seconds": 4, "novel_text": "风吹过旷野。"}]),
-                {"video_prompt": {**_VISUAL["video_prompt"], "dialogue": [{"speaker": "Alice", "line": "快走。"}]}},
+                {"utterances": [{"kind": "dialogue", "speaker": "Alice", "text": "快走。"}]},
             ),
             (
                 "ready",
@@ -515,14 +499,7 @@ class TestProjectsRouter:
                 "episode_1.json",
                 "/api/v1/projects/ad-ready/script-shots/E1S01",
                 _ad_script(["E1S01"]),
-                {
-                    "updates": {
-                        "video_prompt": {
-                            **_VISUAL["video_prompt"],
-                            "dialogue": [{"speaker": "Alice", "line": "快走。"}],
-                        }
-                    }
-                },
+                {"updates": {"utterances": [{"kind": "dialogue", "speaker": "Alice", "text": "快走。"}]}},
             ),
         ],
     )

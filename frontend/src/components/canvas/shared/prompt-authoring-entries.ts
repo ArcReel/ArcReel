@@ -12,9 +12,7 @@ const ENTRY_SHAPES: readonly { key: string; idField: string; fields: readonly st
 ];
 
 function filled(value: unknown): boolean {
-  if (typeof value === "string") return value.trim().length > 0;
-  if (value && typeof value === "object") return Object.keys(value).length > 0;
-  return Boolean(value);
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 export function promptAuthoringEntries(script: unknown): PromptAuthoringEntry[] {

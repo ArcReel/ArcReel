@@ -9,11 +9,8 @@ def narration_script(**overrides: Any) -> dict[str, Any]:
         "characters_in_segment": ["角色A"],
         "scenes": ["场景A"],
         "props": ["道具A"],
-        "image_prompt": {
-            "scene": "场景描述",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+        "image_prompt": "场景描述",
+        "video_prompt": "转身",
     }
     script = {
         "episode": 1,
@@ -39,11 +36,8 @@ def drama_script() -> dict[str, Any]:
             {"kind": "dialogue", "speaker": "角色A", "text": "台词"},
             {"kind": "voiceover", "speaker": None, "text": "旁白"},
         ],
-        "image_prompt": {
-            "scene": "场景描述",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+        "image_prompt": "场景描述",
+        "video_prompt": "转身",
     }
     return {
         "episode": 1,
@@ -65,16 +59,9 @@ def ad_script() -> dict[str, Any]:
         "scenes": [],
         "props": [],
         "products_in_shot": ["商品A"],
-        "image_prompt": {
-            "scene": "场景描述",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {
-            "action": "转身",
-            "camera_motion": "Static",
-            "ambiance_audio": "风声",
-            "dialogue": [{"speaker": "角色A", "line": "广告词"}],
-        },
+        "image_prompt": "场景描述",
+        "video_prompt": "转身",
+        "utterances": [{"speaker": "角色A", "kind": "dialogue", "text": "广告词"}],
     }
     return {"episode": 1, "title": "标题", "content_mode": "ad", "shots": [shot]}
 

@@ -98,8 +98,7 @@
           "style": "项目画风",
           "style_description": "项目风格描述",
           "reference_images": "已序列化的参考图类型声明，无参考图为空",
-          "structured_body": "已序列化的 Scene 与 Composition，纯文本形态为空",
-          "text_body": "纯文本正文，结构化形态为空"
+          "text_body": "图片提示词正文"
         },
         "protected": false,
         "output_schema": null
@@ -116,7 +115,7 @@
         },
         "applies_to": {},
         "slots": {
-          "body": "已序列化或纯文本的视频正文，含按门控派生的发声声明"
+          "body": "视频正文，含按门控派生的发声声明"
         },
         "protected": false,
         "output_schema": null

@@ -1,7 +1,7 @@
 """分镜画面描述里 ``@[登记名]`` 的绑定检查。
 
 分镜条目的参考图由引用字段（``characters_in_*`` / ``scenes`` / ``props`` / ``products_in_shot``）
-决定，正文 ``image_prompt.scene`` 里的 ``@[名称]`` 只指认、不派生参考图：一个 mention 要换成
+决定，正文 ``image_prompt`` 里的 ``@[名称]`` 只指认、不派生参考图：一个 mention 要换成
 「图N」，它既须登记为资产，又须写进该条目的引用字段。两者缺一时，渲染层按裸名发送，本模块
 把这类 mention 收成 locale-neutral 的 ``{"key", "params"}`` 警告，供写剧本的工具随回执返回。
 """
@@ -23,8 +23,6 @@ _REFERENCE_LIST_FIELDS: tuple[str, ...] = tuple(
 
 def _scene_text(item: dict[str, Any]) -> str | None:
     image_prompt = item.get("image_prompt")
-    if isinstance(image_prompt, dict):
-        image_prompt = image_prompt.get("scene")
     return image_prompt if isinstance(image_prompt, str) else None
 
 

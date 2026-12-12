@@ -230,8 +230,9 @@ class UpdateSegmentRequest(BaseModel):
     duration_seconds: int | None = None
     segment_break: bool | None = None
     novel_text: str | None = None
-    image_prompt: dict | str | None = None
-    video_prompt: dict | str | None = None
+    utterances: list[dict] | None = None
+    image_prompt: str | None = None
+    video_prompt: str | None = None
     note: str | None = None
     characters_in_segment: list[str] | None = None
     scenes: list[str] | None = None

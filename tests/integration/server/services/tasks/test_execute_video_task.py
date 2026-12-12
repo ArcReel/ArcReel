@@ -69,7 +69,7 @@ async def _load_video_checkpoint(db_factory, task_id: str) -> tuple[object, str 
 
 _BASE_PAYLOAD = {
     "script_file": "episode_1.json",
-    "prompt": {"action": "跑", "camera_motion": "Static", "dialogue": []},
+    "prompt": "跑",
 }
 
 
@@ -132,16 +132,26 @@ class TestGenerationTasks:
     ):
         from lib.script.reference_video.execution_checkpoint import StoryboardSubmissionCheckpoint
 
-        pm, project_path = seed_real_task_project(tmp_path)
+        pm, project_path = seed_real_task_project(
+            tmp_path,
+            project_overrides={"content_mode": "drama"},
+            script={
+                "episode": 1,
+                "title": "Harbor",
+                "content_mode": "drama",
+                "scenes": [
+                    {
+                        "scene_id": "E1S01",
+                        "characters_in_scene": [],
+                        "image_prompt": "Harbor",
+                        "video_prompt": "current action",
+                        "utterances": [{"kind": "dialogue", "speaker": "Lin", "text": "Wait here"}],
+                        "duration_seconds": 8,
+                    }
+                ],
+            },
+        )
         seed_current_storyboard(project_path)
-
-        def _prepare_segment(script: dict) -> None:
-            item = script["segments"][0]
-            item["novel_text"] = "旁白正文"
-            item["video_prompt"] = {"action": "current action", "camera_motion": "Static", "dialogue": []}
-            item["duration_seconds"] = 8
-
-        mutate_script_json(project_path, _prepare_segment)
         manifest = project_path / ".arcreel_artifacts.json"
         manifest_before = manifest.read_bytes()
         submitted: dict[str, Mapping[str, object]] = {}
@@ -187,6 +197,7 @@ class TestGenerationTasks:
         assert checkpoint.script_file == "episode_1.json"
         assert checkpoint.prompt == call["prompt"]
         assert "current action" in checkpoint.prompt
+        assert checkpoint.prompt.count("Wait here") == 1
         assert "stale enqueue prompt" not in checkpoint.prompt
         assert checkpoint.duration_seconds == 8
         assert checkpoint.provider_id == "ark"
@@ -219,7 +230,7 @@ class TestGenerationTasks:
             await generation_tasks.execute_video_task(
                 "demo",
                 "E1S01",
-                {"script_file": "episode_1.json", "prompt": {"action": "跑", "camera_motion": "Static"}},
+                {"script_file": "episode_1.json", "prompt": "跑"},
                 claimed_provider_id="other",
             )
 
@@ -243,7 +254,7 @@ class TestGenerationTasks:
         def _set_prompt(script: dict) -> None:
             item = script["segments"][0]
             item["novel_text"] = "旁白正文"
-            item["video_prompt"] = {"action": "跑", "camera_motion": "Static", "dialogue": []}
+            item["video_prompt"] = "跑"
 
         mutate_script_json(project_path, _set_prompt)
         key = ArtifactKey.episode_storyboard(1, "E1S01")
@@ -288,7 +299,7 @@ class TestGenerationTasks:
 
         def _set_shot(script: dict) -> None:
             item = script["shots"][0]
-            item["video_prompt"] = {"action": "跑", "camera_motion": "Static", "dialogue": []}
+            item["video_prompt"] = "跑"
             item["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
 
         mutate_script_json(project_path, _set_shot)
@@ -342,7 +353,7 @@ class TestGenerationTasks:
 
         def _set_shot(script: dict) -> None:
             item = script["shots"][0]
-            item["video_prompt"] = {"action": "跑", "camera_motion": "Static", "dialogue": []}
+            item["video_prompt"] = "跑"
             item["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
 
         mutate_script_json(project_path, _set_shot)

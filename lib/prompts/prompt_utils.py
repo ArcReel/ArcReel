@@ -1,21 +1,14 @@
-"""
-Prompt 工具函数
-
-提供结构化 Prompt 到 YAML 格式的转换功能。
-"""
+"""序列化声明、组装视频请求和抽取负向约束。"""
 
 import logging
 import re
 from collections.abc import Mapping
-from typing import Any, get_args
+from typing import Any
 
 import yaml
 
 from lib.project.asset_types import normalize_asset_bucket, normalize_asset_name
-from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_templates.builtin import builtin_templates
-from lib.prompts.reference_image_numbering import REFERENCE_IMAGES_KEY
-from lib.script.script_models import CameraMotion, ShotType
 
 logger = logging.getLogger(__name__)
 
@@ -42,164 +35,11 @@ _AVOID_SEPARATOR = "，"
 
 _BLANK_RUN = re.compile(r"\n{3,}")
 
-SHOT_TYPES: list[str] = list(get_args(ShotType))
-CAMERA_MOTIONS: list[str] = list(get_args(CameraMotion))
 
-
-def image_prompt_to_yaml(
-    image_prompt: dict, project_style: str, *, reference_images: str = "", style_description: str = ""
-) -> str:
-    """
-    将 imagePrompt 结构转换为 YAML 格式字符串
-
-    Args:
-        image_prompt: segment 中的 image_prompt 对象，结构为：
-            {
-                "scene": "场景描述",
-                "composition": {
-                    "shot_type": "镜头类型",
-                    "lighting": "光线描述",
-                    "ambiance": "氛围描述"
-                }
-            }
-        project_style: 项目级风格设置（从 project.json 读取）
-        reference_images: 参考图类型声明行的值（``lib.prompts.reference_image_numbering``），非空时作为
-            ``Reference_Images`` 键插在风格块与 ``Scene`` 之间
-        style_description: 项目风格描述
-
-    Returns:
-        YAML 格式字符串，键序 Style / Visual style / Reference_Images / Scene / Composition / Avoid
-    """
-    ordered: dict[str, Any] = {"Scene": image_prompt["scene"]}
-    ordered["Composition"] = {
-        "shot_type": image_prompt["composition"]["shot_type"],
-        "lighting": image_prompt["composition"]["lighting"],
-        "ambiance": image_prompt["composition"]["ambiance"],
-    }
-    return (
-        builtin_templates.render(
-            "storyboard/image",
-            style=normalize_style_value(project_style),
-            style_description=normalize_style_value(style_description),
-            reference_images=yaml_section({REFERENCE_IMAGES_KEY: reference_images}) if reference_images else "",
-            structured_body=_dump_prompt_yaml(ordered).rstrip(),
-            text_body="",
-        )
-        + "\n"
-    )
-
-
-def require_storyboard_scene(image_prompt: Mapping[str, Any]) -> str:
-    """Return the trimmed ``scene`` of a structured storyboard prompt, or raise ``ValueError``.
-
-    Single criterion for what counts as a usable ``scene``: the enqueue guard
-    (``TaskSpec.from_request``) and the rendering projection below both call it, so a prompt
-    accepted at submission is exactly one the renderer can project.
-    """
-
-    scene = image_prompt.get("scene")
-    if not isinstance(scene, str) or not scene.strip():
-        raise ValueError("image_prompt.scene must be a non-empty string")
-    return scene.strip()
-
-
-def project_storyboard_image_prompt(image_prompt: object, project_style: str) -> tuple[str | dict[str, Any], str]:
-    """Project one script prompt into the canonical semantics shared by rendering and currency."""
-
-    if isinstance(image_prompt, str):
-        prompt = image_prompt.strip()
-        if not prompt:
-            raise ValueError("image_prompt must not be empty")
-        return prompt, project_style
-    if not isinstance(image_prompt, Mapping):
-        raise ValueError("image_prompt must be a string or object")
-    scene = require_storyboard_scene(image_prompt)
-    raw_composition = image_prompt.get("composition")
-    composition = raw_composition if isinstance(raw_composition, Mapping) else {}
-    return (
-        {
-            "scene": scene,
-            "composition": {
-                "shot_type": str(composition.get("shot_type") or "Medium Shot"),
-                "lighting": str(composition.get("lighting") or ""),
-                "ambiance": str(composition.get("ambiance") or ""),
-            },
-        },
-        project_style,
-    )
-
-
-def video_prompt_to_yaml(video_prompt: dict) -> str:
-    """
-    将 videoPrompt 结构转换为 YAML 格式字符串
-
-    Args:
-        video_prompt: segment 中的 video_prompt 对象，结构为：
-            {
-                "action": "动作描述",
-                "camera_motion": "摄像机运动",
-                "ambiance_audio": "环境音效描述",
-                "dialogue": [{"speaker": "角色名", "line": "台词"}],
-                "voice_profiles": [{"Speaker": "角色名", "Voice_Style": "声音风格"}]
-            }
-
-    Returns:
-        YAML 格式字符串，以 ``Avoid`` 反向约束键收尾
-    """
-    dialogue = [{"Speaker": d["speaker"], "Line": d["line"]} for d in video_prompt.get("dialogue", [])]
-    voice_profiles = video_prompt.get("voice_profiles") or []
-
-    ordered: dict[str, Any] = {}
-    if voice_profiles:
-        ordered["Voice_Profiles"] = voice_profiles
-    ordered["Action"] = video_prompt["action"]
-    ordered["Camera_Motion"] = video_prompt["camera_motion"]
-    ordered["Ambiance_Audio"] = video_prompt.get("ambiance_audio", "")
-
-    if dialogue:
-        ordered["Dialogue"] = dialogue
-    return builtin_templates.render("storyboard/video", body=_dump_prompt_yaml(ordered).rstrip()) + "\n"
-
-
-def normalize_video_prompt(prompt: object) -> str:
-    """Normalize the exact text sent to a video provider."""
-
-    if isinstance(prompt, str):
-        if not prompt.strip():
-            raise ValueError("prompt must not be empty")
-        body, _ = split_avoid_lines(prompt)
-        return builtin_templates.render("storyboard/video", body=body.rstrip())
-    if not isinstance(prompt, dict):
-        raise ValueError("prompt must be a string or object")
-    if not is_structured_video_prompt(prompt):
-        raise ValueError("prompt must be a string or include action/camera_motion")
-
-    action_text = str(prompt.get("action", "")).strip()
-    if not action_text:
-        raise ValueError("prompt.action must not be empty")
-    dialogue = prompt.get("dialogue", [])
-    if dialogue is None:
-        dialogue = []
-    if not isinstance(dialogue, list):
-        raise ValueError("prompt.dialogue must be an array")
-
-    normalized_dialogue = []
-    for item in dialogue:
-        if not isinstance(item, dict):
-            continue
-        speaker = str(item.get("speaker", "") or "").strip()
-        line = str(item.get("line", "") or "").strip()
-        if speaker or line:
-            normalized_dialogue.append({"speaker": speaker, "line": line})
-
-    normalized_prompt: dict[str, Any] = {
-        "action": action_text,
-        "camera_motion": str(prompt.get("camera_motion", "") or "") or "Static",
-        "ambiance_audio": str(prompt.get("ambiance_audio", "") or ""),
-        "dialogue": normalized_dialogue,
-        "voice_profiles": prompt.get("voice_profiles") or [],
-    }
-    return video_prompt_to_yaml(normalized_prompt).rstrip()
+def require_image_prompt(prompt: object) -> str:
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("image_prompt must be a non-empty string")
+    return prompt.strip()
 
 
 def render_storyboard_video_prompt(
@@ -209,51 +49,22 @@ def render_storyboard_video_prompt(
     content_mode: str,
     voice_characters: dict[str, Any] | None,
 ) -> str:
-    """分镜生视频最终提示词文本的唯一出口。
-
-    执行路径、批量准入、执行敏感摘要与预览接口共用本函数，四处产出逐字同构由此在结构上
-    成立，而非各写一份靠约定对齐。``prompt`` 取条目当前的 ``video_prompt``（结构形态或文本
-    形态），``item`` 供 drama 取分镜级 ``utterances``（``None`` 视同无 utterances 字段）。
-
-    文本形态下条目正文即模版的正文槽位；drama 的发声序列仍由正式脚本的
-    ``utterances`` 决定——正文不承载台词，台词与声音风格由本函数按同一门控追加到正文之后。
-    """
-
-    if isinstance(prompt, dict):
-        prompt = strip_voice_profiles(prompt)
-        if content_mode == "drama":
-            if isinstance(item, Mapping) and "utterances" in item:
-                prompt = build_drama_video_prompt(prompt, item.get("utterances"), characters=voice_characters)
-            else:
-                prompt = build_drama_video_prompt_from_legacy_dialogue(prompt, characters=voice_characters)
-    elif isinstance(prompt, str) and content_mode == "drama":
-        prompt = _attach_drama_speech_text(prompt, item, characters=voice_characters)
-    return normalize_video_prompt(prompt)
-
-
-def _attach_drama_speech_text(text: str, item: Mapping[str, Any] | None, *, characters: dict[str, Any] | None) -> str:
-    """把 drama 的发声声明段追加到文本形态 video_prompt 正文之后。
-
-    与结构形态共用 ``utterances_to_dialogue`` 与 ``_build_voice_profiles``，键名沿用
-    ``video_prompt_to_yaml`` 的 ``Voice_Profiles`` / ``Dialogue``，两种形态对模型同一套词表。
-    无台词、或无声门控下无声音风格可注入时不追加任何内容。两个声明段各自按内容判重：
-    「结构化 → 文本」以当前渲染结果为初值，正文里已带着它们，整体判前缀会漏判而叠出第二份。
-    """
-    utterances = item.get("utterances") if isinstance(item, Mapping) else None
-    dialogue = utterances_to_dialogue(utterances)
-    sections: list[str] = []
-    if characters is not None:
-        voice_profiles = _build_voice_profiles(dialogue, characters)
-        if voice_profiles:
-            sections.append(yaml_section({"Voice_Profiles": voice_profiles}))
+    """预览、准入和执行都从视觉正文与有序台词组装请求。画外音只交给字幕与配音。"""
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("prompt must not be empty")
+    body, _ = split_avoid_lines(prompt)
+    dialogue = utterances_to_dialogue(item.get("utterances") if item else None)
     if dialogue:
-        sections.append(
-            yaml_section({"Dialogue": [{"Speaker": entry["speaker"], "Line": entry["line"]} for entry in dialogue]})
-        )
-    pending = [section for section in sections if section not in text]
-    if not pending:
-        return text
-    return f"{text.rstrip()}\n\n" + "\n".join(pending) + "\n"
+        sections = []
+        if content_mode == "drama" and voice_characters:
+            profiles = _build_voice_profiles(dialogue, voice_characters)
+            if profiles:
+                sections.append(yaml_section({"Voice_Profiles": profiles}))
+        sections.append(yaml_section({"Dialogue": [{"Speaker": d["speaker"], "Line": d["line"]} for d in dialogue]}))
+        # 已渲染请求重试时只补缺失的声明，保留作者的正文和台词顺序。
+        if pending := [section for section in sections if f"\n{section}\n" not in f"\n{body}\n"]:
+            body += "\n\n" + "\n".join(pending)
+    return builtin_templates.render("storyboard/video", body=body)
 
 
 def split_avoid_lines(text: str) -> tuple[str, str]:
@@ -295,76 +106,7 @@ def append_avoid_text(literal: str, avoid_text: str) -> str:
 
 
 def yaml_section(ordered: dict[str, Any]) -> str:
-    """渲染一个可独立追加到文本形态提示词的 YAML 段（无尾随换行）。
-
-    键名与缩进沿用 ``image_prompt_to_yaml`` / ``video_prompt_to_yaml``：发声声明段、参考图类型
-    声明行在结构形态与文本形态下逐字同形，文本形态才能按内容判重。
-    """
     return _dump_prompt_yaml(ordered).rstrip()
-
-
-def strip_voice_profiles(video_prompt: dict[str, Any]) -> dict[str, Any]:
-    """剥离入参自带的 ``voice_profiles`` 键。
-
-    ``Voice_Profiles`` 声明段由编排层从角色资产机械派生，剧本 JSON / 调用方请求体均不
-    承载它——两处注入点（worker 执行路径、SDK 入队路径）在决定是否调用
-    :func:`build_drama_video_prompt` 之前都须先过一遍本函数，drama 之外的 content_mode
-    或缺 ``utterances`` 的条目才不会让调用方自带（或剧本残留）的 ``voice_profiles`` 绕过
-    C 类（真无声）门控直接进入 YAML。
-    """
-    return {k: v for k, v in video_prompt.items() if k != "voice_profiles"}
-
-
-def build_drama_video_prompt(
-    video_prompt: dict[str, Any],
-    utterances: object,
-    *,
-    characters: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """drama video_prompt 的 dialogue 与 Voice_Profiles 唯一注入出口。
-
-    worker 执行路径与 SDK 入队路径共用本函数，两处注入点的产出同构由此在结构上成立，而非
-    各写一份靠约定对齐。
-
-    ``characters`` 为 ``None`` 表示不注入 Voice_Profiles（C 类真无声模型）。无论注入
-    与否都先剥离入参自带的 ``voice_profiles``：该声明段由编排层从角色资产机械派生，剧本
-    JSON 不承载它，剧本中的残留值不得绕过 C 类门控进入 YAML。
-    """
-    prompt = strip_voice_profiles(video_prompt)
-    dialogue = utterances_to_dialogue(utterances)
-    return _attach_voice_profiles(prompt, dialogue, characters=characters)
-
-
-def build_drama_video_prompt_from_legacy_dialogue(
-    video_prompt: dict[str, Any],
-    *,
-    characters: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """legacy drama 场景（utterances 迁移前的旧剧本，台词仍留在 ``video_prompt.dialogue``、
-    无分镜级 ``utterances`` 字段）的 Voice_Profiles 注入出口。
-
-    ``load_script`` 按原始 JSON 读盘、不过 pydantic，这类存量剧本不会被
-    ``DramaScene._migrate_legacy`` 自动补齐 ``utterances``；调用方须按 ``"utterances" not
-    in item`` 识别后改走本函数，而非 :func:`build_drama_video_prompt`——旧结构的
-    ``dialogue`` 已是 ``{speaker, line}`` 目标形态，无需 :func:`utterances_to_dialogue`
-    转换，直接派生 Voice_Profiles。
-    """
-    prompt = strip_voice_profiles(video_prompt)
-    dialogue = prompt.get("dialogue")
-    if not isinstance(dialogue, list):
-        dialogue = []
-    return _attach_voice_profiles(prompt, dialogue, characters=characters)
-
-
-def _attach_voice_profiles(
-    prompt: dict[str, Any], dialogue: list[dict[str, str]], *, characters: dict[str, Any] | None
-) -> dict[str, Any]:
-    prompt["dialogue"] = dialogue
-    if characters is not None:
-        voice_profiles = _build_voice_profiles(dialogue, characters)
-        if voice_profiles:
-            prompt["voice_profiles"] = voice_profiles
-    return prompt
 
 
 def _build_voice_profiles(dialogue: list[Any], characters: dict[str, Any]) -> list[dict[str, str]]:
@@ -404,7 +146,7 @@ def _build_voice_profiles(dialogue: list[Any], characters: dict[str, Any]) -> li
 
 
 def utterances_to_dialogue(utterances: object) -> list[dict[str, str]]:
-    """drama 口型音轨出口：从有序 ``utterances`` 取 dialogue-kind 条目，转成 video YAML 的
+    """分镜口型音轨出口：从有序 ``utterances`` 取 dialogue-kind 条目，转成 video YAML 的
     ``{speaker, line}`` 列表（保留时序）。
 
     voiceover-kind 不进视频提示词（无 speaker，留给字幕 / TTS）。对脏数据稳健：非 list 整体、
@@ -438,39 +180,3 @@ def utterances_to_dialogue(utterances: object) -> list[dict[str, str]]:
         if speaker and line:
             dialogue.append({"speaker": speaker, "line": line})
     return dialogue
-
-
-def is_structured_image_prompt(image_prompt) -> bool:
-    """
-    检查 image_prompt 是否为结构化格式
-
-    Args:
-        image_prompt: image_prompt 字段值
-
-    Returns:
-        True 如果是结构化格式（dict），False 如果是旧的字符串格式
-    """
-    return isinstance(image_prompt, dict) and "scene" in image_prompt
-
-
-def is_structured_video_prompt(video_prompt) -> bool:
-    """
-    检查 video_prompt 是否为结构化格式
-
-    Args:
-        video_prompt: video_prompt 字段值
-
-    Returns:
-        True 如果是结构化格式（dict），False 如果是旧的字符串格式
-    """
-    return isinstance(video_prompt, dict) and "action" in video_prompt
-
-
-def validate_shot_type(shot_type: str) -> bool:
-    """验证镜头类型是否为预设选项"""
-    return shot_type in SHOT_TYPES
-
-
-def validate_camera_motion(camera_motion: str) -> bool:
-    """验证摄像机运动是否为预设选项"""
-    return camera_motion in CAMERA_MOTIONS

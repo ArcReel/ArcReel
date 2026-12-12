@@ -35,9 +35,9 @@ SPEECH_CONTRACT_CASES = (
             "segment_id": "E1S01",
             "duration_seconds": 4,
             "novel_text": "风吹过旷野。",
-            "video_prompt": {"dialogue": [{"speaker": "阿离", "line": "快走。"}]},
+            "utterances": [{"kind": "dialogue", "speaker": "阿离", "text": "快走。"}],
         },
-        (("video_prompt", "dialogue", 0, "line"), ("novel_text",)),
+        (("utterances", 0, "text"), ("novel_text",)),
     ),
     SpeechContractCase(
         "drama",
@@ -63,9 +63,9 @@ SPEECH_CONTRACT_CASES = (
             "shot_id": "E1S01",
             "duration_seconds": 4,
             "voiceover_text": "风吹过旷野。",
-            "video_prompt": {"dialogue": [{"speaker": "阿离", "line": "快走。"}]},
+            "utterances": [{"kind": "dialogue", "speaker": "阿离", "text": "快走。"}],
         },
-        (("video_prompt", "dialogue", 0, "line"), ("voiceover_text",)),
+        (("utterances", 0, "text"), ("voiceover_text",)),
     ),
     *(
         SpeechContractCase(

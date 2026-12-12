@@ -6,14 +6,9 @@ import type {
   NarrationSegment,
   DramaScene,
   AdShot,
-  ImagePrompt,
-  VideoPrompt,
-  Dialogue,
   Utterance,
 } from "@/types";
 import { AD_SECTION_VALUES } from "@/types";
-import { ImagePromptEditor } from "./ImagePromptEditor";
-import { VideoPromptEditor } from "./VideoPromptEditor";
 import { DialogueListEditor } from "./DialogueListEditor";
 import { UtteranceListEditor } from "./UtteranceListEditor";
 import { SourceTextReadonly } from "@/components/shared/SourceTextReadonly";
@@ -32,16 +27,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
 import { UnsavedChangesBar } from "@/components/shared/edit-unit/UnsavedChangesBar";
 import { useStaysInEpisodeView } from "@/components/canvas/episode-page/EpisodeViewScope";
@@ -64,12 +49,6 @@ import { durationIncompatibleLabel } from "@/components/canvas/shared/duration-i
 import { errMsg } from "@/utils/async";
 import { useItemPositionLabel } from "@/components/shared/episode-item/useEpisodeItem";
 import { charactersFieldFor, type CharactersField } from "@/utils/script-shape";
-import {
-  emptyImagePrompt,
-  emptyVideoPrompt,
-  isStructuredImagePrompt,
-  isStructuredVideoPrompt,
-} from "@/utils/prompt-shape";
 import { isContinuousIntegerRange } from "@/utils/duration_format";
 import { PromptAuthoringButton } from "@/components/canvas/shared/PromptAuthoringButton";
 
@@ -77,9 +56,6 @@ type Segment = NarrationSegment | DramaScene | AdShot;
 type DetailContentMode = "narration" | "drama" | "ad";
 
 type PromptSide = "image" | "video";
-type ImagePromptValue = ImagePrompt | string | null;
-type VideoPromptValue = VideoPrompt | string | null;
-
 interface ShotDetailProps {
   segment: Segment;
   segmentId: string;
@@ -121,8 +97,8 @@ export interface ShotEditHandle {
 }
 
 interface ShotFields {
-  image_prompt: ImagePromptValue;
-  video_prompt: VideoPromptValue;
+  image_prompt: string | null;
+  video_prompt: string | null;
   duration_seconds: number;
   note: string;
   characters: string[];
@@ -184,6 +160,7 @@ function shotPatch(value: ShotFields, saved: ShotFields, charField: CharactersFi
 
 function shotFieldsOf(seg: Segment, mode: DetailContentMode): ShotFields {
   const base = {
+    utterances: seg.utterances ?? EMPTY_UTTERANCES,
     image_prompt: seg.image_prompt,
     video_prompt: seg.video_prompt,
     duration_seconds: seg.duration_seconds ?? 0,
@@ -206,7 +183,6 @@ function shotFieldsOf(seg: Segment, mode: DetailContentMode): ShotFields {
       ...base,
       characters: scene.characters_in_scene ?? [],
       segment_break: scene.segment_break === true,
-      utterances: scene.utterances ?? EMPTY_UTTERANCES,
     };
   }
   const segment = seg as NarrationSegment;
@@ -492,8 +468,6 @@ export function ShotDetail({
   });
   const { value: fields, setValue, dirty } = unit;
   const saving = unit.status === "saving";
-  const [formSwitching, setFormSwitching] = useState<PromptSide | null>(null);
-  const editBusy = saving || formSwitching !== null;
   const refreshPending = !shotFieldsEqual(source, unit.savedValue);
   const saveForPreview = unit.save;
   const preparePreview = useCallback(async () => !refreshPending && await saveForPreview(), [refreshPending, saveForPreview]);
@@ -504,13 +478,13 @@ export function ShotDetail({
     editRef.current = {
       dirty,
       save: () => {
-        if (!editBusy) void saveUnit();
+        if (!saving) void saveUnit();
       },
     };
     return () => {
       editRef.current = null;
     };
-  }, [editRef, dirty, saveUnit, editBusy]);
+  }, [editRef, dirty, saveUnit, saving]);
 
   const setField = <K extends keyof ShotFields>(key: K, next: ShotFields[K]) =>
     setValue((prev) => ({ ...prev, [key]: next }));
@@ -540,101 +514,6 @@ export function ShotDetail({
   const projectCharacters = useProjectsStore((s) => s.currentProjectData?.characters);
   const speakerNames = useMemo(() => speakerCandidates(projectCharacters ?? {}), [projectCharacters]);
 
-  const imgValue = isStructuredImagePrompt(fields.image_prompt) ? fields.image_prompt : null;
-  const vidValue = isStructuredVideoPrompt(fields.video_prompt) ? fields.video_prompt : null;
-
-  const handleImgUpdate = (patch: Partial<ImagePrompt>) => {
-    setValue((prev) => {
-      if (!isStructuredImagePrompt(prev.image_prompt)) return prev;
-      const merged: ImagePrompt = {
-        ...prev.image_prompt,
-        ...patch,
-        composition: { ...prev.image_prompt.composition, ...(patch.composition ?? {}) },
-      };
-      return { ...prev, image_prompt: merged };
-    });
-  };
-
-  const handleVidUpdate = (patch: Partial<VideoPrompt>) => {
-    setValue((prev) => {
-      if (!isStructuredVideoPrompt(prev.video_prompt)) return prev;
-      return { ...prev, video_prompt: { ...prev.video_prompt, ...patch } };
-    });
-  };
-
-  const handleDialogueChange = (dialogue: Dialogue[]) => handleVidUpdate({ dialogue });
-
-  const [pendingStructSwitch, setPendingStructSwitch] = useState<PromptSide | null>(null);
-  const [formSwitchError, setFormSwitchError] = useState<{ side: PromptSide; message: string } | null>(null);
-  const formHintId = useId();
-
-  const switchToTextForm = async (side: PromptSide) => {
-    if (!scriptFile || formSwitching) return;
-    setFormSwitching(side);
-    setFormSwitchError(null);
-    try {
-      const preview = await API.previewScriptItemPrompts(projectName, segmentId, scriptFile);
-      const rendered = side === "image" ? preview.storyboard_image : preview.video;
-      if (rendered.text === null) {
-        setFormSwitchError({ side, message: rendered.unavailable ?? t("prompt_form_switch_unavailable") });
-        return;
-      }
-      const text = rendered.text;
-      setField(side === "image" ? "image_prompt" : "video_prompt", text);
-    } catch (e) {
-      setFormSwitchError({ side, message: errMsg(e) });
-    } finally {
-      setFormSwitching(null);
-    }
-  };
-
-  const renderFormSwitchError = (side: PromptSide) =>
-    formSwitchError?.side === side ? <p className="text-xs text-warn">{formSwitchError.message}</p> : null;
-
-  const confirmStructuredForm = () => {
-    const side = pendingStructSwitch;
-    if (!side) return;
-    if (side === "image") setField("image_prompt", emptyImagePrompt());
-    else setField("video_prompt", emptyVideoPrompt(isDrama));
-    setPendingStructSwitch(null);
-  };
-
-  const renderFormAction = (side: PromptSide, isStructured: boolean) => {
-    if (readOnly || !scriptFile) return null;
-    if (isStructured) {
-      const needsSave = dirty;
-      const disabled = formSwitching !== null || needsSave;
-      const button = (
-        <Button
-          variant="outline"
-          size="xs"
-          disabled={disabled}
-          aria-describedby={needsSave ? formHintId : undefined}
-          onClick={() => void switchToTextForm(side)}
-        >
-          {t("prompt_form_convert_to_text")}
-        </Button>
-      );
-      if (!needsSave) return button;
-      return (
-        <Tooltip>
-          <TooltipTrigger render={<span className="inline-flex" />}>{button}</TooltipTrigger>
-          <TooltipContent>{t("prompt_form_switch_needs_save")}</TooltipContent>
-        </Tooltip>
-      );
-    }
-    return (
-      <Button
-        variant="outline"
-        size="xs"
-        disabled={formSwitching !== null}
-        onClick={() => setPendingStructSwitch(side)}
-      >
-        {t("prompt_form_clear_to_structured")}
-      </Button>
-    );
-  };
-
   const [previousReference, setPreviousReference] = useState<{ segment: Segment; path: string; id: string } | null>(null);
   useEffect(() => {
     if (!previousStoryboardPath || !scriptFile || fields.segment_break) return;
@@ -663,7 +542,7 @@ export function ShotDetail({
         ) : undefined}
         beforeOpen={preparePreview}
         saveFirst={dirty}
-        disabled={editBusy || refreshPending}
+        disabled={saving || refreshPending}
       />
     );
   };
@@ -743,7 +622,7 @@ export function ShotDetail({
         sceneNames={fields.scenes}
         propNames={fields.props}
         onSave={handleRefsApply}
-        disabled={editBusy || readOnly}
+        disabled={saving || readOnly}
       />
     </ShotGroup>
   );
@@ -769,29 +648,21 @@ export function ShotDetail({
         icon={<ImageIcon aria-hidden className="size-3.5" />}
         actions={
           <>
-            {imgValue && (
-              <span className="num text-xs text-muted-foreground">
-                {t("detail_field_chars_count", { count: imgValue.scene.length })}
-              </span>
-            )}
+            <span className="num text-xs text-muted-foreground">
+              {t("detail_field_chars_count", { count: fields.image_prompt?.length ?? 0 })}
+            </span>
             {renderPromptPreview("image")}
-            {renderFormAction("image", imgValue !== null)}
           </>
         }
       >
-        {imgValue ? (
-          <ImagePromptEditor prompt={imgValue} onUpdate={handleImgUpdate} readOnly={readOnly || formSwitching === "image"} />
-        ) : (
-          <Textarea
-            aria-label={t("detail_image_prompt_title")}
-            value={typeof fields.image_prompt === "string" ? fields.image_prompt : ""}
-            onChange={(e) => setField("image_prompt", e.target.value)}
-            readOnly={readOnly}
-            placeholder={t("detail_image_prompt_placeholder")}
-            className="max-h-none min-h-31"
-          />
-        )}
-        {renderFormSwitchError("image")}
+        <Textarea
+          aria-label={t("detail_image_prompt_title")}
+          value={fields.image_prompt ?? ""}
+          onChange={(e) => setField("image_prompt", e.target.value)}
+          readOnly={readOnly}
+          placeholder={t("detail_image_prompt_placeholder")}
+          className="max-h-none min-h-31"
+        />
       </ShotSection>
 
       <ShotSection
@@ -799,41 +670,27 @@ export function ShotDetail({
         icon={<Film aria-hidden className="size-3.5" />}
         actions={
           <>
-            {vidValue && (
-              <span className="num text-xs text-muted-foreground">
-                {t("detail_field_chars_count", { count: vidValue.action.length })}
-              </span>
-            )}
+            <span className="num text-xs text-muted-foreground">
+              {t("detail_field_chars_count", { count: fields.video_prompt?.length ?? 0 })}
+            </span>
             {renderPromptPreview("video")}
-            {renderFormAction("video", vidValue !== null)}
           </>
         }
       >
-        {vidValue ? (
-          <VideoPromptEditor prompt={vidValue} onUpdate={handleVidUpdate} readOnly={readOnly || formSwitching === "video"} />
-        ) : (
-          <Textarea
-            aria-label={t("detail_video_prompt_title")}
-            value={typeof fields.video_prompt === "string" ? fields.video_prompt : ""}
-            onChange={(e) => setField("video_prompt", e.target.value)}
-            readOnly={readOnly}
-            placeholder={t("detail_video_prompt_placeholder")}
-            className="max-h-none min-h-22"
-          />
-        )}
-        {renderFormSwitchError("video")}
+        <Textarea
+          aria-label={t("detail_video_prompt_title")}
+          value={fields.video_prompt ?? ""}
+          onChange={(e) => setField("video_prompt", e.target.value)}
+          readOnly={readOnly}
+          placeholder={t("detail_video_prompt_placeholder")}
+          className="max-h-none min-h-22"
+        />
       </ShotSection>
-      <span id={formHintId} hidden>
-        {t("prompt_form_switch_needs_save")}
-      </span>
     </ShotGroup>
   );
 
-  const savedLegacyDialogue = isNarration && isStructuredVideoPrompt(unit.savedValue.video_prompt)
-    ? unit.savedValue.video_prompt.dialogue ?? []
-    : [];
-  const legacyDialogue = isNarration ? vidValue?.dialogue ?? [] : [];
-  const legacyDialogueCleared = vidValue !== null && savedLegacyDialogue.length > 0 && legacyDialogue.length === 0;
+  const dialogue = fields.utterances?.filter((u) => u.kind === "dialogue") ?? [];
+  const legacyDialogueCleared = !dialogue.length && Boolean(unit.savedValue.utterances?.length);
   const speechGroup = (
     <ShotGroup>
       {isDrama ? (
@@ -841,31 +698,31 @@ export function ShotDetail({
           <UtteranceListEditor
             utterances={fields.utterances ?? EMPTY_UTTERANCES}
             onChange={(utterances) => setField("utterances", utterances)}
-            disabled={editBusy || readOnly}
+            disabled={saving || readOnly}
             speakerCandidates={speakerNames}
           />
         </ShotSection>
       ) : isNarration ? (
-        (legacyDialogue.length > 0 || legacyDialogueCleared) && (
+        (dialogue.length > 0 || legacyDialogueCleared) && (
           <ShotSection
             title={t("detail_section_dialogue")}
             actions={
-              legacyDialogue.length > 0 && !readOnly ? (
-                <Button variant="outline" size="xs" disabled={editBusy} onClick={() => handleDialogueChange([])}>
+              dialogue.length > 0 && !readOnly ? (
+                <Button variant="outline" size="xs" disabled={saving} onClick={() => setField("utterances", [])}>
                   {t("detail_legacy_dialogue_clear")}
                 </Button>
               ) : undefined
             }
           >
-            {legacyDialogue.length > 0 ? (
+            {dialogue.length > 0 ? (
               <>
                 <p className="mb-2 text-xs text-muted-foreground">{t("detail_legacy_dialogue_hint")}</p>
                 <ul className="flex flex-col gap-1.5">
-                  {legacyDialogue.map((d, i) => (
+                  {dialogue.map((d, i) => (
                     // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- 旧版对白只读展示、只能整体清空，不重排增删，行内无状态，条目没有 ID
                     <li key={i} className="flex items-start gap-2 text-sm">
                       <TruncatedText text={d.speaker} className="w-20 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 wrap-break-word whitespace-pre-wrap">{d.line}</span>
+                      <span className="min-w-0 flex-1 wrap-break-word whitespace-pre-wrap">{d.text}</span>
                     </li>
                   ))}
                 </ul>
@@ -877,17 +734,11 @@ export function ShotDetail({
         )
       ) : (
         <ShotSection title={t("detail_section_dialogue")}>
-          {vidValue ? (
-            <DialogueListEditor
-              dialogue={vidValue.dialogue ?? []}
-              onChange={handleDialogueChange}
-              readOnly={readOnly || formSwitching === "video"}
-            />
-          ) : (
-            <p className="rounded-lg border border-dashed border-border py-3 text-center text-xs text-muted-foreground">
-              {t("detail_dialogue_empty")}
-            </p>
-          )}
+          <DialogueListEditor
+            dialogue={dialogue}
+            onChange={(lines) => setField("utterances", lines)}
+            readOnly={readOnly}
+          />
         </ShotSection>
       )}
       {isNarration && (
@@ -956,7 +807,7 @@ export function ShotDetail({
       uploading={uploadingKind === "storyboard"}
       uploadDisabled={uploadingKind !== null}
       editScriptFile={readOnly ? undefined : scriptFile}
-      generateDisabled={editBusy || refreshPending}
+      generateDisabled={saving || refreshPending}
       generateDisabledHint={savingHint}
     />
   );
@@ -987,7 +838,7 @@ export function ShotDetail({
         posterPath={assets?.video_thumbnail ?? null}
         aspectRatio={aspectRatio}
         generating={generatingVideo}
-        generateDisabled={!hasStoryboard || editBusy || refreshPending}
+        generateDisabled={!hasStoryboard || saving || refreshPending}
         generateDisabledHint={hasStoryboard ? savingHint : undefined}
         estimatedCost={vidEstimate ?? undefined}
         onGenerate={onGenerateVideo ? () => void unit.saveAndGenerate(() => onGenerateVideo(segmentId)) : undefined}
@@ -1012,7 +863,7 @@ export function ShotDetail({
         novelText={narrationText}
         assetPath={assets?.narration_audio ?? null}
         generating={generatingNarration}
-        generateDisabled={!hasNarrationText || editBusy || refreshPending}
+        generateDisabled={!hasNarrationText || saving || refreshPending}
         generateDisabledHint={!hasNarrationText ? t("no_original_text") : savingHint}
         generateLabel={generateLabel}
         estimatedCost={narrationEstimate ?? undefined}
@@ -1124,36 +975,20 @@ export function ShotDetail({
   );
 
   return (
-    <>
-      <ShotDetailLayout
-        header={header}
-        footer={<UnsavedChangesBar unit={unit} busy={formSwitching !== null} className="mx-5 my-3 shrink-0" />}
-        main={
-          <>
-            {refsGroup}
-            {promptsGroup}
-            {speechGroup}
-            {sourceGroup}
-          </>
-        }
-        media={
-          <ShotMediaGrid aspectRatio={aspectRatio} storyboard={storyboardMedia} video={videoMedia} audio={audioMedia} />
-        }
-      />
-      <AlertDialog open={pendingStructSwitch !== null} onOpenChange={(next) => !next && setPendingStructSwitch(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("prompt_form_to_structured_title")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("prompt_form_to_structured_desc")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={confirmStructuredForm}>
-              {t("prompt_form_to_structured_confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+    <ShotDetailLayout
+      header={header}
+      footer={<UnsavedChangesBar unit={unit} className="mx-5 my-3 shrink-0" />}
+      main={
+        <>
+          {refsGroup}
+          {promptsGroup}
+          {speechGroup}
+          {sourceGroup}
+        </>
+      }
+      media={
+        <ShotMediaGrid aspectRatio={aspectRatio} storyboard={storyboardMedia} video={videoMedia} audio={audioMedia} />
+      }
+    />
   );
 }

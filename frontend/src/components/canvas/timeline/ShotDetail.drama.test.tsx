@@ -17,11 +17,8 @@ function makeScene(overrides: Partial<DramaScene> = {}): DramaScene {
     characters_in_scene: ["阿离"],
     scenes: [],
     props: [],
-    image_prompt: {
-      scene: "重逢",
-      composition: { shot_type: "Medium Shot", lighting: "暖光", ambiance: "怀旧" },
-    },
-    video_prompt: { action: "推门而入", camera_motion: "Static", ambiance_audio: "风声", dialogue: [] },
+    image_prompt: "重逢",
+    video_prompt: "推门而入",
     utterances: sampleUtterances,
     ...overrides,
   };

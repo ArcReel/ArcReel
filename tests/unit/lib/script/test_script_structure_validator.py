@@ -13,11 +13,8 @@ def _segment(segment_id: str = "E1S01", duration: int = 4) -> dict:
         "duration_seconds": duration,
         "novel_text": "原文",
         "characters_in_segment": ["角色A"],
-        "image_prompt": {
-            "scene": "场景描述",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+        "image_prompt": "场景描述",
+        "video_prompt": "转身",
     }
 
 
@@ -35,11 +32,8 @@ def _scene(scene_id: str = "E1S01", duration: int = 8) -> dict:
         "scene_id": scene_id,
         "duration_seconds": duration,
         "characters_in_scene": ["角色A"],
-        "image_prompt": {
-            "scene": "场景描述",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+        "image_prompt": "场景描述",
+        "video_prompt": "转身",
     }
 
 
@@ -170,12 +164,12 @@ class TestInvalidNarration:
         assert not result.valid
         assert any("video_prompt" in e for e in result.errors)
 
-    def test_image_prompt_missing_composition(self):
+    def test_image_prompt_rejects_object(self):
         seg = _segment()
         seg["image_prompt"] = {"scene": "只有 scene"}
         result = validate_script_structure(_narration([seg]))
         assert not result.valid
-        assert any("composition" in e for e in result.errors)
+        assert any("image_prompt" in e for e in result.errors)
 
 
 class TestInvalidReferenceVideo:
@@ -203,11 +197,8 @@ def _ad_shot(shot_id: str = "E1S01", duration: int = 3) -> dict:
         "section": "hook",
         "duration_seconds": duration,
         "voiceover_text": "口播文案",
-        "image_prompt": {
-            "scene": "场景描述",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        },
-        "video_prompt": {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声"},
+        "image_prompt": "场景描述",
+        "video_prompt": "转身",
     }
 
 

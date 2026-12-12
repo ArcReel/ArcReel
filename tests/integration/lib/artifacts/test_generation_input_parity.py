@@ -62,7 +62,7 @@ def _shot(shot_id: str, **fields: Any) -> dict[str, Any]:
         "duration_seconds": 4,
         "voiceover_text": "旁白",
         "image_prompt": "@[保温杯]在@[祠堂]里，@[张三/劲装]端详",
-        "video_prompt": {"action": "端详", "camera_motion": "Static"},
+        "video_prompt": "端详",
         "characters_in_shot": [],
         "scenes": [],
         "props": [],
@@ -289,7 +289,7 @@ def test_moving_a_shot_stales_the_storyboards_whose_previous_storyboard_changed(
     script["title"] = "第一集"
     script["shots"].append(_shot("E1S03", generated_assets={"storyboard_image": "storyboards/scene_E1S03.png"}))
     for shot in script["shots"]:
-        shot["video_prompt"] = {"action": "端详", "camera_motion": "Static", "ambiance_audio": "风声"}
+        shot["video_prompt"] = "端详"
     _write_json(script_path, script)
     activate_artifact_target_state(project_dir, bump_schema=False)
 

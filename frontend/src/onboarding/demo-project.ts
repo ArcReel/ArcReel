@@ -1,7 +1,6 @@
 
 import type { TFunction } from "i18next";
 import type {
-  CameraMotion,
   Character,
   EpisodeMeta,
   NarrationEpisodeScript,
@@ -11,7 +10,6 @@ import type {
   ProjectStatus,
   ProjectSummary,
   Scene,
-  ShotType,
 } from "@/types";
 import { demoPlaceholder } from "./demo-placeholder";
 
@@ -57,8 +55,8 @@ const SEGMENT_SKELETONS: {
   characters: number[];
   scenes: number[];
   props: number[];
-  shotType: ShotType;
-  cameraMotion: CameraMotion;
+  shotType: string;
+  cameraMotion: string;
   hasStoryboard: boolean;
 }[] = [
   {
@@ -232,20 +230,8 @@ export function buildDemoScripts(t: DemoT): Record<string, NarrationEpisodeScrip
       characters_in_segment: skeleton.characters.map((idx) => chars[idx]),
       scenes: skeleton.scenes.map((idx) => scns[idx]),
       props: skeleton.props.map((idx) => prps[idx]),
-      image_prompt: {
-        scene: t(`demo_shot_${n}_image`),
-        composition: {
-          shot_type: skeleton.shotType,
-          lighting: t(`demo_shot_${n}_lighting`),
-          ambiance: t(`demo_shot_${n}_ambiance`),
-        },
-      },
-      video_prompt: {
-        action: t(`demo_shot_${n}_video`),
-        camera_motion: skeleton.cameraMotion,
-        ambiance_audio: t(`demo_shot_${n}_audio`),
-        dialogue: [],
-      },
+      image_prompt: [skeleton.shotType, t(`demo_shot_${n}_image`), t(`demo_shot_${n}_lighting`), t(`demo_shot_${n}_ambiance`)].join("\n"),
+      video_prompt: [skeleton.cameraMotion, t(`demo_shot_${n}_video`), t(`demo_shot_${n}_audio`)].join("\n"),
       generated_assets: {
         storyboard_image: skeleton.hasStoryboard
           ? demoPlaceholder(segmentId, "storyboard")

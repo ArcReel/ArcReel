@@ -96,7 +96,7 @@ def _segment(segment_id: str, **overrides: object) -> dict:
         "segment_id": segment_id,
         "novel_text": "黄昏时分，风吹过村口。",
         "image_prompt": "村口黄昏",
-        "video_prompt": {"action": "镜头平移", "camera_motion": "Pan", "ambiance_audio": "风声"},
+        "video_prompt": "镜头平移",
         "duration_seconds": 4,
         "generated_assets": {},
     }

@@ -27,7 +27,6 @@ def reference_prompt_preview_facts(
         "text": None,
         "unavailable": None,
         "unavailable_params": {},
-        "is_text_form": True,
         "references": [],
         "warnings": [],
     }

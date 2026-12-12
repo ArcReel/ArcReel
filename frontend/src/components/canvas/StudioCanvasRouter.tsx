@@ -62,7 +62,7 @@ function resolveSegmentPrompt(
   segmentId: string,
   field: PromptField,
   scriptFile?: string,
-): { resolvedFile: string; prompt: unknown; duration: number } | null {
+): { resolvedFile: string; prompt: string; duration: number } | null {
   const { currentProjectName, currentProjectData, currentScripts, activeEpisodeScript } = useProjectsStore.getState();
   const bound = currentProjectData?.episodes.find((entry) => entry.episode === episode);
   const resolvedFile = normalizeScriptFile(bound?.script_file);
@@ -236,7 +236,7 @@ export function StudioCanvasRouter() {
       await enqueueStoryboard(
         currentProjectName,
         segmentId,
-        resolved.prompt as string | Record<string, unknown>,
+        resolved.prompt,
         resolved.resolvedFile,
       );
     } catch (err) {
@@ -252,7 +252,7 @@ export function StudioCanvasRouter() {
       await enqueueVideo(
         currentProjectName,
         segmentId,
-        resolved.prompt as string | Record<string, unknown>,
+        resolved.prompt,
         resolved.resolvedFile,
         resolved.duration,
       );

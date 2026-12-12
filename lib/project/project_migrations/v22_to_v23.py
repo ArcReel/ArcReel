@@ -9,10 +9,10 @@ from typing import Any
 from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactKind, ProjectArtifactManifestAdapter
 from lib.episode.episode_paths import EPISODE_DRAFT_DIR_PATTERN
 from lib.infra.content_digest import canonical_json_digest
-from lib.infra.json_io import load_json
+from lib.infra.json_io import atomic_write_json, load_json
 from lib.infra.project_write_journal import track_write
 from lib.project.project_migration_report import MigrationAdjustment, MigrationSkippedArtifact
-from lib.project.project_migrations.backups import ensure_versioned_backup
+from lib.project.project_migrations.backups import ensure_versioned_backup, set_aside_as_kept_copy
 from lib.script.item_ids import max_item_number, raise_item_id_high_water, stored_item_id_high_water
 
 type Apply = Callable[[], None]
@@ -30,8 +30,70 @@ class Upgrade:
 
 
 def prepare_plain_text_prompts(upgrade: Upgrade) -> Apply | None:
-    """B3：按旧渲染结果保留提示词。"""
-    return None
+    """Read all formal scripts before any domain starts writing."""
+    from lib.project.project_migrations.v22_prompts import convert_item
+    from lib.script.formal_script import ForeignFormalScriptError, formal_script_filename
+    from lib.script.script_skeleton import resolve_kind_items
+
+    changes = {}
+    scripts = upgrade.root / "scripts"
+    if scripts.is_symlink():
+        raise ValueError("unexpected scripts symlink")
+    for episode in upgrade.original.get("episodes", []):
+        number = episode["episode"]
+        try:
+            path = scripts / formal_script_filename(upgrade.root, upgrade.original, number)
+        except ForeignFormalScriptError:
+            # 未绑定且规范路径属于别集，不能按本集内容重写它。
+            continue
+        if path.is_symlink() or not path.resolve().is_relative_to(scripts.resolve()):
+            raise ValueError("unexpected script path")
+        if not path.is_file():
+            continue
+        try:
+            script = load_json(path)
+        except ValueError:
+            upgrade.skipped.append(
+                MigrationSkippedArtifact(
+                    kind="episode-script",
+                    episode=number,
+                    resource_id=str(number),
+                    artifact_path=path.relative_to(upgrade.root).as_posix(),
+                    reason="unreadable script",
+                    category="unreadable",
+                )
+            )
+            continue
+        if not isinstance(script, dict):
+            continue
+        items, _, kind = resolve_kind_items(script)
+        if kind == "video_units" or not isinstance(items, list):
+            continue
+        changed = keep = False
+        for item in items:
+            if isinstance(item, dict):
+                before = dict(item)
+                keep |= convert_item(item, kind)
+                changed |= item != before
+        if changed:
+            changes[path] = (script, number, keep)
+
+    def apply() -> None:
+        for path, (script, number, keep) in changes.items():
+            ensure_versioned_backup(path, 22)
+            if keep:
+                backup = set_aside_as_kept_copy(path, 22, copy=True)
+                upgrade.adjusted.append(
+                    MigrationAdjustment(
+                        code="prompt_original_preserved",
+                        episode=number,
+                        file=path.relative_to(upgrade.root).as_posix(),
+                        backup=backup.relative_to(upgrade.root).as_posix(),
+                    )
+                )
+            atomic_write_json(path, script)
+
+    return apply if changes else None
 
 
 def prepare_episode_sources(upgrade: Upgrade) -> Apply | None:

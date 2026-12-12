@@ -56,7 +56,7 @@ def _currency(
         kind_version=1,
         inputs={
             "resource_id": label,
-            "visual_prompt": {"action": label, "camera_motion": "Static"},
+            "visual_prompt": label,
             "canvas": {"aspect_ratio": "9:16"},
             "frames": [{"role": "storyboard", "sha256": "a" * 64}],
         },
@@ -600,7 +600,7 @@ def _storyboard_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, objec
                 "scene_id": "E1S01",
                 "duration_seconds": 4,
                 "utterances": [{"kind": "dialogue", "speaker": "阿离", "text": "快走。"}],
-                "video_prompt": {"action": "她冲出门", "camera_motion": "Track"},
+                "video_prompt": "她冲出门",
                 "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
             }
         ],
@@ -725,7 +725,7 @@ def test_video_currency_duration_tracks_only_the_planned_tier(tmp_path: Path) ->
                 "segment_id": "E1S01",
                 "duration_seconds": 4,
                 "novel_text": "风吹过旷野。",
-                "video_prompt": {"action": "荒野长风", "camera_motion": "Static"},
+                "video_prompt": "荒野长风",
                 "generated_assets": {"storyboard_image": "storyboards/scene_E1S01.png"},
             }
         ],

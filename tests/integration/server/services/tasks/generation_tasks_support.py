@@ -259,14 +259,7 @@ def _default_task_script() -> dict:
                 "characters_in_segment": ["Alice"],
                 "scenes": ["祠堂"],
                 "props": ["玉佩"],
-                "image_prompt": {
-                    "scene": "在雨夜街道",
-                    "composition": {
-                        "shot_type": "Medium Shot",
-                        "lighting": "暖光",
-                        "ambiance": "薄雾",
-                    },
-                },
+                "image_prompt": "在雨夜街道",
             },
             {
                 "segment_id": "E1S03",
@@ -429,10 +422,7 @@ def seed_eight_reference_project(tmp_path: Path, project_name: str = "demo") -> 
     def _update_segment(script: dict) -> None:
         segment = script["segments"][1]
         segment["characters_in_segment"] = ["Alice", *_EIGHT_REFERENCE_CHARACTERS]
-        segment["image_prompt"] = {
-            "scene": "@[Alice]握着@[玉佩]立在@[祠堂]门口",
-            "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-        }
+        segment["image_prompt"] = "@[Alice]握着@[玉佩]立在@[祠堂]门口"
 
     mutate_project_json(project_path, _add_chars)
     mutate_script_json(project_path, _update_segment)

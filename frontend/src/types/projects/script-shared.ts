@@ -27,6 +27,5 @@ export interface RenderedPromptPreview {
   previous_storyboard?: string | null;
   text: string | null;
   unavailable: string | null;
-  is_text_form: boolean;
   warnings: string[];
 }

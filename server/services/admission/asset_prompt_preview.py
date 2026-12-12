@@ -71,10 +71,10 @@ async def render_asset_prompt(
     try:
         generation_input = await asyncio.to_thread(_assemble)
     except ValueError, TypeError, KeyError:
-        return RenderedPrompt(unavailable=UNAVAILABLE_INVALID, is_text_form=True)
+        return RenderedPrompt(unavailable=UNAVAILABLE_INVALID)
     if (refused := generation_input.refusal) is not None:
         refusal = input_refusal_error(refused)
-        return RenderedPrompt(unavailable=refusal.key, unavailable_params=dict(refusal.params), is_text_form=True)
+        return RenderedPrompt(unavailable=refusal.key, unavailable_params=dict(refusal.params))
     max_reference_images, model = (
         await reference_image_limit(project_name, dict(project), project_path)
         if generation_input.references
@@ -83,5 +83,5 @@ async def render_asset_prompt(
     try:
         rendered = generation_input.render(max_reference_images=max_reference_images, model=model)
     except ImageCapabilityError as exc:
-        return RenderedPrompt(unavailable=exc.code, unavailable_params=exc.params, is_text_form=True)
-    return RenderedPrompt(text=rendered.prompt, is_text_form=True, warnings=rendered.warnings)
+        return RenderedPrompt(unavailable=exc.code, unavailable_params=exc.params)
+    return RenderedPrompt(text=rendered.prompt, warnings=rendered.warnings)

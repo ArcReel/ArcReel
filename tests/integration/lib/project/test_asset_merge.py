@@ -67,16 +67,9 @@ def _narration_script() -> dict[str, Any]:
                 "characters_in_segment": ["老王", "王建国"],
                 "scenes": ["杂货店"],
                 "props": [],
-                "image_prompt": {
-                    "scene": "@[老王] 推开 @[杂货店] 的门",
-                    "composition": {"shot_type": "Medium Shot", "lighting": "暖光", "ambiance": "薄雾"},
-                },
-                "video_prompt": {
-                    "action": "推门",
-                    "camera_motion": "Static",
-                    "ambiance_audio": "风铃",
-                    "dialogue": [{"speaker": "老王", "line": "开张了"}],
-                },
+                "image_prompt": "@[老王] 推开 @[杂货店] 的门",
+                "video_prompt": "推门",
+                "utterances": [{"speaker": "老王", "kind": "dialogue", "text": "开张了"}],
             }
         ],
     }
@@ -112,8 +105,8 @@ class TestMergeIntoAsset:
         assert kept["aliases"] == ["王老板", "老王", "王叔"]
         segment = _script(pm, 1)["segments"][0]
         assert segment["characters_in_segment"] == ["王建国"]
-        assert segment["image_prompt"]["scene"] == "@[王建国] 推开 @[杂货店] 的门"
-        assert segment["video_prompt"]["dialogue"][0]["speaker"] == "王建国"
+        assert segment["image_prompt"] == "@[王建国] 推开 @[杂货店] 的门"
+        assert segment["utterances"][0]["speaker"] == "王建国"
         assert _script(pm, 2)["video_units"][0]["text"] == "@[王建国] 走进 @[杂货店]\n@[王建国]{今天进货}"
 
     def test_dry_run_reports_per_episode_without_writing_and_matches_the_execution(self, pm: ProjectManager) -> None:
@@ -154,11 +147,8 @@ def _drama_script() -> dict[str, Any]:
                 "scenes": ["杂货店"],
                 "props": [],
                 "utterances": [{"kind": "dialogue", "speaker": "黑衣人", "text": "站住"}],
-                "image_prompt": {
-                    "scene": "@[黑衣人] 立在 @[杂货店] 门外",
-                    "composition": {"shot_type": "Medium Shot", "lighting": "冷光", "ambiance": "夜雾"},
-                },
-                "video_prompt": {"action": "抬头", "camera_motion": "Static", "ambiance_audio": "风声"},
+                "image_prompt": "@[黑衣人] 立在 @[杂货店] 门外",
+                "video_prompt": "抬头",
             }
         ],
     }
@@ -186,7 +176,7 @@ class TestMergeAsDerivative:
         scene = _script(stranger, 1)["scenes"][0]
         assert scene["characters_in_scene"] == ["王建国/黑衣人"]
         assert scene["utterances"][0]["speaker"] == "王建国"
-        assert scene["image_prompt"]["scene"] == "@[王建国/黑衣人] 立在 @[杂货店] 门外"
+        assert scene["image_prompt"] == "@[王建国/黑衣人] 立在 @[杂货店] 门外"
         assert _script(stranger, 2)["video_units"][0]["text"] == "@[王建国/黑衣人] 现身\n@[王建国]{把货交出来}"
 
 
@@ -215,8 +205,8 @@ class TestMergeFoldsCaseOnlyDerivatives:
         script = _narration_script()
         segment = script["segments"][0]
         segment["characters_in_segment"] = cast
-        segment["image_prompt"]["scene"] = scene
-        segment["video_prompt"]["dialogue"] = []
+        segment["image_prompt"] = scene
+        segment["utterances"] = []
         pm.save_script(PROJECT, script, "episode_1.json")
 
     def test_the_merged_asset_derivatives_fold_into_the_derivative_it_becomes(self, cast: ProjectManager) -> None:
@@ -233,7 +223,7 @@ class TestMergeFoldsCaseOnlyDerivatives:
         assert list(cast.load_project(PROJECT)["characters"]["Alice"]["derivatives"]) == ["Bob"]
         segment = _script(cast, 1)["segments"][0]
         assert segment["characters_in_segment"] == ["Alice/Bob"]
-        assert segment["image_prompt"]["scene"] == "@[Alice/Bob] 换上 @[Alice/Bob]"
+        assert segment["image_prompt"] == "@[Alice/Bob] 换上 @[Alice/Bob]"
 
 
 def _write_artifact(project_dir: Path, relative_path: str) -> Path:

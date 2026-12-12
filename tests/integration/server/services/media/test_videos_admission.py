@@ -182,7 +182,7 @@ async def test_generate_videos_all_scope_creates_zero_tasks_when_one_artifact_st
             "segment_id": "E1S02",
             "image_prompt": "山道清晨",
             "novel_text": "清晨的山道上落着薄雾。",
-            "video_prompt": {"action": "镜头推近", "camera_motion": "Push", "ambiance_audio": "鸟鸣"},
+            "video_prompt": "镜头推近",
             "duration_seconds": 4,
             "generated_assets": {"storyboard_image": "storyboards/scene_E1S02.png", "video_clip": _UNREADABLE_CLIP},
         }
@@ -210,7 +210,7 @@ async def test_generate_videos_all_scope_blocks_a_reference_gap_and_withholds_th
             "segment_id": "E1S02",
             "image_prompt": "山道清晨",
             "novel_text": "清晨的山道上落着薄雾。",
-            "video_prompt": {"action": "镜头推近", "camera_motion": "Push", "ambiance_audio": "鸟鸣"},
+            "video_prompt": "镜头推近",
             "duration_seconds": 4,
             "characters_in_segment": ["无名氏"],
             "generated_assets": {"storyboard_image": "storyboards/scene_E1S02.png"},

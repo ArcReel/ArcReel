@@ -132,7 +132,7 @@ class TestGenerationTasks:
                     "E1S01",
                     {
                         "script_file": "episode_1.json",
-                        "prompt": {"action": "跑", "camera_motion": "Static", "dialogue": []},
+                        "prompt": "跑",
                     },
                 )
             assert fake_generator.video_calls == []

@@ -695,6 +695,68 @@ def _pack_project_dir(project_dir: Path, zip_path: Path) -> None:
                 raise RuntimeError(f"Profile entry mismatch in {zip_path.name} for {rel}")
 
 
+def _generate_prompt_archives(output_dir: Path, work_dir: Path) -> None:
+    """Exercise the four formal v22 skeletons through the released full export."""
+    pm = importlib.import_module("lib.project.project_manager").ProjectManager(work_dir)
+    archive = importlib.import_module("server.services.project.project_archive").ProjectArchiveService(pm)
+    create_episode = importlib.import_module("lib.episode.episode_management").create_episode
+    for mode, kind, key in (
+        ("drama", "scenes", "scene"),
+        ("narration", "segments", "segment"),
+        ("ad", "shots", "shot"),
+        ("reference_video", "video_units", "unit"),
+    ):
+        name = f"prompt-{key}"
+        reference = kind == "video_units"
+        content = "drama" if reference else mode
+        pm.create_project(name, content_mode=content)
+        pm.create_project_metadata(
+            name,
+            "Harbor",
+            "Anime",
+            content,
+            extras={"generation_mode": "reference_video" if reference else "storyboard"},
+            brief="Harbor" if mode == "ad" else None,
+        )
+        if mode != "ad":
+            create_episode(pm, name, title="Harbor", source_text="Lantern")
+        pm.add_character(name, "Lin", "Sailor")
+        if reference:
+            item = {"unit_id": "E1U1", "text": "Harbor\n@[Lin]：{Wait here}", "source_text": "Lantern"}
+        else:
+            item = {
+                f"{key}_id": "E1S01",
+                f"characters_in_{key}": ["Lin"],
+                "image_prompt": {
+                    "scene": "@[Lin] at dusk",
+                    "composition": {"shot_type": "Close-up", "lighting": "Warm", "ambiance": "Calm"},
+                },
+                "video_prompt": {"action": "Wave", "camera_motion": "Pan Left", "ambiance_audio": "Wind"},
+            }
+            if mode == "drama":
+                item.update(
+                    source_text="Lantern", utterances=[{"kind": "dialogue", "speaker": "Lin", "text": "Wait here"}]
+                )
+            else:
+                item["video_prompt"]["dialogue"] = [{"speaker": "Lin", "line": "Wait here"}]
+                if mode == "ad":
+                    item.update(section="hook", voiceover_text="", products_in_shot=[])
+                else:
+                    item.update(novel_text="Wait here")
+        item["duration_seconds"] = 5
+        script = {"episode": 1, "title": "Harbor", "content_mode": content, kind: [item]}
+        if mode == "drama":
+            # The old text editor seeded the field with the entire rendered model request.
+            render = importlib.import_module("lib.prompts.prompt_utils").render_storyboard_video_prompt
+            text = render(
+                item["video_prompt"], item, content_mode="drama", voice_characters={"Lin": {"voice_style": "Soft"}}
+            )
+            script[kind].append({**item, "scene_id": "E1S02", "video_prompt": text, "image_prompt": "Hand edit"})
+        pm.save_script(name, script, "episode_1.json")
+        path, _ = archive.export_project(name, scope="full")
+        shutil.move(path, output_dir / f"{name}-v22.zip")
+
+
 def _generate_planning_archive(output_dir: Path, work_dir: Path) -> None:
     """Build a reference-video project with a pending edit, a plan only and a confirmed plan."""
     pm = importlib.import_module("lib.project.project_manager").ProjectManager(work_dir)
@@ -1029,6 +1091,7 @@ def _generate_project_archives(output_dir: Path, work_dir: Path) -> dict[str, An
     _pack_project_dir(project_dir, output_dir / "project-trash-v22.zip")
 
     _generate_planning_archive(output_dir, work_dir)
+    _generate_prompt_archives(output_dir, work_dir)
     return {"ffprobe": ffprobe_summary}
 
 
@@ -1117,6 +1180,7 @@ def main() -> None:
         "export-full-v22.zip",
         "project-trash-v22.zip",
         "planning-v22.zip",
+        *(f"prompt-{key}-v22.zip" for key in ("scene", "segment", "shot", "unit")),
     ):
         fpath = output_dir / fname
         if fpath.exists():

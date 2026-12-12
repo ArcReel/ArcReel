@@ -404,3 +404,40 @@ def test_restoring_v22_episode_reports_only_its_discarded_plan(tmp_projects: Pat
     report = visible_migration_report(root)
     assert report
     assert [item.file for item in report.adjusted] == [draft]
+
+
+def test_prompt_upgrade_respects_edited_speech_and_preserves_conflicting_original(tmp_projects: Path):
+    root = _write_project(
+        tmp_projects,
+        "demo",
+        {"schema_version": 22, "episodes": [{"episode": 1, "script_file": "scripts/custom.json"}, {"episode": 2}]},
+    )
+    SQLiteHistory(root).create({})
+    script = root / "scripts/custom.json"
+    script.parent.mkdir(exist_ok=True)
+    edited = {"kind": "dialogue", "speaker": "Lin", "text": "Go"}
+    old = {"speaker": "Lin", "line": "Stay"}
+    scenes = [
+        {"scene_id": "E1S1", "utterances": [edited, edited], "video_prompt": {"action": "Wave", "dialogue": [old]}},
+        {"scene_id": "E1S2", "voiceover": ["Morning"], "video_prompt": {"action": "Turn", "dialogue": [old]}},
+        {"scene_id": "E1S3", "video_prompt": "Hand edit\nDialogue:\n- Speaker: Lin\n  Line: Leave\n  Extra: custom"},
+    ]
+    script.write_text(json.dumps({"episode": 1, "content_mode": "drama", "scenes": scenes}))
+    original = script.read_bytes()
+    foreign = script.with_name("episode_2.json")
+    foreign.write_bytes(original)
+    assert migrate_project_dir(root)
+    first, second, third = json.loads(script.read_bytes())["scenes"]
+    assert first["utterances"] == [edited, edited]
+    assert second["utterances"] == [
+        dict(edited, text="Stay"),
+        {"kind": "voiceover", "speaker": None, "text": "Morning"},
+    ]
+    assert "voiceover" not in second
+    assert third == scenes[2]
+    assert foreign.read_bytes() == original
+    report = visible_migration_report(root)
+    assert report
+    assert report.adjusted[0].code == "prompt_original_preserved"
+    assert (root / report.adjusted[0].backup).read_bytes() == original
+    assert not migrate_project_dir(root)
