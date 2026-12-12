@@ -192,7 +192,7 @@ def restore_structural(project_dir: Path, record: TrashRecord) -> RestoreResult:
         staged = DataRootLayout(Path(tmp)).projects_dir / project_dir.name
         with project_metadata_lock(project_dir):
             project_trash.require_unchanged_record(project_dir, record)
-            _stage(record_dir, staged)
+            _stage(record_dir, staged, record)
         try:
             assert_project_dir_schema_compatible(staged, allow_missing=True, project_name=project_dir.name)
             migrate_project_source_encoding(staged)
@@ -311,10 +311,13 @@ def _non_structure_files(staged: Path) -> list[str]:
     return found
 
 
-def _stage(record_dir: Path, staged: Path) -> None:
+def _stage(record_dir: Path, staged: Path, record: TrashRecord) -> None:
     snapshot = record_dir / project_trash.SNAPSHOT_DIRNAME
     if snapshot.is_dir():
         shutil.copytree(snapshot, staged, symlinks=True, dirs_exist_ok=True)
+    # 消耗记录失败时，写入日志只还原文件。纯结构记录重试不依赖空的 files/ 目录。
+    if not record.files:
+        return
     shutil.copytree(
         record_dir / project_trash.FILES_DIRNAME, staged, symlinks=True, dirs_exist_ok=True, copy_function=_link_or_copy
     )
