@@ -73,9 +73,9 @@ mcp__arcreel__get_workflow_plan({
 | `repair_video_units` | `mcp__arcreel__get_episode_script` + `mcp__arcreel__patch_episode_script` 一次改完，再按需点名重做 |
 | `patch_episode_script` | 直接用 `next_action.args` 提供的 `base_revision` 与逐条 `problems` 调用一次 `mcp__arcreel__patch_episode_script` 批量修正 |
 | `confirm_request_duration` | 按 `admission.confirmation.tiers[]` 展示涉及单元与费用，获确认后带 `confirmed_request_durations` 重查计划与提交生成 |
-| `generate_videos` | 调用 `mcp__arcreel__generate_videos`（见 [generate-video](../../generate-video/SKILL.md)） |
+| `generate_videos` | 调用 `mcp__arcreel__submit_video_generation`（见 [generate-video](../../generate-video/SKILL.md)） |
 | `wait_for_task` | 有在途任务，不入队新任务；等待后复查计划（外部 MCP 按 `poll_after_seconds` 轮询至多 `max_poll_attempts` 次） |
-| `create_edit_timeline` | TTS 项目若缺旁白先补齐，再调用 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", "episode": <args.episode_id>, "name": "完整版"})`，随后按 [edit-video](../../edit-video/SKILL.md) 剪辑 |
+| `create_edit_timeline` | TTS 项目若缺旁白先补齐，再调用 `mcp__arcreel__create_timeline({"from": "script", "episode": <args.episode_id>, "name": "完整版"})`，随后按 [edit-video](../../edit-video/SKILL.md) 剪辑 |
 | `retry_project_migration` | 按「数据升级失败：修复后重试」修复后调用 `mcp__arcreel__retry_project_migration` |
 | `none` | `blockers` 非空时停止并报告；`edit` 为 `completed` 时流程完成；其余报告 `status.issues` 与 `status.content` |
 

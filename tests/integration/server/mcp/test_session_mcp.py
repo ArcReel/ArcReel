@@ -451,7 +451,7 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
 
 
 def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
-    """review 子会话的工具面钉死为固定名单：任何声明改标 read_only 都必须在此显式审阅。"""
+    """review 子会话的工具面钉死为固定名单：任何声明改标只读 都必须在此显式审阅。"""
     assert set(REVIEW_ROLE_TOOL_IDS) == {
         "get_asset_sheet_status",
         "get_episode_script",
@@ -474,6 +474,8 @@ def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
         "list_resource_versions",
         "list_trash_records",
         "list_user_memory",
+        "preview_video_generation",
+        "query_provider_assets",
         "read_project_file",
         "read_project_memory",
         "read_user_memory",
@@ -555,7 +557,7 @@ async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: 
     """经 SessionMCPHost(declarations=...) 注入声明，验证 stdio 桥接透传 _meta.callId 到 CallerContext.tool_call_id。"""
     from pydantic import BaseModel
 
-    from server.agent_toolset.declaration import Exempt, ToolDeclaration
+    from server.agent_toolset.declaration import Exempt, ToolDeclaration, ToolRisk
     from server.services.runtime import CallerContext, ProjectScope, ToolOutcome
 
     class _EchoCallIdRequest(BaseModel):
@@ -568,6 +570,7 @@ async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: 
 
     echo_declaration = ToolDeclaration(
         name="echo_tool_call_id",
+        risk=ToolRisk.READ_ONLY,
         description="Echo caller tool_call_id.",
         request_model=_EchoCallIdRequest,
         migration=Exempt("test"),

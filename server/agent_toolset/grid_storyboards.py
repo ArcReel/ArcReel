@@ -1,6 +1,6 @@
 """宫格分镜工具的声明：查询明细列表、生成与单张重绘宫格联合图，经用户同意后切分落格。"""
 
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.agent_toolset.media_generation import generation_tool
 from server.services.grid.grid_operations import (
     GenerateGridRequest,
@@ -19,6 +19,7 @@ from server.services.grid.grid_operations import (
 
 LIST_GRIDS = ToolDeclaration(
     name="list_grids",
+    risk=ToolRisk.READ_ONLY,
     description=(
         "只读查询项目宫格联合图明细列表（含 grid_id、episode、scene_ids、布局、状态、联合图路径与 split_at）；"
         "支持按 episode / script / grid_id 筛选。"
@@ -27,12 +28,16 @@ LIST_GRIDS = ToolDeclaration(
     migration=BLOCKED,
     domain_key="grids",
     handler=list_grids,
-    read_only=True,
     summary=list_grids_summary,
 )
 
-GENERATE_GRID = generation_tool(
+GENERATE_GRID = ToolDeclaration(
     name="generate_grid",
+    risk=ToolRisk.GENERATE,
+    request_risk=lambda req: ToolRisk.READ_ONLY if req.list_only else ToolRisk.GENERATE,
+    migration=BLOCKED,
+    domain_key="generation_result",
+    long_task=True,
     description=(
         "为已开启宫格分镜（grid_storyboard=true）的 storyboard 项目生成宫格联合图（付费；不直接落格分镜图）。"
         "list_only=true 只预览分组不入队；整批准入，任一分镜受阻则不建任务。"
@@ -57,6 +62,7 @@ REGENERATE_GRID = generation_tool(
 
 SPLIT_GRIDS = ToolDeclaration(
     name="split_grids",
+    risk=ToolRisk.EDIT,
     description=(
         "将已就绪的宫格联合图切分落格为对应分镜图（旧分镜图保留在版本历史）。"
         "仅在用户审阅联合图并明确同意切分后调用；grid_id 取自 generate_grid 或 list_grids 结果。"

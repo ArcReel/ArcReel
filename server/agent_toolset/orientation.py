@@ -3,7 +3,7 @@
 from pydantic import BaseModel
 
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
-from server.agent_toolset.declaration import READ_CHECK, Exempt, ToolDeclaration
+from server.agent_toolset.declaration import READ_CHECK, Exempt, ToolDeclaration, ToolRisk
 from server.services.project.orientation import (
     ModelCapabilitiesRequest,
     PromptPreviewRequest,
@@ -19,6 +19,7 @@ class WorkflowPlanOutput(BaseModel):
 
 GET_WORKFLOW_PLAN = ToolDeclaration(
     name="get_workflow_plan",
+    risk=ToolRisk.READ_ONLY,
     description=(
         "读取项目权威制作计划：现状、操作准入 status.operations、步骤、阻断项、活动任务与建议 next_action。"
         "资产图与资产任务仅覆盖目标集引用资产（查全项目资产进度请用 get_asset_sheet_status）。"
@@ -29,11 +30,11 @@ GET_WORKFLOW_PLAN = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="workflow_plan",
     handler=get_workflow_plan,
-    read_only=True,
 )
 
 GET_MODEL_CAPABILITIES = ToolDeclaration(
     name="get_model_capabilities",
+    risk=ToolRisk.READ_ONLY,
     description=(
         "查询项目当前图像（t2i/i2i 参考图上限）、视频模型能力（支持时长、参考生视频与尾帧档位及项目偏好）、"
         "宫格能力（large_grid_allowed、max_cell_count 及可选单集 reference_inputs）"
@@ -44,11 +45,11 @@ GET_MODEL_CAPABILITIES = ToolDeclaration(
     migration=Exempt("只读：查询模型能力与项目偏好，不读写产物清单、不签发写入凭据；迁移失败时仍须可用。"),
     domain_key="model_capabilities",
     handler=get_model_capabilities,
-    read_only=True,
 )
 
 GET_PROMPT_PREVIEW = ToolDeclaration(
     name="get_prompt_preview",
+    risk=ToolRisk.READ_ONLY,
     description=(
         "统一提示词预览：渲染目标最终送进图像/视频模型的逐字提示词（与真实生成同一渲染出口），不可用侧返回稳定 unavailable 原因码。"
         "支持 target_type=script_item（分镜/参考视频单元）、character / scene / prop / product（资产图）与 character_derivative（角色衍生图，可选传 description 草稿覆盖）。"
@@ -58,7 +59,6 @@ GET_PROMPT_PREVIEW = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="prompt_preview",
     handler=get_prompt_preview,
-    read_only=True,
 )
 
 ORIENTATION_TOOLS = (GET_WORKFLOW_PLAN, GET_MODEL_CAPABILITIES, GET_PROMPT_PREVIEW)

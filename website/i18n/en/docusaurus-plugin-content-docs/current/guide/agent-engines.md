@@ -58,6 +58,10 @@ To preserve sign-in state across container rebuilds, mount the per-engine state 
 
 Every embedded session automatically mounts the built-in `arcreel` loopback Streamable HTTP MCP server (listening on `127.0.0.1` only, authenticated via revocable `Authorization: Bearer` headers), sharing the exact same single-source Agent toolset and unified async batch-handle contract with external `/mcp`.
 
+Both hosts show the same risk information for shared tools. MCP annotations identify read-only and destructive operations. Tool descriptions distinguish edits from paid generation. A batch takes the highest risk of its operations. The external host decides which calls to allow.
+
+If you have saved permission rules, review them after upgrading. Use `preview_video_generation` to check a quote and `submit_video_generation` to submit a paid batch. Use `create_timeline`, `rename_timeline`, `restore_timeline_revision` and `delete_timeline` to manage timelines. Rules for the old names `generate_videos` and `manage_timeline` do not apply to these tools.
+
 Under Settings → MCP Services, you can register and toggle third-party MCP servers once and share them across all embedded engines:
 
 - **Three-layer precedence**: instance → project → session overrides, supporting both `stdio` and `http` transports.

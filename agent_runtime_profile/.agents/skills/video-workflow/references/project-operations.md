@@ -26,7 +26,7 @@
 
 ## 回收站
 
-1. 删除项目资产或角色衍生用 `mcp__arcreel__delete_asset`（建议先 `dry_run=true` 预览按集引用影响）；删除剪辑时间线用 `mcp__arcreel__manage_timeline(action="delete")`；删除未引用文件或非当前历史版本用 `mcp__arcreel__delete_project_file`。上述删除一律移入项目回收站（默认保留 30 天），不彻底删除。
+1. 删除项目资产或角色衍生用 `mcp__arcreel__delete_asset`（建议先 `dry_run=true` 预览按集引用影响）；删除剪辑时间线用 `mcp__arcreel__delete_timeline(timeline=...)`；删除未引用文件或非当前历史版本用 `mcp__arcreel__delete_project_file`。上述删除一律移入项目回收站（默认保留 30 天），不彻底删除。
 2. `patch_episode_script` 的 `remove`、正式脚本覆盖、`merge_asset` 及 `upload_source` 替换旧源文件均会写入删除记录。
 3. 恢复前用 `mcp__arcreel__list_trash_records` 确认记录 ID，再调 `mcp__arcreel__restore_trash_record`。恢复只新增不覆盖（分镜/单元分配新 ID、重名自动换名）；若返回 `degraded=true`，告知用户已恢复内容并引导其在 Web「项目设置 → 项目文件」下载 `download_only` 结构文件。
 4. 清空回收站与彻底删除仅限用户在 Web「项目设置 → 项目文件」操作，Agent 永不代执行。
@@ -41,11 +41,12 @@
 - `mcp__arcreel__apply_global_assets`：将全局资产（含资产图、衍生图与角色参考音频）按 `skip` / `overwrite` / `rename` 冲突策略应用到当前项目。
 - `mcp__arcreel__save_asset_to_global_library`：将当前项目资产保存到本地全局资产库。此操作严格仅存本地，绝不上传或提交至任何供应商素材库。
 
-### 供应商素材库（第三方远端托管，须用户明确授权）
+### 供应商素材库
 
 - `mcp__arcreel__query_provider_assets(view="links")` 查图片当前版本的入库关联、可用账号与外部 URL 供给状态；`view="library"` 浏览指定账号下的远端素材。
-- 用户选定远端素材后用 `mcp__arcreel__select_provider_library_asset` 导入为本地新版本并建立关联；经用户同意后用 `mcp__arcreel__release_provider_asset_link` 解除关联（两侧图片均保留）。
-- 收到 `provider_input_image_rejected` 或 `provider_input_image_rejected_at` 时，告知原因与可选入库方案；**仅当用户明确要求上传指定图片时**，才调用 `mcp__arcreel__upload_to_provider_asset_library` 并传 `user_requested=true`。审核拒绝不授权上传、重生成或换供应商。
+- 用 `mcp__arcreel__select_provider_library_asset` 导入为本地新版本并建立关联；用 `mcp__arcreel__release_provider_asset_link` 解除关联（两侧图片均保留）。
+- 入库用 `mcp__arcreel__upload_to_provider_asset_library`，指定图片与账号。此编辑会把图片发送到第三方素材库，解除关联后远端图片仍会保留。要立即复查处理中的关联，调用 `mcp__arcreel__recheck_provider_asset_link(link_id=...)`。
+- 收到 `provider_input_image_rejected` 或 `provider_input_image_rejected_at` 时，说明原因和可选的入库方案。上传素材与付费重生成是两次独立操作。
 - 收到 `provider_input_asset_rejected` 或 `provider_input_asset_rejected_at` 时，提示在供应商控制台检查已关联的素材，或解除关联后换图。
 - 收到 `provider_input_frame_rejected` 时，提示更换或调整首尾帧图片；收到 `provider_input_image_rejected_plain` 时，提示更换或调整输入图片。
 - 收到 `provider_asset_link_processing` 或 `provider_asset_link_failed` 时，如实汇报状态或失败原因，由用户决定继续等待、解绑重传或改发普通图片，禁止自动解绑、重传或重生成。

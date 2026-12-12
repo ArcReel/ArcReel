@@ -41,7 +41,7 @@ user-invocable: false
 | 查全项目资产图状态 / 预览提示词 | `mcp__arcreel__get_asset_sheet_status`、`mcp__arcreel__get_prompt_preview` |
 | 本地全局资产库跨项目复用 | `mcp__arcreel__list_global_assets`、`mcp__arcreel__apply_global_assets`、`mcp__arcreel__save_asset_to_global_library`（仅本地复用，绝不触发供应商上传） |
 
-供应商素材库操作（`query_provider_assets`、`upload_to_provider_asset_library`、`select_provider_library_asset`、`release_provider_asset_link`）规则见[项目数据与运营操作](../video-workflow/references/project-operations.md#供应商素材库)。
+供应商素材库操作（`query_provider_assets`、`recheck_provider_asset_link`、`upload_to_provider_asset_library`、`select_provider_library_asset`、`release_provider_asset_link`）规则见[项目数据与运营操作](../video-workflow/references/project-operations.md#供应商素材库)。
 
 ## 4. 全媒体版本、任务控制与项目费用
 

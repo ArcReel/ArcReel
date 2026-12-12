@@ -28,20 +28,15 @@ from server.agent_toolset.declaration import (
     UnscopedToolDeclaration,
     invoke_declaration,
     invoke_unscoped_declaration,
-    tool_description,
 )
 from server.agent_toolset.envelope import encode_outcome
+from server.mcp.tool_metadata import tool_annotations, tool_description
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
 PROJECT_PROPERTY: dict[str, Any] = {
     "type": "string",
     "description": "目标项目的项目名（list_projects 返回的 name）；每次调用都须显式指定",
 }
-
-LONG_TASK_NOTE = (
-    "\n\n外部调用不等待生成完成：提交后立即返回批次句柄 generation_batch，"
-    "按其中的 poll_after_seconds 间隔调用 get_generation_batch 轮询，直到 done=true 再读取终态结果。"
-)
 
 
 def authenticated_caller() -> CallerContext:
@@ -94,13 +89,6 @@ def remote_input_schema(declaration: AgentToolDeclaration) -> dict[str, Any]:
     schema["properties"] = {"project": PROJECT_PROPERTY, **schema["properties"]}
     schema["required"] = ["project", *schema.get("required", [])]
     return schema
-
-
-def remote_description(declaration: AgentToolDeclaration) -> str:
-    description = tool_description(declaration)
-    if isinstance(declaration, ToolDeclaration) and declaration.long_task:
-        return description + LONG_TASK_NOTE
-    return description
 
 
 def remote_result(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any]) -> CallToolResult:
@@ -169,12 +157,12 @@ def remote_tool(
         fn=unused,
         name=declaration.name,
         title=None,
-        description=remote_description(declaration),
+        description=tool_description(declaration),
         parameters=remote_input_schema(declaration),
         fn_metadata=metadata.fn_metadata,
         is_async=True,
         context_kwarg=None,
-        annotations=None,
+        annotations=tool_annotations(declaration.risk),
         invoke=invoke,
     )
 
@@ -189,10 +177,8 @@ def remote_tools(
 
 
 __all__ = [
-    "LONG_TASK_NOTE",
     "PROJECT_PROPERTY",
     "authenticated_caller",
-    "remote_description",
     "remote_input_schema",
     "remote_result",
     "remote_tool",

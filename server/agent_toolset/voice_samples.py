@@ -1,6 +1,6 @@
 """角色声音样例两步工具的声明：生成候选（Step 1）与确认采用（Step 2）严格分离。"""
 
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.services.assets.voice_samples import (
     ConfirmCharacterVoiceSampleRequest,
     GenerateCharacterVoiceSampleRequest,
@@ -12,6 +12,7 @@ from server.services.assets.voice_samples import (
 
 GENERATE_CHARACTER_VOICE_SAMPLE = ToolDeclaration(
     name="generate_character_voice_sample",
+    risk=ToolRisk.GENERATE,
     description=(
         "两步角色声音样例第 1 步（生成候选，付费）：按指定音色与台词提交角色 TTS 试听样本任务并返回 task_id。"
         "绝不自动绑定或修改角色 reference_audio；须待生成完成并经用户试听认可后，再调用 confirm_character_voice_sample 采用。"
@@ -25,9 +26,10 @@ GENERATE_CHARACTER_VOICE_SAMPLE = ToolDeclaration(
 
 CONFIRM_CHARACTER_VOICE_SAMPLE = ToolDeclaration(
     name="confirm_character_voice_sample",
+    risk=ToolRisk.DESTRUCTIVE,
     description=(
         "两步角色声音样例第 2 步（确认采用）：凭已成功的同项目同角色 voice_sample 任务 task_id，"
-        "将候选试听样本正式落盘为角色 reference_audio。仅在用户明确认可该候选样例后调用。"
+        "将候选试听样本写入角色 reference_audio，替换已有参考音频。"
     ),
     request_model=ConfirmCharacterVoiceSampleRequest,
     migration=BLOCKED,

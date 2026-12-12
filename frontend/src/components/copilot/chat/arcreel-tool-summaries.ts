@@ -3,6 +3,8 @@ import type { SummaryFormat, ToolInput } from "./work-label-types";
 
 type Summarize = (input: ToolInput, f: SummaryFormat) => string;
 
+const videoTargets: Summarize = (i, f) => f.items(f.record(i.target).ids) || f.script(i.script);
+
 export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   list_projects: () => "",
   create_project: (i, f) => f.text(i.title) || f.text(i.name),
@@ -30,7 +32,8 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   generate_narration_audio: (i, f) => f.items(i.segment_ids) || f.script(i.script),
   generate_character_voice_sample: (i, f) => f.join(f.text(i.character_name), f.text(i.voice)),
   confirm_character_voice_sample: (i, f) => f.text(i.character_name),
-  generate_videos: (i, f) => f.items(f.record(i.target).ids) || f.script(i.script),
+  preview_video_generation: videoTargets,
+  submit_video_generation: videoTargets,
   list_grids: (i, f) => f.episode(i.episode) || f.script(i.script),
   generate_grid: (i, f) => f.items(i.scene_ids) || f.script(i.script),
   regenerate_grid: () => "",
@@ -49,10 +52,13 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
     f.join(f.enumLabel("provider_assets_view", i.view), f.assetType(i.resource_type), f.text(i.resource_id)),
   upload_to_provider_asset_library: (i, f) => f.join(f.assetType(i.resource_type), f.text(i.resource_id)),
   select_provider_library_asset: (i, f) => f.join(f.assetType(i.resource_type), f.text(i.resource_id)),
+  recheck_provider_asset_link: () => "",
   release_provider_asset_link: () => "",
   get_timeline: (i, f) => f.join(f.enumLabel("timeline_view", i.view), f.episode(i.episode)),
-  manage_timeline: (i, f) =>
-    f.join(f.enumLabel("timeline_action", i.action), f.episode(i.episode), f.quote(i.name), f.revision(i.revision)),
+  create_timeline: (i, f) => f.join(f.episode(i.episode), f.quote(i.name), f.revision(i.revision)),
+  rename_timeline: (i, f) => f.quote(i.name),
+  restore_timeline_revision: (i, f) => f.revision(i.revision),
+  delete_timeline: () => "",
   edit_timeline: (i, f) => f.text(i.summary),
   render_final_cut: (i, f) => f.revision(i.revision),
   export_jianying_draft: (i, f) => f.revision(i.revision),

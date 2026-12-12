@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from lib.i18n import _ as translate
 from lib.script.script_plan_patch import EDITABLE_PLAN_FIELDS, PatchScriptPlanRequest, ScriptPlanPatchResult
 from lib.script.storyboard_mentions import render_storyboard_mention_warnings
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, invalid_request_problem
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk, invalid_request_problem
 from server.services.episodes.script_editing import (
     PatchEpisodeScriptRequest,
     ScriptPatchResult,
@@ -37,8 +37,16 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
     )
 
 
+def _patch_risk(request: PatchEpisodeScriptRequest | PatchScriptPlanRequest) -> ToolRisk:
+    return ToolRisk.highest(
+        ToolRisk.DESTRUCTIVE if item.op == "remove" else ToolRisk.EDIT for item in request.operations
+    )
+
+
 PATCH_EPISODE_SCRIPT = ToolDeclaration(
     name="patch_episode_script",
+    risk=ToolRisk.DESTRUCTIVE,
+    request_risk=_patch_risk,
     description=(
         "按 base_revision（取自 get_episode_script）原子执行正式剧本操作（update / insert / move / remove / split；update 嵌套字段用点号路径）。"
         "任一校验失败整批零写入并返回 problems（含 code、operation_index、location 与 next_action）；"
@@ -90,6 +98,8 @@ def _plan_patch_request_error(exc: ValidationError) -> ToolProblem:
 
 PATCH_SCRIPT_PLAN = ToolDeclaration(
     name="patch_script_plan",
+    risk=ToolRisk.DESTRUCTIVE,
+    request_risk=_patch_risk,
     description=(
         "按 base_revision（取自 get_script_plan_content）原子修改未确认 script_plan（update / insert / remove / move / split / set_title / set_new_assets）。"
         "可改字段："

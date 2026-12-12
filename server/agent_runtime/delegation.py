@@ -32,11 +32,13 @@ from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.infra.logging_utils import redact_diagnostic_text
 from server.agent_runtime.event_log import ENTRY_SUBTYPE_SUBAGENT_OUTCOME, ENTRY_TYPE_SYSTEM, EventLogStore
 from server.agent_runtime.wakeup_delivery import WakeupDeliveryCoordinator
+from server.agent_toolset.declaration import ToolRisk
 from server.services.runtime import CallerContext, ProjectScope, ToolOutcome, ToolProblem
 
 logger = logging.getLogger(__name__)
 
 DELEGATE_TASK_TOOL_NAME = "delegate_task"
+DELEGATE_TASK_RISK = ToolRisk.GENERATE
 DEFAULT_WAIT_TIMEOUT_SECONDS = 60.0
 MAX_WAIT_TIMEOUT_SECONDS = 300.0
 
@@ -495,6 +497,7 @@ def delegate_task_summary(result: DelegateTaskResult) -> str:
 
 __all__ = [
     "DEFAULT_WAIT_TIMEOUT_SECONDS",
+    "DELEGATE_TASK_RISK",
     "DELEGATE_TASK_TOOL_NAME",
     "MAX_WAIT_TIMEOUT_SECONDS",
     "DelegateTaskAccepted",

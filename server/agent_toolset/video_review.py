@@ -1,7 +1,7 @@
 """看素材工具的声明：为视频单元出联系表，以图片内容块交给 Agent 看。"""
 
 from lib.video_review.contact_sheet import MAX_FRAMES_PER_SHEET
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolImage
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolImage, ToolRisk
 from server.services.media.video_review import (
     DEFAULT_UNITS_PER_PAGE,
     MAX_FRAMES_PER_CALL,
@@ -22,6 +22,7 @@ def inspect_video_units_images(value: InspectVideoUnitsResult) -> list[ToolImage
 
 INSPECT_VIDEO_UNITS = ToolDeclaration(
     name="inspect_video_units",
+    risk=ToolRisk.READ_ONLY,
     description=(
         f"为视频单元抽帧生成联系表（默认每页 {DEFAULT_UNITS_PER_PAGE} 个单元、单次上限 {MAX_UNITS_PER_PAGE} 个，支持 offset/limit 分页拉取；"
         f"单次帧预算 {MAX_FRAMES_PER_CALL}、单单元上限 {MAX_FRAMES_PER_UNIT}、单表 ≤{MAX_FRAMES_PER_SHEET} 帧），"
@@ -31,7 +32,6 @@ INSPECT_VIDEO_UNITS = ToolDeclaration(
     migration=BLOCKED,
     domain_key="inspect_video_units",
     handler=inspect_video_units,
-    read_only=True,
     summary=inspect_video_units_summary,
     projection=inspect_video_units_projection,
     images=inspect_video_units_images,

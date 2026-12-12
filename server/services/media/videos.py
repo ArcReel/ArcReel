@@ -182,13 +182,6 @@ class GenerateVideosRequest(BaseModel):
             "预检结果里的同名字段可以原样传入；其中没有点名的 unit 不受影响。"
         ),
     )
-    preview: StrictBool = Field(
-        default=False,
-        description=(
-            "true 时只预检、不入队：按正式提交同一份准入，返回 video_quote 报价单"
-            "（逐 unit 的去向、编排时长、申请档位、是否变档、预计费用与缺口）。"
-        ),
-    )
 
     @model_validator(mode="before")
     @classmethod
@@ -211,7 +204,7 @@ class _VideoCall:
     scope: ProjectScope
     caller: CallerContext
     services: Services
-    preview: bool = False
+    preview: bool
 
     @property
     def project_name(self) -> str:
@@ -1333,14 +1326,29 @@ async def _generate_selected(
     )
 
 
-async def generate_videos(
+async def preview_video_generation(
     request: ToolRequest[GenerateVideosRequest],
     scope: ProjectScope,
     caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[GenerationToolValue]:
-    args = request.value
-    call = _VideoCall(scope=scope, caller=caller, services=services, preview=args.preview)
+    return await _run_video_generation(
+        request.value, _VideoCall(scope=scope, caller=caller, services=services, preview=True)
+    )
+
+
+async def submit_video_generation(
+    request: ToolRequest[GenerateVideosRequest],
+    scope: ProjectScope,
+    caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[GenerationToolValue]:
+    return await _run_video_generation(
+        request.value, _VideoCall(scope=scope, caller=caller, services=services, preview=False)
+    )
+
+
+async def _run_video_generation(args: GenerateVideosRequest, call: _VideoCall) -> ToolOutcome[GenerationToolValue]:
     target = args.target
     log: list[str] = []
     try:
@@ -1364,5 +1372,6 @@ __all__ = [
     "GenerateVideosRequest",
     "SceneTarget",
     "SelectedTarget",
-    "generate_videos",
+    "preview_video_generation",
+    "submit_video_generation",
 ]

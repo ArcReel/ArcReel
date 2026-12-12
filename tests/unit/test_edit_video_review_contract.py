@@ -64,29 +64,20 @@ def test_every_checklist_category_has_an_execution_rule() -> None:
 
     assert offered, "交付一节没有勾选清单类目，断言失去意义"
     assert offered == executed
-    for tool in ("generate_videos", "generate_narration_audio"):
+    for tool in ("submit_video_generation", "generate_narration_audio"):
         assert re.search(rf"`(?:mcp__arcreel__)?{tool}`", execution), tool
 
 
-def test_paid_regeneration_option_quotes_the_previewed_cost() -> None:
-    delivery = _section(SKILL.read_text(encoding="utf-8"), "一轮结束的交付")
-    paid = [line for line in delivery.splitlines() if _CHECKLIST_CATEGORY.match(line) and "generate_videos" in line]
-
-    assert len(paid) == 1
-    assert "`preview: true`" in paid[0]
-    assert "费用" in paid[0]
-
-
-def test_preview_and_submission_name_real_generate_videos_parameters() -> None:
+def test_regeneration_quotes_before_submitting_the_selected_targets() -> None:
     skill = SKILL.read_text(encoding="utf-8")
-    fields = set(GenerateVideosRequest.model_fields)
-    preview = _section(skill, "一轮结束的交付")
+    delivery = _section(skill, "一轮结束的交付")
     submit = _section(skill, "执行勾选项")
 
-    assert {"preview", "target", "force"} <= fields
-    assert "`preview: true`" in preview
+    assert "mcp__arcreel__preview_video_generation" in delivery
+    assert "mcp__arcreel__submit_video_generation" not in delivery
+    assert "费用" in delivery
+    assert {"target", "force", "confirmed_request_durations"} <= set(GenerateVideosRequest.model_fields)
     assert "`force: true`" in submit
-    assert "confirmed_request_durations" in fields
     assert "`confirmed_request_durations`" in submit
     assert "segment_ids" in GenerateNarrationAudioRequest.model_fields
     assert "`segment_ids`" in submit

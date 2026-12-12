@@ -27,12 +27,6 @@ export const SUMMARY_ENUM_KEYS = {
     revisions: "tool_summary_timeline_view_revisions",
     bgm: "tool_summary_timeline_view_bgm",
   },
-  timeline_action: {
-    create: "tool_summary_timeline_action_create",
-    rename: "tool_summary_timeline_action_rename",
-    restore_revision: "tool_summary_timeline_action_restore_revision",
-    delete: "tool_summary_timeline_action_delete",
-  },
   episode_action: {
     create: "tool_summary_episode_action_create",
     delete: "tool_summary_episode_action_delete",
