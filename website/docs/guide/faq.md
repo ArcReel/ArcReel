@@ -58,7 +58,7 @@ docker compose up -d --force-recreate
 
 ### 只有 OpenAI 兼容接口，能用 ArcReel Agent 吗？ {#openai-compatible-agent}
 
-可以。先确认服务商支持的是 Chat Completions 还是 Responses。只提供 `/chat/completions` 的服务也能用，无需另配 Anthropic 接口。
+可以。先确认供应商支持的是 Chat Completions 还是 Responses。只提供 `/chat/completions` 的服务也能用，无需另配 Anthropic 接口。
 
 1. 在「设置 → 供应商」[接入自定义 API 网关](./providers.md#agent-gateway)，启用文本模型。在「模型设置」核对主调用端点，仅通过模型发现还不能确认协议匹配。
 2. 在「设置 → ArcReel Agent」检查[引擎 CLI](./agent-engines.md#cli-lifecycle)。Chat Completions 使用 Pi，Responses 默认使用 Codex。
