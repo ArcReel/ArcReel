@@ -15,11 +15,13 @@ from lib.artifacts.formal_write import formal_write_transaction
 from lib.episode.episode_paths import episode_script_filename
 from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin
 from lib.infra.json_io import atomic_write_json, load_json_or_none
+from lib.infra.project_write_journal import active_journal
 from lib.infra.validation_messages import default_translate
 from lib.project.asset_types import ensure_project_asset_namespace, resolve_asset_key
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_store import ProjectStore
+from lib.project.revision_store import RevisionStore
 from lib.project.script_entry_cleanup import archive_script_overwrite, trash_entries
 from lib.script.item_ids import (
     ItemIdIssuer,
@@ -548,7 +550,11 @@ class ProjectScriptStore(ProjectStore):
             script, _migrated = self._read_script_unlocked(project_name, norm)
             before = copy.deepcopy(script)
             yield script
-            with formal_write_transaction(script_path, project_path):
+            revision_paths = ()
+            if change is not None and active_journal(project_path.parent) is None:
+                store = RevisionStore(project_path.parent, "script", str(before["episode"]))
+                revision_paths = store.append_rollback_paths(script_revision(before))
+            with formal_write_transaction(script_path, project_path, *revision_paths):
                 self._write_script_unlocked(
                     project_name,
                     script,

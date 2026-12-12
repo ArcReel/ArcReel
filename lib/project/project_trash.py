@@ -26,7 +26,7 @@ from typing import Any, BinaryIO, Literal
 import portalocker
 
 from lib.agent.agent_memory_paths import ARCREEL_DIRNAME
-from lib.artifacts.formal_write import project_metadata_lock
+from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES
 from lib.infra.api_errors import ConflictError, NotFoundError
@@ -53,6 +53,7 @@ __all__ = [
     "RestoredFile",
     "TrashRecord",
     "archived_remote_file",
+    "consume_restored",
     "empty",
     "is_structure_file",
     "keep_for_download",
@@ -441,6 +442,7 @@ def land_files(
                     for rel in reversed(written_locators):
                         store.delete_media_locator(rel)
             for source, target in reversed(moved):
+                source.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(target, source)
             raise
     return restored
@@ -508,6 +510,26 @@ def consume(project_dir: Path, record_id: str) -> None:
     directory = trash_dir(project_dir) / require_record(project_dir, record_id).id
     _track_tree(project_dir, directory)
     shutil.rmtree(directory)
+
+
+def consume_restored(project_dir: Path, records: Sequence[TrashRecord], then: Callable[[], None] | None) -> None:
+    """在 land_files 已移出媒体后批量消耗记录，最后提交清单。旧 JSON 项目单独保护剩余结构文件。"""
+    remaining = []
+    if active_journal(project_dir) is None:
+        for record in records:
+            remaining.extend(p for p in (trash_dir(project_dir) / record.id).rglob("*") if p.is_file())
+    with formal_write_transaction(*remaining):
+        try:
+            for record in records:
+                require_unchanged_record(project_dir, record)
+                consume(project_dir, record.id)
+            if then:
+                then()
+        except BaseException:
+            for parent in {p.parent for p in remaining}:
+                parent.mkdir(parents=True, exist_ok=True)
+            raise
+    _notify(project_dir)
 
 
 def purge(project_dir: Path, record_id: str) -> None:
