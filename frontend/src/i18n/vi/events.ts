@@ -23,7 +23,6 @@ export default {
   "label.project_settings": "Cài đặt dự án",
   "label.overview": "Tổng quan dự án",
   "label.episode": "{{episode_name}}",
-  "label.script_plan": "Kế hoạch kịch bản {{episode_name}}",
 
   "entity.project": "dự án",
   "entity.character": "nhân vật",
@@ -35,9 +34,7 @@ export default {
   "entity.shot": "cú máy",
   "entity.reference_unit": "đơn vị video",
   "entity.episode": "tập",
-  "entity.script_plan": "kế hoạch kịch bản",
   "entity.overview": "tổng quan dự án",
-  "entity.draft": "kết quả kế hoạch kịch bản",
   "entity.grid": "phân cảnh đa lưới",
   "entity.task": "tác vụ",
   "entity.fallback": "mục",

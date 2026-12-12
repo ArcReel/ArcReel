@@ -60,10 +60,13 @@ function buildEntries(): Entry[] {
   push({
     type: "assistant",
     message_id: "m-think",
-    content: [{ type: "thinking", thinking: "先看制作计划，确认缺哪些分镜图。", signature: "sig" }],
+    content: [{ type: "thinking", thinking: "先看待处理清单，确认缺哪些分镜图。", signature: "sig" }],
   });
-  toolUse("plan", "mcp__arcreel__get_workflow_plan", { episode_id: 1 });
-  toolResult("plan", "{\"next_action\": \"generate_storyboards\"}");
+  toolUse("items", "mcp__arcreel__get_pending_items", {});
+  toolResult("items", JSON.stringify({ pending_items: segments.map(({ segment_id }) => ({
+    stage: "shots", shot_number: segment_id, reason: "missing_storyboard", action: "add_storyboard",
+    target: { kind: "shot", episode_id: 1, shot_id: segment_id, shot_number: segment_id },
+  })) }));
   toolUse("boards", "mcp__arcreel__generate_storyboards", {
     script: "episode_1.json",
     segment_ids: ["E1S01", "E1S02", "E1S03", "E1S04", "E1S05", "E1S06"],

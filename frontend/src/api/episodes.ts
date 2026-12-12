@@ -188,7 +188,7 @@ export const episodesApi = {
   },
 
   /**
-   * 提示词编写（「AI 编写 / AI 重写」），与 Agent 的 generate_episode_script 同一服务命令；提交即返生成批次。
+   * 提示词编写（「AI 编写 / AI 重写」），提交即返生成批次。
    * 显式重写会覆盖已有内容而未带有效 `overwrite_revision` 时 409，`diagnostic.prompt_overwrite` 带丢失清单。
    * 附加指令随请求按集保存。
    * @enqueue
@@ -216,7 +216,7 @@ export const episodesApi = {
   },
 
   /**
-   * AI 规划脚本，与 Agent 的 generate_script_plan 同一服务命令；提交即返生成批次。
+   * AI 规划脚本，提交即返生成批次。
    * 新的脚本规划整份替换本集现有的规划与草稿，替换前的确认由调用方负责。附加指令随请求按集保存。
    * @enqueue
    */
@@ -232,7 +232,7 @@ export const episodesApi = {
   },
 
   /**
-   * 广告/短片「AI 生成脚本」，与 Agent 的 generate_episode_script 同一服务命令；提交即返生成批次，结果直接写成正式脚本。
+   * 广告/短片「AI 生成脚本」，提交即返生成批次，结果直接写成正式脚本。
    * 整份重做（`regenerate`）会替换已有正式脚本而未带有效 `overwrite_revision` 时 409，`diagnostic.script_overwrite` 带丢失清单。
    * @enqueue
    */

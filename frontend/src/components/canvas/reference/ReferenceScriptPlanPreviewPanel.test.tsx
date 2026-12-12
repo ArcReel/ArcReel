@@ -650,7 +650,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
       target: { value: "门开了\n@[阿离]：{我来了。}" },
     });
     await pickDuration(4);
-    expect(screen.getByRole("button", { name: "交给 Agent 处理" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
@@ -691,25 +690,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(await screen.findByText("阿离未设置参考音频")).toBeInTheDocument();
     expect(screen.getByText("降级提示")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeEnabled();
-  });
-
-  it("prefills a structured patch_script_plan request on 'Hand to Agent', without mentioning legacy drafts", async () => {
-    vi.spyOn(API, "getScriptReview").mockResolvedValue(blockedUnitsState());
-    render(<ReferenceScriptPlanPreviewPanel projectName="p" episode={1} lookup={LOOKUP} />);
-
-    act(() => useAppStore.getState().setAssistantPanelOpen(false));
-    fireEvent.click(await screen.findByRole("button", { name: "交给 Agent 处理" }));
-
-    const input = useAssistantStore.getState().input;
-    expect(input).toContain("（集 ID 1）");
-    expect(input).toContain("get_script_plan_content");
-    expect(input).toContain("patch_script_plan");
-    expect(input).toContain("1. unit E1U01 使用了全角花括号");
-    expect(input).toContain("2. unit E1U01 的台词念不完");
-    expect(input).not.toContain("open_draft");
-    expect(input).not.toContain("patch_draft");
-    expect(input).not.toContain("promote_draft");
-    expect(useAppStore.getState().assistantPanelOpen).toBe(true);
   });
 
   const NO_PLAN: ScriptReviewState = {
@@ -848,7 +828,6 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(screen.getByText("整集层面的确认阻断项")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "整集 · 1" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "交给 Agent 处理" })).toBeEnabled();
   });
 
   it("disables the duration select and body textarea while a save is in flight", async () => {
@@ -1009,7 +988,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(await durationOptions()).toEqual(["8"]);
   });
 
-  it("refreshes the unit plan and diagnostics when Agent patches it via patch_script_plan", async () => {
+  it("refreshes the unit plan and diagnostics when model capabilities change", async () => {
     const patched = pendingState({
       fingerprint: "fp2",
       content: {
@@ -1027,7 +1006,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     expect(screen.getByRole("button", { name: /确认拆分，继续生成/ })).toBeDisabled();
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
@@ -1134,7 +1113,7 @@ describe("ReferenceScriptPlanPreviewPanel", () => {
     });
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
     expect(await screen.findByText("脚本规划已在别处更新，当前未保存的修改不会被自动覆盖")).toBeInTheDocument();

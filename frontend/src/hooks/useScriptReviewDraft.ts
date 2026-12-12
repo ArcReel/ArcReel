@@ -91,8 +91,6 @@ export function useScriptReviewDraft<TDraft extends ScriptReviewContent>({
 }: ScriptReviewDraftOptions<TDraft>): ScriptReviewDraftHandle<TDraft> {
   const { t } = useTranslation("dashboard");
   const pushToast = useAppStore((s) => s.pushToast);
-  const scriptPlanRevision = useAppStore((s) => s.getEntityRevision(`script_plan:episode_${episode}`));
-  const draftRevision = useAppStore((s) => s.getEntityRevision(`draft:episode_${episode}_script_plan`));
   const capabilitiesRevision = useCapabilitiesStore((s) => s.revision);
 
   const [state, setState] = useState<ScriptReviewState | null>(null);
@@ -195,7 +193,7 @@ export function useScriptReviewDraft<TDraft extends ScriptReviewContent>({
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- state/draft 仅用于决定加载态与错误态分支，加入 deps 会在每次刷新后重新拉取造成循环
-  }, [projectName, episode, scriptPlanRevision, draftRevision, capabilitiesRevision, reloadNonce, selectContent]);
+  }, [projectName, episode, capabilitiesRevision, reloadNonce, selectContent]);
 
   const handleSaveError = useCallback(
     (err: unknown) => {

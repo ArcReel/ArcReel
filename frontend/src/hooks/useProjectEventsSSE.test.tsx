@@ -160,21 +160,6 @@ describe("useProjectEventsSSE", () => {
     }
   });
 
-  it("invalidates episode script plan views when a reconnect snapshot shows missed changes", () => {
-    useProjectsStore.setState({
-      currentProjectData: { ...makeGetWorkspaceResult("Demo").project, episodes: [{ episode: 4, title: "雨夜" }] },
-    } as never);
-    const stream = mockProjectEventStream();
-    renderHarness("/");
-    const revision = () => useAppStore.getState().getEntityRevision("script_plan:episode_4");
-
-    act(() => stream.options?.onSnapshot?.({ project_name: "demo", fingerprint: "fp-a" } as never));
-    const before = revision();
-    act(() => stream.options?.onSnapshot?.({ project_name: "demo", fingerprint: "fp-b" } as never));
-
-    expect(revision()).toBeGreaterThan(before);
-  });
-
   it("updates text progress without refreshing the task list", () => {
     const row = makeTask({ task_id: "text", project_name: "demo", status: "running" });
     seedTasks([row]);
@@ -399,98 +384,22 @@ describe("useProjectEventsSSE", () => {
       });
     }
 
-    it("脚本规划任务成功在先读到 none 后重拉分集工作台并更新 script_status", async () => {
-      const baseProject = makeGetWorkspaceResult("Demo").project;
-      const noneWorkspace = makeWorkspaceResponse({
-        ...baseProject,
-        episodes: [{ episode: 1, title: "第一集（提前读）", script_file: "", script_status: "none" }],
-      });
-      const segmentedWorkspace = makeWorkspaceResponse({
-        ...baseProject,
-        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "segmented" }],
-      });
-      useProjectsStore.getState().setCurrentProject("demo", {
-        ...noneWorkspace.project,
-        episodes: [{ episode: 1, title: "第一集（初始）", script_file: "", script_status: "none" }],
-      } as never);
+    it("标签页隐藏期间收到参考视频任务成功，恢复可见后补拉任务并刷新单元", async () => {
       const stream = mockProjectEventStream();
       const activeTasksSpy = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
       vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
       vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
       useTasksStore.setState(useTasksStore.getInitialState(), true);
       useTasksStore.getState().setRefreshScope({ projectName: "demo" });
-      const getWorkspaceSpy = vi
-        .spyOn(API, "getWorkspace")
-        .mockResolvedValueOnce(noneWorkspace)
-        .mockResolvedValueOnce(segmentedWorkspace);
-
-      try {
-        renderHarness("/episodes/1");
-        const beforeRevision = useAppStore.getState().getEntityRevision("script_plan:episode_1");
-
-        emit(stream, [
-          {
-            entity_type: "episode",
-            action: "updated",
-            entity_id: "1",
-            label: "第 1 集",
-            episode: 1,
-            important: false,
-          },
-        ]);
-
-        await waitFor(() => {
-          expect(useProjectsStore.getState().currentProjectData?.episodes[0]).toMatchObject({
-            title: "第一集（提前读）",
-            script_status: "none",
-          });
-        });
-        expect(getWorkspaceSpy).toHaveBeenCalledTimes(1);
-
-        emit(stream, [
-          taskChange({ action: "task_succeeded", task_type: "text_reference_script_plan", episode: 1 }),
-        ]);
-
-        await waitFor(() => {
-          expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("segmented");
-          expect(useTasksStore.getState().connected).toBe(true);
-        });
-        expect(getWorkspaceSpy).toHaveBeenCalledTimes(2);
-        expect(getWorkspaceSpy).toHaveBeenLastCalledWith("demo", {
-          signal: expect.any(AbortSignal),
-          episodes: [1],
-        });
-        expect(activeTasksSpy).toHaveBeenCalledTimes(1);
-        expect(useAppStore.getState().getEntityRevision("script_plan:episode_1")).toBeGreaterThan(beforeRevision);
-      } finally {
-        useTasksStore.getState().setRefreshScope(null);
-      }
-    });
-
-    it("标签页隐藏期间收到脚本规划任务成功，恢复可见后补拉分集状态", async () => {
-      const segmentedWorkspace = makeWorkspaceResponse({
-        ...makeGetWorkspaceResult("Demo").project,
-        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "segmented" }],
-      });
-      useProjectsStore.getState().setCurrentProject("demo", {
-        ...segmentedWorkspace.project,
-        episodes: [{ episode: 1, title: "第一集", script_file: "", script_status: "none" }],
-      } as never);
-      const stream = mockProjectEventStream();
-      const activeTasksSpy = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
-      vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
-      vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
-      useTasksStore.setState(useTasksStore.getInitialState(), true);
-      useTasksStore.getState().setRefreshScope({ projectName: "demo" });
-      const getWorkspaceSpy = vi.spyOn(API, "getWorkspace").mockResolvedValue(segmentedWorkspace);
+      const beforeRevision = useAppStore.getState().referenceVideoUnitsRevision;
 
       const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
       try {
         renderHarness("/episodes/1");
         emit(stream, [
-          taskChange({ action: "task_succeeded", task_type: "text_reference_script_plan", episode: 1 }),
+          taskChange({ action: "task_succeeded", task_type: "reference_video", episode: 1 }),
         ]);
-        expect(getWorkspaceSpy).not.toHaveBeenCalled();
+        expect(useAppStore.getState().referenceVideoUnitsRevision).toBe(beforeRevision);
         expect(activeTasksSpy).not.toHaveBeenCalled();
 
         visibility.mockReturnValue("visible");
@@ -499,7 +408,7 @@ describe("useProjectEventsSSE", () => {
         });
 
         await waitFor(() => {
-          expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("segmented");
+          expect(useAppStore.getState().referenceVideoUnitsRevision).toBeGreaterThan(beforeRevision);
           expect(useTasksStore.getState().connected).toBe(true);
         });
         expect(activeTasksSpy).toHaveBeenCalledTimes(1);

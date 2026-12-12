@@ -3,7 +3,9 @@ creation, renaming, restoration, deletion,
 and batch clip/BGM editing.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import wraps
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -146,10 +148,22 @@ def _author(caller: CallerContext) -> RevisionAuthor:
     return RevisionAuthor(kind=kind, user_id=caller.user_id)
 
 
-def _domain_problem(exc: EditTimelineError) -> ToolOutcome[Any]:
-    return tool_problem(str(exc), code=exc.code, params=exc.params or None)
+def _timeline_errors[**P, T](
+    handler: Callable[P, Awaitable[ToolOutcome[T]]],
+) -> Callable[P, Awaitable[ToolOutcome[T]]]:
+    @wraps(handler)
+    async def invoke(*args: P.args, **kwargs: P.kwargs) -> ToolOutcome[T]:
+        try:
+            return await handler(*args, **kwargs)
+        except (EditTimelineError, BgmError) as exc:
+            return tool_problem(str(exc), code=exc.code, params=exc.params or None)
+        except Exception as exc:
+            return tool_error(handler.__name__, exc)
+
+    return invoke
 
 
+@_timeline_errors
 async def get_timeline(
     request: ToolRequest[GetTimelineRequest],
     scope: ProjectScope,
@@ -157,31 +171,25 @@ async def get_timeline(
     services: Services,
 ) -> ToolOutcome[TimelineQueryResult]:
     value = request.value
-    try:
-        if value.view == "list":
-            timelines = await EditTimelineService(services.projects).list_timelines(
-                scope.project_name, episode=value.episode
-            )
-            return ToolOutcome(value=TimelineQueryResult(view="list", payload=timelines))
-        if value.view == "detail":
-            assert value.timeline is not None
-            readout = await EditTimelineService(services.projects).read(scope.project_name, value.timeline)
-            return ToolOutcome(value=TimelineQueryResult(view="detail", payload=readout))
-        if value.view == "revisions":
-            assert value.timeline is not None
-            history = await EditTimelineService(services.projects).list_revisions(scope.project_name, value.timeline)
-            return ToolOutcome(value=TimelineQueryResult(view="revisions", payload=history))
-        tracks = await BgmLibraryService(services.projects).list(scope.project_name)
-        items = tuple(BgmListItem(id=track.id, name=track.name, duration=track.duration) for track in tracks)
-        return ToolOutcome(value=TimelineQueryResult(view="bgm", payload=items))
-    except EditTimelineError as exc:
-        return _domain_problem(exc)
-    except BgmError as exc:
-        return tool_problem(str(exc), code=exc.code, params=exc.params or None)
-    except Exception as exc:
-        return tool_error("get_timeline", exc)
+    if value.view == "list":
+        timelines = await EditTimelineService(services.projects).list_timelines(
+            scope.project_name, episode=value.episode
+        )
+        return ToolOutcome(value=TimelineQueryResult(view="list", payload=timelines))
+    if value.view == "detail":
+        assert value.timeline is not None
+        readout = await EditTimelineService(services.projects).read(scope.project_name, value.timeline)
+        return ToolOutcome(value=TimelineQueryResult(view="detail", payload=readout))
+    if value.view == "revisions":
+        assert value.timeline is not None
+        history = await EditTimelineService(services.projects).list_revisions(scope.project_name, value.timeline)
+        return ToolOutcome(value=TimelineQueryResult(view="revisions", payload=history))
+    tracks = await BgmLibraryService(services.projects).list(scope.project_name)
+    items = tuple(BgmListItem(id=track.id, name=track.name, duration=track.duration) for track in tracks)
+    return ToolOutcome(value=TimelineQueryResult(view="bgm", payload=items))
 
 
+@_timeline_errors
 async def create_timeline(
     request: ToolRequest[CreateTimelineRequest],
     scope: ProjectScope,
@@ -190,31 +198,27 @@ async def create_timeline(
 ) -> ToolOutcome[EditTimelineReadout]:
     value = request.value
     service = EditTimelineService(services.projects)
-    try:
-        if value.source == "timeline":
-            assert value.timeline is not None
-            readout = await service.copy(
-                scope.project_name,
-                value.timeline,
-                name=value.name,
-                revision=value.revision,
-                author=_author(caller),
-            )
-        else:
-            assert value.episode is not None
-            readout = await service.create_from_script(
-                scope.project_name,
-                episode=value.episode,
-                name=value.name,
-                author=_author(caller),
-            )
-        return ToolOutcome(value=readout)
-    except EditTimelineError as exc:
-        return _domain_problem(exc)
-    except Exception as exc:
-        return tool_error("create_timeline", exc)
+    if value.source == "timeline":
+        assert value.timeline is not None
+        readout = await service.copy(
+            scope.project_name,
+            value.timeline,
+            name=value.name,
+            revision=value.revision,
+            author=_author(caller),
+        )
+    else:
+        assert value.episode is not None
+        readout = await service.create_from_script(
+            scope.project_name,
+            episode=value.episode,
+            name=value.name,
+            author=_author(caller),
+        )
+    return ToolOutcome(value=readout)
 
 
+@_timeline_errors
 async def rename_timeline(
     request: ToolRequest[RenameTimelineRequest],
     scope: ProjectScope,
@@ -223,14 +227,10 @@ async def rename_timeline(
 ) -> ToolOutcome[TimelineSummary]:
     value = request.value
     service = EditTimelineService(services.projects)
-    try:
-        return ToolOutcome(value=await service.rename(scope.project_name, value.timeline, name=value.name))
-    except EditTimelineError as exc:
-        return _domain_problem(exc)
-    except Exception as exc:
-        return tool_error("rename_timeline", exc)
+    return ToolOutcome(value=await service.rename(scope.project_name, value.timeline, name=value.name))
 
 
+@_timeline_errors
 async def restore_timeline_revision(
     request: ToolRequest[RestoreTimelineRevisionRequest],
     scope: ProjectScope,
@@ -239,18 +239,12 @@ async def restore_timeline_revision(
 ) -> ToolOutcome[EditTimelineWriteResult]:
     value = request.value
     service = EditTimelineService(services.projects)
-    try:
-        return ToolOutcome(
-            value=await service.restore(
-                scope.project_name, value.timeline, revision=value.revision, author=_author(caller)
-            )
-        )
-    except EditTimelineError as exc:
-        return _domain_problem(exc)
-    except Exception as exc:
-        return tool_error("restore_timeline_revision", exc)
+    return ToolOutcome(
+        value=await service.restore(scope.project_name, value.timeline, revision=value.revision, author=_author(caller))
+    )
 
 
+@_timeline_errors
 async def delete_timeline(
     request: ToolRequest[TimelineRequest],
     scope: ProjectScope,
@@ -259,33 +253,29 @@ async def delete_timeline(
 ) -> ToolOutcome[TimelineDeleteResult]:
     value = request.value
     service = EditTimelineService(services.projects)
-    try:
-        from lib.i18n import DEFAULT_LOCALE
-        from lib.i18n import _ as translate
-        from server.services.tasks.render_tasks import timeline_render_resource_ids
+    from lib.i18n import DEFAULT_LOCALE
+    from lib.i18n import _ as translate
+    from server.services.tasks.render_tasks import timeline_render_resource_ids
 
-        for task_type, resource_ids in timeline_render_resource_ids(value.timeline).items():
-            active = await services.queue.get_active_tasks_for_resources(
-                project_name=scope.project_name,
-                task_type=task_type,
-                resource_ids=resource_ids,
-                user_id=caller.user_id,
+    for task_type, resource_ids in timeline_render_resource_ids(value.timeline).items():
+        active = await services.queue.get_active_tasks_for_resources(
+            project_name=scope.project_name,
+            task_type=task_type,
+            resource_ids=resource_ids,
+            user_id=caller.user_id,
+        )
+        if active:
+            return tool_problem(
+                translate("edit_timeline_render_in_progress", DEFAULT_LOCALE),
+                code="edit_timeline_render_in_progress",
+                action="wait_or_cancel_render",
+                params={"timeline": value.timeline, "task_id": active[0]["task_id"]},
             )
-            if active:
-                return tool_problem(
-                    translate("edit_timeline_render_in_progress", DEFAULT_LOCALE),
-                    code="edit_timeline_render_in_progress",
-                    action="wait_or_cancel_render",
-                    params={"timeline": value.timeline, "task_id": active[0]["task_id"]},
-                )
-        await service.delete(scope.project_name, value.timeline)
-        return ToolOutcome(value=TimelineDeleteResult(timeline_id=value.timeline))
-    except EditTimelineError as exc:
-        return _domain_problem(exc)
-    except Exception as exc:
-        return tool_error("delete_timeline", exc)
+    await service.delete(scope.project_name, value.timeline)
+    return ToolOutcome(value=TimelineDeleteResult(timeline_id=value.timeline))
 
 
+@_timeline_errors
 async def edit_timeline(
     request: ToolRequest[EditTimelineRequest],
     scope: ProjectScope,
@@ -293,19 +283,14 @@ async def edit_timeline(
     services: Services,
 ) -> ToolOutcome[EditTimelineWriteResult]:
     value = request.value
-    try:
-        result = await EditTimelineService(services.projects).edit(
-            scope.project_name,
-            value.timeline,
-            base_revision=value.base_revision,
-            summary=value.summary,
-            operations=value.operations,
-            author=_author(caller),
-        )
-    except EditTimelineError as exc:
-        return _domain_problem(exc)
-    except Exception as exc:
-        return tool_error("edit_timeline", exc)
+    result = await EditTimelineService(services.projects).edit(
+        scope.project_name,
+        value.timeline,
+        base_revision=value.base_revision,
+        summary=value.summary,
+        operations=value.operations,
+        author=_author(caller),
+    )
     return ToolOutcome(value=result)
 
 

@@ -5,7 +5,9 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 # ArcReel 视频工作流
 
-以用户指定的创作目标为准。查进度时只读，汇报已有内容和仍缺的素材。用户要求继续时，先核对项目与正式脚本，若有多种创作方向，说明选择及费用差异。
+查进度或决定下一步时，调用 `mcp__arcreel__get_pending_items` 读取与工作台相同的待处理清单。按用户目标选择事项，用 `target` 定位对象，镜号只供显示。处理后重新读取清单。
+
+只查进度时不做修改。用户只要分镜图时，缺视频不影响交付。若有多种创作方向，说明选择及费用差异。
 
 ## 宿主入口差异
 
@@ -40,7 +42,7 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
   2. 调用 `mcp__arcreel__plan_episodes`；若用户给出分集要求，将原文传入 `instructions`（不持久化，多批规划时每批均须带上）。
   3. 批级审阅：向用户展示每集的标题、钩子与首尾原文；若需调整，以播出顺序最早受影响集的集 ID 调用 `mcp__arcreel__reset_episode_planning`，全局偏好先经 `mcp__arcreel__patch_project` 写入，再重新规划（全自主授权时可跳过逐批审阅）。
 
-## 编写与制作
+## 按待处理事项选择工具
 
 - 按 [generate-script](../generate-script/SKILL.md) 新建空稿或修改已有正式脚本。无需配置视频模型即可写作。
 - 资产图可用 `mcp__arcreel__get_asset_sheet_status` 查看，按 [generate-assets](../generate-assets/SKILL.md) 补图与审图。空资产分类是合法状态。

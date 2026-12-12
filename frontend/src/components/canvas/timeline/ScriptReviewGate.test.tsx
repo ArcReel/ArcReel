@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { ScriptReviewGate } from "./ScriptReviewGate";
 import { API, ApiRequestError } from "@/api";
 import { useAppStore } from "@/stores/app-store";
-import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useScriptPlanStore } from "@/stores/script-plan-store";
 import { createDeferred } from "@/test/deferred";
@@ -214,7 +213,7 @@ describe("ScriptReviewGate", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
     expect(await screen.findByDisplayValue("你终于回来了。")).toBeInTheDocument();
@@ -531,7 +530,6 @@ describe("ScriptReviewGate", () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(2);
 
     fireEvent.change(screen.getByRole("textbox", { name: "小说原文" }), { target: { value: "补了一半的原文。" } });
-    expect(screen.getByRole("button", { name: "交给 Agent 处理" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
@@ -557,7 +555,7 @@ describe("ScriptReviewGate", () => {
 
   });
 
-  it("shows episode-level blocking issues clearly for an empty drama plan and prefills patch_script_plan for the Agent", async () => {
+  it("shows episode-level blocking issues clearly for an empty drama plan", async () => {
     vi.spyOn(API, "getScriptReview").mockResolvedValue(
       dramaState({
         content: { title: "第一集", scenes: [] },
@@ -573,21 +571,9 @@ describe("ScriptReviewGate", () => {
     expect(screen.getByText("脚本规划没有条目。添加至少一条后再确认。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "整集 · 1" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认脚本" })).toBeDisabled();
-
-    act(() => useAppStore.getState().setAssistantPanelOpen(false));
-    fireEvent.click(screen.getByRole("button", { name: "交给 Agent 处理" }));
-
-    const input = useAssistantStore.getState().input;
-    expect(input).toContain("get_script_plan_content");
-    expect(input).toContain("patch_script_plan");
-    expect(input).toContain("1. 脚本规划没有条目。添加至少一条后再确认。");
-    expect(input).not.toContain("open_draft");
-    expect(input).not.toContain("patch_draft");
-    expect(input).not.toContain("promote_draft");
-    expect(useAppStore.getState().assistantPanelOpen).toBe(true);
   });
 
-  it("adopts externally patched (agent) plan and diagnostics on script_plan invalidation when clean", async () => {
+  it("adopts refreshed content and diagnostics when there are no unsaved edits", async () => {
     const initial = dramaState({
       blocking_issues: [
         { code: "source_text_empty", label: "scene E1S01", message: "scene E1S01 原文为空", line: null, item_index: 0 },
@@ -595,7 +581,7 @@ describe("ScriptReviewGate", () => {
     });
     const patched = dramaState({ fingerprint: "fp2", blocking_issues: [] });
     (patched.content as { scenes: { utterances: { text: string }[] }[] }).scenes[0].utterances[1].text =
-      "agent 增量修复后的台词";
+      "刷新后的台词";
     const get = vi
       .spyOn(API, "getScriptReview")
       .mockResolvedValueOnce(initial)
@@ -606,10 +592,10 @@ describe("ScriptReviewGate", () => {
     expect(screen.getByRole("button", { name: "确认脚本" })).toBeDisabled();
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
-    await waitFor(() => expect(screen.getByDisplayValue("agent 增量修复后的台词")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByDisplayValue("刷新后的台词")).toBeInTheDocument());
     expect(screen.queryByText("分镜 1 原文为空")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认脚本" })).toBeEnabled();
     expect(get).toHaveBeenCalledTimes(2);
@@ -657,7 +643,7 @@ describe("ScriptReviewGate", () => {
     await screen.findByRole("button", { name: "保存" });
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
@@ -676,7 +662,7 @@ describe("ScriptReviewGate", () => {
     fireEvent.change(await screen.findByDisplayValue("你终于回来了。"), { target: { value: "我的本地草稿" } });
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["script_plan:episode_1"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
     expect(await screen.findByText("脚本规划已在别处更新，当前未保存的修改不会被自动覆盖")).toBeInTheDocument();
@@ -736,7 +722,7 @@ describe("ScriptReviewGate", () => {
     expect(await screen.findByRole("heading", { name: "这一集还没有脚本" })).toBeInTheDocument();
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
@@ -754,7 +740,7 @@ describe("ScriptReviewGate", () => {
     await waitFor(() => expect(screen.getByDisplayValue("你终于回来了。")).toBeInTheDocument());
 
     act(() => {
-      useAppStore.getState().invalidateEntities(["draft:episode_1_script_plan"]);
+      useAppStore.getState().invalidateCapabilities();
     });
 
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));

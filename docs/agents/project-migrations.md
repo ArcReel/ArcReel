@@ -20,7 +20,7 @@
 
 1. 核对当前 `CURRENT_PROJECT_SCHEMA_VERSION` 与最近 `v*` 发版 tag 中的值。每个发行版最多新增一步迁移，已有未发版的迁移步时合并进去，并在 [runner.py](../../lib/project/project_migrations/runner.py) 的 `MIGRATORS` 字典按起点版本登记。
 2. 版本化备份统一使用 [backups.py](../../lib/project/project_migrations/backups.py)，跨目录暂存交换使用 [staged_swap.py](../../lib/project/project_migrations/staged_swap.py)。存在内容冲突时，以保留副本保存被替下的文件，并把路径写入迁移报告。
-3. 用[迁移集成测试](../../tests/integration/lib/project/project_migrations/)验证新迁移步的完整执行、幂等性与失败回滚，并用真实 `v0.40.0` 黄金样本测试（[test_v040_golden_project_fixtures.py](../../tests/integration/server/services/project/test_v040_golden_project_fixtures.py)）核验启动扫描、完整 ZIP 导入、回收站恢复三条入口下的媒体字节、历史版本与 `WorkflowStateService` 读模型一致。
+3. 用[迁移集成测试](../../tests/integration/lib/project/project_migrations/)验证新迁移步的完整执行、幂等性与失败回滚，并用真实 `v0.40.0` 黄金样本测试（[test_v040_golden_project_fixtures.py](../../tests/integration/server/services/project/test_v040_golden_project_fixtures.py)）核验启动扫描、完整 ZIP 导入、回收站恢复三条入口下的媒体字节、历史版本与 `ProjectSummaryService` 读模型一致。
 4. 同步维护[旧发行版黄金样本](../../tests/fixtures/released_archives/README.md)，确保 `uv run python scripts/nightly_invariants.py archives` 全部执行且零跳过。
 5. 用户可见的迁移行为变化时，同步更新[部署指南](../../website/docs/ops/deployment.md#project-schema-migrations)、[1.0.0 升级迁移指南](../../website/docs/guide/upgrade-1.0.md)及对应译文。
 

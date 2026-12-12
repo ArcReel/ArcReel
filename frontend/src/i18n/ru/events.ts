@@ -23,7 +23,6 @@ export default {
   "label.project_settings": 'Настройки проекта',
   "label.overview": 'Обзор проекта',
   "label.episode": '{{episode_name}}',
-  "label.script_plan": 'План сценария серии «{{episode_name}}»',
 
   "entity.project": 'проекты',
   "entity.character": 'персонажи',
@@ -35,9 +34,7 @@ export default {
   "entity.shot": 'кадры',
   "entity.reference_unit": 'видеофрагменты',
   "entity.episode": 'серии',
-  "entity.script_plan": 'планы сценария',
   "entity.overview": 'обзоры проекта',
-  "entity.draft": 'результаты плана сценария',
   "entity.grid": 'многопанельные раскадровки',
   "entity.task": 'задачи',
   "entity.fallback": 'элементы',

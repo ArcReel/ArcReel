@@ -21,7 +21,6 @@ export default {
   "label.project_settings": "Project settings",
   "label.overview": "Project overview",
   "label.episode": "{{episode_name}}",
-  "label.script_plan": "Script plan for {{episode_name}}",
 
   "entity.project": "projects",
   "entity.character": "characters",
@@ -33,9 +32,7 @@ export default {
   "entity.shot": "shots",
   "entity.reference_unit": "video units",
   "entity.episode": "episodes",
-  "entity.script_plan": "script plans",
   "entity.overview": "project overviews",
-  "entity.draft": "script plan results",
   "entity.grid": "multi-grid storyboards",
   "entity.task": "tasks",
   "entity.fallback": "items",

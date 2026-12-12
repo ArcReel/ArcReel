@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ShotDetail } from "./ShotDetail";
 import { API } from "@/api";
 import type { NarrationSegment } from "@/types";
+import { createDeferred } from "@/test/deferred";
 import { makeNarrationSegment } from "@/test/factories";
 
 function detailElement(segment: NarrationSegment, props: Partial<Parameters<typeof ShotDetail>[0]> = {}) {
@@ -23,6 +24,40 @@ function detailElement(segment: NarrationSegment, props: Partial<Parameters<type
     />
   );
 }
+
+describe("ShotDetail 最终提示词预览", () => {
+  it.each([
+    ["分镜图", "渲染后的画面"],
+    ["视频", "渲染后的动作"],
+  ])("等修改保存成功后才请求并展示%s提示词", async (side, expected) => {
+    const saved = createDeferred<boolean>();
+    const request = vi.spyOn(API, "previewScriptItemPrompts").mockResolvedValue({
+      item_id: "E1S01", content_mode: "narration",
+      storyboard_image: { text: "渲染后的画面", unavailable: null, warnings: [] },
+      video: { text: "渲染后的动作", unavailable: null, warnings: [] },
+    });
+    render(detailElement(makeNarrationSegment(), { onUpdatePrompt: () => saved.promise }));
+    fireEvent.change(screen.getByDisplayValue("雨夜街道"), { target: { value: "改过的画面" } });
+    fireEvent.click(screen.getByTitle(`${side}最终提示词`));
+    expect(request).not.toHaveBeenCalled();
+    saved.resolve(true);
+    const dialog = await screen.findByRole("dialog", { name: `${side}最终提示词` });
+    expect(await within(dialog).findByText(expected)).toBeInTheDocument();
+  });
+
+  it.each([false, new Error("写入失败")])("保存或刷新失败时不请求预览（%s）", async (result) => {
+    const request = vi.spyOn(API, "previewScriptItemPrompts");
+    render(detailElement(makeNarrationSegment(), { onUpdatePrompt: async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    } }));
+    fireEvent.change(screen.getByDisplayValue("雨夜街道"), { target: { value: "改过的画面" } });
+    fireEvent.click(screen.getByTitle("分镜图最终提示词"));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(request).not.toHaveBeenCalled();
+  });
+});
 
 const legacyDialogueSegment = (dialogue: { speaker: string; line: string }[]) =>
   makeNarrationSegment({

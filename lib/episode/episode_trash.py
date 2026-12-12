@@ -21,9 +21,11 @@ from lib.episode.episode_paths import episode_source_path
 from lib.episode.episode_sources import SOURCE_ORIGIN_FIELD, SourceOrigin
 from lib.episode.source_kinds import SOURCE_KIND_FIELD, entry_source_kind, record_episode_kind
 from lib.infra.api_errors import ConflictError
+from lib.infra.path_safety import safe_resolve
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_manager import ProjectManager, find_episode
 from lib.project.project_migration_report import extend_migration_report, visible_migration_report
+from lib.project.project_migrations.backups import is_kept_copy_for
 from lib.project.trash_restore import Landing, Restoration, RestoreBlocked
 
 __all__ = ["EPISODE_KIND", "require_live_episode", "take_episode"]
@@ -61,8 +63,24 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
         project["episodes"] = [*(project.get("episodes") or []), restored]
 
     def land(landing: Landing) -> Mapping[str, Any]:
+        # 快照可能含其他集。报告只能带回本集正式稿旁的 v22 冲突副本，不能指定任意落点。
+        adjusted = [item for item in report.adjusted if item.episode == number] if report else []
+        originals = []
+        for item in adjusted:
+            if item.code != "prompt_original_preserved":
+                continue
+            if not (
+                item.file
+                and item.file.startswith("scripts/")
+                and item.file in content.files
+                and item.backup
+                and is_kept_copy_for(item.backup, item.file, 22)
+                and safe_resolve(staged, item.backup) == staged.resolve() / item.backup
+            ):
+                raise ConflictError("trash_restore_failed", id=str(number))
+            originals.append(item.backup)
         locators_by_path = {locator.path: locator for locator in content.media_locators}
-        all_paths = list(dict.fromkeys([*content.files, *locators_by_path]))
+        all_paths = list(dict.fromkeys([*content.files, *originals, *locators_by_path]))
         blocked = next((rel for rel in all_paths if not landing.free(rel)), None)
         if blocked is not None:
             raise ConflictError("trash_restore_failed", id=str(number))
@@ -80,10 +98,9 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
             if claims:
                 register_artifact_entries_atomically(project_dir, claims)
             if report is not None:
-                # 快照也可能含其他集的结构，只有这次加回的集进入当前项目的报告。
                 extend_migration_report(
                     project_dir,
-                    adjusted=[item for item in report.adjusted if item.episode == number],
+                    adjusted=adjusted,
                     skipped=[item for item in report.skipped if item.episode == number],
                 )
         return obj

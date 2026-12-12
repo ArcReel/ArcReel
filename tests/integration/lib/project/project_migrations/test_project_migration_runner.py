@@ -344,9 +344,10 @@ def test_cleanup_reclaims_every_backup_the_draft_rename_leaves_behind(tmp_projec
         ]
     ),
     highest=st.integers(1, 1000),
+    lines=st.lists(st.sampled_from(["好", "Wait here", "Đợi đã", "Стой"]), min_size=1, max_size=4),
     target=st.sampled_from([".migration_report.json", "project.json"]),
 )
-def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highest, target):
+def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highest, lines, target):
     filename, items, field, letter = plan
     with TemporaryDirectory() as tmp:
         entry = {"episode": 1, "item_id_high_water": 17, "stale_script_plan_revision": "old"}
@@ -355,7 +356,13 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         draft = root / "drafts/episode_1" / filename
         draft.parent.mkdir(parents=True)
         draft.write_text(json.dumps({items: [{field: f"E1{letter}{highest}"}]}))
-        original = (root / "project.json").read_bytes(), draft.read_bytes()
+        script = root / "scripts/episode_1.json"
+        script.parent.mkdir(exist_ok=True)
+        prompt = {"action": "Wave", "dialogue": [{"speaker": "Lin", "line": line} for line in lines]}
+        scene = {"scene_id": "E1S1", "video_prompt": prompt}
+        script.write_text(json.dumps({"episode": 1, "content_mode": "drama", "scenes": [scene]}))
+        inputs = [root / "project.json", draft, script]
+        original = [path.read_bytes() for path in inputs]
         replace = os.replace
 
         interrupted = False
@@ -372,11 +379,14 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
             failure.setattr(os, "replace", interrupt)
             with pytest.raises(OSError, match="disk full"):
                 migrate_project_dir(root)
-        assert ((root / "project.json").read_bytes(), draft.read_bytes()) == original
+        assert [path.read_bytes() for path in inputs] == original
         assert visible_migration_report(root) is None
         assert migrate_project_dir(root)
         assert not migrate_project_dir(root)
         assert not draft.exists()
+        upgraded = json.loads(script.read_bytes())["scenes"][0]
+        assert [line["text"] for line in upgraded["utterances"]] == lines
+        assert all(line not in upgraded["video_prompt"] for line in lines)
         project = json.loads((root / "project.json").read_bytes())
         assert project["schema_version"] == 23
         assert project["episodes"] == [{"episode": 1, "item_id_high_water": max(17, highest)}]
@@ -385,17 +395,36 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
         assert [item.file for item in report.adjusted] == [draft.relative_to(root).as_posix()]
 
 
-def test_restoring_v22_episode_reports_only_its_discarded_plan(tmp_projects: Path):
+@pytest.mark.invariant
+@io_property_settings()
+@given(script=st.sampled_from(["scripts/episode_2.json", "scripts/custom.json"]))
+def test_restoring_v22_episode_keeps_only_its_original_and_reports_discarded_plan(script):
+    with TemporaryDirectory() as tmp:
+        _restore_v22_episode(Path(tmp) / "projects", script)
+
+
+def _restore_v22_episode(tmp_projects: Path, script: str):
     root = _write_project(tmp_projects, "demo", {"schema_version": CURRENT_SCHEMA_VERSION, "episodes": []})
     draft = "drafts/episode_2/script_plan_segments.json"
-    before = {"schema_version": 22, "episodes": [{"episode": 2, "script_file": "scripts/episode_2.json"}]}
+    before = {"schema_version": 22, "episodes": [{"episode": 1}, {"episode": 2, "script_file": script}]}
+
+    def original(episode: int) -> bytes:
+        prompt = {"action": "Wave", "dialogue": [{"speaker": "Lin", "line": "Stay"}]}
+        scene = {"scene_id": f"E{episode}S1", "utterances": [], "video_prompt": prompt}
+        return json.dumps({"episode": episode, "content_mode": "drama", "scenes": [scene]}).encode()
+
+    deleted = original(2)
     record = project_trash.record_deletion(
         root,
         {"kind": "episode", "id": 2},
         [],
         snapshot=True,
-        before={"project.json": json.dumps(before).encode()},
-        archived_bytes={draft: b'{"segments": [{"segment_id":"E2S09"}]}', "source/episode_2.txt": b"text"},
+        before={"project.json": json.dumps(before).encode(), "scripts/episode_1.json": original(1)},
+        archived_bytes={
+            draft: b'{"segments": [{"segment_id":"E2S09"}]}',
+            "source/episode_2.txt": b"text",
+            script: deleted,
+        },
     )
     project_trash.restore(root, record.id)
     assert (root / "source/episode_2.txt").read_bytes() == b"text"
@@ -403,7 +432,14 @@ def test_restoring_v22_episode_reports_only_its_discarded_plan(tmp_projects: Pat
     assert json.loads((root / "project.json").read_bytes())["episodes"][0]["item_id_high_water"] == 9
     report = visible_migration_report(root)
     assert report
-    assert [item.file for item in report.adjusted] == [draft]
+    assert {item.file for item in report.adjusted} == {draft, script}
+    [kept] = [item for item in report.adjusted if item.code == "prompt_original_preserved"]
+    assert kept.backup
+    assert (root / kept.backup).read_bytes() == deleted
+    assert set((root / "scripts").iterdir()) == {root / script, root / kept.backup}
+    scene = json.loads((root / script).read_bytes())["scenes"][0]
+    assert scene["utterances"] == []
+    assert isinstance(scene["video_prompt"], str)
 
 
 def test_prompt_upgrade_respects_edited_speech_and_preserves_conflicting_original(tmp_projects: Path):
