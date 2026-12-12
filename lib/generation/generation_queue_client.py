@@ -188,6 +188,11 @@ async def enqueue_and_wait(
     }
 
 
+async def _require_worker_online(queue: GenerationQueue, lease_name: str = "default") -> None:
+    if not await queue.is_worker_online(name=lease_name):
+        raise WorkerOfflineError("queue worker is offline")
+
+
 async def enqueue_task_only(
     *,
     project_name: str,
@@ -206,13 +211,13 @@ async def enqueue_task_only(
     batch_unit_id: str | None = None,
     batch_unit_ids: tuple[str, ...] = (),
     advisory_provider_id: str | None = None,
+    require_worker: bool = True,
     queue: GenerationQueue | None = None,
 ) -> dict[str, Any]:
     queue = queue or get_generation_queue()
 
-    # 持久批次无需等待 Worker 上线；同步等待的调用仍检查租约。
-    if batch_id is None and not await queue.is_worker_online(name=lease_name):
-        raise WorkerOfflineError("queue worker is offline")
+    if require_worker:
+        await _require_worker_online(queue, lease_name)
 
     raw_resource_type = (payload or {}).get("resource_type")
     resource_type = raw_resource_type if isinstance(raw_resource_type, str) and raw_resource_type else None
@@ -470,6 +475,7 @@ async def _enqueue_sequentially(
     project_name: str,
     specs: list[TaskSpec],
     stop_on_failure: bool,
+    require_worker: bool,
     user_id: str = DEFAULT_USER_ID,
     batch_id: str | None = None,
     queue: GenerationQueue | None = None,
@@ -521,6 +527,7 @@ async def _enqueue_sequentially(
                 script_file=spec.script_file,
                 source=spec.source,
                 advisory_provider_id=spec.advisory_provider_id,
+                require_worker=require_worker,
                 dependency_task_id=dep_task_id,
                 dependency_group=spec.dependency_group,
                 dependency_index=spec.dependency_index,
@@ -615,6 +622,7 @@ async def batch_enqueue_only(
     *,
     project_name: str,
     specs: list[TaskSpec],
+    require_worker: bool = True,
     user_id: str = DEFAULT_USER_ID,
     batch_id: str | None = None,
     queue: GenerationQueue | None = None,
@@ -631,6 +639,7 @@ async def batch_enqueue_only(
         project_name=project_name,
         specs=specs,
         stop_on_failure=True,
+        require_worker=require_worker,
         user_id=user_id,
         batch_id=batch_id,
         queue=queue,
@@ -671,6 +680,7 @@ async def submit_generation_batch(
     user_id: str = DEFAULT_USER_ID,
     origin_session_id: str | None = None,
     origin_tool_call_id: str | None = None,
+    require_worker: bool = False,
     queue: GenerationQueue | None = None,
 ) -> tuple[GenerationBatchReadModel, list[EnqueuedTask], list[BatchTaskResult]]:
     """Persist one admission result, enqueue its members, mark submitted, and return the durable read model."""
@@ -688,7 +698,11 @@ async def submit_generation_batch(
         origin_tool_call_id=origin_tool_call_id,
     )
     try:
+        # 即返的持久批次可等 Worker 上线。同步渲染在建批后、入队前检查，离线时清理空批次。
+        if require_worker:
+            await _require_worker_online(queue)
         enqueued, failures = await batch_enqueue_only(
+            require_worker=False,
             project_name=project_name,
             specs=specs,
             user_id=user_id,
@@ -756,6 +770,7 @@ async def batch_enqueue_and_wait(
         project_name=project_name,
         specs=specs,
         stop_on_failure=stop_on_failure,
+        require_worker=True,
         user_id=user_id,
         batch_id=batch_id,
         queue=queue,
