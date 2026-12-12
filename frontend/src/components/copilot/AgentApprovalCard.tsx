@@ -54,6 +54,16 @@ function CategoryIcon({ category }: { category: ApprovalCategory }) {
 
 const ASSET_TYPES = ["character", "scene", "prop", "product"];
 
+/** 估算跳过原因里已有四语文案的问题码（设定图批量、资产页、默认模型设置共用的说法）。 */
+const SKIP_REASON_KEYS: Record<string, string> = {
+  generating: "dashboard:storyboard_batch_skip.generating",
+  reuse: "dashboard:agent_approval_target_reuse",
+  asset_description_required: "assets:sheet_description_required",
+  derivative_description_required: "assets:sheet_description_required",
+  derivative_owner_sheet_missing: "assets:derivative_owner_sheet_required",
+  image_default_model_not_set: "dashboard:image_default_model_not_set",
+};
+
 /** 卡片对象只来自这次调用的参数：镜头需要所属集，设定图 ID 形如 character/小林 或 character/小林/雨夜。 */
 function targetFocus(request: GenerationEstimateRequest, unitId: string): FocusTarget | null {
   if (request.action === "asset") {
@@ -96,7 +106,7 @@ function GenerationScope({
   state: EstimateState | null;
   onLocate?: (target: FocusTarget) => void;
 }) {
-  const { t } = useTranslation(["dashboard", "workflow"]);
+  const { t } = useTranslation(["dashboard", "workflow", "assets"]);
   const estimate = state?.status === "ready" ? state.estimate : null;
   const known = estimate?.estimated_cost && Object.keys(estimate.estimated_cost).length > 0;
   const price =
@@ -127,15 +137,11 @@ function GenerationScope({
       ? t("dashboard:studio_agent_ref_asset", { type: t(`dashboard:studio_agent_ref_type_${assetType}`), id: rest.join("/") })
       : id;
   };
-  // 跳过原因沿用工作流的问题文案（与批量清单一致）；已删除的对象只在芯片上标注。
+  // 跳过原因：有现成文案的直接复用，其余走工作流问题文案，真正未知才落兜底；已删除的对象只在芯片上标注。
   const skipReasons = units.flatMap(({ id, reason }) => {
     if (!reason || reason.endsWith("_not_found")) return [];
-    const text =
-      reason === "generating"
-        ? t("dashboard:storyboard_batch_skip.generating")
-        : reason === "reuse"
-          ? t("dashboard:agent_approval_target_reuse")
-          : t(`workflow:problem_${reason}`, { defaultValue: t("workflow:problem_fallback_unknown") });
+    const key = SKIP_REASON_KEYS[reason];
+    const text = key ? t(key) : t(`workflow:problem_${reason}`, { defaultValue: t("workflow:problem_fallback_unknown") });
     return [{ id: label(id), text }];
   });
 
@@ -149,53 +155,51 @@ function GenerationScope({
         </span>
         <span className="font-medium text-foreground tabular-nums">{price}</span>
       </div>
-      {(units.length > 0 || skipReasons.length > 0) && (
+      {units.length > 0 && (
         // 全项目批量可能有几十个对象：明细在卡内滚动，金额与审批按钮始终留在可见处。
         <div className="relative flex max-h-48 min-w-0 flex-col gap-1.5 overflow-y-auto overscroll-contain">
-      {units.length > 0 && (
-        <ul className="flex min-w-0 flex-wrap gap-1" aria-label={t("agent_approval_targets_label")}>
-          {units.map(({ id, reason }) => {
-            const missing = reason?.endsWith("_not_found") ?? false;
-            const focus = missing ? null : targetFocus(request, id);
-            const note = missing ? t("agent_approval_target_missing") : reason ? t("agent_approval_target_skipped") : null;
-            return (
-              <li key={id} className="min-w-0 max-w-full">
-                {focus && onLocate ? (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    className="h-auto max-w-full whitespace-normal text-left break-all"
-                    onClick={() => onLocate(focus)}
-                    aria-label={t("agent_approval_locate", { id: label(id) })}
-                  >
-                    <Crosshair aria-hidden data-icon="inline-start" />
-                    {label(id)}
-                    {note ? <span className="text-muted-foreground">· {note}</span> : null}
-                  </Button>
-                ) : (
-                  <span
-                    className={cn(
-                      "inline-flex min-h-6 max-w-full items-center gap-1 rounded-md border border-border px-2 break-all",
-                      missing && "border-dashed text-muted-foreground line-through",
-                    )}
-                  >
-                    {label(id)}
-                    {note ? <span className="no-underline">· {note}</span> : null}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {skipReasons.length > 0 && (
-        <ul className="flex flex-col gap-0.5 text-muted-foreground">
-          {skipReasons.map(({ id, text }) => (
-            <li key={id} className="break-all">{t("agent_approval_skip_reason", { id, reason: text })}</li>
-          ))}
-        </ul>
-      )}
+          <ul className="flex min-w-0 flex-wrap gap-1" aria-label={t("agent_approval_targets_label")}>
+            {units.map(({ id, reason }) => {
+              const missing = reason?.endsWith("_not_found") ?? false;
+              const focus = missing ? null : targetFocus(request, id);
+              const note = missing ? t("agent_approval_target_missing") : reason ? t("agent_approval_target_skipped") : null;
+              return (
+                <li key={id} className="min-w-0 max-w-full">
+                  {focus && onLocate ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="h-auto max-w-full whitespace-normal text-left break-all"
+                      onClick={() => onLocate(focus)}
+                      aria-label={t("agent_approval_locate", { id: label(id) })}
+                    >
+                      <Crosshair aria-hidden data-icon="inline-start" />
+                      {label(id)}
+                      {note ? <span className="text-muted-foreground">· {note}</span> : null}
+                    </Button>
+                  ) : (
+                    <span
+                      className={cn(
+                        "inline-flex min-h-6 max-w-full items-center gap-1 rounded-md border border-border px-2 break-all",
+                        missing && "border-dashed text-muted-foreground line-through",
+                      )}
+                    >
+                      {label(id)}
+                      {note ? <span className="no-underline">· {note}</span> : null}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {skipReasons.length > 0 && (
+            <ul className="flex flex-col gap-0.5 text-muted-foreground">
+              {skipReasons.map(({ id, text }) => (
+                <li key={id} className="break-all">{t("agent_approval_skip_reason", { id, reason: text })}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
       <span className="text-muted-foreground">{t("agent_approval_estimate_note")}</span>
