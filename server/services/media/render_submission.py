@@ -13,9 +13,10 @@ from lib.generation.generation_batch import (
     GenerationBatchRequestSnapshot,
 )
 from lib.generation.generation_queue import GenerationQueue
-from lib.generation.generation_queue_client import TaskSpec, submit_generation_batch, wait_for_task
+from lib.generation.generation_queue_client import TaskSpec, WorkerOfflineError, submit_generation_batch, wait_for_task
 from lib.generation.generation_result import (
     GenerationSelectionMode,
+    enqueue_problem,
     problem_from_task_failure,
 )
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolProblem
@@ -63,6 +64,7 @@ async def enqueue_render_batch(
         user_id=caller.user_id,
         origin_session_id=caller.session_id,
         origin_tool_call_id=caller.tool_call_id,
+        require_worker=caller.blocks_for_completion,
         queue=queue,
     )
     return batch
@@ -76,9 +78,12 @@ async def submit_render_task(
     caller: CallerContext,
     services: Services,
 ) -> RenderSubmission | ToolProblem:
-    batch = await enqueue_render_batch(
-        request, project_name=scope.project_name, operation=operation, caller=caller, queue=services.queue
-    )
+    try:
+        batch = await enqueue_render_batch(
+            request, project_name=scope.project_name, operation=operation, caller=caller, queue=services.queue
+        )
+    except WorkerOfflineError as exc:
+        return _problem(enqueue_problem(str(exc)))
     (member,) = batch.members
     if not caller.blocks_for_completion:
         return RenderSubmission(batch=batch)
