@@ -607,3 +607,42 @@ def test_batch_risk_includes_deletions_regardless_of_position() -> None:
     assert tool_risk("patch_episode_script", mixed) is ToolRisk.DESTRUCTIVE
     assert tool_risk("generate_videos") is None
     assert tool_risk("manage_timeline") is None
+
+
+async def test_pending_items_are_shared_advice_and_never_gate_saves(remote_projects, remote_server, monkeypatch):
+    from tests.integration.server.routers.projects_router_support import build_projects_client
+
+    remote_projects.save_script("demo", {"episode": 1, "title": "开篇", "scenes": []}, "episode_1.json")
+    remote_projects.add_character("demo", "阿岚", "修表匠")
+    register_project_sources(remote_projects, "demo", own_episodes=("第二集",))
+    base = "/api/v1/projects/demo"
+    with build_projects_client(monkeypatch, remote_projects) as client:
+        before = client.get(f"{base}/pending-items")
+        assert before.status_code == 200, before.text
+        assert [item["reason"] for item in before.json()["pending_items"][:2]] == ["empty_script", "missing_script"]
+        saved = client.post(f"{base}/script-items", json={"script_file": "episode_1.json"})
+        assert saved.status_code == 200, saved.text
+        data = client.get(f"{base}/pending-items").json()
+
+    items = data["pending_items"]
+    assert [item["stage"] for item in items] == ["script", "assets", "shots", "shots", "edit"]
+    assert items[0]["target"]["episode_id"] == 2
+    assert items[1]["target"]["asset_id"] == "阿岚"
+    assert items[2]["target"]["shot_id"] == items[2]["shot_number"] == "E1S01"
+    assert items[3]["action"] == "add_video"
+    assert items[4]["target"]["episode_id"] == 1
+    app = _mounted(remote_server)
+    async with (
+        remote_server.session_manager.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), headers={"Authorization": "Bearer arc-valid"}
+        ) as http,
+        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http)) as remote,
+        session_mcp_client(project_name="demo", data_root=remote_projects.data_root, role="review") as review,
+    ):
+        for host, args in ((remote, {"project": "demo"}), (review, {})):
+            tool = next(t for t in (await host.list_tools()).tools if t.name == "get_pending_items")
+            assert tool.annotations.read_only_hint
+            result = await host.call_tool(tool.name, args)
+            assert not result.is_error
+            assert result.structured_content == data

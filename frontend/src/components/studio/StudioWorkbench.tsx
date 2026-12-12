@@ -140,8 +140,9 @@ function StudioProject({
   }, [href]);
 
   const openFocus = useCallback(
-    (target: FocusTarget) => {
+    (target: FocusTarget, stage?: StudioLocation["stage"]) => {
       const next = resolveStudioFocus(target, location, firstEpisode);
+      if (stage && target.kind === "episode") next.stage = stage;
       const nextHref = buildStudioPath(next);
       const store = useStudioStore.getState();
       store.setPendingShotHref(target.kind === "shot" ? nextHref : null);

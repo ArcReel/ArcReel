@@ -449,6 +449,7 @@ def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
         "get_episode_script",
         "get_generation_batch",
         "get_model_capabilities",
+        "get_pending_items",
         "get_project_content",
         "get_project_cost",
         "get_prompt_preview",

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API } from "@/api";
+import { projectsApi } from "@/api/projects";
 import { DEMO_PROJECT_NAME } from "@/onboarding/demo-project";
 import { useAppStore } from "@/stores/app-store";
 import { defaultTaskStats } from "@/stores/tasks-store";
@@ -15,6 +16,7 @@ import { StudioWorkbench } from "./StudioWorkbench";
 beforeEach(() => {
   useStudioStore.setState(useStudioStore.getInitialState(), true);
   useAppStore.setState(useAppStore.getInitialState(), true);
+  vi.spyOn(projectsApi, "getPendingItems").mockResolvedValue({ pending_items: [] });
   vi.spyOn(API, "openProjectEventStream").mockImplementation(() => new FakeSseStream());
   vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [] });
   vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse({
@@ -72,7 +74,7 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
     title: "故事", content_mode: "narration", style: "", characters: {},
     episodes: [
       { episode: 1, title: "开篇", script_file: "scripts/custom.json", script_status: "generated" },
-      { episode: 2, title: "后续", script_file: "", script_status: "segmented" },
+      { episode: 2, title: "后续", script_file: "", script_status: "none" },
     ],
   }));
   const getScript = vi.spyOn(API, "getScript").mockRejectedValue(new Error("503"));
@@ -94,5 +96,5 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
   expect(await screen.findByRole("button", { name: /^E1S01/ })).toBeInTheDocument();
   expect(getScript).toHaveBeenLastCalledWith("live", "custom.json", expect.anything());
   fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
-  expect(stage).toHaveTextContent("待确认");
+  expect(stage).toHaveTextContent("本集还没有脚本");
 });

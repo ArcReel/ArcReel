@@ -1,0 +1,20 @@
+{
+  "method": "GET",
+  "path": "/api/v1/projects/demo/pending-items",
+  "status": 200,
+  "body": {
+    "pending_items": [
+      {
+        "stage": "script",
+        "shot_number": null,
+        "reason": "empty_script",
+        "action": "add_shot",
+        "target": {
+          "version": null,
+          "kind": "episode",
+          "episode_id": 1
+        }
+      }
+    ]
+  }
+}

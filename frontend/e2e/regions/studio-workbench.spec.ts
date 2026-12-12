@@ -32,6 +32,10 @@ const SESSIONS = [
 ].map((session) => ({ ...session, project_name: "demo", created_at: FIXED_NOW, updated_at: FIXED_NOW }));
 
 const API: ApiOverrides = {
+  "GET /api/v1/projects/demo/pending-items": { status: 200, body: { pending_items: [
+    { stage: "script", shot_number: null, reason: "missing_script", action: "write_script", target: { kind: "episode", episode_id: 2 } },
+    { stage: "shots", shot_number: "05", reason: "missing_video", action: "add_video", target: { kind: "shot", episode_id: 1, shot_id: "E1S05" } },
+  ] } },
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
   "GET /api/v1/projects/demo/assistant/sessions": { status: 200, body: { sessions: SESSIONS } },
   ...workspaceOverride(
@@ -102,7 +106,7 @@ async function expectShellInvariants(page: Page) {
   expect(await page.evaluate(findVerticalText)).toEqual([]);
   const keys = [
     page.getByRole("button", { name: /^(收起侧栏|展开侧栏)$/ }),
-    page.getByRole("button", { name: /^第 1 集/ }),
+    page.getByTestId("studio-episode-list").getByRole("button", { name: /^第 1 集/ }),
     page.getByRole("button", { name: "任务" }),
     page.getByRole("button", { name: /^工作区通知/ }),
     page.getByRole("button", { name: "项目设置" }),
@@ -265,8 +269,29 @@ test.describe("新工作台切集", () => {
     await open(page, api, "/app/studio/demo/episodes/3/shots", "light");
     await page.goto("/app/studio/demo");
     await expect(page).toHaveURL(/\/app\/studio\/demo\/episodes\/1\/script$/);
-    await expect(page.getByRole("button", { name: /^第 1 集/ })).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("studio-episode-list").getByRole("button", { name: /^第 1 集/ })).toHaveAttribute("aria-current", "true");
     await page.goBack();
     await expect(page).toHaveURL(/\/app\/studio\/demo\/episodes\/3\/shots$/);
   });
+});
+
+test("下一步和剪辑缺口按稳定对象定位，返回恢复分集、选中、筛选和会话", { tag: TAGS }, async ({ page, api }) => {
+  const origin = "/app/studio/demo/episodes/1/edit?tl=main&clip=c1&session=s-run";
+  await open(page, api, origin, "light");
+  const filter = page.getByTestId("studio-gap-filter");
+  await filter.fill("05");
+  for (const entry of ["next", "canvas"]) {
+    if (entry === "next") {
+      await page.getByTestId("studio-next-step").click();
+      await page.getByRole("button", { name: /编写脚本/ }).click();
+      await expect(page).toHaveURL(/episodes\/2\/script\?session=s-run$/);
+    } else {
+      await stage(page).getByRole("button", { name: /补充视频/ }).click();
+      await expect(page).toHaveURL(/episodes\/1\/shots\?shot=E1S05&session=s-run$/);
+      await expect(stage(page).getByRole("button", { name: /E1S05/ })).toHaveAttribute("aria-pressed", "true");
+    }
+    await page.getByRole("button", { name: "返回原处" }).click();
+    await expect(page).toHaveURL((url) => url.pathname + url.search === origin);
+    await expect(filter).toHaveValue("05");
+  }
 });

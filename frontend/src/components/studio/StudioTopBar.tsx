@@ -1,10 +1,11 @@
 import { useTranslation } from "react-i18next";
-import { ArrowRight, CornerUpLeft, PanelRightOpen, X } from "lucide-react";
+import { CornerUpLeft, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
 import { WorkspaceNotifications } from "@/components/layout/WorkspaceNotificationsDrawer";
 import { Button } from "@/components/ui/button";
 import { useStudio, useStudioProject } from "./studio-context";
 import { STUDIO_STAGES, switchStage } from "./studio-location";
+import { StudioNextStep } from "./StudioPendingItems";
 import { useStudioStore } from "./studio-store";
 
 const NO_EPISODES: never[] = [];
@@ -71,11 +72,7 @@ export function StudioTopBar() {
             </Button>
           </span>
         ) : location.view === "workbench" ? (
-          // C1（#4492）在此挂载按待处理清单推导的「下一步」。
-          <Button size="sm" variant="secondary" disabled data-testid="studio-next-step">
-            {t("studio_next_step")}
-            <ArrowRight aria-hidden data-icon="inline-end" />
-          </Button>
+          <StudioNextStep />
         ) : null}
         <WorkspaceNotifications
           onNavigate={({ target }) => {

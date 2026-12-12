@@ -6,6 +6,7 @@ from server.services.project.content_read import (
     ListProjectFilesRequest,
     ProjectFileRequest,
     get_episode_script,
+    get_pending_items,
     get_project_content,
     list_project_files,
     read_project_file,
@@ -54,7 +55,18 @@ GET_EPISODE_SCRIPT = ToolDeclaration(
     handler=get_episode_script,
 )
 
+GET_PENDING_ITEMS = ToolDeclaration(
+    name="get_pending_items",
+    risk=ToolRisk.READ_ONLY,
+    description="按脚本、资产、分镜、剪辑顺序读取当前项目待处理清单。reason 为原因，action 为建议，按 target 定位。建议不阻止保存。",
+    request_model=NoArguments,
+    migration=READ_CHECK,
+    domain_key="pending_items",
+    handler=get_pending_items,
+)
+
 CONTENT_READ_TOOLS = (
+    GET_PENDING_ITEMS,
     GET_PROJECT_CONTENT,
     LIST_PROJECT_FILES,
     READ_PROJECT_FILE,
@@ -64,6 +76,7 @@ CONTENT_READ_TOOLS = (
 __all__ = [
     "CONTENT_READ_TOOLS",
     "GET_EPISODE_SCRIPT",
+    "GET_PENDING_ITEMS",
     "GET_PROJECT_CONTENT",
     "LIST_PROJECT_FILES",
     "READ_PROJECT_FILE",

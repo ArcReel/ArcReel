@@ -3,6 +3,7 @@ import type {
   ProjectData,
   ProjectSummary,
   WorkspaceResponse,
+  PendingItem,
   ImportConflictPolicy,
   ImportProjectResponse,
   ExportDiagnostics,
@@ -161,6 +162,10 @@ export const projectsApi = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  async getPendingItems(name: string, signal?: AbortSignal): Promise<{ pending_items: PendingItem[] }> {
+    return apiTransport.request(`/projects/${encodeURIComponent(name)}/pending-items`, { signal });
   },
 
   async getWorkspace(
