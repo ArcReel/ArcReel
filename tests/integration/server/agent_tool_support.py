@@ -22,6 +22,8 @@ from lib.generation.generation_result import (
 )
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from server.agent_runtime.authorization import SessionPermissions
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
 from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, invoke_declaration
 from server.agent_toolset.envelope import json_value
 from server.agent_toolset.toolset import AGENT_TOOLSET
@@ -287,6 +289,10 @@ def use_reference_route(fake_ctx: ToolHarness) -> None:
     fake_ctx.pm.project_payload["generation_mode"] = "reference_video"
 
 
+async def allow_once(_request: ApprovalRequest) -> ApprovalResolution:
+    return ApprovalResolution(decision="allow_once")
+
+
 @asynccontextmanager
 async def session_mcp_client(
     *,
@@ -294,6 +300,7 @@ async def session_mcp_client(
     data_root: Path,
     user_id: str = DEFAULT_USER_ID,
     role: Literal["main", "review"] = "main",
+    permissions: SessionPermissions | None = None,
     declarations: Iterable[AgentToolDeclaration] | None = None,
     services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,
 ) -> AsyncGenerator[Client]:
@@ -309,6 +316,7 @@ async def session_mcp_client(
         data_root=data_root,
         user_id=user_id,
         role=role,
+        permissions=permissions,
     )
     async with (
         host.run(),

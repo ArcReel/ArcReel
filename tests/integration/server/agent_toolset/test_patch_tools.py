@@ -15,12 +15,13 @@ from mcp import types
 from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
 from lib.script.script_batch_edit import script_revision
+from server.agent_runtime.authorization import SessionPermissions
 from server.agent_toolset.repair_channel import PATCH_EPISODE_META, PATCH_PROJECT
 from server.agent_toolset.script_editing import PATCH_EPISODE_SCRIPT
 from server.services.episodes.script_editing import ScriptPatchResult
 from server.services.project.project_events import ProjectEventService
 from server.services.runtime import CallerContext, ToolOutcome
-from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool, session_mcp_client
+from tests.integration.server.agent_tool_support import ToolHarness, allow_once, run_declared_tool, session_mcp_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -183,7 +184,9 @@ class TestPatchEpisodeScript:
             ],
         }
 
-        async with session_mcp_client(project_name="demo", data_root=ctx.data_root) as client:
+        async with session_mcp_client(
+            project_name="demo", data_root=ctx.data_root, permissions=SessionPermissions(prompt=allow_once)
+        ) as client:
             result = await client.call_tool("patch_episode_script", arguments)
 
         assert isinstance(result, types.CallToolResult)
