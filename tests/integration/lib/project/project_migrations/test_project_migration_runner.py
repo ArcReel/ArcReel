@@ -1,11 +1,13 @@
 """迁移 runner：v0.40.0 (v22) 底线拒绝、幂等、错误隔离与过期备份清理。"""
 
+import errno
 import json
 import os
 import time
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pytest
 from hypothesis import given
@@ -397,13 +399,13 @@ def test_interrupted_upgrade_keeps_original_and_retries_all_changes(plan, highes
 
 @pytest.mark.invariant
 @io_property_settings()
-@given(script=st.sampled_from(["scripts/episode_2.json", "scripts/custom.json"]))
-def test_restoring_v22_episode_keeps_only_its_original_and_reports_discarded_plan(script):
-    with TemporaryDirectory() as tmp:
-        _restore_v22_episode(Path(tmp) / "projects", script)
+@given(script=st.sampled_from(["scripts/episode_2.json", "scripts/custom.json"]), conflict=st.booleans())
+def test_restoring_v22_episode_then_shot_keeps_only_their_own_originals(script, conflict):
+    with TemporaryDirectory() as tmp, patch("time.time", return_value=1800000000):
+        _restore_v22_episode(Path(tmp) / "projects", script, conflict)
 
 
-def _restore_v22_episode(tmp_projects: Path, script: str):
+def _restore_v22_episode(tmp_projects: Path, script: str, conflict: bool):
     root = _write_project(tmp_projects, "demo", {"schema_version": CURRENT_SCHEMA_VERSION, "episodes": []})
     draft = "drafts/episode_2/script_plan_segments.json"
     before = {"schema_version": 22, "episodes": [{"episode": 1}, {"episode": 2, "script_file": script}]}
@@ -440,6 +442,50 @@ def _restore_v22_episode(tmp_projects: Path, script: str):
     scene = json.loads((root / script).read_bytes())["scenes"][0]
     assert scene["utterances"] == []
     assert isinstance(scene["video_prompt"], str)
+
+    # 单镜头写回要求使用规范脚本名。同一秒恢复更早删除的镜头，已有的整集原件仍须可取。
+    if script != "scripts/episode_2.json":
+        return
+    snapshot = json.loads(deleted)
+    shot = dict(snapshot["scenes"][0], scene_id="E2S2")
+    if not conflict:
+        del shot["utterances"]
+    snapshot["scenes"].append(shot)
+    earlier = json.dumps(snapshot).encode()
+    entry = project_trash.record_deletion(
+        root,
+        {"kind": "script_entry", "id": "E2S2", "episode": 2, "script_file": Path(script).name},
+        [],
+        snapshot=True,
+        before={"project.json": json.dumps(before).encode(), "scripts/episode_1.json": original(1), script: earlier},
+    )
+    if conflict:
+        rmdir = os.rmdir
+
+        def interrupt(path, **kwargs):
+            if Path(path) == project_trash.trash_dir(root) / entry.id:
+                raise OSError(errno.EBUSY, "busy")
+            return rmdir(path, **kwargs)
+
+        with patch.object(os, "rmdir", interrupt), pytest.raises(OSError, match="busy"):
+            project_trash.restore(root, entry.id)
+        assert visible_migration_report(root) == report
+        assert list((root / "scripts").glob("*.kept.*")) == [root / kept.backup]
+    project_trash.restore(root, entry.id)
+    _, restored = json.loads((root / script).read_bytes())["scenes"]
+    assert [u["text"] for u in restored["utterances"]] == ([] if conflict else ["Stay"])
+    merged = visible_migration_report(root)
+    assert merged
+    assert (root / kept.backup).read_bytes() == deleted
+    assert all(item in merged.adjusted for item in report.adjusted)
+    added = [item for item in merged.adjusted if item not in report.adjusted]
+    if conflict:
+        [preserved] = added
+        assert (preserved.code, preserved.file) == ("prompt_original_preserved", script)
+        assert preserved.backup
+        assert (root / preserved.backup).read_bytes() == earlier
+    else:
+        assert not added
 
 
 def test_prompt_upgrade_respects_edited_speech_and_preserves_conflicting_original(tmp_projects: Path):
