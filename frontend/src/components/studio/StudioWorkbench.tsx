@@ -1,39 +1,26 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
-import { API } from "@/api";
 import { TaskFailureListener } from "@/components/layout/TaskFailureListener";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
+import { useAssistantSession } from "@/hooks/useAssistantSession";
 import { isDemoProject } from "@/onboarding/demo-project";
-import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useStudioGlassScope } from "@/studio-glass";
 import type { FocusTarget, ProjectData } from "@/types";
-import { reportNonAbortError } from "@/utils/async";
 import type { StudioLayoutInput } from "./layout/plan-layout";
 import { useStudioLayout } from "./layout/useStudioLayout";
+import { morphAgentPanel } from "./agent/panel-morph";
+import { useAgentPanelShortcut } from "./agent/useAgentPanelShortcut";
+import { useStudioSessionRoute } from "./agent/useStudioSessionRoute";
 import { StudioAgentPanel } from "./StudioAgentPanel";
-import { StudioContext, STUDIO_STAGE_COLUMNS, type StudioContextValue } from "./studio-context";
+import { StudioAgentContext, StudioContext, STUDIO_STAGE_COLUMNS, type StudioContextValue } from "./studio-context";
 import { buildStudioPath, parseStudioLocation, resolveStudioFocus, type StudioLocation } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 import { StudioSidebar } from "./StudioSidebar";
 import { StudioWorkArea } from "./StudioStage";
-
-/** 侧栏会话列表的数据源。会话面板（F2）接入完整会话生命周期后由它接管。 */
-function useStudioSessionList(project: string | null) {
-  useEffect(() => {
-    if (!project || isDemoProject(project)) return;
-    const controller = new AbortController();
-    API.listAssistantSessions(project, null, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) useAssistantStore.getState().setSessions(res.sessions ?? []);
-      })
-      .catch((error: unknown) => reportNonAbortError("studio:list-sessions", error, controller.signal));
-    return () => controller.abort();
-  }, [project]);
-}
 
 /** 当前位置需要的列：阶段声明的检查器与素材库，以及分镜阶段 16:9 画幅想要的更宽舞台。 */
 function stageColumns(
@@ -102,7 +89,7 @@ function StudioProject({
   useWorkspaceProjection(project, location.view === "workbench" ? location.episode : null, location.episode === null);
   useTaskRefresh(live ? project : null, live);
   useProjectEventsSSE(live ? project : null);
-  useStudioSessionList(project);
+  const agent = useAssistantSession(live ? project : null, { selectSession: false });
 
   const enterProject = useStudioStore((s) => s.enterProject);
   useEffect(() => {
@@ -167,17 +154,39 @@ function StudioProject({
     inspectorDrawerOpen,
   });
 
+  useStudioSessionRoute(location, go, agent, live);
+  const openSession = useCallback(
+    (session: string, origin?: HTMLElement | null) => {
+      const next = { ...location, session, approvalId: null };
+      if (location.session !== null) go(next);
+      else morphAgentPanel(() => go(next), { from: origin });
+    },
+    [go, location],
+  );
   const closeAgent = useCallback(() => {
-    go({ ...location, session: null, approvalId: null });
-    const row = document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`);
-    const target = row ?? document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]');
-    target?.focus({ preventScroll: true });
+    // 收回目标在提交后才确定：侧栏可能已从图标栏恢复，会话组也可能是收起的。
+    const findTarget = () =>
+      document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`) ??
+      document.querySelector<HTMLElement>('[aria-controls="studio-session-list"]');
+    morphAgentPanel(() => go({ ...location, session: null, approvalId: null }), { to: findTarget });
+    findTarget()?.focus({ preventScroll: true });
   }, [go, location]);
+  useAgentPanelShortcut(location.session !== null, openSession, closeAgent);
   useDrawerEscape(layout.agent === "drawer", layout.inspector === "drawer" && inspectorDrawerOpen, closeAgent);
 
   const value = useMemo<StudioContextValue>(
-    () => ({ location, layout, go, openFocus, canReturn: returnStack.length > 0, returnToOrigin, dismissReturn }),
-    [dismissReturn, go, layout, location, openFocus, returnStack.length, returnToOrigin],
+    () => ({
+      location,
+      layout,
+      go,
+      openFocus,
+      canReturn: returnStack.length > 0,
+      returnToOrigin,
+      dismissReturn,
+      openSession,
+      closeAgent,
+    }),
+    [closeAgent, dismissReturn, go, layout, location, openFocus, openSession, returnStack.length, returnToOrigin],
   );
 
   const outer = [layout.sidebarPx, layout.agentPx].filter((w) => w > 0).map((w) => `${w}px`);
@@ -188,6 +197,7 @@ function StudioProject({
 
   return (
     <StudioContext.Provider value={value}>
+      <StudioAgentContext.Provider value={agent}>
       {live ? <TaskFailureListener projectName={project} /> : null}
       {rootRedirect ? <Redirect to={rootRedirect} replace /> : null}
       <div
@@ -204,10 +214,11 @@ function StudioProject({
         className="surface-canvas relative grid h-dvh w-full grid-cols-(--studio-cols) gap-(--studio-gap) overflow-hidden p-(--studio-gap)"
       >
         <StudioSidebar />
-        {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel onClose={closeAgent} /> : null}
+        {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
         <StudioWorkArea />
-        {layout.agent === "drawer" ? <StudioAgentPanel drawer onClose={closeAgent} /> : null}
+        {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
       </div>
+      </StudioAgentContext.Provider>
     </StudioContext.Provider>
   );
 }

@@ -880,6 +880,14 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
             prompt = (await wait_message(stream, "approval"))["approval"]
             assert prompt["category"] == "generate"
             assert prompt["session_id"] == sid
+            if prompt["tool_name"].endswith("generate_assets"):
+                # 审批卡用同一份 D1 估算请求报价，目标取自工具参数而非画布选中项。
+                assert prompt["estimate_request"] == {
+                    "scope": "batch",
+                    "action": "asset",
+                    "unit_ids": ["character/A", "character/B"],
+                    "force": True,
+                }
             await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
         result = (await call).structured_content["delegated_task"]
         assert driver.opened_specs[-1].permission_mode == "auto-accept-edits"

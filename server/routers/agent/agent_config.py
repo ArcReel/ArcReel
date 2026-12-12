@@ -186,6 +186,26 @@ class AgentDirectConnectionOptionResponse(BaseModel):
 class AgentModelOptionsResponse(BaseModel):
     direct_connections: list[AgentDirectConnectionOptionResponse]
     provider_groups: list[AgentProviderGroupResponse]
+    favorites: list[str] = Field(default_factory=list)
+
+
+MODEL_FAVORITES_SETTING_KEY = "agent_model_favorites"
+ModelFavoriteKey = Annotated[str, Field(min_length=1, max_length=300)]
+
+
+class AgentModelFavorites(BaseModel):
+    """模型选择器的收藏，键为 direct:<连接 ID> 或 provider:<供应商>:<模型>，按收藏顺序保存。"""
+
+    model_config = ConfigDict(extra="forbid")
+    favorites: list[ModelFavoriteKey] = Field(default_factory=list, max_length=100)
+
+
+async def _load_model_favorites(session: AsyncSession) -> list[str]:
+    raw = await SystemSettingRepository(session).get(MODEL_FAVORITES_SETTING_KEY)
+    try:
+        return AgentModelFavorites.model_validate_json(raw).favorites if raw else []
+    except ValueError:
+        return []
 
 
 @router.get("/model-options", response_model=AgentModelOptionsResponse)
@@ -247,7 +267,19 @@ async def get_agent_model_options(
             )
             for group in options.provider_groups
         ],
+        favorites=await _load_model_favorites(session),
     )
+
+
+@router.put("/model-favorites", response_model=AgentModelFavorites, dependencies=[Depends(reject_embedded_agent)])
+async def update_agent_model_favorites(
+    body: AgentModelFavorites,
+    session: AsyncSession = Depends(get_async_session),
+) -> AgentModelFavorites:
+    favorites = AgentModelFavorites(favorites=list(dict.fromkeys(body.favorites)))
+    await SystemSettingRepository(session).upsert(MODEL_FAVORITES_SETTING_KEY, favorites.model_dump_json())
+    await session.commit()
+    return favorites
 
 
 class AcpRegistryEntryResponse(BaseModel):

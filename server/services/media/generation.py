@@ -1,6 +1,7 @@
 """按稳定目标预检或提交。只有提交会创建批次，两个入口各自重新读取项目。"""
 
 import asyncio
+import re
 from dataclasses import replace
 from typing import Literal, Self
 
@@ -76,6 +77,46 @@ class GenerationRequest(BaseModel):
         if self.action != "video" and self.confirmed_request_durations is not None:
             raise ValueError("duration applies only to video")
         return self
+
+
+_SCRIPT_EPISODE = re.compile(r"episode_(\d+)\.json")
+
+
+def _ids(value: object) -> list[str] | None:
+    return [str(item) for item in value] if isinstance(value, list) and value else None
+
+
+def _scoped(action: str, ids: list[str] | None, **fields: object) -> dict[str, object]:
+    return {"scope": "single" if ids and len(ids) == 1 else "batch", "action": action, "unit_ids": ids, **fields}
+
+
+def generation_request_for_tool(name: str, arguments: dict[str, object]) -> GenerationRequest | None:
+    """把付费生成工具的调用换成同一份估算请求，审批卡据此报价；无法对应时返回 None，价格显示未知。"""
+    try:
+        if name == "submit_generation":
+            return GenerationRequest.model_validate(arguments)
+        if name == "generate_assets":
+            names, kind = _ids(arguments.get("names")), arguments.get("type")
+            if names and isinstance(kind, str):
+                return GenerationRequest.model_validate(_scoped("asset", [f"{kind}/{n}" for n in names], force=True))
+            if kind is None and arguments.get("episode_id") is not None:
+                return GenerationRequest.model_validate(_scoped("asset", None, episode_id=arguments["episode_id"]))
+            return None
+        match = _SCRIPT_EPISODE.fullmatch(str(arguments.get("script") or ""))
+        if match is None:
+            return None
+        episode_id = int(match.group(1))
+        if name == "generate_storyboards":
+            ids = _ids(arguments.get("segment_ids"))
+            return GenerationRequest.model_validate(_scoped("storyboard", ids, episode_id=episode_id, force=bool(ids)))
+        if name == "submit_video_generation":
+            target = arguments.get("target")
+            ids = _ids(target.get("ids")) if isinstance(target, dict) else None
+            force = bool(arguments.get("force")) and ids is not None
+            return GenerationRequest.model_validate(_scoped("video", ids, episode_id=episode_id, force=force))
+    except ValueError:
+        return None
+    return None
 
 
 async def _images(

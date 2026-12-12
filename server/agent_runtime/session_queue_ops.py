@@ -140,7 +140,7 @@ class SessionQueueOps:
             managed.sent_message_entries[cli_uuid] = str(authoritative["uuid"])
             managed.last_user_prompt = content_text(content)
             managed.enter_running()
-            await self._host.meta_store.update_status(session_id, "running")
+            await self._host.persist_status(session_id, "running")
             try:
                 await managed.handle.send_message(content, message_uuid=cli_uuid)
             except EngineInputNotSentError:
@@ -235,7 +235,7 @@ class SessionQueueOps:
                 managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
                 managed.last_user_prompt = content_text(content)
                 managed.enter_running()
-                await self._host.meta_store.update_status(session_id, "running")
+                await self._host.persist_status(session_id, "running")
                 accepted = {"entry": authoritative}
             if uncertain is not None:
                 raise uncertain
@@ -274,7 +274,7 @@ class SessionQueueOps:
                 managed.enter_running()
                 await self._host._event_loop.record_accepted_input(managed, queued)
                 try:
-                    await self._host.meta_store.update_status(session_id, "running")
+                    await self._host.persist_status(session_id, "running")
                 except SQLAlchemyError, OSError:
                     logger.exception("已接纳唤醒的会话状态写入失败 session_id=%s", session_id)
                 return receipt

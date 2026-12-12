@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { FocusTarget, ProjectData } from "@/types";
 import type { StudioLayoutPlan } from "./layout/plan-layout";
@@ -21,6 +22,10 @@ export interface StudioContextValue {
   canReturn: boolean;
   returnToOrigin: () => void;
   dismissReturn: () => void;
+  /** 打开会话（"new" 为新会话草稿）。面板关闭时从 origin 所在的会话行形变展开。 */
+  openSession: (session: string, origin?: HTMLElement | null) => void;
+  /** 关闭面板并收回到原会话行，焦点回到该行；行不可见时回到会话组头。 */
+  closeAgent: () => void;
 }
 
 export const StudioContext = createContext<StudioContextValue | null>(null);
@@ -43,4 +48,13 @@ export const STUDIO_STAGE_COLUMNS = {
 export function useStudioProject(): ProjectData | null {
   const { location } = useStudio();
   return useProjectsStore((s) => (s.currentProjectName === location.project ? s.currentProjectData : null));
+}
+
+/** 整个工作台唯一的会话运行时（列表、当前会话的流与动作），由壳层挂载一次。 */
+export const StudioAgentContext = createContext<AssistantSessionApi | null>(null);
+
+export function useStudioAgent(): AssistantSessionApi {
+  const value = useContext(StudioAgentContext);
+  if (!value) throw new Error("useStudioAgent 只能在新工作台内使用");
+  return value;
 }

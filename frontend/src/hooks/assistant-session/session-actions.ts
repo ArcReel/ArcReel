@@ -154,6 +154,7 @@ export function createAssistantSessionActions(deps: {
         store.getState().setCurrentSessionId(returnedSessionId);
         lifecycle.writeSessions(projectName, [newSession, ...store.getState().sessions]);
         store.getState().setIsDraftSession(false);
+        lifecycle.markLoaded(returnedSessionId);
         saveLastSessionId(projectName, returnedSessionId);
         sessionId = returnedSessionId;
       }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation } from "wouter";
 import {
@@ -6,44 +6,57 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDot,
+  Hand,
   ListChecks,
   Loader2,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   PauseCircle,
+  Plus,
   Settings2,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { cn } from "cn";
 import { ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
+import { DeleteSessionDialog } from "@/components/copilot/SessionHistory";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import type { SessionMeta, SessionStatus } from "@/types";
-import { useStudio, useStudioProject } from "./studio-context";
+import { NEW_SESSION } from "./agent/useStudioSessionRoute";
+import { useStudio, useStudioAgent, useStudioProject } from "./studio-context";
 import { studioProjectPath, switchEpisode } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 
 const NO_EPISODES: never[] = [];
 
-const ACTIVE_STATUSES = new Set<SessionStatus>(["running", "error"]);
+type SessionState = SessionStatus | "attention";
 
-function SessionStatusIcon({ status, className }: { status: SessionStatus; className?: string }) {
+/** 行状态：等你确认（审批或提问）优先于运行状态，面板关闭时也能从侧栏读到。 */
+function sessionState(session: SessionMeta): SessionState {
+  return session.attention ? "attention" : session.status;
+}
+
+function SessionStateIcon({ state, className }: { state: SessionState; className?: string }) {
   const base = cn("size-3.5 shrink-0", className);
-  if (status === "running") return <Loader2 aria-hidden className={cn(base, "animate-spin text-primary")} />;
-  if (status === "error") return <AlertCircle aria-hidden className={cn(base, "text-destructive")} />;
-  if (status === "interrupted") return <PauseCircle aria-hidden className={cn(base, "text-warn")} />;
+  if (state === "attention") return <Hand aria-hidden className={cn(base, "text-warn")} />;
+  if (state === "running") return <Loader2 aria-hidden className={cn(base, "animate-spin text-primary")} />;
+  if (state === "error") return <AlertCircle aria-hidden className={cn(base, "text-destructive")} />;
+  if (state === "interrupted") return <PauseCircle aria-hidden className={cn(base, "text-warn")} />;
   return <CircleDot aria-hidden className={cn(base, "text-muted-foreground")} />;
 }
 
-/** 组头只汇总其余活跃会话：出错优先，其次运行中。 */
-function aggregateStatus(sessions: SessionMeta[], openId: string | null): SessionStatus | null {
-  const active = sessions.filter((s) => s.id !== openId && ACTIVE_STATUSES.has(s.status));
-  if (active.some((s) => s.status === "error")) return "error";
-  if (active.some((s) => s.status === "running")) return "running";
-  return null;
+const AGGREGATE_ORDER: SessionState[] = ["attention", "error", "running"];
+
+/** 组头只汇总其余会话：等你确认优先，其次出错、运行中。 */
+function aggregateState(sessions: SessionMeta[], openId: string | null): SessionState | null {
+  const states = new Set(sessions.filter((s) => s.id !== openId).map(sessionState));
+  return AGGREGATE_ORDER.find((state) => states.has(state)) ?? null;
 }
 
 function rowClass(current: boolean, rail: boolean) {
@@ -205,12 +218,17 @@ function EpisodeSection({ rail }: { rail: boolean }) {
 
 function SessionSection({ rail }: { rail: boolean }) {
   const { t } = useTranslation("dashboard");
-  const { location, go } = useStudio();
+  const { location, openSession } = useStudio();
+  const { deleteSession } = useStudioAgent();
   const sessions = useAssistantStore((s) => s.sessions);
+  const draftOpen = useAssistantStore((s) => s.isDraftSession && s.currentSessionId === null);
   const collapsed = useStudioStore((s) => s.sessionsCollapsed);
   const setCollapsed = useStudioStore((s) => s.setSessionsCollapsed);
-  const aggregate = aggregateStatus(sessions, location.session);
-  const statusLabel = (status: SessionStatus) => t(`studio_session_status_${status}`);
+  const [toDelete, setToDelete] = useState<SessionMeta | null>(null);
+  const aggregate = aggregateState(sessions, location.session);
+  const stateLabel = (state: SessionState) => t(`studio_session_status_${state}`);
+  // 已经开着一个空白新会话时，新建按钮只是把它带到前面，不再叠一份。
+  const newOpen = location.session === NEW_SESSION && draftOpen;
 
   return (
     <section
@@ -218,28 +236,41 @@ function SessionSection({ rail }: { rail: boolean }) {
       data-state={collapsed ? "collapsed" : "expanded"}
       className={cn("flex shrink-0 flex-col gap-0.5 border-t border-border pt-1", !collapsed && "max-h-[40%] min-h-0")}
     >
-      <button
-        type="button"
-        aria-expanded={!collapsed}
-        aria-controls="studio-session-list"
-        onClick={() => setCollapsed(!collapsed)}
-        aria-label={aggregate ? `${t("studio_sessions")} · ${statusLabel(aggregate)}` : t("studio_sessions")}
-        title={rail ? t("studio_sessions") : undefined}
-        className={rowClass(false, rail)}
-      >
-        {rail ? (
-          <Sparkles aria-hidden className="size-4" />
-        ) : (
-          <>
-            <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
-            <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-muted-foreground">
-              {t("studio_sessions")}
-            </span>
-            {sessions.length > 0 ? <span className="text-xs text-muted-foreground tabular-nums">{sessions.length}</span> : null}
-          </>
-        )}
-        {aggregate ? <SessionStatusIcon status={aggregate} /> : null}
-      </button>
+      <div className={cn("flex shrink-0 items-center gap-0.5", rail && "flex-col")}>
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-controls="studio-session-list"
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label={aggregate ? `${t("studio_sessions")} · ${stateLabel(aggregate)}` : t("studio_sessions")}
+          title={rail ? t("studio_sessions") : undefined}
+          className={cn(rowClass(false, rail), !rail && "min-w-0 flex-1")}
+        >
+          {rail ? (
+            <Sparkles aria-hidden className="size-4" />
+          ) : (
+            <>
+              <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", !collapsed && "rotate-90")} />
+              <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-muted-foreground">
+                {t("studio_sessions")}
+              </span>
+              {sessions.length > 0 ? <span className="text-xs text-muted-foreground tabular-nums">{sessions.length}</span> : null}
+            </>
+          )}
+          {aggregate ? <SessionStateIcon state={aggregate} /> : null}
+        </button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          data-testid="studio-session-new"
+          aria-label={t("studio_session_new")}
+          title={t("studio_session_new")}
+          aria-pressed={newOpen}
+          onClick={(event) => openSession(NEW_SESSION, event.currentTarget)}
+        >
+          <Plus aria-hidden />
+        </Button>
+      </div>
       {collapsed ? null : (
         <div id="studio-session-list" className="relative flex min-h-0 flex-col gap-0.5 overflow-y-auto">
           {sessions.length === 0 && !rail ? (
@@ -248,29 +279,59 @@ function SessionSection({ rail }: { rail: boolean }) {
           {sessions.map((session) => {
             const open = session.id === location.session;
             const name = session.title || t("studio_session_untitled");
+            const state = sessionState(session);
+            const label = `${name} · ${stateLabel(state)}`;
             return (
-              <button
-                key={session.id}
-                type="button"
-                data-session-id={session.id}
-                aria-current={open ? "true" : undefined}
-                aria-label={`${name} · ${statusLabel(session.status)}`}
-                title={rail ? `${name} · ${statusLabel(session.status)}` : undefined}
-                className={rowClass(open, rail)}
-                onClick={() => go({ ...location, session: session.id, approvalId: null })}
-              >
-                {open ? <Sparkles aria-hidden className="size-3.5 shrink-0 text-primary" /> : <SessionStatusIcon status={session.status} />}
+              <div key={session.id} className="group/session relative flex min-w-0 items-center">
+                <button
+                  type="button"
+                  data-session-id={session.id}
+                  data-session-state={state}
+                  aria-current={open ? "true" : undefined}
+                  aria-label={label}
+                  title={rail ? label : undefined}
+                  className={cn(rowClass(open, rail), !rail && "pr-8")}
+                  onClick={(event) => openSession(session.id, event.currentTarget)}
+                >
+                  <SessionStateIcon state={state} className={open && state !== "attention" ? "text-primary" : undefined} />
+                  {rail ? null : (
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{name}</span>
+                      <span className={cn("truncate text-xs", state === "attention" ? "text-warn" : "text-muted-foreground")}>
+                        {stateLabel(state)}
+                      </span>
+                    </span>
+                  )}
+                </button>
                 {rail ? null : (
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{statusLabel(session.status)}</span>
+                  <span className="absolute right-1 opacity-0 group-hover/session:opacity-100 has-focus-visible:opacity-100 has-aria-expanded:opacity-100">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={t("studio_session_menu", { name })}
+                        />
+                      }
+                    >
+                      <MoreHorizontal aria-hidden />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="right" align="start" data-testid="studio-session-menu">
+                      <DropdownMenuItem variant="destructive" onClick={() => setToDelete(session)}>
+                        <Trash2 aria-hidden />
+                        {t("delete_session")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   </span>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
       )}
+      <DeleteSessionDialog session={toDelete} onDelete={deleteSession} onClose={() => setToDelete(null)} />
     </section>
   );
 }

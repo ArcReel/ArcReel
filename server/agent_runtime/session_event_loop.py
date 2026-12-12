@@ -57,7 +57,7 @@ class SessionEventLoop:
                     return
                 try:
                     await self.record_turn_usage(managed, "error")
-                    await self._host.meta_store.update_status(managed.session_id, "error")
+                    await self._host.persist_status(managed.session_id, "error")
                 finally:
                     managed.status = "error"
                     self._host._lifecycle.detach_resident(managed)
@@ -89,7 +89,7 @@ class SessionEventLoop:
         )
         managed.status = final_status
         try:
-            await self._host.meta_store.update_status(managed.session_id, final_status)
+            await self._host.persist_status(managed.session_id, final_status)
         except SQLAlchemyError, OSError:
             logger.warning(
                 "persisting session status=%s failed for session_id=%s", final_status, managed.session_id, exc_info=True
@@ -106,17 +106,7 @@ class SessionEventLoop:
                 managed.engine_turn_open = True
                 was_idle = managed.enter_running()
                 if was_idle:
-                    await self._host.meta_store.update_status(managed.session_id, "running")
-                    if self._host._autonomous_turn_listener is not None:
-                        try:
-                            self._host._autonomous_turn_listener(managed.project_name, managed.session_id)
-                        except RuntimeError, ValueError, OSError, LookupError:
-                            logger.warning(
-                                "autonomous turn listener failed project=%s session_id=%s",
-                                managed.project_name,
-                                managed.session_id,
-                                exc_info=True,
-                            )
+                    await self._host.persist_status(managed.session_id, "running", resumed=True)
             elif state == "idle" and managed.engine_turn_open:
                 await self.settle_turn_idle(managed)
             return
@@ -227,7 +217,7 @@ class SessionEventLoop:
             )
             managed.interrupt_requested = False
             managed.status = final_status
-            await self._host.meta_store.update_status(managed.session_id, final_status)
+            await self._host.persist_status(managed.session_id, final_status)
             epoch = managed._running_epoch
             revision = self._host.config_revision(managed.session_id)
             handle = managed.handle

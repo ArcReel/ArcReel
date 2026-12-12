@@ -46,6 +46,7 @@ from server.agent_runtime.failure_observation import (
 from server.agent_runtime.models import (
     ContextUsageSnapshot,
     QueuedMessage,
+    SessionAttention,
     SessionStatus,
 )
 from server.agent_runtime.usage_extraction import ModelTurnUsage, TurnUsageMeter
@@ -380,6 +381,13 @@ class ManagedSession:
         self.status = "running"
         self.turn_result = None
         return True
+
+    def attention(self) -> SessionAttention | None:
+        if any(not a.decision_future.done() for a in self.pending_approvals.values()):
+            return "approval"
+        if any(not q.answer_future.done() for q in self.pending_questions.values()):
+            return "question"
+        return None
 
     def can_evict(self, *, idle_before: float | None = None) -> bool:
         return (

@@ -8,13 +8,32 @@ export interface DisplayItem {
   streaming: boolean;
 }
 
+/** 计划（TodoWrite）跟随消息流，只保留最新的一版；更早的版本整块不显示。 */
+export function isPlanBlock(block: ContentBlock): boolean {
+  return block.type === "tool_use" && block.name === "TodoWrite" && block.is_error !== true && Array.isArray(block.input?.todos);
+}
+
+function latestPlan(composed: Turn[]): ContentBlock | null {
+  for (let i = composed.length - 1; i >= 0; i -= 1) {
+    const content = composed[i].content ?? [];
+    for (let j = content.length - 1; j >= 0; j -= 1) {
+      if (isPlanBlock(content[j])) return content[j];
+    }
+  }
+  return null;
+}
+
 export function buildDisplayItems(turns: Turn[], draftTurn: Turn | null): DisplayItem[] {
   const items: DisplayItem[] = [];
-  composeAllTurns(turns, draftTurn).forEach((composed, index) => {
+  const all = composeAllTurns(turns, draftTurn);
+  const plan = latestPlan(all);
+  const current = (block: ContentBlock) => !(block.type === "tool_use" && block.name === "TodoWrite" && block !== plan);
+  const visible = (block: ContentBlock) => isVisibleBlock(block) && current(block);
+  all.forEach((composed, index) => {
     const streaming = composed === draftTurn;
-    if (!streaming && !hasVisibleContent(composed)) return;
-    const turn = composed.type === "assistant" && !streaming
-      ? { ...composed, content: composed.content.filter(isVisibleBlock) }
+    if (!streaming && !(composed.content ?? []).some(visible)) return;
+    const turn = composed.type === "assistant"
+      ? { ...composed, content: composed.content.filter(streaming ? current : visible) }
       : composed;
 
     const previous = items.at(-1);
@@ -34,10 +53,6 @@ export function buildDisplayItems(turns: Turn[], draftTurn: Turn | null): Displa
     items.push({ key, turn, streaming });
   });
   return items;
-}
-
-function hasVisibleContent(turn: Turn): boolean {
-  return (turn.content ?? []).some(isVisibleBlock);
 }
 
 function isVisibleBlock(block: ContentBlock): boolean {

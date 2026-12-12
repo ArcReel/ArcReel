@@ -1,7 +1,11 @@
 import type { AgentCredentialType, AgentSourceKind, AgentWireProtocol } from "./agent-connection";
 import type { ReasoningEffort } from "../system/system";
+import type { GenerationEstimateRequest } from "../generation/cost";
 
 export type SessionStatus = "idle" | "running" | "completed" | "error" | "interrupted";
+
+/** 驻留会话里等用户处理的事项，审批优先；面板关闭时侧栏据此显示「等你确认」。 */
+export type SessionAttention = "approval" | "question";
 
 export type PermissionMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
@@ -53,6 +57,8 @@ export interface PendingApproval {
   decision_reason?: string | null;
   tool_use_id?: string | null;
   created_at?: string;
+  /** 付费生成审批的报价请求，与 POST generation/estimate 同形；为空时价格显示未知。 */
+  estimate_request?: GenerationEstimateRequest | null;
 }
 
 export type ContextUsageSource = "sdk_context_usage" | "main_turn_fallback";
@@ -93,6 +99,7 @@ export interface SessionMeta {
   allowed_reasoning_efforts?: ReasoningEffort[];
   hide_reasoning_effort?: boolean;
   context_usage?: ContextUsageSnapshot | null;
+  attention?: SessionAttention | null;
   created_at: string;
   updated_at: string;
 }

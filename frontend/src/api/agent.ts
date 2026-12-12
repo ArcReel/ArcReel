@@ -398,6 +398,11 @@ export const agentApi = {
     return apiTransport.request("/agent/model-options", { signal: options.signal });
   },
 
+  /** 覆盖模型收藏，按传入顺序保存。 */
+  async updateAgentModelFavorites(favorites: string[]): Promise<{ favorites: string[] }> {
+    return apiTransport.request("/agent/model-favorites", { method: "PUT", body: JSON.stringify({ favorites }) });
+  },
+
   async listAgentProtocols(options: { signal?: AbortSignal } = {}): Promise<ProtocolsResponse> {
     return apiTransport.request("/agent/protocols", { signal: options.signal });
   },

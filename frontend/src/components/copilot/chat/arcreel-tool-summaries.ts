@@ -4,6 +4,13 @@ import type { SummaryFormat, ToolInput } from "./work-label-types";
 type Summarize = (input: ToolInput, f: SummaryFormat) => string;
 
 const videoTargets: Summarize = (i, f) => f.items(f.record(i.target).ids) || f.script(i.script);
+const generation: Summarize = (i, f) =>
+  f.join(
+    f.enumLabel("generation_action", i.action),
+    (i.action === "asset" ? f.list(i.unit_ids) : f.items(i.unit_ids)) ||
+      f.episode(i.episode_id) ||
+      f.enumLabel("generation_scope", i.scope),
+  );
 
 export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   list_projects: () => "",
@@ -31,6 +38,8 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   generate_narration_audio: (i, f) => f.items(i.segment_ids) || f.script(i.script),
   generate_character_voice_sample: (i, f) => f.join(f.text(i.character_name), f.text(i.voice)),
   confirm_character_voice_sample: (i, f) => f.text(i.character_name),
+  estimate_generation: generation,
+  submit_generation: generation,
   preview_video_generation: videoTargets,
   submit_video_generation: videoTargets,
   list_grids: (i, f) => f.episode(i.episode) || f.script(i.script),

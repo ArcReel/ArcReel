@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { ContentBlock } from "@/types";
+import type { ContentBlock, TodoItem } from "@/types";
+import { PlanCard } from "../PlanCard";
 import { Marker, MarkerContent } from "@/components/ui/marker";
 import { ChatImage } from "./ChatImage";
 import { TextBlock } from "./TextBlock";
@@ -31,6 +32,9 @@ function renderToolUseBlock(
 ): ReactNode {
   if ((block.name === "Agent" || block.name === "Task" || block.sub_turns) && renderSubagent) {
     return renderSubagent(block, index);
+  }
+  if (block.name === "TodoWrite" && Array.isArray(block.input?.todos)) {
+    return <PlanCard key={key} todos={block.input.todos as TodoItem[]} />;
   }
   if (block.name === "Skill") {
     return (

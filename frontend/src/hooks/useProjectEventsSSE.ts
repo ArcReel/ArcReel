@@ -485,9 +485,9 @@ export function useProjectEventsSSE(projectName?: string | null): void {
           useAppStore.getState().invalidateGrids();
         }
       },
-      onAssistantSessionResumed(payload) {
+      onAssistantSessionActivity(payload) {
         if (disposed) return;
-        useAssistantStore.getState().notifySessionResumed(payload.project_name, payload.session_id);
+        useAssistantStore.getState().applySessionActivity(payload);
       },
       onProjectDeleted() {
         if (disposed) return;

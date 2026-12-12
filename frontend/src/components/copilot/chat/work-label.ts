@@ -34,6 +34,7 @@ export type { SummaryFormat, ToolInput };
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
 export function isWorkBlock(block: ContentBlock): boolean {
+  if (block.type === "tool_use" && block.name === "TodoWrite") return false;
   return (
     block.type === "tool_use" ||
     block.type === "tool_result" ||

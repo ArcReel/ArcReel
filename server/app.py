@@ -340,8 +340,8 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
     worker.text_progress.publish = project_event_service.publish_task_progress
     await project_event_service.start()
     logger.info("ProjectEventService 已启动")
-    assistant.assistant_service.session_manager.set_autonomous_turn_listener(
-        project_event_service.publish_assistant_session_resumed
+    assistant.assistant_service.session_manager.set_activity_listener(
+        project_event_service.publish_assistant_session_activity
     )
 
     stall_probe = start_loop_stall_probe()
@@ -364,7 +364,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         await stop_official_sync(catalog_sync)
         await stop_loop_stall_probe(stall_probe)
 
-        assistant.assistant_service.session_manager.set_autonomous_turn_listener(None)
+        assistant.assistant_service.session_manager.set_activity_listener(None)
         logger.info("正在停止 ProjectEventService...")
         await project_event_service.shutdown()
         logger.info("ProjectEventService 已停止")

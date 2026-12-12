@@ -331,3 +331,38 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
 }
+
+/* ---------- Agent 面板从会话行形变展开、收回原行（components/studio/agent/panel-morph.ts） ----------
+   只有带 data-agent-morph 的一对元素参与；页面其余部分不做整页淡入淡出，布局变化即时完成。 */
+html[data-studio-glass] [data-agent-morph] {
+    view-transition-name: studio-agent;
+}
+html[data-studio-glass]::view-transition-old(root),
+html[data-studio-glass]::view-transition-new(root) {
+    animation: none;
+}
+html[data-studio-glass]::view-transition-group(studio-agent) {
+    animation-duration: 280ms;
+    animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+    border-radius: 0.75rem;
+    overflow: clip;
+}
+html[data-studio-glass]::view-transition-old(studio-agent),
+html[data-studio-glass]::view-transition-new(studio-agent) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: left top;
+}
+html[data-studio-glass]::view-transition-old(studio-agent) {
+    animation: sg-morph-fade-out 140ms ease-out both;
+}
+html[data-studio-glass]::view-transition-new(studio-agent) {
+    animation: sg-morph-fade-in 200ms 60ms ease-out both;
+}
+@keyframes sg-morph-fade-out {
+    to { opacity: 0; }
+}
+@keyframes sg-morph-fade-in {
+    from { opacity: 0; }
+}

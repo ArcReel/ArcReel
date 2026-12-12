@@ -154,7 +154,7 @@ export function SessionHistory({ onPick, onDelete, onClose }: SessionHistoryProp
   );
 }
 
-function DeleteSessionDialog({
+export function DeleteSessionDialog({
   session,
   onDelete,
   onClose,

@@ -405,7 +405,7 @@ class AssistantService:
         for meta in sessions:
             resident = self.session_manager.sessions.get(meta.id)
             if resident is not None:
-                meta = meta.model_copy(update={"status": resident.status})
+                meta = meta.model_copy(update={"status": resident.status, "attention": resident.attention()})
             updated.append(meta)
         return await self._enrich_sessions(updated)
 
@@ -427,7 +427,7 @@ class AssistantService:
                 meta = await self._ensure_session_config_initialized(meta)
         if session_id in self.session_manager.sessions:
             managed = self.session_manager.sessions[session_id]
-            meta = meta.model_copy(update={"status": managed.status})
+            meta = meta.model_copy(update={"status": managed.status, "attention": managed.attention()})
         return (await self._enrich_sessions([meta]))[0]
 
     async def delete_session(self, session_id: str) -> bool:

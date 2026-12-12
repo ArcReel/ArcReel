@@ -76,6 +76,10 @@ class QueuedMessage:
 SessionStreamEvent = SubscriptionReady | LiveMessage | Heartbeat
 
 
+SessionAttention = Literal["approval", "question"]
+"""驻留会话里等待用户处理的事项，审批优先；只在列表与项目事件中投影，不落库。"""
+
+
 class SessionMeta(BaseModel):
     """Session metadata persisted by ArcReel."""
 
@@ -109,6 +113,7 @@ class SessionMeta(BaseModel):
     allowed_reasoning_efforts: list[ReasoningEffort] = Field(default_factory=lambda: list(REASONING_EFFORTS))
     hide_reasoning_effort: bool = False
     context_usage: ContextUsageSnapshot | None = None
+    attention: SessionAttention | None = None
     created_at: datetime
     updated_at: datetime
 

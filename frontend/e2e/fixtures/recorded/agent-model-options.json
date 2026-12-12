@@ -4,6 +4,7 @@
   "status": 200,
   "body": {
     "direct_connections": [],
-    "provider_groups": []
+    "provider_groups": [],
+    "favorites": []
   }
 }

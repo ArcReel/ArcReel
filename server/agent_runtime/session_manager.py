@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -66,6 +67,8 @@ from server.agent_runtime.wakeup_delivery import (
 )
 from server.services.sse_channel import IDLE, SseChannel, empty_stream
 
+logger = logging.getLogger(__name__)
+
 
 class SessionManager:
     """Multi-engine session manager coordinating drivers, MCP tokens, approvals, billing, and SSE channels."""
@@ -98,7 +101,7 @@ class SessionManager:
         self._config_revisions: dict[str, int] = {}
         self._streams_stopped = asyncio.Event()
         self._patrol_task: asyncio.Task[None] | None = None
-        self._autonomous_turn_listener: Callable[[str, str], None] | None = None
+        self._activity_listener: Callable[[str, dict[str, Any]], None] | None = None
         self._mcp_token_registry: SessionTokenIssuer | None = None
         self._mcp_url_provider: Callable[[], str] | None = None
         self._ledger = Ledger(session_factory=self._db_session_factory())
@@ -140,8 +143,31 @@ class SessionManager:
         if self._wakeup_reconcile is not None and (queued.client_key or "").startswith(WAKEUP_CLIENT_KEY_PREFIX):
             self._wakeup_reconcile(session_id)
 
-    def set_autonomous_turn_listener(self, listener: Callable[[str, str], None] | None) -> None:
-        self._autonomous_turn_listener = listener
+    def set_activity_listener(self, listener: Callable[[str, dict[str, Any]], None] | None) -> None:
+        """订阅会话状态与待确认事项的变化，供项目事件流投影到侧栏。"""
+        self._activity_listener = listener
+
+    def notify_activity(self, session_id: str, *, status: SessionStatus | None = None, resumed: bool = False) -> None:
+        """广播会话的当前状态和待确认事项。resumed 表示引擎自行开始了新一轮（例如唤醒投递）。"""
+        listener = self._activity_listener
+        managed = self.sessions.get(session_id)
+        if listener is None or managed is None or not managed.project_name:
+            return
+        payload = {
+            "session_id": session_id,
+            "status": status or managed.status,
+            "attention": managed.attention(),
+            "resumed": resumed,
+        }
+        try:
+            listener(managed.project_name, payload)
+        except RuntimeError, ValueError, OSError, LookupError:
+            logger.warning("会话活动广播失败 session_id=%s", session_id, exc_info=True)
+
+    async def persist_status(self, session_id: str, status: SessionStatus, *, resumed: bool = False) -> None:
+        """持久化会话状态并广播；所有状态迁移都经过这里，侧栏才能在面板关闭时读到。"""
+        await self.meta_store.update_status(session_id, status)
+        self.notify_activity(session_id, status=status, resumed=resumed)
 
     def reset_streams(self) -> None:
         self._streams_stopped.clear()

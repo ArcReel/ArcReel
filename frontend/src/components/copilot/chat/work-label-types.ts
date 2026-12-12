@@ -41,6 +41,16 @@ export const SUMMARY_ENUM_KEYS = {
     select: "tool_summary_end_frame_action_select",
     remove: "tool_summary_end_frame_action_remove",
   },
+  generation_action: {
+    storyboard: "tool_summary_generation_action_storyboard",
+    asset: "tool_summary_generation_action_asset",
+    video: "tool_summary_generation_action_video",
+  },
+  generation_scope: {
+    single: "tool_summary_generation_scope_single",
+    batch: "tool_summary_generation_scope_batch",
+    export: "tool_summary_generation_scope_export",
+  },
 } as const;
 
 export type SummaryEnumGroup = keyof typeof SUMMARY_ENUM_KEYS;

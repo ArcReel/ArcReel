@@ -31,6 +31,57 @@ const SESSIONS = [
   { id: "s-done", title: "查看袖口细节", status: "completed" },
 ].map((session) => ({ ...session, project_name: "demo", created_at: FIXED_NOW, updated_at: FIXED_NOW }));
 
+const SESSIONS_PATH = "/api/v1/projects/demo/assistant/sessions";
+
+/** 会话正文：用户请求、一版计划、一个子智能体（过程与结论），最后一条助手回复。 */
+function runEntries() {
+  const at = (seq: number) => new Date(Date.parse(FIXED_NOW) + seq * 30_000).toISOString();
+  const raw: Record<string, unknown>[] = [
+    { type: "user", content: [{ type: "text", text: "补齐第 1 集分镜图，再检查人物造型是否一致。" }] },
+    { type: "assistant", message_id: "m-plan", content: [{ type: "tool_use", id: "plan-1", name: "TodoWrite", input: { todos: [
+      { content: "核对人物造型", activeForm: "正在核对人物造型", status: "in_progress" },
+      { content: "补齐缺失的分镜图", activeForm: "正在补齐缺失的分镜图", status: "pending" },
+    ] } }] },
+    { type: "tool_result", tool_use_id: "plan-1", content: "Todos have been modified successfully." },
+    { type: "assistant", message_id: "m-agent", content: [{ type: "tool_use", id: "agent-1", name: "Agent", input: { description: "核对第 1 集人物造型", prompt: "逐镜比对设定图" } }] },
+    { type: "assistant", message_id: "m-sub", parent_tool_use_id: "agent-1", content: [{ type: "text", text: "E1S03 的袖口颜色与设定图不一致。" }] },
+    { type: "tool_result", tool_use_id: "agent-1", content: "造型核对完成：E1S03 需要重新生成。" },
+    { type: "assistant", message_id: "m-reply", content: [{ type: "text", text: "造型核对完成，接下来生成 E1S03 的分镜图。" }] },
+  ];
+  return raw.map((entry, seq) => ({ seq, uuid: `run-${seq}`, timestamp: at(seq), ...entry }));
+}
+
+/** 运行中的会话直连常驻流（逐条回放正文再给开场帧），其余会话先冷读正文再从末条续读；approval 带一张父会话发起的生成审批。 */
+function sessionApi(id: string, entries: { seq: number }[], approval?: Record<string, unknown>): ApiOverrides {
+  const after = entries.length > 0 ? entries[entries.length - 1].seq : -1;
+  const frame = (event: string, data: unknown) => [`event: ${event}`, `data: ${JSON.stringify(data)}`, ""];
+  const tail = [
+    ...frame("draft", { session_id: id, draft: null, rev: 0 }),
+    ...frame("queue", { session_id: id, messages: [] }),
+    ...(approval ? frame("approval", { session_id: id, ...approval }) : []),
+    ...frame("status", { session_id: id, status: approval ? "running" : "idle" }),
+    "",
+  ];
+  const replay = entries.flatMap((entry) => [`id: ${entry.seq}`, ...frame("entry", entry)]);
+  return {
+    [`GET ${SESSIONS_PATH}/${id}`]: { status: 200, body: { session: SESSIONS.find((session) => session.id === id) } },
+    [`GET ${SESSIONS_PATH}/${id}/entries`]: {
+      status: 200,
+      body: { session_id: id, status: "idle", entries, draft: null, draft_rev: 0 },
+    },
+    [`GET ${SESSIONS_PATH}/${id}/entries/stream`]: { status: 200, body: ["retry: 30000", "", ...replay, ...tail].join("\n") },
+    [`GET ${SESSIONS_PATH}/${id}/entries/stream?after=${after}`]: { status: 200, body: ["retry: 30000", "", ...tail].join("\n") },
+  };
+}
+
+const APPROVAL = {
+  approval_id: "a1",
+  tool_name: "mcp__arcreel__generate_storyboards",
+  category: "generate",
+  tool_input: { script: "episode_1.json", segment_ids: ["E1S03", "E1S09"] },
+  estimate_request: { scope: "batch", action: "storyboard", episode_id: 1, unit_ids: ["E1S03", "E1S09"], force: true },
+};
+
 const API: ApiOverrides = {
   "GET /api/v1/projects/demo/pending-items": { status: 200, body: { pending_items: [
     { stage: "script", shot_number: null, reason: "missing_script", action: "write_script", target: { kind: "episode", episode_id: 2 } },
@@ -38,6 +89,9 @@ const API: ApiOverrides = {
   ] } },
   "GET /api/v1/projects/demo/events/stream": { status: 404, body: { detail: "页面级套件不回放事件流" } },
   "GET /api/v1/projects/demo/assistant/sessions": { status: 200, body: { sessions: SESSIONS } },
+  ...sessionApi("s-run", runEntries()),
+  ...sessionApi("s-err", []),
+  ...sessionApi("s-done", []),
   ...workspaceOverride(
     {
       episodes: Array.from({ length: EPISODE_COUNT }, (_, i) => ({
@@ -58,8 +112,14 @@ const API: ApiOverrides = {
 const shell = (page: Page) => page.getByTestId("studio-shell");
 const stage = (page: Page) => page.getByTestId("studio-stage");
 
-async function open(page: Page, api: { override(entries: ApiOverrides): void }, path: string, scheme: "light" | "dark") {
-  api.override(API);
+async function open(
+  page: Page,
+  api: { override(entries: ApiOverrides): void },
+  path: string,
+  scheme: "light" | "dark",
+  extra: ApiOverrides = {},
+) {
+  api.override({ ...API, ...extra });
   await page.emulateMedia({ colorScheme: scheme });
   await page.addInitScript((token) => localStorage.setItem("arcreel_auth_token", token), RECORDED_ACCESS_TOKEN);
   await page.goto(path);
@@ -295,4 +355,79 @@ test("下一步和剪辑缺口按稳定对象定位，返回恢复分集、选�
     await expect(page).toHaveURL((url) => url.pathname + url.search === origin);
     await expect(filter).toHaveValue("05");
   }
+});
+
+test.describe("Agent 面板", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("面板关闭时侧栏读出待确认，点会话行展开面板，关闭后焦点回到原行", { tag: TAGS }, async ({ page, api }) => {
+    await open(page, api, "/app/studio/demo/episodes/1/shots", "light", {
+      [`GET ${SESSIONS_PATH}`]: { status: 200, body: { sessions: SESSIONS.map((s) => (s.id === "s-run" ? { ...s, attention: "approval" } : s)) } },
+    });
+    const row = page.getByRole("button", { name: /^补齐第 1 集分镜图/ });
+    await expect(row).toHaveAttribute("data-session-state", "attention");
+    await expect(row).toContainText("等你确认");
+
+    const point = await expectHittable(page, row);
+    await page.mouse.click(point.x, point.y);
+    await expect(page).toHaveURL(/\/episodes\/1\/shots\?session=s-run$/);
+    const panel = page.getByTestId("studio-agent");
+    await expect(panel.getByRole("heading", { name: SESSIONS[0].title })).toBeFocused();
+    await expect(panel.getByTestId("agent-plan")).toHaveCount(1);
+
+    await page.keyboard.press("Tab");
+    await panel.getByRole("button", { name: "关闭 Agent 面板" }).click();
+    await expect(page).toHaveURL(/\/episodes\/1\/shots$/);
+    await expect(row).toBeFocused();
+  });
+
+  test("审批深链定位并聚焦父会话的审批卡，与付费按钮共用估算，删除的对象不能定位", { tag: TAGS }, async ({ page, api }) => {
+    const estimates: unknown[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/generation/estimate")) estimates.push(request.postDataJSON());
+    });
+    await open(page, api, "/app/studio/demo/episodes/1/shots?session=s-run&approval=a1", "light", {
+      ...sessionApi("s-run", runEntries(), APPROVAL),
+      "POST /api/v1/projects/demo/generation/estimate": {
+        status: 200,
+        body: { targets: [{ unit_id: "E1S03" }], skipped: [{ unit_id: "E1S09", reason: "shot_not_found" }], estimated_cost: null, unpriced_count: 1 },
+      },
+    });
+    const card = page.getByRole("region", { name: "待审批操作" });
+    await expect(card).toBeFocused();
+    await expect(card).toHaveAttribute("data-located", "true");
+    await expect(card.getByTestId("agent-approval-estimate")).toContainText("价格未知");
+    expect(estimates).toEqual([APPROVAL.estimate_request]);
+    await expect(card.getByRole("button", { name: /E1S09/ })).toHaveCount(0);
+    await expect(card.getByText("E1S09")).toBeVisible();
+
+    await card.getByRole("button", { name: "在画布中定位 E1S03" }).click();
+    await expect(page).toHaveURL(/\/episodes\/1\/shots\?shot=E1S03&session=s-run/);
+    await expect(stage(page).getByRole("button", { name: /E1S03/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("草稿首次输入冻结引用，换选中镜头后提示并可改绑；子会话只读进出不丢草稿", { tag: TAGS }, async ({ page, api }) => {
+    await open(page, api, "/app/studio/demo/episodes/1/shots?shot=E1S01&session=s-run", "dark");
+    const panel = page.getByTestId("studio-agent");
+    const input = panel.getByRole("combobox", { name: "Agent 输入" });
+    const ref = panel.getByTestId("studio-agent-draft-ref");
+    await expect(ref).toContainText("第 1 集 · 镜头 E1S01");
+    await input.click();
+    await page.keyboard.type("这一镜改成黄昏");
+
+    await stage(page).getByRole("button", { name: "E1S02" }).click();
+    await expect(page).toHaveURL(/shot=E1S02/);
+    await expect(ref).toContainText("仍发给 第 1 集 · 镜头 E1S01");
+    await ref.getByRole("button", { name: "改为当前 第 1 集 · 镜头 E1S02" }).click();
+    await expect(ref).toHaveText(/第 1 集 · 镜头 E1S02/);
+    await expect(ref).not.toContainText("仍发给");
+
+    await panel.getByRole("navigation", { name: "子智能体" }).getByRole("button", { name: "核对第 1 集人物造型" }).click();
+    await expect(panel.getByTestId("studio-agent-subagent")).toContainText("E1S03 的袖口颜色与设定图不一致。");
+    await expect(input).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(panel.getByTestId("studio-agent-subagent")).toHaveCount(0);
+    await expect(input).toHaveValue("这一镜改成黄昏");
+    await expect(page).toHaveURL(/session=s-run/);
+  });
 });
