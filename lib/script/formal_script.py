@@ -1,46 +1,13 @@
 """正式脚本的文件归属与内容修订。"""
 
-import hashlib
-import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from lib.episode.episode_paths import episode_script_filename
-from lib.infra.content_digest import canonical_json_digest
 from lib.infra.json_io import load_json_or_none
 from lib.infra.path_safety import try_safe_join
 from lib.project.project_manager import ProjectManager, find_episode
-
-
-def content_fingerprint_of_data(data: object) -> str:
-    """已解析 JSON 对象的指纹：规范化 dump（键序 / 空白重排不改指纹）的 sha256。
-
-    供调用方对已读入内存的对象直接取指纹（如迁移前 snapshot），不经二次磁盘读取——指纹须
-    对应调用方手里这份内容本身。与 ``content_fingerprint`` 的 JSON 分支同一套规范化逻辑，
-    仅入参从路径换成已解析对象，故对同一份内容两者取值相同。
-    """
-    return canonical_json_digest(data)
-
-
-def content_fingerprint(path: Path) -> str | None:
-    """脚本文件的内容指纹：合法 JSON 取规范化 dump 的 sha256（键序 / 空白重排不改指纹、语义变更才改），
-    非 JSON 退化为原始字节 sha256；文件不存在（FileNotFoundError）时 None。
-
-    只有文件不存在时返回 None，权限不足、目录占位、短暂 I/O 故障等其它 OSError 向上抛。
-
-    对已读入内存的对象取指纹（如迁移前 snapshot）用 ``content_fingerprint_of_data``，不要对同一
-    文件再调一次本函数——两次独立读取之间的并发写入会被此函数的第二次读取吞掉，见其 docstring。
-    """
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        return None
-    try:
-        parsed = json.loads(raw)
-    except ValueError, UnicodeDecodeError:
-        return hashlib.sha256(raw).hexdigest()
-    return content_fingerprint_of_data(parsed)
 
 
 def _bound_script_filename(project: Mapping[str, Any], episode: int) -> str | None:

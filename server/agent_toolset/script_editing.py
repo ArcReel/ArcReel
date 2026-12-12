@@ -15,7 +15,10 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
         lines = [
             f"✅ patch_episode_script 已原子提交；revision={result.revision}；"
             f"affected_ids={', '.join(result.affected_ids) or '无'}",
-            *(f"⚠️ {line}" for line in render_storyboard_mention_warnings(result.warnings, translate)),
+            *(
+                f"⚠️ {line}"
+                for line in render_storyboard_mention_warnings([w for w in result.warnings if "key" in w], translate)
+            ),
         ]
         if result.regeneration_required_ids:
             lines.append(
@@ -28,13 +31,14 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
     )
     return (
         f"patch_episode_script 失败: code={problem.code}, operation_index={problem.operation_index}, "
-        f"unit_id={problem.unit_id}, location={locations or None}, action={problem.action}"
+        f"unit_id={problem.unit_id}, location={locations or None}, action={problem.action}, revision={result.revision}"
     )
 
 
 def _patch_risk(request: PatchEpisodeScriptRequest) -> ToolRisk:
     return ToolRisk.highest(
-        ToolRisk.DESTRUCTIVE if item.op == "remove" else ToolRisk.EDIT for item in request.operations
+        ToolRisk.DESTRUCTIVE if item.op in {"remove", "undo", "restore", "undo_generation"} else ToolRisk.EDIT
+        for item in request.operations
     )
 
 
@@ -43,7 +47,7 @@ PATCH_EPISODE_SCRIPT = ToolDeclaration(
     risk=ToolRisk.DESTRUCTIVE,
     request_risk=_patch_risk,
     description=(
-        "按 base_revision（取自 get_episode_script）原子执行正式剧本操作（update / insert / move / remove / split；update 嵌套字段用点号路径）。"
+        "按 base_revision（取自 get_episode_script）原子执行正式剧本操作（update / insert / move / remove / split；undo、restore、undo_generation 须单独提交；update 嵌套字段用点号路径）。"
         "任一校验失败整批零写入并返回 problems（含 code、operation_index、location 与 action）；"
         "改了提示词的条目列在 regeneration_required_ids，remove 条目进回收站。"
     ),

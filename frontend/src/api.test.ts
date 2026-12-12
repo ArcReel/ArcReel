@@ -184,8 +184,8 @@ describe("API", () => {
         success: false,
         script: "episode_1.json",
         episode: 1,
-        before_revision: `sha256-v1:${"0".repeat(64)}`,
-        revision: `sha256-v1:${"0".repeat(64)}`,
+        before_revision: 1,
+        revision: 1,
         affected_ids: [],
         problems: [{
           code: "mixed_speech",
@@ -217,7 +217,7 @@ describe("API", () => {
           .mockResolvedValueOnce(mockResponse({ ok: false, status: 400, jsonData: { detail: projection } })),
       );
 
-      const editErr: ScriptEditCommandError = await API.updateScene("demo", "E1S01", "episode_1.json", { note: "keep" }).catch((e) => e);
+      const editErr: ScriptEditCommandError = await API.updateScene("demo", 1, "E1S01", "episode_1.json", { note: "keep" }).catch((e) => e);
       expect(editErr).toBeInstanceOf(ScriptEditCommandError);
       expect(editErr.result).toEqual(editResult);
 

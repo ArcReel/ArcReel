@@ -66,6 +66,10 @@ The workspace reads pending items through `GET /api/v1/projects/{name}/pending-i
 
 Both embedded and external MCP hosts read the project ledger with `get_project_content` and the formal script and its revision with `get_episode_script`. `patch_episode_script` commits changes atomically against that revision. Episode planning and timeline creation each check their own inputs.
 
+Each episode script has a monotonically increasing positive integer revision. Project routes use the prefix `/api/v1/projects/{name}`. `GET /scripts/{file}` returns the script and its `revision`. Pass the revision you read as `expected_revision` to `POST /script-edits`, or as `base_revision` to single-shot routes and MCP. The writer checks shot IDs and insertion points under the write lock. Omitting `after_id` or passing `null` inserts at the beginning. Edits to different shots can proceed concurrently. Reverting an edit still counts as a change. On conflict, HTTP returns 409 with `revision` and `changes` for review. The entire batch remains unapplied.
+
+`GET /scripts/{file}/history` and `get_episode_script(history=true)` list revisions. Supply `revision` to read a complete snapshot. Submit `undo`, `undo_generation` or `restore` alone, with the operation’s `revision` identifying the target. Restoring the entire script requires the latest revision as the base. Each episode retains its 200 most recent revisions, plus imported history, restored source revisions and revisions still referenced by running tasks.
+
 `workspace` and legacy `GET /api/v1/projects/{name}` share `RequestCoalescer` in the service layer to coalesce in-flight read requests: each key holds at most one running computation and one waiting slot, sharing unlocalized domain snapshots across concurrent callers and localizing at the HTTP boundary without caching results across requests.
 
 ### Edit units and navigation guard {#edit-unit-and-leave-guard}

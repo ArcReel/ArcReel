@@ -37,7 +37,7 @@ export interface UnitGeneratedAssets {
 export interface ReferenceVideoUnit {
   unit_id: string;
   text: string;
-  duration_seconds: number;
+  duration_seconds: number | null;
   note: string | null;
   generated_assets?: UnitGeneratedAssets;
   needs_replan?: boolean;

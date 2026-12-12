@@ -242,11 +242,15 @@ test("batch settlement sends a notification after task results fall off the rece
   await addCharacter(request, projectApi, "角色甲");
   await addCharacter(request, projectApi, "角色乙");
   const { script_file } = await post<{ script_file: string }>(request, `${projectApi}/episodes/1/blank-script`, {});
-  const { item } = await post<{ item: { segment_id: string } }>(request, `${projectApi}/script-items`, {
-    script_file, novel_text: "角色甲遇见角色乙。",
+  const { revision } = await (await request.get(`${projectApi}/scripts/episode_1.json`)).json() as { revision: number };
+  const { item, edit_result } = await post<{
+    edit_result: { revision: number };
+    item: { segment_id: string };
+  }>(request, `${projectApi}/script-items`, {
+    script_file, base_revision: revision, novel_text: "角色甲遇见角色乙。",
   });
   await expect(await request.patch(`${projectApi}/segments/${item.segment_id}`, {
-    data: { script_file, characters_in_segment: ["角色甲", "角色乙"] },
+    data: { script_file, base_revision: edit_result.revision, characters_in_segment: ["角色甲", "角色乙"] },
   })).toBeOK();
 
   await page.goto(`/app/projects/${project}/characters`);

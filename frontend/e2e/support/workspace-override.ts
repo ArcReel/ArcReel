@@ -28,7 +28,7 @@ export interface RecordedWorkspace {
 
 export interface RecordedScriptSnapshot {
   script: Record<string, unknown>;
-  revision: string;
+  revision: number;
 }
 
 const BASE_WORKSPACE = recorded<RecordedWorkspace>("project-demo-workspace.json");

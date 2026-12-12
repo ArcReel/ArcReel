@@ -179,9 +179,6 @@ function createNormalizer(dataDir: string): (value: unknown) => unknown {
     if (value && typeof value === "object") {
       return Object.fromEntries(
         Object.entries(value).map(([key, item]) => {
-          if (parentKey === undefined && key === "revision" && typeof item === "string" && item.startsWith("sha256-v1:")) {
-            return [key, "sha256-v1:<script-revision>"];
-          }
           const fixed = FIXED_VALUES.get(key);
           if (fixed !== undefined) return [key, fixed];
           if (SIZE_KEYS.has(key) && typeof item === "number" && item > 0) return [key, FIXED_SIZE];

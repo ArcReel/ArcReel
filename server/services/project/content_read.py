@@ -16,7 +16,8 @@ from lib.infra.schema_guards import is_str
 from lib.project.pending_items import PendingItem, PendingItemsReader
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import project_migration_failure
-from lib.script.script_batch_edit import script_revision
+from lib.project.revision_store import RevisionSummary
+from lib.script.script_history import read_history, script_revision
 from server.services.runtime import (
     CallerContext,
     NoArguments,
@@ -41,6 +42,8 @@ class ListProjectFilesRequest(BaseModel):
 class EpisodeScriptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    history: bool = False
+    revision: int | None = Field(default=None, ge=1, strict=True)
     script: str = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
 
 
@@ -58,7 +61,8 @@ class ProjectContent(BaseModel):
 
 
 class EpisodeScriptContent(BaseModel):
-    revision: str
+    history: tuple[RevisionSummary, ...] = ()
+    revision: int
     script_filename: str
     script: dict[str, Any]
 
@@ -264,8 +268,17 @@ async def get_episode_script(
         failure = await asyncio.to_thread(project_migration_failure, scope.project_name, services.projects)
         if failure is not None:
             return ToolOutcome(problem=migration_tool_problem(failure))
-        script = await asyncio.to_thread(services.projects.load_script_readonly, scope.project_name, filename)
-    except FileNotFoundError:
+
+        def read():
+            pm = services.projects
+            with pm.script_lock(scope.project_name, filename):
+                script = pm.load_script_readonly(scope.project_name, filename)
+                if request.value.history or request.value.revision is not None:
+                    return read_history(pm.get_project_path(scope.project_name), script, request.value.revision)
+                return script, ()
+
+        script, history = await asyncio.to_thread(read)
+    except FileNotFoundError, KeyError:
         return ToolOutcome(
             problem=ToolProblem(
                 "file_not_found",
@@ -277,7 +290,12 @@ async def get_episode_script(
     except Exception as exc:
         return ToolOutcome(problem=ToolProblem("internal_error", f"get_episode_script 失败: {exc}"))
     return ToolOutcome(
-        value=EpisodeScriptContent(revision=script_revision(script), script_filename=filename, script=script)
+        value=EpisodeScriptContent(
+            revision=request.value.revision or script_revision(script),
+            history=history if request.value.history else (),
+            script_filename=filename,
+            script=script,
+        )
     )
 
 

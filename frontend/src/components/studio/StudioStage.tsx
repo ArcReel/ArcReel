@@ -11,6 +11,7 @@ import { buildStudioPath, STUDIO_ASSET_TYPES, type StudioStage } from "./studio-
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
 import { StudioFailureCanvas } from "./StudioPendingItems";
 import { StudioTopBar } from "./StudioTopBar";
+import { ScriptEditor, ScriptInspector } from "./script/ScriptEditor";
 
 /**
  * 工作区：顶栏 + 中区（素材库 | 舞台 | 检查器）。宽度全部来自列宽方案，挂载内容不自行测量视口。
@@ -29,7 +30,7 @@ interface StageMount {
 }
 
 const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
-  script: { stage: () => <ScriptStage />, inspector: () => <PendingNote name="studio_inspector" /> },
+  script: { stage: () => <ScriptStage />, inspector: () => <ScriptInspector /> },
   assets: { stage: () => <AssetsStage />, inspector: () => <AssetInspector /> },
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector /> },
   edit: { stage: () => <EditStage />, inspector: () => <PendingNote name="studio_inspector" />, bin: () => <EditBin /> },
@@ -215,14 +216,13 @@ function ScriptStatus(result: EpisodeShots) {
 function ScriptStage() {
   const { t } = useTranslation("dashboard");
   const result = useEpisodeShots();
+  const { location } = useStudio();
   return (
     <>
       <StageHeader title={t("studio_stage_script")}>
         <ScriptStatus {...result} />
       </StageHeader>
-      <div className="p-4">
-        <PendingNote name="studio_stage_script" />
-      </div>
+      {location.episode !== null && <ScriptEditor key={JSON.stringify([location.project,location.episode])} episode={location.episode} status={result.status}/>}
     </>
   );
 }

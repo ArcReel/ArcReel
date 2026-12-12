@@ -146,10 +146,6 @@ class TestInvalidNarration:
         result = validate_script_structure(_narration([_segment(duration=0)]))
         assert not result.valid
 
-    def test_duration_above_range(self):
-        result = validate_script_structure(_narration([_segment(duration=61)]))
-        assert not result.valid
-
     def test_video_prompt_wrong_shape(self):
         seg = _segment()
         seg["video_prompt"] = 123
@@ -173,17 +169,12 @@ class TestInvalidNarration:
 
 
 class TestInvalidReferenceVideo:
-    def test_duration_out_of_structural_range_rejected(self):
-        result = validate_script_structure(_reference([_unit(duration=9999)]))
-        assert not result.valid
-        assert any("duration" in e.lower() for e in result.errors)
-
     def test_duration_independent_of_text_length(self):
         assert validate_script_structure(_reference([_unit(duration=12)])).valid
         assert validate_script_structure(_reference([_unit(text="一行", duration=12)])).valid
 
-    def test_empty_text_rejected_unless_replan_shell(self):
-        assert not validate_script_structure(_reference([_unit(text="", duration=8)])).valid
+    def test_empty_draft_and_replan_shell(self):
+        assert validate_script_structure(_reference([_unit(text="", duration=8)])).valid
         assert validate_script_structure(_reference([_unit(text="", duration=0, needs_replan=True)])).valid
 
     def test_legacy_shot_fields_rejected(self):

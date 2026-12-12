@@ -17,6 +17,7 @@ from lib.artifacts.artifact_manifest import (
 from lib.artifacts.artifact_provenance import build_episode_script_basis
 from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.project.project_manager import ProjectManager
+from lib.project.revision_store import RevisionStore
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
 from lib.script.script_batch_edit import (
@@ -253,7 +254,7 @@ def test_rejected_edit_does_not_persist_project_read_migration(
     script_path = project_dir / "scripts" / "episode_1.json"
     before_script = script_path.read_bytes()
     command = _command(pm, [{"op": "update", "id": "E1S01", "fields": {"note": "stale"}}])
-    command = command.model_copy(update={"expected_revision": "sha256-v1:" + "0" * 64})
+    command = command.model_copy(update={"expected_revision": 9999})
     events: list[tuple[str, str, tuple[str, ...]]] = []
     unregister = register_project_change_listener(lambda name, source, paths: events.append((name, source, paths)))
 
@@ -388,6 +389,8 @@ def test_manifest_write_failure_restores_script_and_project_bytes(
     project_path = project_dir / "project.json"
     before_script = script_path.read_bytes()
     before_project = project_path.read_bytes()
+    store = RevisionStore(project_dir, "script", "1")
+    history = store.history()
 
     result = service.execute(
         "demo",
@@ -398,6 +401,7 @@ def test_manifest_write_failure_restores_script_and_project_bytes(
     assert result.problems[0].code == "commit_failed"
     assert script_path.read_bytes() == before_script
     assert project_path.read_bytes() == before_project
+    assert store.history() == history
     assert not (project_dir / ".arcreel_artifacts.json").exists()
 
 
@@ -491,7 +495,7 @@ def test_corrupt_manifest_is_rejected_during_preflight_without_writes(
     assert (project_dir / ".arcreel_artifacts.json").read_text(encoding="utf-8") == "{broken"
 
 
-def test_remove_then_reinsert_same_id_preserves_anchor_media(
+def test_split_preserves_anchor_media(
     editor: tuple[ProjectManager, ScriptBatchEditor, Path],
 ) -> None:
     pm, service, project_dir = editor
@@ -512,8 +516,7 @@ def test_remove_then_reinsert_same_id_preserves_anchor_media(
         _command(
             pm,
             [
-                {"op": "remove", "id": "E1S01"},
-                {"op": "insert_after", "after_id": None, "item": replacement},
+                {"op": "split", "id": "E1S01", "parts": [replacement, _segment("new")]},
             ],
         ),
     )
@@ -572,33 +575,7 @@ def _reference_project(tmp_path: Path, *, sources: dict[str, str]) -> tuple[Proj
     return pm, ScriptBatchEditor(pm)
 
 
-def test_source_text_not_in_source_is_rejected_with_its_location(tmp_path: Path) -> None:
-    pm, service = _reference_project(tmp_path, sources={"episode_1.txt": "夜里，风吹过旷野。"})
-    script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-    before = script_path.read_bytes()
-
-    result = service.execute(
-        "demo",
-        _command(
-            pm,
-            [
-                {"op": "update", "id": "E1U1", "fields": {"note": "备注"}},
-                {"op": "update", "id": "E1U1", "fields": {"source_text": "夜里，风轻轻吹过旷野。"}},
-            ],
-        ),
-    )
-
-    assert result.success is False
-    problem = result.problems[0]
-    assert problem.code == "source_text_not_verbatim"
-    assert problem.operation_index == 1
-    assert problem.unit_id == "E1U1"
-    assert problem.locations[0].path == ("video_units", 0, "source_text")
-    assert problem.action == "fix_operation"
-    assert script_path.read_bytes() == before
-
-
-def test_source_text_from_another_episode_is_rejected(tmp_path: Path) -> None:
+def test_source_text_from_another_episode_warns_without_blocking(tmp_path: Path) -> None:
     pm, service = _reference_project(
         tmp_path,
         sources={
@@ -613,8 +590,9 @@ def test_source_text_from_another_episode_is_rejected(tmp_path: Path) -> None:
         _command(pm, [{"op": "update", "id": "E1U1", "fields": {"source_text": "天亮后，他进了城。"}}]),
     )
 
-    assert result.success is False
-    assert result.problems[0].code == "source_text_not_verbatim"
+    assert result.success
+    assert result.warnings[0]["code"] == "source_text_not_verbatim"
+    assert pm.load_script("demo", "episode_1.json")["video_units"][0]["source_text"] == "天亮后，他进了城。"
 
 
 _STORYBOARD_VISUAL = {
@@ -669,3 +647,33 @@ def test_later_operations_in_the_batch_address_the_issued_id(
         ("E1S02", "风吹过旷野。"),
         ("E1S03", "风吹过旷野。"),
     ]
+
+
+def test_undo_generation_keeps_interleaved_edits_and_rejects_partial_undo(editor):
+    pm, service, path = editor
+    store = RevisionStore(path, "script", "1")
+
+    def edit(item, text, group=None):
+        result = service.execute(
+            "demo", _command(pm, [{"op": "update", "id": item, "fields": {"novel_text": text}}]), generation_id=group
+        )
+        assert result.success
+        return result.revision
+
+    first = edit("E1S01", "初稿", "run")
+    edit("E1S02", "手改")
+    edit("E1S01", "续写", "run")
+    last = edit("E1S03", "结尾", "run")
+    undo = [{"op": "undo_generation", "revision": last}]
+    store.pin(first, "render")
+    assert service.execute("demo", _command(pm, undo)).success
+    saved = pm.load_script("demo", "episode_1.json")
+    assert [s["novel_text"] for s in saved["segments"]] == ["风吹过旷野。", "手改", "风吹过旷野。"]
+    assert store.read(first).task_ids == {"render"}
+    store.release(first, "render")
+    edit("E1S01", "开始", "retry")
+    latest = edit("E1S03", "结束", "retry")
+    current = edit("E1S01", "已改")
+    rejected = service.execute("demo", _command(pm, [{"op": "undo_generation", "revision": latest}]))
+    assert rejected.problems[0].code == "revision_conflict"
+    assert store.history()[-1].number == current

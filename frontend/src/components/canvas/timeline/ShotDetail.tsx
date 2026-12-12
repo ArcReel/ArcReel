@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useId, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Film, Flag, ImageIcon, MoreHorizontal, Timer } from "lucide-react";
 import { durationOutOfRangeReason, useModelCapabilities, type DurationOutOfRangeReason } from "@/hooks/useModelCapabilities";
@@ -442,9 +442,11 @@ export function ShotDetail({
   const charField = charactersFieldFor(contentMode);
 
   const source = useMemo(() => shotFieldsOf(segment, contentMode), [segment, contentMode]);
+  // 只保留开始编辑时的写入目标与修订。生成占用等状态仍在提交时检查。
+  const submit = useRef(onUpdatePrompt);
   const save = useCallback(
     async (value: ShotFields, saved: ShotFields) => {
-      if (!onUpdatePrompt) return;
+      if (!onUpdatePrompt || !submit.current) return;
       const patch = shotPatch(value, saved, charField);
       if (Object.keys(patch).length === 0) return;
       if (
@@ -453,7 +455,7 @@ export function ShotDetail({
       ) {
         throw new Error(t("duration_locked_generating"));
       }
-      const refreshed = await onUpdatePrompt(segmentId, patch);
+      const refreshed = await submit.current(segmentId, patch);
       if (!refreshed) throw new PartialSaveError(t("shot_saved_not_refreshed"), { saved: value });
     },
     [onUpdatePrompt, charField, generatingStoryboard, generatingVideo, projectName, segmentId, scriptFile, t],
@@ -467,6 +469,9 @@ export function ShotDetail({
     allowNavigation,
   });
   const { value: fields, setValue, dirty } = unit;
+  useLayoutEffect(() => {
+    if (!dirty) submit.current = onUpdatePrompt;
+  }, [dirty, onUpdatePrompt]);
   const saving = unit.status === "saving";
   const refreshPending = !shotFieldsEqual(source, unit.savedValue);
   const saveForPreview = unit.save;

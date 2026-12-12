@@ -108,11 +108,11 @@ class TestProjectManager:
         before_script = script_path.read_bytes() if script_path.exists() else None
         before_project = (project_dir / "project.json").read_bytes()
         invalid = _narration_script("E1S01")
-        invalid["segments"][0]["duration_seconds"] = 999
+        invalid["segments"][0]["duration_seconds"] = -1
 
         if write_mode == "locked":
             with pytest.raises(ScriptStructureValidationError), pm.locked_script("demo", "episode_1.json") as script:
-                script["segments"][0]["duration_seconds"] = 999
+                script["segments"][0]["duration_seconds"] = -1
         else:
             with pytest.raises(ScriptStructureValidationError):
                 pm.save_script("demo", invalid, "episode_1.json")
@@ -122,11 +122,11 @@ class TestProjectManager:
 
         if write_mode == "locked":
             with pm.locked_script("demo", "episode_1.json", validate=False) as script:
-                script["segments"][0]["duration_seconds"] = 999
+                script["segments"][0]["duration_seconds"] = -1
         else:
             pm.save_script("demo", invalid, "episode_1.json", validate=False)
 
-        assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == 999
+        assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == -1
 
     @pytest.mark.asyncio
     async def test_generate_overview_declares_project_overview_purpose(self, tmp_path, monkeypatch):

@@ -54,6 +54,7 @@ import type {
 import type {
   EpisodeScriptSnapshot,
   ScriptEditCommand,
+  ScriptRevision,
   SuccessResponse,
 } from "./types";
 
@@ -90,6 +91,26 @@ export const episodesApi = {
     });
   },
 
+  getScriptHistory(
+    projectName: string,
+    filename: string,
+    revision?: number,
+  ): Promise<EpisodeScriptSnapshot & { history: ScriptRevision[] }> {
+    const file = encodeURIComponent(stripScriptsPrefix(filename));
+    const query = revision ? `?revision=${revision}` : "";
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/scripts/${file}/history${query}`);
+  },
+
+  estimateScriptTiming(
+    projectName: string,
+    script: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<Record<string, number>> {
+    return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/script-timing`, {
+      method: "POST", body: JSON.stringify(script), signal,
+    });
+  },
+
   async editScriptBatch(
     projectName: string,
     command: ScriptEditCommand
@@ -102,6 +123,7 @@ export const episodesApi = {
 
   async updateScene(
     projectName: string,
+    baseRevision: number | null,
     sceneId: string,
     scriptFile: string,
     updates: Record<string, unknown>
@@ -110,7 +132,7 @@ export const episodesApi = {
       `/projects/${encodeURIComponent(projectName)}/script-scenes/${encodeURIComponent(sceneId)}`,
       {
         method: "PATCH",
-        body: JSON.stringify({ script_file: scriptFile, updates }),
+        body: JSON.stringify({ script_file: scriptFile, base_revision: baseRevision, updates }),
       }
     );
   },
@@ -288,6 +310,7 @@ export const episodesApi = {
 
   async updateShot(
     projectName: string,
+    baseRevision: number | null,
     shotId: string,
     scriptFile: string,
     updates: Record<string, unknown>
@@ -296,13 +319,14 @@ export const episodesApi = {
       `/projects/${encodeURIComponent(projectName)}/script-shots/${encodeURIComponent(shotId)}`,
       {
         method: "PATCH",
-        body: JSON.stringify({ script_file: scriptFile, updates }),
+        body: JSON.stringify({ script_file: scriptFile, base_revision: baseRevision, updates }),
       }
     );
   },
 
   async moveScriptItem(
     projectName: string,
+    baseRevision: number | null,
     scriptFile: string,
     itemId: string,
     afterId: string | null
@@ -311,13 +335,14 @@ export const episodesApi = {
       `/projects/${encodeURIComponent(projectName)}/script-items/${encodeURIComponent(itemId)}/move`,
       {
         method: "POST",
-        body: JSON.stringify({ script_file: scriptFile, after_id: afterId }),
+        body: JSON.stringify({ script_file: scriptFile, base_revision: baseRevision, after_id: afterId }),
       }
     );
   },
 
   async insertScriptItem(
     projectName: string,
+    baseRevision: number | null,
     scriptFile: string,
     options: { afterId?: string; novelText?: string } = {}
   ): Promise<SuccessResponse & { item: NarrationSegment | DramaScene | AdShot | null }> {
@@ -325,6 +350,7 @@ export const episodesApi = {
       method: "POST",
       body: JSON.stringify({
         script_file: scriptFile,
+        base_revision: baseRevision,
         ...(options.afterId !== undefined ? { after_id: options.afterId } : {}),
         ...(options.novelText !== undefined ? { novel_text: options.novelText } : {}),
       }),
@@ -339,11 +365,12 @@ export const episodesApi = {
 
   async removeScriptItem(
     projectName: string,
+    baseRevision: number | null,
     itemId: string,
     scriptFile: string
   ): Promise<SuccessResponse> {
     return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/script-items/${encodeURIComponent(itemId)}?script_file=${encodeURIComponent(scriptFile)}`,
+      `/projects/${encodeURIComponent(projectName)}/script-items/${encodeURIComponent(itemId)}?base_revision=${baseRevision}&script_file=${encodeURIComponent(scriptFile)}`,
       { method: "DELETE" }
     );
   },

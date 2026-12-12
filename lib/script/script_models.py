@@ -134,7 +134,7 @@ class NarrationSegment(BaseModel):
         return data
 
     segment_id: str = Field(description="分镜 ID，格式 E{集}S{序号} 或 E{集}S{序号}_{子序号}")
-    duration_seconds: int = Field(ge=1, le=60, description="分镜时长（秒）")
+    duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
     segment_break: bool = Field(default=False, description="是否为场景切换点")
     utterances: list[CharacterLine] = Field(default_factory=list, description="按顺序出现的角色台词")
     novel_text: str = Field(description="小说原文（必须原样保留，用于后期配音）")
@@ -203,7 +203,7 @@ class DramaScene(BaseModel):
         return data
 
     scene_id: str = Field(min_length=1, description="分镜 ID，格式 E{集}S{序号} 或 E{集}S{序号}_{子序号}")
-    duration_seconds: int = Field(default=8, ge=1, le=60, description="分镜时长（秒）")
+    duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
     segment_break: bool = Field(default=False, description="是否为场景切换点")
     characters_in_scene: list[str] = Field(description="出场角色名称列表")
     scenes: list[str] = Field(default_factory=list, description="出场场景名称列表")
@@ -263,7 +263,7 @@ class AdShot(BaseModel):
     section: str = Field(
         description="带货框架段落标签（如 hook/pain_point/product_reveal/selling_point/demo/trust/price_promo/cta）"
     )
-    duration_seconds: int = Field(ge=1, le=60, description="分镜时长（秒）")
+    duration_seconds: int | None = Field(default=None, strict=True, gt=0, description="按语速和动作估算的秒数，可暂缺")
     utterances: list[CharacterLine] = Field(default_factory=list, description="按顺序出现的角色台词")
     voiceover_text: str = Field(description="口播文案（必须完整可照稿配音，可为空字符串）")
     source_text: str = Field(default="", description="简报原文摘录，不参与发声")
@@ -389,11 +389,7 @@ class ReferenceVideoUnit(BaseModel):
 
     unit_id: str = Field(description="格式 E{集}U{序号}")
     text: str = Field(description="单元正文，可包含 @[商品]/@[角色]/@[场景]/@[道具] 引用；迁移问题壳可为空")
-    duration_seconds: int = Field(
-        ge=0,
-        le=REFERENCE_UNIT_DURATION_RANGE[1],
-        description="该单元时长（秒）",
-    )
+    duration_seconds: int | None = Field(default=None, strict=True, ge=0, description="按语速和动作估算的秒数，可暂缺")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注")
     generated_assets: SkipJsonSchema[GeneratedAssets] = Field(
         default_factory=GeneratedAssets, description="生成资源状态"
@@ -404,17 +400,9 @@ class ReferenceVideoUnit(BaseModel):
 
     @model_validator(mode="after")
     def _validate_replan_shell(self) -> ReferenceVideoUnit:
-        """全悬空迁移壳可为空且为 0 秒；其余单元仍须可执行。"""
-        if not self.text.strip():
-            if not self.needs_replan or self.duration_seconds != 0:
-                raise PydanticCustomError(
-                    "empty_video_unit_replan",
-                    "Value error, 空 video unit 仅允许 needs_replan=true 且 duration_seconds=0",
-                )
-        elif self.duration_seconds < REFERENCE_UNIT_DURATION_RANGE[0]:
-            raise PydanticCustomError(
-                "non_empty_video_unit_duration", "Value error, 非空 video unit 的 duration_seconds 必须为正整数"
-            )
+        """保留旧迁移空壳的零秒标记。撰稿时未知时长留空。"""
+        if self.duration_seconds == 0 and (self.text.strip() or not self.needs_replan):
+            raise ValueError("duration must be positive or null")
         return self
 
 

@@ -148,11 +148,11 @@ export function StudioCanvasRouter() {
     try {
       const mode = currentProjectData?.content_mode ?? "narration";
       if (mode === "ad") {
-        await API.updateShot(currentProjectName, segmentId, scriptFile ?? "", patch);
+        await API.updateShot(currentProjectName, activeEpisodeScript.revision, segmentId, scriptFile ?? "", patch);
       } else if (mode === "drama") {
-        await API.updateScene(currentProjectName, segmentId, scriptFile ?? "", patch);
+        await API.updateScene(currentProjectName, activeEpisodeScript.revision, segmentId, scriptFile ?? "", patch);
       } else {
-        await API.updateSegment(currentProjectName, segmentId, { script_file: scriptFile, ...patch });
+        await API.updateSegment(currentProjectName, segmentId, { script_file: scriptFile, base_revision: activeEpisodeScript.revision, ...patch });
       }
       return await refreshProject();
     } finally {
@@ -160,7 +160,7 @@ export function StudioCanvasRouter() {
       if (remaining) pending.set(target, remaining);
       else pending.delete(target);
     }
-  }, [currentProjectName, currentProjectData, refreshProject, t]);
+  }, [currentProjectName, currentProjectData, refreshProject, t, activeEpisodeScript.revision]);
 
   const handleMoveShot = useCallback(async (
     shotId: string,
@@ -171,13 +171,13 @@ export function StudioCanvasRouter() {
     const resolvedFile = scriptFile ?? Object.keys(currentScripts)[0];
     if (!resolvedFile) return false;
     try {
-      await API.moveScriptItem(currentProjectName, resolvedFile, shotId, afterId);
+      await API.moveScriptItem(currentProjectName, activeEpisodeScript.revision, resolvedFile, shotId, afterId);
       return await refreshAfterAction();
     } catch (err) {
       useAppStore.getState().pushToast(t("reorder_shot_failed", { message: errMsg(err) }), "error");
       return false;
     }
-  }, [currentProjectName, currentScripts, refreshAfterAction, t]);
+  }, [currentProjectName, currentScripts, refreshAfterAction, t, activeEpisodeScript.revision]);
 
   const refreshAfterStructureEdit = useCallback(async () => {
     if (!(await refreshProject())) {
@@ -194,28 +194,28 @@ export function StudioCanvasRouter() {
     const resolvedFile = scriptFile ?? Object.keys(currentScripts)[0];
     if (!resolvedFile) return false;
     try {
-      await API.insertScriptItem(currentProjectName, resolvedFile, { afterId: afterId ?? undefined, novelText });
+      await API.insertScriptItem(currentProjectName, activeEpisodeScript.revision, resolvedFile, { afterId: afterId ?? undefined, novelText });
     } catch (err) {
       useAppStore.getState().pushToast(t("shot_insert_failed", { message: errMsg(err) }), "error");
       return false;
     }
     await refreshAfterStructureEdit();
     return true;
-  }, [currentProjectName, currentScripts, refreshAfterStructureEdit, t]);
+  }, [currentProjectName, currentScripts, refreshAfterStructureEdit, t, activeEpisodeScript.revision]);
 
   const handleRemoveShot = useCallback(async (itemId: string, scriptFile?: string): Promise<boolean> => {
     if (!currentProjectName || !currentScripts) return false;
     const resolvedFile = scriptFile ?? Object.keys(currentScripts)[0];
     if (!resolvedFile) return false;
     try {
-      await API.removeScriptItem(currentProjectName, itemId, resolvedFile);
+      await API.removeScriptItem(currentProjectName, activeEpisodeScript.revision, itemId, resolvedFile);
     } catch (err) {
       useAppStore.getState().pushToast(t("shot_remove_failed", { message: errMsg(err) }), "error");
       return false;
     }
     await refreshAfterStructureEdit();
     return true;
-  }, [currentProjectName, currentScripts, refreshAfterStructureEdit, t]);
+  }, [currentProjectName, currentScripts, refreshAfterStructureEdit, t, activeEpisodeScript.revision]);
 
   const handleUpdateEpisodeTitle = useCallback(async (episode: number, title: string) => {
     if (!currentProjectName) return;

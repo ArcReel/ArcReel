@@ -54,21 +54,11 @@ class TestScriptModels:
         with pytest.raises(ValidationError):
             Utterance(kind="voiceover", speaker="王", text="画外音不该有说话人")
 
-    def test_duration_rejects_out_of_range(self):
-        """duration_seconds 拒绝范围外的值。"""
+    def test_duration_rejects_zero(self):
         with pytest.raises(ValidationError):
             NarrationSegment(
                 segment_id="E1S01",
                 duration_seconds=0,
-                novel_text="原文",
-                characters_in_segment=["姜月茴"],
-                image_prompt="场景",
-                video_prompt="转身",
-            )
-        with pytest.raises(ValidationError):
-            NarrationSegment(
-                segment_id="E1S01",
-                duration_seconds=61,
                 novel_text="原文",
                 characters_in_segment=["姜月茴"],
                 image_prompt="场景",

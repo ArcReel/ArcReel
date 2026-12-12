@@ -78,8 +78,10 @@ export interface ScriptEditResult {
   success: boolean;
   script: string;
   episode: number | null;
-  before_revision: string;
-  revision: string;
+  before_revision: number;
+  revision: number;
+  changes?: import("./types").ScriptRevision[];
+  warnings?: { code?: string; key?: string; unit_id?: string; name?: string }[];
   affected_ids: string[];
   problems: ScriptEditProblem[];
 }
@@ -237,7 +239,7 @@ export function isScriptEditResult(value: unknown): value is ScriptEditResult {
   return (
     result.success === false
     && typeof result.script === "string"
-    && typeof result.revision === "string"
+    && typeof result.revision === "number"
     && Array.isArray(result.problems)
     && result.problems.length > 0
   );

@@ -120,6 +120,7 @@ class TestProjectsRouter:
             patched = client.patch(
                 "/api/v1/projects/ready/segments/E1S01",
                 json={
+                    "base_revision": 1,
                     "script_file": "episode_1.json",
                     "novel_text": "风停了。",
                     "characters_in_segment": [" Bob ", f" {nfd_cafe} "],
@@ -140,7 +141,7 @@ class TestProjectsRouter:
 
             untouched = client.patch(
                 "/api/v1/projects/ready/segments/E1S01",
-                json={"script_file": "episode_1.json", "duration_seconds": 7},
+                json={"base_revision": 2, "script_file": "episode_1.json", "duration_seconds": 7},
             )
             assert untouched.status_code == 200
             seg2 = pm.load_script("ready", "episode_1.json")["segments"][0]
@@ -149,7 +150,7 @@ class TestProjectsRouter:
             assert seg2["scenes"] == ["Castle"]
             assert seg2["props"] == []
 
-    def test_update_scene_refs_ignores_source_text_and_overview_routes(self, tmp_path, monkeypatch):
+    def test_update_scene_refs_saves_source_text_and_overview_routes(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
         ready_dir = create_real_project(
             pm,
@@ -182,6 +183,7 @@ class TestProjectsRouter:
             patched = client.patch(
                 "/api/v1/projects/ready/script-scenes/E1S01",
                 json={
+                    "base_revision": 1,
                     "script_file": "episode_1.json",
                     "updates": {
                         "source_text": "改写的原文",
@@ -194,7 +196,7 @@ class TestProjectsRouter:
             )
             assert patched.status_code == 200
             scene = pm.load_script("ready", "episode_1.json")["scenes"][0]
-            assert (scene["source_text"], scene["note"]) == ("原文。", "备注")
+            assert (scene["source_text"], scene["note"]) == ("改写的原文", "备注")
             assert scene["characters_in_scene"] == ["Café"]
             assert scene["scenes"] == ["Castle"]
             assert scene["props"] == ["Map"]
@@ -244,14 +246,14 @@ class TestProjectsRouter:
         with build_projects_client(monkeypatch, pm) as client:
             resp_drama = client.patch(
                 "/api/v1/projects/ready/segments/E1S01",
-                json={"script_file": "drama.json", "duration_seconds": 7},
+                json={"base_revision": 1, "script_file": "drama.json", "duration_seconds": 7},
             )
             assert resp_drama.status_code == 400
             assert drama_path.read_text(encoding="utf-8") == drama_before
 
             resp_422 = client.patch(
                 "/api/v1/projects/ready/segments/E1S01",
-                json={"script_file": "episode_10.json", "duration_seconds": 7},
+                json={"base_revision": 1, "script_file": "episode_10.json", "duration_seconds": 7},
             )
             assert resp_422.status_code == 422
             assert resp_422.json()["detail"]["success"] is False
@@ -285,6 +287,7 @@ class TestProjectsRouter:
             ok = client.patch(
                 "/api/v1/projects/ready/script-scenes/E1S01",
                 json={
+                    "base_revision": 1,
                     "script_file": "episode_1.json",
                     "updates": {"utterances": mixed_utterances, "note": "保留历史媒体"},
                 },
@@ -295,6 +298,7 @@ class TestProjectsRouter:
             rejected = client.patch(
                 "/api/v1/projects/ready/script-scenes/E1S02",
                 json={
+                    "base_revision": 1,
                     "script_file": "episode_1.json",
                     "updates": {
                         "video_prompt": {
@@ -325,6 +329,7 @@ class TestProjectsRouter:
             patched = client.patch(
                 "/api/v1/projects/ad-ready/script-shots/E1S01",
                 json={
+                    "base_revision": 1,
                     "script_file": "episode_1.json",
                     "updates": {
                         "voiceover_text": "新口播",
@@ -350,6 +355,7 @@ class TestProjectsRouter:
             legacy_ok = client.patch(
                 "/api/v1/projects/ad-ready/script-shots/E1S02",
                 json={
+                    "base_revision": 1,
                     "script_file": "episode_1.json",
                     "updates": {
                         "voiceover_text": "口播 E1S02",
@@ -369,14 +375,14 @@ class TestProjectsRouter:
             assert (
                 client.patch(
                     "/api/v1/projects/ready/script-shots/001",
-                    json={"script_file": "episode_1.json", "updates": {"voiceover_text": "x"}},
+                    json={"base_revision": 1, "script_file": "episode_1.json", "updates": {"voiceover_text": "x"}},
                 ).status_code
                 == 400
             )
             assert (
                 client.patch(
                     "/api/v1/projects/ad-ready/script-shots/E1S99",
-                    json={"script_file": "episode_1.json", "updates": {"voiceover_text": "x"}},
+                    json={"base_revision": 1, "script_file": "episode_1.json", "updates": {"voiceover_text": "x"}},
                 ).status_code
                 == 404
             )
@@ -390,25 +396,25 @@ class TestProjectsRouter:
                 "patch",
                 "ready",
                 "/api/v1/projects/ready/script-scenes/001",
-                {"script_file": "episode_1.json", "updates": {}},
+                {"base_revision": 1, "script_file": "episode_1.json", "updates": {}},
             ),
             (
                 "patch",
                 "ad-ready",
                 "/api/v1/projects/ad-ready/script-shots/E1S01",
-                {"script_file": "episode_1.json", "updates": {}},
+                {"base_revision": 1, "script_file": "episode_1.json", "updates": {}},
             ),
             (
                 "post",
                 "ad-ready",
                 "/api/v1/projects/ad-ready/script-items/E1S01/move",
-                {"script_file": "episode_1.json", "after_id": None},
+                {"base_revision": 1, "script_file": "episode_1.json", "after_id": None},
             ),
             (
                 "patch",
                 "ready",
                 "/api/v1/projects/ready/segments/E1S01",
-                {"script_file": "episode_2.json"},
+                {"base_revision": 1, "script_file": "episode_2.json"},
             ),
             (
                 "patch",
@@ -420,12 +426,12 @@ class TestProjectsRouter:
                 "post",
                 "ad-ready",
                 "/api/v1/projects/ad-ready/script-items",
-                {"script_file": "episode_1.json", "after_id": "E1S01"},
+                {"base_revision": 1, "script_file": "episode_1.json", "after_id": "E1S01"},
             ),
             (
                 "delete",
                 "ad-ready",
-                "/api/v1/projects/ad-ready/script-items/E1S01?script_file=episode_1.json",
+                "/api/v1/projects/ad-ready/script-items/E1S01?script_file=episode_1.json&base_revision=1",
                 None,
             ),
         ],
@@ -503,7 +509,7 @@ class TestProjectsRouter:
             ),
         ],
     )
-    def test_three_storyboard_web_manual_edits_atomically_reject_mixed_speech_on_save(
+    def test_three_storyboard_web_manual_edits_warn_on_mixed_speech_and_register_speaker(
         self,
         tmp_path,
         monkeypatch,
@@ -516,20 +522,11 @@ class TestProjectsRouter:
     ):
         pm = ProjectManager(tmp_path)
         create_real_project(pm, project_name, content_mode=content_mode, scripts={script_file: script})
-        before = pm.load_script(project_name, script_file)
-
         with build_projects_client(monkeypatch, pm) as client:
-            response = client.patch(endpoint, json={"script_file": script_file, **request_body})
-
-        assert response.status_code == 409
-        detail = response.json()["detail"]
-        assert detail["success"] is False
-        problem = detail["problems"][0]
-        assert problem["code"] == "mixed_speech"
-        assert problem["operation_index"] == 0
-        assert problem["reason"] == "character_and_narrator_mixed"
-        assert problem["action"] == "replan_unit"
-        assert pm.load_script(project_name, script_file) == before
+            response = client.patch(endpoint, json={"base_revision": 1, "script_file": script_file, **request_body})
+        assert response.status_code == 200
+        assert "mixed_speech" in {w["code"] for w in response.json()["edit_result"]["warnings"]}
+        assert "Alice" in pm.load_project(project_name)["characters"]
 
 
 class TestScriptItemInsertAndRemove:
@@ -543,7 +540,7 @@ class TestScriptItemInsertAndRemove:
             blank = client.post(f"{base}/episodes/1/blank-script")
             assert blank.status_code == 200, blank.text
             filename = blank.json()["script_file"]
-            inserted = client.post(f"{base}/script-items", json={"script_file": filename})
+            inserted = client.post(f"{base}/script-items", json={"base_revision": 1, "script_file": filename})
             assert inserted.status_code == 200, inserted.text
             assert client.post(f"{base}/episodes/1/blank-script").status_code == 409
             saved = client.get(f"{base}/scripts/{filename}").json()
@@ -581,7 +578,7 @@ class TestScriptItemInsertAndRemove:
     ):
         pm, client = self._client(tmp_path, monkeypatch, content_mode)
         items_key, id_field, _content = _ITEM_SHAPES[content_mode]
-        body = {"script_file": "episode_1.json", "after_id": "E1S01"}
+        body = {"base_revision": 1, "script_file": "episode_1.json", "after_id": "E1S01"}
         if content_mode == "narration":
             body["novel_text"] = "风停了。"
 
@@ -611,7 +608,7 @@ class TestScriptItemInsertAndRemove:
         with client:
             response = client.post(
                 f"/api/v1/projects/demo/script-items/{item_id}/move",
-                json={"script_file": "episode_1.json", "after_id": after_id},
+                json={"base_revision": 1, "script_file": "episode_1.json", "after_id": after_id},
             )
 
         assert response.status_code == status
@@ -620,39 +617,30 @@ class TestScriptItemInsertAndRemove:
     @pytest.mark.parametrize(
         ("method", "endpoint", "body"),
         [
-            ("post", "/api/v1/projects/demo/script-items", {"script_file": "episode_1.json", "after_id": "E1S01"}),
-            ("delete", "/api/v1/projects/demo/script-items/E1S01?script_file=episode_1.json", None),
+            (
+                "post",
+                "/api/v1/projects/demo/script-items",
+                {"base_revision": 1, "script_file": "episode_1.json", "after_id": "E1S01"},
+            ),
+            ("delete", "/api/v1/projects/demo/script-items/E1S01?script_file=episode_1.json&base_revision=1", None),
         ],
     )
     def test_concurrent_write_returns_revision_conflict_instead_of_overwriting(
         self, tmp_path, monkeypatch, method: str, endpoint: str, body
     ):
-        """路由读到剧本之后、编辑提交之前，另一个写入方插入了同 id 分镜并改了相邻分镜。"""
-        pm, client = self._client(tmp_path, monkeypatch, "ad")
-        script_path = pm.get_project_path("demo") / "scripts" / "episode_1.json"
-        real_json_load = json.load
-
-        writes: list[str] = []
-
-        def load_then_concurrent_write(fp, *args, **kwargs):
-            data = real_json_load(fp, *args, **kwargs)
-            if str(getattr(fp, "name", "")) == str(script_path) and not writes:
-                writes.append(script_path.name)
-                with pm.locked_script("demo", "episode_1.json") as locked:
-                    locked["shots"][1]["voiceover_text"] = "并发写入。"
-                    locked["shots"].append({**deepcopy(locked["shots"][1]), "shot_id": "E1S03"})
-            return data
-
-        monkeypatch.setattr("lib.project.script_store.json.load", load_then_concurrent_write)
-
+        _, client = self._client(tmp_path, monkeypatch, "ad")
         with client:
+            changed = client.patch(
+                "/api/v1/projects/demo/script-shots/E1S01",
+                json={"base_revision": 1, "script_file": "episode_1.json", "updates": {"voiceover_text": "并发写入。"}},
+            )
+            assert changed.status_code == 200
             response = client.request(method.upper(), endpoint, json=body)
-
-        assert response.status_code == 409
-        assert response.json()["detail"]["problems"][0]["code"] == "revision_conflict"
-        shots = pm.load_script("demo", "episode_1.json")["shots"]
-        assert [shot["shot_id"] for shot in shots] == ["E1S01", "E1S02", "E1S03"]
-        assert shots[1]["voiceover_text"] == "并发写入。"
+            assert response.status_code == 409
+            assert response.json()["detail"]["problems"][0]["code"] == "revision_conflict"
+            current = client.get("/api/v1/projects/demo/scripts/episode_1.json").json()
+            assert current["revision"] == 2
+            assert current["script"]["shots"][0]["voiceover_text"] == "并发写入。"
 
     def test_reference_video_units_are_not_handled_by_storyboard_item_routes(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path)
@@ -669,9 +657,12 @@ class TestScriptItemInsertAndRemove:
 
         with build_projects_client(monkeypatch, pm) as client:
             inserted = client.post(
-                "/api/v1/projects/ready/script-items", json={"script_file": "episode_1.json", "after_id": "E1U1"}
+                "/api/v1/projects/ready/script-items",
+                json={"base_revision": 1, "script_file": "episode_1.json", "after_id": "E1U1"},
             )
-            removed = client.delete("/api/v1/projects/ready/script-items/E1U1?script_file=episode_1.json")
+            removed = client.delete(
+                "/api/v1/projects/ready/script-items/E1U1?script_file=episode_1.json&base_revision=1"
+            )
 
         assert inserted.status_code == 400
         assert removed.status_code == 400

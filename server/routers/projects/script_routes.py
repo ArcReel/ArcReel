@@ -17,16 +17,15 @@ from lib.infra.async_thread import (
 )
 from lib.infra.content_digest import file_identity, file_version
 from lib.infra.path_safety import safe_join
-from lib.project.asset_types import asset_name_comparison_key
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.script.blank_script import BlankScriptError, start_blank_script
-from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item_after, script_revision
+from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item, script_revision
 from lib.script.script_editor import resolve_items
+from lib.script.script_history import read_history
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers.episodes._script_edits import (
-    execute_current_script_edit,
     require_script_edit_result,
     script_batch_status,
 )
@@ -45,6 +44,7 @@ router = APIRouter()
 _STORYBOARD_ITEM_KINDS = frozenset({"segments", "scenes", "shots"})
 _SHOT_UPDATABLE_FIELDS = (
     "section",
+    "source_text",
     "voiceover_text",
     "utterances",
     "duration_seconds",
@@ -108,6 +108,54 @@ async def get_script(name: str, script_file: str, request: Request, _t: Translat
                 content=None, headers={"Cache-Control": "no-store", "X-ArcReel-Script-Version": "missing"}
             )
         raise NotFoundError("script_not_found", name=script_file) from exc
+
+
+@router.get("/projects/{name}/scripts/{script_file}/history")
+async def script_history(name: str, script_file: str, revision: int | None = Query(None, ge=1)):
+    def read():
+        pm = get_project_manager()
+        with pm.script_lock(name, script_file):
+            current = pm.load_script_readonly(name, script_file)
+            snapshot, history = read_history(pm.get_project_path(name), current, revision)
+            return {
+                "revision": revision or script_revision(current),
+                "script": snapshot,
+                "history": history if revision is None else (),
+            }
+
+    try:
+        return await asyncio.to_thread(read)
+    except (FileNotFoundError, KeyError) as exc:
+        raise NotFoundError("script_not_found", name=script_file) from exc
+
+
+@router.post("/projects/{name}/script-timing")
+async def script_timing(name: str, script: dict):
+    """草稿语速估算只读，不查询模型，也不替作者填写时长。"""
+    from math import ceil
+
+    from lib.speech.speech_composition import admit_script_unit
+    from lib.speech.speech_rate import estimate_spoken_seconds, project_speech_rate_override
+
+    def estimate():
+        project = get_project_manager().load_project(name)
+        items, key, kind = resolve_items(script)
+        rate = project_speech_rate_override(project)
+        return {
+            item[key]: ceil(
+                sum(
+                    estimate_spoken_seconds(line.text, project.get("source_language"), rate)
+                    for line in admit_script_unit(kind, item, ignore_marker=True).preparation.utterances
+                )
+            )
+            for item in items
+            if isinstance(item, dict) and isinstance(item.get(key), str)
+        }
+
+    try:
+        return await asyncio.to_thread(estimate)
+    except ValueError as exc:
+        raise UnprocessableError("script_validation_failed") from exc
 
 
 @router.post(
@@ -205,68 +253,6 @@ async def preview_script_item_prompts(
     }
 
 
-def _require_storyboard_items(script: dict, item_id: str | None) -> tuple[list, str, str]:
-    """返回分镜图生视频剧本的条目数组；形态不支持或给定 id 未命中时抛对应 API 错误。"""
-    items, id_field, kind = resolve_items(script)
-    if kind not in _STORYBOARD_ITEM_KINDS:
-        raise BadRequestError("storyboard_script_required")
-    if item_id is not None and not any(isinstance(item, dict) and item.get(id_field) == item_id for item in items):
-        raise NotFoundError("script_item_not_found", id=item_id)
-    return items, id_field, kind
-
-
-@router.post(
-    "/projects/{name}/script-items",
-    dependencies=[Depends(require_project_migration_ok)],
-)
-async def insert_script_item(
-    name: str,
-    req: InsertScriptItemRequest,
-    _t: Translator,
-    make_script_batch_editor: ScriptBatchEditorFactoryDep,
-):
-    """新增一条待编写分镜，按当前剧本 revision 执行 ``insert_after``；新分镜的编号由服务端另发，取本集从没用过的号。"""
-    try:
-
-        def _sync():
-            manager = get_project_manager()
-            current = manager.load_script(name, req.script_file)
-            items, id_field, kind = _require_storyboard_items(current, req.after_id)
-            last_id = next(
-                (item.get(id_field) for item in reversed(items) if isinstance(item, dict)),
-                None,
-            )
-            after_id = req.after_id if req.after_id is not None else last_id
-            item = blank_item_after(current, after_id)
-            if kind == "segments":
-                if req.novel_text is None or not req.novel_text.strip():
-                    raise UnprocessableError("narration_segment_text_required")
-                item["novel_text"] = req.novel_text
-            with project_change_source("webui"):
-                result = execute_current_script_edit(
-                    manager,
-                    name,
-                    req.script_file,
-                    [{"op": "insert_after", "after_id": after_id, "item": item}],
-                    editor=make_script_batch_editor(manager),
-                    current_script=current,
-                )
-            require_script_edit_result(result, operation_not_found=True)
-            saved_items, _id_field, _kind = resolve_items(manager.load_script(name, req.script_file))
-            inserted_id = result.affected_ids[0] if result.affected_ids else None
-            inserted = next(
-                (entry for entry in saved_items if isinstance(entry, dict) and entry.get(id_field) == inserted_id),
-                None,
-            )
-            return {"success": True, "item": inserted, "edit_result": result.model_dump(mode="json")}
-
-        return await run_sync_transaction(_sync)
-    except FileNotFoundError as exc:
-        raise NotFoundError("script_not_found", name=req.script_file) from exc
-    except ValueError as exc:
-        raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-
-
 @router.post(
     "/projects/{name}/episodes/{episode}/blank-script",
     dependencies=[Depends(require_project_migration_ok)],
@@ -289,289 +275,152 @@ async def start_episode_blank_script(name: str, episode: int):
     return {"success": True, "script_file": script_file}
 
 
-@router.delete(
-    "/projects/{name}/script-items/{item_id}",
-    dependencies=[Depends(require_project_migration_ok)],
-)
+def _edit_item(
+    name: str,
+    filename: str,
+    base: int,
+    operation: dict,
+    factory: Callable[[Any], ScriptBatchEditor],
+    response_key: str | None = None,
+    kind: str | None = None,
+):
+    """单镜路由只转换旧的字段形状。基线和锚点由批量编辑器在锁内核对。"""
+    manager = get_project_manager()
+    try:
+        current = manager.load_script_readonly(name, filename)
+        _, key, actual = resolve_items(current)
+        if actual not in _STORYBOARD_ITEM_KINDS or (kind and actual != kind):
+            raise BadRequestError("storyboard_script_required")
+        if operation["op"] == "insert":
+            item = blank_item(actual)
+            if actual == "segments":
+                item["novel_text"] = operation.pop("novel_text") or ""
+            else:
+                operation.pop("novel_text")
+            operation["item"] = item
+        command = ScriptBatchEditCommand.model_validate(
+            {"script": filename, "expected_revision": base, "operations": [operation]}
+        )
+        with project_change_source("webui"):
+            result = factory(manager).execute(name, command)
+        require_script_edit_result(
+            result, operation_not_found=not (operation["op"] == "move" and operation["id"] == operation["after_id"])
+        )
+        response = {"success": True, "edit_result": result.model_dump(mode="json")}
+        if response_key:
+            response[response_key] = next(
+                (row for row in result.committed_items if row[key] == result.affected_ids[0]), None
+            )
+        return response
+    except FileNotFoundError as exc:
+        raise NotFoundError("script_not_found", name=filename) from exc
+    except ValueError as exc:
+        raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
+
+
+@router.post("/projects/{name}/script-items", dependencies=[Depends(require_project_migration_ok)])
+async def insert_script_item(
+    name: str, req: InsertScriptItemRequest, make_script_batch_editor: ScriptBatchEditorFactoryDep
+):
+    return await run_sync_transaction(
+        _edit_item,
+        name,
+        req.script_file,
+        req.base_revision,
+        {"op": "insert", "after_id": req.after_id, "novel_text": req.novel_text},
+        make_script_batch_editor,
+        "item",
+    )
+
+
+@router.delete("/projects/{name}/script-items/{item_id}", dependencies=[Depends(require_project_migration_ok)])
 async def remove_script_item(
     name: str,
     item_id: str,
-    _t: Translator,
     make_script_batch_editor: ScriptBatchEditorFactoryDep,
-    script_file: str = Query(..., description="剧本文件名"),
+    script_file: str,
+    base_revision: int = Query(ge=1),
 ):
-    """移除分镜 ``item_id``，按当前剧本 revision 执行 ``remove``；其产物随分镜一并移除。"""
-    try:
-
-        def _sync():
-            manager = get_project_manager()
-            current = manager.load_script(name, script_file)
-            _require_storyboard_items(current, item_id)
-            with project_change_source("webui"):
-                result = execute_current_script_edit(
-                    manager,
-                    name,
-                    script_file,
-                    [{"op": "remove", "id": item_id}],
-                    editor=make_script_batch_editor(manager),
-                    current_script=current,
-                )
-            require_script_edit_result(result, operation_not_found=True)
-            return {"success": True, "edit_result": result.model_dump(mode="json")}
-
-        return await run_sync_transaction(_sync)
-    except FileNotFoundError as exc:
-        raise NotFoundError("script_not_found", name=script_file) from exc
-    except ValueError as exc:
-        raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
+    return await run_sync_transaction(
+        _edit_item, name, script_file, base_revision, {"op": "remove", "id": item_id}, make_script_batch_editor
+    )
 
 
-@router.post(
-    "/projects/{name}/script-items/{item_id}/move",
-    dependencies=[Depends(require_project_migration_ok)],
-)
+@router.post("/projects/{name}/script-items/{item_id}/move", dependencies=[Depends(require_project_migration_ok)])
 async def move_script_item(
-    name: str,
-    item_id: str,
-    req: MoveScriptItemRequest,
-    _t: Translator,
-    make_script_batch_editor: ScriptBatchEditorFactoryDep,
+    name: str, item_id: str, req: MoveScriptItemRequest, make_script_batch_editor: ScriptBatchEditorFactoryDep
 ):
-    """把分镜 ``item_id`` 移到 ``after_id`` 之后，按当前剧本 revision 执行 ``move_after``；分镜连同产物一起移动。"""
-    try:
-
-        def _sync():
-            manager = get_project_manager()
-            current = manager.load_script(name, req.script_file)
-            _require_storyboard_items(current, item_id)
-            _require_storyboard_items(current, req.after_id)
-            with project_change_source("webui"):
-                result = execute_current_script_edit(
-                    manager,
-                    name,
-                    req.script_file,
-                    [{"op": "move_after", "id": item_id, "after_id": req.after_id}],
-                    editor=make_script_batch_editor(manager),
-                    current_script=current,
-                )
-            require_script_edit_result(result)
-            return {"success": True, "edit_result": result.model_dump(mode="json")}
-
-        return await run_sync_transaction(_sync)
-    except FileNotFoundError as exc:
-        raise NotFoundError("script_not_found", name=req.script_file) from exc
-    except ValueError as exc:
-        raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
+    return await run_sync_transaction(
+        _edit_item,
+        name,
+        req.script_file,
+        req.base_revision,
+        {"op": "move", "id": item_id, "after_id": req.after_id},
+        make_script_batch_editor,
+    )
 
 
 @router.patch("/projects/{name}/script-scenes/{scene_id}", dependencies=[Depends(require_project_migration_ok)])
 async def update_scene(
-    name: str,
-    scene_id: str,
-    req: UpdateSceneRequest,
-    _t: Translator,
-    make_script_batch_editor: ScriptBatchEditorFactoryDep,
+    name: str, scene_id: str, req: UpdateSceneRequest, make_script_batch_editor: ScriptBatchEditorFactoryDep
 ):
-    """更新剧情演绎剧本中的单个分镜（按 scene_id 定位）。
-
-    路径与项目场景资产 CRUD（``/projects/{name}/scenes/{entry_name}``）做明确区分，
-    避免 FastAPI 按注册顺序优先匹配本端点导致 SceneCard 保存请求被截获、Pydantic
-    必填字段校验返回双 "Field required"。
-    """
-    try:
-
-        def _sync():
-            manager = get_project_manager()
-            current = manager.load_script(name, req.script_file)
-            scenes = current.get("scenes")
-            if not isinstance(scenes, list) or not any(
-                isinstance(scene, dict) and scene.get("scene_id") == scene_id for scene in scenes
-            ):
-                raise HTTPException(status_code=404, detail=_t("scene_not_found", id=scene_id))
-            allowed = {
-                "duration_seconds",
-                "image_prompt",
-                "video_prompt",
-                "characters_in_scene",
-                "scenes",
-                "props",
-                "segment_break",
-                "utterances",
-                "note",
-            }
-            fields: dict[str, Any] = {}
-            for key, raw_value in req.updates.items():
-                if key not in allowed or (raw_value is None and key != "note"):
-                    continue
-                value = raw_value
-                if key in {"characters_in_scene", "scenes", "props"} and isinstance(value, list):
-                    value = [asset_name_comparison_key(entry) if isinstance(entry, str) else entry for entry in value]
-                fields[key] = value
-            if not fields:
-                matched = next(scene for scene in scenes if scene.get("scene_id") == scene_id)
-                return {"success": True, "scene": matched}
-            with project_change_source("webui"):
-                result = execute_current_script_edit(
-                    manager,
-                    name,
-                    req.script_file,
-                    [{"op": "update", "id": scene_id, "fields": fields}],
-                    editor=make_script_batch_editor(manager),
-                )
-            require_script_edit_result(
-                result,
-                operation_not_found=True,
-            )
-            saved = manager.load_script(name, req.script_file)
-            matched = next(scene for scene in saved["scenes"] if scene.get("scene_id") == scene_id)
-            return {"success": True, "scene": matched, "edit_result": result.model_dump(mode="json")}
-
-        return await run_sync_transaction(_sync)
-    except FileNotFoundError as exc:
-        raise NotFoundError("script_not_found", name=req.script_file) from exc
-    except ValueError as exc:
-        raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
-
-
-def _require_ad_script(script: dict, _t: Translator) -> list[dict]:
-    """断言剧本是 ad 形状（content_mode=ad 且含 shots 键），返回 shots 列表。
-
-    与 update_segment 的 narration 守卫同模式：其他模式的脚本即使残留 shots 键也拒绝，
-    避免被当 ad 改写。
-    """
-    if script.get("content_mode") != "ad" or "shots" not in script:
-        raise HTTPException(status_code=400, detail=_t("ad_mode_required"))
-    shots = script.get("shots")
-    if not isinstance(shots, list):
-        raise ValueError("ad script field 'shots' must be a list")
-    if not all(isinstance(s, dict) for s in shots):
-        raise ValueError("ad script field 'shots' contains non-object elements")
-    if not all(isinstance(s.get("shot_id"), str) and s["shot_id"] for s in shots):
-        raise ValueError("ad script field 'shots' contains elements missing valid 'shot_id'")
-    shot_ids = [s["shot_id"] for s in shots]
-    if len(set(shot_ids)) != len(shot_ids):
-        raise ValueError("ad script field 'shots' contains duplicate 'shot_id' values")
-    return shots
+    allowed = {
+        "duration_seconds",
+        "image_prompt",
+        "video_prompt",
+        "characters_in_scene",
+        "scenes",
+        "props",
+        "segment_break",
+        "utterances",
+        "note",
+        "source_text",
+        "scene_description",
+    }
+    return await run_sync_transaction(
+        _edit_item,
+        name,
+        req.script_file,
+        req.base_revision,
+        {"op": "update", "id": scene_id, "fields": {k: v for k, v in req.updates.items() if k in allowed}},
+        make_script_batch_editor,
+        "scene",
+        "scenes",
+    )
 
 
 @router.patch("/projects/{name}/script-shots/{shot_id}", dependencies=[Depends(require_project_migration_ok)])
 async def update_shot(
-    name: str,
-    shot_id: str,
-    req: UpdateShotRequest,
-    _t: Translator,
-    make_script_batch_editor: ScriptBatchEditorFactoryDep,
+    name: str, shot_id: str, req: UpdateShotRequest, make_script_batch_editor: ScriptBatchEditorFactoryDep
 ):
-    """更新广告/短片剧本中的单个分镜（按 shot_id 定位）。
-
-    路径风格与 ``script-scenes`` 对齐；口播文案 / section / 时长 / 引用列表等
-    白名单字段可改，结构合法性由写盘统一入口的「不更坏」校验兜底。
-    """
-    try:
-
-        def _sync():
-            manager = get_project_manager()
-            current = manager.load_script(name, req.script_file)
-            shots = _require_ad_script(current, _t)
-            matched = next((shot for shot in shots if shot.get("shot_id") == shot_id), None)
-            if matched is None:
-                raise HTTPException(status_code=404, detail=_t("shot_not_found", id=shot_id))
-            fields = {
-                key: value
-                for key, value in req.updates.items()
-                if key in _SHOT_UPDATABLE_FIELDS and (value is not None or key == "note")
-            }
-            if not fields:
-                return {"success": True, "shot": matched}
-            with project_change_source("webui"):
-                result = execute_current_script_edit(
-                    manager,
-                    name,
-                    req.script_file,
-                    [{"op": "update", "id": shot_id, "fields": fields}],
-                    editor=make_script_batch_editor(manager),
-                )
-            require_script_edit_result(
-                result,
-                operation_not_found=True,
-            )
-            saved = manager.load_script(name, req.script_file)
-            matched = next(shot for shot in saved["shots"] if shot.get("shot_id") == shot_id)
-            return {"success": True, "shot": matched, "edit_result": result.model_dump(mode="json")}
-
-        return await run_sync_transaction(_sync)
-    except FileNotFoundError as exc:
-        raise NotFoundError("script_not_found", name=req.script_file) from exc
-    except ValueError as exc:
-        raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
+    return await run_sync_transaction(
+        _edit_item,
+        name,
+        req.script_file,
+        req.base_revision,
+        {
+            "op": "update",
+            "id": shot_id,
+            "fields": {k: v for k, v in req.updates.items() if k in _SHOT_UPDATABLE_FIELDS},
+        },
+        make_script_batch_editor,
+        "shot",
+        "shots",
+    )
 
 
 @router.patch("/projects/{name}/segments/{segment_id}", dependencies=[Depends(require_project_migration_ok)])
 async def update_segment(
-    name: str,
-    segment_id: str,
-    req: UpdateSegmentRequest,
-    _t: Translator,
-    make_script_batch_editor: ScriptBatchEditorFactoryDep,
+    name: str, segment_id: str, req: UpdateSegmentRequest, make_script_batch_editor: ScriptBatchEditorFactoryDep
 ):
-    """更新旁白/解说分镜"""
-    try:
-
-        def _sync():
-            manager = get_project_manager()
-            current = manager.load_script(name, req.script_file)
-            if current.get("content_mode") != "narration" or "segments" not in current:
-                raise HTTPException(status_code=400, detail=_t("narration_mode_required"))
-            segments = current.get("segments")
-            if not isinstance(segments, list):
-                raise ValueError("narration script field 'segments' must be a list")
-            matched = next(
-                (
-                    segment
-                    for segment in segments
-                    if isinstance(segment, dict) and segment.get("segment_id") == segment_id
-                ),
-                None,
-            )
-            if matched is None:
-                raise HTTPException(status_code=404, detail=_t("segment_not_found", id=segment_id))
-            fields: dict[str, Any] = {}
-            for field in (
-                "duration_seconds",
-                "segment_break",
-                "novel_text",
-                "utterances",
-                "image_prompt",
-                "video_prompt",
-            ):
-                value = getattr(req, field)
-                if value is not None:
-                    fields[field] = value
-            if "note" in req.model_fields_set:
-                fields["note"] = req.note
-            for field in ("characters_in_segment", "scenes", "props"):
-                if field in req.model_fields_set:
-                    fields[field] = [asset_name_comparison_key(value) for value in (getattr(req, field) or [])]
-            if not fields:
-                return {"success": True, "segment": matched}
-            with project_change_source("webui"):
-                result = execute_current_script_edit(
-                    manager,
-                    name,
-                    req.script_file,
-                    [{"op": "update", "id": segment_id, "fields": fields}],
-                    editor=make_script_batch_editor(manager),
-                )
-            require_script_edit_result(
-                result,
-                operation_not_found=True,
-            )
-            saved = manager.load_script(name, req.script_file)
-            matched = next(segment for segment in saved["segments"] if segment.get("segment_id") == segment_id)
-            return {"success": True, "segment": matched, "edit_result": result.model_dump(mode="json")}
-
-        return await run_sync_transaction(_sync)
-    except FileNotFoundError as exc:
-        raise NotFoundError("script_not_found", name=req.script_file) from exc
-    except ValueError as exc:
-        raise UnprocessableError("script_validation_failed").with_diagnostic(str(exc)) from exc
+    fields = req.model_dump(exclude_unset=True, exclude={"script_file", "base_revision"})
+    return await run_sync_transaction(
+        _edit_item,
+        name,
+        req.script_file,
+        req.base_revision,
+        {"op": "update", "id": segment_id, "fields": fields},
+        make_script_batch_editor,
+        "segment",
+        "segments",
+    )

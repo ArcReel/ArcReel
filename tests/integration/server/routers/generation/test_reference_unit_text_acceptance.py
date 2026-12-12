@@ -77,7 +77,7 @@ class _Acceptance:
     def patch_body_over_rest(self, text: str, unit_id: str = _UNIT_ID) -> dict[str, Any]:
         resp = self.client.patch(
             f"/api/v1/projects/demo/reference-videos/episodes/1/units/{unit_id}",
-            json={"prompt": text},
+            json={"base_revision": script_revision(self.script_on_disk()), "prompt": text},
         )
         assert resp.status_code == 200, resp.text
         return resp.json()["unit"]

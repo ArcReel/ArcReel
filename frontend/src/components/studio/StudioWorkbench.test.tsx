@@ -89,7 +89,7 @@ it("脚本和分镜阶段都能看到本集加载失败，重试读取绑定文�
       episode: 1, title: "开篇", content_mode: "narration", novel: { title: "故事", chapter: "1" },
       segments: [makeNarrationSegment()],
     },
-    revision: "r1",
+    revision: 1,
   });
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   expect(stage).toHaveTextContent("正在加载本集脚本");

@@ -357,7 +357,7 @@ function renderAt(path: string) {
   if (file && state.currentScripts[file] && state.activeEpisodeScript.status === "idle") {
     useProjectsStore.setState({
       activeEpisodeScript: { ...state.activeEpisodeScript, projectName: state.currentProjectName,
-        episode, scriptFile: file, status: "ready" },
+        episode, scriptFile: file, status: "ready", revision: 7 },
     });
   }
   const { hook } = memoryLocation({ path });
@@ -1076,6 +1076,7 @@ describe("StudioCanvasRouter", () => {
     fireEvent.click(screen.getByText("update-prompt"));
     await waitFor(() => {
       expect(API.updateSegment).toHaveBeenCalledWith("demo", "SEG-1", {
+        base_revision: 7,
         script_file: "episode_1.json",
         image_prompt: "new prompt",
       });
@@ -1215,7 +1216,7 @@ describe("StudioCanvasRouter", () => {
 
     fireEvent.click(screen.getByText("update-prompt"));
     await waitFor(() => {
-      expect(updateShotSpy).toHaveBeenCalledWith("demo", "SEG-1", "episode_1.json", {
+      expect(updateShotSpy).toHaveBeenCalledWith("demo", 7, "SEG-1", "episode_1.json", {
         image_prompt: "new prompt",
       });
     });
@@ -1248,7 +1249,7 @@ describe("StudioCanvasRouter", () => {
 
     fireEvent.click(screen.getByText("move-shot-later"));
     await waitFor(() => {
-      expect(moveSpy).toHaveBeenCalledWith("demo", "episode_1.json", "SEG-1", "SEG-2");
+      expect(moveSpy).toHaveBeenCalledWith("demo", 7, "episode_1.json", "SEG-1", "SEG-2");
     });
     await waitFor(() => {
       expect(screen.getByText("move-shot-later")).toHaveAttribute("data-move-result", "true");

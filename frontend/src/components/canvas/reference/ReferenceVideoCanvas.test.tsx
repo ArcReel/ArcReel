@@ -197,7 +197,7 @@ describe("ReferenceVideoCanvas", () => {
   });
 
   it("removes the selected unit only after the danger confirmation", async () => {
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [mkUnit("E1U1"), mkUnit("E1U2")], unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValueOnce({ revision: 3, units: [mkUnit("E1U1"), mkUnit("E1U2")], unit_capabilities: {} }).mockResolvedValue({ revision: 4, units: [mkUnit("E1U2")], unit_capabilities: {} });
     const deleteSpy = vi.spyOn(API, "deleteReferenceVideoUnit").mockResolvedValue(undefined);
     render(<ReferenceVideoCanvas {...BOARD} projectName="proj" episode={1} />);
     await screen.findByTestId("unit-row-E1U1");
@@ -209,14 +209,14 @@ describe("ReferenceVideoCanvas", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: /^(Move to project trash|移入项目回收站)$/ }));
 
-    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("proj", 1, "E1U1"));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("proj", 1, "E1U1", 3));
     await waitFor(() => expect(screen.queryByTestId("unit-row-E1U1")).not.toBeInTheDocument());
     expect(screen.getByTestId("unit-row-E1U2")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   it("asks about unsaved edits only once the removal is confirmed, so cancelling the removal keeps them", async () => {
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [mkUnit("E1U1"), mkUnit("E1U2")], unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [mkUnit("E1U1"), mkUnit("E1U2")], unit_capabilities: {} });
     const deleteSpy = vi.spyOn(API, "deleteReferenceVideoUnit").mockResolvedValue(undefined);
     const discard = vi.fn();
     function DirtyUnit() {
@@ -239,7 +239,7 @@ describe("ReferenceVideoCanvas", () => {
     fireEvent.click(within(await removal()).getByRole("button", { name: /^(Move to project trash|移入项目回收站)$/ }));
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "有未保存的修改" })).getByRole("button", { name: "放弃修改" }));
 
-    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("proj", 1, "E1U1"));
+    await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("proj", 1, "E1U1", 3));
     expect(discard).toHaveBeenCalledTimes(1);
   });
 
@@ -299,7 +299,7 @@ describe("ReferenceVideoCanvas", () => {
     });
 
     it("移除成功后不把被移除的单元当作外部删除保留", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: UNITS, unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValueOnce({ revision: 3, units: UNITS, unit_capabilities: {} }).mockResolvedValue({ revision: 4, units: UNITS.slice(1), unit_capabilities: {} });
       vi.spyOn(API, "deleteReferenceVideoUnit").mockResolvedValue(undefined);
 
       fireEvent.click(within(await editThenConfirmRemoval()).getByRole("button", { name: "放弃修改" }));
@@ -488,7 +488,7 @@ describe("ReferenceVideoCanvas", () => {
       return DOMRect.fromRect({ x: 0, y: index * 60, width: 300, height: 60 });
     });
     const units = [mkUnit("E1U1"), mkUnit("E1U2"), mkUnit("E1U3")];
-    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units, unit_capabilities: {} });
+    vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units, unit_capabilities: {} });
     const moveSpy = vi
       .spyOn(API, "moveReferenceVideoUnit")
       .mockResolvedValue({ units: [units[1], units[0], units[2]] });
@@ -503,7 +503,7 @@ describe("ReferenceVideoCanvas", () => {
     await waitFor(() => expect(screen.getByText(/「视频单元 2」移到第 1 项/)).toBeInTheDocument());
     await userEvent.keyboard(" ");
 
-    await waitFor(() => expect(moveSpy).toHaveBeenCalledWith("proj", 1, "E1U2", null));
+    await waitFor(() => expect(moveSpy).toHaveBeenCalledWith("proj", 1, "E1U2", null, 3));
   });
 
   describe("正文编辑单元", () => {
@@ -930,7 +930,7 @@ describe("ReferenceVideoCanvas", () => {
     const confirmAdd = (dialog: HTMLElement) => within(dialog).getByRole("button", { name: "新增单元" });
 
     it("从空白开始的集填写正文后建出第一个单元，正文为空时不发请求", async () => {
-      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ units: [], unit_capabilities: {} });
+      vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({ revision: 3, units: [], unit_capabilities: {} });
       const created = mkUnit("E1U1", addUnitContract.append.prompt);
       const addSpy = vi
         .spyOn(API, "addReferenceVideoUnit")
@@ -958,7 +958,7 @@ describe("ReferenceVideoCanvas", () => {
 
     it("在选中单元之后插入：请求带上锚点，新单元排在锚点之后", async () => {
       vi.spyOn(API, "listReferenceVideoUnits").mockResolvedValue({
-        units: [mkUnit("E1U1"), mkUnit("E1U2")],
+        revision: 3, units: [mkUnit("E1U1"), mkUnit("E1U2")],
         unit_capabilities: {},
       });
       const addSpy = vi.spyOn(API, "addReferenceVideoUnit").mockResolvedValue({

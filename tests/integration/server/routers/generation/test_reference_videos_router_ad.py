@@ -131,14 +131,14 @@ def test_non_planning_patch_keeps_replan_marker_until_content_is_repaired(ad_cli
 
     noted = ad_client.patch(
         "/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U1",
-        json={"note": "待复核"},
+        json={"base_revision": 1, "note": "待复核"},
     )
     assert noted.status_code == 200, noted.text
     assert noted.json()["unit"]["needs_replan"] is True
 
     repaired = ad_client.patch(
         "/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U1",
-        json={"prompt": "@[按摩仪] 正面朝向镜头"},
+        json={"base_revision": 2, "prompt": "@[按摩仪] 正面朝向镜头"},
     )
     assert repaired.status_code == 200, repaired.text
     assert "needs_replan" not in repaired.json()["unit"]
@@ -152,7 +152,7 @@ def test_duration_repair_clears_an_independent_migration_marker(ad_client: TestC
 
     repaired = ad_client.patch(
         "/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U1",
-        json={"duration_seconds": 1},
+        json={"base_revision": 1, "duration_seconds": 1},
     )
 
     assert repaired.status_code == 200, repaired.text
@@ -167,7 +167,7 @@ def test_empty_migration_shell_can_repair_body_and_duration_atomically(ad_client
 
     repaired = ad_client.patch(
         "/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U1",
-        json={"prompt": "@[按摩仪] 正面朝向镜头", "duration_seconds": 6},
+        json={"base_revision": 1, "prompt": "@[按摩仪] 正面朝向镜头", "duration_seconds": 6},
     )
 
     assert repaired.status_code == 200, repaired.text

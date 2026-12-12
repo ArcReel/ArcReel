@@ -600,7 +600,7 @@ def test_batch_risk_includes_deletions_regardless_of_position() -> None:
     for operations in ([delete, move], [move, delete]):
         assert tool_risk("edit_timeline", {**timeline, "operations": operations}) is ToolRisk.DESTRUCTIVE
     assert tool_risk("edit_timeline") is ToolRisk.DESTRUCTIVE
-    script = {"script": "episode_1.json", "base_revision": "a" * 64}
+    script = {"script": "episode_1.json", "base_revision": 1}
     update = {"op": "update", "id": "E1S01", "fields": {"duration_seconds": 6}}
     assert tool_risk("patch_episode_script", {**script, "operations": [update]}) is ToolRisk.EDIT
     mixed = {**script, "operations": [update, {"op": "remove", "id": "E1S02"}]}
@@ -620,7 +620,7 @@ async def test_pending_items_are_shared_advice_and_never_gate_saves(remote_proje
         before = client.get(f"{base}/pending-items")
         assert before.status_code == 200, before.text
         assert [item["reason"] for item in before.json()["pending_items"][:2]] == ["empty_script", "missing_script"]
-        saved = client.post(f"{base}/script-items", json={"script_file": "episode_1.json"})
+        saved = client.post(f"{base}/script-items", json={"base_revision": 1, "script_file": "episode_1.json"})
         assert saved.status_code == 200, saved.text
         data = client.get(f"{base}/pending-items").json()
 

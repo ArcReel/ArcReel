@@ -270,7 +270,7 @@ def episode_content(project_dir: Path, project: Mapping[str, Any], episode: int)
     if script_path is not None:
         files.append(script_path)
     leftovers.append(project_dir / "scripts" / f".episode_{episode}.json.lock")
-    dirs: list[Path] = []
+    dirs = [project_dir / "revisions" / "script" / str(episode)]
     for name in _EPISODE_DIRS:
         dirs.append(project_dir / name / f"episode_{episode}")
         leftovers.append(project_dir / name / f".episode_{episode}.lock")

@@ -70,8 +70,14 @@ def _segments(manager: ProjectManager) -> list[dict[str, Any]]:
     return manager.load_script("demo", "episode_1.json")["segments"]
 
 
+def _revision(http: TestClient) -> int:
+    return http.get("/api/v1/projects/demo/scripts/episode_1.json").json()["revision"]
+
+
 def _remove(http: TestClient, item_id: str) -> dict[str, Any]:
-    removed = http.delete(f"/api/v1/projects/demo/script-items/{item_id}?script_file=episode_1.json")
+    removed = http.delete(
+        f"/api/v1/projects/demo/script-items/{item_id}?script_file=episode_1.json&base_revision={_revision(http)}"
+    )
     assert removed.status_code == 200, removed.text
     [record] = [r for r in http.get("/api/v1/projects/demo/trash").json()["records"] if r["object"]["id"] == item_id]
     return record
@@ -139,7 +145,12 @@ def test_a_removed_last_shot_keeps_its_id_out_of_new_items_and_comes_back_under_
         record = _remove(http, "E1S03")
         inserted = http.post(
             "/api/v1/projects/demo/script-items",
-            json={"script_file": "episode_1.json", "after_id": "E1S01", "novel_text": "新的一镜。"},
+            json={
+                "base_revision": _revision(http),
+                "script_file": "episode_1.json",
+                "after_id": "E1S01",
+                "novel_text": "新的一镜。",
+            },
         )
         assert inserted.json()["item"]["segment_id"] == "E1S04"
 
@@ -172,7 +183,12 @@ def test_a_renumbered_grid_member_comes_back_as_a_plain_shot_that_the_planner_pl
         record = _remove(http, "E1S03")
         http.post(
             "/api/v1/projects/demo/script-items",
-            json={"script_file": "episode_1.json", "after_id": "E1S01", "novel_text": "新的一镜。"},
+            json={
+                "base_revision": _revision(http),
+                "script_file": "episode_1.json",
+                "after_id": "E1S01",
+                "novel_text": "新的一镜。",
+            },
         )
         restored = http.post(f"/api/v1/projects/demo/trash/{record['id']}/restore")
 
@@ -286,7 +302,9 @@ def test_a_failure_while_moving_the_media_leaves_the_script_media_and_trash_unto
         VersionManager, "detach_resources", broken_detach
     )
     with http:
-        removed = http.delete("/api/v1/projects/demo/script-items/E1S02?script_file=episode_1.json")
+        removed = http.delete(
+            f"/api/v1/projects/demo/script-items/E1S02?script_file=episode_1.json&base_revision={_revision(http)}"
+        )
         records = http.get("/api/v1/projects/demo/trash").json()["records"]
 
     assert removed.status_code != 200
@@ -350,7 +368,8 @@ def test_a_renumbered_shot_does_not_take_the_history_its_new_id_had_when_it_was_
         _remove(http, "E1S02")
         _remove(http, "E1S03")
         inserted = http.post(
-            "/api/v1/projects/demo/script-items", json={"script_file": "episode_1.json", "novel_text": "新的一镜。"}
+            "/api/v1/projects/demo/script-items",
+            json={"base_revision": _revision(http), "script_file": "episode_1.json", "novel_text": "新的一镜。"},
         )
         assert inserted.json()["item"]["segment_id"] == "E1S04", inserted.text
 
