@@ -8,6 +8,10 @@ from lib.project.revision_store import Revision, RevisionAuthor, RevisionStore
 def test_script_and_timeline_round_trip_independently_of_current_content(tmp_path: Path):
     script = RevisionStore(tmp_path, "script", "ep1")
     timeline = RevisionStore(tmp_path, "timeline", "ep1")
+    assert script.history() == ()
+    with pytest.raises(KeyError):
+        script.read(1)
+    assert not (tmp_path / "revisions").exists()
     body = tmp_path / "script.json"
     body.write_text('{"shots":[]}', encoding="utf-8")
     author = RevisionAuthor(kind="arcreel_agent", user_id="writer")

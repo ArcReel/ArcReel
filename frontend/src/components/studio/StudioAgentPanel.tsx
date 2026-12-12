@@ -9,14 +9,14 @@ import { useCloseOnEscape } from "./StudioStage";
 
 /**
  * Agent 面板挂载位（F2 #4501 在此落地会话面板）。占列时宽度来自列宽方案；视口 < 1180 时覆盖在侧栏右侧。
- * 面板只从侧栏会话行打开，关闭即清除地址里的 session，回到原会话行。
+ * 面板从侧栏或定位目标打开，关闭时清除会话和审批，焦点回到原会话行。
  */
 export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
   const { t } = useTranslation("dashboard");
   const { location, layout, go } = useStudio();
   const session = useAssistantStore((s) => s.sessions.find((entry) => entry.id === location.session) ?? null);
   const close = useCallback(() => {
-    go({ ...location, session: null });
+    go({ ...location, session: null, approvalId: null });
     const row = document.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(location.session ?? "")}"]`);
     row?.focus({ preventScroll: true });
   }, [go, location]);

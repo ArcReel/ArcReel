@@ -213,9 +213,8 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
         };
       },
       confirmLeave: (proceed, options) => requestLeave(proceed, options),
-      hasUnsavedChanges: () => dirtyUnitIds().length > 0,
     };
-  }, [evaluateLeave, requestLeave, dirtyUnitIds]);
+  }, [evaluateLeave, requestLeave]);
 
   const aroundNav = useCallback<AroundNavHandler>(
     (go, to, options) => {

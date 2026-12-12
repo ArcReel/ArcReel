@@ -9,7 +9,7 @@ import type { FocusTarget } from "@/types";
  *   /app/studio/:project/episodes/:n/:stage       四阶段工作台
  *   /app/studio/:project/settings?tab=            项目设置（G5 挂载位，保留侧栏）
  *
- * 选中对象与会话放在查询参数：?shot= / ?asset=<type>:<id> / ?tl=&clip= / ?session=。
+ * 选中对象与会话放在查询参数：?shot= / ?asset=<type>:<id> / ?tl=&clip= / ?session=&approval=。
  */
 export const STUDIO_STAGES = ["script", "assets", "shots", "edit"] as const;
 export type StudioStage = (typeof STUDIO_STAGES)[number];
@@ -32,10 +32,11 @@ export interface StudioLocation {
   selection: StudioSelection | null;
   /** 打开的 Agent 会话；非空即 Agent 面板展开。 */
   session: string | null;
+  approvalId: string | null;
   settingsTab: string | null;
 }
 
-const PARAM = { shot: "shot", asset: "asset", timeline: "tl", clip: "clip", session: "session", tab: "tab" } as const;
+const PARAM = { shot: "shot", asset: "asset", timeline: "tl", clip: "clip", session: "session", approval: "approval", tab: "tab" } as const;
 
 function isStage(value: string | undefined): value is StudioStage {
   return STUDIO_STAGES.includes(value as StudioStage);
@@ -79,13 +80,15 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
   const project = parts[0] ? safeDecode(parts[0]) : null;
   if (!project) return null;
   const query = new URLSearchParams(search);
+  const session = query.get(PARAM.session) || null;
   const base: StudioLocation = {
     project,
     view: "workbench",
     episode: null,
     stage: "script",
     selection: null,
-    session: query.get(PARAM.session) || null,
+    session,
+    approvalId: session ? query.get(PARAM.approval) || null : null,
     settingsTab: null,
   };
   if (parts[1] === "settings" && parts.length === 2) {
@@ -98,7 +101,9 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
     if (!isStage(stage)) return null;
     return { ...base, episode, stage, selection: parseSelection(query) };
   }
-  return parts.length === 1 ? base : null;
+  if (parts.length !== 1) return null;
+  const selection = parseSelection(query);
+  return selection?.kind === "asset" ? { ...base, stage: "assets", selection } : base;
 }
 
 /** 生成绝对地址；parseStudioLocation(buildStudioPath(x)) 还原为同一位置。 */
@@ -109,15 +114,18 @@ export function buildStudioPath(location: StudioLocation): string {
   if (location.view === "settings") {
     path = `${root}/settings`;
     if (location.settingsTab) query.set(PARAM.tab, location.settingsTab);
-  } else if (location.episode !== null) {
-    path = `${root}/episodes/${location.episode}/${location.stage}`;
+  } else {
+    if (location.episode !== null) path = `${root}/episodes/${location.episode}/${location.stage}`;
     const selection = location.selection;
     if (selection?.kind === "shot") query.set(PARAM.shot, selection.shot_id);
     if (selection?.kind === "asset") query.set(PARAM.asset, `${selection.asset_type}:${selection.asset_id}`);
     if (selection?.kind === "timeline" || selection?.kind === "clip") query.set(PARAM.timeline, selection.timeline_id);
     if (selection?.kind === "clip") query.set(PARAM.clip, selection.clip_id);
   }
-  if (location.session) query.set(PARAM.session, location.session);
+  if (location.session) {
+    query.set(PARAM.session, location.session);
+    if (location.approvalId) query.set(PARAM.approval, location.approvalId);
+  }
   const text = query.toString();
   return text ? `${path}?${text}` : path;
 }
@@ -152,12 +160,17 @@ export function switchStage(location: StudioLocation, stage: StudioStage): Studi
 
 /**
  * 统一定位目标 → 新工作台位置。镜号只作显示，按稳定 ID 定位；会话与审批只打开会话，不改动当前阶段与对象。
- * 资产定位不改变当前集（资产是项目级对象）；没有当前集时停在项目根，由工作台重定向。
+ * 资产保留当前集，设置页使用首集；首集尚未加载时由项目根保留选中对象。
  */
-export function resolveStudioFocus(target: FocusTarget, current: StudioLocation): StudioLocation {
+export function resolveStudioFocus(
+  target: FocusTarget,
+  current: StudioLocation,
+  firstEpisode: number | null = null,
+): StudioLocation {
   const at = (episode: number | null, stage: StudioStage, selection: StudioSelection | null): StudioLocation => ({
     ...current,
     view: "workbench",
+    settingsTab: null,
     episode,
     stage,
     selection,
@@ -168,13 +181,17 @@ export function resolveStudioFocus(target: FocusTarget, current: StudioLocation)
     case "shot":
       return at(target.episode_id, "shots", { kind: "shot", shot_id: target.shot_id });
     case "asset":
-      return at(current.episode, "assets", { kind: "asset", asset_type: target.asset_type, asset_id: target.asset_id });
+      return at(current.episode ?? firstEpisode, "assets", {
+        kind: "asset",
+        asset_type: target.asset_type,
+        asset_id: target.asset_id,
+      });
     case "timeline":
       return at(target.episode_id, "edit", { kind: "timeline", timeline_id: target.timeline_id });
     case "clip":
       return at(target.episode_id, "edit", { kind: "clip", timeline_id: target.timeline_id, clip_id: target.clip_id });
     case "session":
     case "approval":
-      return { ...current, session: target.session_id };
+      return { ...current, session: target.session_id, approvalId: target.kind === "approval" ? target.approval_id : null };
   }
 }

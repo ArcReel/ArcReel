@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
 import type { StudioSidebarPreference } from "./layout/plan-layout";
 
@@ -44,7 +44,7 @@ interface StudioShellState {
 
 function readPreference(): StudioSidebarPreference {
   const value = typeof localStorage === "undefined" ? null : localStorage.getItem(SIDEBAR_KEY);
-  return value === "rail" || value === "expanded" ? value : "auto";
+  return value === "rail" ? "rail" : "auto";
 }
 
 function readSessionsCollapsed(): boolean {
@@ -113,18 +113,19 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
   },
 }));
 
-/** 登记一个滚动容器：定位时记下它的滚动位置，返回原处时恢复。 */
-export function useStudioScrollMemory<T extends HTMLElement>(key: string) {
+/** 登记一个滚动容器：定位时记下它的滚动位置，返回原处时恢复。列表数据就绪前传 null，避免在空容器消费滚动位置。 */
+export function useStudioScrollMemory<T extends HTMLElement>(key: string | null) {
   const elementRef = useRef<T | null>(null);
-  const pending = useStudioStore((state) => state.pendingScroll[key]);
-  useEffect(() => {
+  const pending = useStudioStore((state) => key === null ? undefined : state.pendingScroll[key]);
+  useLayoutEffect(() => {
     const element = elementRef.current;
-    if (!pending || !element) return;
+    if (key === null || !pending || !element) return;
     const restored = useStudioStore.getState().consumePendingScroll(key);
     if (restored) element.scrollTo({ top: restored.top, left: restored.left });
   }, [key, pending]);
   return useCallback(
     (element: T | null) => {
+      if (key === null) return;
       const previous = elementRef.current;
       elementRef.current = element;
       if (element) scrollContainers.set(key, element);

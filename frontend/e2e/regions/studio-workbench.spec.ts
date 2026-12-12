@@ -104,6 +104,7 @@ async function expectShellInvariants(page: Page) {
     page.getByRole("button", { name: /^(收起侧栏|展开侧栏)$/ }),
     page.getByRole("button", { name: /^第 1 集/ }),
     page.getByRole("button", { name: "任务" }),
+    page.getByRole("button", { name: /^工作区通知/ }),
     page.getByRole("button", { name: "项目设置" }),
     page.getByTestId("studio-account"),
     page.getByRole("navigation", { name: "阶段" }).getByRole("button", { name: "脚本" }),
@@ -223,6 +224,17 @@ test.describe("新工作台 1180 断点", () => {
 
 test.describe("新工作台切集", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("项目设置深链可返回工作台，切换会话不沿用上个会话的审批", { tag: TAGS }, async ({ page, api }) => {
+    await open(page, api, "/app/studio/demo/settings?tab=style", "light");
+    await page.getByRole("button", { name: "返回工作台" }).click();
+    await expect(page).toHaveURL(/\/episodes\/1\/script$/);
+    await page.goto("/app/studio/demo/episodes/14/shots?session=s-run&approval=a1");
+    await page.getByRole("button", { name: /^拆分第 2 集/ }).click();
+    await expect(page).toHaveURL(/\/episodes\/14\/shots\?session=s-err$/);
+    await page.setViewportSize({ width: 1180, height: 480 });
+    await expect(page.getByRole("button", { name: /^第 14 集/ })).toBeInViewport({ ratio: 1 });
+  });
 
   test("冷开与切集都只加载本集投影，不读取其他集脚本或全项目详情", { tag: TAGS }, async ({ page, api }) => {
     const requests: string[] = [];

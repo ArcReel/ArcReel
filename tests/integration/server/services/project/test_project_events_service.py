@@ -67,7 +67,6 @@ def _terminal_task_change(task_id: str) -> dict:
         "action": "task_succeeded",
         "entity_id": task_id,
         "label": task_id,
-        "focus": None,
         "important": False,
         "task_type": "video",
     }
@@ -206,7 +205,6 @@ class TestProjectEventService:
                         "action": "storyboard_ready",
                         "entity_id": "E1S01",
                         "label": "分镜「E1S01」",
-                        "focus": None,
                         "important": True,
                     }
                 ],
@@ -347,7 +345,6 @@ class TestProjectEventService:
                             "action": "storyboard_ready",
                             "entity_id": "E1S01",
                             "label": "分镜「E1S01」",
-                            "focus": None,
                             "important": True,
                             "script_file": "episode_1.json",
                             "episode": 1,
@@ -584,7 +581,6 @@ class TestProjectEventService:
                         "action": "storyboard_ready",
                         "entity_id": "E1S01",
                         "label": "分镜「E1S01」",
-                        "focus": None,
                         "important": True,
                     },
                 ),

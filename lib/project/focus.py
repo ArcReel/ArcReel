@@ -30,7 +30,7 @@ class ShotTarget(_Target):
 class AssetTarget(_Target):
     kind: Literal["asset"] = "asset"
     asset_type: Literal["character", "scene", "prop", "product"]
-    asset_id: Identifier
+    asset_id: Identifier  # 项目内规范键，角色造型使用「基础造型名/造型名」。
 
 
 class TimelineTarget(_Target):

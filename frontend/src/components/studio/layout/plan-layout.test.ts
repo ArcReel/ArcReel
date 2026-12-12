@@ -54,17 +54,12 @@ describe("planStudioLayout", () => {
     expect(narrow.inspector).toBe("min");
   });
 
-  it("用户固定展开的侧栏最后才收，排在素材库窄态之后", () => {
-    expect(plan(1440, { ...EDIT, sidebarPreference: "expanded" })).toMatchObject({
-      steps: ["inspector-min", "agent-min", "bin-narrow"],
-      sidebar: "full",
-    });
-    expect(plan(1280, { ...EDIT, sidebarPreference: "expanded" })).toMatchObject({
-      steps: ["inspector-min", "agent-min", "bin-narrow", "sidebar-forced"],
-      sidebar: "rail",
-    });
-    // 用户手动收起时直接是图标栏，不记作让位
-    expect(plan(1920, { sidebarPreference: "rail" })).toMatchObject({ sidebar: "rail", steps: [] });
+  it("手动收起不记作让位，只有恢复自动布局能展开时才允许展开", () => {
+    const manual = { sidebarPreference: "rail" } as const;
+    expect(plan(1440, manual)).toMatchObject({ sidebar: "rail", steps: [], canExpandSidebar: true });
+    expect(plan(1440, { ...manual, ...WIDE_SHOTS })).toMatchObject({ stageWant: 560, canExpandSidebar: false });
+    expect(plan(1440, { ...manual, ...EDIT })).toMatchObject({ steps: ["inspector-min"], canExpandSidebar: false });
+    expect(plan(1440, WIDE_SHOTS)).toMatchObject({ sidebar: "rail", canExpandSidebar: false });
   });
 
   it("1280 断点：只有视口小于 1280 且舞台仍低于下限时，检查器才改为推开式抽屉", () => {

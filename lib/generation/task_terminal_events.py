@@ -4,7 +4,7 @@
 让前端不必靠轮询才发现任务结束。事件走 ``project_change_hints`` 的 batch 总线，
 与其它项目变更同一条 SSE（``/projects/{name}/events/stream``），不新增连接。
 
-这些变更是**刷新信号**而非实体变更：``important=False`` + ``focus=None``，
+这些变更是**刷新信号**而非实体变更：``important=False``，
 前端据此不弹通知、不触发聚焦跳转，只用来重拉任务列表与受影响的画布数据。
 """
 
@@ -43,7 +43,6 @@ def build_task_terminal_change(event: dict[str, Any]) -> dict[str, Any] | None:
         "action": action,
         "entity_id": task_id,
         "label": task_id,
-        "focus": None,
         "important": False,
         "task_type": str(event.get("task_type") or ""),
     }

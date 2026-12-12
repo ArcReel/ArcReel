@@ -396,7 +396,6 @@ def emit_generation_success_batch(
         "action": action,
         "entity_id": resource_id,
         **build_change_label(label_key, id=resource_id),
-        "focus": None,
         "important": True,
         "asset_fingerprints": asset_fingerprints,
     }

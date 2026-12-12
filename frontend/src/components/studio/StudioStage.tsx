@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
-import { useProjectsStore } from "@/stores/projects-store";
+import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "@/stores/projects-store";
 import { listEpisodeItems } from "@/utils/episode-item";
+import { splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "./studio-context";
 import { STUDIO_ASSET_TYPES, type StudioStage } from "./studio-location";
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
@@ -17,6 +18,7 @@ import { StudioTopBar } from "./StudioTopBar";
  * - STAGE_MOUNTS[stage].stage      舞台（脚本 C2/C5、资产 D3、分镜 D4/D5、剪辑 E3）
  * - STAGE_MOUNTS[stage].inspector  检查器内容（标题区与关闭按钮由壳层提供）
  * - STAGE_MOUNTS.edit.bin          剪辑素材库，按 layout.bin 的 full / narrow 两种宽度排版
+ * - data-studio-mount             阶段标题栏的历史、剪辑舞台的预览与导出
  * - ProjectSettingsMount           项目设置（G5）
  */
 interface StageMount {
@@ -153,6 +155,7 @@ function StageHeader({ title, children }: { title: string; children?: ReactNode 
   return (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-4">
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{title}</h2>
+      <div data-studio-mount="history" className="empty:hidden" />
       {children}
     </div>
   );
@@ -171,15 +174,23 @@ function NoEpisodeStage() {
 }
 
 /** 本集投影：只读当前集已加载的脚本，不触发额外请求。 */
-function useEpisodeShots(): { status: "loading" | "missing" | "ready"; shots: Array<{ id: string; excerpt: string }> } {
+function useEpisodeShots(): { status: "loading" | "missing" | "segmented" | "ready"; shots: Array<{ id: string; excerpt: string }> } {
   const { location } = useStudio();
-  const current = useProjectsStore((s) => s.currentProjectName === location.project && s.activeEpisodeScript.episode === location.episode);
-  const status = useProjectsStore((s) => s.activeEpisodeScript.status);
-  const script = useProjectsStore((s) => (s.activeEpisodeScript.scriptFile ? s.currentScripts[s.activeEpisodeScript.scriptFile] : undefined));
+  const project = useStudioProject();
+  const episode = project?.episodes.find((entry) => entry.episode === location.episode);
+  const file = normalizeScriptFile(episode?.script_file);
+  const script = useProjectsStore((s) => (file ? s.currentScripts[file] : undefined));
+  const active = useProjectsStore((s) => s.activeEpisodeScript);
   const shots = useMemo(() => listEpisodeItems(script), [script]);
-  if (!current) return { status: "loading", shots: [] };
-  if (status === "missing") return { status: "missing", shots: [] };
-  if (!script) return { status: "loading", shots: [] };
+  if (!project || (!project.status && episode && episode.script_status === undefined)) {
+    return { status: "loading", shots: [] };
+  }
+  // 无稿或尚待确认时，投影加载器会清空活动脚本，不会再发起脚本请求。
+  if (!shouldLoadEpisodeScript(episode)) {
+    return { status: episode?.script_status === "segmented" ? "segmented" : "missing", shots: [] };
+  }
+  if (active.episode === location.episode && active.status === "missing") return { status: "missing", shots: [] };
+  if (!script || script.episode !== location.episode) return { status: "loading", shots: [] };
   return { status: "ready", shots };
 }
 
@@ -187,6 +198,7 @@ function ScriptStatus() {
   const { t } = useTranslation("dashboard");
   const { status, shots } = useEpisodeShots();
   if (status === "loading") return <p className="text-sm text-muted-foreground">{t("studio_script_loading")}</p>;
+  if (status === "segmented") return <p className="text-sm text-muted-foreground">{t("review_status_pending")}</p>;
   if (status === "missing") return <p className="text-sm text-muted-foreground">{t("studio_script_missing")}</p>;
   return <p className="text-sm text-muted-foreground tabular-nums">{t("studio_shots_count", { count: shots.length })}</p>;
 }
@@ -209,7 +221,7 @@ function ShotsStage() {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const { status, shots } = useEpisodeShots();
-  const scrollRef = useStudioScrollMemory<HTMLDivElement>("shots.list");
+  const scrollRef = useStudioScrollMemory<HTMLDivElement>(shots.length ? `shots.list:${location.episode}` : null);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   return (
     <>
@@ -259,8 +271,9 @@ function AssetsStage() {
   const { location, go } = useStudio();
   const project = useStudioProject();
   const selected = location.selection?.kind === "asset" ? location.selection : null;
+  const owner = selected && splitDerivativeReference(selected.asset_id)[0];
   const assets = STUDIO_ASSET_TYPES.flatMap((type) => {
-    const group = type === "character" ? project?.characters : type === "scene" ? project?.scenes : type === "prop" ? project?.props : undefined;
+    const group = type === "character" ? project?.characters : type === "scene" ? project?.scenes : type === "prop" ? project?.props : project?.products;
     return Object.keys(group ?? {}).map((id) => ({ type, id }));
   });
   return (
@@ -270,7 +283,7 @@ function AssetsStage() {
         {assets.length === 0 ? <PendingNote name="studio_stage_assets" /> : null}
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
           {assets.map((asset) => {
-            const active = selected?.asset_type === asset.type && selected.asset_id === asset.id;
+            const active = selected?.asset_type === asset.type && owner === asset.id;
             return (
               <li key={`${asset.type}:${asset.id}`}>
                 <button
@@ -309,9 +322,11 @@ function EditStage() {
   const { t } = useTranslation("dashboard");
   return (
     <>
-      <StageHeader title={t("studio_stage_edit")} />
+      <StageHeader title={t("studio_stage_edit")}>
+        <div data-studio-mount="export" className="empty:hidden" />
+      </StageHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
-        <div className="surface-media aspect-video max-h-[60%] w-full rounded-lg" />
+        <div data-studio-mount="preview" className="surface-media aspect-video max-h-[60%] w-full rounded-lg" />
         <PendingNote name="studio_stage_edit" />
       </div>
     </>

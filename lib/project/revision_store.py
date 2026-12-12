@@ -62,8 +62,15 @@ class RevisionStore:
         self._index = self.directory / "index.json"
 
     @contextmanager
-    def _locked(self) -> Generator[list[RevisionInfo]]:
-        self.directory.mkdir(parents=True, exist_ok=True)
+    def _locked(self, *, create: bool = False) -> Generator[list[RevisionInfo]]:
+        if create:
+            self.directory.mkdir(parents=True, exist_ok=True)
+        else:
+            try:
+                self._index.stat()
+            except FileNotFoundError:
+                yield []
+                return
         with portalocker.Lock(self.directory / ".index.json.lock", flags=portalocker.LOCK_EX):
             try:
                 data = self._index.read_bytes()
@@ -121,7 +128,7 @@ class RevisionStore:
     def append(
         self, content: dict[str, JsonValue], *, author: RevisionAuthor, summary: str, changed_ids: Sequence[str | int]
     ) -> RevisionInfo:
-        with self._locked() as entries:
+        with self._locked(create=True) as entries:
             info = RevisionInfo(
                 number=entries[-1].number + 1 if entries else 1,
                 author=author,
@@ -149,7 +156,7 @@ class RevisionStore:
 
     def import_revision(self, revision: Revision) -> RevisionInfo:
         """按旧修订号升序迁入，允许历史跳号。"""
-        with self._locked() as entries:
+        with self._locked(create=True) as entries:
             if entries and revision.number <= entries[-1].number:
                 raise ValueError("imported revision must follow the current revision")
             info = RevisionInfo(**revision.model_dump(exclude={"content", "migrated"}), migrated=True)

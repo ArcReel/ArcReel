@@ -59,7 +59,7 @@ ProjectChangePublisher = Callable[[str, Sequence[dict[str, Any]]], None]
 def build_usage_record_change(call_id: int, status: CallStatus) -> dict[str, Any]:
     """把一次结算转成项目变更 dict。
 
-    与任务终态事件同构，是**刷新信号**而非实体变更：``important=False`` + ``focus=None``，
+    与任务终态事件同构，是**刷新信号**而非实体变更：``important=False``，
     消费方据此只重拉用量数据，不弹通知、不触发聚焦跳转。``status`` 让消费方不必回查即可
     判断这次结算是成功还是失败。
     """
@@ -68,7 +68,6 @@ def build_usage_record_change(call_id: int, status: CallStatus) -> dict[str, Any
         "action": USAGE_RECORD_ACTION,
         "entity_id": str(call_id),
         "label": str(call_id),
-        "focus": None,
         "important": False,
         "status": str(status),
     }

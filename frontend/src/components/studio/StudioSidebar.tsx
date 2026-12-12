@@ -23,7 +23,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import type { SessionMeta, SessionStatus } from "@/types";
 import { useStudio, useStudioProject } from "./studio-context";
-import { switchEpisode } from "./studio-location";
+import { studioProjectPath, switchEpisode } from "./studio-location";
 import { useStudioStore } from "./studio-store";
 
 const NO_EPISODES: never[] = [];
@@ -63,6 +63,7 @@ export function StudioSidebar() {
   const project = useStudioProject();
   const setPreference = useStudioStore((s) => s.setSidebarPreference);
   const title = project?.title || location.project;
+  const settingsLabel = location.view === "settings" ? t("studio_back_to_workbench") : t("studio_project_settings");
 
   return (
     <nav
@@ -97,7 +98,9 @@ export function StudioSidebar() {
           size="icon-sm"
           aria-label={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
           title={rail ? t("studio_sidebar_expand") : t("studio_sidebar_collapse")}
-          onClick={() => setPreference(rail ? "expanded" : "rail")}
+          disabled={rail && !layout.canExpandSidebar}
+          className="disabled:pointer-events-auto disabled:cursor-not-allowed"
+          onClick={() => setPreference(rail ? "auto" : "rail")}
         >
           {rail ? <PanelLeftOpen aria-hidden /> : <PanelLeftClose aria-hidden />}
         </Button>
@@ -110,21 +113,19 @@ export function StudioSidebar() {
         <TasksEntry rail={rail} />
         <button
           type="button"
-          aria-label={location.view === "settings" ? t("studio_back_to_workbench") : t("studio_project_settings")}
-          title={rail ? t("studio_project_settings") : undefined}
+          aria-label={settingsLabel}
+          title={rail ? settingsLabel : undefined}
           className={rowClass(false, rail)}
           onClick={() => {
-            const back = useStudioStore.getState().lastWorkbenchHref;
-            if (location.view === "settings" && back) navigate(back);
-            else go({ ...location, view: "settings", settingsTab: null });
+            if (location.view === "settings") {
+              navigate(useStudioStore.getState().lastWorkbenchHref ?? studioProjectPath(location.project));
+            } else {
+              go({ ...location, view: "settings", settingsTab: null });
+            }
           }}
         >
           {location.view === "settings" ? <ChevronLeft aria-hidden className="size-4" /> : <Settings2 aria-hidden className="size-4" />}
-          {rail ? null : (
-            <span className="truncate">
-              {location.view === "settings" ? t("studio_back_to_workbench") : t("studio_project_settings")}
-            </span>
-          )}
+          {rail ? null : <span className="truncate">{settingsLabel}</span>}
         </button>
         <AccountRow rail={rail} />
       </div>
@@ -139,12 +140,18 @@ function EpisodeSection({ rail }: { rail: boolean }) {
   const listRef = useRef<HTMLDivElement>(null);
   const current = location.view === "workbench" ? location.episode : null;
 
-  // 进入、切集或改变侧栏形态时把当前集滚到列表中部；只改列表自身的 scrollTop，不连带舞台滚动。
+  // 切集或会话区、窗口改变列表高度时，只滚动分集列表。行的 offsetTop 已相对列表。
   useLayoutEffect(() => {
     const list = listRef.current;
     const row = list?.querySelector<HTMLElement>('[aria-current="true"]');
     if (!list || !row) return;
-    list.scrollTop = Math.max(0, row.offsetTop - list.offsetTop - (list.clientHeight - row.offsetHeight) / 2);
+    const centerCurrent = () => {
+      list.scrollTop = Math.max(0, row.offsetTop - (list.clientHeight - row.offsetHeight) / 2);
+    };
+    centerCurrent();
+    const observer = new ResizeObserver(centerCurrent);
+    observer.observe(list);
+    return () => observer.disconnect();
   }, [current, rail, episodes.length]);
 
   return (
@@ -250,7 +257,7 @@ function SessionSection({ rail }: { rail: boolean }) {
                 aria-label={`${name} · ${statusLabel(session.status)}`}
                 title={rail ? `${name} · ${statusLabel(session.status)}` : undefined}
                 className={rowClass(open, rail)}
-                onClick={() => go({ ...location, session: session.id })}
+                onClick={() => go({ ...location, session: session.id, approvalId: null })}
               >
                 {open ? <Sparkles aria-hidden className="size-3.5 shrink-0 text-primary" /> : <SessionStatusIcon status={session.status} />}
                 {rail ? null : (

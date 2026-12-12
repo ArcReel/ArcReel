@@ -39,7 +39,7 @@ describe("新工作台地址", () => {
     expect(switchStage(shot, "edit").selection).toBeNull();
   });
 
-  it("定位目标按稳定 ID 落到对应阶段；会话与审批只打开会话，不切走当前视图", () => {
+  it("定位目标按稳定 ID 落到对应阶段", () => {
     const current = at("/app/studio/demo/episodes/1/script");
     const href = (target: Parameters<typeof resolveStudioFocus>[0]) => buildStudioPath(resolveStudioFocus(target, current));
     expect(href({ kind: "shot", episode_id: 3, shot_id: "E3S04", shot_number: "04" })).toBe(
@@ -51,9 +51,26 @@ describe("新工作台地址", () => {
     expect(href({ kind: "clip", episode_id: 2, timeline_id: "main", clip_id: "c-1" })).toBe(
       "/app/studio/demo/episodes/2/edit?tl=main&clip=c-1",
     );
-    expect(href({ kind: "approval", session_id: "s-9", approval_id: "a-1" })).toBe(
-      "/app/studio/demo/episodes/1/script?session=s-9",
-    );
+  });
+
+  it("从项目设置定位造型，首集尚未加载时项目根地址也能保留完整规范键", () => {
+    const settings = at("/app/studio/demo/settings?tab=style");
+    const target = { kind: "asset", asset_type: "character", asset_id: "阿岚/战斗装" } as const;
+    const pending = at(buildStudioPath(resolveStudioFocus(target, settings)));
+    expect(pending).toMatchObject({ view: "workbench", episode: null, stage: "assets", selection: target });
+    const focused = resolveStudioFocus(target, settings, 3);
+    expect(focused).toEqual({ ...pending, episode: 3 });
+  });
+
+  it("同一会话的审批地址可区分，重新打开会话时清空审批", () => {
+    const current = at("/app/studio/demo/episodes/1/script?session=s-9");
+    for (const approval_id of ["a-1", "a-2"]) {
+      const focused = resolveStudioFocus({ kind: "approval", session_id: "s-9", approval_id }, current);
+      const restored = at(buildStudioPath(focused));
+      expect(restored).toEqual({ ...current, approvalId: approval_id });
+      expect(resolveStudioFocus({ kind: "session", session_id: "s-9" }, restored)).toEqual(current);
+    }
+    expect(at("/app/studio/demo?approval=a-1").approvalId).toBeNull();
   });
 });
 

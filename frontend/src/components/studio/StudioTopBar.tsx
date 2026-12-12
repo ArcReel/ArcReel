@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ArrowRight, CornerUpLeft, PanelRightOpen, X } from "lucide-react";
 import { cn } from "cn";
+import { WorkspaceNotifications } from "@/components/layout/WorkspaceNotificationsDrawer";
 import { Button } from "@/components/ui/button";
 import { useStudio, useStudioProject } from "./studio-context";
 import { STUDIO_STAGES, switchStage } from "./studio-location";
@@ -15,7 +16,7 @@ const NO_EPISODES: never[] = [];
  */
 export function StudioTopBar() {
   const { t } = useTranslation("dashboard");
-  const { location, layout, go, canReturn, returnToOrigin, dismissReturn } = useStudio();
+  const { location, layout, go, openFocus, canReturn, returnToOrigin, dismissReturn } = useStudio();
   const episodes = useStudioProject()?.episodes ?? NO_EPISODES;
   const drawerOpen = useStudioStore((s) => s.inspectorDrawerOpen);
   const setDrawerOpen = useStudioStore((s) => s.setInspectorDrawerOpen);
@@ -58,7 +59,7 @@ export function StudioTopBar() {
           })}
         </nav>
       ) : null}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+      <div className="flex flex-1 items-center justify-end gap-1">
         {canReturn ? (
           <span className="flex items-center gap-0.5" data-testid="studio-return">
             <Button size="sm" onClick={returnToOrigin}>
@@ -76,6 +77,11 @@ export function StudioTopBar() {
             <ArrowRight aria-hidden data-icon="inline-end" />
           </Button>
         ) : null}
+        <WorkspaceNotifications
+          onNavigate={({ target }) => {
+            if (target) openFocus(target);
+          }}
+        />
         {showInspectorToggle ? (
           <Button
             variant="ghost"

@@ -714,7 +714,6 @@ class TestSettlementEvents:
                         "action": "recorded",
                         "entity_id": str(row.id),
                         "label": str(row.id),
-                        "focus": None,
                         "important": False,
                         "status": "success",
                     }

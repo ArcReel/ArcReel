@@ -122,7 +122,6 @@ async def restore_typed_media_resource(
                             **build_change_label(SKELETON_ITEM_LABEL_KEYS[video_kind], id=resource_id),
                             "script_file": target.script_file,
                             "episode": target.episode,
-                            "focus": None,
                             "important": True,
                             "asset_fingerprints": asset_fingerprints,
                         }

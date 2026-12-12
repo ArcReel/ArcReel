@@ -15,7 +15,7 @@ paths:
 ### 编辑单元保存、唯一离开拦截与写后刷新门控
 
 - **保存后生成**：编辑单元有未保存修改时，生成入口调用 `unit.saveAndGenerate(generate, { confirm })`，先保存成功再生成，避免丢改或按旧输入计费。
-- **唯一离开拦截**：未保存拦截统一接入 `LeaveGuardProvider`：自管表单经 `useLeaveGuard({ dirty, saving, save, discard })` 如实上报状态，非路由切换经 `useConfirmLeave()`，自动跳转前查 `useHasUnsavedChanges()`，路由跳转统一经 wouter。
+- **唯一离开拦截**：未保存拦截统一接入 `LeaveGuardProvider`：自管表单经 `useLeaveGuard({ dirty, saving, save, discard })` 如实上报状态，非路由切换经 `useConfirmLeave()`，路由跳转统一经 wouter，后台变更只刷新数据，定位跳转由用户发起。
 - **写后刷新门控**：写入后刷新统一经 `refreshAfterWrite`；仅在结算值为 `success` 后报告成功或提供依赖新数据的后续动作（如撤销、定位）。
 
 ### 资源占用复核与计费写请求隔离取消

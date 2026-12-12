@@ -98,21 +98,21 @@ function StudioProject({
     if (location.view === "workbench" && location.episode !== null) setLastWorkbenchHref(href);
   }, [href, location.episode, location.view, setLastWorkbenchHref]);
 
-  // 进入项目根：有分集时落到第 1 集脚本。替换历史，后退不会停在中间地址。
+  // 进入项目根：有分集时落到首集，保留待定位的项目资产。替换历史，后退不会停在中间地址。
   const rootRedirect =
     location.view === "workbench" && location.episode === null && firstEpisode !== null
-      ? buildStudioPath({ ...location, episode: firstEpisode, stage: "script", selection: null })
+      ? buildStudioPath({ ...location, episode: firstEpisode })
       : null;
 
   const returnStack = useStudioStore((s) => s.returnStack);
   const openFocus = useCallback(
     (target: FocusTarget) => {
-      const next = resolveStudioFocus(target, location);
+      const next = resolveStudioFocus(target, location, firstEpisode);
       if (buildStudioPath(next) === href) return;
       useStudioStore.getState().pushReturnPoint(href);
       go(next);
     },
-    [go, href, location],
+    [firstEpisode, go, href, location],
   );
   const returnToOrigin = useCallback(() => {
     const point = useStudioStore.getState().popReturnPoint();

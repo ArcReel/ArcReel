@@ -3,12 +3,11 @@
  *
  * 参考宽度按根字号 14px 给出，实际宽度按 rootFontSize / 14 缩放；断点（1280、1180）按视口 CSS 像素判断。
  * 空间不足时严格按以下顺序让位，每步后重新计算舞台余宽，够了就停：
- *   1. sidebar-rail      侧栏收成图标栏（用户固定展开时跳过，留到第 5 步）
+ *   1. sidebar-rail      侧栏收成图标栏
  *   2. inspector-min     检查器收窄到 320
  *   3. agent-min         Agent 收窄到 340
  *   4. bin-narrow        剪辑素材库进入窄态
- *   5. sidebar-forced    用户固定展开的侧栏也收成图标栏
- *   6. inspector-drawer  视口 < 1280 且舞台仍低于硬下限时，检查器改为推开式抽屉
+ *   5. inspector-drawer  视口 < 1280 且舞台仍低于硬下限时，检查器改为推开式抽屉
  * 视口 < 1180 时检查器与 Agent 都改为抽屉（覆盖在舞台上），只保证可用。
  *
  * 16:9 项目的分镜舞台以 560 为期望宽度驱动前几步让位，但抽屉只由硬下限 400 触发：
@@ -36,14 +35,13 @@ export const STUDIO_DRAWERS_BELOW = 1180;
 
 const BASE_FONT_SIZE = 14;
 
-export type StudioSidebarPreference = "auto" | "rail" | "expanded";
+export type StudioSidebarPreference = "auto" | "rail";
 
 export type StudioYieldStep =
   | "sidebar-rail"
   | "inspector-min"
   | "agent-min"
   | "bin-narrow"
-  | "sidebar-forced"
   | "inspector-drawer";
 
 export interface StudioLayoutInput {
@@ -71,6 +69,7 @@ export interface StudioLayoutPlan {
   mode: "columns" | "drawers";
   sidebar: "full" | "rail";
   sidebarPx: number;
+  canExpandSidebar: boolean;
   agent: StudioColumnState;
   /** 占列宽度；抽屉形态为 0。 */
   agentPx: number;
@@ -105,11 +104,10 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const agentPref = Math.max(input.agentWidth ?? px(W.agent), px(W.agentMin));
   const inspectorPref = Math.max(input.inspectorWidth ?? px(W.inspector), px(W.inspectorMin));
   const stageMin = px(W.stageMin);
-  const pinned = input.sidebarPreference === "expanded";
   const drawers = input.viewportWidth < STUDIO_DRAWERS_BELOW;
 
   const draft: Draft = {
-    sidebar: input.sidebarPreference === "rail" ? "rail" : "full",
+    sidebar: "full",
     agent: !input.agentOpen ? "off" : drawers ? "drawer" : "pref",
     inspector: !input.inspector ? "off" : drawers ? "drawer" : "pref",
     bin: input.bin ? "full" : "off",
@@ -131,13 +129,21 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     return input.viewportWidth - 2 * gap - columns.reduce((sum, w) => sum + w + gap, 0);
   };
 
-  const want = input.wideStage && !pinned ? Math.max(stageMin, px(W.stageWide)) : stageMin;
+  const want = input.wideStage ? px(W.stageWide) : stageMin;
+  // 按各列让位前的宽度判断，手动收起后也能知道恢复自动布局是否会展开。
+  const canExpandSidebar = stage() >= want;
+  const taken: StudioYieldStep[] = [];
+  if (input.sidebarPreference === "rail") {
+    draft.sidebar = "rail";
+  } else if (!canExpandSidebar) {
+    draft.sidebar = "rail";
+    taken.push("sidebar-rail");
+  }
+
   const steps: Array<{ id: StudioYieldStep; applies: () => boolean; apply: () => void; floor: number }> = [
-    { id: "sidebar-rail", applies: () => draft.sidebar === "full" && !pinned, apply: () => (draft.sidebar = "rail"), floor: want },
     { id: "inspector-min", applies: () => draft.inspector === "pref", apply: () => (draft.inspector = "min"), floor: want },
     { id: "agent-min", applies: () => draft.agent === "pref", apply: () => (draft.agent = "min"), floor: want },
     { id: "bin-narrow", applies: () => draft.bin === "full", apply: () => (draft.bin = "narrow"), floor: want },
-    { id: "sidebar-forced", applies: () => draft.sidebar === "full" && pinned, apply: () => (draft.sidebar = "rail"), floor: want },
     {
       id: "inspector-drawer",
       applies: () =>
@@ -146,7 +152,6 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
       floor: stageMin,
     },
   ];
-  const taken: StudioYieldStep[] = [];
   for (const step of steps) {
     if (stage() >= step.floor) continue;
     if (!step.applies()) continue;
@@ -169,6 +174,7 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
     mode: drawers ? "drawers" : "columns",
     sidebar: draft.sidebar,
     sidebarPx: round(width.sidebar()),
+    canExpandSidebar,
     agent: draft.agent,
     agentPx: round(width.agent()),
     inspector: draft.inspector === "docked" ? "drawer" : draft.inspector,

@@ -549,7 +549,7 @@ def _notify(project_dir: Path) -> None:
     """
     emit_project_change_hint(project_dir.name)
     change = {"entity_type": TRASH_ENTITY_TYPE, "action": "updated", "entity_id": "trash", "label": "trash"}
-    emit_project_change_batch(project_dir.name, [{**change, "focus": None, "important": False}])
+    emit_project_change_batch(project_dir.name, [{**change, "important": False}])
 
 
 def _checked_rel(rel: str) -> str:

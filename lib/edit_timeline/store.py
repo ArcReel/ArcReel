@@ -162,7 +162,6 @@ class EditTimelineStore:
                     "entity_id": str(episode),
                     "episode": episode,
                     **build_change_label("episode", episode=episode),
-                    "focus": None,
                     "target": target.model_dump() if target else None,
                     "fields": ["edit_timelines"],
                     "important": False,

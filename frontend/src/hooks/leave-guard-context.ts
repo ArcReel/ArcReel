@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext } from "react";
+import { createContext } from "react";
 
 export interface LeaveGuardOptions {
   scope?: string;
@@ -24,12 +24,6 @@ export interface RegisteredLeaveGuardUnit extends LeaveGuardOptions {
 export interface LeaveGuardRegistry {
   register: (id: string, unit: RegisteredLeaveGuardUnit) => () => void;
   confirmLeave: (proceed: LeaveAction, options?: ConfirmLeaveOptions) => void;
-  hasUnsavedChanges: () => boolean;
 }
 
 export const LeaveGuardContext = createContext<LeaveGuardRegistry | null>(null);
-
-export function useHasUnsavedChanges(): () => boolean {
-  const registry = useContext(LeaveGuardContext);
-  return useCallback(() => registry?.hasUnsavedChanges() ?? false, [registry]);
-}
