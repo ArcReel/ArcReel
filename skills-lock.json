@@ -673,8 +673,8 @@
       "sourceType": "github"
     },
     "triage-sweep": {
-      "commit": "cfcb56164b569ea8e5e1c2f46ea379a2ac7e3f91",
-      "computedHash": "ca4d0c88030c99a76512bf8cbccbc3f19d8f84cb114a093a812834baaae0104c",
+      "commit": "a21f57fad31b605d364af43a721bf15a69f189a9",
+      "computedHash": "d3eaded496e38ebe9d8dab816d7498873bece3cc582b880c288306a44f83e4a1",
       "skillPath": "skills/triage-sweep/SKILL.md",
       "source": "Pollo3470/skills",
       "sourceType": "github"
