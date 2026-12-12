@@ -8,7 +8,6 @@ from lib.script.script_batch_edit import (
     ScriptBatchEditor,
     ScriptBatchEditResult,
     ScriptBatchOperation,
-    UpdateOperation,
 )
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
@@ -40,6 +39,8 @@ class PatchEpisodeScriptRequest(BaseModel):
 
 
 class ScriptPatchResult(ScriptBatchEditResult):
+    """仅工具回执对外列出须重新生成的镜头。"""
+
     regeneration_required_ids: tuple[str, ...] = ()
 
 
@@ -54,13 +55,4 @@ async def patch_episode_script(
         result = await run_sync_transaction(ScriptBatchEditor(services.projects).execute, scope.project_name, command)
     except FileNotFoundError:
         return ToolOutcome(problem=ToolProblem("script_not_found", f"剧本不存在: {request.value.script}"))
-    changed = tuple(
-        dict.fromkeys(
-            op.id
-            for op in command.operations
-            if isinstance(op, UpdateOperation) and op.fields.keys() & {"image_prompt", "video_prompt"}
-        )
-    )
-    return ToolOutcome(
-        value=ScriptPatchResult(**dict(result), regeneration_required_ids=changed if result.success else ())
-    )
+    return ToolOutcome(value=ScriptPatchResult(**dict(result)))

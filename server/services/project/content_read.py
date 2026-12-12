@@ -17,7 +17,7 @@ from lib.project.pending_items import PendingItem, PendingItemsReader
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import project_migration_failure
 from lib.project.revision_store import RevisionSummary
-from lib.script.script_history import read_history, script_revision
+from lib.script.script_history import ScriptRevisionNotFound, read_history, script_revision
 from server.services.runtime import (
     CallerContext,
     NoArguments,
@@ -278,7 +278,15 @@ async def get_episode_script(
                 return script, ()
 
         script, history = await asyncio.to_thread(read)
-    except FileNotFoundError, KeyError:
+    except ScriptRevisionNotFound:
+        return ToolOutcome(
+            problem=ToolProblem(
+                "script_revision_not_found",
+                f"找不到脚本修订 {request.value.revision}。请省略 revision 并传入 history=true 查看可用修订。",
+                action="get_episode_script",
+            )
+        )
+    except FileNotFoundError:
         return ToolOutcome(
             problem=ToolProblem(
                 "file_not_found",

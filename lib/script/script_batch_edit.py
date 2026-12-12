@@ -161,6 +161,7 @@ class ScriptBatchEditResult(BaseModel):
     before_revision: int
     revision: int
     committed_items: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
+    regeneration_required_ids: tuple[str, ...] = Field(default=(), exclude=True)
     affected_ids: tuple[str, ...] = ()
     problems: tuple[ScriptBatchEditProblem, ...] = ()
     changes: tuple[RevisionSummary, ...] = ()
@@ -186,7 +187,7 @@ class _OperationApplyError(ScriptEditError):
 
 def _shot_changes(
     original: dict[str, Any], candidate: dict[str, Any], affected: list[str], episode: int, filename: str, revision: int
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], tuple[str, ...]]:
     """用本次提交的前后镜头计算字段；重新读盘可能已经是下一位作者的版本。"""
     items, key, kind = resolve_items(candidate)
     before = {
@@ -194,11 +195,14 @@ def _shot_changes(
     }
     after = {item[key]: item for item in items if isinstance(item, dict) and isinstance(item.get(key), str)}
     changes = []
+    regeneration = []
     for item_id in affected:
         fields = changed_fields(before.get(item_id, {}), after.get(item_id, {}))
         if not fields:
             continue
         action = "deleted" if item_id not in after else "created" if item_id not in before else "updated"
+        if action == "updated" and set(fields).intersection(VISUAL_LAYER_FIELDS[kind]):
+            regeneration.append(item_id)
         changes.append(
             {
                 "entity_type": SKELETON_ENTITY_TYPES[kind],
@@ -227,7 +231,7 @@ def _shot_changes(
                 **build_change_label("episode", episode=episode),
             }
         )
-    return changes
+    return changes, tuple(regeneration)
 
 
 class ScriptBatchEditor:
@@ -385,6 +389,18 @@ class ScriptBatchEditor:
                                 number=requested.revision,
                                 base=command.expected_revision,
                             )
+                            if requested.op != "restore" and not change.changed_ids:
+                                raise _AbortEdit(
+                                    self._failure(
+                                        script=resolved_script,
+                                        episode=episode_number,
+                                        revision=before_revision,
+                                        code="operation_invalid",
+                                        reason="no_shot_changes",
+                                        action="select_revision_with_shot_changes",
+                                        operation_index=index,
+                                    )
+                                )
                             media = prepare_revision_media(
                                 self._pm.get_project_path(project_name),
                                 resolved_script,
@@ -564,11 +580,12 @@ class ScriptBatchEditor:
             )
 
         revision = script_revision(candidate)
+        regeneration: tuple[str, ...] = ()
         if episode_number and episode_number > 0 and revision != before_revision:
-            emit_project_change_batch(
-                project_name,
-                _shot_changes(original, candidate, affected_ids, episode_number, resolved_script, revision),
+            changes, regeneration = _shot_changes(
+                original, candidate, affected_ids, episode_number, resolved_script, revision
             )
+            emit_project_change_batch(project_name, changes)
         return ScriptBatchEditResult(
             success=True,
             script=resolved_script,
@@ -577,6 +594,7 @@ class ScriptBatchEditor:
             revision=revision,
             affected_ids=tuple(affected_ids),
             committed_items=final_items,
+            regeneration_required_ids=regeneration,
             warnings=(*storyboard_mention_warnings(project, candidate, unit_ids=affected_ids), *warnings),
         )
 
@@ -916,8 +934,11 @@ def _register_assets(project: dict, script: dict, changed: list[str]) -> list[di
                 except ValueError:
                     warnings.append({"unit_id": item[key], "code": "unknown_reference", "name": raw})
                     continue
-                if not find_project_asset_name(project, name):
+                match = find_project_asset_name(project, name)
+                if match is None:
                     project.setdefault(ASSET_SPECS[asset_type].bucket_key, {})[name] = build_asset_entry(asset_type, "")
+                elif not match.is_entry(asset_type, name):
+                    warnings.append({"unit_id": item[key], "code": "unknown_reference", "name": raw})
         warnings.extend(
             {"unit_id": item[key], "code": "unknown_reference", "name": name}
             for name in [*mention_names(text), *item.get("props", []), *item.get("products_in_shot", [])]

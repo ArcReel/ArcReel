@@ -188,7 +188,7 @@ class TestProjectsRouter:
                     "updates": {
                         "source_text": "改写的原文",
                         "note": "备注",
-                        "characters_in_scene": [f" {nfd_cafe} "],
+                        "characters_in_scene": [f" {nfd_cafe} ", "Map"],
                         "scenes": [" Castle "],
                         "props": [" Map "],
                     },
@@ -197,7 +197,10 @@ class TestProjectsRouter:
             assert patched.status_code == 200
             scene = pm.load_script("ready", "episode_1.json")["scenes"][0]
             assert (scene["source_text"], scene["note"]) == ("改写的原文", "备注")
-            assert scene["characters_in_scene"] == ["Café"]
+            assert scene["characters_in_scene"] == ["Café", "Map"]
+            assert "Map" not in pm.load_project("ready")["characters"]
+            warnings = patched.json()["edit_result"]["warnings"]
+            assert {"code": "unknown_reference", "unit_id": "E1S01", "name": "Map"} in warnings
             assert scene["scenes"] == ["Castle"]
             assert scene["props"] == ["Map"]
 

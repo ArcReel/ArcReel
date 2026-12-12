@@ -53,6 +53,7 @@ MESSAGES = {
     "title_required": "Project title cannot be empty",
     "project_exists": "Project '{name}' already exists",
     "script_not_found": "Script '{name}' does not exist",
+    "script_revision_not_found": "Script revision {revision} was not found. Choose an available revision from the history.",
     "script_item_not_found": "Shot '{id}' does not exist in this script",
     "storyboard_script_required": "This script is not a storyboard-to-video script; add or remove reference video units on the reference video canvas",
     "narration_segment_text_required": "Enter the narration text before adding a narration shot",

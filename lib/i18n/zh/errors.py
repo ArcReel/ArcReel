@@ -53,6 +53,7 @@ MESSAGES = {
     "title_required": "项目标题不能为空",
     "project_exists": "项目 '{name}' 已存在",
     "script_not_found": "脚本 '{name}' 不存在",
+    "script_revision_not_found": "找不到脚本修订 {revision}。请查看历史记录并选择可用的修订。",
     "script_item_not_found": "剧本中不存在分镜「{id}」",
     "storyboard_script_required": "该剧本不是分镜图生视频剧本，参考生视频的视频单元请在参考生视频画布中增删",
     "narration_segment_text_required": "新增旁白分镜需要先填写旁白正文",
