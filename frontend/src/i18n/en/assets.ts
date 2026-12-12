@@ -113,7 +113,7 @@ export default {
   "derivative_generate": "Generate sheet",
   "derivative_regenerate": "Regenerate",
   "derivative_no_sheet": "No derivative sheet yet",
-  "derivative_owner_sheet_required": "Generating needs the base sheet first, or upload a derivative sheet instead",
+  "derivative_owner_sheet_required": "Generate the base look’s reference sheet first, or upload a sheet for this look",
   "derivative_upload": "Upload derivative sheet",
   "derivative_upload_of": "Upload the derivative sheet for \"{{name}}\"",
   "derivative_busy_hint": "Generation or editing in progress — cannot change derivatives",

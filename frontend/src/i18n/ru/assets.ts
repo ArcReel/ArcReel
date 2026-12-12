@@ -115,7 +115,7 @@ export default {
   'derivative_generate': 'Сгенерировать лист',
   'derivative_regenerate': 'Сгенерировать заново',
   'derivative_no_sheet': 'Листа производного пока нет',
-  'derivative_owner_sheet_required': 'Для генерации нужен базовый лист; вместо него можно загрузить лист производного',
+  'derivative_owner_sheet_required': 'Сначала создайте лист базового образа или загрузите лист для этого образа',
   'derivative_upload': 'Загрузить лист производного',
   'derivative_upload_of': 'Загрузить лист производного для «{{name}}»',
   'derivative_busy_hint': 'Идёт генерация или редактирование — изменить производные нельзя',

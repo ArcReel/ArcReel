@@ -115,7 +115,7 @@ export default {
   "derivative_generate": "Tạo hình phái sinh",
   "derivative_regenerate": "Tạo lại",
   "derivative_no_sheet": "Chưa có hình phái sinh",
-  "derivative_owner_sheet_required": "Cần có hình gốc để tạo, hoặc tải lên hình phái sinh",
+  "derivative_owner_sheet_required": "Hãy tạo ảnh thiết lập cho tạo hình gốc trước hoặc tải lên ảnh thiết lập cho tạo hình này",
   "derivative_upload": "Tải lên hình phái sinh",
   "derivative_upload_of": "Tải lên hình phái sinh của \"{{name}}\"",
   "derivative_busy_hint": "Đang tạo hoặc chỉnh sửa, chưa thể thay đổi phái sinh",

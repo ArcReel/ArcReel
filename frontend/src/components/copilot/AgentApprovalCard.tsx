@@ -52,7 +52,14 @@ function CategoryIcon({ category }: { category: ApprovalCategory }) {
   }
 }
 
-const ASSET_TYPES = ["character", "scene", "prop", "product"];
+const ASSET_TYPES = ["character", "scene", "prop", "product"] as const;
+
+function assetFocus(unitId: string) {
+  const [type, ...parts] = unitId.split("/");
+  const assetType = ASSET_TYPES.find((value) => value === type);
+  const assetId = parts.join("/");
+  return assetType && assetId ? { kind: "asset" as const, asset_type: assetType, asset_id: assetId } : null;
+}
 
 /** 估算跳过原因里已有四语文案的问题码（设定图批量、资产页、默认模型设置共用的说法）。 */
 const SKIP_REASON_KEYS: Record<string, string> = {
@@ -66,12 +73,7 @@ const SKIP_REASON_KEYS: Record<string, string> = {
 
 /** 卡片对象只来自这次调用的参数：镜头需要所属集，设定图 ID 形如 character/小林 或 character/小林/雨夜。 */
 function targetFocus(request: GenerationEstimateRequest, unitId: string): FocusTarget | null {
-  if (request.action === "asset") {
-    const [assetType, assetId] = unitId.split("/");
-    return assetId && ASSET_TYPES.includes(assetType)
-      ? { kind: "asset", asset_type: assetType as "character", asset_id: assetId }
-      : null;
-  }
+  if (request.action === "asset") return assetFocus(unitId);
   return request.episode_id ? { kind: "shot", episode_id: request.episode_id, shot_id: unitId } : null;
 }
 
@@ -132,9 +134,9 @@ function GenerationScope({
     : (request.unit_ids ?? []).map((id) => ({ id, reason: null as string | null }));
   // 设定图 ID（character/小林）不直接示人，显示为「角色「小林」」；镜头 ID 原样显示。
   const label = (id: string) => {
-    const [assetType, ...rest] = id.split("/");
-    return request.action === "asset" && rest.length > 0 && ASSET_TYPES.includes(assetType)
-      ? t("dashboard:studio_agent_ref_asset", { type: t(`dashboard:studio_agent_ref_type_${assetType}`), id: rest.join("/") })
+    const asset = request.action === "asset" && assetFocus(id);
+    return asset
+      ? t("dashboard:studio_agent_ref_asset", { type: t(`dashboard:studio_agent_ref_type_${asset.asset_type}`), id: asset.asset_id })
       : id;
   };
   // 跳过原因：有现成文案的直接复用，其余走工作流问题文案，真正未知才落兜底；已删除的对象只在芯片上标注。
