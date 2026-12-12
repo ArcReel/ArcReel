@@ -125,6 +125,7 @@ function currentKey(config: AgentSessionConfig | null): string | null {
 function useAgentModelOptions(pickerOpen: boolean) {
   const [options, setOptions] = useState<AgentModelOptionsResponse>({ direct_connections: [], provider_groups: [] });
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [savingFavorites, setSavingFavorites] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
 
   const load = useCallback(() => {
@@ -148,20 +149,23 @@ function useAgentModelOptions(pickerOpen: boolean) {
     if (pickerOpen) load();
   }, [pickerOpen, load]);
 
-  const toggleFavorite = useCallback((key: string) => {
-    setFavorites((current) => {
-      const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key];
-      API.updateAgentModelFavorites(next)
-        .then((res) => setFavorites(res.favorites))
-        .catch((err: unknown) => {
-          reportNonAbortError("agent-config-bar:favorites", err);
-          setFavorites(current);
-        });
-      return next;
-    });
-  }, []);
+  function toggleFavorite(key: string) {
+    const next = favorites.includes(key) ? favorites.filter((item) => item !== key) : [...favorites, key];
+    setSavingFavorites(true);
+    setFavorites(next);
+    API.updateAgentModelFavorites(next)
+      .then((res) => {
+        controllerRef.current?.abort();
+        setFavorites(res.favorites);
+      })
+      .catch((err: unknown) => {
+        reportNonAbortError("agent-config-bar:favorites", err);
+        setFavorites(favorites);
+      })
+      .finally(() => setSavingFavorites(false));
+  }
 
-  return { options, favorites, toggleFavorite };
+  return { options, favorites, savingFavorites, toggleFavorite };
 }
 
 /** 右列的推理强度：当前模型用会话配置，其他候选按服务端能力查询；默认档读新会话默认值。 */
@@ -212,7 +216,7 @@ function ModelPicker({
   onSwitchConfig,
 }: AgentSessionConfigBarProps) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const { options, favorites, toggleFavorite } = useAgentModelOptions(pickerOpen);
+  const { options, favorites, savingFavorites, toggleFavorite } = useAgentModelOptions(pickerOpen);
   const { sources, candidates } = useMemo(() => buildCatalog(options, t), [options, t]);
   const selectedKey = currentKey(sessionConfig);
   const selected = candidates.find((c) => c.key === selectedKey) ?? null;
@@ -380,6 +384,7 @@ function ModelPicker({
                       <button
                         type="button"
                         aria-pressed={starred}
+                        disabled={savingFavorites}
                         aria-label={t(starred ? "dashboard:agent_picker_unfavorite" : "dashboard:agent_picker_favorite", { name: candidate.label })}
                         onClick={() => toggleFavorite(candidate.key)}
                         className={cn(

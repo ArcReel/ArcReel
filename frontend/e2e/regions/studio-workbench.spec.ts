@@ -33,7 +33,7 @@ const SESSIONS = [
 
 const SESSIONS_PATH = "/api/v1/projects/demo/assistant/sessions";
 
-/** 会话正文：用户请求、一版计划、一个子智能体（过程与结论），最后一条助手回复。 */
+/** 会话正文：用户请求、一版计划、一个子 Agent（过程与结论），最后一条助手回复。 */
 function runEntries() {
   const at = (seq: number) => new Date(Date.parse(FIXED_NOW) + seq * 30_000).toISOString();
   const raw: Record<string, unknown>[] = [
@@ -422,7 +422,7 @@ test.describe("Agent 面板", () => {
     await expect(ref).toHaveText(/第 1 集 · 镜头 E1S02/);
     await expect(ref).not.toContainText("仍发给");
 
-    await panel.getByRole("navigation", { name: "子智能体" }).getByRole("button", { name: "核对第 1 集人物造型" }).click();
+    await panel.getByRole("navigation", { name: "子 Agent" }).getByRole("button", { name: "核对第 1 集人物造型" }).click();
     await expect(panel.getByTestId("studio-agent-subagent")).toContainText("E1S03 的袖口颜色与设定图不一致。");
     await expect(input).toBeHidden();
     await page.keyboard.press("Escape");

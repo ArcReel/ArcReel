@@ -115,7 +115,7 @@ export default {
   "derivative_generate": "生成衍生图",
   "derivative_regenerate": "重新生成",
   "derivative_no_sheet": "还没有衍生图",
-  "derivative_owner_sheet_required": "生成衍生图需要本体资产图，也可以直接上传衍生图",
+  "derivative_owner_sheet_required": "请先生成基础造型的设定图，或直接上传这个造型的设定图",
   "derivative_upload": "上传衍生图",
   "derivative_upload_of": "上传「{{name}}」的衍生图",
   "derivative_busy_hint": "生成或编辑进行中，暂无法修改衍生",

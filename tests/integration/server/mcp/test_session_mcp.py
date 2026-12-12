@@ -853,7 +853,18 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
         await respond("rename_timeline", rename, "edit")
 
 
-async def test_delegated_generation_needs_parent_approval_even_after_delegate_allowed_once(authorized_host):
+@pytest.mark.parametrize(
+    ("arguments", "scope"),
+    [
+        (_GENERATE, {"unit_ids": ["character/A", "character/B"], "force": True}),
+        ({}, {"force": False}),
+        ({"all": True}, {"force": False}),
+        ({"type": "character", "all": True}, {"asset_type": "character", "force": False}),
+    ],
+)
+async def test_delegated_generation_needs_parent_approval_even_after_delegate_allowed_once(
+    authorized_host, arguments, scope
+):
     service, driver, host, effects = authorized_host
     manager = service.session_manager
     sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits")
@@ -861,7 +872,7 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
 
     async def generate(ctx):
         async with _tools(host, ctx.spec) as child:
-            result = await child.call_tool("generate_assets", _GENERATE)
+            result = await child.call_tool("generate_assets", arguments)
             ctx.emit({"type": "result", "result": result.structured_content["problem"]["code"]})
 
     driver.turn_handler = generate
@@ -880,14 +891,9 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
             prompt = (await wait_message(stream, "approval"))["approval"]
             assert prompt["category"] == "generate"
             assert prompt["session_id"] == sid
-            if prompt["tool_name"].endswith("generate_assets"):
-                # 审批卡用同一份 D1 估算请求报价，目标取自工具参数而非画布选中项。
-                assert prompt["estimate_request"] == {
-                    "scope": "batch",
-                    "action": "asset",
-                    "unit_ids": ["character/A", "character/B"],
-                    "force": True,
-                }
+            if decision == "deny":
+                assert prompt["tool_name"].endswith("generate_assets")
+                assert prompt["estimate_request"] == {"scope": "batch", "action": "asset", **scope}
             await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
         result = (await call).structured_content["delegated_task"]
         assert driver.opened_specs[-1].permission_mode == "auto-accept-edits"
