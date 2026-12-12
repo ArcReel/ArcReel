@@ -53,7 +53,8 @@ interface AgentComposerProps {
   /** 输入框上方的附加行，如工作台的草稿引用。 */
   top?: ReactNode;
   /** 输入框是否有未发送文字，宿主据此冻结草稿引用。 */
-  onDraftChange?: (hasText: boolean) => void;
+  /** 草稿归属（项目 + 会话）；给出时文字存进 assistant store，换 key 时就地载入该会话的草稿。 */
+  draftKey?: string;
 }
 
 interface SlashToken {
@@ -98,14 +99,14 @@ export function AgentComposer({
   onSendQueuedNow,
   onSwitchConfig,
   top,
-  onDraftChange,
+  draftKey,
 }: AgentComposerProps) {
   const { t } = useTranslation("dashboard");
   const groupRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => (draftKey ? (useAssistantStore.getState().composerDrafts[draftKey] ?? "") : ""));
   const [isDragOver, setIsDragOver] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -135,6 +136,13 @@ export function AgentComposer({
     removeImages,
     invalidatePendingTranscodes,
   } = useImageAttachments();
+  // 换会话时就地换成该会话的草稿，不重挂输入框：新会话首条发出后焦点仍留在输入框。附件不跟去别的会话。
+  const [shownDraftKey, setShownDraftKey] = useState(draftKey);
+  if (draftKey !== shownDraftKey) {
+    setShownDraftKey(draftKey);
+    setText(draftKey ? (useAssistantStore.getState().composerDrafts[draftKey] ?? "") : "");
+    if (images.length > 0) removeImages(images.map((image) => image.id));
+  }
   const hasQueuedMessages = useAssistantStore((s) => s.queuedMessages.length > 0);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const sessionConfig = useAssistantStore((s) => s.sessionConfig);
@@ -166,18 +174,21 @@ export function AgentComposer({
     voidCall(
       onSend(submittedText.trim(), submittedImages.length > 0 ? submittedImages : undefined).then((accepted) => {
         if (!accepted) return;
+        // 新会话发出首条后 key 会换成会话 ID，原 key 下的草稿要在这里一并清掉。
+        if (draftKey) {
+          const store = useAssistantStore.getState();
+          store.setComposerDraft(draftKey, withoutSubmittedText(store.composerDrafts[draftKey] ?? "", submittedText));
+        }
         setText((current) => withoutSubmittedText(current, submittedText));
         removeImages(submittedImages.map((image) => image.id));
       }),
     );
-  }, [canSend, closeSlash, images, invalidatePendingTranscodes, onSend, removeImages, text]);
+  }, [canSend, closeSlash, draftKey, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
   useEffect(() => {
-    return useAssistantStore.subscribe((state, prev) => {
-      if (!state.input || state.input === prev.input) return;
-      const injected = state.input;
+    const inject = (injected: string) => {
       // 预填只补充，不覆盖用户尚未发送的草稿。
       setText((current) =>
         !current.trim() ? injected : current.includes(injected) ? current : `${current.trimEnd()}\n${injected}`,
@@ -187,6 +198,13 @@ export function AgentComposer({
         useAssistantStore.getState().setInput("");
       });
       requestAnimationFrame(() => textareaRef.current?.focus());
+    };
+    // 面板关闭时写入的预填要在输入框挂载后接上，否则会滞留并挡住入口的后续预填。
+    const pending = useAssistantStore.getState().input;
+    if (pending) inject(pending);
+    return useAssistantStore.subscribe((state, prev) => {
+      if (!state.input || state.input === prev.input) return;
+      inject(state.input);
     });
   }, [closeSlash]);
 
@@ -284,10 +302,9 @@ export function AgentComposer({
   };
 
   const hasAttachments = images.length > 0;
-  const hasDraft = text.trim().length > 0;
   useEffect(() => {
-    onDraftChange?.(hasDraft);
-  }, [hasDraft, onDraftChange]);
+    if (draftKey) useAssistantStore.getState().setComposerDraft(draftKey, text);
+  }, [draftKey, text]);
 
   return (
     <div hidden={hidden && !hasQueuedMessages} className="flex shrink-0 flex-col gap-2 border-t border-border p-3">
