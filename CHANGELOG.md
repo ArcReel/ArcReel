@@ -1,5 +1,70 @@
 # Changelog
 
+## [0.41.0](https://github.com/ArcReel/ArcReel/compare/v0.40.0...v0.41.0) (2026-12-12)
+
+
+### ✨ 新功能
+
+* **agent:** unify API providers, dual-plane billing, and ArcReel API sunset migration ([#4399](https://github.com/ArcReel/ArcReel/issues/4399)) ([a5afddf](https://github.com/ArcReel/ArcReel/commit/a5afddf6c1db592dd59fb2e433c5c4744651b102)), closes [#4377](https://github.com/ArcReel/ArcReel/issues/4377)
+* **agent:** 实现会话级回环 MCP、统一异步批次唤醒与单层托管编排 ([#4358](https://github.com/ArcReel/ArcReel/issues/4358)) ([0eab084](https://github.com/ArcReel/ArcReel/commit/0eab084391b38f061b1d1f60b1825bd9f852a7cc)), closes [#4303](https://github.com/ArcReel/ArcReel/issues/4303)
+* **agent:** 彻底重构多引擎 Agent 运行时、安全迁移、双平面计费与 Claude Code 闭环 ([#4359](https://github.com/ArcReel/ArcReel/issues/4359)) ([b1bfd06](https://github.com/ArcReel/ArcReel/commit/b1bfd064ea7612d6bb01fd094985052220f3e9da)), closes [#4304](https://github.com/ArcReel/ArcReel/issues/4304)
+* **agent:** 接入 Codex、Pi、共享 ACP / Antigravity 引擎驱动与全协议能力门控 ([#4368](https://github.com/ArcReel/ArcReel/issues/4368)) ([6f376cf](https://github.com/ArcReel/ArcReel/commit/6f376cf972a96e7c421eb3c1dc414dd3d71d4a3c))
+* **agent:** 统一 MCP 服务注册表、CLI 生命周期管理、跨引擎技能投影与双作用域 LLM Wiki 记忆 ([#4362](https://github.com/ArcReel/ArcReel/issues/4362)) ([127d997](https://github.com/ArcReel/ArcReel/commit/127d997ae7f21d89e1ed616682a76982ecd5762c))
+* **auth:** 为自托管登录页补充首次登录指引 ([#4466](https://github.com/ArcReel/ArcReel/issues/4466)) ([2de0685](https://github.com/ArcReel/ArcReel/commit/2de0685f1439441047b225f11b0af59aab95c37c)), closes [#4461](https://github.com/ArcReel/ArcReel/issues/4461)
+* **dashscope:** 接入百炼可灵 V4 生图与 HappyWan 系列视频生成 ([#4464](https://github.com/ArcReel/ArcReel/issues/4464)) ([156b783](https://github.com/ArcReel/ArcReel/commit/156b7830d2c3d3702958495cdc89741b0fec04c3)), closes [#4370](https://github.com/ArcReel/ArcReel/issues/4370) [#4371](https://github.com/ArcReel/ArcReel/issues/4371)
+* **providers:** add unified vendor grouping registry, billing_mode, and Anthropic support ([#4386](https://github.com/ArcReel/ArcReel/issues/4386)) ([8583fb0](https://github.com/ArcReel/ArcReel/commit/8583fb07de68d2c4f7218a3848e7c3de1f1eea38))
+* **ui:** 创作者术语表、项目大厅与两步向导、工作台导航与设置体系治理 ([#4355](https://github.com/ArcReel/ArcReel/issues/4355)) ([2f4a2e2](https://github.com/ArcReel/ArcReel/commit/2f4a2e22a18b6fd7ee373937265ca40a82665554))
+* **workbench:** 单集工作台操作收口、共享播放器字幕防遮挡与 Agent 面板展示治理 ([#4357](https://github.com/ArcReel/ArcReel/issues/4357)) ([6074049](https://github.com/ArcReel/ArcReel/commit/60740497df01e8ffd666c1999aaefacbd472f343))
+
+
+### 🐛 Bug 修复
+
+* **backend:** 修复 Agnes 2.5 首尾帧请求契约与 Windows 成片烧字幕长路径失败 ([#4462](https://github.com/ArcReel/ArcReel/issues/4462)) ([7f2d29c](https://github.com/ArcReel/ArcReel/commit/7f2d29c629e30a88a1d98746843434e243f0a4fe))
+* **db:** 修复 PostgreSQL 旧库配置时间列导致的升级失败 ([#4425](https://github.com/ArcReel/ArcReel/issues/4425)) ([b59331e](https://github.com/ArcReel/ArcReel/commit/b59331e3ef8f9398c8a63086651bf8eb5e963120))
+* **planning,models:** 修复首次创作语言遵循与自定义视频模型时长输入限制 ([#4468](https://github.com/ArcReel/ArcReel/issues/4468)) ([548133f](https://github.com/ArcReel/ArcReel/commit/548133f2e9a31d04f21e624d4118dc455495e9de)), closes [#4465](https://github.com/ArcReel/ArcReel/issues/4465)
+* 按方舟视频输入给出拒审建议并修复素材库凭证绑定 ([#4365](https://github.com/ArcReel/ArcReel/issues/4365)) ([718c1cf](https://github.com/ArcReel/ArcReel/commit/718c1cfe67587edc656f9d11d3186c23aa14c972))
+
+
+### ⚡ 性能优化
+
+* **project:** 参考生视频项目打开项目详情与摘要更快 ([#4394](https://github.com/ArcReel/ArcReel/issues/4394)) ([8fbde01](https://github.com/ArcReel/ArcReel/commit/8fbde01f291a360a883b87309e315cf0b7860956))
+* **project:** 项目超过 32 个时，项目列表不再每次重新解析全部产物清单 ([#4396](https://github.com/ArcReel/ArcReel/issues/4396)) ([f2e559f](https://github.com/ArcReel/ArcReel/commit/f2e559f663f5f3df7bc2f3780136ff10e1effb08))
+
+
+### ♻️ 重构
+
+* **ark:** replace volcengine-python-sdk with direct httpx calls ([#4372](https://github.com/ArcReel/ArcReel/issues/4372)) ([bafc662](https://github.com/ArcReel/ArcReel/commit/bafc662b7455e1d3bf0c091a4eca1098db228072))
+* **backend:** consolidate 6 duplicated business-logic paths into single sources ([#4453](https://github.com/ArcReel/ArcReel/issues/4453)) ([a1660e1](https://github.com/ArcReel/ArcReel/commit/a1660e166414c921a9519d5ef97e8beb0fbd8031))
+* **backend:** decompose core project/artifact/archive hubs, narrow silent catches, and unify runtime containers ([#4411](https://github.com/ArcReel/ArcReel/issues/4411)) ([#4437](https://github.com/ArcReel/ArcReel/issues/4437)) ([3934b53](https://github.com/ArcReel/ArcReel/commit/3934b530516e44567aa43f9cbd5a0b5720f946aa))
+* **db:** squash pre-v0.40.0 Alembic migrations and add read-only upgrade guard ([#4407](https://github.com/ArcReel/ArcReel/issues/4407)) ([#4423](https://github.com/ArcReel/ArcReel/issues/4423)) ([a22596f](https://github.com/ArcReel/ArcReel/commit/a22596fdd6d295d20e02d9d37d1ce56db88ff528))
+* **db:** unify 1.0.0 schema types, JSON columns, UTC timestamps, and drift guardrails ([#4424](https://github.com/ArcReel/ArcReel/issues/4424)) ([#4426](https://github.com/ArcReel/ArcReel/issues/4426)) ([037b323](https://github.com/ArcReel/ArcReel/commit/037b323356aedb16d320262ed1572e421d0f8035))
+* **frontend:** zero empty catches, split assistant/projects state, and consolidate micro-stores ([#4412](https://github.com/ArcReel/ArcReel/issues/4412)) ([#4432](https://github.com/ArcReel/ArcReel/issues/4432)) ([0bb3edf](https://github.com/ArcReel/ArcReel/commit/0bb3edf449cffa2ca8273ce30d9b97c1add9b307))
+* **governance,perf:** fix [#4430](https://github.com/ArcReel/ArcReel/issues/4430) manifest/subtitle rewrite latency, decompose session_manager, and zero non-frozen guardrail baselines ([#4441](https://github.com/ArcReel/ArcReel/issues/4441)) ([1ed45d6](https://github.com/ArcReel/ArcReel/commit/1ed45d6c21b9f5373658dc700670c89103f06952))
+* **http:** migrate transport layer and SDKs to httpx2 and replace respx ([#4373](https://github.com/ArcReel/ArcReel/issues/4373)) ([7a3263e](https://github.com/ArcReel/ArcReel/commit/7a3263e5834d9a7f5f79059c37cdb7ec0b36d037))
+* **mcp:** upgrade mcp to v2 and remove legacy httpx ([#4375](https://github.com/ArcReel/ArcReel/issues/4375)) ([ede8c89](https://github.com/ArcReel/ArcReel/commit/ede8c898d98a2b599cf197a9a0776a633aba887b))
+* **migrations:** cut project migrations to v0.40.0 (v22) baseline ([#4406](https://github.com/ArcReel/ArcReel/issues/4406)) ([#4422](https://github.com/ArcReel/ArcReel/issues/4422)) ([0ad482a](https://github.com/ArcReel/ArcReel/commit/0ad482a723ea74a3df2d193e7eab243bc1be9aff))
+* reorganize repo directories, split frontend api, and add MCP/app subprocess smoke tests ([#4408](https://github.com/ArcReel/ArcReel/issues/4408)) ([#4427](https://github.com/ArcReel/ArcReel/issues/4427)) ([5042f28](https://github.com/ArcReel/ArcReel/commit/5042f28ba0c68a76c2bac7bc2409b161564c44b2))
+* **server:** consolidate apply_to_project and dismantle tool_runtime into server/services ([#4410](https://github.com/ArcReel/ArcReel/issues/4410)) ([#4433](https://github.com/ArcReel/ArcReel/issues/4433)) ([c5d1ded](https://github.com/ArcReel/ArcReel/commit/c5d1ded0d460b50f6b8dac183af27b1731c85f52))
+* **tests,runtime:** replace 9 *_for_tests() backdoors with atomic runtime scopes, purge unit SQLite & redundant tests ([#4413](https://github.com/ArcReel/ArcReel/issues/4413)) ([#4436](https://github.com/ArcReel/ArcReel/issues/4436)) ([df5abe1](https://github.com/ArcReel/ArcReel/commit/df5abe111179f69060697cbd776e296c3427b6da))
+* **tests:** govern all backends & custom_provider tests (Wave 3, [#4400](https://github.com/ArcReel/ArcReel/issues/4400)) ([#4447](https://github.com/ArcReel/ArcReel/issues/4447)) ([9a9773b](https://github.com/ArcReel/ArcReel/commit/9a9773b418aaa1f9ab148193cc37dcbfdf09aaad))
+* **tests:** govern all non-frozen frontend tests (Wave 5, [#4400](https://github.com/ArcReel/ArcReel/issues/4400)) ([#4446](https://github.com/ArcReel/ArcReel/issues/4446)) ([3fb1c8b](https://github.com/ArcReel/ArcReel/commit/3fb1c8b2ae50dede79dd2b98715324dcd10865b6))
+* **tests:** govern all remaining backend unit tests (Wave 4b, [#4400](https://github.com/ArcReel/ArcReel/issues/4400)) ([#4445](https://github.com/ArcReel/ArcReel/issues/4445)) ([6409680](https://github.com/ArcReel/ArcReel/commit/640968030c9d23c714944550ac804fbd73109407))
+* **tests:** govern integration/lib, scripts & package tests (Wave 4a, [#4400](https://github.com/ArcReel/ArcReel/issues/4400)) ([#4448](https://github.com/ArcReel/ArcReel/issues/4448)) ([1c87650](https://github.com/ArcReel/ArcReel/commit/1c87650f26c6f80bf5fc240335163cc529ff964e))
+* **tests:** govern server services, runtime, toolset & mcp integration tests (Wave 2, [#4400](https://github.com/ArcReel/ArcReel/issues/4400)) ([#4449](https://github.com/ArcReel/ArcReel/issues/4449)) ([8261efc](https://github.com/ArcReel/ArcReel/commit/8261efcfcb9fd170590d8421439732c3c8ff5065))
+* **tests:** retire low-value tests across frontend and backend below 0.60:1 ratio ([#4452](https://github.com/ArcReel/ArcReel/issues/4452)) ([4405fe2](https://github.com/ArcReel/ArcReel/commit/4405fe22c72bccf341c180ad14ef312c7f144775))
+
+
+### 📚 文档
+
+* add CompShare (UCloud) as a sponsor ([#4363](https://github.com/ArcReel/ArcReel/issues/4363)) ([1fcf3eb](https://github.com/ArcReel/ArcReel/commit/1fcf3eb51f65de569d40449029f9fdd41a61ab27))
+* **adr:** 按 1.0 决策地图重建 ADR 库并统一术语 ([#4481](https://github.com/ArcReel/ArcReel/issues/4481)) ([300a0ae](https://github.com/ArcReel/ArcReel/commit/300a0ae34d1863ba255dc2f337731d9a823ed80b))
+* **agent:** 收敛 1.0.0-rc 领域术语、AS-IS ADR Wiki 与中英文公开文档 ([#4369](https://github.com/ArcReel/ArcReel/issues/4369)) ([8c0d85b](https://github.com/ArcReel/ArcReel/commit/8c0d85bff24eea74cb312c19ddc5c3a8e55de092)), closes [#4309](https://github.com/ArcReel/ArcReel/issues/4309)
+* **design:** 收录 Studio Glass 工作台定调原型 V7 ([#4479](https://github.com/ArcReel/ArcReel/issues/4479)) ([78f743e](https://github.com/ArcReel/ArcReel/commit/78f743e34acfbfece12bbe0d613f9704d0d1df9b))
+* **guide:** 从 OpenAI 兼容接口问题引导用户验证 Agent 接入 ([#4474](https://github.com/ArcReel/ArcReel/issues/4474)) ([061d757](https://github.com/ArcReel/ArcReel/commit/061d75741233c4f0dbff6aa81815ccc35f9454c0))
+* **providers:** converge 1.0.0 unified provider domain docs, bilingual guides, and onboarding copy ([#4418](https://github.com/ArcReel/ArcReel/issues/4418)) ([22886e6](https://github.com/ArcReel/ArcReel/commit/22886e634100d4f818d2659210c9829823e4016d))
+* **readme:** update Metaso sponsor copy ([#4435](https://github.com/ArcReel/ArcReel/issues/4435)) ([39d8865](https://github.com/ArcReel/ArcReel/commit/39d886535bf193eaca4cb05a0597fde88655255d))
+* **triage:** 对带 community-bot 标记的 needs-triage 议题跳过重复初判 ([#4473](https://github.com/ArcReel/ArcReel/issues/4473)) ([c649274](https://github.com/ArcReel/ArcReel/commit/c6492749208ef6b7dd1340260bc39c0913cc8019))
+
 ## [0.40.0](https://github.com/ArcReel/ArcReel/compare/v0.39.0...v0.40.0) (2026-12-06)
 
 
