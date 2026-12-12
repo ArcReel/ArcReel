@@ -1,0 +1,300 @@
+/* =====================================================================
+   Studio Glass：新工作台的视觉体系。
+   只在 <html data-studio-glass> 下生效，由 useStudioGlassScope() 在新工作台路由挂载时加上、卸载时移除，
+   旧工作台的 token、字号与滚动条保持不变。浮层经 portal 渲染到 body，作用域放在 <html> 才能覆盖到。
+
+   三层材质：
+   - 底布（surface-canvas）：页面背景。
+   - 浮岛（surface-island / surface-raised / surface-well）：台词、稿件、画面、时间线与长对话，始终不透明。
+   - 液态玻璃（glass-surface / glass-media）：只给顶栏、工具坞、浮层、Agent 面板等控制层。
+     两者自带 position: relative 以承载高光层，可用 absolute / sticky / fixed 覆盖。
+
+   深浅沿用 theme.ts 的 .dark 类；减少透明度与减弱动态由 studio-glass.ts 解析后写成
+   data-sg-transparency / data-sg-motion（值为 reduce 或 full）。
+   ===================================================================== */
+
+/* ---------- 品牌色：唯一覆盖点 ----------
+   白标只需在 :root（或 <html> 上）覆盖这一对浅 / 深主色；文字色、浅底、描边与光晕都由它派生。
+   主色上的文字色默认按浅白 / 深墨取，换成明度相近的品牌色时可一并覆盖 --sg-brand-ink-*。
+   logo 不读 token：胶片条浅色 #10A0AF、深色 #2EA8B5 写在 logo 文件里，白标时连同文件一起替换。 */
+:root {
+    --sg-brand-light: #0A6C78;
+    --sg-brand-dark: #46C2CE;
+    --sg-brand-ink-light: #FFFFFF;
+    --sg-brand-ink-dark: #04252A;
+}
+
+/* ---------- 根字号随视口缩放：默认 14，≥1700 为 15，≥2200 为 16 ---------- */
+html[data-studio-glass] {
+    font-size: 14px;
+}
+@media (min-width: 1700px) {
+    html[data-studio-glass] { font-size: 15px; }
+}
+@media (min-width: 2200px) {
+    html[data-studio-glass] { font-size: 16px; }
+}
+
+/* ---------- 与主题无关的 token ---------- */
+html[data-studio-glass] {
+    --sg-radius-island: 1.25rem;
+    --sg-radius-card: 1rem;
+    --sg-radius-control: 0.75rem;
+
+    --sg-ease-spring: cubic-bezier(.34, 1.36, .5, 1);
+    --sg-ease-out: cubic-bezier(.2, .8, .2, 1);
+
+    /* 画面永远放在近黑底上，保证色彩判断准确 */
+    --sg-media-bg: #0A0B0D;
+    --sg-media-ink: #F2F3F5;
+
+    /* 品牌派生：只依赖当前主题解析出的 --sg-brand */
+    --sg-brand-soft: color-mix(in oklab, var(--sg-brand) 10%, transparent);
+    --sg-brand-soft-2: color-mix(in oklab, var(--sg-brand) 18%, transparent);
+    --sg-brand-line: color-mix(in oklab, var(--sg-brand) 42%, transparent);
+    --sg-brand-glow: color-mix(in oklab, var(--sg-brand) 30%, transparent);
+}
+
+/* ---------- 浅色：雾灰底布 + 纯白浮岛 ---------- */
+html[data-studio-glass] {
+    color-scheme: light;
+
+    --sg-brand: var(--sg-brand-light);
+    --sg-brand-ink: var(--sg-brand-ink-light);
+    --sg-brand-text: var(--sg-brand-light);
+
+    --sg-canvas: #ECEEF1;
+    --sg-island: #FFFFFF;
+    --sg-well: #F3F4F6;
+    --sg-well-2: #EBEDF0;
+    --sg-hover: rgb(20 24 32 / .045);
+    --sg-press: rgb(20 24 32 / .07);
+    --sg-line: rgb(20 24 32 / .075);
+    --sg-line-2: rgb(20 24 32 / .13);
+    --sg-input: rgb(20 24 32 / .22);
+    --sg-ink: #15171C;
+    --sg-ink-2: #5A606C;
+    --sg-ink-3: #6E747F;
+
+    --sg-shadow-island: 0 0 0 1px rgb(20 24 32 / .045), 0 1px 2px rgb(20 24 32 / .04), 0 10px 28px -16px rgb(20 24 32 / .16);
+    --sg-shadow-lift: 0 0 0 1px rgb(20 24 32 / .05), 0 2px 4px rgb(20 24 32 / .05), 0 18px 40px -18px rgb(20 24 32 / .28);
+
+    --sg-glass-bg: linear-gradient(180deg, rgb(255 255 255 / .86), rgb(248 249 251 / .78));
+    --sg-glass-solid: #F8F9FA;
+    --sg-glass-rim-hi: rgb(255 255 255 / .98);
+    --sg-glass-rim-lo: rgb(255 255 255 / .30);
+    --sg-glass-edge: rgb(20 24 32 / .085);
+    --sg-glass-shadow: 0 12px 32px -14px rgb(20 24 32 / .32), 0 2px 6px -2px rgb(20 24 32 / .10);
+    --sg-glass-sheen: rgb(255 255 255 / .70);
+    --sg-glass-ink-2: #474D58;
+
+    --sg-ok: #23804C;
+    --sg-warn: #9A6200;
+    --sg-err: #C0392F;
+}
+
+/* ---------- 深色：曜黑底布 + 石墨浮岛 ---------- */
+html[data-studio-glass].dark {
+    color-scheme: dark;
+
+    --sg-brand: var(--sg-brand-dark);
+    --sg-brand-ink: var(--sg-brand-ink-dark);
+    --sg-brand-text: color-mix(in oklab, var(--sg-brand-dark) 82%, white);
+
+    --sg-canvas: #0C0D10;
+    --sg-island: #16181D;
+    --sg-well: #1D2026;
+    --sg-well-2: #23262D;
+    --sg-hover: rgb(255 255 255 / .05);
+    --sg-press: rgb(255 255 255 / .08);
+    --sg-line: rgb(255 255 255 / .065);
+    --sg-line-2: rgb(255 255 255 / .12);
+    --sg-input: rgb(255 255 255 / .26);
+    --sg-ink: #ECEEF2;
+    --sg-ink-2: #9AA0AB;
+    --sg-ink-3: #80868F;
+
+    --sg-shadow-island: 0 0 0 1px rgb(255 255 255 / .045), inset 0 1px 0 rgb(255 255 255 / .035), 0 12px 30px -16px rgb(0 0 0 / .7);
+    --sg-shadow-lift: 0 0 0 1px rgb(255 255 255 / .07), inset 0 1px 0 rgb(255 255 255 / .05), 0 20px 44px -18px rgb(0 0 0 / .8);
+
+    --sg-glass-bg: linear-gradient(180deg, rgb(44 47 55 / .66), rgb(30 33 39 / .56));
+    --sg-glass-solid: #24272E;
+    --sg-glass-rim-hi: rgb(255 255 255 / .24);
+    --sg-glass-rim-lo: rgb(255 255 255 / .05);
+    --sg-glass-edge: rgb(0 0 0 / .55);
+    --sg-glass-shadow: 0 14px 36px -12px rgb(0 0 0 / .75), 0 2px 6px -2px rgb(0 0 0 / .4);
+    --sg-glass-sheen: rgb(255 255 255 / .09);
+    --sg-glass-ink-2: #A7ADB7;
+
+    --sg-ok: #4CC38A;
+    --sg-warn: #E6A23C;
+    --sg-err: #F2766B;
+}
+
+/* ---------- 把现有语义 token 映射到 Studio Glass ----------
+   新工作台直接使用 components/ui 原语与 bg-card、text-primary 等语义类，即得到新观感。 */
+html[data-studio-glass],
+html[data-studio-glass].dark {
+    --background: var(--sg-canvas);
+    --foreground: var(--sg-ink);
+    --subtle-foreground: var(--sg-ink-2);
+    --card: var(--sg-island);
+    --card-foreground: var(--sg-ink);
+    --popover: var(--sg-glass-solid);
+    --popover-foreground: var(--sg-ink);
+    --primary: var(--sg-brand);
+    --primary-foreground: var(--sg-brand-ink);
+    --secondary: var(--sg-well);
+    --secondary-foreground: var(--sg-ink);
+    --muted: var(--sg-well);
+    --muted-foreground: var(--sg-ink-2);
+    --accent: var(--sg-well-2);
+    --accent-foreground: var(--sg-ink);
+    --destructive: var(--sg-err);
+    --good: var(--sg-ok);
+    --warn: var(--sg-warn);
+    --border: var(--sg-line-2);
+    --input: var(--sg-input);
+    --ring: var(--sg-brand);
+    --sidebar: var(--sg-canvas);
+    --sidebar-foreground: var(--sg-ink);
+    --sidebar-primary: var(--sg-brand);
+    --sidebar-primary-foreground: var(--sg-brand-ink);
+    --sidebar-accent: var(--sg-well-2);
+    --sidebar-accent-foreground: var(--sg-ink);
+    --sidebar-border: var(--sg-line);
+    --sidebar-ring: var(--sg-brand);
+    --focus-flash-edge: var(--sg-brand-line);
+}
+
+html[data-studio-glass] body {
+    background: var(--sg-canvas);
+    color: var(--sg-ink);
+}
+
+/* ---------- 材质工具类 ---------- */
+@utility surface-canvas {
+    background-color: var(--sg-canvas);
+    color: var(--sg-ink);
+}
+
+@utility surface-island {
+    background-color: var(--sg-island);
+    color: var(--sg-ink);
+    border-radius: var(--sg-radius-island);
+    box-shadow: var(--sg-shadow-island);
+}
+
+@utility surface-raised {
+    background-color: var(--sg-island);
+    color: var(--sg-ink);
+    border-radius: var(--sg-radius-card);
+    box-shadow: var(--sg-shadow-lift);
+}
+
+@utility surface-well {
+    background-color: var(--sg-well);
+    color: var(--sg-ink);
+    border-radius: var(--sg-radius-control);
+}
+
+/* 媒体槽：画面在任何主题下都放在近黑底上 */
+@utility surface-media {
+    background-color: var(--sg-media-bg);
+    color: var(--sg-media-ink);
+}
+
+/* 控制层玻璃：半透明底 + 背景模糊增饱和 + 斜向高光边 + 顶部反光 + 投影。
+   玻璃后面可能是亮或暗的画面，玻璃内的次要文字（text-muted-foreground）改用加深一档的墨色保证可读。 */
+@utility glass-surface {
+    position: relative;
+    isolation: isolate;
+    color: var(--sg-ink);
+    --muted-foreground: var(--sg-glass-ink-2);
+    background: var(--sg-glass-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(1.9);
+    backdrop-filter: blur(22px) saturate(1.9);
+    box-shadow: 0 0 0 1px var(--sg-glass-edge), var(--sg-glass-shadow);
+
+    &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        padding: 1px;
+        pointer-events: none;
+        background: linear-gradient(155deg, var(--sg-glass-rim-hi) 0%, transparent 30%, transparent 70%, var(--sg-glass-rim-lo) 100%);
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask-composite: exclude;
+    }
+
+    &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        border-radius: inherit;
+        pointer-events: none;
+        background: radial-gradient(120% 90% at 50% -30%, var(--sg-glass-sheen), transparent 60%);
+    }
+}
+
+/* 叠在画面上的玻璃（播放器控件、媒体角标）：恒为深色烟熏玻璃，在任何画面上都可读 */
+@utility glass-media {
+    position: relative;
+    isolation: isolate;
+    color: var(--sg-media-ink);
+    background: linear-gradient(180deg, rgb(28 30 36 / .52), rgb(16 17 21 / .46));
+    -webkit-backdrop-filter: blur(16px) saturate(1.7);
+    backdrop-filter: blur(16px) saturate(1.7);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .20), inset 0 0 0 1px rgb(255 255 255 / .08), 0 6px 18px -6px rgb(0 0 0 / .5);
+}
+
+/* ---------- 减少透明度：玻璃退为实体 ---------- */
+html[data-studio-glass][data-sg-transparency="reduce"] .glass-surface {
+    background: var(--sg-glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+html[data-studio-glass][data-sg-transparency="reduce"] .glass-surface::after {
+    content: none;
+}
+html[data-studio-glass][data-sg-transparency="reduce"] .glass-media {
+    background: rgb(18 19 23 / .9);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    html[data-studio-glass] .glass-surface { background: var(--sg-glass-solid); }
+    html[data-studio-glass] .glass-media { background: rgb(18 19 23 / .9); }
+}
+
+/* ---------- 减弱动态：显式开关与系统设置走同一个属性 ----------
+   与 index.css 的 prefers-reduced-motion 全局规则一致：保留淡入淡出与颜色过渡，去掉位移、缩放与持续动画。 */
+html[data-studio-glass][data-sg-motion="reduce"] {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+}
+html[data-studio-glass][data-sg-motion="reduce"] *,
+html[data-studio-glass][data-sg-motion="reduce"] *::before,
+html[data-studio-glass][data-sg-motion="reduce"] *::after {
+    --tw-enter-translate-x: 0 !important;
+    --tw-enter-translate-y: 0 !important;
+    --tw-enter-scale: 1 !important;
+    --tw-enter-rotate: 0 !important;
+    --tw-enter-blur: 0 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-exit-translate-y: 0 !important;
+    --tw-exit-scale: 1 !important;
+    --tw-exit-rotate: 0 !important;
+    --tw-exit-blur: 0 !important;
+    transition-property: opacity, color, background-color, border-color, outline-color, text-decoration-color, fill, stroke !important;
+    scroll-behavior: auto !important;
+}
+html[data-studio-glass][data-sg-motion="reduce"] :where(*:not([class*="animate-in"], [class*="animate-out"], [class*="scroll-fade"])),
+html[data-studio-glass][data-sg-motion="reduce"] *::before,
+html[data-studio-glass][data-sg-motion="reduce"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+}

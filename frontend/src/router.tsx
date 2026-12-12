@@ -37,6 +37,7 @@ import {
   ROUTE_APP_ASSETS,
   ROUTE_APP_PROJECTS,
   ROUTE_APP_SETTINGS,
+  ROUTE_APP_STUDIO_GLASS,
   WORKSPACE_ROUTE_FILES,
   WORKSPACE_ROUTE_SETTINGS,
   projectSettingsPath,
@@ -47,6 +48,10 @@ const SystemConfigPage = lazyNamed(() => import("@/components/pages/SystemConfig
 const ProjectSettingsPage = lazyNamed(
   () => import("@/components/pages/ProjectSettingsPage"),
   "ProjectSettingsPage",
+);
+const StudioGlassPreviewPage = lazyNamed(
+  () => import("@/components/pages/StudioGlassPreviewPage"),
+  "StudioGlassPreviewPage",
 );
 const AssetLibraryPage = lazyNamed(() => import("@/components/pages/AssetLibraryPage"), "AssetLibraryPage");
 const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
@@ -274,6 +279,12 @@ export function AppRoutes() {
           <Route path={ROUTE_APP_ASSETS}>
             <AuthGuard>
               <AssetLibraryPage />
+            </AuthGuard>
+          </Route>
+
+          <Route path={ROUTE_APP_STUDIO_GLASS}>
+            <AuthGuard>
+              <StudioGlassPreviewPage />
             </AuthGuard>
           </Route>
 
