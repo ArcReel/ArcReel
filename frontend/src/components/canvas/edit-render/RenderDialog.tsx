@@ -323,8 +323,9 @@ function RenderPanel({
           )}
 
           {blockedReason !== null && <ErrorLine text={blockedReason} />}
-          <TaskProgress kind={kind} submitting={submitting} task={state.task} />
-          {state.submitError !== null && (
+          {state.submitError === null ? (
+            <TaskProgress kind={kind} submitting={submitting} task={state.task} />
+          ) : (
             <ErrorLine text={t("edit_render_submit_failed", { message: state.submitError })} />
           )}
           {downloadError !== null && <ErrorLine text={t("edit_render_download_failed", { message: downloadError })} />}

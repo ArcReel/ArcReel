@@ -1,4 +1,5 @@
 import type {
+  SingleTaskSubmission,
   CharacterDerivativeStatus,
   AssetLibraryAccount,
   AssetLibraryAccountList,
@@ -173,7 +174,7 @@ export const assetsApi = {
     projectName: string,
     charName: string,
     derivativeName: string
-  ): Promise<{ success: boolean; task_id: string; deduped: boolean; message: string }> {
+  ): Promise<SingleTaskSubmission> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/generate/character/${encodeURIComponent(charName)}/derivatives/${encodeURIComponent(derivativeName)}`,
       { method: "POST" }

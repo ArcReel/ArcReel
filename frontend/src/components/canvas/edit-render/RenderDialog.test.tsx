@@ -110,6 +110,31 @@ describe("RenderDialog", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it("渲染冲突时显示未提交并等待原任务，不重复入队", async () => {
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    const submit = vi.spyOn(API, "renderFinalCut").mockResolvedValue({
+      task_id: null, deduped: false, artifact_path: finalCut().artifact_path,
+      generation_batch: { members: [{
+        receipt: "conflict",
+        problem: {
+          code: "generation_active_task_conflict", action: "wait_for_task",
+          detail: "已有其他任务，本次未提交。请等任务结束后再试。", params: { task_id: "original" },
+        },
+      }] },
+    });
+    const getTask = vi.spyOn(API, "getTask").mockResolvedValue(task("running", { task_id: "original" }));
+
+    renderDialog();
+    const button = await screen.findByRole("button", { name: "渲染成片" });
+    await userEvent.click(button);
+
+    expect(getTask).toHaveBeenCalledWith("original");
+    expect(await screen.findByText(/无法提交：已有其他任务，本次未提交/)).toBeInTheDocument();
+    expect(screen.queryByText("正在渲染成片…")).not.toBeInTheDocument();
+    expect(button).toBeDisabled();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
   it("提交被入队前检查拒绝时显示原因", async () => {
     vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
     vi.spyOn(API, "renderFinalCut").mockRejectedValue(new Error("E1S03 还没有可用视频"));
