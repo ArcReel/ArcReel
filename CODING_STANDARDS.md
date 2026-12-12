@@ -12,7 +12,7 @@ ArcReel 的代码规范：审查 diff 时需要判断、工具替代不了的项
 | 规范 | 适用路径 |
 |---|---|
 | [`docs/standards/backend.md`](docs/standards/backend.md) | `lib/**`, `server/**`, `scripts/**`, `alembic/**`, `packages/**` |
-| [`docs/standards/copy.md`](docs/standards/copy.md) | `frontend/src/i18n/zh/**`, `lib/i18n/zh/**`, `website/docs/**`, `README.md`, `CONTRIBUTING.md`, `docs/**`, `AGENTS.md`, `GLOSSARY.md`, `**/CLAUDE.md`, `.claude/rules/**`, `.agents/skills/**/*.md`, `agent_runtime_profile/**/*.md` |
+| [`docs/standards/copy.md`](docs/standards/copy.md) | `frontend/src/i18n/zh/**`, `lib/i18n/zh/**`, `website/docs/**`, `README.md`, `CONTRIBUTING.md`, `docs/**`, `AGENTS.md`, `GLOSSARY.md`, `**/CLAUDE.md`, `.agents/rules/**`, `.agents/skills/**/*.md`, `agent_runtime_profile/**/*.md` |
 | [`docs/standards/docs.md`](docs/standards/docs.md) | `website/docs/**`, `website/i18n/*/docusaurus-plugin-content-docs/current/**`, `README.md`, `README.en.md`, `CONTRIBUTING.md` |
 | [`docs/standards/frontend.md`](docs/standards/frontend.md) | `frontend/src/**` |
 | [`docs/standards/general.md`](docs/standards/general.md) | `**` |
@@ -24,7 +24,7 @@ ArcReel 的代码规范：审查 diff 时需要判断、工具替代不了的项
 
 重复发生的工程问题经 `correct` / `reflect` 固化进结构、自动化检查或规范，不再维护独立的散文教训库。新增、修改或删除规则时按以下判据：
 
-- **放在哪里**：机械可判的做成 lint 规则、测试或 `scripts/audit_conventions.py` 中的检查。按返工代价划分实现期与审查期：做错后返工代价高的结构性约定（例如会话按 `keyed_locks.py` 串行、写入后刷新经 `refreshAfterWrite`、可编辑内容接入 `useEditUnit`）写进架构或参考文档，由 `.claude/rules/` 指针在实现期读到；审查期判断项写进 `docs/standards/`。
+- **放在哪里**：机械可判的做成 lint 规则、测试或 `scripts/audit_conventions.py` 中的检查。返工代价高的结构性约定写进架构或参考文档，由 `.agents/rules/` 按路径引导查阅。审查期判断项写进 `docs/standards/`。
 - **准入四门（默认删除）**：一条规则只有在同时满足四点时才进入 `docs/standards/`：(1) ArcReel 专属且非显而易见；(2) 高爆炸半径（真实扣费损失、数据损坏、安全泄露或跨端契约破坏）；(3) 无法由 lint/类型/`audit_tests.py`/`audit_conventions.py` 或已安装 skill 守护；(4) 已验证的持久不变量（不收纳一次性排障备忘）。
 - **怎么拆分**：只在适用路径差别明显时拆分规范文件。拆分的唯一收益是 reviewer 只读命中的部分。
 
