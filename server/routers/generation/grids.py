@@ -21,7 +21,9 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
 from lib.artifacts.version_manager import VersionManager
 from lib.backends.image_errors import ImageCapabilityError
+from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.generation.generation_queue import get_generation_queue
+from lib.generation.generation_queue_client import TaskSpec
 from lib.generation.generation_result import GenerationProblemCode
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
@@ -65,6 +67,7 @@ from server.services.grid.grid_submission import (
     plan_grid_submission,
     queue_active_grid_tasks,
 )
+from server.services.media.batch_submission import submit_web_task, submit_web_tasks
 from server.services.project.episode_display import present_request_diagnostics
 
 router = APIRouter(prefix="/projects/{project_name}", tags=["grids"])
@@ -76,6 +79,7 @@ class GenerateGridRequest(BaseModel):
 
 
 class GenerateGridResponse(BaseModel):
+    generation_batch: GenerationBatchReadModel | None = None
     blocked: list[dict[str, Any]]
     success: bool
     grid_ids: list[str]
@@ -132,10 +136,6 @@ async def generate_grid(
     project, script, project_path = await run_sync_transaction(_prepare)
     queue = get_generation_queue()
 
-    grid_ids: list[str] = []
-    task_ids: list[str] = []
-    task_ids_by_grid: dict[str, str] = {}
-    deduped_flags: list[bool] = []
     async with grid_submission_section(project_name) as section:
         plan = await plan_grid_submission(
             project=project,
@@ -151,22 +151,21 @@ async def generate_grid(
             large_grid_gate=resolve_large_grid_allowed,
         )
         _raise_for_refused_submission(project, plan)
-        for submission in await run_sync_transaction(commit_grid_submission, plan, project_path):
-            task = await queue.enqueue_task(
-                project_name=project_name,
+        specs = [
+            TaskSpec(
                 task_type="grid",
                 media_type="image",
                 resource_id=submission.grid.id,
                 payload=submission.payload,
                 script_file=req.script_file,
-                source="webui",
-                user_id=user.id,
             )
-            grid_ids.append(submission.grid.id)
-            task_ids.append(task["task_id"])
-            task_ids_by_grid[submission.grid.id] = task["task_id"]
-            deduped_flags.append(bool(task.get("deduped", False)))
-
+            for submission in await run_sync_transaction(commit_grid_submission, plan, project_path)
+        ]
+        batch = await submit_web_tasks(queue, project_name, user.id, specs) if specs else None
+    members = batch.members if batch else []
+    task_ids_by_grid = {member.unit_id: member.task_id for member in members if member.task_id}
+    grid_ids = list(task_ids_by_grid)
+    task_ids = list(task_ids_by_grid.values())
     unsplit_grid_ids = [chunk.grid.id for chunk in plan.unsplit if chunk.grid is not None]
     blocked = [
         {
@@ -181,13 +180,14 @@ async def generate_grid(
     if grid_ids or unsplit_grid_ids or not blocked:
         messages.insert(0, _submission_message(_t, submitted=len(grid_ids), unsplit=len(unsplit_grid_ids)))
     return GenerateGridResponse(
+        generation_batch=batch,
         blocked=blocked,
         success=bool(grid_ids) or not blocked,
         grid_ids=grid_ids,
         task_ids=task_ids,
         task_ids_by_grid=task_ids_by_grid,
         unsplit_grid_ids=unsplit_grid_ids,
-        deduped=bool(task_ids) and all(deduped_flags),
+        deduped=bool(task_ids) and all(m.deduped for m in members),
         message="\n".join(messages),
     )
 
@@ -396,27 +396,27 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser):
         grid.model = ""
         grid.video_aspect_ratio = aspect_ratio
         await run_sync_transaction(lambda: GridManager(project_path).save(grid))
-        task = await queue.enqueue_task(
-            project_name=project_name,
-            task_type="grid",
-            media_type="image",
-            resource_id=grid.id,
-            payload=build_grid_task_payload(
-                prompt=grid.prompt,
+        return await submit_web_task(
+            queue,
+            project_name,
+            user.id,
+            TaskSpec(
+                task_type="grid",
+                media_type="image",
+                resource_id=grid.id,
+                payload=build_grid_task_payload(
+                    prompt=grid.prompt,
+                    script_file=grid.script_file,
+                    scene_ids=grid.scene_ids,
+                    grid_size=grid.grid_size,
+                    rows=grid.rows,
+                    cols=grid.cols,
+                    grid_aspect_ratio=grid_aspect_ratio,
+                    video_aspect_ratio=aspect_ratio,
+                ),
                 script_file=grid.script_file,
-                scene_ids=grid.scene_ids,
-                grid_size=grid.grid_size,
-                rows=grid.rows,
-                cols=grid.cols,
-                grid_aspect_ratio=grid_aspect_ratio,
-                video_aspect_ratio=aspect_ratio,
             ),
-            script_file=grid.script_file,
-            source="webui",
-            user_id=user.id,
         )
-
-    return {"success": True, "task_id": task["task_id"], "deduped": task.get("deduped", False)}
 
 
 @router.post("/grids/{grid_id}/split")

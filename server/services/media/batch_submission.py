@@ -8,8 +8,13 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, active_artifact_currency_resolver
-from lib.generation.generation_batch import GenerationBatchReadModel, build_generation_batch_admission
-from lib.generation.generation_queue import GenerationBatchNotFound, cleanup_fresh_generation_batch
+from lib.generation.generation_batch import (
+    GenerationBatchReadModel,
+    GenerationBatchRequestedItem,
+    GenerationBatchRequestSnapshot,
+    build_generation_batch_admission,
+)
+from lib.generation.generation_queue import GenerationBatchNotFound, GenerationQueue, cleanup_fresh_generation_batch
 from lib.generation.generation_queue_client import (
     BatchTaskResult,
     TaskSpec,
@@ -18,6 +23,7 @@ from lib.generation.generation_queue_client import (
 )
 from lib.generation.generation_result import (
     GenerationBatchResult,
+    GenerationSelectionMode,
     GenerationTargetState,
     render_generation_result,
 )
@@ -185,6 +191,51 @@ async def submit_media_generation(
             failure=failure,
         )
         raise
+
+
+async def submit_web_tasks(
+    queue: GenerationQueue,
+    project_name: str,
+    user_id: str,
+    specs: list[TaskSpec],
+) -> GenerationBatchReadModel:
+    """已通过专用 HTTP 准入的请求也使用持久批次与逐目标回执。"""
+    for spec in specs:
+        spec.source = "webui"
+    batch, _, _ = await submit_generation_batch(
+        project_name=project_name,
+        user_id=user_id,
+        operation=specs[0].task_type,
+        source="webui",
+        requested=GenerationBatchRequestSnapshot(
+            selection=GenerationSelectionMode.EXPLICIT,
+            requested=[GenerationBatchRequestedItem(unit_id=spec.unit_id or spec.resource_id) for spec in specs],
+        ),
+        blocked=[],
+        specs=specs,
+        queue=queue,
+    )
+    return batch
+
+
+async def submit_web_task(
+    queue: GenerationQueue,
+    project_name: str,
+    user_id: str,
+    spec: TaskSpec,
+    *,
+    provider_id: str | None = None,
+) -> dict[str, Any]:
+    spec.advisory_provider_id = provider_id
+    batch = await submit_web_tasks(queue, project_name, user_id, [spec])
+    (member,) = batch.members
+    return {
+        "generation_batch": batch,
+        "task_id": member.task_id,
+        "deduped": member.deduped,
+        "receipt": member.receipt,
+        "success": member.task_id is not None,
+    }
 
 
 def _batch_currency_resolver(projects: ProjectManager, project_name: str) -> ArtifactCurrencyResolver | None:

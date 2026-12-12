@@ -588,6 +588,7 @@ async def admit_reference_video_batch(
     queue: GenerationQueue | None = None,
     config_resolver: ConfigResolver | None = None,
     currency_resolver: ArtifactCurrencyResolver | None = None,
+    preview: bool = True,
 ) -> BatchAdmission:
     """Evaluate every reference unit of one request against the current state.
 
@@ -605,13 +606,17 @@ async def admit_reference_video_batch(
     request_facts_lookup = configured_reference_request_facts(project, resolver)
     asset_links = configured_asset_link_check(project_path=project_path, resolver=resolver)
     unit_ids = [str(unit.get("unit_id") or "") for unit in units if str(unit.get("unit_id") or "")]
-    conflicts = await _active_conflicts(
-        project_name=project_name,
-        task_type="reference_video",
-        script_file=script_file,
-        unit_ids=unit_ids,
-        user_id=user_id,
-        queue=queue,
+    conflicts = (
+        await _active_conflicts(
+            project_name=project_name,
+            task_type="reference_video",
+            script_file=script_file,
+            unit_ids=unit_ids,
+            user_id=user_id,
+            queue=queue,
+        )
+        if preview
+        else {}
     )
 
     tickets: list[UnitAdmissionTicket] = list(extra_tickets)
@@ -700,7 +705,7 @@ async def admit_reference_video_batch(
                 )
             )
             continue
-        tickets.append(await _reference_ticket(projection))
+        tickets.append(await _reference_ticket(projection, preview=preview))
 
     return BatchAdmission(
         operation=operation,
@@ -709,11 +714,11 @@ async def admit_reference_video_batch(
     )
 
 
-async def _reference_ticket(projection: ReferenceUnitRequestProjection) -> UnitAdmissionTicket:
+async def _reference_ticket(projection: ReferenceUnitRequestProjection, *, preview: bool) -> UnitAdmissionTicket:
     unit_id = projection.unit_id
     payload = projection.to_advisory_payload()
     request_duration = projection.request_duration.seconds if projection.request_duration is not None else None
-    cost_payload = await _quote_for_display(projection.cost)
+    cost_payload = await _quote_for_display(projection.cost) if preview else None
     problems = [_generation_problem(problem, unit_id=unit_id) for problem in projection.blocking_problems]
     if cost_payload is not None:
         payload["request_cost"] = cost_payload
@@ -778,6 +783,7 @@ async def admit_storyboard_video_batch(
     config_resolver: ConfigResolver | None = None,
     video_request_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
     end_frame_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
+    preview: bool = True,
 ) -> BatchAdmission:
     """Evaluate every storyboard unit of one request against the current state.
 
@@ -788,13 +794,17 @@ async def admit_storyboard_video_batch(
     """
 
     resource_ids = [resource_id for resource_id, _item in items]
-    conflicts = await _active_conflicts(
-        project_name=project_name,
-        task_type="video",
-        script_file=script_file,
-        unit_ids=resource_ids,
-        user_id=user_id,
-        queue=queue,
+    conflicts = (
+        await _active_conflicts(
+            project_name=project_name,
+            task_type="video",
+            script_file=script_file,
+            unit_ids=resource_ids,
+            user_id=user_id,
+            queue=queue,
+        )
+        if preview
+        else {}
     )
     catalog = build_reference_catalog(project)
     has_end_frame = any(item.get("end_frame_image") for _, item in items)
@@ -1087,6 +1097,7 @@ async def admit_storyboard_video_request(
     config_resolver: ConfigResolver | None = None,
     video_request_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
     end_frame_facts: VideoRequestFacts | VideoRequestFactsFailure | None = None,
+    preview: bool = True,
 ) -> BatchAdmission:
     """Admit one Storyboard-mode request from the specs it would actually enqueue.
 
@@ -1111,6 +1122,7 @@ async def admit_storyboard_video_request(
         )
     conflict = await audio_switch_conflict(project, request_facts=request_facts) if specs else None
     admission = await admit_storyboard_video_batch(
+        preview=preview,
         project_name=project_name,
         project=project,
         script_file=script_file,

@@ -85,9 +85,13 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
     before = await final_cut_client.get(url, params=clean)
 
     assert submitted.status_code == 202
-    assert again.json() == pinned.json() == {**submitted.json(), "deduped": True}
-    assert conflicting.status_code == 409
-    assert submitted.json()["task_id"] in conflicting.json()["detail"]
+    assert submitted.json()["generation_batch"]["members"][0]["receipt"] == "submitted"
+    for repeated in (again, pinned):
+        assert repeated.json()["task_id"] == submitted.json()["task_id"]
+        assert repeated.json()["generation_batch"]["members"][0]["receipt"] == "existing"
+    conflict = conflicting.json()["generation_batch"]["members"][0]
+    assert conflict["receipt"] == "conflict"
+    assert conflict["problem"]["params"]["task_id"] == submitted.json()["task_id"]
     assert (before.json()["status"], before.json()["download_url"]) == ("missing", None)
 
     rendered = await FinalCutService(timeline_project).render(

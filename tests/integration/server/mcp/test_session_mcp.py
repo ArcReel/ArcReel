@@ -445,6 +445,7 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
 def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
     """review 子会话的工具面钉死为固定名单：任何声明改标只读 都必须在此显式审阅。"""
     assert set(REVIEW_ROLE_TOOL_IDS) == {
+        "estimate_generation",
         "get_asset_sheet_status",
         "get_episode_script",
         "get_generation_batch",

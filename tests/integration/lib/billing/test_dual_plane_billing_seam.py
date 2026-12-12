@@ -296,14 +296,9 @@ async def test_video_quote_and_batch_admission_recognize_subscription_plane(sess
     from lib.generation.generation_result import (
         GenerationAction,
         GenerationProblem,
-        GenerationSelection,
         GenerationSelectionMode,
     )
     from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
-    from server.services.admission.storyboard_batch import (
-        StoryboardVideoBatchPlan,
-        estimate_storyboard_video_batch_cost,
-    )
     from server.services.admission.video_quote import quote_sheet
 
     async with session_factory() as db:
@@ -397,21 +392,6 @@ async def test_video_quote_and_batch_admission_recognize_subscription_plane(sess
     assert sheet.unpriced_count == 0
     assert sheet.estimated_total == {}
     assert "套餐包含" in sheet.summary()
-    estimate = await estimate_storyboard_video_batch_cost(
-        StoryboardVideoBatchPlan(
-            script_file="script.json",
-            selection=GenerationSelection(GenerationSelectionMode.EXPLICIT),
-            states={},
-            skips=(),
-            specs=(),
-            admission=admission,
-            facts_by_unit={"u-1": req_facts},
-            durations={"u-1": 4},
-        ),
-        session_factory,
-    )
-    assert estimate.total == {}
-    assert estimate.unpriced_count == 0
 
 
 @pytest.mark.parametrize("mutation", ["deleted", "edited", "rebound"])

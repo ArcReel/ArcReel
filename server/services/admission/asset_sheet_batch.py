@@ -36,6 +36,7 @@ from lib.generation.generation_result import (
     GenerationResultBuilder,
     GenerationSelectionMode,
     GenerationTargetState,
+    artifact_is_reusable,
     observe_artifact_status,
     select_generation_targets,
 )
@@ -95,6 +96,8 @@ class AssetSheetScope:
     asset_type: str | None = None
     episode_id: int | None = None
     names: tuple[str, ...] | None = None
+    unit_ids: tuple[str, ...] | None = None
+    force: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,7 +316,7 @@ def plan_asset_sheet_batch(
         units = [unit for unit in units if unit.unit_id in wanted]
     by_id = {unit.unit_id: unit for unit in units}
 
-    requested_ids: list[str] | None = None
+    requested_ids = list(scope.unit_ids) if scope.unit_ids else None
     if scope.names is not None:
         assert scope.asset_type is not None
         requested_ids = list(
@@ -329,7 +332,11 @@ def plan_asset_sheet_batch(
     accepted: list[GenerationTargetState] = []
     accepted_ids: set[str] = set()
     dependencies: dict[str, str] = {}
-    for state in selection.targets:
+    # 不依赖点名顺序，保证衍生始终能看到同批的本体任务。
+    for state in sorted(selection.targets, key=lambda state: by_id[state.unit_id].is_derivative):
+        if scope.unit_ids and not scope.force and artifact_is_reusable(state):
+            builder.skip(state)
+            continue
         unit = by_id[state.unit_id]
         label = ASSET_SPECS[unit.asset_type].label_zh
         if unit.description is None:

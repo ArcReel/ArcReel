@@ -98,7 +98,7 @@ def _task_to_dict(row: Task) -> dict[str, Any]:
         "resource_id": row.resource_id,
         "resource_type": row.resource_type,
         "script_file": row.script_file,
-        "payload": _as_dict(row.payload_json),
+        "payload": {k: v for k, v in _as_dict(row.payload_json).items() if k != "_request_identity"},
         "status": row.status,
         "result": _as_dict(row.result_json),
         "error_message": row.error_message,

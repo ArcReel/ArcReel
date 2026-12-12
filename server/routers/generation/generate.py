@@ -72,6 +72,7 @@ from server.services.admission.image_references import (
 )
 from server.services.admission.reference_admission import require_admitted_storyboard_references
 from server.services.assets.voice_samples import install_voice_sample
+from server.services.media.batch_submission import submit_web_task, submit_web_tasks
 from server.services.tasks.derivative_sheet_tasks import build_derivative_sheet_instruction
 from server.services.tasks.generation_context import AudioLaneRequest, resolve_generation_context
 from server.services.tasks.image_edit_tasks import (
@@ -131,6 +132,15 @@ class EditImageRequest(BaseModel):
     resource_id: str
     instruction: str
     script_file: str | None = None
+
+
+def _submission_message(result: dict, translate: Translator, submitted: str) -> str:
+    if result["deduped"]:
+        return translate("generation_task_existing")
+    if not result["success"]:
+        problem = result["generation_batch"].members[0].problem
+        return translate(problem.code if problem else "generation_enqueue_failed")
+    return submitted
 
 
 @router.post("/projects/{project_name}/generate/storyboard/{segment_id}")
@@ -202,22 +212,15 @@ async def generate_storyboard(
         script_file=req.script_file,
     )
 
-    result = await queue.enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        script_file=spec.script_file,
-        payload=spec.payload,
-        source="webui",
-        user_id=user.id,
-    )
+    result = await submit_web_task(queue, project_name, user.id, spec)
 
     return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t("storyboard_task_submitted", segment_id=segment_id),
+        **result,
+        "message": _submission_message(
+            result,
+            _t,
+            _t("storyboard_task_submitted", segment_id=segment_id),
+        ),
     }
 
 
@@ -315,22 +318,15 @@ async def generate_video(
         extra_payload=extra_payload,
     )
 
-    result = await get_generation_queue().enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        script_file=spec.script_file,
-        payload=spec.payload,
-        source="webui",
-        user_id=user.id,
-    )
+    result = await submit_web_task(get_generation_queue(), project_name, user.id, spec)
 
     return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t("video_task_submitted", segment_id=segment_id),
+        **result,
+        "message": _submission_message(
+            result,
+            _t,
+            _t("video_task_submitted", segment_id=segment_id),
+        ),
     }
 
 
@@ -366,14 +362,7 @@ async def _require_project_tts(project: dict) -> TtsSynthesisSettings:
         raise BadRequestError(exc.code) from exc
 
 
-async def _enqueue_tts_segment(
-    *,
-    project_name: str,
-    segment_id: str,
-    script_file: str,
-    user_id: str,
-    settings: TtsSynthesisSettings,
-) -> dict:
+def _tts_spec(segment_id: str, script_file: str, settings: TtsSynthesisSettings) -> TaskSpec:
     spec = TaskSpec.from_request(
         task_type="tts",
         media_type="audio",
@@ -381,19 +370,8 @@ async def _enqueue_tts_segment(
         script_file=script_file,
         extra_payload={"tts_settings": tts_group_fields(settings)},
     )
-
-    queue = get_generation_queue()
-    return await queue.enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        script_file=spec.script_file,
-        payload=spec.payload,
-        source="webui",
-        user_id=user_id,
-        provider_id=settings.provider_id,
-    )
+    spec.advisory_provider_id = settings.provider_id
+    return spec
 
 
 @router.post("/projects/{project_name}/generate/tts/{segment_id}")
@@ -430,19 +408,20 @@ async def generate_tts(
 
     settings = await _require_project_tts(project)
 
-    result = await _enqueue_tts_segment(
-        project_name=project_name,
-        segment_id=segment_id,
-        script_file=req.script_file,
-        user_id=user.id,
-        settings=settings,
+    result = await submit_web_task(
+        get_generation_queue(),
+        project_name,
+        user.id,
+        _tts_spec(segment_id, req.script_file, settings),
+        provider_id=settings.provider_id,
     )
-
     return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t("tts_task_submitted", segment_id=segment_id),
+        **result,
+        "message": _submission_message(
+            result,
+            _t,
+            _t("tts_task_submitted", segment_id=segment_id),
+        ),
     }
 
 
@@ -490,27 +469,21 @@ async def generate_tts_batch(
             "message": _t("tts_batch_none_missing"),
         }
 
-    task_ids: list[str] = []
-    task_ids_by_segment: dict[str, str] = {}
-    deduped_flags: list[bool] = []
-    for seg_id in missing_ids:
-        result = await _enqueue_tts_segment(
-            project_name=project_name,
-            segment_id=seg_id,
-            script_file=req.script_file,
-            user_id=user.id,
-            settings=settings,
-        )
-        task_ids.append(result["task_id"])
-        task_ids_by_segment[seg_id] = result["task_id"]
-        deduped_flags.append(bool(result.get("deduped", False)))
-
+    batch = await submit_web_tasks(
+        get_generation_queue(),
+        project_name,
+        user.id,
+        [_tts_spec(seg_id, req.script_file, settings) for seg_id in missing_ids],
+    )
+    task_ids_by_segment = {m.unit_id: m.task_id for m in batch.members if m.task_id}
+    task_ids = list(task_ids_by_segment.values())
     message = _t("tts_batch_submitted", count=len(task_ids)) if task_ids else _t("tts_batch_none_missing")
     return {
         "success": True,
+        "generation_batch": batch,
         "task_ids": task_ids,
         "task_ids_by_segment": task_ids_by_segment,
-        "deduped": bool(task_ids) and all(deduped_flags),
+        "deduped": bool(task_ids) and all(m.deduped for m in batch.members),
         "message": message,
     }
 
@@ -591,21 +564,14 @@ async def generate_character_voice_sample(
         source="webui",
     )
     queue = get_generation_queue()
-    result = await queue.enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        payload=spec.payload,
-        source="webui",
-        user_id=user.id,
-        provider_id=provider_id,
-    )
+    result = await submit_web_task(queue, project_name, user.id, spec, provider_id=provider_id)
     return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t("voice_sample_task_submitted", name=char_name),
+        **result,
+        "message": _submission_message(
+            result,
+            _t,
+            _t("voice_sample_task_submitted", name=char_name),
+        ),
     }
 
 
@@ -726,21 +692,15 @@ async def _enqueue_asset_generation(
     )
 
     queue = get_generation_queue()
-    result = await queue.enqueue_task(
-        project_name=project_name,
-        task_type=task_spec.task_type,
-        media_type=task_spec.media_type,
-        resource_id=task_spec.resource_id,
-        payload=task_spec.payload,
-        source="webui",
-        user_id=user_id,
-    )
+    result = await submit_web_task(queue, project_name, user_id, task_spec)
 
     return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t(keys["submitted"], name=resource_name),
+        **result,
+        "message": _submission_message(
+            result,
+            _t,
+            _t(keys["submitted"], name=resource_name),
+        ),
     }
 
 
@@ -794,21 +754,14 @@ async def generate_character_derivative(
         resource_id=source.target.artifact_id,
         prompt=build_derivative_sheet_instruction(source.description),
     )
-    result = await get_generation_queue().enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        payload=spec.payload,
-        source="webui",
-        user_id=user.id,
-        provider_id=provider_id,
-    )
+    result = await submit_web_task(get_generation_queue(), project_name, user.id, spec, provider_id=provider_id)
     return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t("derivative_task_submitted", name=source.target.derivative_key),
+        **result,
+        "message": _submission_message(
+            result,
+            _t,
+            _t("derivative_task_submitted", name=source.target.derivative_key),
+        ),
     }
 
 
@@ -989,22 +942,13 @@ async def edit_image(
     )
 
     queue = get_generation_queue()
-    result = await queue.enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        script_file=spec.script_file,
-        resource_type=req.resource_type,
-        payload=spec.payload,
-        source="webui",
-        user_id=user.id,
-        provider_id=provider_id,
-    )
+    result = await submit_web_task(queue, project_name, user.id, spec, provider_id=provider_id)
 
     return {
-        "success": True,
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
-        "message": _t("image_edit_task_submitted", id=req.resource_id),
+        **result,
+        "message": _submission_message(
+            result,
+            _t,
+            _t("image_edit_task_submitted", id=req.resource_id),
+        ),
     }

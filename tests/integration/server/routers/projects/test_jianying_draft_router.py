@@ -83,9 +83,13 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
 
     assert submitted.status_code == 202
     assert submitted.json()["artifact_path"] == f"renders/episode_1/{timeline_id}/jianying_draft.without_narration.zip"
-    assert again.json() == {**submitted.json(), "deduped": True}
-    assert conflicting.status_code == 409
-    assert submitted.json()["task_id"] in conflicting.json()["detail"]
+    assert submitted.json()["generation_batch"]["members"][0]["receipt"] == "submitted"
+    for repeated in (again,):
+        assert repeated.json()["task_id"] == submitted.json()["task_id"]
+        assert repeated.json()["generation_batch"]["members"][0]["receipt"] == "existing"
+    conflict = conflicting.json()["generation_batch"]["members"][0]
+    assert conflict["receipt"] == "conflict"
+    assert conflict["problem"]["params"]["task_id"] == submitted.json()["task_id"]
     assert (before.json()["status"], before.json()["version"]) == ("missing", None)
     assert not_exported.status_code == 404
 

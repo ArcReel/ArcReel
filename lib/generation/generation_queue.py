@@ -30,6 +30,7 @@ from lib.generation.generation_batch import (
     validate_blocked_items,
 )
 from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID
+from lib.generation.request_identity import request_input
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES, emit_task_terminal_events
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
@@ -69,16 +70,9 @@ def _render_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
     return dict(payload or {})
 
 
-def _voice_sample_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
-    """声音样例按音色与台词区分候选请求；不同参数不静默去重到在途旧候选。"""
-    data = payload or {}
-    return {"voice": data.get("voice"), "prompt": data.get("prompt")}
-
-
-def _reference_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
-    from lib.script.reference_video.request_projection import ReferenceRequestOptions
-
-    return ReferenceRequestOptions.from_payload(payload or {}).to_payload()
+def _media_request_facts(payload: dict[str, Any] | None) -> dict[str, Any]:
+    # 剧本别名由队列键归一。未指定的可选参数与显式 null 等价。
+    return {k: v for k, v in (payload or {}).items() if k != "script_file" and v is not None and v != {}}
 
 
 class TaskType(StrEnum):
@@ -103,19 +97,19 @@ class TaskType(StrEnum):
 
 type DedupeFactExtractor = Callable[[dict[str, Any] | None], dict[str, Any]]
 
-DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor | None] = {
-    TaskType.STORYBOARD: None,
-    TaskType.GRID: None,
-    TaskType.TTS: None,
-    TaskType.VIDEO: None,
-    TaskType.REFERENCE_VIDEO: _reference_request_facts,
-    TaskType.CHARACTER: None,
-    TaskType.SCENE: None,
-    TaskType.PROP: None,
-    TaskType.PRODUCT: None,
-    TaskType.CHARACTER_DERIVATIVE: None,
-    TaskType.IMAGE_EDIT: None,
-    TaskType.VOICE_SAMPLE: _voice_sample_request_facts,
+DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor] = {
+    TaskType.STORYBOARD: _media_request_facts,
+    TaskType.GRID: _media_request_facts,
+    TaskType.TTS: _media_request_facts,
+    TaskType.VIDEO: _media_request_facts,
+    TaskType.REFERENCE_VIDEO: _media_request_facts,
+    TaskType.CHARACTER: _media_request_facts,
+    TaskType.SCENE: _media_request_facts,
+    TaskType.PROP: _media_request_facts,
+    TaskType.PRODUCT: _media_request_facts,
+    TaskType.CHARACTER_DERIVATIVE: _media_request_facts,
+    TaskType.IMAGE_EDIT: _media_request_facts,
+    TaskType.VOICE_SAMPLE: _media_request_facts,
     TaskType.TEXT_EPISODE_PLAN: text_task_request_facts,
     TaskType.RENDER_FINAL_CUT: _render_request_facts,
     TaskType.RENDER_JIANYING_DRAFT: _render_request_facts,
@@ -127,7 +121,7 @@ if _missing_dedupe_task_types := set(TaskType) - set(DEDUPE_FACT_EXTRACTORS):
     )
 
 
-def resolve_dedupe_fact_extractor(task_type: str) -> DedupeFactExtractor | None:
+def resolve_dedupe_fact_extractor(task_type: str) -> DedupeFactExtractor:
     try:
         resolved = TaskType(task_type)
     except ValueError as exc:
@@ -136,7 +130,7 @@ def resolve_dedupe_fact_extractor(task_type: str) -> DedupeFactExtractor | None:
 
 
 class ActiveTaskRequestConflict(RuntimeError):
-    """An active video task owns the resource with different request facts."""
+    """An active task owns the resource with different request facts."""
 
     def __init__(self, *, resource_id: str, existing_task_id: str) -> None:
         self.resource_id = resource_id
@@ -359,11 +353,14 @@ async def resolve_video_execution_for_queued_task(
 async def _derive_execution_model_for_enqueue(
     *,
     project_name: str | None,
+    projects: ProjectManager | None,
+    has_references: bool,
+    session_factory: Any,
     payload: dict[str, Any] | None,
     task_type: str,
     media_type: str,
     resource_id: str | None,
-) -> tuple[ProviderModel, VideoGenerationType | None] | None:
+) -> tuple[ProviderModel, tuple[str | None, str | None] | None] | None:
     """入队时按 project + payload 派生任务的 advisory provider 与视频桶。
 
     ``provider_id`` 落 task 行，worker 认领时按它做池满过滤与槽位归属；两种视频生成模式都只保存
@@ -379,21 +376,19 @@ async def _derive_execution_model_for_enqueue(
         return None
     is_video = media_type == "video" or task_type in ("video", "reference_video")
     is_audio = media_type == "audio" or task_type == "tts"
-    video_generation_type: VideoGenerationType | None = None
     try:
-        from lib.config.resolver import ConfigResolver, ProviderModel
-        from lib.db import async_session_factory
+        from lib.config.resolver import ConfigResolver, ProviderModel, project_image_quality, project_resolution
         from lib.project.project_manager import get_project_manager
         from lib.video_runtime.audio import AudioRuntime
         from lib.video_runtime.image_resolution import ImageRuntime
 
         project: dict | None = None
         if project_name:
-            project = await asyncio.to_thread(lambda: get_project_manager().load_project(project_name))
+            project = await asyncio.to_thread(lambda: (projects or get_project_manager()).load_project(project_name))
 
-        resolver = ConfigResolver(async_session_factory)
+        resolver = ConfigResolver(session_factory)
         if is_video:
-            resolved, video_generation_type = await resolve_video_execution_for_queued_task(
+            resolved, _ = await resolve_video_execution_for_queued_task(
                 resolver=resolver,
                 project=project,
                 project_name=project_name,
@@ -404,18 +399,24 @@ async def _derive_execution_model_for_enqueue(
         elif is_audio:
             resolved = await AudioRuntime(resolver).read_identity(project, payload or {})
         else:
-            generation_type = "i2i" if task_type in I2I_ONLY_TASK_TYPES else "t2i"
+            generation_type = "i2i" if has_references or task_type in I2I_ONLY_TASK_TYPES else "t2i"
             resolved, _ = await ImageRuntime(resolver).read_identity(project, generation_type, payload=payload or {})
+        settings = (
+            project_resolution(project or {}, resolved.provider_id, resolved.model_id),
+            project_image_quality(project or {}, resolved.provider_id, resolved.model_id)
+            if media_type == "image"
+            else None,
+        )
     except ModelNotInCatalogError as exc:
         from lib.config.resolver import ProviderModel
 
-        return ProviderModel(exc.provider_id, exc.model_id), video_generation_type
+        return ProviderModel(exc.provider_id, exc.model_id), None
     except Exception:
         logger.debug("入队时派生执行身份失败，留 NULL 由 worker 兜底", exc_info=True)
         return None
     if not resolved.provider_id:
         return None
-    return resolved, video_generation_type
+    return resolved, settings
 
 
 I2I_ONLY_TASK_TYPES: frozenset[str] = frozenset({"image_edit", DERIVATIVE_TASK_TYPE})
@@ -561,23 +562,50 @@ class GenerationQueue:
         if task_type == "reference_video":
             payload = reference_video_enqueue_payload(payload, script_file=script_file)
 
-        if provider_id is None:
+        dedupe_extractor = resolve_dedupe_fact_extractor(task_type)
+        basis = None
+        has_references = False
+        settings = None
+        if dedupe_extractor is _media_request_facts:
+            try:
+                basis, has_references = await asyncio.to_thread(
+                    request_input,
+                    self._project_manager,
+                    project_name,
+                    task_type,
+                    resource_id,
+                    script_file,
+                    payload or {},
+                )
+            except KeyError, ValueError, FileNotFoundError:
+                # 缺少前序产物时仍能排队；执行前按实际输入重新准入。
+                basis = None
+        model = None
+        if provider_id is None or dedupe_extractor is _media_request_facts:
             derived = await _derive_execution_model_for_enqueue(
                 project_name=project_name,
+                projects=self._project_manager,
+                has_references=has_references,
+                session_factory=self.session_factory,
                 payload=payload,
                 task_type=task_type,
                 media_type=media_type,
                 resource_id=resource_id,
             )
             if derived is not None:
-                execution_model, _video_generation_type = derived
-                provider_id = execution_model.provider_id
+                execution_model, settings = derived
+                provider_id = provider_id or execution_model.provider_id
+                model = execution_model.model_id
 
-        dedupe_extractor = resolve_dedupe_fact_extractor(task_type)
-        requested_facts = dedupe_extractor(payload) if dedupe_extractor is not None else None
+        if dedupe_extractor is _media_request_facts:
+            payload = {
+                **(payload or {}),
+                "_request_identity": [provider_id, model, list(settings) if settings else None, basis],
+            }
+        requested_facts = dedupe_extractor(payload)
 
         def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
-            if dedupe_extractor is not None and dedupe_extractor(existing_payload) != requested_facts:
+            if dedupe_extractor(existing_payload) != requested_facts:
                 raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=existing_task_id)
 
         if task_type == "image_edit" and resource_type is None:
@@ -622,12 +650,25 @@ class GenerationQueue:
             async with asset_admission_locks(project_name, asset):
                 await asyncio.to_thread(asset.require_host, project_name, self._project_manager)
                 result = await _enqueue()
-        elif task_type in {"tts", "video", "reference_video"} and script_file:
+        elif task_type in {"tts", "video", "reference_video", "storyboard", "image_edit"} and script_file:
             async with generation_admission_lock(
                 project_name=project_name,
                 script_file=script_file,
                 resource_id=resource_id,
             ):
+                # 重画与指令编辑写入同一分镜图，但数据库的活动键包含任务类型。
+                if task_type == "storyboard" or (task_type == "image_edit" and resource_type == "storyboard"):
+                    editing = task_type == "image_edit"
+                    other = await self.get_active_tasks_for_resources(
+                        project_name=project_name,
+                        user_id=user_id,
+                        script_file=script_file,
+                        resource_ids=[resource_id],
+                        task_type="storyboard" if editing else "image_edit",
+                        resource_type=None if editing else "storyboard",
+                    )
+                    if other:
+                        raise ActiveTaskRequestConflict(resource_id=resource_id, existing_task_id=other[0]["task_id"])
                 result = await _enqueue()
         else:
             result = await _enqueue()

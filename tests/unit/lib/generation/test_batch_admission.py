@@ -69,7 +69,7 @@ _UNUSABLE = GenerationProblem(
 
 @pytest.mark.invariant
 @given(targets=st.lists(st.tuples(st.booleans(), st.booleans(), st.booleans()), min_size=1, max_size=6))
-def test_overflow_withdrawal_agrees_with_the_batch_quote(targets):
+def test_partial_quote_and_whole_batch_admission_respect_eligible_units(targets):
     tickets = []
     holding = []
     confirm = []
@@ -93,11 +93,10 @@ def test_overflow_withdrawal_agrees_with_the_batch_quote(targets):
 
     admission = _admission(*tickets)
     sheet = quote_sheet(admission)
-    submittable = bool(eligible) and not any(unusable for _, unusable, _ in targets)
-    assert sheet.submittable == submittable
+    assert sheet.submittable == bool(eligible)
     assert tuple(holding) == admission.holding_unit_ids
     assert [uid for tier in admission.confirmation_tiers() for uid in tier.unit_ids] == confirm
-    if not submittable:
+    if not eligible or any(unusable for _, unusable, _ in targets):
         assert admission.decision is BatchAdmissionDecision.BLOCKED
     elif confirm:
         assert admission.decision is BatchAdmissionDecision.CONFIRMATION_REQUIRED

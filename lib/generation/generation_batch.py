@@ -99,6 +99,8 @@ class GenerationBatchMember(BaseModel):
     outcome: Literal["complete", "partial"] | None = Field(default=None, exclude_if=lambda value: value is None)
     written_ids: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
     failed_units: list[dict[str, str]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    receipt: Literal["submitted", "existing", "conflict", "blocked", "failed", "pending"] = "pending"
+    task: dict[str, Any] | None = None
     deduped: bool = False
     problem: GenerationProblem | None = None
     admission: dict[str, Any] = Field(default_factory=dict)
@@ -573,6 +575,7 @@ def build_generation_batch_read_model(
                 GenerationBatchMember(
                     unit_id=unit_id,
                     status="blocked",
+                    receipt="blocked",
                     problem=entry.item.problem,
                     admission=entry.admission,
                 )
@@ -593,7 +596,8 @@ def build_generation_batch_read_model(
                     GenerationBatchMember(
                         unit_id=unit_id,
                         status="failed",
-                        problem=_not_queued_problem(requested, snapshot, tasks),
+                        problem=(problem := _not_queued_problem(requested, snapshot, tasks)),
+                        receipt="conflict" if problem.code == GenerationProblemCode.ACTIVE_TASK_CONFLICT else "failed",
                         admission=requested.admission,
                     )
                 )
@@ -605,6 +609,24 @@ def build_generation_batch_read_model(
                 task_id=task["task_id"],
                 task_type=task["task_type"],
                 status=task["status"],
+                receipt="existing" if task["deduped"] else "submitted",
+                task={
+                    key: task.get(key)
+                    for key in (
+                        "task_id",
+                        "batch_id",
+                        "project_name",
+                        "task_type",
+                        "media_type",
+                        "resource_id",
+                        "resource_type",
+                        "script_file",
+                        "status",
+                        "source",
+                        "queued_at",
+                        "updated_at",
+                    )
+                },
                 deduped=bool(task["deduped"]),
                 outcome=authoring.get("outcome"),
                 written_ids=authoring.get("written_ids"),

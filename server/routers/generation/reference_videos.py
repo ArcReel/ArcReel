@@ -22,7 +22,6 @@ from lib.generation.generation_queue import get_generation_queue
 from lib.generation.generation_queue_client import (
     TaskSpec,
     TaskSpecValidationError,
-    batch_enqueue_only,
 )
 from lib.generation.generation_result import (
     GenerationAction,
@@ -57,7 +56,7 @@ from server.http.error_handlers import script_edit_detail
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers._validators import reject_retired_query_params
 from server.routers.episodes._script_edits import execute_current_episode_edit, require_script_edit_result
-from server.routers.generation._batch_admission import enqueue_failure_payload, localized_admission_payload
+from server.routers.generation._batch_admission import localized_admission_payload
 from server.services.admission.cost_estimation import BatchCostEstimate
 from server.services.admission.reference_prompt_preview import render_reference_prompt_preview
 from server.services.admission.video_batch_admission import (
@@ -75,6 +74,7 @@ from server.services.currency.upload_finalize import (
     stage_uploaded_video_stream,
     validate_upload,
 )
+from server.services.media.batch_submission import submit_web_task, submit_web_tasks
 from server.services.tasks.generation_tasks import emit_generation_success_batch
 from server.services.tasks.reference_video_tasks import (
     apply_unit_video_assets,
@@ -601,19 +601,9 @@ async def generate_unit(
     except TaskSpecValidationError as exc:
         raise HTTPException(status_code=400, detail=_t(exc.code, **exc.params)) from exc
 
-    result = await get_generation_queue().enqueue_task(
-        project_name=project_name,
-        task_type=spec.task_type,
-        media_type=spec.media_type,
-        resource_id=spec.resource_id,
-        payload=spec.payload,
-        script_file=spec.script_file,
-        source="webui",
-        user_id=user.id,
-    )
+    result = await submit_web_task(get_generation_queue(), project_name, user.id, spec)
     return {
-        "task_id": result["task_id"],
-        "deduped": result.get("deduped", False),
+        **result,
         "projection": {**projection.to_advisory_payload(), "problems": _problem_payload(projection, _t, names)},
     }
 
@@ -624,6 +614,8 @@ async def _admit_units_batch(
     user_id: str,
     body: GenerateUnitsBatchRequest,
     _t: Translator,
+    *,
+    preview: bool = True,
 ) -> tuple[BatchAdmission, GenerationSelection, list[dict[str, Any]], str]:
     """Resolve one batch request's targets and admit them, without creating anything.
 
@@ -670,6 +662,7 @@ async def _admit_units_batch(
         for unit_id in selection.unmatched_ids
     ]
     admission = await admit_reference_video_batch(
+        preview=preview,
         project_name=project_name,
         project=project,
         project_path=project_path,
@@ -738,10 +731,12 @@ async def generate_units_batch(
     targets that never reached the queue.
     """
 
-    admission, selection, targets, script_file = await _admit_units_batch(project_name, episode, user.id, req, _t)
+    admission, selection, targets, script_file = await _admit_units_batch(
+        project_name, episode, user.id, req, _t, preview=False
+    )
     payload = localized_admission_payload(admission, _t, names)
     payload["skipped_unit_ids"] = _skipped_unit_ids(selection)
-    if admission.decision is not BatchAdmissionDecision.ADMITTED:
+    if admission.decision is not BatchAdmissionDecision.ADMITTED or not targets:
         payload["task_ids"] = []
         payload["task_ids_by_unit"] = {}
         payload["enqueue_failures"] = []
@@ -762,16 +757,16 @@ async def generate_units_batch(
             **(spec.payload or {}),
             "reference_request_options": options.to_payload(),
         }
-    enqueued, enqueue_failures = await batch_enqueue_only(
-        project_name=project_name,
-        specs=specs,
-        user_id=user.id,
-        queue=get_generation_queue(),
-    )
-    payload["enqueue_failures"] = [enqueue_failure_payload(failure, _t) for failure in enqueue_failures]
-    payload["task_ids"] = [item.task_id for item in enqueued]
-    payload["task_ids_by_unit"] = {item.resource_id: item.task_id for item in enqueued}
-    payload["deduped"] = bool(enqueued) and all(item.deduped for item in enqueued)
+    batch = await submit_web_tasks(get_generation_queue(), project_name, user.id, specs)
+    payload["generation_batch"] = batch
+    payload["enqueue_failures"] = [
+        {"unit_id": m.unit_id, "problem": {**m.problem.model_dump(exclude={"detail"}), "message": _t(m.problem.code)}}
+        for m in batch.members
+        if m.problem
+    ]
+    payload["task_ids"] = [m.task_id for m in batch.members if m.task_id]
+    payload["task_ids_by_unit"] = {m.unit_id: m.task_id for m in batch.members if m.task_id}
+    payload["deduped"] = bool(batch.members) and all(m.deduped for m in batch.members)
     return payload
 
 
