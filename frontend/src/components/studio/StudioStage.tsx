@@ -171,7 +171,10 @@ function useEpisodeShots(): EpisodeShots {
   const episode = project?.episodes.find((entry) => entry.episode === location.episode);
   const file = normalizeScriptFile(episode?.script_file);
   const script = useProjectsStore((s) => (file ? s.currentScripts[file] : undefined));
-  const active = useProjectsStore((s) => s.activeEpisodeScript);
+  const activeStatus = useProjectsStore(({ activeEpisodeScript: active }) => {
+    if (active.projectName !== location.project || active.episode !== location.episode) return null;
+    return active.scriptFile === null || active.scriptFile === file ? active.status : null;
+  });
   const shots = useMemo(() => listEpisodeItems(script), [script]);
   if (!project || (!project.status && episode && episode.script_status === undefined)) {
     return { status: "loading", shots: [] };
@@ -180,16 +183,13 @@ function useEpisodeShots(): EpisodeShots {
   if (!episode || !file || !shouldLoadEpisodeScript(episode)) {
     return { status: episode?.script_status === "segmented" ? "segmented" : "missing", shots: [] };
   }
-  const sameEpisode = active.projectName === location.project && active.episode === episode.episode;
-  if (sameEpisode && (active.scriptFile === null || active.scriptFile === file)) {
-    if (active.status === "missing") return { status: "missing", shots: [] };
-    if (active.status === "error") {
-      return {
-        status: "error",
-        shots: [],
-        retry: () => void useProjectsStore.getState().loadEpisodeScript(location.project, episode.episode, file),
-      };
-    }
+  if (activeStatus === "missing") return { status: "missing", shots: [] };
+  if (activeStatus === "error") {
+    return {
+      status: "error",
+      shots: [],
+      retry: () => void useProjectsStore.getState().loadEpisodeScript(location.project, episode.episode, file),
+    };
   }
   if (!script || script.episode !== location.episode) return { status: "loading", shots: [] };
   return { status: "ready", shots };
