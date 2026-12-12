@@ -1,6 +1,6 @@
 """统一资源版本查看与恢复工具的声明（取代仅限视频的 select_video_version）。"""
 
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.services.currency.resource_versions import (
     ListResourceVersionsRequest,
     RestoreResourceVersionRequest,
@@ -12,6 +12,7 @@ from server.services.currency.resource_versions import (
 
 LIST_RESOURCE_VERSIONS = ToolDeclaration(
     name="list_resource_versions",
+    risk=ToolRisk.READ_ONLY,
     description=(
         "列出版本化资源的全部历史版本与当前 current 版本号（含提示词、来源与可恢复状态）。"
         "支持 video、character / scene / prop / product、character_derivative、storyboard、grid 与 narration_audio。只读，不收费。"
@@ -20,12 +21,12 @@ LIST_RESOURCE_VERSIONS = ToolDeclaration(
     migration=BLOCKED,
     domain_key="resource_versions",
     handler=list_resource_versions,
-    read_only=True,
     summary=list_resource_versions_summary,
 )
 
 RESTORE_RESOURCE_VERSION = ToolDeclaration(
     name="restore_resource_version",
+    risk=ToolRisk.DESTRUCTIVE,
     description=(
         "将版本化资源的 current 切换到指定历史版本号（与 Web 版本还原同一服务，同步维护产物清单与派生状态，"
         "不收费、不重生成；video / narration_audio 缺少完整还原依据的生成版本返回 request_invalid，"

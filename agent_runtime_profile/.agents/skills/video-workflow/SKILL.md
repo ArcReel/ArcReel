@@ -16,6 +16,8 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 | **内嵌 ArcReel Agent** | 会话 cwd 已绑定项目根，调用工具省略 `project`，读项目文件可用 `Read` 或内容读取工具 | 生成类长任务异步返回 `generation_batch`，完成后由服务端自动唤醒会话交付终态结果 | 批量审图/审片调用 `delegate_task(role="review")` 派发只读子会话；长源文细读或大批量独立准备调用 `delegate_task(role="general")` 并只收回精简摘要 |
 | **外部 MCP 宿主** | 无本地项目目录；先用 `list_projects` / `create_project` 确定项目，之后每次项目级调用显式传 `project` | 返回 `generation_batch` 时按 `poll_after_seconds` 轮询 `mcp__arcreel__get_generation_batch` 至 `done: true`；`wait_for_task` 按 `poll_after_seconds` 复查 `mcp__arcreel__get_workflow_plan`，至多 `max_poll_attempts` 次后报告 `task_ids` 并停止 | 按[审图细则](../generate-assets/references/image-review.md)与[审片细则](../edit-video/references/footage-review.md)直接调 `inspect_images` / `inspect_video_units`（或按宿主能力派发只读审阅子任务） |
 
+工具描述标明只读、编辑、付费生成或删除覆盖。批次按其中最高风险处理，调用授权由宿主决定。需要选择创作方案时再提问。
+
 ## 按需读取参考
 
 - 计划字段、受控动作表、整批准入与迁移恢复：[工作流计划契约](references/workflow-plan.md)
@@ -67,27 +69,28 @@ description: 编排 ArcReel 视频项目的端到端制作工作流（覆盖剧�
 
 分镜图写入（宫格在切分落格）后，按 [generate-storyboard](../generate-storyboard/SKILL.md) 的「审核检查点：审图」审图。内嵌宿主调用 `delegate_task(role="review")`；外部宿主没有该工具时，按[审图细则](../generate-assets/references/image-review.md)直接调用 `mcp__arcreel__inspect_images`。将结论交用户确认。
 
-## 6. `generate_videos` 与 `repair_video_units` / `patch_episode_script`
+## 6. 视频预检、提交与 `repair_video_units` / `patch_episode_script`
 
 - **修正脚本**：收到 `repair_video_units` 或 `patch_episode_script` 时，用 `mcp__arcreel__get_episode_script`（或直接用 `next_action.args.base_revision`）加一次 `mcp__arcreel__patch_episode_script` 批量修完 `requested_ids`，再按需点名重做。
 - **整批准入与档位确认**：只有 `steps[].admission.decision == "admitted"` 才入队；`confirm_request_duration` 按 `admission.confirmation.tiers[]` 向用户展示单元、档位与费用，获确认后带 `confirmed_request_durations` 重查计划与提交；`blocked` 时逐单元报告原因与 `action`，修完后整批重来，不拆批先跑一半。
+- **预检**用 `mcp__arcreel__preview_video_generation`，传入与下列提交相同的参数，只取报价，不入队。
 - **提交规则**（`requested_ids` 非空点名强制重做，为空整集补缺）：
 
 ```text
 requested_ids 非空 →
-  mcp__arcreel__generate_videos({"script": target.script_filename, "target": {"scope": "selected", "ids": requested_ids}, "force": true})
+  mcp__arcreel__submit_video_generation({"script": target.script_filename, "target": {"scope": "selected", "ids": requested_ids}, "force": true})
 requested_ids == [] →
-  mcp__arcreel__generate_videos({"script": target.script_filename, "target": {"scope": "episode", "episode_id": target.episode}})
+  mcp__arcreel__submit_video_generation({"script": target.script_filename, "target": {"scope": "episode", "episode_id": target.episode}})
 ```
 
 按[生成结果契约](references/generation-results.md)汇报 `succeeded` / `failed` / `blocked` / `skipped` 与四条独立状态轴；`retry_artifact_download` 走 `mcp__arcreel__retry_task_download`。详见 [generate-video](../generate-video/SKILL.md)。
 
 ## 7. `create_edit_timeline`：旁白配音、剪辑与出片
 
-- **旁白配音（TTS 项目）**：旁白配音不阻断视频生成，不由 `next_action` 单独驱动。进入 `create_edit_timeline` 时，若 `plan.status.artifacts.audio.missing_ids` 非空，按 [generate-narration-audio](../generate-narration-audio/SKILL.md) 调用 `mcp__arcreel__generate_narration_audio({"script": target.script_filename})` 补齐缺失配音（项目选择 TTS 即已授权；重合成 `stale` 配音须显式传 `segment_ids`）。
-- **建时间线与剪辑**：调用 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", "episode": target.episode, "name": "完整版"})` 完成剪辑步骤，随后按 [edit-video](../edit-video/SKILL.md) 完成首轮审片、剪辑调整与按需出片/导出剪映草稿。
+- **旁白配音（TTS 项目）**：旁白配音不阻断视频生成，不由 `next_action` 单独驱动。进入 `create_edit_timeline` 时，若 `plan.status.artifacts.audio.missing_ids` 非空，按 [generate-narration-audio](../generate-narration-audio/SKILL.md) 调用 `mcp__arcreel__generate_narration_audio({"script": target.script_filename})` 补齐缺失配音（重合成 `stale` 配音须显式传 `segment_ids`）。
+- **建时间线与剪辑**：调用 `mcp__arcreel__create_timeline({"from": "script", "episode": target.episode, "name": "完整版"})` 完成剪辑步骤，随后按 [edit-video](../edit-video/SKILL.md) 完成首轮审片、剪辑调整与按需出片/导出剪映草稿。
 
 ## 8. 动作间确认与等待
 
-- 关键阶段完成或涉及付费重做、破坏性覆盖与分岔选择时，先展示摘要与影响，获用户确认后再推进（全自主授权除外）；内嵌宿主可用 `AskUserQuestion` 提供选项。
+- 有多种创作方案时，说明差异、费用与覆盖范围，内嵌宿主可用 `AskUserQuestion` 提供选项。
 - 收到 `wait_for_task` 时不入队新任务，如实报告在途任务的 `task_id`、`status` 与 `provider_checkpoint`，等待后复查 `mcp__arcreel__get_workflow_plan`。

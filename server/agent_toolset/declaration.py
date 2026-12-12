@@ -1,7 +1,7 @@
 """Agent 工具的宿主无关声明与统一调用入口。
 
 一条声明给出一个工具在两宿主之间共用的全部契约：名字、中文完整描述、请求模型（schema 由它派生，
-参数说明写在字段 description 上）、迁移阻断策略、长任务标记、domain key、handler 与可选摘要。
+参数说明写在字段 description 上）、风险类别、迁移阻断策略、长任务标记、domain key、handler 与可选摘要。
 两个 adapter 都经 :func:`invoke_declaration`（无 scope 声明经 :func:`invoke_unscoped_declaration`）
 调用 handler，请求校验与迁移阻断因此只有一处实现。
 
@@ -10,9 +10,10 @@
 """
 
 import base64
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
@@ -30,6 +31,20 @@ from server.services.runtime import (
     ToolRequest,
     migration_gate,
 )
+
+
+class ToolRisk(StrEnum):
+    """按风险从低到高排列。工具列表声明可执行的最高风险。"""
+
+    READ_ONLY = "read_only"
+    EDIT = "edit"
+    GENERATE = "generate"
+    DESTRUCTIVE = "destructive"
+
+    @classmethod
+    def highest(cls, risks: Iterable[ToolRisk]) -> ToolRisk:
+        """按声明顺序取整批最高风险，不能用字符串字典序。"""
+        return max(risks, key=tuple(cls).index)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +122,8 @@ class ToolImage:
 class ToolDeclaration[RequestT: BaseModel, ResultT]:
     """作用于某个既有项目的 Agent 工具。
 
-    结果编码的三个可选钩子都作用于 handler 的成功值，两宿主共用：
+    risk 是工具列表和只读隔离使用的风险上限。仅当参数影响实际风险时，
+    声明 request_risk，用校验后的参数判断整次调用。两宿主共用以下结果编码钩子：
 
     - ``summary``：人类可读的摘要文本，返回空值时不出摘要块；
     - ``projection``：结构化结果，缺省为 ``{domain_key: 值的 JSON 投影}``；
@@ -121,9 +137,10 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     migration: MigrationPolicy
     domain_key: str
     handler: ScopedHandler[RequestT, ResultT]
+    risk: ToolRisk
     output_model: type[BaseModel] | None = None
     long_task: bool = False
-    read_only: bool = False
+    request_risk: Callable[[RequestT], ToolRisk] | None = None
     summary: Callable[[ResultT], str | None] | None = None
     projection: Callable[[ResultT], dict[str, Any]] | None = None
     is_error: Callable[[ResultT], bool] | None = None
@@ -148,7 +165,8 @@ class UnscopedToolDeclaration[RequestT: BaseModel, ResultT]:
     request_model: type[RequestT]
     domain_key: str
     handler: UnscopedHandler[RequestT, ResultT]
-    read_only: bool = False
+    risk: ToolRisk
+    request_risk: Callable[[RequestT], ToolRisk] | None = None
     session_policy: Literal["allow", "deny"] = "deny"
     summary: Callable[[ResultT], str] | None = None
 
@@ -165,13 +183,6 @@ TEXT_OUTPUT_TRUNCATED_NOTE = (
     "输出被文本模型的最大输出长度截断时返回 text_output_truncated problem，params.model 指名模型："
     "params.custom_model 为 true 时请用户在设置里为它登记最大输出长度，否则请用户换一个文本模型；原样重试会再次截断。"
 )
-
-
-def tool_description(declaration: AgentToolDeclaration) -> str:
-    """两宿主共用的工具描述：迁移阻断策略为 ``BLOCKED`` 的声明在末尾追加迁移拒绝说明。"""
-    if isinstance(declaration, ToolDeclaration) and isinstance(declaration.migration, Blocked):
-        return declaration.description + MIGRATION_REFUSAL_NOTE
-    return declaration.description
 
 
 def invalid_request_problem(exc: ValidationError) -> ToolProblem:
@@ -250,11 +261,11 @@ __all__ = [
     "ScopedHandler",
     "ToolDeclaration",
     "ToolImage",
+    "ToolRisk",
     "UnscopedHandler",
     "UnscopedToolDeclaration",
     "invalid_request_problem",
     "invoke_declaration",
     "invoke_unscoped_declaration",
     "request_json_schema",
-    "tool_description",
 ]

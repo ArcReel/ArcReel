@@ -12,7 +12,7 @@
 | 省略 ID 参数 | 仅补缺（missing-only）：只为缺失产物入队，复用已有 `current` 与 `stale` 产物 |
 | 传空数组 `[]` | 非法：不代表「全部」，请求会被拒绝；补缺时必须省略该字段 |
 
-`generate_videos(target={"scope": "episode", ...})` 是整集补缺入口，从不强制重做已有成片；点名重做使用 `scene` 或 `selected` scope 并传非空 `ids` 与 `force: true`。
+`submit_video_generation(target={"scope": "episode", ...})` 是整集补缺入口，从不强制重做已有成片；点名重做使用 `scene` 或 `selected` scope 并传非空 `ids` 与 `force: true`。
 
 **已过期但仍可用的产物（`stale`）默认复用、不自动重生**——它可正常预览、剪辑与导出，仅在用户明确要求时点名重做。状态不可读（`blocked`）的产物报为独立缺口，绝不当作缺失重新生成。
 
@@ -48,4 +48,4 @@ skipped                                     （复用既有产物，不在 reque
 - `provider_checkpoint.submitted == true` 表示供应商侧已提交并可能已计费；`task_state == "interrupted"` 表示尚无供应商终态裁决，盲目重发会重复计费，按 `problem.action` 等待原任务结论或接续取件。
 - 产物落盘失败时该 ID 记为 `failed`，已有付费产物原样保留。
 
-供应商审核拒绝输入图片或入库异常的处理规则见[项目数据与运营操作](project-operations.md#供应商素材库第三方远端托管须用户明确授权)。
+供应商审核拒绝输入图片或入库异常的处理规则见[项目数据与运营操作](project-operations.md#供应商素材库)。

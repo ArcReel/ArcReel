@@ -41,6 +41,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.script.source_loader import SourceLoader
 from server.agent_runtime.delegation import (
+    DELEGATE_TASK_RISK,
     DELEGATE_TASK_TOOL_NAME,
     DelegatedTaskOrchestrator,
     DelegateTaskRequest,
@@ -54,7 +55,6 @@ from server.agent_toolset.declaration import (
     invoke_declaration,
     invoke_unscoped_declaration,
     request_json_schema,
-    tool_description,
 )
 from server.agent_toolset.envelope import encode_outcome, json_value
 from server.agent_toolset.toolset import (
@@ -67,6 +67,7 @@ from server.agent_toolset.toolset import (
     is_session_allowed,
 )
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
+from server.mcp.tool_metadata import risk_description, tool_annotations, tool_description
 from server.services.project.coalesce import RequestCoalescer, application_reads
 from server.services.project.workflow_planner import DEFAULT_WORKFLOW_CONFIG, WorkflowPlanner
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
@@ -77,14 +78,7 @@ SESSION_MCP_PATH = "/mcp"
 SESSION_MCP_RELAY_PREFIX = "/mcp/relay"
 SESSION_TOKEN_PREFIX = "arcreel-sess-"
 _MAX_REQUEST_BODY_BYTES = SourceLoader.DEFAULT_MAX_BYTES * 6 + 1024 * 1024
-_SESSION_ASYNC_TASK_NOTE = (
-    "\n\n异步长任务提交：本工具提交后立即返回持久化批次句柄 generation_batch（不会长时间阻塞）；"
-    "批次全部完成后服务端将经持久化 wakeup_delivery 自动唤醒当前会话并交付按 operation 强类型化的终态载荷，"
-    "期间也可随时调用 get_generation_batch 查询进度或 cancel_generation_batch 取消排队任务。"
-)
-_DELEGATE_TASK_DESCRIPTION = (
-    "派发单层子任务（review 只读 / general 通用）。async 完成后唤醒，wait 返回摘要；默认沿用主会话来源与模型。"
-)
+_DELEGATE_TASK_DESCRIPTION = "单层委派，review 只读。async 唤醒，wait 返回摘要。"
 
 
 SessionRole = Literal["main", "general", "review"]
@@ -241,17 +235,11 @@ def _extract_bearer_token(headers: Headers) -> str | None:
     return credential.strip()
 
 
-def _session_tool_description(declaration: AgentToolDeclaration) -> str:
-    desc = tool_description(declaration)
-    if isinstance(declaration, ToolDeclaration) and declaration.long_task:
-        return desc + _SESSION_ASYNC_TASK_NOTE
-    return desc
-
-
 def _declaration_to_mcp_tool(declaration: AgentToolDeclaration) -> types.Tool:
     return types.Tool(
         name=declaration.name,
-        description=_session_tool_description(declaration),
+        description=tool_description(declaration),
+        annotations=tool_annotations(declaration.risk),
         input_schema=declaration.input_schema,
         output_schema=(
             declaration.output_model.model_json_schema(mode="serialization")
@@ -264,7 +252,8 @@ def _declaration_to_mcp_tool(declaration: AgentToolDeclaration) -> types.Tool:
 def _delegate_mcp_tool() -> types.Tool:
     return types.Tool(
         name=DELEGATE_TASK_TOOL_NAME,
-        description=_DELEGATE_TASK_DESCRIPTION,
+        description=risk_description(DELEGATE_TASK_RISK, _DELEGATE_TASK_DESCRIPTION),
+        annotations=tool_annotations(DELEGATE_TASK_RISK),
         input_schema=request_json_schema(DelegateTaskRequest),
         output_schema=None,
     )

@@ -8,7 +8,7 @@ from pydantic.json_schema import SkipJsonSchema
 from lib.generation.asset_admission import AssetResourceBusy
 from lib.i18n import _ as i18n_message
 from lib.project.asset_types import ProjectAssetNameConflictError
-from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, UnscopedToolDeclaration
+from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk, UnscopedToolDeclaration
 from server.services.assets.global_library import (
     GlobalAssetConflictError,
     GlobalAssetInvalidError,
@@ -182,6 +182,7 @@ def save_asset_to_global_library_summary(value: dict[str, Any]) -> str:
 
 LIST_GLOBAL_ASSETS = UnscopedToolDeclaration(
     name="list_global_assets",
+    risk=ToolRisk.READ_ONLY,
     description=(
         "浏览本地全局资产库（character / scene / prop 及衍生），支持按类型与关键词分页检索。"
         "仅限本地跨项目复用，不涉及供应商素材库。只读。"
@@ -189,12 +190,13 @@ LIST_GLOBAL_ASSETS = UnscopedToolDeclaration(
     request_model=ListGlobalAssetsRequest,
     domain_key="global_assets",
     handler=list_global_assets,
-    read_only=True,
     session_policy="allow",
 )
 
 APPLY_GLOBAL_ASSETS = ToolDeclaration(
     name="apply_global_assets",
+    risk=ToolRisk.DESTRUCTIVE,
+    request_risk=lambda req: ToolRisk.DESTRUCTIVE if req.conflict_policy == "overwrite" else ToolRisk.EDIT,
     description=(
         "将本地全局资产库中的指定资产（含图片、衍生图与角色参考音频）应用到当前项目，支持 skip / overwrite / rename 冲突策略。"
         "仅限本地跨项目复用，不触发任何供应商素材库上传。"
@@ -208,9 +210,11 @@ APPLY_GLOBAL_ASSETS = ToolDeclaration(
 
 SAVE_ASSET_TO_GLOBAL_LIBRARY = ToolDeclaration(
     name="save_asset_to_global_library",
+    risk=ToolRisk.DESTRUCTIVE,
+    request_risk=lambda req: ToolRisk.DESTRUCTIVE if req.overwrite else ToolRisk.EDIT,
     description=(
         "将当前项目的指定资产（含当前资产图、衍生与角色参考音频）保存到本地全局资产库供跨项目复用。"
-        "严格仅存本地全局库，绝不上传或提交至任何供应商素材库（供应商入库须经用户明确要求调用 upload_to_provider_asset_library）。"
+        "严格仅存本地全局库，绝不上传或提交至任何供应商素材库（供应商入库另用 upload_to_provider_asset_library）。"
     ),
     request_model=SaveAssetToGlobalLibraryRequest,
     migration=BLOCKED,

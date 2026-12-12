@@ -7,7 +7,7 @@ import pytest
 
 from lib.infra.logging_config import setup_logging
 from lib.infra.logging_utils import format_kwargs_for_log, redact_diagnostic_text, sanitize_diagnostic_payload
-from server.agent_toolset.declaration import Exempt, ToolDeclaration
+from server.agent_toolset.declaration import Exempt, ToolDeclaration, ToolRisk
 from server.agent_toolset.envelope import encode_outcome
 from server.services.runtime import ToolOutcome, tool_error
 
@@ -98,6 +98,7 @@ def test_agent_tool_error_and_envelope_redact_presigned_and_relay_tokens():
 
     decl = ToolDeclaration(
         name="dummy_tool",
+        risk=ToolRisk.READ_ONLY,
         description="dummy",
         request_model=object,
         migration=Exempt("test"),

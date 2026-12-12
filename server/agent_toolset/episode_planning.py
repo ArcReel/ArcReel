@@ -3,7 +3,7 @@
 from typing import Any
 
 from lib.generation.generation_batch import GenerationBatchReadModel
-from server.agent_toolset.declaration import BLOCKED, TEXT_OUTPUT_TRUNCATED_NOTE, ToolDeclaration
+from server.agent_toolset.declaration import BLOCKED, TEXT_OUTPUT_TRUNCATED_NOTE, ToolDeclaration, ToolRisk
 from server.agent_toolset.envelope import json_value
 from server.services.episodes.planning import (
     ManageEpisodeRequest,
@@ -25,6 +25,7 @@ def _plan_structured(value: PlanEpisodesResult | GenerationBatchReadModel) -> di
 
 PLAN_EPISODES = ToolDeclaration(
     name="plan_episodes",
+    risk=ToolRisk.GENERATE,
     description=(
         "按整本源文文件清单读取下一 50000 字符窗口，调用文本模型切分完整剧情弧的分集并派生 source/episode_{id}.txt。"
         "instructions 不持久化，多批规划每批均须带上；源文指纹变化或存在未处理候选方案时拒绝（前者改用 reset_episode_planning 重置）。"
@@ -40,6 +41,7 @@ PLAN_EPISODES = ToolDeclaration(
 
 RESET_EPISODE_PLANNING = ToolDeclaration(
     name="reset_episode_planning",
+    risk=ToolRisk.DESTRUCTIVE,
     description=(
         "重置切自整本源文的分集账本（不调用文本模型；自带/无原文集保留）：省略 episode_id 为全量重置（零前置校验），"
         "给出 episode_id 为从该集起部分重置。波及已有产物的已消费集时先返回 confirmation_required，用户确认后带 confirm_consumed=true 重调。"
@@ -52,6 +54,8 @@ RESET_EPISODE_PLANNING = ToolDeclaration(
 
 MANAGE_EPISODE = ToolDeclaration(
     name="manage_episode",
+    risk=ToolRisk.DESTRUCTIVE,
+    request_risk=lambda req: ToolRisk.DESTRUCTIVE if req.action == "delete" else ToolRisk.EDIT,
     description=(
         "管理集生命周期：action=create 新建集（可带 title / hook / source_text / after）、"
         "action=delete 删除集（先不带 revision 预览影响清单，用户确认后带 impact.revision 重调；移入回收站，在途任务时拒绝）、"

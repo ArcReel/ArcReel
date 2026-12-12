@@ -165,13 +165,14 @@ async def run_generate_videos(
     target: dict[str, Any],
     *,
     script: str = "episode_1.json",
+    preview: bool = False,
     batch_waiter: BatchWaiter | None = None,
     **arguments: Any,
 ) -> ToolOutcome[Any]:
-    """经 ``generate_videos`` 声明入口生成视频，拿到 handler 的 ``ToolOutcome``。"""
+    """经工具声明预检或提交视频批次。"""
 
     return await run_declared_tool(
-        "generate_videos",
+        "preview_video_generation" if preview else "submit_video_generation",
         ctx,
         {"script": script, "target": target, **arguments},
         batch_waiter=batch_waiter,

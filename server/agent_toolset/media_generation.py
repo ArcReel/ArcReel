@@ -1,11 +1,8 @@
 """媒体生成与全项目资产图状态工具的声明。"""
 
-from collections.abc import Callable
-from typing import Any, overload
-
 from pydantic import BaseModel
 
-from server.agent_toolset.declaration import BLOCKED, READ_CHECK, ScopedHandler, ToolDeclaration
+from server.agent_toolset.declaration import BLOCKED, READ_CHECK, ScopedHandler, ToolDeclaration, ToolRisk
 from server.services.assets.asset_sheets import (
     AssetSheetStatusRequest,
     GenerateAssetsRequest,
@@ -28,59 +25,35 @@ from server.services.media.storyboards import (
     manage_end_frame,
     manage_end_frame_summary,
 )
-from server.services.media.videos import GenerateVideosRequest, generate_videos
+from server.services.media.videos import GenerateVideosRequest, preview_video_generation, submit_video_generation
 
 
-@overload
 def generation_tool[RequestT: BaseModel](
     *,
     name: str,
     description: str,
     request_model: type[RequestT],
     handler: ScopedHandler[RequestT, GenerationToolValue],
-) -> ToolDeclaration[RequestT, GenerationToolValue]: ...
-
-
-@overload
-def generation_tool[RequestT: BaseModel, ResultT](
-    *,
-    name: str,
-    description: str,
-    request_model: type[RequestT],
-    handler: ScopedHandler[RequestT, ResultT],
-    summary: Callable[[ResultT], str | None],
-    projection: Callable[[ResultT], dict[str, Any]],
-    is_error: Callable[[ResultT], bool],
-) -> ToolDeclaration[RequestT, ResultT]: ...
-
-
-def generation_tool(
-    *,
-    name: str,
-    description: str,
-    request_model: type[BaseModel],
-    handler: ScopedHandler[Any, Any],
-    summary: Callable[[Any], str | None] = generation_summary,
-    projection: Callable[[Any], dict[str, Any]] = generation_structured,
-    is_error: Callable[[Any], bool] = generation_is_error,
-) -> ToolDeclaration[Any, Any]:
+) -> ToolDeclaration[RequestT, GenerationToolValue]:
     """生成类长任务的声明：入口阻断迁移失败的项目，结果缺省按生成结果钩子投影。"""
     return ToolDeclaration(
         name=name,
+        risk=ToolRisk.GENERATE,
         description=description,
         request_model=request_model,
         migration=BLOCKED,
         domain_key="generation_result",
         handler=handler,
         long_task=True,
-        summary=summary,
-        projection=projection,
-        is_error=is_error,
+        summary=generation_summary,
+        projection=generation_structured,
+        is_error=generation_is_error,
     )
 
 
 GET_ASSET_SHEET_STATUS = ToolDeclaration(
     name="get_asset_sheet_status",
+    risk=ToolRisk.READ_ONLY,
     description=(
         "查询全项目资产图状态（角色/场景/道具/商品及衍生：current / stale / missing / blocked、generating 与缺描述统计），"
         "语义区别于 get_workflow_plan 仅报告目标集引用资产。支持按 type / episode_id / only_pending 筛选。只读；升级失败时返回 project_migration_failed。"
@@ -89,7 +62,6 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     migration=READ_CHECK,
     domain_key="asset_sheet_status",
     handler=get_asset_sheet_status,
-    read_only=True,
     summary=asset_sheet_status_summary,
 )
 
@@ -133,21 +105,37 @@ GENERATE_NARRATION_AUDIO = generation_tool(
     handler=generate_narration_audio,
 )
 
-GENERATE_VIDEOS = generation_tool(
-    name="generate_videos",
+PREVIEW_VIDEO_GENERATION = ToolDeclaration(
+    name="preview_video_generation",
+    risk=ToolRisk.READ_ONLY,
     description=(
-        "为分镜图生视频或参考生视频批量生成视频（付费；默认复用已有可用成片）。"
-        "preview=true 只预检并返回报价 video_quote（含逐 unit outcome、estimated_cost、unpriced_count 与 confirmed_request_durations）；"
+        "预检视频生成，不入队。返回 video_quote 报价单，含逐镜去向、预计费用、未知价格数与 confirmed_request_durations。"
+        "提交同一批镜头用 submit_video_generation。"
+    ),
+    request_model=GenerateVideosRequest,
+    migration=BLOCKED,
+    domain_key="video_quote",
+    handler=preview_video_generation,
+    summary=generation_summary,
+    projection=generation_structured,
+    is_error=generation_is_error,
+)
+
+SUBMIT_VIDEO_GENERATION = generation_tool(
+    name="submit_video_generation",
+    description=(
+        "提交分镜图生视频或参考生视频批次，默认复用已有可用成片。仅查询报价用 preview_video_generation。"
         "需跨档时长确认或有阻断项时零任务入队，确认后带上原样 confirmed_request_durations 正式提交。"
     ),
     request_model=GenerateVideosRequest,
-    handler=generate_videos,
+    handler=submit_video_generation,
 )
 
 MANAGE_END_FRAME = ToolDeclaration(
     name="manage_end_frame",
+    risk=ToolRisk.DESTRUCTIVE,
     description=(
-        "为分镜选择或移除尾帧：action=select 将项目内已有图片快照复制为尾帧（不建立源图引用，参考生视频项目不支持）；"
+        "为分镜选择或移除尾帧：action=select 将项目内已有图片快照复制为尾帧（替换已有尾帧，不建立源图引用，参考生视频项目不支持）；"
         "action=remove 清除尾帧并将快照移入回收站。"
     ),
     request_model=ManageEndFrameRequest,
@@ -164,7 +152,8 @@ MEDIA_GENERATION_TOOLS = (
     MANAGE_END_FRAME,
     EDIT_IMAGES,
     GENERATE_NARRATION_AUDIO,
-    GENERATE_VIDEOS,
+    PREVIEW_VIDEO_GENERATION,
+    SUBMIT_VIDEO_GENERATION,
 )
 
 __all__ = ["GET_ASSET_SHEET_STATUS", "MANAGE_END_FRAME", "MEDIA_GENERATION_TOOLS", "generation_tool"]

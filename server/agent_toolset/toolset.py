@@ -1,9 +1,20 @@
 """已声明的 Agent 工具，以及由声明派生的工具名集合与迁移阻断集合。"""
 
+from collections.abc import Mapping
+from typing import Any
+
+from pydantic import ValidationError
+
 from server.agent_toolset.agent_memory import AGENT_MEMORY_TOOLS
 from server.agent_toolset.asset_library import ASSET_LIBRARY_TOOLS
 from server.agent_toolset.content_read import CONTENT_READ_TOOLS
-from server.agent_toolset.declaration import AgentToolDeclaration, Blocked, ToolDeclaration, UnscopedToolDeclaration
+from server.agent_toolset.declaration import (
+    AgentToolDeclaration,
+    Blocked,
+    ToolDeclaration,
+    ToolRisk,
+    UnscopedToolDeclaration,
+)
 from server.agent_toolset.edit_timelines import EDIT_TIMELINE_TOOLS
 from server.agent_toolset.episode_planning import EPISODE_PLANNING_TOOLS
 from server.agent_toolset.final_cuts import FINAL_CUT_TOOLS
@@ -51,7 +62,23 @@ AGENT_TOOLSET: tuple[AgentToolDeclaration, ...] = (
     *AGENT_MEMORY_TOOLS,
 )
 
-ARCREEL_MCP_TOOL_IDS: tuple[str, ...] = tuple(declaration.name for declaration in AGENT_TOOLSET)
+_BY_NAME: dict[str, AgentToolDeclaration] = {declaration.name: declaration for declaration in AGENT_TOOLSET}
+ARCREEL_MCP_TOOL_IDS: tuple[str, ...] = tuple(_BY_NAME)
+
+
+def tool_risk(name: str, arguments: Mapping[str, Any] | None = None) -> ToolRisk | None:
+    """按 MCP 原名查询。未知工具无授权依据，缺少有效参数时按声明的最高风险处理。"""
+    declaration = _BY_NAME.get(name)
+    if declaration is None:
+        return None
+    if declaration.request_risk is None or arguments is None:
+        return declaration.risk
+    try:
+        request = declaration.request_model.model_validate(dict(arguments))
+    except ValidationError:
+        return declaration.risk
+    return declaration.request_risk(request)
+
 
 MIGRATION_BLOCKED_TOOL_IDS: frozenset[str] = frozenset(
     declaration.name
@@ -67,11 +94,11 @@ def is_session_allowed(declaration: AgentToolDeclaration) -> bool:
 
 def is_review_allowed(declaration: AgentToolDeclaration) -> bool:
     """``role="review"`` 子会话是否挂载该工具：仅会话可用的只读工具。"""
-    return declaration.read_only and is_session_allowed(declaration)
+    return declaration.risk is ToolRisk.READ_ONLY and is_session_allowed(declaration)
 
 
 READ_ONLY_TOOL_IDS: frozenset[str] = frozenset(
-    declaration.name for declaration in AGENT_TOOLSET if declaration.read_only
+    declaration.name for declaration in AGENT_TOOLSET if declaration.risk is ToolRisk.READ_ONLY
 )
 
 SESSION_ALLOWED_TOOL_IDS: frozenset[str] = frozenset(
@@ -86,10 +113,10 @@ REVIEW_ROLE_TOOL_IDS: frozenset[str] = frozenset(
     declaration.name for declaration in AGENT_TOOLSET if is_review_allowed(declaration)
 )
 
-if len(set(ARCREEL_MCP_TOOL_IDS)) != len(ARCREEL_MCP_TOOL_IDS):
+if len(_BY_NAME) != len(AGENT_TOOLSET):
     raise RuntimeError("Agent 工具集中存在重名声明")
 
-if any(isinstance(d, ToolDeclaration) and d.long_task and d.read_only for d in AGENT_TOOLSET):
+if any(isinstance(d, ToolDeclaration) and d.long_task and d.risk is ToolRisk.READ_ONLY for d in AGENT_TOOLSET):
     raise RuntimeError("生成类长任务禁止声明为只读工具")
 
 __all__ = [
@@ -102,4 +129,5 @@ __all__ = [
     "SESSION_DENIED_UNSCOPED_TOOL_IDS",
     "is_review_allowed",
     "is_session_allowed",
+    "tool_risk",
 ]

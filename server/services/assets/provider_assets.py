@@ -12,11 +12,10 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lib.asset_library.links import IN_FLIGHT_STATES
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
 from lib.infra.api_errors import ApiError
@@ -51,10 +50,6 @@ class QueryProviderAssetsRequest(BaseModel):
     resource_id: str | SkipJsonSchema[None] = Field(
         default=None, min_length=1, max_length=512, description=f"{_RESOURCE_ID}；view=links 时必填"
     )
-    recheck: StrictBool = Field(
-        default=False,
-        description="仅 view=links：为 true 时请后台重新查询处理中的入库任务，立即返回",
-    )
     account_id: StrictInt | SkipJsonSchema[None] = Field(
         default=None, ge=1, description=f"{_ACCOUNT_ID}；view=library 时必填"
     )
@@ -71,8 +66,8 @@ class QueryProviderAssetsRequest(BaseModel):
         else:
             if self.account_id is None:
                 raise ValueError("view='library' 时必须提供 account_id（可先用 view='links' 查询可用账号）")
-            if self.resource_type is not None or self.resource_id is not None or self.recheck:
-                raise ValueError("view='library' 时不要传 resource_type / resource_id / recheck")
+            if self.resource_type is not None or self.resource_id is not None:
+                raise ValueError("view='library' 时不要传 resource_type / resource_id")
         return self
 
 
@@ -82,9 +77,6 @@ class UploadToProviderAssetLibraryRequest(BaseModel):
     resource_type: LinkableImageType = Field(description="图片类型")
     resource_id: str = Field(min_length=1, max_length=512, description=_RESOURCE_ID)
     account_id: StrictInt = Field(ge=1, description=_ACCOUNT_ID)
-    user_requested: Literal[True] = Field(
-        description="仅在用户明确要求上传到供应商素材库时传 true",
-    )
 
 
 class SelectProviderLibraryAssetRequest(BaseModel):
@@ -100,7 +92,7 @@ class SelectProviderLibraryAssetRequest(BaseModel):
     )
 
 
-class ReleaseProviderAssetLinkRequest(BaseModel):
+class ProviderAssetLinkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     link_id: StrictInt = Field(ge=1, description="关联 ID，取自 query_provider_assets(view=links) 返回的 links[].id")
@@ -142,14 +134,6 @@ async def query_provider_assets(
                 resource_type=resource_type,
                 resource_id=resource_id,
             )
-            if value.recheck:
-                rechecked = [
-                    await link_ops.recheck(session, project_name=scope.project_name, link_id=link.id)
-                    if link.state in IN_FLIGHT_STATES
-                    else link
-                    for link in panel.links
-                ]
-                panel = panel.model_copy(update={"links": rechecked})
             return {"view": "links", **panel.model_dump(mode="json")}
 
         return await _run("query_provider_assets", services, query_links)
@@ -217,8 +201,22 @@ async def select_provider_library_asset(
     return await _run("select_provider_library_asset", services, select)
 
 
+async def recheck_provider_asset_link(
+    request: ToolRequest[ProviderAssetLinkRequest],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[link_ops.LinkResponse]:
+    link_id = request.value.link_id
+    return await _run(
+        "recheck_provider_asset_link",
+        services,
+        lambda session: link_ops.recheck(session, project_name=scope.project_name, link_id=link_id),
+    )
+
+
 async def release_provider_asset_link(
-    request: ToolRequest[ReleaseProviderAssetLinkRequest],
+    request: ToolRequest[ProviderAssetLinkRequest],
     scope: ProjectScope,
     _caller: CallerContext,
     services: Services,
@@ -244,11 +242,12 @@ def select_summary(value: dict[str, Any]) -> str:
 
 __all__ = [
     "LinkableImageType",
+    "ProviderAssetLinkRequest",
     "QueryProviderAssetsRequest",
-    "ReleaseProviderAssetLinkRequest",
     "SelectProviderLibraryAssetRequest",
     "UploadToProviderAssetLibraryRequest",
     "query_provider_assets",
+    "recheck_provider_asset_link",
     "release_provider_asset_link",
     "select_provider_library_asset",
     "select_summary",

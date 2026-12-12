@@ -94,10 +94,10 @@ The ArcReel Agent and external Agents connected through remote MCP can perform t
 
 - check the links and ingestion status of an image's current version, and the available asset library accounts;
 - browse the existing assets in an asset library account, and save the image you choose as a new version of the asset image;
-- upload a specific image to the asset library when you explicitly ask for it;
-- unlink after you agree; neither the ArcReel image nor the provider asset is deleted.
+- upload a specific image to the provider asset library;
+- unlink the image; neither the ArcReel image nor the provider asset is deleted.
 
-The Agent uploads only when you explicitly ask. After a moderation rejection, the Agent relays the reason and the suggested action. You decide what to do next. After an upload, the Agent receives the ingestion job right away and does not wait for provider review; you can ask the Agent to check the status later. Object storage is still configured in the **Media storage** section, and asset library accounts and inference credential bindings are still configured in the **Provider asset library** section. The Agent cannot see their keys, and it cannot rename or delete assets in the provider asset library.
+Checking status is read-only. Uploading, scheduling a status refresh, importing and unlinking are edits. Your host decides whether to allow them. Uploading sends the image to the third-party asset library. After a moderation rejection, the Agent relays the reason and the suggested action. You decide what to do next. After an upload, the Agent receives the ingestion job right away and does not wait for provider review; you can ask the Agent to check the status later. Object storage is still configured in the **Media storage** section, and asset library accounts and inference credential bindings are still configured in the **Provider asset library** section. The Agent cannot see their keys, and it cannot rename or delete assets in the provider asset library.
 
 ## Save New Images to Object Storage {#remote-image-storage}
 

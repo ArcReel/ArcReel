@@ -119,7 +119,7 @@ function buildEntries(): Entry[] {
     message_id: "m-reply",
     content: [{ type: "text", text: "分镜图已入队，审片发现 E1S03 需要重新生成，剪辑时间线也已经换上新版本。" }],
   });
-  toolUse("pending", "mcp__arcreel__generate_videos", {
+  toolUse("pending", "mcp__arcreel__submit_video_generation", {
     script: "episode_1.json",
     target: { scope: "selected", ids: ["E1S03"] },
   });

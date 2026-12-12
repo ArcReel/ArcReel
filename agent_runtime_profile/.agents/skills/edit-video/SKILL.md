@@ -12,7 +12,7 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
 用户每提出一次剪辑要求走一轮，每轮以一次交付结束：
 
 1. **确定剪辑时间线**：调用 `mcp__arcreel__get_timeline({"view": "list", "episode": <集 ID>})` 列出本集时间线（务必传目标集 ID）。
-   - 尚无时间线：调用 `mcp__arcreel__manage_timeline({"action": "create", "from": "script", "episode": <集 ID>, "name": "完整版"})` 按脚本新建。
+   - 尚无时间线：调用 `mcp__arcreel__create_timeline({"from": "script", "episode": <集 ID>, "name": "完整版"})` 按脚本新建。
    - 用户点名则用对应条；未点名取最近修改时间最新的一条；存在歧义时先向用户确认。
 
    完成标准：拿到唯一时间线 ID。
@@ -20,7 +20,7 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
 
    完成标准：每条要求定位到具体片段；首轮剪辑具备全部视频单元审片报告，TTS 项目已补齐旁白或记下缺口。
 3. **剪辑决策（L1）**：结合用户要求、片段时长、剪辑理由与 `issues` 决策：
-   - **结构**：取舍、重排或复用片段。大规模重构前先用 `mcp__arcreel__manage_timeline({"action": "create", "from": "timeline", "timeline": ..., "name": ...})` 复制保留原版退路，并告知新时间线名称。
+   - **结构**：取舍、重排或复用片段。大规模重构前先用 `mcp__arcreel__create_timeline({"from": "timeline", "timeline": ..., "name": ...})` 复制保留原版退路，并告知新时间线名称。
    - **看画面**：首轮以审片报告为准；追问少量片段时直接用 `mcp__arcreel__inspect_video_units` 看联系表判断（`BLACK` / `FREEZE` 为疑似缺陷需看图确认，`CUT` 为镜头切换点）。
    - **节奏**：入出点贴着 `CUT` 切点帧或前一帧定；截去片头/片尾坏段时坏段 `end` 作候选入点、`start` 作候选出点。
    - **衔接与声音**：可按 `segment_break` 设转场；按要求调原声音量；配乐按「配 BGM」执行；旁白越界/相撞按「旁白放不下时」执行。
@@ -53,7 +53,7 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
    - 落在时间线片段上：`/app/projects/{项目名}/episodes/{集 ID}?view=edit&tl={剪辑时间线ID}&t={秒}`（`t = 片段 start + 问题时间点 − 片段入点`）。
    - 落在未进时间线的视频单元上：`/app/projects/{项目名}/episodes/{集 ID}?unit={单元ID}&t={秒}`（`t` 为该视频单元自身时间）。
 3. **勾选清单**：存在待决定事项时一次问完（内嵌宿主用 `AskUserQuestion` 多选 `multiSelect: true`，每类一题）：
-   - **重新生成**：先用 `mcp__arcreel__generate_videos` 预检（`preview: true`，`target` 取 `selected` 列出候选单元，`force: true`）。每项写明视频单元、问题与时间点、是否改提示词、预计费用与档位变化，并附「全部重新生成」及合计费用；若本集存在其他引用所选单元的时间线，一并说明重生成成功后会更新这些时间线的当前版本并可能使原有截取失效；`blocked` 单元不进选项而在总结中说明缺口。
+   - **重新生成**：先用 `mcp__arcreel__preview_video_generation` 预检（`target` 取 `selected` 列出候选单元，`force: true`）。每项写明视频单元、问题与时间点、是否改提示词、预计费用与档位变化，并附「全部重新生成」及合计费用；若本集存在其他引用所选单元的时间线，一并说明重生成成功后会更新这些时间线的当前版本并可能使原有截取失效；`blocked` 单元不进选项而在总结中说明缺口。
    - **改写画外音**：每项写明原文 → 改后文字与预计缩短秒数。
 
    选项过多时按场景合并并标明包含单元与合计费用；无待决定事项时不发清单。
@@ -64,7 +64,7 @@ description: 在剪辑时间线上剪辑一集、审片挑版本、配 BGM、删
 
 - **重新生成**
   1. 记下每个选中单元当前版本号（时间线内取 `video_version`，其余调 `list_resource_versions` / `inspect_video_units`）；需改提示词先调 `mcp__arcreel__patch_episode_script`。
-  2. 用一次 `mcp__arcreel__generate_videos` 提交全部选中项（`target.scope: "selected"`、`force: true`、原样带预检 `confirmed_request_durations`）。若报价或档位有变则重新告知确认。
+  2. 用一次 `mcp__arcreel__submit_video_generation` 提交全部选中项（`target.scope: "selected"`、`force: true`、原样带预检 `confirmed_request_durations`）。若报价或档位有变则重新告知确认。
   3. 完成后只把 `succeeded` 单元经 `delegate_task(role="review")`（外部宿主按[审片细则](references/footage-review.md)）对比旧版本号验收。
   4. 新版不如旧版时用 `mcp__arcreel__restore_resource_version({"resource_type": "video", ...})` 切回旧版并重读时间线；按报告重设入出点并 `edit_timeline` 后交付。
 - **改写画外音**：先 `mcp__arcreel__patch_episode_script` 改写画外音，再调 `mcp__arcreel__generate_narration_audio` 传 `segment_ids` 重合成对应配音。
@@ -88,9 +88,9 @@ BGM 音频文件由创作者在 Web 端剪辑视图上传；摆放操作随本�
 
 ## 回到旧修订、改名与删除时间线
 
-- **回滚修订**：用 `mcp__arcreel__get_timeline({"view": "revisions", "timeline": ...})` 定位修订，再调 `mcp__arcreel__manage_timeline({"action": "restore_revision", ...})` 回滚并重读时间线汇报当前状态。
-- **改名**：调用 `mcp__arcreel__manage_timeline({"action": "rename", ...})`（不产生新修订）。
-- **删除**：获用户明确要求后调用 `mcp__arcreel__manage_timeline({"action": "delete", "timeline": ...})` 移入项目回收站（若有在途渲染任务返回 `edit_timeline_render_in_progress`，须待渲染结束后再删）。
+- **回滚修订**：用 `mcp__arcreel__get_timeline({"view": "revisions", "timeline": ...})` 定位修订，再调 `mcp__arcreel__restore_timeline_revision({"timeline": ..., "revision": ...})` 回滚并重读时间线汇报当前状态。
+- **改名**：调用 `mcp__arcreel__rename_timeline({"timeline": ..., "name": ...})`（不产生新修订）。
+- **删除**：调用 `mcp__arcreel__delete_timeline({"timeline": ...})` 移入项目回收站（若有在途渲染任务返回 `edit_timeline_render_in_progress`，须待渲染结束后再删）。
 
 ## 出片
 

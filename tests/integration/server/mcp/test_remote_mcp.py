@@ -26,6 +26,8 @@ from lib.project.project_migration_failure import (
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.workflow.workflow_plan import WorkflowPlanRequest, build_workflow_plan
 from lib.workflow.workflow_state import WorkflowStatus
+from server.agent_toolset.declaration import ToolRisk
+from server.agent_toolset.toolset import tool_risk
 from server.http.auth import create_download_token, create_token
 from server.http.cors_config import resolve_cors_policy
 from server.mcp.remote_mcp import (
@@ -39,6 +41,7 @@ from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import Services
 from tests.factories import register_project_sources
 from tests.fakes import FakeConfigResolver
+from tests.integration.server.agent_tool_support import session_mcp_client
 
 
 class _Planner:
@@ -151,6 +154,43 @@ def _mounted(server) -> FastAPI:
     app = FastAPI()
     mount_remote_mcp(app, remote_mcp_app(server))
     return app
+
+
+async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) -> None:
+    app = _mounted(remote_server)
+    async with (
+        remote_server.session_manager.run(),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), headers={"Authorization": "Bearer arc-valid"}
+        ) as http,
+        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http)) as remote,
+        session_mcp_client(project_name="demo", data_root=remote_projects.data_root) as session,
+    ):
+        external = {t.name: t for t in (await remote.list_tools()).tools}
+        embedded = {t.name: t for t in (await session.list_tools()).tools}
+
+    assert {"generate_videos", "manage_timeline"}.isdisjoint(external)
+    assert embedded["preview_video_generation"].annotations.read_only_hint
+    assert "付费生成" in embedded["submit_video_generation"].description
+    assert not embedded["rename_timeline"].annotations.destructive_hint
+    assert embedded["delete_timeline"].annotations.destructive_hint
+    for name in ("preview_video_generation", "submit_video_generation", "rename_timeline", "delete_timeline"):
+        schema = embedded[name].input_schema
+        assert schema["additionalProperties"] is False
+        assert {"preview", "action"}.isdisjoint(schema["properties"])
+    assert external.keys() - embedded.keys() == {"list_projects", "create_project"}
+    for name, tool in external.items():
+        assert isinstance(tool_risk(name), ToolRisk), name
+        assert tool.annotations is not None, name
+        assert tool.annotations.read_only_hint is not None, name
+        assert tool.description
+    for name, tool in embedded.items():
+        assert tool.annotations == external[name].annotations, name
+        assert tool.description == external[name].description, name
+    assert embedded["query_provider_assets"].annotations.read_only_hint
+    assert not embedded["recheck_provider_asset_link"].annotations.read_only_hint
+    assert "user_requested" not in embedded["upload_to_provider_asset_library"].input_schema["properties"]
+    assert tool_risk("upload_to_provider_asset_library") is ToolRisk.EDIT
 
 
 def test_remote_mcp_accepts_source_upload_sized_requests(remote_server) -> None:
@@ -649,3 +689,21 @@ async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monke
     assert "UnexpectedToolError: Error executing tool get_project_content" in formatted_logs
     assert "sk-secret-999" not in formatted_logs
     assert "token=••••" in formatted_logs
+
+
+def test_batch_risk_includes_deletions_regardless_of_position() -> None:
+
+    timeline = {"timeline": "tl-1", "summary": "调整片段", "base_revision": 1}
+    move = {"op": "move", "clip": "c1", "after": None}
+    delete = {"op": "delete_bgm", "clip": "b1"}
+    assert tool_risk("edit_timeline", {**timeline, "operations": [move]}) is ToolRisk.EDIT
+    for operations in ([delete, move], [move, delete]):
+        assert tool_risk("edit_timeline", {**timeline, "operations": operations}) is ToolRisk.DESTRUCTIVE
+    assert tool_risk("edit_timeline") is ToolRisk.DESTRUCTIVE
+    script = {"script": "episode_1.json", "base_revision": "a" * 64}
+    update = {"op": "update", "id": "E1S01", "fields": {"duration_seconds": 6}}
+    assert tool_risk("patch_episode_script", {**script, "operations": [update]}) is ToolRisk.EDIT
+    mixed = {**script, "operations": [update, {"op": "remove", "id": "E1S02"}]}
+    assert tool_risk("patch_episode_script", mixed) is ToolRisk.DESTRUCTIVE
+    assert tool_risk("generate_videos") is None
+    assert tool_risk("manage_timeline") is None
