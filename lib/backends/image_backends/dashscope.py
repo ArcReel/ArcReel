@@ -277,7 +277,7 @@ class DashScopeImageBackend(UrlImageInputMixin):
           - qwen-image-2.0 融合系列：总像素 ∈ [512², 2048²]，自由设宽高。
           - qwen-image-edit-plus / -max 编辑系列：宽高均 ∈ [512, 2048]。
         经典系列（qwen-image / -plus / -max）仅 5 固定档、不接受任意像素，未注册预设、不推荐，
-        不在本机制覆盖内（见 docs/adr/0011）。
+        不在本机制覆盖内。
         """
         explicit = (request.image_size or "").strip()
         aspect = request.aspect_ratio

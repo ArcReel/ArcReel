@@ -35,7 +35,7 @@ def _media_type_endpoint_filter(media_type: str):
 
 
 class CustomModelPricing(NamedTuple):
-    """自定义供应商模型的计价依据：供应商模型倍率、条目绑定与调用端点（docs/adr/0100、0105）。
+    """自定义供应商模型的计价依据：供应商模型倍率、条目绑定与调用端点（docs/adr/0100、0099）。
 
     价格不在模型行上：模型对应上条目时按条目的价目表计价，对应不上时记为未定价。查无模型行（模型已删除、
     畸形 provider id、查询异常）时取默认值：倍率 1、没有绑定、没有端点，仍按模型名对应条目。

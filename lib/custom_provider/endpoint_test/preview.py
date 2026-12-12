@@ -77,7 +77,7 @@ def preview_request(
 ) -> RequestPreview:
     """渲染 submit / poll / result 三节请求。定义须已过共享校验器。
 
-    ``path_overrides`` 是模型行的路径覆盖（``docs/adr/0101``），与真发同样相对原样 base_url。
+    ``path_overrides`` 是模型行的路径覆盖（``docs/adr/0067``），与真发同样相对原样 base_url。
 
     ``placeholder_missing_assets`` 只在独立预览为 True：那里未上传的素材按声明生成占位摘要，
     好让用户对照文档核字段。测试连接的结果体传 False——记录的必须是真发出去的形状，运行时对

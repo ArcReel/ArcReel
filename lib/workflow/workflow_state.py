@@ -226,7 +226,7 @@ class WorkflowContent(BaseModel):
 class WorkflowStatus(BaseModel):
     """Shared response model serialized unchanged by REST and MCP adapters.
 
-    制作状态陈述三件事（见 ``docs/adr/0091``）：``content`` 与 ``artifacts`` 是内容现状；
+    制作状态陈述三件事：``content`` 与 ``artifacts`` 是内容现状；
     ``operations`` 是每个 AI 操作能否执行及原因；``next_action`` 是建议的下一步，分岔处的并列
     选项在 ``next_alternatives``。``blockers`` 只表示项目整体不可用，内容本身的数据问题进
     ``issues``，只陈述、不阻断其余内容。
@@ -1697,7 +1697,7 @@ class WorkflowStateService:
 
     @staticmethod
     def _reference_admission(project: dict[str, Any], items: list[dict[str, Any]], kind: str | None) -> Any:
-        """本集条目的引用准入，与生成入口同一判定（ADR 0073）：正文单元从正文派生，分镜条目读引用字段。"""
+        """本集条目的引用准入，与生成入口同一判定（ADR 0091）：正文单元从正文派生，分镜条目读引用字段。"""
         catalog = build_reference_catalog(project)
         if kind != "video_units":
             return admit_storyboard_items(catalog, items)
@@ -1869,7 +1869,7 @@ class WorkflowStateService:
         shared: _SharedWorkflowFacts,
         selected: tuple[int, dict[str, Any]],
     ) -> WorkflowStatus:
-        """一集的内容现状、各 AI 操作的准入与建议的下一步（顺序见 ``docs/adr/0091`` 与 Spec）。"""
+        """一集的内容现状、各 AI 操作的准入与建议的下一步。"""
         number, entry = selected
         mode = project.get("content_mode")
         is_ad = mode == "ad"

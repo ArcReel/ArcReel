@@ -1,6 +1,6 @@
 """从节点绑定推导 ComfyUI 端点的能力与参数约束。
 
-ComfyUI 端点的定义里没有 ``capabilities`` 节（``docs/adr/0082``）：一份 workflow 恰是一个型号，
+ComfyUI 端点的定义里没有 ``capabilities`` 节（``docs/adr/0081``）：一份 workflow 恰是一个型号，
 绑定表已是型号级的完整事实，再存一份能力声明只会与它打架。本模块把绑定表翻译成执行层与界面
 共读的两类结论——
 
@@ -120,9 +120,9 @@ def _audio_carrier(
 def takes_reference_images(definition: Mapping[str, Any]) -> bool:
     """这份 workflow 有没有参考图格子——图像端点的能力就由这一位决定。
 
-    没有即仅文生图、有即仅图生图，两者互斥而不是并集（``docs/adr/0082``）：有格子却不给图，
+    没有即仅文生图、有即仅图生图，两者互斥而不是并集（``docs/adr/0081``）：有格子却不给图，
     构造层要么删读图节点、要么提交一张空图——都不是「也支持文生图」。按桶严格分流、不回退
-    （``docs/adr/0015``），端点因此只报它真正走得通的那一条。
+    （``docs/adr/0054``），端点因此只报它真正走得通的那一条。
     """
     return bool(targets_of(definition["bindings"].get("reference_images")))
 

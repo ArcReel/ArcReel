@@ -1,7 +1,7 @@
 """LoadedConfig — 内置 backend 构造缝的 async 装载段产物、sync 构造段唯一输入。
 
 承载三样东西：① 凭证 overlay（db_config 解析出的 api_key / access_key / secret_key /
-base_url 等，键名即列名，承 ADR 0037「registry key 名 = 列名 = 构造参数名 = config key」）；
+base_url 等，键名即列名）；
 ② provider registry meta（default_base_url / api_model_name 来源）；③ 共享 rate_limiter。
 
 构造闭包只读这个信封拼 backend，不查 DB、不 await —— 这条中线是「构造可脱离 DB 直接单测」的

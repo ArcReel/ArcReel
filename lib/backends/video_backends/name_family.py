@@ -2,7 +2,7 @@
 
 请求结构、计量和输入路径由所选端点决定；模型事实从装配时确定的条目读取。
 DashScope 的提示词上限按条目官方名与别名识别；对应不上条目时取 API 模型名。
-条目由调用方给出时直接用它，否则按 API 模型名现查（docs/adr/0105）。
+条目由调用方给出时直接用它，否则按 API 模型名现查（docs/adr/0099）。
 """
 
 import copy
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 def capability_names(model: str, entry: CatalogEntry | None = None) -> tuple[str, ...]:
     """按名字匹配提示词上限时拿来比对的名字：对应条目的官方模型名与模型别名，对应不上条目时为 API 模型名。
 
-    ``entry`` 是调用方已确定的对应条目（条目绑定优先，见 ``docs/adr/0105``）；不给时按 API 模型名现查。
+    ``entry`` 是调用方已确定的对应条目（条目绑定优先，见 ``docs/adr/0099``）；不给时按 API 模型名现查。
     """
     if entry is None:
         entry = catalog.find_entry(model, media_type="video")
@@ -38,7 +38,7 @@ def match_by_names[T](model: str, match: Callable[[str], T | None], *, entry: Ca
 
 
 class EntryBoundCapabilities:
-    """调用通道实例持有模型所对应条目的公共部分（docs/adr/0104、0105）。
+    """调用通道实例持有模型所对应条目的公共部分（docs/adr/0104、0099）。
 
     装配方经 :meth:`with_catalog_entry` 交给实例这个模型对应的条目（条目绑定优先，否则按名字现查）；没有交时
     ``_catalog_entry`` 为 ``None``，按 API 模型名现查。条目用于读取模型事实与匹配提示词上限，请求里仍发 API 模型名。

@@ -33,8 +33,8 @@ class ResumeEndpointChangedError(RuntimeError):
     """提交本 job 时的 endpoint 与模型行当下的 endpoint 不同——续跑必须显式失败。
 
     endpoint 决定协议，换 endpoint 等于换 backend；拿新协议 backend 轮旧协议下创建的 job
-    会误读响应，把仍在跑仍在计费的远端 job 标成失败。ADR 0054「换身份续跑必须显式报错」在
-    endpoint 维度的落点：只拦已提交、持有 job_id 的续跑，排队未提交的任务照常按新 endpoint
+    会误读响应，把仍在跑仍在计费的远端 job 标成失败。按 ADR 0007 的续查边界，
+    只拦已提交、持有 job_id 的续跑，排队未提交的任务照常按新 endpoint
     提交。仅自定义供应商有该维度。
     """
 

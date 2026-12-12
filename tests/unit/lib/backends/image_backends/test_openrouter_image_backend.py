@@ -248,7 +248,7 @@ def test_png_output_format_requested_when_declared(tmp_path: Path):
 
 
 def test_path_overrides_change_the_urls_actually_sent(tmp_path: Path):
-    """路径覆盖（docs/adr/0101）：生成与目录查询都按覆盖路径接在供应商填写的 base_url 之后发出。"""
+    """路径覆盖（docs/adr/0067）：生成与目录查询都按覆盖路径接在供应商填写的 base_url 之后发出。"""
     from lib.custom_provider.endpoints import ENDPOINT_REGISTRY
 
     provider = SimpleNamespace(provider_id="custom-or", base_url="https://relay.example/api/v1", api_key="sk")

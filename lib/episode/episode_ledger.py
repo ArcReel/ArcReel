@@ -64,7 +64,7 @@ def _validate_rel_posix_path(value: str) -> str:
 
 
 class SourceRange(BaseModel):
-    """集对应的原文素材范围，可以沿整本源文的文件顺序跨文件（ADR 0097）。
+    """集对应的原文素材范围，可以沿整本源文的文件顺序跨文件。
 
     起点是 ``source_file`` 里的 ``start``，终点是 ``end_file`` 里的 ``end``（不含）；``end_file`` 缺省时与
     ``source_file`` 相同。偏移量落在 ``normalize_source_text`` 的归一化坐标系内（narration 为精确切分点，
@@ -251,7 +251,7 @@ def mismatched_source_fingerprints(recorded: Any, sources: list[SourceDoc]) -> l
 def discover_episode_files(project_dir: Path, *, include_symlinks: bool = False) -> dict[int, Path]:
     """枚举规范集原文文件 ``source/episode_N.txt`` → ``{集号: 路径}``（仅正整数且无前导零）。
 
-    正常业务只识别唯一规范路径（ADR 0138）；补零旧别名在 v21→v22 迁移边界统一整理。
+    正常业务只识别唯一规范路径；补零旧别名在 v21→v22 迁移边界统一整理。
     默认只返回可读的普通文件；需要处置规范路径上悬空符号链接的入口（如重置）传入 ``include_symlinks=True``。
     """
     source_dir = project_dir / "source"

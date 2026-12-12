@@ -132,7 +132,7 @@ def new_entry(
     """用户手动填写的新条目：``facts`` 缺省的字段取该媒体类型的默认值，``price`` 不填即未定价。
 
     显示名为空时用模型名。按目录数据的格式校验，不合法时抛 :class:`EntryEditRejected`；目录里已有同名的模型
-    （官方模型名与模型别名按 ``docs/adr/0105`` 归一化后相同）时抛 ``catalog_entry_exists``，请用户直接选择。
+    （官方模型名与模型别名按 ``docs/adr/0099`` 归一化后相同）时抛 ``catalog_entry_exists``，请用户直接选择。
     """
     maker, name = maker.strip(), name.strip()
     if media_type not in MEDIA_TYPES:

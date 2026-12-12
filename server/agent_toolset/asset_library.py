@@ -1,4 +1,4 @@
-"""供应商素材库工具的声明：查询关联/素材库、上传、导入选择与解除关联（ADR 0114）。"""
+"""供应商素材库工具的声明：查询关联/素材库、上传、导入选择与解除关联。"""
 
 from server.agent_toolset.declaration import BLOCKED, Exempt, ToolDeclaration
 from server.services.assets.provider_assets import (
@@ -30,7 +30,7 @@ UPLOAD_TO_PROVIDER_ASSET_LIBRARY = ToolDeclaration(
     name="upload_to_provider_asset_library",
     description=(
         "将指定图片当前版本提交上传至供应商素材库（后台异步入库，立即返回 pending 任务，后续用 query_provider_assets(view=links) 查状态）。"
-        "严禁自行上传：仅在用户明确要求上传时调用并传 user_requested=true（ADR 0114）。"
+        "严禁自行上传：仅在用户明确要求上传时调用并传 user_requested=true。"
     ),
     request_model=UploadToProviderAssetLibraryRequest,
     migration=BLOCKED,

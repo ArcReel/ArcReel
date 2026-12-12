@@ -72,13 +72,13 @@ flowchart TB
 
 ## Agent Runtime {#agent-runtime}
 
-内嵌 Agent 由 `server/agent_runtime/` 通过统一多智能体引擎驱动（`AgentEngineDriver`，覆盖 Claude Code、Codex、Pi 与共享 ACP [含 Antigravity 与自定义本地 ACP]）执行，并与远程 `/mcp` 共同遵循四层 Harness 分工（[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-agent-capability-boundary-and-four-layer-harness.md)、[ADR 0135](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)）：
+内嵌 Agent 通过 `server/agent_runtime/` 的统一驱动接口运行。引擎执行对话，ArcReel 负责委派和只读评审。参见 [ADR 0135](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)、[ADR 0134](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0134-single-level-delegation-and-read-only-review.md)。
 
 | 职责 | 入口 |
 | --- | --- |
 | 读写项目、提交任务、记忆检索与导出 | `server/agent_toolset/` 统一声明工具契约与自解释错误，内嵌会话级回环 MCP（`server/mcp/session_mcp.py`）与外部 `/mcp` 从同一份声明注册工具，长任务双宿主一律异步提交并返回批次句柄。[ADR 0087](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0087-agent-toolset-single-declaration.md)、[ADR 0136](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md) |
-| 权威项目状态、准入与宿主无关下一步 | `get_workflow_plan`（`lib/workflow/`）产出结构化步骤、准入与 `next_action`，不硬编码宿主专属子智能体。 |
-| 创作方法、编排配方与视觉审阅 rubric | `agent_runtime_profile/.agents/skills/` 统一维护单源共享技能（含统一 `video-workflow/SKILL.md` 及各专项技能与审阅参考），并经工作流镜像至公开 `ArcReel/skills` 供外部 Agent 复用。 |
+| 项目状态与下一步 | 工作台和 Agent 按同一份项目事实判断待处理事项。参见 [ADR 0091](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0091-admission-belongs-to-ai-actions-not-pipeline-position.md)。 |
+| 创作技能 | `agent_runtime_profile/.agents/skills/` 维护共享的创作方法和判断标准，发布到 `ArcReel/skills` 供外部 Agent 使用。 |
 | 跨引擎单层托管编排与只读视觉评审 | 回环 MCP 内置 `delegate_task`（`server/agent_runtime/delegation.py`），`role="review"` 由服务端签发只读 MCP 令牌子集且不挂载第三方 MCP，将高清图与视频联系表隔离在子上下文内。 |
 | 会话串行化与持久化完成唤醒 | 每会话按 `keyed_locks.py` 串行化用户消息、配置切换、分支与自主唤醒；异步批次通过 `submission_state` 与 `wakeup_delivery` 持久化唤醒对账。[ADR 0028](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0028-session-actor-single-task-serialization.md) |
 | 双作用域 LLM Wiki 记忆 | 项目记忆（`.arcreel/memory/`）与用户记忆（`users/<user_id>/memory/`）以纯 Markdown（`index.md`、`log.md`、主题页）为真相源，经可移植表 `agent_memory_search_docs` 在 SQLite 与 PostgreSQL 上提供一致检索。[ADR 0137](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0137-dual-scope-llm-wiki-agent-memory.md) |
@@ -103,13 +103,13 @@ flowchart TB
 
 `POST /api/v1/tasks/lookup` 接收 `task_ids` 字符串数组和可选的 `project_name`。同一 ID 只处理一次，超过 200 个不同 ID 时返回 HTTP 400。响应中的 `items` 使用单条任务详情的可见范围及本地化规则，`missing_ids` 包含不存在或超出查询范围的 ID。任务行的 `updated_at` 使用带微秒的 UTC ISO 8601 时间，重试下载回到执行中时，时间严格晚于失败行。参见 [ADR 0126](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0126-task-active-snapshot-and-asset-occupancy-guards.md)。
 
-长文本队列任务默认通过统一流式运行时执行，受建连 15 秒、有效正文或思考增量空闲停滞 180 秒与整次生成 900 秒三段等待上限约束；触达上限时以失败码 `text_wait_timeout` 停止本地等待，并明确提示供应商仍可能继续完成请求并计费。同进程 Worker 仅在内存中维护 `waiting`、`receiving`（含已接收字数或思考状态）与 `retrying` 三类真实阶段，通过项目事件流的独立 `task_progress` 事件（带单调 `seq`）节流推送，并在活跃任务快照中附带以供刷新、重连与跨项目界面补齐。参见 [ADR 0006](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0006-cancel-only-queued-tasks.md) 与 [ADR 0126](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0126-task-active-snapshot-and-asset-occupancy-guards.md)。
+长文本队列任务默认通过统一流式运行时执行，受建连 15 秒、有效正文或思考增量空闲停滞 180 秒与整次生成 900 秒三段等待上限约束；触达上限时以失败码 `text_wait_timeout` 停止本地等待，并明确提示供应商仍可能继续完成请求并计费。同进程 Worker 仅在内存中维护 `waiting`、`receiving`（含已接收字数或思考状态）与 `retrying` 三类真实阶段，通过项目事件流的独立 `task_progress` 事件（带单调 `seq`）节流推送，并在活跃任务快照中附带以供刷新、重连与跨项目界面补齐。参见 [ADR 0006](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0006-cancel-only-queued-tasks.md)、[ADR 0123](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0123-provider-submission-and-retrieval-retry-boundaries.md)。
 
-项目资产写入与生成入队共用资产准入锁。上传、供应商素材导入、版本恢复或资产身份变更遇到冲突时，API 返回 HTTP 409，错误码为 `asset_resource_busy`。等待占用目标的任务结束后可重试。角色资产图与参考音频分别检查各自的占用。资产合并同时检查被并方和保留方。仅修改文本、重复提交相同字段值、确认声音通知、追加商品原图和 `dry_run` 预览可在生成期间执行。
+项目资产写入与生成入队共用资产准入锁。上传、供应商素材导入、版本恢复或资产身份变更遇到冲突时，API 返回 HTTP 409，错误码为 `asset_resource_busy`。等待占用目标的任务结束后可重试。角色设定图与参考音频分别检查各自的占用。资产合并同时检查被并方和保留方。仅修改文本、重复提交相同字段值、确认声音通知、追加商品原图和 `dry_run` 预览可在生成期间执行。
 
-同批生成的资产图中同时存在忙碌项与空闲项时，忙碌项返回 `asset_resource_busy`，同批空闲项仍可入队。Agent 查询批次时会读到相同的忙碌原因。应用全局资产到项目时，供应商素材关联复制失败会回滚整批应用，产物清单也保留原状。
+同批生成的设定图中同时存在忙碌项与空闲项时，忙碌项返回 `asset_resource_busy`，同批空闲项仍可入队。Agent 查询批次时会读到相同的忙碌原因。应用全局资产到项目时，供应商素材关联复制失败会回滚整批应用，产物清单也保留原状。
 
-任务标识用于串联执行结果与费用记录。续跑视频任务时，会依据提交时锁定的调用上下文查询原任务，避免重复提交和二次扣费。参见 [ADR 0055](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0055-generation-route-locked-at-creation.md) 与[供应商规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/providers.md)。
+任务标识用于串联执行结果与费用记录。续跑视频任务时，会依据提交时锁定的调用上下文查询原任务，避免重复提交和二次扣费。参见 [ADR 0007](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0007-orphan-tasks-not-requeued-on-restart.md) 与[供应商规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/providers.md)。
 
 ### 供应商抽象 {#provider-abstraction}
 
@@ -122,7 +122,7 @@ flowchart TB
 | `lib/backends/` 与 `lib/custom_provider/` | 定义文本、图像、视频和音频的调用通道协议、内置与自定义调用端点描述、端点定义独立解码及设置视图。 |
 | `lib/video_runtime/` | 统一运行时层，跨内置与自定义供应商执行目标选型与单次配置读取：为文本、图像和视频产出同源的能力快照与私有装配规格，为音频产出私有装配规格，供四类媒体的预检、预估、执行以及视频任务的在途续跑共用。 |
 
-供应商模型将 API 模型名与调用端点组合起来，并由后端供应商注册表统一维护厂商分组、扁平内置通道、接入方案标签、默认 `billing_mode` 与可用 Agent 线协议路由，同时服务媒体/文本流水线与 ArcReel Agent。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频规划、预检、参考费用预估与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0049](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0049-generation-context-single-resolution.md)、[ADR 0086](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0086-video-request-facts-evaluated-once.md)、[ADR 0099](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0099-model-catalog-shared-entries-per-model.md)、[ADR 0104](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0104-capability-sources-split-by-dimension.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
+供应商模型将 API 模型名与调用端点组合起来，并由后端供应商注册表统一维护厂商分组、扁平内置通道、接入方案标签、默认 `billing_mode` 与可用 Agent 线协议路由，同时服务媒体/文本流水线与 ArcReel Agent。模型条目保存模型自身的事实与价目表，调用端点声明协议硬边界与执行事实，渠道差异由协议允许范围内的能力覆盖表达；视频预检、费用估算与执行共用同一套纯同步视频请求事实求值。参见 [ADR 0086](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0086-video-request-facts-evaluated-once.md)、[ADR 0099](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0099-model-catalog-shared-entries-per-model.md)、[ADR 0104](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0104-capability-sources-split-by-dimension.md)、[ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-provider-credentials-and-api-price-estimates.md)。
 
 调用链路入口与上游文档来源见[供应商 API 索引](https://github.com/ArcReel/ArcReel/tree/main/docs/api-docs)，用户侧配置方式见[供应商与模型配置](../guide/providers.md)。
 
@@ -130,15 +130,15 @@ flowchart TB
 
 创作者可以取消排队中的生成任务；客户端断开时在途任务继续执行。服务收到停机信号后，立即关闭新任务领取与重试下载准入，主动结束项目事件流与 Agent 会话流等活跃 SSE 连接（前端随后自动重连并同步状态，远程 MCP 流式连接随同一停机周期退出），再在停机宽限期内并行等待在途生成任务完成与常驻 Agent 会话优雅退出。
 
-在途生成任务可能因超时或进程在宽限期外终止而中断。服务停机时不主动取消超时的在途任务；重启后，仍处于运行中、已记录供应商任务号、执行检查点有效且调用通道支持续查的视频任务会自动继续轮询并取回原结果，其余中断的在途任务则标记为失败，由创作者决定是否重试。恢复实现见 `lib/generation/restart_recovery.py`，线程写入和落账的取消约束见[后端规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/backend.md)。试生成与 Agent 会话另有各自的取消入口。参见 [ADR 0006](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0006-cancel-only-queued-tasks.md)、[ADR 0007](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0007-orphan-tasks-not-requeued-on-restart.md) 与 [ADR 0046](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0046-session-manager-decomposition-boundaries.md)。
+在途生成任务可能因超时或进程在宽限期外终止而中断。服务停机时不主动取消超时的在途任务；重启后，仍处于运行中、已记录供应商任务号、执行检查点有效且调用通道支持续查的视频任务会自动继续轮询并取回原结果，其余中断的在途任务则标记为失败，由创作者决定是否重试。恢复实现见 `lib/generation/restart_recovery.py`，线程写入和落账的取消约束见[后端规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/backend.md)。试生成与 Agent 会话另有各自的取消入口。参见 [ADR 0006](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0006-cancel-only-queued-tasks.md)、[ADR 0007](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0007-orphan-tasks-not-requeued-on-restart.md)。
 
 ### 用量和费用 {#usage-and-cost}
 
-调用通道与多引擎 Agent 驱动按实际请求报告用量。`lib/billing/` 根据模型目录的价目表与冻结的 `billing_mode`（`metered` / `subscription`）、倍率与条目绑定计算费用：媒体与文本流水线在 `start_call` 创建调用记录时冻结快照；Agent 会话在启动/冷恢复、切换配置或空闲时因凭证变更（密钥、地址或 `billing_mode`）重建句柄时冻结快照，驻留会话在凭证指纹未变时继续沿用原快照。按量调用按目录单价乘以对应倍率计入现金参考花费汇总（倍率乘积为 `0` 时直接记 `0`，非零倍率下无法确定价格时标记为「未定价」）；订阅调用现金列记为空，按目录原价（固定倍率 `1`）推算 `api_equivalent_cost` 在套餐平面单独汇总，永不标记「未定价」。不同币种分别统计，历史费用以当时的记录为准。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md)、[ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)、[ADR 0102](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0102-agent-cost-computed-per-request-from-tokens.md) 与 [ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-unified-api-provider-system-and-dual-plane-billing.md)。
+调用通道和 Agent 引擎按实际请求报告用量。1.0 的用量视图按模型目录中的 API 价格估算费用，订阅内用量不计入金额。查不到价格时仍可生成。参见 [ADR 0076](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0076-usage-record-is-projection-of-provider-calls.md)、[ADR 0100](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0100-price-table-meters-and-dimensions.md)、[ADR 0138](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0138-provider-credentials-and-api-price-estimates.md)。
 
 ## 剪辑、成片与导出 {#video-composition-and-export}
 
-每集可以维护多条具名剪辑时间线。`lib/edit_timeline/` 负责管理时间线修订与 BGM 编排，其中的片段始终引用视频单元的当前内容。预览与导出均通过 `server/services/presentation/` 共享同一套素材版本、实测时长、音频与字幕时序。参见 [ADR 0090](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0090-edit-timeline-named-follows-current-not-artifact.md)。
+每集可以有多条具名时间线。1.0 的剪辑模型由时间线独立保存片段顺序和占时，素材跟随镜头当前选中的视频版本。预览与导出共用同一份时间安排。参见 [ADR 0090](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0090-timeline-assembly-and-strict-revisions.md)。
 
 `lib/final_cut/` 基于随包分发的 FFmpeg 渲染成片，`lib/jianying_draft/` 则负责构建可继续编辑的剪映草稿。渲染与导出均在本地车道中执行，产物时效取决于所用时间线修订与素材版本。参见 [ADR 0095](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0095-final-cut-rendered-locally-with-bundled-ffmpeg.md) 与[剪映草稿导出](../guide/jianying-export.md)。
 
@@ -148,7 +148,7 @@ Agent 可用 `inspect_images` 和 `inspect_video_units` 只读审阅选定的素
 
 工作台以用户名与密码登录并取得 JWT。外部 Agent 使用可撤销的 `arc-` 访问令牌，通过 `/mcp` 调用工具。创建时返回完整令牌，服务端保存其哈希。设置页提供指向当前实例 `/agent-installation-guide.md` 的接入指引。参见 [ADR 0065](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0065-remote-mcp-trusts-existing-api-keys.md)。
 
-内嵌会话采用四级有序权限模式（`approval-required` < `auto-accept-edits` < `auto` < `full-access`，引擎不支持 `approval-required` 时 fail-closed 拒启动）、受控子进程环境隔离（禁止媒体供应商密钥进入进程环境与第三方 MCP 子进程）、显式 CLI 路径 `realpath` 守卫（禁止指向项目目录或 `managed-cli` 之外的数据目录）以及服务端只读评审 MCP 令牌隔离。安全保证与已知边界见 [ADR 0003](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0003-agent-project-json-edits-via-tools.md)、[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)与[部署与运维](../ops/deployment.md)。
+内嵌会话提供四档权限。1.0 的权限模型由 ArcReel 声明工具风险。智能放行优先使用引擎的原生判断。评审子会话只可使用只读创作工具。参见 [ADR 0003](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0003-project-writes-through-arcreel.md)、[ADR 0139](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0139-tool-risk-and-engine-authorization.md)。部署限制见[威胁模型](https://github.com/ArcReel/ArcReel/blob/main/docs/security/threat-model.md)和[部署与运维](../ops/deployment.md)。
 
 ## 扩展入口 {#related-docs}
 

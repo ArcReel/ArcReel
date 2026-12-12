@@ -303,7 +303,7 @@ NewAssetDecision = Literal["register", "merge", "derivative", "skip"]
 
 
 class PlanNewAsset(BaseModel):
-    """脚本规划带出的一项本集新增资产与它的处理决定（见 ``docs/adr/0092``）。
+    """脚本规划带出的一项本集新增资产与它的处理决定。
 
     规划条目里的引用一律写 ``name``，确认时按决定改写：``register`` 登记为新资产，``merge`` 归到
     ``target``（已登记的同类资产或本集另一项新增资产）并把 ``name`` 记为别名，``derivative`` 登记为
@@ -786,7 +786,7 @@ class ReferenceVideoUnit(BaseModel):
     """视频单元——一个视频文件的最小生成粒度。
 
     ``text`` 是这个单元的唯一持久化内容真相：一段自由书写的正文，参考图与发声归属都从它
-    读时或执行期派生，不另存结构（见 ADR 0064）。unit 是一次生成调用的单元，一个 unit 一个
+    读时或执行期派生，不另存结构。unit 是一次生成调用的单元，一个 unit 一个
     编排时长：``duration_seconds`` 是剧本时长的唯一真相，执行前预检再把它投影到供应商申请档位。
     """
 

@@ -56,7 +56,7 @@ class TextOutputTruncatedError(NonRetryableError):
     """文本模型输出被输出上限截断，结果不完整、不可直接使用。
 
     backend 只在请求带 response_schema（结构化输出诉求）时抛出；自由文本截断只告警并在结果上
-    标记 ``truncated``（见 docs/adr/0044），调用方要求完整输出时由
+    标记 ``truncated``，调用方要求完整输出时由
     :meth:`lib.backends.text_generator.TextGenerator.generate` 升级为本异常。
 
     继承 NonRetryableError（而非直接 RuntimeError）：消息内嵌的 output_tokens 是任意
@@ -197,7 +197,7 @@ def check_truncation(
     ``structured=True`` 显式传下来。
 
     截断即抛 :class:`TextOutputTruncatedError`，天然短路调用方的校验重试循环——重发同一份
-    必然再截断的请求没有意义（见 docs/adr/0044）。
+    必然再截断的请求没有意义。
     """
     truncated = warn_if_truncated(
         finish_reason,
@@ -231,7 +231,7 @@ class TextTaskTier(StrEnum):
     """文本任务档位。
 
     调用点在代码里固定归档（见 TEXT_TASK_TIERS），用户只配置「每档用哪个文本 backend」，
-    不配置映射本身（docs/adr/0051）。
+    不配置映射本身（docs/adr/0054）。
     """
 
     SIMPLE = "simple"

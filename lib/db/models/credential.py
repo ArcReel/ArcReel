@@ -46,7 +46,7 @@ class ProviderCredential(TimestampMixin, Base):
         """用生效凭证替换配置字典中的凭证字段，已清空的字段同时移除旧配置值。
 
         列名即 config dict key（registry key 名 = 表单字段名 = backend 构造参数名 = config key
-        全程同名，不引翻译层；见 ADR 0037）。
+        全程同名，不引翻译层）。
         """
         for key, value in (
             ("api_key", self.api_key),

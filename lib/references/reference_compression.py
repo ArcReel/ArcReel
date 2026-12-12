@@ -8,7 +8,6 @@
 只动上传副本——源资产文件与生成产出全质量不动（4K 成品永远是 4K）。逻辑建在
 ``lib.infra.image_utils.compress_image_bytes`` 之上，纯函数核心与写盘解耦以便单测。
 
-设计见 ``docs/adr/0012-reference-compression-conservative-ceiling.md``。
 """
 
 import contextlib

@@ -923,7 +923,7 @@ async def _require_video_external_image_supply_if_needed(
 async def _require_i2i_image_provider_configured(project: dict) -> str:
     """项目 i2i 槽解析不出可用供应商时直接 400，不创建任务。
 
-    图片编辑必然 i2i 且入队即知（唯一例外，见 ``docs/adr/0001`` 与 GLOSSARY.md「图片编辑」），
+    图片编辑必然 i2i 且入队即知（唯一例外，见 ``docs/adr/0054`` 与 GLOSSARY.md「图片编辑」），
     故解析前置到入队；执行层 ``generate_image_async`` 的能力 gating 保留兜底。
     返回解析出的 provider_id，入队时直接复用（限流池路由按 i2i 槽精确记账）。
     """
@@ -962,7 +962,7 @@ async def edit_image(
     """提交图片指令式编辑任务到队列，立即返回 task_id。
 
     以当前图为唯一参考图、编辑指令为唯一 prompt 走 i2i；新图覆盖 current、旧图自动进
-    版本历史，原 image_prompt 不回写（编辑语义见 ``docs/adr/0050``）。
+    版本历史，原 image_prompt 不回写（编辑语义见 ``docs/adr/0062``）。
     """
     if req.resource_type not in EDITABLE_RESOURCE_TYPES:
         raise BadRequestError("image_edit_resource_type_invalid", resource_type=req.resource_type)

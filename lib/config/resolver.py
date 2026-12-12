@@ -50,7 +50,7 @@ _TRUTHY = frozenset({"true", "1", "yes"})
 class ProviderModel:
     """provider 解析的结果值对象：一对 (规范 provider_id, model_id)。
 
-    见 GLOSSARY.md「ProviderModel」。这是"选了哪个 provider 及其 model"，**不是** backend
+    这是"选了哪个 provider 及其 model"，**不是** backend
     （未构造任何客户端）；命名刻意避开 ``*Backend`` 以保持 provider 身份与 backend 构造的区分。
     ``provider_id`` 一律为规范 id——解析链假设输入即规范形态（由项目迁移 + 写边界保证），不做归一化。
     """

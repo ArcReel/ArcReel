@@ -153,7 +153,7 @@ class ProviderConnectionSnapshot:
 class BackendBuilder(Protocol):
     """endpoint 的 backend 构造闭包。
 
-    ``path_overrides`` 是该模型生效的路径覆盖（``docs/adr/0101``），键都在
+    ``path_overrides`` 是该模型生效的路径覆盖（``docs/adr/0067``），键都在
     :attr:`EndpointSpec.requests` 里；没有声明请求的端点恒收到空映射。
     """
 
@@ -251,7 +251,7 @@ class EndpointSpec:
     def duration_tier_optional(self) -> bool:
         """该端点的 ``supported_durations`` 允不允许是空集。
 
-        ComfyUI 端点的时长可以整维不由 ArcReel 驱动（``docs/adr/0082``）：``frames`` 未绑定或读不到
+        ComfyUI 端点的时长可以整维不由 ArcReel 驱动（``docs/adr/0081``）：``frames`` 未绑定或读不到
         帧率来源时，这份 workflow 出它自己那一档，档位空集是如实的声明而非缺失。其余端点照 ADR 0086
         办——空集即配置缺陷，解析期 fail loud 把用户引回配置页。
 
@@ -1471,7 +1471,7 @@ _BASE_URL_PREFIX = re.compile(r"^\s*\{\{\s*base_url\s*\}\}")
 def declarative_requests(definition: Mapping[str, Any]) -> tuple[EndpointRequest, ...]:
     """声明式定义里可覆盖路径的请求：URL 以 ``{{ base_url }}`` 开头的那几节。
 
-    写死绝对地址的节没有可替换的路径，不提供请求名（``docs/adr/0101``）；从响应里取得的产物
+    写死绝对地址的节没有可替换的路径，不提供请求名（``docs/adr/0067``）；从响应里取得的产物
     地址不是定义里的请求节，本就不在其列。默认路径里已用到的占位符一并放行。
     """
     rule = "strip_version" if strips_base_url_version(definition) else "as_is"
@@ -1592,7 +1592,7 @@ def comfyui_endpoint_spec(key: str, definition: Mapping[str, Any]) -> EndpointSp
     """把一份 ComfyUI 定义派生成 EndpointSpec。纯函数：不读库、不发请求。
 
     媒体类型经 :func:`definition_media_type` 读定义自身声明的 ``media_type``——一份 workflow 产图
-    还是产视频只有它自己知道。能力全部从节点绑定推导（``docs/adr/0082``），不看模型名也不读定义
+    还是产视频只有它自己知道。能力全部从节点绑定推导（``docs/adr/0081``），不看模型名也不读定义
     里的能力声明（定义里没有那一节）：能力对每个 model 是同一份，因为 workflow 只有一份，模型行
     换名字不改它能做什么。
 

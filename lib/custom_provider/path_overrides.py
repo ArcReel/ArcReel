@@ -1,4 +1,4 @@
-"""路径覆盖（``docs/adr/0101``）：调用端点的请求声明、覆盖路径的校验与生效值。
+"""路径覆盖（``docs/adr/0067``）：调用端点的请求声明、覆盖路径的校验与生效值。
 
 每个调用端点在 :attr:`EndpointSpec.requests <lib.custom_provider.endpoints.EndpointSpec.requests>`
 里声明自己发出的可覆盖请求；供应商模型的 ``path_overrides`` 按请求名记录整条替换的路径，

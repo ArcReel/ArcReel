@@ -267,7 +267,7 @@ class CustomVideoBackend:
 
     @property
     def endpoint_guard(self) -> str | None:
-        """冻结进执行检查点的协议标识：endpoint 连同构造所用的路径覆盖（``docs/adr/0101``）。
+        """冻结进执行检查点的协议标识：endpoint 连同构造所用的路径覆盖（``docs/adr/0067``）。
 
         续跑时覆盖已被修改，与「调用端点已更换」一样按协议漂移失败（``docs/adr/0007``）。
         """

@@ -896,7 +896,7 @@ def provider_capabilities(provider_id: str) -> list[str]:
 def find_entry(
     model_name: str, *, media_type: str | None = None, binding: EntryKey | None = None
 ) -> CatalogEntry | None:
-    """模型名对应的模型条目（docs/adr/0105）：先看条目绑定，再按名字在当前目录里现查。
+    """模型名对应的模型条目（docs/adr/0099）：先看条目绑定，再按名字在当前目录里现查。
 
     供自定义供应商的模型、Agent 凭证的档位这类只有模型名的场景使用；内置供应商的模型直接引用条目，不走这里。
     ``media_type`` 取供应商模型调用端点的媒体类型，还没有调用端点时取按名字推断的媒体类型；``binding`` 是用户

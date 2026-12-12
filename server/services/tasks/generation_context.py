@@ -1,4 +1,4 @@
-"""生成任务的调用通道与执行事实（ADR 0049）。"""
+"""生成任务的调用通道与执行事实（ADR 0086）。"""
 
 import asyncio
 import contextlib
@@ -160,7 +160,7 @@ async def _audio_backend_for_target(target: AudioTarget):
 
 @dataclass(frozen=True)
 class ImageLaneRequest:
-    """声明当前任务需要 image lane。``generation_type`` 决定 t2i / i2i 默认槽（``docs/adr/0001``）。"""
+    """声明当前任务需要 image lane。``generation_type`` 决定 t2i / i2i 默认槽（``docs/adr/0054``）。"""
 
     generation_type: Literal["t2i", "i2i"] = "t2i"
     references: tuple[ReferenceImageSlot, ...] = ()
@@ -204,8 +204,8 @@ class ImageLaneResult:
 
     ``provider_model`` 是规范 registry 身份；``backend_name`` / ``backend_model`` 是构造后
     backend 报告的实际身份——自定义供应商目标 model 被禁用回退时 ``backend_model`` 可能与
-    ``provider_model.model_id`` 不同。``resolution`` 为 None 表示调用时不传 SDK 参数
-    （``docs/adr/0019``）。``max_reference_images`` 是参考图上限生效值（条目与通道两侧求值，见
+    ``provider_model.model_id`` 不同。``resolution`` 为 None 表示调用时不传 SDK 参数。
+    ``max_reference_images`` 是参考图上限生效值（条目与通道两侧求值，见
     ``lib.backends.image_capabilities.backend_reference_image_limit``）给出的数量上限。未收录时为 ``None``，不接受时为 0，渲染编号前按完整参考序列校验。``quality`` 是生效的画质（项目存值经
     ``lib.backends.image_capabilities.effective_image_quality`` 按有效画质可选值求得），``None`` 表示调用通道沿用
     按分辨率档位推出 ``quality`` 的既有做法。
@@ -225,7 +225,7 @@ class VideoLaneResult:
 
     能力事实只在 ``request_facts``：以实际构造的 backend 身份求值的执行侧视频请求事实，解析不出
     时是带类型的失败、不降级；lane 请求未声明路线时为 None。``resolution`` 是按实际身份解析的
-    请求分辨率，None 表示调用时不传该参数（``docs/adr/0019``），其余身份字段语义同
+    请求分辨率，None 表示调用时不传该参数，其余身份字段语义同
     :class:`ImageLaneResult`。
     """
 

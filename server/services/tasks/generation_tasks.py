@@ -167,8 +167,8 @@ def assert_duration_supported(duration: int | float | str, supported_durations: 
     """执行层能力守卫：duration 必须落在已解析 model 的 supported_durations 内。
 
     这是 `duration ↔ supported_durations` 唯一的权威校验家——provider 在执行时才解析
-    （见 ADR-0001），故能力校验只能坐在 provider 解析之后。``supported_durations`` 为空只在
-    时长由端点固定时出现（``docs/adr/0082``），此时放行：能力解析不出已在取事实时阻断。
+    （见 ADR-0054），故能力校验只能坐在 provider 解析之后。``supported_durations`` 为空只在
+    时长由端点固定时出现（``docs/adr/0081``），此时放行：能力解析不出已在取事实时阻断。
 
     duration 可能来自外部配置（payload / project.json），故安全解析字符串 / 浮点：
     可解析为整数秒（如 ``"6"`` / ``6.0``）的归一化后比较；非整数秒（如 ``4.5``）一律
