@@ -16,7 +16,7 @@ class PatchUpdateOperation(BaseModel):
 class PatchInsertOperation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    op: Literal["insert"]
+    op: Literal["insert", "insert_after"]
     after_id: str | None = Field(
         default=None,
         min_length=1,
@@ -37,7 +37,7 @@ class PatchRemoveOperation(BaseModel):
 class PatchMoveOperation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    op: Literal["move"]
+    op: Literal["move", "move_after"]
     id: str = Field(min_length=1, description="要移动的条目 id")
     after_id: str | None = Field(
         default=None,
@@ -52,3 +52,10 @@ class PatchSplitOperation(BaseModel):
     op: Literal["split"]
     id: str = Field(min_length=1, description="要拆分的条目 id；第一段沿用该 id，其余段按新增条目的规则分配新 id")
     parts: list[dict[str, Any]] = Field(min_length=2, description="拆分后的各段完整内容，按顺序排列，至少两段")
+
+
+class HistoryOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    op: Literal["undo", "restore", "undo_generation"]
+    revision: int = Field(ge=1, strict=True, description="撤销这一版的修改、恢复到这一版，或撤销这一版所属的整次生成")

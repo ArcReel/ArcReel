@@ -54,7 +54,6 @@ from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
 from lib.script.script_models import (
     AD_TARGET_DURATION_DRIFT_THRESHOLD,
-    REFERENCE_UNIT_DURATION_RANGE,
     ad_script_total_duration,
     resolve_content_mode,
 )
@@ -151,7 +150,6 @@ class DataValidator:
 
     VALID_CONTENT_MODES: ClassVar[set[str]] = set(_VALID_CONTENT_MODES)
     VALID_GENERATION_MODES: ClassVar[set[str]] = set(_VALID_GENERATION_MODES)
-    VALID_UNIT_DURATION_RANGE = REFERENCE_UNIT_DURATION_RANGE
     ID_PATTERN = STORYBOARD_ITEM_ID_PATTERN
     EXTERNAL_URI_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
     ALLOWED_ROOT_ENTRIES: ClassVar[set[str]] = {
@@ -178,6 +176,7 @@ class DataValidator:
         "thumbnails",
         "output",
         "versions",
+        "revisions",
         "grids",
         "bgm",
         "renders",
@@ -892,9 +891,7 @@ class DataValidator:
                 errors.append(_m("val_id_format", prefix=prefix, field="segment_id", value=segment_id))
 
             duration = segment.get("duration_seconds")
-            if duration is None:
-                warnings.append(_m("val_missing_duration_default", prefix=prefix, default=4))
-            elif not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
+            if duration is not None and (type(duration) is not int or duration <= 0):
                 errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
 
             if not segment.get("novel_text"):
@@ -979,9 +976,7 @@ class DataValidator:
                 errors.append(_m("val_id_format", prefix=prefix, field="scene_id", value=scene_id))
 
             duration = scene.get("duration_seconds")
-            if duration is None:
-                warnings.append(_m("val_missing_duration_default", prefix=prefix, default=8))
-            elif not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
+            if duration is not None and (type(duration) is not int or duration <= 0):
                 errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
 
             chars_in_scene = scene.get("characters_in_scene")
@@ -1302,13 +1297,11 @@ class DataValidator:
             if "source_text" in unit and not isinstance(unit["source_text"], str):
                 errors.append(_m("val_field_must_be_string", field=f"{prefix}: source_text"))
 
-            low, high = self.VALID_UNIT_DURATION_RANGE
-            blank_shell = needs_replan is True and (not isinstance(text, str) or not text.strip())
-            valid_duration = False
-            if isinstance(duration, int) and not isinstance(duration, bool):
-                valid_duration = duration == 0 if blank_shell else low <= duration <= high
-            if not valid_duration:
-                errors.append(_m("val_unit_duration_range", prefix=prefix, low=low, high=high))
+            blank_shell = needs_replan is True and not str(text or "").strip()
+            if duration is not None and (
+                type(duration) is not int or (duration <= 0 and not (duration == 0 and blank_shell))
+            ):
+                errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
 
             if project_dir is not None:
                 self._validate_generated_assets(

@@ -76,6 +76,13 @@
         "modified_at": "2026-01-01T08:00:00.000Z"
       },
       {
+        "name": "revisions",
+        "path": "revisions",
+        "type": "directory",
+        "size": 4096,
+        "modified_at": "2026-01-01T08:00:00.000Z"
+      },
+      {
         "name": "scenes",
         "path": "scenes",
         "type": "directory",

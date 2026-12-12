@@ -85,14 +85,14 @@ def test_blank_start_refuses_when_a_formal_script_exists(tmp_path: Path) -> None
     assert (project_path / "scripts" / "episode_1.json").read_bytes() == before
 
 
-def test_blank_start_treats_an_unregistered_script_file_as_no_formal_script(tmp_path: Path) -> None:
+def test_blank_start_preserves_an_unregistered_script_file(tmp_path: Path) -> None:
     pm, project_path = _project(tmp_path, "drama")
     stray = {"episode": 1, "title": "番外", "content_mode": "drama", "scenes": [_drama_plan()["scenes"][0]]}
     atomic_write_json(project_path / "scripts" / "episode_1.json", stray)
 
-    start_blank_script(pm, "demo", 1)
-
-    assert pm.load_script("demo", "episode_1.json")["scenes"] == []
+    with pytest.raises(BlankScriptError):
+        start_blank_script(pm, "demo", 1)
+    assert pm.load_script("demo", "episode_1.json")["scenes"] == stray["scenes"]
 
 
 def test_blank_start_refuses_an_unknown_episode(tmp_path: Path) -> None:

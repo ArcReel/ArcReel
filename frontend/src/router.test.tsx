@@ -124,7 +124,7 @@ describe("AppRoutes", () => {
     expect(ep1Signal?.aborted).toBe(true);
 
     await act(async () => {
-      ep2Deferred.resolve({ script: { episode: 2, segments: [] }, revision: "r2" } as never);
+      ep2Deferred.resolve({ script: { episode: 2, segments: [] }, revision: 2 } as never);
     });
 
     await waitFor(() => {
@@ -133,7 +133,7 @@ describe("AppRoutes", () => {
     });
     await act(async () => broad.resolve(ws));
     expect(getScriptSpy).toHaveBeenCalledTimes(2);
-    await act(async () => ep1Deferred.resolve({ script: { episode: 1, segments: [] }, revision: "r1" } as never));
+    await act(async () => ep1Deferred.resolve({ script: { episode: 1, segments: [] }, revision: 1 } as never));
     expect(Object.keys(useProjectsStore.getState().currentScripts)).toEqual(["episode_2.json"]);
     expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(2);
   });
@@ -167,7 +167,7 @@ describe("AppRoutes", () => {
         case "/api/v1/projects/demo/workspace?episodes=2": return Response.json(projection(2));
         case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
         case "/api/v1/projects/demo/scripts/episode_1.json":
-          return Response.json({ script: { episode: 1, segments: [] }, revision: "r1" });
+          return Response.json({ script: { episode: 1, segments: [] }, revision: 1 });
         default: throw new Error(`Unexpected request ${input}`);
       }
     });
@@ -212,7 +212,7 @@ describe("AppRoutes", () => {
         case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(await partial.promise);
         case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
         case "/api/v1/projects/demo/scripts/episode_1.json":
-          return Response.json({ script: { episode: 1, segments: [] }, revision: "r1" });
+          return Response.json({ script: { episode: 1, segments: [] }, revision: 1 });
         default: throw new Error(`Unexpected request ${input}`);
       }
     });
@@ -264,7 +264,7 @@ describe("AppRoutes", () => {
     });
     const getScriptSpy = vi.spyOn(API, "getScript").mockResolvedValue({
       script: { episode: 2, segments: [] } as never,
-      revision: "r2",
+      revision: 2,
     });
 
     const { hook, navigate } = memoryLocation({ path: "/app/projects/demo" });

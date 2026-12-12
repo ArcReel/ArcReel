@@ -1,0 +1,118 @@
+import { lineSpeechMarks } from "@/utils/reference-mentions";
+import type { EpisodeScript, ProjectData } from "@/types";
+
+export type Kind = "segments" | "scenes" | "shots" | "video_units";
+export type Line = { kind: "dialogue" | "voiceover"; speaker: string | null; text: string };
+export type Shot = Record<string, unknown> & {
+  duration_seconds?: number | null;
+  utterances?: Line[];
+  section?: string;
+  note?: string | null;
+  text?: string;
+  novel_text?: string;
+  scene_description?: string;
+  voiceover_text?: string;
+  source_text?: string;
+  image_prompt?: string | null;
+  video_prompt?: string | null;
+};
+
+export const shapes = {
+  segments: { id: "segment_id", body: "novel_text", cast: "characters_in_segment" },
+  scenes: { id: "scene_id", body: "scene_description", cast: "characters_in_scene" },
+  shots: { id: "shot_id", body: "voiceover_text", cast: "characters_in_shot" },
+  video_units: { id: "unit_id", body: "text", cast: null },
+} as const;
+
+export function kindOf(project: ProjectData, script?: EpisodeScript): Kind {
+  if (script && "video_units" in script) return "video_units";
+  if (script) return "segments" in script ? "segments" : "shots" in script ? "shots" : "scenes";
+  if (project.generation_mode === "reference_video") return "video_units";
+  return project.content_mode === "ad" ? "shots" : project.content_mode === "drama" ? "scenes" : "segments";
+}
+
+export function rows(script: EpisodeScript | undefined, kind: Kind): Shot[] {
+  return (script as Partial<Record<Kind, Shot[]>> | undefined)?.[kind] ?? [];
+}
+
+export function identity(shot: Shot, kind: Kind) {
+  return String(shot[shapes[kind].id]);
+}
+
+export function blank(kind: Kind, excerpt = ""): Shot {
+  const { body, cast } = shapes[kind];
+  return {
+    [body]: kind === "shots" ? "" : excerpt,
+    duration_seconds: null,
+    ...(kind === "segments" ? {} : { source_text: excerpt }),
+    ...(kind === "shots" ? { section: "", products_in_shot: [] } : {}),
+    ...(cast ? { [cast]: [], scenes: [], props: [], image_prompt: null, video_prompt: null, utterances: [] } : {}),
+  };
+}
+
+export function textFor(shot: Shot, kind: Kind): string {
+  return (
+    [
+      shot[shapes[kind].body],
+      ...(shot.utterances ?? []).map((line) => (line.speaker ? line.speaker + " · " + line.text : line.text)),
+    ]
+      .filter(Boolean)
+      .join("\n") ||
+    shot.image_prompt ||
+    shot.source_text ||
+    ""
+  );
+}
+
+function halve(text: string) {
+  const sentences = text.split(/(?<=[。！？.!?\n])/);
+  const units = sentences.length > 1 ? sentences : Array.from(text);
+  const at = Math.ceil(units.length / 2);
+  return [units.slice(0, at).join(""), units.slice(at).join("")];
+}
+
+function splitReference(text: string) {
+  const lines = text.split(/(?<=\n)/);
+  if (lines.length > 1) {
+    const at = Math.ceil(lines.length / 2);
+    return [lines.slice(0, at).join(""), lines.slice(at).join("")];
+  }
+  const marks = lineSpeechMarks(text);
+  if (!marks.length) return text.includes("@[") ? [text, ""] : halve(text);
+  const mark = marks[0];
+  const start = text.indexOf(mark.raw);
+  if (start < 0) return [text, ""];
+  if (marks.length > 1) {
+    const at = start + mark.raw.length;
+    return [text.slice(0, at), text.slice(at)];
+  }
+  const [a, b] = halve(mark.text);
+  const prefix = mark.raw.slice(0, mark.raw.indexOf("{") + 1);
+  return [text.slice(0, start) + prefix + a + "}", prefix + b + "}" + text.slice(start + mark.raw.length)];
+}
+
+// 先按完整句子或台词拆分，长句再按字符拆分。参考生视频保留每行 @ 引用和发声标记。
+export function splitShot(shot: Shot, kind: Kind): Shot[] {
+  const { body } = shapes[kind];
+  const parts: Shot[] = [{ ...shot }, { ...shot }];
+  const lines = shot.utterances ?? [];
+  const text = shot[body] ?? "";
+  if (lines.length > 1) {
+    const at = Math.ceil(lines.length / 2);
+    parts[0].utterances = lines.slice(0, at);
+    parts[1].utterances = lines.slice(at);
+    if (body !== "scene_description") parts[1][body] = "";
+  } else if (lines.length === 1 && lines[0].text.length > 1) {
+    const [first, second] = halve(lines[0].text);
+    parts[0].utterances = [{ ...lines[0], text: first }];
+    parts[1].utterances = [{ ...lines[0], text: second }];
+    if (body !== "scene_description") parts[1][body] = "";
+  } else {
+    [parts[0][body], parts[1][body]] = kind === "video_units" ? splitReference(text) : halve(text);
+    if (lines.length) parts[1].utterances = [];
+  }
+  const duration = shot.duration_seconds;
+  parts[0].duration_seconds = duration && duration > 1 ? Math.ceil(duration / 2) : null;
+  parts[1].duration_seconds = duration && duration > 1 ? Math.floor(duration / 2) : null;
+  return parts;
+}

@@ -69,8 +69,8 @@ describe("api/errors position formatting without currentScripts", () => {
       success: false,
       script: "episode_2.json",
       episode: 2,
-      before_revision: "r1",
-      revision: "r1",
+      before_revision: 1,
+      revision: 1,
       affected_ids: [],
       problems: [
         {

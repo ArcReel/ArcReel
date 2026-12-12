@@ -204,6 +204,7 @@ class InsertScriptItemRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     script_file: str
+    base_revision: int = Field(ge=1, strict=True)
     after_id: str | None = Field(default=None, min_length=1)
     novel_text: str | None = None
 
@@ -212,21 +213,25 @@ class MoveScriptItemRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     script_file: str
+    base_revision: int = Field(ge=1, strict=True)
     after_id: str | None = Field(min_length=1)
 
 
 class UpdateSceneRequest(BaseModel):
     script_file: str
+    base_revision: int = Field(ge=1, strict=True)
     updates: dict
 
 
 class UpdateShotRequest(BaseModel):
     script_file: str
+    base_revision: int = Field(ge=1, strict=True)
     updates: dict
 
 
 class UpdateSegmentRequest(BaseModel):
     script_file: str
+    base_revision: int = Field(ge=1, strict=True)
     duration_seconds: int | None = None
     segment_break: bool | None = None
     novel_text: str | None = None

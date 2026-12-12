@@ -1,396 +1,46 @@
-"""单集正式脚本批量原子编辑服务。"""
+"""内嵌和外部 MCP 沿用 HTTP 的脚本操作与写锁。"""
 
-import copy
-from collections.abc import Callable
-from typing import Annotated, Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.content_digest import OPTIONAL_PREFIXED_DIGEST_PATTERN, prefixed, unprefixed
-from lib.script.patch_operations import (
-    PatchInsertOperation,
-    PatchMoveOperation,
-    PatchRemoveOperation,
-    PatchSplitOperation,
-    PatchUpdateOperation,
-)
 from lib.script.script_batch_edit import (
     ScriptBatchEditCommand,
-    ScriptBatchEditLocation,
     ScriptBatchEditor,
-    ScriptBatchEditProblem,
     ScriptBatchEditResult,
-    script_revision,
+    ScriptBatchOperation,
+    UpdateOperation,
 )
-from lib.script.script_editor import (
-    ScriptEditError,
-    insert_segment,
-    move_segment,
-    patch_field,
-    remove_segment,
-    resolve_items,
-    split_segment,
-)
-from lib.speech.speech_composition import SpeechProblemCode
-from server.services.runtime import (
-    CallerContext,
-    ProjectScope,
-    Services,
-    ToolOutcome,
-    ToolProblem,
-    ToolRequest,
-)
-
-PatchEpisodeScriptOperation = Annotated[
-    PatchUpdateOperation | PatchInsertOperation | PatchMoveOperation | PatchRemoveOperation | PatchSplitOperation,
-    Field(discriminator="op"),
-]
+from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
 
 class PatchEpisodeScriptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-    script: str = Field(
-        min_length=1, description="剧本纯文件名（不含目录），如 episode_1.json；单集单文件，多集编辑每集一次调用"
+    script: str = Field(min_length=1, description="单集正式脚本的文件名，如 episode_1.json")
+    base_revision: int = Field(
+        ge=1, strict=True, description="get_episode_script 读到的 revision，冲突后重新读取并核对改动"
     )
-    base_revision: str = Field(
-        pattern=OPTIONAL_PREFIXED_DIGEST_PATTERN,
-        description="get_episode_script 返回的当前 revision；带 sha256-v1: 前缀与裸 hex 两种写法等价",
-    )
-    operations: list[PatchEpisodeScriptOperation] = Field(
-        min_length=1, description="按顺序执行的编辑操作，整批原子提交：update / insert / move / remove / split"
-    )
-
-    @field_validator("base_revision")
-    @classmethod
-    def _normalize_revision(cls, value: str) -> str:
-        return prefixed(unprefixed(value))
+    operations: list[ScriptBatchOperation] = Field(min_length=1)
 
     @field_validator("script")
     @classmethod
     def _validate_script(cls, value: str) -> str:
-        if "/" in value or "\\" in value or value in (".", ".."):
-            raise ValueError(f"script 必须是纯文件名，禁止路径分隔符: {value!r}")
+        if "/" in value or "\\" in value or not value.endswith(".json"):
+            raise ValueError("script 必须是 JSON 文件名")
         return value
 
+    @model_validator(mode="after")
+    def command_is_valid(self):
+        self.command()
+        return self
 
-_SPEECH_PROBLEM_CODES = frozenset(code.value for code in SpeechProblemCode)
-_REGENERATION_FIELDS = frozenset({"image_prompt", "video_prompt"})
-
-
-class ScriptSpeechProblem(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    code: str
-    unit_id: str | None
-    locations: tuple[ScriptBatchEditLocation, ...] = ()
-    reason: str
-    action: str
-
-
-class ScriptSpeechAdmission(BaseModel):
-    """剧本编辑因发声组合被拒时，被点名单元的发声准入；与 ``SpeechAdmission.to_dict()`` 同形。"""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    allowed: Literal[False] = False
-    unit_id: str | None
-    mode: None = None
-    problems: tuple[ScriptSpeechProblem, ...]
+    def command(self) -> ScriptBatchEditCommand:
+        return ScriptBatchEditCommand(
+            script=self.script, expected_revision=self.base_revision, operations=self.operations
+        )
 
 
 class ScriptPatchResult(ScriptBatchEditResult):
-    """``patch_episode_script`` 的结果：剧本批量编辑结果，加上给 Agent 的后续动作提示。"""
-
     regeneration_required_ids: tuple[str, ...] = ()
-    speech_admission: ScriptSpeechAdmission | None = None
-
-
-def _regeneration_required_ids(operations: list[PatchEpisodeScriptOperation]) -> tuple[str, ...]:
-    return tuple(
-        dict.fromkeys(
-            operation.id
-            for operation in operations
-            if isinstance(operation, PatchUpdateOperation)
-            and any(field.split(".", 1)[0] in _REGENERATION_FIELDS for field in operation.fields)
-        )
-    )
-
-
-def _speech_admission(result: ScriptBatchEditResult) -> ScriptSpeechAdmission | None:
-    if not result.problems or result.problems[0].code not in _SPEECH_PROBLEM_CODES:
-        return None
-    unit_id = result.problems[0].unit_id
-    return ScriptSpeechAdmission(
-        unit_id=unit_id,
-        problems=tuple(
-            ScriptSpeechProblem(
-                code=problem.code,
-                unit_id=problem.unit_id,
-                locations=problem.locations,
-                reason=problem.reason,
-                action=problem.action,
-            )
-            for problem in result.problems
-            if problem.unit_id == unit_id
-        ),
-    )
-
-
-def _script_patch_result(request: PatchEpisodeScriptRequest, result: ScriptBatchEditResult) -> ScriptPatchResult:
-    return ScriptPatchResult(
-        **dict(result),
-        regeneration_required_ids=_regeneration_required_ids(request.operations) if result.success else (),
-        speech_admission=_speech_admission(result),
-    )
-
-
-def _script_edit_failure(
-    request: PatchEpisodeScriptRequest,
-    current: dict[str, Any],
-    *,
-    code: str,
-    reason: str,
-    action: str,
-    operation_index: int | None = None,
-    unit_id: str | None = None,
-    location: tuple[str | int, ...] = (),
-) -> ScriptBatchEditResult:
-    revision = script_revision(current)
-    episode = current.get("episode")
-    return ScriptBatchEditResult(
-        success=False,
-        script=request.script,
-        episode=episode if isinstance(episode, int) and not isinstance(episode, bool) else None,
-        before_revision=revision,
-        revision=revision,
-        problems=(
-            ScriptBatchEditProblem(
-                code=code,
-                operation_index=operation_index,
-                unit_id=unit_id,
-                locations=(ScriptBatchEditLocation(path=location),) if location else (),
-                reason=reason,
-                action=action,
-            ),
-        ),
-    )
-
-
-def _project_patch_operations(
-    script: dict[str, Any],
-    operations: list[PatchEpisodeScriptOperation],
-) -> tuple[list[dict[str, Any]], list[int], frozenset[int]]:
-    """Project public structural ops onto the existing transactional command."""
-    preview = copy.deepcopy(script)
-    projected: list[dict[str, Any]] = []
-    source_indexes: list[int] = []
-    fresh_insert_indexes: set[int] = set()
-
-    def append(operation: dict[str, Any], source_index: int, *, fresh_insert: bool = False) -> None:
-        if fresh_insert:
-            fresh_insert_indexes.add(len(projected))
-        projected.append(operation)
-        source_indexes.append(source_index)
-
-    for index, operation in enumerate(operations):
-
-        def apply(
-            action: Callable[[], Any],
-            *,
-            location: tuple[str | int, ...],
-            unit_id: str | None = None,
-            operation_index: int = index,
-        ) -> Any:
-            try:
-                return action()
-            except ScriptEditError as exc:
-                exc.params.update(operation_index=operation_index, location=location, unit_id=unit_id)
-                raise
-
-        if isinstance(operation, PatchUpdateOperation):
-            item_id = operation.id
-            for field, value in operation.fields.items():
-                apply(
-                    lambda field=field, value=value, item_id=item_id: patch_field(preview, item_id, field, value),
-                    location=("fields", *field.split(".")),
-                    unit_id=item_id,
-                )
-            append(operation.model_dump(mode="python"), index)
-            continue
-
-        if isinstance(operation, PatchInsertOperation):
-            insert_after_id = operation.after_id
-            new_item = operation.item
-            apply(
-                lambda insert_after_id=insert_after_id, new_item=new_item: insert_segment(
-                    preview, insert_after_id, new_item
-                ),
-                location=("after_id",),
-                unit_id=insert_after_id,
-            )
-            items, id_field, _kind = resolve_items(preview)
-            anchor = (
-                -1
-                if insert_after_id is None
-                else next(i for i, item in enumerate(items) if str(item.get(id_field)) == insert_after_id)
-            )
-            append(
-                {"op": "insert_after", "after_id": insert_after_id, "item": copy.deepcopy(items[anchor + 1])},
-                index,
-                fresh_insert=True,
-            )
-            continue
-
-        if isinstance(operation, PatchMoveOperation):
-            item_id = operation.id
-            move_after_id = operation.after_id
-            items, id_field, _kind = resolve_items(preview)
-            if not any(str(item.get(id_field)) == item_id for item in items):
-                raise ScriptEditError(
-                    f"未找到 id={item_id!r} 的分镜", operation_index=index, location=("id",), unit_id=item_id
-                )
-            apply(
-                lambda item_id=item_id, move_after_id=move_after_id: move_segment(preview, item_id, move_after_id),
-                location=("after_id",),
-                unit_id=item_id,
-            )
-            append({"op": "move_after", "id": item_id, "after_id": move_after_id}, index)
-            continue
-
-        if isinstance(operation, PatchRemoveOperation):
-            item_id = operation.id
-            apply(lambda item_id=item_id: remove_segment(preview, item_id), location=("id",), unit_id=item_id)
-            append(operation.model_dump(mode="python"), index)
-            continue
-
-        item_id = operation.id
-        parts = operation.parts
-        items, id_field, _kind = resolve_items(preview)
-        original_index = next(
-            (i for i, item in enumerate(items) if str(item.get(id_field)) == item_id),
-            None,
-        )
-        if original_index is None:
-            raise ScriptEditError(
-                f"未找到 id={item_id!r} 的分镜",
-                operation_index=index,
-                location=("id",),
-                unit_id=item_id,
-            )
-        previous_id = str(items[original_index - 1].get(id_field)) if original_index else None
-        apply(
-            lambda item_id=item_id, parts=parts: split_segment(preview, item_id, parts),
-            location=("parts",),
-            unit_id=item_id,
-        )
-        items, id_field, _kind = resolve_items(preview)
-        anchor = next(i for i, item in enumerate(items) if str(item.get(id_field)) == item_id)
-        generated = items[anchor : anchor + len(parts)]
-        append({"op": "remove", "id": item_id}, index)
-        split_after_id = previous_id
-        for part_index, item in enumerate(generated):
-            append(
-                {"op": "insert_after", "after_id": split_after_id, "item": copy.deepcopy(item)},
-                index,
-                fresh_insert=part_index > 0,
-            )
-            split_after_id = str(item[id_field])
-
-    return projected, source_indexes, frozenset(fresh_insert_indexes)
-
-
-def _remap_operation_indexes(result: ScriptBatchEditResult, source_indexes: list[int]) -> ScriptBatchEditResult:
-    if not result.problems:
-        return result
-    remapped: list[ScriptBatchEditProblem] = []
-    for problem in result.problems:
-        internal_index = problem.operation_index
-        public_index = (
-            source_indexes[internal_index]
-            if internal_index is not None and 0 <= internal_index < len(source_indexes)
-            else internal_index
-        )
-        locations: list[ScriptBatchEditLocation] = []
-        for location in problem.locations:
-            path = location.path
-            if len(path) >= 2 and path[0] == "operations" and isinstance(path[1], int):
-                path = (path[0], public_index if public_index is not None else path[1], *path[2:])
-            locations.append(location.model_copy(update={"path": path}))
-        remapped.append(problem.model_copy(update={"operation_index": public_index, "locations": tuple(locations)}))
-    return result.model_copy(update={"problems": tuple(remapped)})
-
-
-def _patch_episode_script_sync(
-    request: ToolRequest[PatchEpisodeScriptRequest],
-    scope: ProjectScope,
-    services: Services,
-) -> ToolOutcome[ScriptBatchEditResult]:
-    try:
-        current = services.projects.load_script(scope.project_name, request.value.script)
-    except FileNotFoundError:
-        return ToolOutcome(problem=ToolProblem("script_not_found", f"剧本不存在: {request.value.script}"))
-    except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"patch_episode_script 失败: {exc}"))
-
-    if request.value.base_revision != script_revision(current):
-        return ToolOutcome(
-            value=_script_edit_failure(
-                request.value,
-                current,
-                code="revision_conflict",
-                reason="revision_mismatch",
-                action="refresh_script",
-            )
-        )
-
-    try:
-        projected, source_indexes, fresh_insert_indexes = _project_patch_operations(current, request.value.operations)
-    except ScriptEditError as exc:
-        latest = services.projects.load_script(scope.project_name, request.value.script)
-        if request.value.base_revision != script_revision(latest):
-            return ToolOutcome(
-                value=_script_edit_failure(
-                    request.value,
-                    latest,
-                    code="revision_conflict",
-                    reason="revision_mismatch",
-                    action="refresh_script",
-                )
-            )
-        raw_operation_index = exc.params.get("operation_index")
-        operation_index = raw_operation_index if isinstance(raw_operation_index, int) else None
-        raw_location = exc.params.get("location")
-        operation_location = raw_location if isinstance(raw_location, tuple) else ()
-        raw_unit_id = exc.params.get("unit_id")
-        unit_id = raw_unit_id if isinstance(raw_unit_id, str) else None
-        return ToolOutcome(
-            value=_script_edit_failure(
-                request.value,
-                current,
-                code="operation_invalid",
-                reason="operation_invalid",
-                action="fix_operation",
-                operation_index=operation_index,
-                unit_id=unit_id,
-                location=("operations", operation_index, *operation_location) if operation_index is not None else (),
-            )
-        )
-
-    command = ScriptBatchEditCommand.model_validate(
-        {
-            "script": request.value.script,
-            "expected_revision": request.value.base_revision,
-            "operations": projected,
-        }
-    )
-    result = ScriptBatchEditor(services.projects).execute(
-        scope.project_name,
-        command,
-        fresh_insert_indexes=fresh_insert_indexes,
-    )
-    return ToolOutcome(value=_remap_operation_indexes(result, source_indexes))
 
 
 async def patch_episode_script(
@@ -399,17 +49,18 @@ async def patch_episode_script(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ScriptPatchResult]:
-    outcome = await run_sync_transaction(_patch_episode_script_sync, request, scope, services)
-    if outcome.value is None:
-        return ToolOutcome(problem=outcome.problem)
-    return ToolOutcome(value=_script_patch_result(request.value, outcome.value))
-
-
-__all__ = [
-    "PatchEpisodeScriptOperation",
-    "PatchEpisodeScriptRequest",
-    "ScriptPatchResult",
-    "ScriptSpeechAdmission",
-    "ScriptSpeechProblem",
-    "patch_episode_script",
-]
+    command = request.value.command()
+    try:
+        result = await run_sync_transaction(ScriptBatchEditor(services.projects).execute, scope.project_name, command)
+    except FileNotFoundError:
+        return ToolOutcome(problem=ToolProblem("script_not_found", f"剧本不存在: {request.value.script}"))
+    changed = tuple(
+        dict.fromkeys(
+            op.id
+            for op in command.operations
+            if isinstance(op, UpdateOperation) and op.fields.keys() & {"image_prompt", "video_prompt"}
+        )
+    )
+    return ToolOutcome(
+        value=ScriptPatchResult(**dict(result), regeneration_required_ids=changed if result.success else ())
+    )

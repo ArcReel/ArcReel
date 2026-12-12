@@ -297,6 +297,12 @@ While running, long-text tasks such as episode planning display their real-time 
 
 The built-in Agent and external MCP clients can read the script with `get_episode_script` and pass its revision as `base_revision` to `patch_episode_script` for targeted edits. On a conflict, read the latest script and check concurrent edits first.
 
+In Studio’s Script stage, add the first shot manually or select a passage from the episode text. Click a shot to edit it. Leave the duration blank or start with the speech estimate and adjust it to the action. If a line runs long, extend the shot or split it in two. If a model doesn’t support a saved duration, choose the nearest available duration or split the shot.
+
+Moving a shot preserves its ID. New shots and shots retrieved from trash receive fresh IDs. Adding characters or locations registers new names and preserves existing descriptions.
+
+Open Revision history to compare two revisions. Undo affects only the shots changed in the selected revision. Restore replaces the entire episode script. Both create a new revision. If another writer changed the same shot or used the same insertion point, Studio keeps your draft. Check the latest script before deciding whether to keep your edits.
+
 ### Stage 1: Project Goals {#stage-project-goal}
 
 Define:

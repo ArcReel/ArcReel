@@ -84,10 +84,6 @@ def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
         )
     if parts[0] == "end_frame_image":
         raise ScriptEditError("patch_episode_script 不可改 end_frame_image；尾帧的设置/清除是独立的显式动作")
-    if value is None and parts in (["image_prompt"], ["video_prompt"]):
-        raise ScriptEditError(
-            f"patch_episode_script 不可把 {parts[0]} 清成 null；待生成态只允许在创建条目时写入，要重写请给出新的提示词"
-        )
     if parts[0] in {"segment_id", "scene_id", "unit_id", "shot_id"}:
         raise ScriptEditError(
             f"patch_episode_script 不可改分镜 id 字段 ({parts[0]})；id 由 insert/split 分配，不允许直接修改"
@@ -196,9 +192,7 @@ def split_segment(
     ``end_frame_image``(身份变化,旧资产无归属,退回 pending 待重生)。Agent 想微调原分镜内容请用 ``patch_episode_script`` 改字段,
     用 split 时锚点资产被保留是为了避免误用一次 split 把已生成的图/视频全部失效。
 
-    参考生视频拆的是顶层 ``video_units``（``item_id`` 即 unit_id），每个 part 是一个完整
-    新 unit（各带自己的 ``shots``），不是把原 unit 内的 ``shots`` 拆细。``duration_seconds`` 是
-    unit 独立字段、不由 ``shots`` 派生，故各新 part 须自行给出，本函数不代算。
+    参考生视频拆分顶层 video_units，每个部分都用自己的正文和可选时长。
     """
     if len(parts) < 2:
         raise ScriptEditError("split 至少需要 2 个部分")

@@ -1,0 +1,183 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Plus, X } from "lucide-react";
+import { episodesApi } from "@/api/episodes";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useModelCapabilities } from "@/hooks/useModelCapabilities";
+import { useStudio } from "../studio-context";
+import { shapes, type Kind, type Line, type Shot } from "./content";
+
+interface Props {
+  kind: Kind;
+  value: Shot;
+  patch: (fields: Shot) => void;
+  split?: () => void;
+}
+
+export function ShotForm({ kind, value, patch, split }: Props) {
+  const { t } = useTranslation("dashboard");
+  const { location } = useStudio();
+  const { id, body, cast } = shapes[kind];
+  const lines = value.utterances ?? [];
+  const setLines = (utterances: Line[]) => patch({ utterances });
+  const updateLine = (index: number, next: Partial<Line>) =>
+    setLines(lines.map((line, i) => (index === i ? { ...line, ...next } : line)));
+  const caps = useModelCapabilities({ projectName: location.project, usesReferenceImages: kind === "video_units" });
+  const duration = value.duration_seconds;
+  const slots = caps.supportedDurations ?? caps.rawDurations;
+  const nearest =
+    duration && slots?.length && !slots.includes(duration)
+      ? slots.reduce((a, b) => (Math.abs(a - duration) <= Math.abs(b - duration) ? a : b))
+      : null;
+  const [estimate, setEstimate] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void episodesApi
+        .estimateScriptTiming(location.project, { [kind]: [{ ...value, [id]: "draft" }] }, controller.signal)
+        .then((data) => {
+          if (!controller.signal.aborted) setEstimate(data.draft ?? 0);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setEstimate(0);
+        });
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [id, kind, location.project, value]);
+  const fields = cast ? [cast, "scenes", "props", ...(kind === "shots" ? ["products_in_shot"] : [])] : [];
+  return (
+    <div className="@container space-y-4 text-sm">
+      <label className="grid gap-1.5 font-medium">
+        {t(`script_${body}`)}
+        <Textarea value={value[body] ?? ""} onChange={(e) => patch({ [body]: e.target.value })} />
+      </label>
+      {cast && (
+        <div className="space-y-2">
+          {lines.map((line, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              {line.kind === "dialogue" ? (
+                <Input
+                  className="w-28"
+                  aria-label={t("script_speaker")}
+                  placeholder={t("script_speaker")}
+                  value={line.speaker ?? ""}
+                  onChange={(e) => updateLine(i, { speaker: e.target.value })}
+                />
+              ) : (
+                <span className="text-muted-foreground">{t("script_voiceover")}</span>
+              )}
+              <Textarea
+                className="min-w-36 flex-1"
+                aria-label={t("script_line")}
+                value={line.text}
+                onChange={(e) => updateLine(i, { text: e.target.value })}
+              />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("script_delete_line")}
+                onClick={() => setLines(lines.filter((_, index) => index !== i))}
+              >
+                <X />
+              </Button>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setLines([...lines, { kind: "dialogue", speaker: "", text: "" }])}
+            >
+              <Plus />
+              {t("script_line")}
+            </Button>
+            {kind === "scenes" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setLines([...lines, { kind: "voiceover", speaker: null, text: "" }])}
+              >
+                <Plus />
+                {t("script_voiceover")}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-2">
+          {t("script_seconds")}
+          <Input
+            className="w-24"
+            type="number"
+            value={duration ?? ""}
+            onChange={(e) => patch({ duration_seconds: e.target.value === "" ? null : Number(e.target.value) })}
+          />
+        </label>
+        {estimate > (duration ?? 0) && (
+          <Button variant="secondary" size="sm" onClick={() => patch({ duration_seconds: estimate })}>
+            {t(duration ? "script_extend" : "script_estimate", { count: estimate })}
+          </Button>
+        )}
+        {nearest && (
+          <Button variant="secondary" size="sm" onClick={() => patch({ duration_seconds: nearest })}>
+            {t("script_snap", { count: nearest })}
+          </Button>
+        )}
+        {split && (
+          <Button variant="outline" size="sm" onClick={split}>
+            {t("script_split")}
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {t(nearest ? "script_range" : estimate > (duration ?? Infinity) ? "script_overflow" : "script_rhythm")}
+      </p>
+      {cast && (
+        <div className="grid gap-3 @sm:grid-cols-2">
+          {fields.map((field) => (
+            <label key={field} className="grid min-w-0 gap-1">
+              {t(`script_${field.startsWith("characters_") ? "characters" : field}`)}
+              <Input
+                defaultValue={(value[field] as string[] | undefined)?.join(", ") ?? ""}
+                placeholder={t("script_names")}
+                onChange={(e) =>
+                  patch({
+                    [field]: e.target.value
+                      .split(/[,，、]/)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </label>
+          ))}
+        </div>
+      )}
+      {cast &&
+        (["image_prompt", "video_prompt"] as const).map((field) => (
+          <label key={field} className="grid gap-1">
+            {t(`script_${field}`)}
+            <Textarea value={value[field] ?? ""} onChange={(e) => patch({ [field]: e.target.value || null })} />
+          </label>
+        ))}
+      {kind === "shots" && (
+        <label className="grid gap-1">
+          {t("script_section")}
+          <Input value={value.section ?? ""} onChange={(e) => patch({ section: e.target.value })} />
+        </label>
+      )}
+      {kind !== "segments" && (
+        <label className="grid gap-1">
+          {t("script_excerpt")}
+          <Textarea value={value.source_text ?? ""} onChange={(e) => patch({ source_text: e.target.value })} />
+        </label>
+      )}
+    </div>
+  );
+}

@@ -64,6 +64,7 @@ function renderEditView(script: EpisodeScript, path = episodeEditViewPath(1)) {
     currentProjectName: "demo",
     currentProjectData: projectData,
     currentScripts: { "episode_1.json": script },
+    activeEpisodeScript: { ...useProjectsStore.getState().activeEpisodeScript, projectName:"demo", episode:1, scriptFile:"episode_1.json", status:"ready", revision:3 },
   });
   const { hook, history } = memoryLocation({ path, record: true });
   render(
@@ -103,11 +104,11 @@ describe("StudioCanvasRouter edit view mounts", () => {
     const replacement = makeScript(null);
     if (replacement.content_mode !== "narration" || !("segments" in replacement)) throw new Error("expected narration");
     replacement.segments[0].image_prompt = "replacement prompt";
-    act(() => useProjectsStore.setState({ currentProjectData: rebound, currentScripts: { "b.json": replacement } }));
+    act(() => useProjectsStore.setState({ currentProjectData: rebound, currentScripts: { "b.json": replacement }, activeEpisodeScript: {...original.activeEpisodeScript,revision:4} }));
     const save = vi.spyOn(API, "updateSegment").mockRejectedValue(new Error("offline"));
     fireEvent.click(screen.getByRole("button", { name: /^保存$/ }));
     await waitFor(() => expect(save).toHaveBeenCalledWith("demo", "E1S03", {
-      script_file: "episode_1.json", image_prompt: "local edit",
+      script_file: "episode_1.json", base_revision: 3, image_prompt: "local edit",
     }));
     if (action === "save") {
       save.mockResolvedValue({ success: true });

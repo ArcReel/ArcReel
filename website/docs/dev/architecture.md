@@ -66,6 +66,10 @@ flowchart TB
 
 内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
 
+单集脚本的修订号是递增的正整数。项目接口以 `/api/v1/projects/{name}` 为前缀。`GET /scripts/{file}` 返回正文和 `revision`。`POST /script-edits` 将实际读到的编号作为 `expected_revision`，单镜接口和 MCP 使用 `base_revision`。写锁内核对镜号和插入位置，省略 `after_id` 或传 `null` 都插在开头。不同镜头的修改可以并发提交。修改后又改回原文也算改动。冲突时 HTTP 返回 409，整批不写入，响应中的 `revision` 和 `changes` 用于核对变更。
+
+`GET /scripts/{file}/history` 和 `get_episode_script(history=true)` 返回修订列表。传 `revision` 可读取对应的完整快照。单独提交 `undo`、`undo_generation` 或 `restore` 时，操作中的 `revision` 指定目标版本。整版恢复要求基准仍是最新版。每集保留最近 200 版，另保留迁入的历史、恢复过的来源版本和在途任务仍引用的版本。
+
 `workspace` 和旧 `GET /api/v1/projects/{name}` 在服务层共用 `RequestCoalescer` 合并在途只读请求：同一键同时最多保持 1 个执行位和 1 个等待位，并发请求共享未本地化的领域快照，仅在 HTTP 边界按请求语言渲染，不做跨请求结果缓存。
 
 ### 编辑单元与离开拦截 {#edit-unit-and-leave-guard}

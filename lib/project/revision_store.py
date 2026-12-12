@@ -29,16 +29,23 @@ class RevisionAuthor(BaseModel):
     user_id: str | None = None
 
 
-class RevisionInfo(BaseModel, frozen=True):
+class RevisionSummary(BaseModel, frozen=True):
     number: int = Field(ge=1, strict=True)
     author: RevisionAuthor
     summary: str = Field(min_length=1)
     changed_ids: tuple[str | int, ...]
+    anchors: tuple[str | None, ...] = ()
+    moved_ids: tuple[str, ...] = ()
+    generation_id: str | None = None
     restored_from: int | None = Field(default=None, ge=1, strict=True)
     was_restored: bool = False
     migrated: bool = False
-    task_ids: frozenset[str] = frozenset()
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+
+
+class RevisionInfo(RevisionSummary, frozen=True):
+    task_ids: frozenset[str] = frozenset()
+    generation_start: int | None = None
 
 
 class Revision(RevisionInfo, frozen=True):
@@ -126,14 +133,36 @@ class RevisionStore:
         return info
 
     def append(
-        self, content: dict[str, JsonValue], *, author: RevisionAuthor, summary: str, changed_ids: Sequence[str | int]
+        self,
+        content: dict[str, JsonValue],
+        *,
+        author: RevisionAuthor,
+        summary: str,
+        changed_ids: Sequence[str | int],
+        anchors: Sequence[str | None] = (),
+        moved_ids: Sequence[str] = (),
+        generation_id: str | None = None,
+        restored_from: int | None = None,
     ) -> RevisionInfo:
         with self._locked(create=True) as entries:
+            if restored_from is not None:
+                index = self._find(entries, restored_from)
+                entries[index] = entries[index].model_copy(update={"was_restored": True})
+            number = entries[-1].number + 1 if entries else 1
+            start = None
+            if generation_id:
+                prior = next((e for e in reversed(entries) if e.generation_id == generation_id), None)
+                start = (prior.generation_start or prior.number) if prior else number
             info = RevisionInfo(
-                number=entries[-1].number + 1 if entries else 1,
+                number=number,
+                generation_start=start,
                 author=author,
                 summary=summary,
                 changed_ids=tuple(changed_ids),
+                anchors=tuple(anchors),
+                moved_ids=tuple(moved_ids),
+                generation_id=generation_id,
+                restored_from=restored_from,
             )
             return self._write(entries, info, content)
 

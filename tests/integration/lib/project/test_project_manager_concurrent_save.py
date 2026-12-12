@@ -17,7 +17,6 @@ import pytest
 
 from lib.agent.profile_manifest import ContentMode
 from lib.artifacts.version_manager import VersionManager
-from lib.infra.content_digest import canonical_json_digest
 from lib.project import project_manager as project_manager_module
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager, ScriptWriteConflict
@@ -208,12 +207,12 @@ class TestSaveScriptConcurrency:
             async with pm.async_file_lock(tmp_path / "draft.json"):
                 pass
 
-    def test_save_script_rejects_stale_expected_fingerprint(self, tmp_path: Path) -> None:
+    def test_save_script_rejects_stale_expected_revision(self, tmp_path: Path) -> None:
         pm = ProjectManager(tmp_path)
         name = "proj-occ"
         _seed_project(pm, name)
         path = pm.save_script(name, _make_script(1, payload_size=4), "episode_1.json")
-        baseline = canonical_json_digest(json.loads(path.read_text(encoding="utf-8")))
+        baseline = json.loads(path.read_text(encoding="utf-8"))["metadata"]["revision"]
 
         newer = _make_script(1, payload_size=5)
         pm.save_script(name, newer, "episode_1.json")
@@ -223,11 +222,11 @@ class TestSaveScriptConcurrency:
                 name,
                 _make_script(1, payload_size=6),
                 "episode_1.json",
-                expected_fingerprint=baseline,
+                expected_revision=baseline,
             )
 
         assert caught.value.expected == baseline
-        assert caught.value.actual == canonical_json_digest(pm.load_script(name, "episode_1.json"))
+        assert caught.value.actual == pm.load_script(name, "episode_1.json")["metadata"]["revision"]
         assert len(pm.load_script(name, "episode_1.json")["segments"]) == 5
 
     def test_save_script_atomicity_during_read(self, tmp_path: Path) -> None:

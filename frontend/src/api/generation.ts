@@ -665,7 +665,7 @@ export const generationApi = {
   async listReferenceVideoUnits(
     projectName: string,
     episode: number,
-  ): Promise<{ units: ReferenceVideoUnit[]; unit_capabilities: ReferenceUnitCapabilityMap }> {
+  ): Promise<{ revision?: number; units: ReferenceVideoUnit[]; unit_capabilities: ReferenceUnitCapabilityMap }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units`,
     );
@@ -675,12 +675,13 @@ export const generationApi = {
     projectName: string,
     episode: number,
     payload: {
+      base_revision?: number;
       prompt: string;
       duration_seconds?: number;
       note?: string | null;
       after_unit_id?: string;
     },
-  ): Promise<{ unit: ReferenceVideoUnit; unit_capability: ReferenceUnitCapability }> {
+  ): Promise<{ edit_result?: { revision: number }; units?: ReferenceVideoUnit[]; unit: ReferenceVideoUnit; unit_capability: ReferenceUnitCapability }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units`,
       { method: "POST", body: JSON.stringify(payload) },
@@ -692,11 +693,12 @@ export const generationApi = {
     episode: number,
     unitId: string,
     patch: {
+      base_revision?: number;
       prompt?: string;
       duration_seconds?: number;
       note?: string | null;
     },
-  ): Promise<{ unit: ReferenceVideoUnit; unit_capability: ReferenceUnitCapability }> {
+  ): Promise<{ edit_result?: { revision: number }; units?: ReferenceVideoUnit[]; unit: ReferenceVideoUnit; unit_capability: ReferenceUnitCapability }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units/${encodeURIComponent(unitId)}`,
       { method: "PATCH", body: JSON.stringify(patch) },
@@ -707,9 +709,10 @@ export const generationApi = {
     projectName: string,
     episode: number,
     unitId: string,
+    baseRevision?: number,
   ): Promise<void> {
     return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units/${encodeURIComponent(unitId)}`,
+      `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units/${encodeURIComponent(unitId)}?base_revision=${baseRevision}`,
       { method: "DELETE" },
     );
   },
@@ -719,10 +722,11 @@ export const generationApi = {
     episode: number,
     unitId: string,
     afterUnitId: string | null,
-  ): Promise<{ units: ReferenceVideoUnit[] }> {
+    baseRevision?: number,
+  ): Promise<{ edit_result?: { revision: number }; units: ReferenceVideoUnit[] }> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units/${encodeURIComponent(unitId)}/move`,
-      { method: "POST", body: JSON.stringify({ after_unit_id: afterUnitId }) },
+      { method: "POST", body: JSON.stringify({ after_unit_id: afterUnitId, base_revision: baseRevision }) },
     );
   },
 

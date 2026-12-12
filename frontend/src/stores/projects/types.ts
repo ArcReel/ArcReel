@@ -15,7 +15,7 @@ export interface ActiveEpisodeScriptState {
   episode: number | null;
   scriptFile: string | null;
   status: ActiveEpisodeScriptStatus;
-  revision: string | null;
+  revision: number | null;
   error: string | null;
   generation: number;
 }

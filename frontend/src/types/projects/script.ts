@@ -19,7 +19,7 @@ export type {
   RenderedPromptPreview,
 };
 
-export type DurationSeconds = number;
+export type DurationSeconds = number | null;
 export type AssetStatus = "pending" | "storyboard_ready" | "completed";
 
 export type UtteranceKind = "dialogue" | "voiceover";

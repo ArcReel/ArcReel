@@ -21,10 +21,13 @@ for (const initial of ["ready", "missing"] as const) {
     await write(request, `${project}/episodes`, { title: "第 1 集", source_text: "雨停了。" });
     const createScript = async () => {
       await write(request, `${project}/episodes/1/blank-script`);
-      await write(request, `${project}/script-items`, { script_file: "episode_1.json", novel_text: "雨停了。" });
+      const { revision } = await (await request.get(script)).json() as { revision: number };
+      await write(request, `${project}/script-items`, {
+        script_file: "episode_1.json", base_revision: revision, novel_text: "雨停了。",
+      });
     };
     const setPrompt = async (prompt: string) => {
-      const snapshot = await (await request.get(script)).json() as { revision: string; script: { segments: { segment_id: string }[] } };
+      const snapshot = await (await request.get(script)).json() as { revision: number; script: { segments: { segment_id: string }[] } };
       await write(request, `${project}/script-edits`, {
         episode: 1, expected_revision: snapshot.revision,
         operations: [{ op: "update", id: snapshot.script.segments[0].segment_id, fields: { image_prompt: prompt } }],

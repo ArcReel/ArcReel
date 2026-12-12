@@ -1,9 +1,7 @@
 """Tests for projects_crud_and_batch_edit."""
 
-import asyncio
 import json
 import os
-import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -54,44 +52,25 @@ class TestProjectsRouter:
         path = project_dir / "scripts" / "episode_1.json"
         path.parent.mkdir(exist_ok=True)
         path.write_text('{"title":"old"}', encoding="utf-8")
-        threads: list[int] = []
-        revision = projects.script_revision
 
         real_json_load = json.load
 
         def read_json(fp, *args, **kwargs):
             value = real_json_load(fp, *args, **kwargs)
-            if Path(getattr(fp, "name", "")) == path:
-                threads.append(threading.get_ident())
-                if value.get("title") == "old":
-                    replacement = path.with_suffix(".tmp")
-                    replacement.write_text('{"title":"new"}', encoding="utf-8")
-                    replacement.replace(path)
+            if Path(getattr(fp, "name", "")) == path and value.get("title") == "old":
+                replacement = path.with_suffix(".tmp")
+                replacement.write_text('{"title":"new"}', encoding="utf-8")
+                replacement.replace(path)
             return value
 
-        def hash_script(script):
-            assert threading.get_ident() == threads[-1]
-            assert not _on_event_loop()
-            return revision(script)
-
-        def _on_event_loop():
-            try:
-                asyncio.get_running_loop()
-            except RuntimeError:
-                return False
-            return True
-
         monkeypatch.setattr("lib.project.script_store.json.load", read_json)
-        monkeypatch.setattr("server.routers.projects.script_routes.script_revision", hash_script)
         endpoint = "/api/v1/projects/ready/scripts/episode_1.json"
         probe = {"X-ArcReel-Optional-Read": "1", "X-ArcReel-Script-Version": "include"}
         with build_projects_client(monkeypatch, pm) as client:
             result = client.get(endpoint, headers=probe)
-            assert result.json() == {"script": {"title": "new"}, "revision": revision({"title": "new"})}
-            assert len(threads) == 2
+            assert result.json() == {"script": {"title": "new"}, "revision": 1}
             stamp = client.get(endpoint, headers={"X-ArcReel-Script-Version": "only"})
             assert stamp.json()["file_version"] == result.headers["X-ArcReel-Script-Version"]
-            assert len(threads) == 2
             assert client.get(endpoint).json() == result.json()
             path.unlink()
             missing = client.get(endpoint, headers=probe)
@@ -348,7 +327,7 @@ class TestProjectsRouter:
 
             get_script = client.get("/api/v1/projects/ready/scripts/episode_1.json")
             assert get_script.status_code == 200
-            assert get_script.json()["revision"].startswith("sha256-v1:")
+            assert get_script.json()["revision"] == 1
             assert client.get("/api/v1/projects/ready/scripts/missing.json").status_code == 404
 
     def test_revisioned_batch_endpoint_returns_shared_result_and_rejects_stale_write(self, tmp_path, monkeypatch):
@@ -387,7 +366,7 @@ class TestProjectsRouter:
         pm = ProjectManager(tmp_path)
         create_real_project(pm, "ready")
         observed_sources: list[str] = []
-        revision = f"sha256-v1:{'0' * 64}"
+        revision = 1
 
         class CapturingEditor:
             def execute(self, _project_name, _command):
@@ -422,7 +401,7 @@ class TestProjectsRouter:
                 "/api/v1/projects/bad_name/script-edits",
                 json={
                     "script": "episode_1.json",
-                    "expected_revision": f"sha256-v1:{'0' * 64}",
+                    "expected_revision": 1,
                     "operations": [{"op": "update", "id": "E1S01", "fields": {"note": "first"}}],
                 },
             )

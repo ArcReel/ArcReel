@@ -1,0 +1,422 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ArrowDown, ArrowUp, History, Plus, Trash2 } from "lucide-react";
+import { episodesApi } from "@/api/episodes";
+import { ScriptEditCommandError } from "@/api/errors";
+import type { EpisodeScriptSnapshot, ScriptEditOperation } from "@/api/types";
+import { refreshAfterWrite } from "@/components/canvas/shared/refreshAfterWrite";
+import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { useAssistantStore } from "@/stores/assistant-store";
+import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
+import { useStudio, useStudioProject } from "../studio-context";
+import { blank, identity, kindOf, rows, shapes, splitShot, textFor, type Kind, type Shot } from "./content";
+import { ScriptHistory, ShotSummary } from "./ScriptHistory";
+import { ShotForm } from "./ShotForm";
+
+function useManuscript() {
+  const { location } = useStudio();
+  const project = useStudioProject();
+  const episode = project?.episodes.find((entry) => entry.episode === location.episode);
+  const file = normalizeScriptFile(episode?.script_file);
+  const script = useProjectsStore((s) => (file ? s.currentScripts[file] : undefined));
+  const revision = useProjectsStore(({ activeEpisodeScript: active }) =>
+    active.projectName === location.project &&
+    active.episode === location.episode &&
+    active.scriptFile === file &&
+    active.status === "ready"
+      ? active.revision
+      : null,
+  );
+  const kind = project ? kindOf(project, script) : "segments";
+  return { episode, file, revision, kind, items: rows(script, kind) };
+}
+
+export function ScriptInspector() {
+  const { t } = useTranslation("dashboard");
+  const { items, kind, revision } = useManuscript();
+  const missing = items.filter((shot) => !shot.duration_seconds);
+  return (
+    <div className="space-y-3 p-3 text-sm">
+      <h3 className="font-medium">
+        {t("studio_stage_script")} {revision && <span className="text-muted-foreground">#{revision}</span>}
+      </h3>
+      <p>{t("script_total", { count: items.reduce((sum, item) => sum + (item.duration_seconds ?? 0), 0) })}</p>
+      {missing.length > 0 && (
+        <p className="text-muted-foreground wrap-anywhere">
+          {t("script_untimed")} · {missing.map((item) => identity(item, kind)).join(", ")}
+        </p>
+      )}
+      <p className="text-muted-foreground">{t("script_rhythm")}</p>
+    </div>
+  );
+}
+
+interface Draft {
+  file: string;
+  kind: Kind;
+  base: number;
+  original?: Shot;
+  after: string | null;
+  parts: Shot[];
+}
+
+function changedFields(draft: Draft) {
+  return Object.fromEntries(
+    Object.entries(draft.parts[0]).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(draft.original?.[key]),
+    ),
+  );
+}
+
+export function ScriptEditor({
+  episode,
+  status,
+}: {
+  episode: number;
+  status: "missing" | "loading" | "ready" | "error";
+}) {
+  const { t } = useTranslation("dashboard");
+  const { location, openFocus } = useStudio();
+  const project = location.project;
+  const { episode: meta, file, revision, kind, items } = useManuscript();
+  // 草稿连同开始编辑时看到的版本、锚点一起保留，后台刷新只更新列表。
+  const [draft, setDraft] = useState<Draft>();
+  const [review, setReview] = useState<EpisodeScriptSnapshot>();
+  const [history, setHistory] = useState(false);
+  const [source, setSource] = useState<{ text: string; create: (selection: string) => Promise<void> }>();
+  const [excerpt, setExcerpt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [remove, setRemove] = useState<{ base: number; id: string }>();
+  const at = (i: number) => (items[i] ? identity(items[i], kind) : null);
+  const discard = () => {
+    setDraft(undefined);
+    setReview(undefined);
+    setNotice("");
+  };
+  const refresh = () => refreshAfterWrite(project, t, { scope: { episodes: [episode], assets: true } });
+
+  async function begin(after: string | null, original?: Shot, selection = "") {
+    setNotice("");
+    setRemove(undefined);
+    let base = revision;
+    let path = file;
+    if (status === "missing") {
+      setBusy(true);
+      try {
+        const start = await episodesApi.startBlankScript(project, episode);
+        path = normalizeScriptFile(start.script_file);
+        const snapshot = await episodesApi.getScript(project, start.script_file);
+        await refresh();
+        if (!snapshot || rows(snapshot.script, kind).length) {
+          setNotice(t("script_reload"));
+          return;
+        }
+        base = snapshot.revision;
+      } catch (error) {
+        setNotice(String(error));
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    if (!base || !path) return;
+    setSource(undefined);
+    setExcerpt("");
+    setDraft({ base, file: path, kind, original, after, parts: [original ?? blank(kind, selection)] });
+  }
+
+  async function commit(base: number, operation: ScriptEditOperation, ...following: ScriptEditOperation[]) {
+    const path = draft?.file ?? file;
+    if (!path || busy) return false;
+    setBusy(true);
+    setNotice("");
+    setReview(undefined);
+    try {
+      const result = await episodesApi.editScriptBatch(project, {
+        episode,
+        expected_script_file: path,
+        expected_revision: base,
+        operations: [operation, ...following],
+      });
+      discard();
+      setHistory(false);
+      setRemove(undefined);
+      await refresh();
+      if (result.warnings?.length) {
+        const ids = [...new Set(result.warnings.map((w) => w.unit_id ?? w.name).filter(Boolean))];
+        setNotice(t("script_warning", { ids: ids.join(", ") }));
+      }
+      return true;
+    } catch (error) {
+      if (
+        error instanceof ScriptEditCommandError &&
+        error.result.problems.some((p) => p.code === "revision_conflict")
+      ) {
+        const ids = [...new Set(error.result.changes?.flatMap((row) => row.changed_ids))];
+        setNotice(t("script_conflict", { number: error.result.revision, ids: ids.join(", ") }));
+        if (draft) setReview((await episodesApi.getScript(project, path).catch(() => null)) ?? undefined);
+        else await refresh();
+      } else setNotice(error instanceof Error ? error.message : String(error));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!draft) return true;
+    const { base, original, after, parts } = draft;
+    if (!original) {
+      if (parts.length === 1) return commit(base, { op: "insert_after", after_id: after, item: parts[0] });
+      // 临时标识只在这一批内用来指向第一镜。两个正式镜号均在服务端持锁分配。
+      return commit(
+        base,
+        { op: "insert_after", after_id: after, item: { ...parts[0], [shapes[draft.kind].id]: "draft" } },
+        { op: "insert_after", after_id: "draft", item: parts[1] },
+      );
+    }
+    const id = identity(original, draft.kind);
+    if (parts.length > 1) return commit(base, { op: "split", id, parts });
+    const fields = changedFields(draft);
+    if (!Object.keys(fields).length) {
+      discard();
+      return true;
+    }
+    return commit(base, { op: "update", id, fields });
+  }
+  useLeaveGuard({ dirty: !!draft, saving: busy, save, discard });
+
+  const latest = review && draft ? rows(review.script, draft.kind) : [];
+  const focus = draft?.original ? identity(draft.original, draft.kind) : draft?.after;
+  const current = latest.find((item) => identity(item, kind) === focus);
+  const anchor = current ? focus : latest.length ? identity(latest[latest.length - 1], kind) : null;
+  function adopt() {
+    if (!draft || !review) return;
+    const parts =
+      draft.original && current && draft.parts.length === 1 ? [{ ...current, ...changedFields(draft) }] : draft.parts;
+    setDraft({ ...draft, base: review.revision, original: draft.original && current, after: anchor ?? null, parts });
+    setReview(undefined);
+    setNotice("");
+  }
+
+  async function pickSource() {
+    setBusy(true);
+    setNotice("");
+    try {
+      const text = await episodesApi.getSourceContent(project, `episode_${episode}.txt`);
+      // 选段期间列表不可见，保留打开原文时的末镜与修订。
+      setSource({ text, create: (selection) => begin(at(items.length - 1), undefined, selection) });
+    } catch {
+      setNotice(t("script_source_error"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function askAgent() {
+    const assistant = useAssistantStore.getState();
+    if (!location.session) assistant.setIsDraftSession(true);
+    if (!assistant.input) assistant.setInput(t("script_request", { episode }));
+    openFocus({ kind: "session", session_id: location.session ?? "new" });
+  }
+
+  const canEdit = !!meta && (status === "missing" || (status === "ready" && !!revision));
+  return (
+    <div className="min-h-0 flex-1 relative overflow-y-auto px-4 pb-6">
+      <fieldset disabled={busy} className="mx-auto min-w-0 max-w-4xl space-y-4 py-3">
+        {notice && (
+          <p role="alert" className="rounded-lg bg-muted p-3 text-sm wrap-anywhere">
+            {notice}
+          </p>
+        )}
+        {draft ? (
+          <>
+            <div className="sticky top-0 z-sticky flex flex-wrap items-center gap-2 bg-background py-2">
+              <strong className="mr-auto">
+                {draft.original ? identity(draft.original, draft.kind) : t("script_add")} · #{draft.base}
+              </strong>
+              <Button variant="ghost" onClick={discard}>
+                {t("common:cancel")}
+              </Button>
+              <Button onClick={() => void save()}>{t("common:save")}</Button>
+            </div>
+            {review && (
+              <section className="space-y-3 rounded-lg border border-border p-3">
+                <h3>{t("script_current", { number: review.revision })}</h3>
+                {draft.original ? (
+                  <ShotSummary kind={draft.kind} shot={current} />
+                ) : (
+                  latest.map((item) => <ShotSummary key={identity(item, draft.kind)} kind={draft.kind} shot={item} />)
+                )}
+                {(!draft.original || current) && (
+                  <Button variant="outline" onClick={adopt}>
+                    {draft.original ? t("script_adopt") : t("script_reanchor", { id: anchor ?? t("script_start") })}
+                  </Button>
+                )}
+              </section>
+            )}
+            {draft.parts.map((value, i) => (
+              <div key={`${draft.base}-${draft.parts.length}-${i}`} className="border-t border-border pt-4">
+                {draft.parts.length > 1 && <h3 className="mb-3 font-medium">{t("script_part", { number: i + 1 })}</h3>}
+                <ShotForm
+                  kind={draft.kind}
+                  value={value}
+                  patch={(patch) =>
+                    setDraft({ ...draft, parts: draft.parts.map((p, j) => (i === j ? { ...p, ...patch } : p)) })
+                  }
+                  split={
+                    draft.parts.length === 1
+                      ? () => setDraft({ ...draft, parts: splitShot(value, draft.kind) })
+                      : undefined
+                  }
+                />
+              </div>
+            ))}
+          </>
+        ) : history && file ? (
+          <>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setHistory(false);
+                setNotice("");
+              }}
+            >
+              {t("script_back")}
+            </Button>
+            <ScriptHistory file={file} kind={kind} commit={commit} />
+          </>
+        ) : source !== undefined ? (
+          <>
+            <label className="grid gap-2 text-sm">
+              {t("script_select")}
+              <Textarea
+                readOnly
+                className="min-h-64"
+                value={source.text}
+                onSelect={(event) => {
+                  const box = event.currentTarget;
+                  setExcerpt(box.value.slice(box.selectionStart, box.selectionEnd));
+                }}
+              />
+            </label>
+            <Button disabled={!excerpt.trim() || !canEdit} onClick={() => void source.create(excerpt)}>
+              {t("script_from_source")}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSource(undefined);
+                setExcerpt("");
+              }}
+            >
+              {t("common:cancel")}
+            </Button>
+          </>
+        ) : (
+          canEdit && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={() => void begin(at(items.length - 1))}>
+                  <Plus />
+                  {t(items.length ? "script_add" : "script_first")}
+                </Button>
+                {(meta.source_range || (meta.source_origin && meta.source_origin !== "none")) && (
+                  <Button variant="outline" onClick={() => void pickSource()}>
+                    {t("script_from_source")}
+                  </Button>
+                )}
+                <Button variant="outline" onClick={askAgent}>
+                  {t("script_agent")}
+                </Button>
+                {revision && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setHistory(true);
+                      setNotice("");
+                      setRemove(undefined);
+                    }}
+                  >
+                    <History />
+                    {t("script_history")}
+                  </Button>
+                )}
+              </div>
+              {revision &&
+                items.map((shot, i) => {
+                  const id = identity(shot, kind);
+                  return (
+                    <article key={id} className="space-y-2 border-t border-border pt-3">
+                      <button
+                        type="button"
+                        onClick={() => void begin(null, shot)}
+                        className="w-full cursor-pointer rounded-md p-2 text-left hover:bg-muted"
+                      >
+                        <strong className="text-sm tabular-nums">
+                          {id} · {shot.duration_seconds ?? "—"} s
+                        </strong>
+                        <p className="mt-1 whitespace-pre-wrap wrap-anywhere">
+                          {textFor(shot, kind) || t("script_edit")}
+                        </p>
+                      </button>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Button size="sm" variant="outline" onClick={() => void begin(id)}>
+                          <Plus />
+                          {t("script_after")}
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t("script_up")}
+                          disabled={!i}
+                          onClick={() => void commit(revision, { op: "move_after", id, after_id: at(i - 2) })}
+                        >
+                          <ArrowUp />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t("script_down")}
+                          disabled={i === items.length - 1}
+                          onClick={() => void commit(revision, { op: "move_after", id, after_id: at(i + 1) })}
+                        >
+                          <ArrowDown />
+                        </Button>
+                        {remove?.id === id ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => void commit(remove.base, { op: "remove", id })}
+                            >
+                              {t("script_delete", { id })}
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setRemove(undefined)}>
+                              {t("common:cancel")}
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={t("script_delete", { id })}
+                            onClick={() => setRemove({ base: revision, id })}
+                          >
+                            <Trash2 />
+                          </Button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+            </>
+          )
+        )}
+      </fieldset>
+    </div>
+  );
+}

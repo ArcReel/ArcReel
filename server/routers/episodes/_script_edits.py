@@ -1,7 +1,7 @@
 """HTTP compatibility adapters for the shared episode-script edit command."""
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -10,62 +10,26 @@ from lib.script.script_batch_edit import (
     ScriptBatchEditCommand,
     ScriptBatchEditor,
     ScriptBatchEditResult,
-    script_revision,
 )
-
-_SPEECH_PROBLEM_CODES = frozenset({"mixed_speech", "needs_replan", "parse_failed", "empty_speaker"})
-
-
-class ScriptEditExecutor(Protocol):
-    def execute(self, project_name: str, command: ScriptBatchEditCommand) -> ScriptBatchEditResult:
-        raise NotImplementedError
 
 
 def script_batch_status(result: ScriptBatchEditResult) -> int:
     if result.success:
         return 200
     code = result.problems[0].code
-    if code == "revision_conflict" or code in _SPEECH_PROBLEM_CODES:
+    if code == "revision_conflict":
         return 409
     if code == "commit_failed":
         return 500
     return 422
 
 
-def execute_current_script_edit(
-    manager: ProjectManager,
-    project_name: str,
-    script_file: str,
-    operations: Sequence[Mapping[str, Any]],
-    *,
-    editor: ScriptEditExecutor | None = None,
-    current_script: Mapping[str, Any] | None = None,
-) -> ScriptBatchEditResult:
-    """Adapt an unversioned legacy request to one revisioned command.
-
-    The revision is only a compatibility snapshot. The editor still compares it inside
-    the project lock, so a concurrent writer is rejected instead of being overwritten.
-    Callers that derived the operations from a script they already loaded pass it as
-    ``current_script`` so the revision covers that same snapshot.
-    """
-
-    current = manager.load_script(project_name, script_file) if current_script is None else current_script
-    command = ScriptBatchEditCommand.model_validate(
-        {
-            "script": script_file,
-            "expected_revision": script_revision(current),
-            "operations": list(operations),
-        }
-    )
-    return (editor or ScriptBatchEditor(manager)).execute(project_name, command)
-
-
-def execute_current_episode_edit(
+def execute_episode_edit(
     manager: ProjectManager,
     project_name: str,
     episode: int,
     script_file: str,
-    current_script: Mapping[str, Any],
+    base_revision: int,
     operations: Sequence[Mapping[str, Any]],
 ) -> ScriptBatchEditResult:
     """Adapt an episode-scoped legacy request while retaining binding TOCTOU checks."""
@@ -74,7 +38,7 @@ def execute_current_episode_edit(
         {
             "episode": episode,
             "expected_script_file": script_file,
-            "expected_revision": script_revision(current_script),
+            "expected_revision": base_revision,
             "operations": list(operations),
         }
     )
@@ -98,8 +62,7 @@ def require_script_edit_result(
 
 
 __all__ = [
-    "execute_current_episode_edit",
-    "execute_current_script_edit",
+    "execute_episode_edit",
     "require_script_edit_result",
     "script_batch_status",
 ]

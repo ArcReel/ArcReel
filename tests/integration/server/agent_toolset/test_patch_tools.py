@@ -22,6 +22,7 @@ from server.services.episodes.script_editing import ScriptPatchResult
 from server.services.project.project_events import ProjectEventService
 from server.services.runtime import CallerContext, ToolOutcome
 from tests.integration.server.agent_tool_support import ToolHarness, allow_once, run_declared_tool, session_mcp_client
+from tests.integration.server.routers.projects_router_support import build_projects_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -168,14 +169,97 @@ async def test_reference_edit_broadcasts_committed_shot_and_caller(ref_ctx, call
         await events.shutdown()
 
 
+@pytest.mark.parametrize("web_first", [True, False])
+async def test_concurrent_writers_share_shot_and_anchor_conflicts(ctx, monkeypatch, web_first):
+    root = "/api/v1/projects/demo"
+    filename = "episode_1.json"
+    with build_projects_client(monkeypatch, ctx.pm) as web:
+        async with session_mcp_client(
+            project_name="demo", data_root=ctx.data_root, permissions=SessionPermissions(prompt=allow_once)
+        ) as agent:
+
+            async def call(name, arguments):
+                response = await agent.call_tool(name, {"script": filename, **arguments})
+                return json.loads([c.text for c in response.content if isinstance(c, types.TextContent)][-1])
+
+            async def write(first, base, operations):
+                if first == web_first:
+                    response = web.post(
+                        f"{root}/script-edits",
+                        json={
+                            "script": filename,
+                            "expected_revision": base,
+                            "operations": operations,
+                        },
+                    )
+                    assert response.status_code in (200, 409), response.text
+                    return response.json()
+                return (await call("patch_episode_script", {"base_revision": base, "operations": operations}))[
+                    "script_patch"
+                ]
+
+            def read():
+                return web.get(f"{root}/scripts/{filename}").json()
+
+            base = read()["revision"]
+            assert (await call("get_episode_script", {}))["episode_script"]["revision"] == base
+            a = _updates({"E1S01": {"novel_text": "甲"}})
+            b = _updates({"E1S02": {"novel_text": "乙"}})
+            first = await write(True, base, a)
+            second = await write(False, base, b)
+            assert first["success"]
+            assert second["success"]
+            assert [row["novel_text"] for row in read()["script"]["segments"]] == ["甲", "乙"]
+            latest = await write(True, second["revision"], _updates({"E1S01": {"novel_text": "原文"}}))
+            before = read()
+            for stale, operations in [
+                (base, a),
+                (second["revision"], _updates({"E1S02": {"novel_text": "不可落盘"}}) + a),
+            ]:
+                result = await write(False, stale, operations)
+                assert not result["success"]
+                assert result["problems"][0]["code"] == "revision_conflict"
+                assert result["revision"] == latest["revision"]
+                assert result["changes"][-1]["changed_ids"] == ["E1S01"]
+                assert read() == before
+            undo = [{"op": "undo", "revision": second["revision"]}]
+            undone = await write(False, second["revision"], undo)
+            assert undone["success"]
+            assert read()["script"]["segments"][0]["novel_text"] == "原文"
+            assert read()["script"]["segments"][1]["novel_text"] != "乙"
+            restore = [{"op": "restore", "revision": second["revision"]}]
+            assert not (await write(True, latest["revision"], restore))["success"]
+            restored = await write(True, undone["revision"], restore)
+            assert restored["revision"] > undone["revision"]
+            assert [row["novel_text"] for row in read()["script"]["segments"]] == ["甲", "乙"]
+            history = (await call("get_episode_script", {"history": True}))["episode_script"]["history"]
+            assert next(row for row in history if row["number"] == second["revision"])["was_restored"]
+            assert {row["author"]["kind"] for row in history[-2:]} == {"creator", "arcreel_agent"}
+            for anchor in ["E1S02", None]:
+                insert = [{"op": "insert", "item": _segment("ignored"), **({"after_id": anchor} if anchor else {})}]
+                base = read()["revision"]
+                assert (await write(True, base, insert))["success"]
+                assert not (await write(False, base, insert))["success"]
+            assert [row["segment_id"] for row in read()["script"]["segments"]] == ["E1S04", "E1S01", "E1S02", "E1S03"]
+            base = read()["revision"]
+            move = [{"op": "move", "id": "E1S04", "after_id": "E1S02"}]
+            assert (await write(False, base, move))["success"]
+            for stale in [
+                [{"op": "remove", "id": "E1S04"}],
+                [{"op": "move", "id": "E1S01", "after_id": "E1S04"}],
+                [{"op": "insert", "after_id": "E1S02", "item": _segment("ignored")}],
+            ]:
+                assert not (await write(True, base, stale))["success"]
+            assert [s["segment_id"] for s in read()["script"]["segments"]] == ["E1S01", "E1S02", "E1S04", "E1S03"]
+
+
 class TestPatchEpisodeScript:
-    @pytest.mark.parametrize("spelling", ["prefixed", "bare"])
-    async def test_four_operation_union_commits_as_one_batch(self, ctx: ToolHarness, spelling: str) -> None:
+    async def test_four_operation_union_commits_as_one_batch(self, ctx: ToolHarness) -> None:
         """内嵌信封：摘要在前，其后的 JSON 就是结构化结果，重新生成提示与 mention 警告同时出现在两处。"""
         revision = script_revision(_load(ctx))
         arguments = {
             "script": "episode_1.json",
-            "base_revision": revision.removeprefix("sha256-v1:") if spelling == "bare" else revision,
+            "base_revision": revision,
             "operations": [
                 {"op": "update", "id": "E1S01", "fields": {"image_prompt": "@[无名路人]回头"}},
                 {"op": "insert", "after_id": "E1S01", "item": _segment("ignored")},
@@ -213,9 +297,11 @@ class TestPatchEpisodeScript:
         assert _load(ctx)["segments"][0]["image_prompt"] == "场景描述"
 
     async def test_invalid_value_rolls_back_whole_batch(self, ctx: ToolHarness) -> None:
-        """某条把合法剧本改非法（duration 越界）→ 写盘统一入口挡下，整批不落盘。"""
+        """某条把合法剧本改非法（duration 非数字）→ 写盘统一入口挡下，整批不落盘。"""
         _rejected(
-            await _patch(ctx, _updates({"E1S01": {"duration_seconds": 999}, "E1S02": {"image_prompt": "本应回滚"}}))
+            await _patch(
+                ctx, _updates({"E1S01": {"duration_seconds": "unknown"}, "E1S02": {"image_prompt": "本应回滚"}})
+            )
         )
         saved = _load(ctx)["segments"]
         assert saved[0]["duration_seconds"] == 4
