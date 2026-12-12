@@ -605,7 +605,7 @@ class UsageRepository(BaseRepository):
         calls: list[AgentModelCall],
         billing_mode: str = "metered",
     ) -> list[int]:
-        """Agent 会话的一轮：每个模型写一条终态行，返回各行 id（docs/adr/0100）。
+        """Agent 会话的一轮：每个模型写一条终态行，返回各行 id（ADR 0016）。
 
         ``billing_mode="subscription"`` 时不计入现金成本（``cost_amount=NULL``），
         将目录推算参考值单独落入 ``api_equivalent_cost``，与按量付费现金总额物理隔离。

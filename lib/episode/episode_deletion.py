@@ -1,4 +1,4 @@
-"""删除一集：移进项目回收站，按删除内容确认（ADR 0096、ADR 0107）。
+"""删除一集：移进项目回收站，按删除内容确认（ADR 0004、ADR 0024）。
 
 删除前先预览这一集要删除的内容（:class:`EpisodeDeletionImpact`），服务端成文确认文本
 （:func:`render_episode_deletion_text`），Web 确认框只呈现这份文本。创作者确认后带上预览的 ``revision`` 重新调用；

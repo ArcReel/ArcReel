@@ -99,7 +99,7 @@ _IMAGE_CAPABILITY_BY_OVERRIDE_KEY: dict[str, ImageCapability] = {
 
 
 def _comfyui_override_keys(media_type: str) -> frozenset[str]:
-    """ComfyUI 端点上接受的覆盖维度：只有视频行的可选时长（docs/adr/0104）。"""
+    """ComfyUI 端点上接受的覆盖维度：只有视频行的可选时长（ADR 0015）。"""
     return COMFYUI_VIDEO_OVERRIDE_KEYS if media_type == "video" else frozenset()
 
 
@@ -191,10 +191,10 @@ class ModelInput(BaseModel):
         """返回适合写入数据库的字典。
 
         价格不在模型行上：模型按所对应条目的价目表计价。可选时长与最大输出 token 只以能力覆盖
-        的形式保存，保存时不预填：预设只用于新建模型条目时预填与运行时回落（``docs/adr/0099``）。
+        的形式保存，保存时不预填：预设只用于新建模型条目时预填与运行时回落。
 
         ComfyUI 视频端点的可选时长默认只含 workflow 的原生时长，用户增删后的档位存为 ``durations`` 覆盖
-        （``docs/adr/0081``、``0104``）：与端点推导的档位相同时不存；端点驱动不了时长（档位为空集）时一律不存，
+        （ADR 0014、ADR 0015）：与端点推导的档位相同时不存；端点驱动不了时长（档位为空集）时一律不存，
         这一维由 workflow 固定。
 
         媒体类型读调用方已解析好的 spec：``ce-`` 端点的媒体类型写在它那份定义里，键前缀推不出来。
@@ -809,7 +809,7 @@ def _check_model_path_overrides(
 
 
 def _drop_rebound_path_overrides(m: ModelInput, stored: CustomProviderModel | None) -> ModelInput:
-    """更换调用端点时丢弃原有路径覆盖（docs/adr/0067）。
+    """更换调用端点时丢弃原有路径覆盖（ADR 0014）。
 
     整表 PUT 会把原有覆盖原样回传：换了端点的行，与库里同名同值的条目即原有覆盖，丢弃；换端点后
     新填的条目保留，交给 :func:`_check_model_path_overrides` 按新端点校验。
@@ -860,7 +860,7 @@ def _check_protocol_constraints(
 ) -> None:
     """ComfyUI 协议特有的两条写入约束：端点挂接双向配对，能力覆盖关闭。
 
-    挂接配对是双向的（``docs/adr/0081``）：ComfyUI 端点的运行时只对 ComfyUI 服务有意义，声明式
+    挂接配对是双向的（ADR 0014）：ComfyUI 端点的运行时只对 ComfyUI 服务有意义，声明式
     端点对 ComfyUI 服务同样无意义。错挂在保存期毫无征兆，要等发起生成才在传输层露出来，故两个
     方向都在写入侧拒。判定本身在 :func:`endpoint_attachment_holds`，此处只负责挑出违规的那个方向。
 
@@ -1132,7 +1132,7 @@ async def add_custom_model(
 ) -> CustomProviderModel:
     """向自定义供应商添加一个模型，不提交事务；返回新的模型行。
 
-    没给调用端点时按 docs/adr/0099 推断：有条目绑定或名字对应上条目的，在条目的媒体类型内选（两栖模型按
+    没给调用端点时按媒体类型推断：有条目绑定或名字对应上条目的，在条目的媒体类型内选（两栖模型按
     ``media_type`` 取条目）；都没有时，``media_type`` 给了就在这个媒体类型内选，否则按名字一并推断。ComfyUI 供应商取已导入的 ComfyUI 端点。
     这个媒体类型还没有默认模型时，新模型成为默认。校验规则与整表保存相同。
     """

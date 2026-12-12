@@ -626,7 +626,7 @@ class RecommendationChangesResponse(BaseModel):
 async def get_recommendation_changes(
     session: AsyncSession = Depends(get_async_session),
 ) -> RecommendationChangesResponse:
-    """内置供应商的推荐模型与已知推荐不同的地方：只提示，改不改由用户决定（docs/adr/0103）。"""
+    """内置供应商的推荐模型与已知推荐不同的地方：只提示，改不改由用户决定（ADR 0013）。"""
     changes = await recommended_models.recommendation_changes(session)
     return RecommendationChangesResponse(
         changes=[

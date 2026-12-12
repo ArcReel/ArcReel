@@ -1,10 +1,10 @@
 # 素材长期对象存储的增量范围
 
-日期：2026-11-01。背景：#2249 设计讨论。以下是基于 [`3dffb865`](https://github.com/ArcReel/ArcReel/tree/3dffb86572cf2a27d6fc984a938c1edf28e6049d) 的实施前源码评估。调研未运行测试，也未接触真实存储。正式对象如何提交、保留和归档，见 [ADR 0116](../adr/0116-remote-content-versions-saved-by-formal-commit-with-object-references.md)、[ADR 0118](../adr/0118-formal-objects-retained-by-holder-references-and-collected-in-one-place.md) 和 [ADR 0119](../adr/0119-archives-carry-content-not-storage-locators.md)。
+日期：2026-11-01。背景：#2249 设计讨论。以下是基于 [`3dffb865`](https://github.com/ArcReel/ArcReel/tree/3dffb86572cf2a27d6fc984a938c1edf28e6049d) 的实施前源码评估。调研未运行测试，也未接触真实存储。正式对象如何提交、保留和归档，见 [ADR 0021](../adr/0021-material-retention.md)、[ADR 0023](../adr/0023-portable-projects.md)。
 
 ## 评估前提
 
-本文评估用户自有对象存储上传中转之外，新增图片内容版本采用远端主存储的增量工作；旧媒体不批量搬迁，音视频、项目文本、数据库与 Agent 工作目录不纳入这次评估。长期存储指远端承担持久保存、本地完整副本可以清理，不能仅增加云端镜像。领域决策见 [ADR 0108](../adr/0108-material-storage-independent-of-provider-registration.md)，交付范围与验收要求以 [Spec #3559](https://github.com/ArcReel/ArcReel/issues/3559) 及其子任务为准。
+本文评估用户自有对象存储上传中转之外，新增图片内容版本采用远端主存储的增量工作；旧媒体不批量搬迁，音视频、项目文本、数据库与 Agent 工作目录不纳入这次评估。长期存储指远端承担持久保存、本地完整副本可以清理，不能仅增加云端镜像。领域决策见 [ADR 0021](../adr/0021-material-retention.md)，交付范围与验收要求以 [Spec #3559](https://github.com/ArcReel/ArcReel/issues/3559) 及其子任务为准。
 
 ## 判断
 

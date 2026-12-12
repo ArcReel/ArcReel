@@ -41,7 +41,7 @@ class Asset(GlobalImageColumns, TimestampMixin, Base):
 
 
 class AssetDerivative(GlobalImageColumns, TimestampMixin, Base):
-    """全局资产库里挂在一条角色资产下的衍生（见 ``docs/adr/0072``）。
+    """全局资产库里挂在一条角色资产下的衍生（见 ADR 0006）。
 
     衍生随本体资产整套进出资产库：``from-project`` 把角色条目里的衍生表连同资产图一起
     写进本表，``apply-to-project`` 再把它们写回目标项目的角色条目并落盘。名字只在所属

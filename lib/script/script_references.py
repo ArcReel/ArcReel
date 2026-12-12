@@ -73,7 +73,7 @@ def iter_reference_sites(
     存在的键 / 下标，不增删元素，故遍历期间就地改写是安全的。
 
     ``with_speaker`` 控制 ``speaker`` 字段是否算落点：它只承载角色本体名（衍生共享本体的
-    声音，见 ``docs/adr/0072``），改场景 / 道具 / 商品名时不该扫它。
+    声音，见 ADR 0006），改场景 / 道具 / 商品名时不该扫它。
     """
     if isinstance(payload, dict):
         for key, value in payload.items():
@@ -146,7 +146,7 @@ def iter_reference_lists(payload: object, list_fields: frozenset[str]) -> Iterat
 def annotate_derivative_references(project: object, payloads: Iterable[object]) -> dict[str, Any]:
     """返回给每个衍生条目补上 ``referenced`` 的项目载荷副本：脚本里有没有写 ``本体名/衍生名``。
 
-    读时计算、不落盘：衍生表的落盘字段只有 ``description`` 与资产图路径（见 ``docs/adr/0072``），
+    读时计算、不落盘：衍生表的落盘字段只有 ``description`` 与资产图路径，
     本字段只随读取接口返回，供浮层呈现「这套外观用上了没有」。故不就地改写入参——写盘路径与
     读取路径共用同一份载荷时，就地改写会把这个派生字段带进 project.json。
 

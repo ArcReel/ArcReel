@@ -1,6 +1,6 @@
 """调用通道的 HTTP transport 注入接缝。
 
-路径覆盖（``docs/adr/0067``）在 HTTP transport 层改写调用端点发出的请求。调用通道构造时可以接收一个
+路径覆盖（ADR 0014）在 HTTP transport 层改写调用端点发出的请求。调用通道构造时可以接收一个
 :class:`TransportLayer`，叠在它原本使用的 httpx2 客户端之上：请求先经过注入层，再交给原客户端发出，
 原客户端上的出站目的地校验（request event hook）与环境代理因此作用于改写后的请求。不注入时原客户端原样使用。
 """

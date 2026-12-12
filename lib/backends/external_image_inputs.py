@@ -1,4 +1,4 @@
-"""内置与声明式调用通道共享的外部图片 URL 输入准备与租约编排（见 ``docs/adr/0131``）。
+"""内置与声明式调用通道共享的外部图片 URL 输入准备与租约编排（见 ADR 0028）。
 
 位于 ``lib.backends`` 层，供所有内置图片/视频调用通道与 ``lib.custom_provider`` 共用；
 通过 :func:`install_external_image_supply_adapter` 与 ``lib.material`` 解耦，满足

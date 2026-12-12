@@ -8,7 +8,7 @@ from lib.db.base import Base, TimestampMixin
 
 
 class BuiltinProviderModelState(TimestampMixin, Base):
-    """内置供应商名下一个供应商模型的本地状态（docs/adr/0099）。
+    """内置供应商名下一个供应商模型的本地状态（ADR 0013）。
 
     一行是两种之一：
 

@@ -51,7 +51,7 @@
 
 ## 对 ArcReel 的可选最小方案
 
-以下是调研阶段对比的方案。ArcReel 的交付范围见 [Spec #3559](https://github.com/ArcReel/ArcReel/issues/3559)，独立建模的理由见 [ADR 0108](../adr/0108-material-storage-independent-of-provider-registration.md)，中转实现见 [relay.py](../../lib/object_storage/relay.py)。
+以下是调研阶段对比的方案。ArcReel 的交付范围见 [Spec #3559](https://github.com/ArcReel/ArcReel/issues/3559)，独立建模的理由见 [ADR 0022](../adr/0022-provider-asset-scope.md)，中转实现见 [relay.py](../../lib/object_storage/relay.py)。
 
 | 选项 | 最小链路 | 需要作出的决定 |
 |---|---|---|

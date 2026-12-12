@@ -1,6 +1,6 @@
 # arcreel-market-core
 
-ArcReel 的市场源工具与端点定义校验器。ArcReel 应用、市场源仓库的 CI 与官方服务共用同一套实现，确保同一份定义在三处得到完全一致的判定。关于市场源及端点定义的架构取舍，见 [ADR 0078](../../docs/adr/0078-market-multi-source-github-repos-zero-server.md) 和 [ADR 0067](../../docs/adr/0067-custom-endpoint-declarative-definition.md)。
+ArcReel 的市场源工具与端点定义校验器。ArcReel 应用、市场源仓库的 CI 与官方服务共用同一套实现，确保同一份定义在三处得到完全一致的判定。关于市场源及端点定义的架构取舍，见 [ADR 0026](../../docs/adr/0026-market-distribution.md)、[ADR 0014](../../docs/adr/0014-portable-endpoint-definitions.md)。
 
 ## 与 `arcreel-market` 的关系
 

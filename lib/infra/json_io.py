@@ -56,7 +56,7 @@ def atomic_write_json(path: Path, data: Any) -> None:
     """同目录 tempfile + os.replace 原子写入 JSON。
 
     替换前 fsync 临时文件：否则断电时目标可能被换成尚未落盘的空文件或半截文件，
-    项目文件、剧本与版本记录读不出会拒绝整个项目（``docs/adr/0098``）。
+    项目文件、剧本与版本记录读不出会拒绝整个项目。
     """
     tmp_path: Path | None = None
     try:

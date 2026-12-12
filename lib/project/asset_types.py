@@ -38,7 +38,7 @@ class AssetSpec:
     ``supports_derivatives`` 是可选能力维度：开启后该类型的每个条目在 ``DERIVATIVES_FIELD``
     下持有一张衍生表（衍生名 → ``{description, <sheet_field>}``），衍生共享本体的名字与
     身份，只在所属条目内唯一，引用写作 ``本体名/衍生名``。机制按资产类型通用建模，当前
-    只有 character 开启（见 ``docs/adr/0072``）；未开启的类型条目里不出现该字段。
+    只有 character 开启（见 ADR 0006）；未开启的类型条目里不出现该字段。
 
     ``label_zh`` 服务 logger 与 agent 侧字符串（两者按 i18n 规范豁免翻译）；
     面向用户的资产类型显示名走 ``lib/i18n`` 的 ``asset_type_*`` key，不复用此字段。

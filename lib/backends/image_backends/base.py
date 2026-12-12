@@ -116,7 +116,7 @@ ImageUsageEstimator = Callable[[ImageRequestFacts], Usage]
 class ImageGenerationResult:
     """通用图片生成结果。
 
-    ``usage`` 是调用通道按用量契约上报的这次请求的计量项与选择维度（docs/adr/0100）：选择维度取自真正发给供应商
+    ``usage`` 是调用通道按用量契约上报的这次请求的计量项与选择维度（ADR 0016）：选择维度取自真正发给供应商
     的请求字段，计量项只报实际发生的。内置调用通道都上报；自定义供应商的包装层在被包装的通道不报时按通用口径补上（见 :mod:`lib.custom_provider.metering`）。
     """
 

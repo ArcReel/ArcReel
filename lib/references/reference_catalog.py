@@ -2,7 +2,7 @@
 
 正文的引用语法 ``@[名称]``（见 :mod:`lib.script.reference_video.text_parser`）与分镜路线的
 ``characters_in_*`` / ``scenes`` / ``props`` / ``products_in_shot`` 字段写的都是「已登记的
-引用名」——资产名，或角色的 ``本体名/衍生名``（见 ``docs/adr/0072``）。数据校验、草稿校验、
+引用名」——资产名，或角色的 ``本体名/衍生名``（见 ADR 0006）。数据校验、草稿校验、
 正文引用归属与参考图投影都要回答同一组问题——这个名字登记了吗、它归属哪一类资产、承载它的
 资产条目是哪一条。
 
@@ -99,7 +99,7 @@ class ReferenceCatalog:
     def _type_entries(asset_type: str, bucket: Mapping[str, Any]) -> dict[str, ReferenceCatalogEntry]:
         """该类型的全部可引用名：资产表条目名，加上开启衍生能力时的 ``本体名/衍生名``。
 
-        「引用命名空间 = 资产名 ∪ 角色名/衍生名」只在这里成立一次（见 ``docs/adr/0072``）：
+        「引用命名空间 = 资产名 ∪ 角色名/衍生名」只在这里成立一次（见 ADR 0006）：
         数据校验、草稿校验、正文引用归属与参考图投影都从目录取名字，没有第二处需要知道
         衍生也能被引用。
         """

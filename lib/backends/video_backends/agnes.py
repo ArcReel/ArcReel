@@ -299,7 +299,7 @@ class AgnesVideoBackend(
             return await self._poll_and_build(client, task_id, request, is_resume=False)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 Agnes task：仅轮询 + 下载，不重新提交（ADR 0007）。"""
+        """接续已 submit 的 Agnes task：仅轮询 + 下载，不重新提交（ADR 0011）。"""
         async with artifact_http_client(timeout=self._http_timeout) as client:
             return await self._poll_and_build(client, job_id, request, is_resume=True)
 

@@ -1,4 +1,4 @@
-"""生成任务的调用通道与执行事实（ADR 0086）。"""
+"""生成任务的调用通道与执行事实（ADR 0015）。"""
 
 import asyncio
 import contextlib
@@ -160,7 +160,7 @@ async def _audio_backend_for_target(target: AudioTarget):
 
 @dataclass(frozen=True)
 class ImageLaneRequest:
-    """声明当前任务需要 image lane。``generation_type`` 决定 t2i / i2i 默认槽（``docs/adr/0054``）。"""
+    """声明当前任务需要 image lane。``generation_type`` 决定 t2i / i2i 默认槽（ADR 0015）。"""
 
     generation_type: Literal["t2i", "i2i"] = "t2i"
     references: tuple[ReferenceImageSlot, ...] = ()
@@ -170,12 +170,12 @@ class ImageLaneRequest:
 class VideoLaneRequest:
     """声明当前任务需要 video lane。
 
-    ``generation_type`` 决定 i2v / r2v 任务类型桶（``docs/adr/0054``）：图生视频 / 宫格 → i2v；
+    ``generation_type`` 决定 i2v / r2v 任务类型桶（ADR 0015）：图生视频 / 宫格 → i2v；
     参考生视频按视频单元解析后的实际参考图分流——有参考图 → r2v，无参考图的视频单元降级
     → i2v（由 executor 判定后声明，见 ``lib.script.reference_video.units``）。两字段均为 None 时
     不定桶，走三级解析且不过能力闸，供按 payload 排空、不承诺能力的路径使用。
 
-    ``route`` 声明时 lane 附带该路线的执行侧视频请求事实（``docs/adr/0086``），能力只经它读取；
+    ``route`` 声明时 lane 附带该路线的执行侧视频请求事实（ADR 0015），能力只经它读取；
     未显式定桶时按项目生成模式定桶解析身份与求值。不声明路线的 lane（续跑按检查点排空）不求值能力。
 
     """

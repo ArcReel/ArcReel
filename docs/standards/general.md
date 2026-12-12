@@ -17,7 +17,7 @@ paths:
 
 改动创作类型、生成模式、供应商/媒体能力、部署、备份、迁移或公开接口时，同 PR 更新中英文用户文档（见[随改动同步多语文档](../agents/domain.md#随改动同步多语文档)）及外部接入文档（[安装指南](../../public/agent-installation-guide.md)）。
 
-改动项目级创作能力时，同步核对 [Agent 工具契约](../adr/0087-agent-toolset-single-declaration.md)、[待处理清单与准入](../adr/0091-admission-belongs-to-ai-actions-not-pipeline-position.md)和创作技能。工具与 Web 复用同一服务，按业务意图组织并声明[风险类别](../adr/0139-tool-risk-and-engine-authorization.md)。技能只写创作方法和判断标准。
+改动项目级创作能力时，同步核对 [Agent 工具契约](../adr/0027-agent-host-trust.md)、[待处理清单与准入](../adr/0009-action-admission.md)和创作技能。工具与 Web 复用同一服务，按业务意图组织并声明[风险类别](../adr/0019-tool-risk-and-authorization.md)。技能只写创作方法和判断标准。
 
 ### 单一事实源：能力口径、共享契约与上下文默认值同步全部读写点
 

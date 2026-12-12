@@ -31,7 +31,7 @@ class ModelNotInCatalogError(ValueError):
 
 
 class ModelNotSelectedError(ModelNotInCatalogError):
-    """项目的模型字段只写了内置供应商、没有选定模型（v19→v20 迁移补全不了的旧值，docs/adr/0099）。
+    """项目的模型字段只写了内置供应商、没有选定模型（v19→v20 迁移补全不了的旧值）。
 
     不按推荐补模型，也不回退到别的设置去生成和计费；用户在项目设置里重新选择模型后即可继续。
     """
@@ -44,7 +44,7 @@ class ModelNotSelectedError(ModelNotInCatalogError):
 
 
 class ModelDiscontinuedError(ModelNotInCatalogError):
-    """引用的模型已下线（docs/adr/0103）：报错带上下线日期与推荐替代模型，引用同样原样保留、由用户重新选择。
+    """引用的模型已下线（ADR 0013）：报错带上下线日期与推荐替代模型，引用同样原样保留、由用户重新选择。
 
     是 :class:`ModelNotInCatalogError` 的子类，凡是按「请重新选择模型」处理清单外引用的地方都照旧接得住。
     ``shutdown_date`` 是 ISO 日期，``successor`` 是「模型厂商/官方模型名」；没有登记时不出现在 ``params`` 里，

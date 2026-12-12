@@ -9,7 +9,7 @@ from lib.db.base import Base, TimestampMixin
 
 
 class CatalogOfficialSync(TimestampMixin, Base):
-    """官方同步的状态，只有一行（docs/adr/0103）。
+    """官方同步的状态，只有一行（ADR 0013）。
 
     ``catalog`` 是最近一次应用的数据文件（目录数据格式的 JSON），已补上上游删除、本地保留最后一个版本的条目；
     抓取时已核对清单文件里的哈希，读入时只过实例侧解析。从未成功取回数据时 ``dataset_version`` 与 ``catalog``

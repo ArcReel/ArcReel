@@ -1,4 +1,4 @@
-"""Agent 会话的用量计量：按请求取用量，按轮差分 ``model_usage`` 补齐流中看不到的调用（docs/adr/0100）。
+"""Agent 会话的用量计量：按请求取用量，按轮差分 ``model_usage`` 补齐流中看不到的调用（ADR 0016）。
 
 - 流内请求：用量取自 ``AssistantMessage.usage``，按 ``message_id`` 去重（部分消息流下同一请求会出现多帧，
   同一项取各帧的最大值），子智能体的请求（带 ``parent_tool_use_id``）一并计入。usage 一律按 Anthropic 口径解读：
@@ -8,7 +8,7 @@
 - 差分基线按会话维护：新会话从零开始；恢复会话时以恢复后第一条结果为起点，这一轮不计差额；会话重置时清零；
   某个模型的累计值回落时，把本轮值当作这个模型的单轮值。
 
-``model_usage`` 的键与 ``AssistantMessage.model`` 按同一模型条目（docs/adr/0099）或归一化后的名字视为同一模型，
+``model_usage`` 的键与 ``AssistantMessage.model`` 按同一模型条目（ADR 0013）或归一化后的名字视为同一模型，
 记录取流内请求的模型名，只有差额时取 ``model_usage`` 的键。
 """
 

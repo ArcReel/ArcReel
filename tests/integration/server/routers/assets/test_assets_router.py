@@ -440,7 +440,7 @@ class TestApplyToProject:
 
 
 class TestDerivativesThroughTheLibrary:
-    """角色的衍生随本体整套进出全局资产库（见 ``docs/adr/0072``）。"""
+    """角色的衍生随本体整套进出全局资产库。"""
 
     @staticmethod
     def _seed_character_with_derivatives(pm, project: str, owner: str, derivatives: dict[str, tuple[str, bytes]]):

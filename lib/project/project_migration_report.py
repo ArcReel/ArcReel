@@ -1,6 +1,6 @@
 """Persistent report of what a project's last migration changed and lost.
 
-The report holds two groups the user is told about once (ADR 0098): what the
+The report holds two groups the user is told about once (ADR 0025): what the
 migration adjusted (a legacy shape normalized with the other copy kept as a
 backup, a placeholder added, a structural defect repaired) and what it could not
 carry over (files that cannot be read, legacy narration audio whose basis cannot
@@ -301,7 +301,7 @@ def write_migration_report(project_dir: Path, report: MigrationReport) -> None:
     """Persist the report, replacing any earlier one. Raises when it cannot be written.
 
     「未能带入」只收读不出的文件与没有合成设置记录的旧版旁白音频（``category`` 非空）；依据算不出
-    的跳过与需要重新规划的条目的产物在这里统一去掉（ADR 0098）。迁移链与归档导入的报告都经过
+    的跳过与需要重新规划的条目的产物在这里统一去掉。迁移链与归档导入的报告都经过
     这里，不靠各条跳过路径各自记得。
     """
 

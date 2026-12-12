@@ -15,7 +15,7 @@ paths:
 
 ### 供应商返回之后的落账段不可中断
 
-线程写盘与取消边界按 `lib/infra/async_thread.py` 两档划分（取消来源见[取消与中断的来源](../../website/docs/dev/architecture.md#cancellation-sources)与 [ADR 0006](../adr/0006-cancel-only-queued-tasks.md)）：
+线程写盘与取消边界按 `lib/infra/async_thread.py` 两档划分（取消来源见[取消与中断的来源](../../website/docs/dev/architecture.md#cancellation-sources)与 [ADR 0011](../adr/0011-generation-recovery.md)）：
 
 - **常规写盘用 `run_sync_transaction`**：线程内写入、替换、删除正式文件，或创建需调用方清理的临时产物时，使用 `run_sync_transaction`（临时产物创建即登记进调用方列表并在 `finally` 回收）；只读或可丢弃中间结果才用裸 `asyncio.to_thread`。
 - **供应商返回后用 `run_noninterruptible_sync`**：自供应商返回或产物提交起至执行器返回前，置于 `asyncio.timeout` / `asyncio.wait_for` 之外并改用 `run_noninterruptible_sync`：内存已有响应字节的解码、写盘与转码全程不可中断（图片复用 `save_image_from_response_item`）；`stream_to_file` 分片下载保持 `run_sync_transaction` 并受墙钟预算约束，`.part` 原子改名及后续转码用 `run_noninterruptible_sync`；若对执行中任务 `cancel()`，以 `run_noninterruptible_async` 包住结算与提交，不用裸 `asyncio.shield`。
@@ -37,7 +37,7 @@ paths:
 
 ### 项目回收站与跨存储删除/恢复的原子性与完整性
 
-项目内删除经项目回收站，恢复只新增不覆盖（[ADR 0107](../adr/0107-deletion-goes-to-trash-restore-only-adds.md)）：
+项目内删除经项目回收站，恢复只新增不覆盖（[ADR 0024](../adr/0024-additive-trash-restore.md)）：
 
 - 在 `layout.projects_dir` 校验重名、分配或改名落位的所有运行期入口共用 `project_names_lock`。
 - 对象存在于结构文件即建删除记录（带齐恢复元数据），仅移走对象独占文件（排除其他现存对象引用），移入后仅用 `rmdir` 删空目录、不对原目录 `rmtree`（全部写入方共持同锁时除外）。

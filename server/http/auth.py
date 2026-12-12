@@ -8,7 +8,7 @@
 浏览器原生请求（``<img>`` / ``<video>`` src 与原生下载导航）带不了该 header：
 - 导出下载端点使用短时效下载 token（``purpose=download``）作为 query param 唯一认证方式
 - 静态媒体文件不要求认证
-SSE 由前端以 fetch 带 header 消费，与普通受保护端点走同一依赖（见 ``docs/adr/0071``）。
+SSE 由前端以 fetch 带 header 消费，与普通受保护端点走同一依赖（见 ADR 0028）。
 """
 
 import contextlib

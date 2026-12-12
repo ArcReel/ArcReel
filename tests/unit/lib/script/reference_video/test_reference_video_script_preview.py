@@ -88,7 +88,7 @@ PROJECT_WITH_DERIVATIVE = {
 
 
 class TestDerivativeWarnings:
-    """``@[角色/衍生]`` 在编辑器只警告、不阻断（docs/adr/0091）。"""
+    """``@[角色/衍生]`` 在编辑器只警告、不阻断（ADR 0009）。"""
 
     def test_same_unregistered_derivative_written_in_both_slots_warns_once(self):
         """记号之外与说话人位是两处独立去重的来源，同一个名字只该报一条。"""

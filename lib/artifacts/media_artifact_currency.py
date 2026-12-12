@@ -156,7 +156,7 @@ def project_video_basis_components(
     build their basis here, so the two can never disagree on what a video
     depends on. Raises ``ValueError`` naming what could not be projected.
 
-    ``record_gaps`` 打开时，生成缺口不阻止投影（``docs/adr/0098``）：发声准入不通过的单位投影出
+    ``record_gaps`` 打开时，生成缺口不阻止投影（ADR 0025）：发声准入不通过的单位投影出
     带发声归属的发声依据，待生成的视频提示词、不可用的分镜图或尾帧、缺图的参考资产与落不进档位
     的时长都在对应组件里记为缺席。输入完整时依据与关闭时逐字节相同。
     """

@@ -1,12 +1,12 @@
-"""供应商模型 API：按供应商列出、读取单个、保存供应商设置、启用与停用、移除；内置供应商另可按 ID 添加（docs/adr/0099）。
+"""供应商模型 API：按供应商列出、读取单个、保存供应商设置、启用与停用、移除；内置供应商另可按 ID 添加（ADR 0013）。
 
 内置与自定义供应商共用。读取单个与保存对应供应商模型 Sheet 的「供应商设置」：官方收录的模型只有启用；用户负责的
 模型（自定义供应商的模型、内置供应商下用户添加的模型）另有模型 ID、供应商模型倍率与能力覆盖；自定义供应商的模型
 另有默认、调用端点、请求地址与默认分辨率。
 
 Sheet 下段「模型信息」是对应到的模型条目，由所有使用它的供应商共用：读取时带上条目由谁维护、官方值与共用它的
-其他供应商；保存时与供应商设置在同一个请求里原子写入，修改存为整个条目的用户副本（docs/adr/0099）。用户负责的模型
-另可「关联其他模型」（存为条目绑定，docs/adr/0099），或手动填写目录里没有的模型的信息（新建条目并绑定）。
+其他供应商；保存时与供应商设置在同一个请求里原子写入，修改存为整个条目的用户副本（ADR 0013）。用户负责的模型
+另可「关联其他模型」（存为条目绑定，ADR 0013），或手动填写目录里没有的模型的信息（新建条目并绑定）。
 """
 
 import asyncio
@@ -135,7 +135,7 @@ class ProviderModelItem(BaseModel):
     - ``lifecycle``：所对应条目在今天的生命周期。已下线的模型仍在列表里，但不进入任何候选、也不能调用。
     - ``min_app_version``：官方收录的模型标注的最低应用版本；没有标注、或不是官方收录的模型时为 ``null``。
     - ``min_app_version_satisfied``：应用版本达到 ``min_app_version``。不满足的模型排在列表末尾，``enabled`` 与
-      ``is_default`` 为假，不进入任何候选、不作默认模型、也不能调用；不能启用，也没有模型设置可读（docs/adr/0103）。
+      ``is_default`` 为假，不进入任何候选、不作默认模型、也不能调用；不能启用，也没有模型设置可读（ADR 0013）。
     """
 
     model_id: str
@@ -199,7 +199,7 @@ def get_model_test_ledger() -> Ledger:
 class AddProviderModelRequest(BaseModel):
     """按 ID 添加：``media_type`` 用来区分两栖模型，以及给对应不上条目的模型指定媒体类型；``entry_binding`` 是
     用户为它指定的条目（「模型厂商/官方模型名」）。``endpoint`` 是新模型的调用端点，不给时按名字推断
-    （docs/adr/0099）；内置供应商只接受它在该媒体类型下的内置调用端点，对上官方收录的模型时忽略。"""
+    （ADR 0013）；内置供应商只接受它在该媒体类型下的内置调用端点，对上官方收录的模型时忽略。"""
 
     model_id: Annotated[str, Field(min_length=1, max_length=128)]
     media_type: MediaType | None = None
@@ -587,7 +587,7 @@ async def _builtin_items(
     session: AsyncSession, provider_id: str, *, include_version_gated: bool = False
 ) -> list[ProviderModelItem]:
     """内置供应商的模型行。``include_version_gated`` 时在末尾加上应用版本不够的官方收录模型：只显示所需版本，
-    不启用、不作默认（docs/adr/0103）。"""
+    不启用、不作默认（ADR 0013）。"""
     from server.services.admission.cost_estimation import resolve_provider_billing_mode
 
     provider_multiplier = await get_provider_multiplier(session, provider_id)

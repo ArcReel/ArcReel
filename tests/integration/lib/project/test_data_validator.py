@@ -176,7 +176,7 @@ class TestDataValidator:
 
 
 class TestDerivativeReferences:
-    """``characters_in_*`` 接受 ``角色/衍生``：有效引用集合与正文引用同一份（docs/adr/0072）。"""
+    """``characters_in_*`` 接受 ``角色/衍生``：有效引用集合与正文引用同一份（ADR 0006）。"""
 
     @staticmethod
     def _episode(character_reference: str) -> dict:

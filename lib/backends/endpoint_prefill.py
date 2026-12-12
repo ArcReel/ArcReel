@@ -248,7 +248,7 @@ def infer_endpoint(model_id: str, discovery_format: str, media_type: str | None 
     """推默认调用端点；``media_type`` 是模型已知的媒体类型（对应上的条目给出），不给时按名字一并推断。
 
     给了媒体类型时，名字规则推出的端点属于这个媒体类型就用它；否则在这个媒体类型内按名字族选
-    （见 :data:`_FAMILY_ENDPOINTS`），选不到时取该媒体类型在当前模型发现协议下的默认端点（docs/adr/0099）。
+    （见 :data:`_FAMILY_ENDPOINTS`），选不到时取该媒体类型在当前模型发现协议下的默认端点。
     """
     by_name = _infer_endpoint_by_name(model_id, discovery_format)
     if media_type is None or _prefill_media_type(by_name) == media_type:

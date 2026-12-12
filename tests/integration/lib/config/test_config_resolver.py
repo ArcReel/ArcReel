@@ -83,7 +83,7 @@ class TestLayeredBackendSkeleton:
             assert (resolved.provider_id, resolved.model_id) == ("ark", "doubao-seedream-4-5-251128")
 
     async def test_empty_global_bucket_follows_default(self, db_factory):
-        """全局桶键存在但为空字符串 → 回退全局默认层（docs/adr/0054）。"""
+        """全局桶键存在但为空字符串 → 回退全局默认层。"""
         async with db_factory() as session:
             svc = ConfigService(session)
             await svc.set_setting("default_image_backend_t2i", "")
@@ -93,7 +93,7 @@ class TestLayeredBackendSkeleton:
         assert (resolved.provider_id, resolved.model_id) == ("ark", "doubao-seedream-4-5-251128")
 
     async def test_project_bare_provider_is_rejected(self, db_factory):
-        """项目层的裸内置供应商报错，不按目录推荐补模型，也不回退全局默认（docs/adr/0099）。"""
+        """项目层的裸内置供应商报错，不按目录推荐补模型，也不回退全局默认（ADR 0013）。"""
         async with db_factory() as session:
             await ConfigService(session).set_setting("default_image_backend", "ark/doubao-seedream-4-5-251128")
             await session.commit()

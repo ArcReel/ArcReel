@@ -258,7 +258,7 @@ def build_grid_task_payload(
     读到缺字段的 payload，故收在此处。
 
     入队不携带 provider 信息——provider 在执行时由 ConfigResolver 按当前项目配置解析
-    （见 docs/adr/0054）。
+    （见 ADR 0015）。
     """
     return {
         "prompt": prompt,

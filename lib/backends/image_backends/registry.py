@@ -66,7 +66,7 @@ def channel_accepts_explicit_quality(name: str) -> bool:
 
 
 def accepts_explicit_quality_of(backend_class: object) -> bool:
-    """调用通道类是否接受显式画质，即用户选择的画质取值，区别于由分辨率档位推出的那一个（docs/adr/0104）。
+    """调用通道类是否接受显式画质，即用户选择的画质取值，区别于由分辨率档位推出的那一个（ADR 0015）。
 
     读类属性 ``CHANNEL_ACCEPTS_QUALITY``，缺省为不接受：不读请求 ``quality`` 字段的通道不用声明。
     """

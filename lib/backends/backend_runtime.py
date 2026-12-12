@@ -169,7 +169,7 @@ class ProviderJobIdPersistenceMixin:
         ``endpoint``（由提交域名随用户配置变化的 backend 传入，续跑据此回放原域名轮询）。
         两类供应商共用同一套写法，域名一律落 ``submitted_base_url``。持久化失败抛出（DB 瞬态错误
         已在 ``persist_provider_job_id`` 内重试 3 次），由 worker finally 兜底 mark_failed ——
-        保持现有 fail-fast 语义（ADR 0007）。
+        保持现有 fail-fast 语义。
         """
         if request.task_id is not None:
             await persist_provider_job_id(

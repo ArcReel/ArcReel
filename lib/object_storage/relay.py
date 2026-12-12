@@ -3,7 +3,7 @@
 中转副本与正式素材对象分开管理：对象 key 都在 :data:`RELAY_PREFIX` 下，清理只按
 ``object_storage_relay_object`` 里的记录进行，不扫描、不前缀删除，所以不会作用于正式对象。
 
-保留期按入库任务判断（见 ``docs/adr/0111``）。供应商不承诺入库时长，CreateAsset 返回素材 ID 时取图可能还没
+保留期按入库任务判断（见 ADR 0022）。供应商不承诺入库时长，CreateAsset 返回素材 ID 时取图可能还没
 发生，因此：
 
 - 入库任务有了定论（可用或失败）后，副本至少保留 :data:`RELAY_MIN_RETENTION` 再删；
@@ -128,7 +128,7 @@ def external_lease_deletable_at(
     lease: ExternalImageLease,
     link: ProviderAssetLink | None = None,
 ) -> datetime:
-    """统一外部取图租约的最早可清理时间（沿用 ADR 0111 / ADR 0131 保留口径）。"""
+    """统一外部取图租约的最早可清理时间（见 ADR 0028）。"""
     created = _aware(lease.created_at)
     if lease.signed_at is None or lease.expires_at is None:
         return created + RELAY_UNSIGNED_GRACE

@@ -280,7 +280,7 @@ ProjectSummaryCurrency = Literal["verified", "registered"]
 class ArtifactCount(BaseModel):
     """一组产物的计数：可用 = current ∪ stale，stale 另计。
 
-    stale 不从 available 里扣——比当前内容旧的产物仍然可用（见 ADR 0062），
+    stale 不从 available 里扣——比当前内容旧的产物仍然可用（见 ADR 0012），
     它是「可以决定要不要重生」的提示，不是缺口。
     """
 
@@ -1357,7 +1357,7 @@ class WorkflowStateService:
         """一次查询内各集共用的事实。
 
         阻断项只收「项目整体不可用」：创作类型或生成模式读不出（无从判定任何内容），或产物清单读不出。
-        其余数据问题进 ``issues``，只在现状里陈述，不挡其他内容与操作（见 ``docs/adr/0091``）。
+        其余数据问题进 ``issues``，只在现状里陈述，不挡其他内容与操作（见 ADR 0009）。
         """
         mode = project.get("content_mode")
         generation_mode = project.get("generation_mode")
@@ -1697,7 +1697,7 @@ class WorkflowStateService:
 
     @staticmethod
     def _reference_admission(project: dict[str, Any], items: list[dict[str, Any]], kind: str | None) -> Any:
-        """本集条目的引用准入，与生成入口同一判定（ADR 0091）：正文单元从正文派生，分镜条目读引用字段。"""
+        """本集条目的引用准入，与生成入口同一判定（ADR 0009）：正文单元从正文派生，分镜条目读引用字段。"""
         catalog = build_reference_catalog(project)
         if kind != "video_units":
             return admit_storyboard_items(catalog, items)

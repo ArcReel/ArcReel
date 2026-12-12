@@ -1,4 +1,4 @@
-"""Project asset admission and occupancy (ADR 0126)."""
+"""Project asset admission and occupancy (ADR 0010)."""
 
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager

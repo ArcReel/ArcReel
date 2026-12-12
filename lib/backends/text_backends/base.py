@@ -231,7 +231,7 @@ class TextTaskTier(StrEnum):
     """文本任务档位。
 
     调用点在代码里固定归档（见 TEXT_TASK_TIERS），用户只配置「每档用哪个文本 backend」，
-    不配置映射本身（docs/adr/0054）。
+    不配置映射本身（ADR 0015）。
     """
 
     SIMPLE = "simple"
@@ -292,7 +292,7 @@ class TextGenerationResult:
     ``truncated`` 标明自由文本输出被模型输出上限截断（结构化输出截断直接抛
     :class:`TextOutputTruncatedError`，不会带着这个标记返回）。
 
-    用量按用量契约上报（docs/adr/0100）：``input_tokens`` 是总输入，含缓存读与缓存写；``cache_read_tokens``、
+    用量按用量契约上报（ADR 0016）：``input_tokens`` 是总输入，含缓存读与缓存写；``cache_read_tokens``、
     ``cache_write_5m_tokens``、``cache_write_1h_tokens`` 是其中缓存读与两档缓存写的部分，未缓存输入由总输入减去
     这三项得出。各家 usage 的语义差异（缓存是否计入输入）由各 backend 在填这些字段前处理。
 

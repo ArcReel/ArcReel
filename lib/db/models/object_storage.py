@@ -113,7 +113,7 @@ class FormalObjectRef(TimestampMixin, Base):
     ``project_name`` 是引用方：项目名（项目整体删除后改挂墓碑名），或不是项目的消费者的带冒号键。
     ``state``：``pending`` 正式提交进行中（``attempt_id`` 是该提交），提交结算时按版本历史转为 ``active``
     或删除；``active`` 引用方正在使用内容版本 ``content_version_id``（项目里即版本历史中的版本）；``trashed``
-    项目回收站里的删除记录仍可恢复出该内容版本。对象只要还有任何引用就不删除（见 ``docs/adr/0118``）。
+    项目回收站里的删除记录仍可恢复出该内容版本。对象只要还有任何引用就不删除（见 ADR 0021）。
     """
 
     __tablename__ = "object_storage_formal_object_ref"

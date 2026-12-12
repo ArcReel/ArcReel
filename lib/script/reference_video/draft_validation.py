@@ -154,7 +154,7 @@ def dialogue_speakers(text: str) -> list[str]:
     同形，本函数直接使用该结果，不再额外归一。
 
     说话人位写 ``@[角色/衍生]`` 时给出的是本体名：声音属于身份，衍生共享本体的参考音频与
-    音色（见 ``docs/adr/0072``）。写下的那套外观见 ``speech_speaker_references``。
+    音色（见 ADR 0006）。写下的那套外观见 ``speech_speaker_references``。
     """
     seen: set[str] = set()
     speakers: list[str] = []

@@ -267,7 +267,7 @@ def builtin_endpoint_supports_image_url(provider_id: str, media_type: str, endpo
 def builtin_video_capabilities_for_model(
     provider_id: str, model_id: str, *, endpoint: str | None = None
 ) -> VideoCapabilities:
-    """读取内置视频的生效能力：调用通道的声明与模型条目两侧求值，用户添加的模型再叠加能力覆盖（docs/adr/0104）。
+    """读取内置视频的生效能力：调用通道的声明与模型条目两侧求值，用户添加的模型再叠加能力覆盖（ADR 0015）。
 
     覆盖整维替换、优先级最高；音频两维合起来无意义时按不支持参考音频处理，与自定义供应商同一口径。
     ``endpoint`` 给出时按它求值，使执行侧能力与构造后端时选定的端点一致。
@@ -368,7 +368,7 @@ def two_sided_builtin_video_capabilities(
 def effective_builtin_video_capabilities(
     channel: VideoCapabilities, provider_id: str, model_id: str
 ) -> VideoCapabilities:
-    """内置视频的生效能力：``channel`` 与模型条目两侧求值，再叠加用户添加的模型的能力覆盖（docs/adr/0104）。
+    """内置视频的生效能力：``channel`` 与模型条目两侧求值，再叠加用户添加的模型的能力覆盖（ADR 0015）。
 
     基底由调用方给定：规划层传无请求上下文的声明，执行闸门传按档位解析的能力，两边求值口径相同。
     """

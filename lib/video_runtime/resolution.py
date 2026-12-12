@@ -1,4 +1,4 @@
-"""视频目标的配置读取、能力快照与通道装配（ADR 0086）。"""
+"""视频目标的配置读取、能力快照与通道装配（ADR 0015）。"""
 
 from collections.abc import Callable
 from copy import deepcopy

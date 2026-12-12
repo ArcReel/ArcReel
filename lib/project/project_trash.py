@@ -1,4 +1,4 @@
-"""项目回收站：项目内一切删除的唯一出口（``docs/adr/0107``）。
+"""项目回收站：项目内一切删除的唯一出口（ADR 0024）。
 
 对外只有这几个操作：:func:`record_deletion` 记一次删除、:func:`list_records` 列出、:func:`restore` 恢复、
 :func:`purge` 彻底删除、:func:`empty` 清空、:func:`purge_expired` 过期清理。删除记录是

@@ -175,12 +175,12 @@ def ensure_imported_artifact_target_state(
     from the current self-proving projection instead; any other digest rejects the
     import.  Formal artifacts the envelope carries no claim for because generation-input
     gaps once blocked their projection are backfilled from the self-proving projection
-    (``docs/adr/0098``, the same rule as the v17→v18 backfill); other unclaimed
+    (ADR 0025, the same rule as the v17→v18 backfill); other unclaimed
     artifacts stay unregistered.  Legacy archives without the envelope retain the
     self-proving path.
 
     返回规划器看见、但最终没有登记的产物及原因：导入不分 schema 版本都把它们列进迁移报告的
-    「未能带入」（ADR 0098）。
+    「未能带入」（ADR 0025）。
     """
 
     raw = (project_dir / "project.json").read_bytes()

@@ -9,7 +9,7 @@
 几十个节点的 JSON 没法回答「我选的 720p 到底变成了多少像素」。
 
 「验证响应」不在这里——ComfyUI 的产物提取读的是 ``output`` 绑定那个节点的固定三个键，没有用户
-可配的取值路径可验（``docs/adr/0081``），模式矩阵在 :mod:`.modes` 里已把它挡掉。
+可配的取值路径可验（ADR 0014），模式矩阵在 :mod:`.modes` 里已把它挡掉。
 """
 
 from collections.abc import Mapping, Sequence
@@ -110,7 +110,7 @@ def preview_comfyui_request(
     多半套在反向代理后面，用户要核的正是「这组头会不会原样发到每一条路由上」。产物下载那一节
     不给——``/view`` 的查询参数要到产物条目回来之后才知道，凭空编一个文件名不是预览。
 
-    ComfyUI 端点不开放路径覆盖（``docs/adr/0067``），``path_overrides`` 恒为空。
+    ComfyUI 端点不开放路径覆盖（ADR 0014），``path_overrides`` 恒为空。
 
     ``rng`` 是随机种子的注入点，与 :func:`build_workflow` 同一个缝；``policy: random`` 的条目每次
     预览都会给出一个新的种子，那正是真提交时会发生的事。

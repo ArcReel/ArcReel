@@ -169,7 +169,7 @@ def plan_artifact_target_state_by_gap_rule(
     """按指定的缺口口径规划一次完整目标态，不必先落盘。
 
     ``record_gaps`` 为假时按 schema 17 的口径（有生成缺口即投影不出、不登记），为真时按 schema 18
-    的口径（缺口记为缺席、照常登记，``docs/adr/0098``）。两次规划的差集就是因缺口被跳过、现在
+    的口径（缺口记为缺席、照常登记，ADR 0025）。两次规划的差集就是因缺口被跳过、现在
     可以补录的产物，见 :func:`gap_backfill_entries`。
     """
 

@@ -12,7 +12,7 @@ class CustomEndpoint(TimestampMixin, Base):
     """用户导入或手工创建的调用端点定义。
 
     ``definition`` 整份 JSON 是唯一真相源；其余列都是写入时由定义派生的只读镜像，供 DB 层
-    在不解析 JSON 的前提下过滤与排序（``docs/adr/0067``）。镜像列不接受独立编辑——改名即改
+    在不解析 JSON 的前提下过滤与排序（ADR 0014）。镜像列不接受独立编辑——改名即改
     ``meta.name``，改协议即改定义本体。
 
     全局实体，无 user 维度（与 :class:`~lib.db.models.custom_provider.CustomProvider` 一致）。

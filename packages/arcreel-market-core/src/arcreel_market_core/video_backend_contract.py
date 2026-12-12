@@ -33,7 +33,7 @@ class ResumeEndpointChangedError(RuntimeError):
     """提交本 job 时的 endpoint 与模型行当下的 endpoint 不同——续跑必须显式失败。
 
     endpoint 决定协议，换 endpoint 等于换 backend；拿新协议 backend 轮旧协议下创建的 job
-    会误读响应，把仍在跑仍在计费的远端 job 标成失败。按 ADR 0007 的续查边界，
+    会误读响应，把仍在跑仍在计费的远端 job 标成失败。按 ADR 0011 的续查边界，
     只拦已提交、持有 job_id 的续跑，排队未提交的任务照常按新 endpoint
     提交。仅自定义供应商有该维度。
     """
@@ -228,7 +228,7 @@ class VideoCapabilities:
     但没有声明数量上限（不另设布尔位——两份声明会漂移出「称支持但上限为 0」这类自相矛盾的状态）。
     调用通道只声明它实现了什么、一次能承载多少（通道事实）；模型接受什么输入、能接受多少记在模型
     条目上，生效能力是两侧共同约束的结果（ArcReel 的 ``lib.backends.video_capabilities``，
-    docs/adr/0104），在生效能力里 ``None`` 即两侧都没有声明的「未收录」。两条路径是否可叠加（同一请求同时带首帧与参考图）因后端而异，
+    ADR 0015），在生效能力里 ``None`` 即两侧都没有声明的「未收录」。两条路径是否可叠加（同一请求同时带首帧与参考图）因后端而异，
     不是统一契约：部分后端拒绝叠加（如 Agnes 抛 ``VideoCapabilityError``），部分静默叠加
     （如 v2 中转、Grok、Sora 首帧与参考共享单槽）。调用方不应假设某种统一行为，需按具体
     后端核实。
@@ -382,7 +382,7 @@ class VideoBackend(Protocol):
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult: ...
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续 provider 上已发起的 job：轮询 + 下载，不重新 submit（ADR 0007）。
+        """接续 provider 上已发起的 job：轮询 + 下载，不重新 submit（ADR 0011）。
 
         未实现的 backend 抛 ``NotImplementedError``；orphan handler 据此走
         ``[resume_unsupported]``。provider 端 job 过期/未找到抛 ``ResumeExpiredError``

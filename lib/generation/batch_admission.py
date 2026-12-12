@@ -34,7 +34,7 @@ DURATION_CONFIRMATION_CODE = "reference_duration_confirmation_required"
 """The one blocker a user can clear by agreeing to the request tier and cost."""
 
 REFERENCE_OVERFLOW_CODE = "video_reference_images_exceeded"
-"""The one blocker that withdraws only its own unit instead of holding the batch (ADR 0061)."""
+"""The one blocker that withdraws only its own unit instead of holding the batch."""
 
 
 class BatchAdmissionDecision(StrEnum):

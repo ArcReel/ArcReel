@@ -90,7 +90,7 @@ def configured_asset_link_check(
     同一个核对内每个执行模型只装配一次，批量调用方整批共用一份。装配不出调用通道（凭证缺失、模型已不可用）时
     按没有范围处理，这类问题由视频请求事实或执行时的装配报出。
     只有当本次请求实际存在需要走外部图片 URL 的参考图（即未命中可用 ``asset://``）时，才校验外部图片 URL 供给是否就绪；
-    处理中或失败的素材关联仍按 ADR 0110 优先阻断，绝不回退为 URL。
+    处理中或失败的素材关联仍按 ADR 0022 优先阻断，绝不回退为 URL。
     """
     scopes: dict[tuple[str, str], tuple[AssetLibraryScope | None, bool]] = {}
 

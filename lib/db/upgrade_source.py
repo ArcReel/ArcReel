@@ -1,4 +1,4 @@
-"""升级前的库 revision：在 Alembic 改写它之前记进全局设置（docs/adr/0099）。
+"""升级前的库 revision：在 Alembic 改写它之前记进全局设置。
 
 升级固化按这个 revision 推断升级前的应用版本（``lib.config.pre_upgrade_recommendations``）。应用启动
 （``lib.db.init_db``）、Alembic 命令行和迁移脚本都经过 ``alembic/env.py``，记录挂在那里（:class:`SourceRecorder`）：

@@ -1,4 +1,4 @@
-"""视频调用通道按用量契约上报的计量（docs/adr/0100）：计量项、选择维度与方舟视频 token 估算。"""
+"""视频调用通道按用量契约上报的计量（ADR 0016）：计量项、选择维度与方舟视频 token 估算。"""
 
 from pathlib import Path
 
@@ -92,7 +92,7 @@ class TestArkVideoTokens:
 
 
 class TestEntryBoundMetering:
-    """不透明 API 模型名带上对应的条目时，各调用通道的计量与同条目的官方模型相同（docs/adr/0099）。
+    """不透明 API 模型名带上对应的条目时，各调用通道的计量与同条目的官方模型相同（ADR 0013）。
 
     覆盖按模型名派生计量的全部读点：方舟各端点的视频 token 与服务档（与条目无关，同样相等）、可灵的有声约束、Vidu 的时长校正与音轨、Agnes 的
     契约有声、OpenAI 的 ``size``、百炼的音轨与参考图上限。

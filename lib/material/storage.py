@@ -1,4 +1,4 @@
-"""素材存储入口：内容版本在本地素材存储里的保存与读取（见 ``docs/adr/0109``）。
+"""素材存储入口：内容版本在本地素材存储里的保存与读取（见 ADR 0021）。
 
 素材是项目内一个资源的版本历史（``MaterialRef``），内容版本是其中的一条版本记录，有三项彼此独立的事实：
 
@@ -7,7 +7,7 @@
 - ``content_digest``：内容的裸 sha256 hexdigest，读取时据此校验。
 - ``file``：项目内的版本快照路径。没有 ``storage`` 字段的记录，它就是本地素材存储里的持久定位。
 - ``storage``：远端内容版本的持久定位（:class:`ObjectLocator`：所属对象存储连接、桶与对象 key），
-  见 ``docs/adr/0116``。有这个字段时 ``file`` 只是本地工作文件的位置，可以清理、按需从远端取回。
+  见 ADR 0021。有这个字段时 ``file`` 只是本地工作文件的位置，可以清理、按需从远端取回。
 
 资源的正式文件（如 ``characters/Alice.png``）是选中内容版本的本地工作副本，不是持久定位。
 新内容版本的保存经 :class:`NewContentStorage`（默认本地，正式提交入口可换成远端，见
@@ -151,7 +151,7 @@ class ContentVersion:
 
 @dataclass(frozen=True, slots=True)
 class MediaLocator:
-    """项目内无版本媒体文件的存储定位记录（见 ``docs/adr/0132``）。
+    """项目内无版本媒体文件的存储定位记录（见 ADR 0021）。
 
     ``path`` 为项目内规范相对路径，``content_id`` 为内容身份（同路径替换时分配独立身份），
     ``digest`` 为裸 SHA-256 hexdigest，``extension`` 为规范化扩展名（``.jpeg`` 统一为 ``.jpg``）。

@@ -21,7 +21,7 @@
 ## 运行期与补录约定
 
 - 保持媒体归属和字节。可读字段迁移后仍指向同一内容，悬空字段继续保持不可读；原地迁移与 ZIP 导入不得静默丢弃历史版本或覆盖用户文件。
-- 首次激活走 [activate_artifact_target_state](../../lib/artifacts/artifact_activation.py) 的只读预检，随后落盘。修改依据输入时分别规划改前和改后的目标态，只改写原先时新且登记有变化的条目。规划放宽时，只补录改前没有目标、改后有目标且清单中没有登记的条目。相关决策见 [ADR 0062](../adr/0062-artifact-lifecycle-and-currency.md) 和 [ADR 0098](../adr/0098-backfill-keeps-existing-content-gaps-only-gate-generation.md)。
+- 首次激活走 [activate_artifact_target_state](../../lib/artifacts/artifact_activation.py) 的只读预检，随后落盘。修改依据输入时分别规划改前和改后的目标态，只改写原先时新且登记有变化的条目。规划放宽时，只补录改前没有目标、改后有目标且清单中没有登记的条目。相关决策见 [ADR 0012](../adr/0012-artifact-selection-and-currency.md)、[ADR 0025](../adr/0025-project-upgrade-boundary.md)。
 - 生成输入缺口仅拦截生成。产物依据仍基于可用输入构造，缺失部分标为 `absent`，输入完整时保留原摘要。
 - 迁移报告的「已调整」收规整记录与保留副本，「未能带入」收标注 `unreadable` 或 `legacy_audio_basis` 的跳过。原因记录通过 `ArtifactBackfillOutcome` 返回给 runner。报告未完成时在重试中继续补齐，完成后才对用户可见。实现与类型见[迁移报告](../../lib/project/project_migration_report.py)。
 - 保持项目的最近活动时间：迁移改写项目和剧本内容时保留原有的 `metadata.updated_at`，迁移路径不经过活动记账。
