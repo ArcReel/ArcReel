@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API } from "@/api";
+import { TaskSubmissionError } from "@/actions/single-task";
 import { submitRender } from "@/actions/render";
 import { errMsg, reportNonAbortError } from "@/utils/async";
 import { isTerminalStatus } from "@/types";
@@ -173,6 +174,10 @@ export function useRenderArtifact(
       setRequesting(true);
       try {
         return (await submitRender(projectName, timelineId, kind, { narration, subtitles })).task_id;
+      } catch (err) {
+        if (signal.aborted || !(err instanceof TaskSubmissionError) || !err.waitForTaskId) throw err;
+        setSubmitError(err.message);
+        return err.waitForTaskId;
       } finally {
         if (!signal.aborted) setRequesting(false);
       }

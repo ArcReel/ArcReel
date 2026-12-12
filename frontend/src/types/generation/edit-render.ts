@@ -1,4 +1,5 @@
 
+import type { SingleTaskSubmission } from "./task";
 import type { EditTimelineIssue, TimelineNarration } from "../edit-timeline";
 
 export type RenderArtifactStatus = "current" | "stale" | "missing" | "blocked";
@@ -35,8 +36,6 @@ export interface JianyingDraftStatus extends RenderArtifactStatusBase {
   narration: TimelineNarration;
 }
 
-export interface RenderSubmission {
-  task_id: string;
-  deduped: boolean;
+export interface RenderSubmission extends SingleTaskSubmission {
   artifact_path: string;
 }

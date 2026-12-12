@@ -81,6 +81,30 @@ describe("enqueueStoryboard", () => {
     expect(occupied("demo", "storyboard", "seg-1")).toBe(true);
   });
 
+  it("不同输入冲突时提示未提交，只等原任务结束再释放占用", async () => {
+    const message = "已有其他任务，本次未提交。请等任务结束后再试。";
+    const generate = vi.spyOn(API, "generateStoryboard").mockResolvedValue({
+      success: false, task_id: null, deduped: false, receipt: "conflict", message,
+      generation_batch: { members: [{
+        receipt: "conflict",
+        problem: {
+          code: "generation_active_task_conflict", action: "wait_for_task",
+          detail: message, params: { task_id: "original" },
+        },
+      }] },
+    });
+
+    await expect(enqueueStoryboard("demo", "seg-1", "新稿", "episode_1.json")).rejects.toThrow(message);
+
+    expect(useAppStore.getState().toast).toBeNull();
+    expect(occupied("demo", "storyboard", "seg-1")).toBe(true);
+    seedTasks([makeTask({
+      task_id: "original", project_name: "demo", task_type: "storyboard", resource_id: "seg-1", status: "succeeded",
+    })]);
+    expect(occupied("demo", "storyboard", "seg-1")).toBe(false);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
   it("API 失败时向上抛并回滚乐观标记，不弹 toast", async () => {
     vi.spyOn(API, "generateStoryboard").mockRejectedValue(new Error("boom"));
 
@@ -256,6 +280,20 @@ describe("enqueueGrid", () => {
 });
 
 describe("enqueueGridRegenerate", () => {
+
+  it("未建任务时按成员原因报错，立即释放宫格和脚本占用", async () => {
+    vi.spyOn(API, "regenerateGrid").mockResolvedValue({
+      success: false, task_id: null, deduped: false, receipt: "failed",
+      generation_batch: { members: [{
+        receipt: "failed",
+        problem: { code: "generation_enqueue_failed", action: "retry", detail: "无法入队", params: {} },
+      }] },
+    });
+
+    await expect(enqueueGridRegenerate("demo", "grid-1", "episode_1.json")).rejects.toThrow("无法入队");
+    expect(markCounts()).toEqual({ resource: 0, scriptFile: 0 });
+    expect(useAppStore.getState().toast).toBeNull();
+  });
 
   it("请求失败时两个粒度的标记一起回滚", async () => {
     vi.spyOn(API, "regenerateGrid").mockRejectedValue(new Error("boom"));

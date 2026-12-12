@@ -9,6 +9,22 @@ export type TaskStatus =
   | "cancelled";
 export type TaskMediaType = "image" | "video" | "audio" | "text" | "render";
 
+type TaskReceipt = "submitted" | "existing" | "conflict" | "blocked" | "failed" | "pending";
+
+export interface SingleTaskSubmission {
+  task_id: string | null;
+  deduped: boolean;
+  success?: boolean;
+  message?: string;
+  receipt?: TaskReceipt;
+  generation_batch?: {
+    members: Array<{
+      receipt: TaskReceipt;
+      problem?: { code: string; detail: string; action: string; params: Record<string, unknown> } | null;
+    }>;
+  };
+}
+
 export type TaskProgress = { task_id: string; seq: number } & (
   | { phase: "waiting"; model: string }
   | { phase: "receiving"; characters: number; thinking: boolean }
