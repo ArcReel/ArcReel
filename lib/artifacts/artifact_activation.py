@@ -509,6 +509,7 @@ def prepare_episode_script_manifest_commit(
     artifact_path: str,
     resource_ids: Sequence[str],
     removed_resource_ids: Sequence[str] = (),
+    restored_entries: Mapping[ArtifactKey, ArtifactManifestEntry] | None = None,
     basis: ArtifactBasis | ArtifactBasisDescriptor | None = None,
     adapter: ArtifactManifestAdapter | None = None,
 ) -> Callable[[], None] | None:
@@ -552,6 +553,8 @@ def prepare_episode_script_manifest_commit(
     }
     expected = {key: snapshot.get(key) for key in (script_key, *orphaned_keys)}
     expected.update(grid_claims)
+    restored = dict(restored_entries or {})
+    expected.update(dict.fromkeys(restored))
     frozen_entry: ArtifactManifestEntry | None = None
     if basis is not None:
         descriptor = basis if isinstance(basis, ArtifactBasisDescriptor) else ArtifactBasisDescriptor.from_basis(basis)
@@ -559,6 +562,7 @@ def prepare_episode_script_manifest_commit(
 
     def commit() -> None:
         replacements: dict[ArtifactKey, ArtifactManifestEntry | None] = dict.fromkeys(orphaned_keys)
+        replacements.update(restored)
         if grid_claims:
             grid_replacements, grid_plan = _plan_artifact_claim_reconciliation(project_dir, grid_claims)
             assert_artifact_target_state_plan_unchanged(project_dir, grid_plan)

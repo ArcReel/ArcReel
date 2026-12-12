@@ -17,6 +17,9 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.artifact_provenance import build_episode_script_basis
+from lib.artifacts.version_manager import VersionManager
+from lib.material.project_media import commit_unversioned_media_bytes, get_unversioned_media_locator
+from lib.project import project_trash, revision_store
 from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.project.project_manager import ProjectManager
 from lib.project.revision_store import RevisionStore
@@ -27,6 +30,7 @@ from lib.script.script_batch_edit import (
     ScriptBatchEditor,
     script_revision,
 )
+from tests.factories import export_exchange_history
 from tests.invariant_profiles import io_property_settings
 
 
@@ -58,12 +62,18 @@ def editor(tmp_path: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
     return _make_editor(tmp_path)
 
 
-def _make_editor(tmp_path: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
+def _make_editor(tmp_path: Path, *, media: bool = False) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
     pm = ProjectManager(str(tmp_path))
     pm.create_project("demo", content_mode="narration")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     project_dir = pm.get_project_path("demo")
-    pm.save_script("demo", _script(), "episode_1.json")
+    script = _script()
+    if media:
+        image = "storyboards/scene_E1S02.png"
+        (project_dir / image).write_bytes(b"original")
+        VersionManager(project_dir).add_version("storyboards", "E1S02", "荒野", source_file=project_dir / image)
+        script["segments"][1]["generated_assets"] = {"storyboard_image": image}
+    pm.save_script("demo", script, "episode_1.json")
     (project_dir / ".arcreel_artifacts.json").unlink()
     source = project_dir / "source" / "episode_1.txt"
     source.parent.mkdir(parents=True, exist_ok=True)
@@ -711,3 +721,117 @@ def test_undo_generation_keeps_interleaved_edits_and_rejects_partial_undo(writes
             assert rejected.problems[0].code == "revision_conflict"
             assert rejected.revision == store.history()[-1].number == current
             assert pm.load_script("demo", "episode_1.json") == before
+
+
+@pytest.mark.parametrize("op", ["undo", "restore", "undo_generation"])
+def test_revision_brings_back_deleted_shot_media(tmp_path: Path, op: str) -> None:
+    pm, service, path = _make_editor(tmp_path, media=True)
+    versions = VersionManager(path)
+    original = versions.get_versions("storyboards", "E1S02")
+    key = ArtifactKey.episode_storyboard(1, "E1S02")
+    manifest = ProjectArtifactManifestAdapter(path)
+    manifest.put_entry(key, _item_claims("E1S02")[key])
+    end_frame = "end_frames/scene_E1S02.png"
+    locator = commit_unversioned_media_bytes(path, end_frame, b"end frame")
+    with pm.locked_script("demo", "episode_1.json") as script:
+        script["segments"][1]["end_frame_image"] = end_frame
+    image = path / "storyboards/scene_E1S02.png"
+    removed = service.execute("demo", _command(pm, [{"op": "remove", "id": "E1S02"}]), generation_id="run")
+    assert removed.success
+    assert not image.exists()
+    assert get_unversioned_media_locator(path, end_frame) is None
+    target = removed.before_revision if op == "restore" else removed.revision
+    result = service.execute("demo", _command(pm, [{"op": op, "revision": target}]))
+    assert result.success, result.problems
+    shot = pm.load_script("demo", "episode_1.json")["segments"][1]
+    assert shot["segment_id"] == "E1S02"
+    assert (path / shot["generated_assets"]["storyboard_image"]).read_bytes() == b"original"
+    assert versions.get_versions("storyboards", "E1S02") == original
+    assert (path / original["versions"][0]["file"]).read_bytes() == b"original"
+    assert not project_trash.list_records(path)
+    assert (path / shot["end_frame_image"]).read_bytes() == b"end frame"
+    assert get_unversioned_media_locator(path, end_frame) == locator
+    claim = manifest.get_entry(key)
+    assert claim is not None
+    assert claim.basis_digest == _item_claims("E1S02")[key].basis_digest
+
+
+@pytest.mark.invariant
+@io_property_settings()
+@given(
+    failure=st.sampled_from(["purged", "occupied", "commit"]),
+    legacy=st.booleans(),
+)
+@example(failure="commit", legacy=True)
+@example(failure="commit", legacy=False)
+def test_failed_revision_does_not_partially_recover_a_batch(failure: str, legacy: bool) -> None:
+    with TemporaryDirectory() as directory:
+        pm, service, path = _make_editor(Path(directory), media=True)
+        if legacy:
+            export_exchange_history(path)
+        key = ArtifactKey.episode_storyboard(1, "E1S02")
+        ProjectArtifactManifestAdapter(path).put_entry(key, _item_claims("E1S02")[key])
+        removed = service.execute("demo", _command(pm, [{"op": "remove", "id": uid} for uid in ("E1S01", "E1S02")]))
+        assert removed.success
+        image = path / "storyboards/scene_E1S02.png"
+        command = _command(pm, [{"op": "restore", "revision": removed.before_revision}])
+        retry = service
+        if failure == "purged":
+            project_trash.purge(path, next(r.id for r in project_trash.list_records(path) if r.object["id"] == "E1S02"))
+        elif failure == "occupied":
+            image.write_bytes(b"other")
+        else:
+            service = ScriptBatchEditor(pm, manifest_adapter_factory=_WriteThenFailManifestAdapter)
+        records = project_trash.list_records(path)
+        store = RevisionStore(path, "script", "1")
+        history = store.history()
+        before = pm.load_script("demo", "episode_1.json")
+        result = service.execute("demo", command)
+        assert not result.success
+        assert pm.load_script("demo", "episode_1.json") == before
+        assert store.history() == history
+        assert project_trash.list_records(path) == records
+        assert not VersionManager(path).has_versions("storyboards", "E1S02")
+        if failure == "occupied":
+            assert image.read_bytes() == b"other"
+        else:
+            assert not image.exists()
+        if failure == "commit":
+            assert retry.execute("demo", command).success
+            assert image.read_bytes() == b"original"
+            assert not project_trash.list_records(path)
+
+
+def test_restored_revision_recovers_media_after_the_deleting_revision_expires(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(revision_store, "RECENT_LIMIT", 2)
+    pm, service, path = _make_editor(tmp_path, media=True)
+
+    def edit(op: dict):
+        result = service.execute("demo", _command(pm, [op]))
+        assert result.success, result.problems
+        return result.revision
+
+    remove = {"op": "remove", "id": "E1S02"}
+    restore = {"op": "restore", "revision": 1}
+    edit(remove)
+    edit(restore)
+    # 旧版只回填脚本时会遗留同镜号的删除记录。两次删除均已裁剪时不能凭时间猜。
+    saved = pm.load_script("demo", "episode_1.json")
+    edit(remove)
+    [older] = project_trash.list_records(path)
+    pm.save_script("demo", saved, "episode_1.json")
+    image = path / "storyboards/scene_E1S02.png"
+    image.write_bytes(b"new")
+    deletion = edit(remove)
+    for note in ("第一次", "第二次"):
+        edit({"op": "update", "id": "E1S01", "fields": {"note": note}})
+    assert [r.number for r in RevisionStore(path, "script", "1").history()] == [1, 7, 8]
+    rejected = service.execute("demo", _command(pm, [{"op": "undo", "revision": deletion}]))
+    assert rejected.problems[0].code == "revision_conflict"
+    ambiguous = service.execute("demo", _command(pm, [restore]))
+    assert ambiguous.problems[0].code == "revision_conflict"
+    assert len(project_trash.list_records(path)) == 2
+    project_trash.purge(path, older.id)
+    assert edit(restore) == 9
+    assert image.read_bytes() == b"new"
+    assert not project_trash.list_records(path)

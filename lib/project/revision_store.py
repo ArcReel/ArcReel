@@ -105,10 +105,23 @@ class RevisionStore:
             info = entries[self._find(entries, number)]
             return Revision(**info.model_dump(), content=load_json(self._path(info.number)))
 
-    def _publish(self, entries: list[RevisionInfo]) -> None:
-        expired = [
-            item for item in entries[:-RECENT_LIMIT] if not (item.was_restored or item.migrated or item.task_ids)
+    def append_rollback_paths(self, base: int) -> tuple[Path, ...]:
+        """没有项目写日志时，外层正式写事务需要保护索引、新修订和这次可能裁剪的旧稿。"""
+        entries = self.history()
+        if not entries:
+            return self._index, self._path(base), self._path(base + 1)
+        return self._index, self._path(base + 1), *(self._path(e.number) for e in self._expired(entries, reserve=1))
+
+    @staticmethod
+    def _expired(entries: Sequence[RevisionInfo], *, reserve: int = 0) -> list[RevisionInfo]:
+        return [
+            item
+            for item in entries[: max(0, len(entries) + reserve - RECENT_LIMIT)]
+            if not (item.was_restored or item.migrated or item.task_ids)
         ]
+
+    def _publish(self, entries: list[RevisionInfo]) -> None:
+        expired = self._expired(entries)
         numbers = {item.number for item in expired}
         kept = [item for item in entries if item.number not in numbers]
         paths = [self._path(item.number) for item in expired]

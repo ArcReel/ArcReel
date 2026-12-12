@@ -20,7 +20,9 @@ from lib.artifacts.artifact_activation import (
     prepare_episode_script_manifest_commit,
 )
 from lib.artifacts.artifact_manifest import (
+    ArtifactKey,
     ArtifactManifestAdapter,
+    ArtifactManifestEntry,
     ArtifactManifestError,
     ProjectArtifactManifestAdapter,
 )
@@ -47,6 +49,7 @@ from lib.project.project_migration_failure import (
 )
 from lib.project.revision_store import RevisionStore, RevisionSummary
 from lib.project.script_entry_cleanup import trash_entries
+from lib.project.script_revision_media import RevisionMedia, prepare_revision_media
 from lib.project.script_store import find_episode, resolve_episode_script_binding
 from lib.script.item_ids import item_id_number, raise_item_id_high_water
 from lib.script.patch_operations import HistoryOperation, PatchSplitOperation
@@ -297,19 +300,21 @@ class ScriptBatchEditor:
             resolved_script = bound_script
             return resolved_script
 
+        media = RevisionMedia()
         departed: dict[str, str] = {}
         removed_ids: set[str] = set()
         before_files: dict[str, bytes] = {}
 
         def finalize_manifest(_script_path: Path) -> None:
+            project_dir = self._pm.get_project_path(project_name)
             trash_entries(
-                self._pm.get_project_path(project_name),
+                project_dir,
                 episode=episode_number or 0,
                 script_file=resolved_script,
                 entries=departed,
                 before=before_files,
                 removed=removed_ids,
-                then=commit_manifest,
+                then=(lambda: media.commit(project_dir, commit_manifest)) if media.records else commit_manifest,
             )
 
         try:
@@ -379,6 +384,14 @@ class ScriptBatchEditor:
                                 action=requested.op,
                                 number=requested.revision,
                                 base=command.expected_revision,
+                            )
+                            media = prepare_revision_media(
+                                self._pm.get_project_path(project_name),
+                                resolved_script,
+                                original,
+                                candidate,
+                                history,
+                                restored_from=change.restored_from,
                             )
                             break
                         operation = _with_issued_ids(requested, issued_ids)
@@ -492,6 +505,7 @@ class ScriptBatchEditor:
                         script_file=resolved_script,
                         resource_ids=frozenset(final_ids),
                         removed_resource_ids=frozenset(affected_ids) - final_ids,
+                        restored_entries=media.claims,
                     )
                     original_items, original_id_field, original_kind = resolve_items(original)
                     original_ids = [
@@ -575,6 +589,7 @@ class ScriptBatchEditor:
         script_file: str,
         resource_ids: frozenset[str],
         removed_resource_ids: frozenset[str],
+        restored_entries: Mapping[ArtifactKey, ArtifactManifestEntry],
     ) -> Callable[[], None] | None:
         episode = script.get("episode")
         if not isinstance(episode, int) or isinstance(episode, bool) or episode < 1:
@@ -586,6 +601,7 @@ class ScriptBatchEditor:
             artifact_path=artifact_path,
             resource_ids=tuple(sorted(resource_ids)),
             removed_resource_ids=tuple(sorted(removed_resource_ids)),
+            restored_entries=restored_entries,
             adapter=self._manifest_adapter_factory(project_dir),
         )
 
