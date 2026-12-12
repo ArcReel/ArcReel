@@ -56,6 +56,14 @@ docker compose up -d --force-recreate
 
 在「设置 → 供应商」配置[统一供应商](./providers.md#media-and-text-providers)的 API 密钥即可同时满足文本、图片、视频、配音与 ArcReel Agent 所需；若希望使用官方订阅 OAuth 账号或本地 ACP 命令驱动 Agent，也可在「设置 → ArcReel Agent」单独配置[智能体直连](./providers.md#assistant-providers)。如果生成失败，请先检查项目设置中实际选用的模型。
 
+### 只有 OpenAI 兼容接口，能用 ArcReel Agent 吗？ {#openai-compatible-agent}
+
+可以。先确认供应商支持的是 Chat Completions 还是 Responses。只提供 `/chat/completions` 的服务也能用，无需另配 Anthropic 接口。
+
+1. 在「设置 → 供应商」[接入自定义 API 网关](./providers.md#agent-gateway)，启用文本模型。在「模型设置」核对主调用端点，仅通过模型发现还不能确认协议匹配。
+2. 在「设置 → ArcReel Agent」检查[引擎 CLI](./agent-engines.md#cli-lifecycle)。Chat Completions 使用 Pi，Responses 默认使用 Codex。
+3. 新建会话，选中该模型并发送一条消息。供应商页的「发送测试消息」只验证文本调用，实际对话才能验证 Agent 是否能启动并回复。
+
 ### 怎样让 Agent 开始或继续制作？ {#start-or-resume-assistant}
 
 在项目右侧打开 Agent，直接说明「开始制作」或「继续制作」即可。Agent 会检查项目当前状态，从尚未完成的阶段继续，并在需要审核剧本、资产或分镜时等待确认。
