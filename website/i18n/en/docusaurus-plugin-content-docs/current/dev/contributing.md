@@ -21,6 +21,14 @@ ArcReel assumes that contributors develop with a coding Agent. `AGENTS.md` at th
 
 ## Local Development Environment {#local-development}
 
+If you use Claude Code on Windows and Git checked out `.claude/rules` as a regular file, enable Developer Mode in Windows Settings. Then use Git for Windows to clone the repository into a new directory on a local NTFS volume with symbolic links enabled.
+
+```powershell
+git clone -c core.symlinks=true https://github.com/ArcReel/ArcReel.git ArcReel-links
+cd ArcReel-links
+Test-Path .claude/rules/testing.md  # Should return True
+```
+
 ```bash
 # Prerequisites: Python 3.14+, Node.js 26.14.0+, uv, pnpm (ffmpeg ships with the Python dependency imageio-ffmpeg)
 # The documentation site website/ pins its Node version in website/.node-version

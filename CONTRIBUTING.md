@@ -14,6 +14,14 @@ ArcReel 默认贡献者使用 coding Agent 辅助开发。仓库根目录的 `AG
 
 ## 本地开发环境
 
+在 Windows 上使用 Claude Code 时，若 `.claude/rules` 被检出为普通文件，请先在 Windows 设置中启用开发人员模式，再用 Git for Windows 将仓库克隆到新的本地 NTFS 目录，保留符号链接。
+
+```powershell
+git clone -c core.symlinks=true https://github.com/ArcReel/ArcReel.git ArcReel-links
+cd ArcReel-links
+Test-Path .claude/rules/testing.md  # 应返回 True
+```
+
 ```bash
 # 前置要求：Python 3.14+, Node.js 26.14.0+, uv, pnpm（ffmpeg 随 Python 依赖 imageio-ffmpeg 安装）
 # 文档站 website/ 的 Node 版本固定于 website/.node-version
