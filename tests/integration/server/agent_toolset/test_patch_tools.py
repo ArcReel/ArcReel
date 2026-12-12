@@ -150,7 +150,12 @@ async def test_reference_edit_broadcasts_committed_shot_and_caller(ref_ctx, call
             outcome = await _patch(ref_ctx, _updates({"E1U2": {"text": "转身走出房门"}}))
             assert outcome.value
             assert outcome.value.success
-            name, batch = await asyncio.wait_for(anext(stream), 2)
+            async with asyncio.timeout(2):
+                event = await anext(stream)
+                while event == {"type": "_idle"}:
+                    event = await anext(stream)
+            assert isinstance(event, tuple)
+            name, batch = event
             assert name == "changes"
             assert batch["origin"] == origin
             shot = next(c for c in batch["changes"] if c["entity_type"] == "reference_unit")

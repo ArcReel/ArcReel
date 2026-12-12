@@ -15,6 +15,7 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.artifact_provenance import build_episode_script_basis
+from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
@@ -126,6 +127,35 @@ def test_multi_operation_commit_updates_manifest_and_returns_revision(
     project = pm.load_project("demo")
     assert entry.basis_digest == build_episode_script_basis(project=project).digest
     assert entry.artifact_path == "scripts/episode_1.json"
+
+
+def test_batch_reports_only_changed_shots_and_episode_order(
+    editor: tuple[ProjectManager, ScriptBatchEditor, Path],
+) -> None:
+    pm, service, _project_dir = editor
+    changes = []
+    unregister = register_project_change_batch_listener(lambda name, source, batch: changes.extend(batch))
+    try:
+        result = service.execute(
+            "demo",
+            _command(
+                pm,
+                [
+                    {"op": "update", "id": "E1S01", "fields": {"note": "保留"}},
+                    {"op": "update", "id": "E1S02", "fields": {"novel_text": "临时修改"}},
+                    {"op": "update", "id": "E1S02", "fields": {"novel_text": "风吹过旷野。"}},
+                    {"op": "move_after", "id": "E1S03", "after_id": None},
+                ],
+            ),
+        )
+    finally:
+        unregister()
+
+    assert result.success, result.problems
+    assert [(change["entity_id"], change["fields"], change["important"]) for change in changes] == [
+        ("E1S01", ["note"], True),
+        ("1", ["segments"], False),
+    ]
 
 
 def test_permanent_remove_forgets_all_item_claims_in_one_manifest_commit(

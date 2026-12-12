@@ -212,9 +212,9 @@ def _shot_changes(
     after = {item[key]: item for item in items if isinstance(item, dict) and isinstance(item.get(key), str)}
     changes = []
     for item_id in affected:
-        if item_id not in before and item_id not in after:
+        fields = changed_fields(before.get(item_id, {}), after.get(item_id, {}))
+        if not fields:
             continue
-        old, new = before.get(item_id, {}), after.get(item_id, {})
         action = "deleted" if item_id not in after else "created" if item_id not in before else "updated"
         changes.append(
             {
@@ -227,7 +227,7 @@ def _shot_changes(
                 "target": ShotTarget(episode_id=episode, shot_id=item_id, version=revision).model_dump(
                     exclude_none=True
                 ),
-                "fields": changed_fields(old, new),
+                "fields": fields,
                 **build_change_label(SKELETON_ITEM_LABEL_KEYS[kind], id=item_id),
             }
         )

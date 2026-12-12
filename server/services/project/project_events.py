@@ -228,7 +228,7 @@ class _ProjectChannel:
     scan_now: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     inflight_batch_identities: Counter[tuple[Any, Any, Any]] = field(default_factory=Counter)
-    pending_sources: set[ChangeSource] = field(default_factory=set)
+    pending_sources: set[ProjectChangeSource] = field(default_factory=set)
     task: asyncio.Task | None = None
     snapshot: ProjectSnapshot | None = None
     input_stamp: ProjectInputStamp | None = None
@@ -460,7 +460,7 @@ class ProjectEventService:
         loop.call_soon_threadsafe(
             self._apply_hint,
             project_name,
-            current_origin(source),
+            source,
             changed_paths,
         )
 
@@ -483,7 +483,7 @@ class ProjectEventService:
     def _apply_hint(
         self,
         project_name: str,
-        source: ChangeSource,
+        source: ProjectChangeSource,
         changed_paths: tuple[str, ...],
     ) -> None:
         channel = self._channels.get(project_name)
@@ -501,7 +501,7 @@ class ProjectEventService:
     def _apply_emitted_batch(
         self,
         project_name: str,
-        source: ChangeSource,
+        origin: ChangeSource,
         changes: tuple[ProjectChangeBatch, ...],
     ) -> None:
         channel = self._channels.get(project_name)
@@ -514,7 +514,7 @@ class ProjectEventService:
         channel.inflight_batch_identities.update(identities)
 
         task = asyncio.create_task(
-            self._async_rebuild_and_broadcast(project_name, channel, source, changes, identities),
+            self._async_rebuild_and_broadcast(project_name, channel, origin, changes, identities),
             name=f"batch-rebuild-{project_name}",
         )
         self._pending_batch_tasks.add(task)
@@ -524,7 +524,7 @@ class ProjectEventService:
         self,
         project_name: str,
         channel: _ProjectChannel,
-        source: ChangeSource,
+        origin: ChangeSource,
         changes: tuple[ProjectChangeBatch, ...],
         identities: Counter[tuple[Any, Any, Any]],
     ) -> None:
@@ -550,11 +550,15 @@ class ProjectEventService:
                 channel.snapshot = snapshot
                 channel.input_stamp = stamp
 
+                source: ProjectChangeSource = (
+                    "webui" if origin.kind == "webui" else "filesystem" if origin.kind == "unknown" else "worker"
+                )
                 self._broadcast_changes(
                     project_name,
                     channel,
                     fingerprint=snapshot.fingerprint,
                     source=source,
+                    origin=origin,
                     changes=[dict(change) for change in changes],
                 )
 
@@ -565,6 +569,7 @@ class ProjectEventService:
                         channel,
                         fingerprint=snapshot.fingerprint,
                         source=self._settled_source(channel, covered_sources),
+                        origin=UnknownSource(),
                         changes=swept,
                     )
         finally:
@@ -576,7 +581,8 @@ class ProjectEventService:
         channel: _ProjectChannel,
         *,
         fingerprint: str,
-        source: ChangeSource,
+        source: ProjectChangeSource,
+        origin: ChangeSource,
         changes: list[dict[str, Any]],
     ) -> None:
         """向订阅者广播一批变更（轮询扫描与显式重建两条路径共用同一 payload 形状）。"""
@@ -602,8 +608,8 @@ class ProjectEventService:
             "batch_id": uuid.uuid4().hex,
             "fingerprint": fingerprint,
             "generated_at": _utc_now_iso(),
-            "source": "webui" if source.kind == "webui" else "filesystem" if source.kind == "unknown" else "worker",
-            "origin": source.model_dump(exclude_none=True),
+            "source": source,
+            "origin": origin.model_dump(exclude_none=True),
             "changes": changes,
         }
         batch = ProjectChangeBatchPayload.model_validate(payload)
@@ -739,12 +745,11 @@ class ProjectEventService:
         project_name: str,
         channel: _ProjectChannel,
         snapshot: ProjectSnapshot,
-        covered_sources: set[ChangeSource],
+        covered_sources: set[ProjectChangeSource],
     ) -> None:
         """在事件循环线程中更新 channel 状态并广播变更。"""
         previous = channel.snapshot
         channel.snapshot = snapshot
-        source = self._settled_source(channel, covered_sources)
         if previous is None or previous.fingerprint == snapshot.fingerprint:
             return
 
@@ -756,7 +761,8 @@ class ProjectEventService:
             project_name,
             channel,
             fingerprint=snapshot.fingerprint,
-            source=source,
+            source=self._settled_source(channel, covered_sources),
+            origin=UnknownSource(),
             changes=changes,
         )
 
@@ -772,7 +778,11 @@ class ProjectEventService:
         }
 
     @staticmethod
-    def _settled_source(channel: _ProjectChannel, covered_sources: set[ChangeSource]) -> ChangeSource:
-        """扫描可能合并多个写入。无法唯一归因时，不把别人的改动当成本窗口写入。"""
+    def _settled_source(channel: _ProjectChannel, covered_sources: set[ProjectChangeSource]) -> ProjectChangeSource:
+        """hint 仅用于旧版 source。扫描也会读到尚未发 hint 的写入，不能据此推断 origin。"""
         sources = covered_sources | channel.pending_sources
-        return next(iter(sources)) if len(sources) == 1 else UnknownSource()
+        if "worker" in sources:
+            return "worker"
+        if "webui" in sources:
+            return "webui"
+        return "filesystem"

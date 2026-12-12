@@ -12,8 +12,9 @@ from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.edit_timeline import EditTimelineService
 from lib.generation.generation_queue import GenerationQueue
-from lib.project.focus import WorkerSource
+from lib.project.focus import WindowSource, WorkerSource
 from lib.project.project_change_hints import (
+    change_origin,
     emit_project_change_batch,
     emit_project_change_hint,
     project_change_source,
@@ -371,6 +372,46 @@ class TestProjectEventService:
                     if change["action"] == "storyboard_ready" and change["entity_id"] == "E1S01"
                 ]
                 assert len(ready) == 1
+        finally:
+            await service.shutdown()
+
+    @pytest.mark.parametrize("swept", [False, True])
+    async def test_scan_does_not_assign_an_unannounced_write_to_the_only_hint_window(self, tmp_path, swept):
+        """A 的 hint 已到，扫描读到 B 刚写完、还没发 hint 的角色变更。A 也必须收到通知。"""
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+        reader = _ControlledReader(pm)
+        service = ProjectEventService(tmp_path, poll_interval=30, read_state=reader)
+
+        def write_before_read(read):
+            reader.hook = None
+            with (
+                change_origin(WindowSource(window_id="B")),
+                pm.file_lock(pm.get_project_path("demo") / pm.PROJECT_FILE),
+            ):
+                pm.update_project_locked("demo", lambda project: project["characters"].update({"林夕": {}}))
+            return read()
+
+        await service.start()
+        try:
+            async with service.stream_events("demo") as stream:
+                assert (await anext(stream))[0] == "snapshot"
+                reader.hook = write_before_read
+                if swept:
+                    emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
+                with change_origin(WindowSource(window_id="A")):
+                    emit_project_change_hint("demo", source="webui", changed_paths=[pm.PROJECT_FILE])
+
+                if swept:
+                    _, explicit = await _next_event(stream, timeout=2)
+                    assert explicit["origin"] == {"kind": "worker"}
+                    assert [change["entity_id"] for change in explicit["changes"]] == ["task-1"]
+                name, payload = await _next_event(stream, timeout=2)
+                assert name == "changes"
+                assert [(change["entity_id"], change["important"]) for change in payload["changes"]] == [("林夕", True)]
+                assert payload["source"] == "webui"
+                assert payload["origin"] == {"kind": "unknown"}
         finally:
             await service.shutdown()
 
