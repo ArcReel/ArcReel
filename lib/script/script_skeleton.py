@@ -17,7 +17,6 @@
 
 行为不进表：validate 钩子、Pydantic 模型映射、编辑白名单不入注册表，留各消费方本地。
 
-设计依据（含明确不采用的复合键 / 宽表 / 静默兜底）见 ``docs/adr/0045``。
 """
 
 import logging
@@ -92,7 +91,7 @@ SKELETON_ANCHOR_TYPES: dict[str, str] = {
 
 
 def _validate_registry() -> None:
-    """import 期表自洽校验：四骨架齐全、字段合法。失败即启动炸（同 ``docs/adr/0039`` 手法）。"""
+    """import 期表自洽校验：四骨架齐全、字段合法。失败即启动炸。"""
     expected = {"segments", "scenes", "shots", "video_units"}
     if set(SKELETONS) != expected:
         raise RuntimeError(f"SKELETONS 骨架种类不齐：期望 {expected}，实际 {set(SKELETONS)}")

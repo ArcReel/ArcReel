@@ -8,7 +8,7 @@
 桶未知（视频侧不定桶解析、text / audio 无桶）时不过滤：这些 media_type 的默认在保存期就是
 同一 media_type 至多一个，候选恒不超过一行。
 
-生命周期与内置供应商共用一个读模型（``lib.catalog.lifecycle``，docs/adr/0103）：供应商模型按条目绑定或名字对应到
+生命周期与内置供应商共用一个读模型（``lib.catalog.lifecycle``，ADR 0013）：供应商模型按条目绑定或名字对应到
 条目（``lib.custom_provider.model_facts.model_entry``），条目已下线的模型不作默认、不进候选；显式引用了它就报下线错误，
 不回退到默认模型。
 """

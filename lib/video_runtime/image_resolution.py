@@ -1,4 +1,4 @@
-"""图片目标的配置读取、能力快照与通道装配（ADR 0049、0104）。"""
+"""图片目标的配置读取、能力快照与通道装配（ADR 0015）。"""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field

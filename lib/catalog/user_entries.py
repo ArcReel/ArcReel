@@ -1,4 +1,4 @@
-"""用户修改层：模型条目的用户副本的读写与装入（docs/adr/0099）。
+"""用户修改层：模型条目的用户副本的读写与装入（ADR 0013）。
 
 用户修改模型信息时存下整个条目的副本，这个条目从此停止跟随官方；恢复官方数据即丢弃副本。副本存在用户条目表里，
 格式与目录数据相同。写入后由调用方提交事务，再调用 :func:`reload_user_entries` 把副本装入目录查询；读目录的代码
@@ -132,7 +132,7 @@ def new_entry(
     """用户手动填写的新条目：``facts`` 缺省的字段取该媒体类型的默认值，``price`` 不填即未定价。
 
     显示名为空时用模型名。按目录数据的格式校验，不合法时抛 :class:`EntryEditRejected`；目录里已有同名的模型
-    （官方模型名与模型别名按 ``docs/adr/0105`` 归一化后相同）时抛 ``catalog_entry_exists``，请用户直接选择。
+    （官方模型名与模型别名归一化后相同）时抛 ``catalog_entry_exists``，请用户直接选择。
     """
     maker, name = maker.strip(), name.strip()
     if media_type not in MEDIA_TYPES:

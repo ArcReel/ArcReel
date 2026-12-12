@@ -10,7 +10,7 @@
 
 请求体没有音轨开关，成片固定有声（官方「音画同步与智能分镜无开关，默认开启。API 也同样默认开启」）。
 本通道不接参考图、参考视频与主体（全能参考 ``/omni-video``）：带输入视频时官方按「输出×2」与「输入+输出」取大计费，
-现有计量表达不了。各型号接受哪些输入、时长与分辨率记在模型条目上，与本通道的声明两侧求值（docs/adr/0104）。
+现有计量表达不了。各型号接受哪些输入、时长与分辨率记在模型条目上，与本通道的声明两侧求值（ADR 0015）。
 """
 
 import asyncio
@@ -293,7 +293,7 @@ class KlingModelPathVideoBackend(
                 return await self._poll_and_build(client, task_id, request)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已提交的任务：只轮询、取件，不重新提交（ADR 0007）。"""
+        """接续已提交的任务：只轮询、取件，不重新提交（ADR 0011）。"""
         task_id = decode_job_id(job_id)
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             return await self._poll_and_build(client, task_id, request, resume_job_id=job_id)

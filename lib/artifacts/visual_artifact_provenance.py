@@ -125,7 +125,7 @@ def build_asset_sheet_visual_basis(
 ) -> ArtifactBasis:
     """Describe one character, scene, prop, or product design sheet.
 
-    ``absent`` records the generation-input gaps (``docs/adr/0098``). An empty
+    ``absent`` records the generation-input gaps (ADR 0025). An empty
     description is accepted only together with recorded gaps.
     """
 
@@ -233,7 +233,7 @@ def build_storyboard_image_visual_basis(
 ) -> ArtifactBasis:
     """Describe one ordinary storyboard image and its actual ordered image inputs.
 
-    ``absent`` records the generation-input gaps (``docs/adr/0098``). A pending
+    ``absent`` records the generation-input gaps (ADR 0025). A pending
     ``image_prompt`` (``None``) is accepted only together with recorded gaps.
     ``asset_names`` keeps the pre-v19 shape that records asset names (see
     :func:`project_basis_records_asset_names`).
@@ -277,7 +277,7 @@ def build_grid_composite_visual_basis(
 ) -> ArtifactBasis:
     """Describe one grid composite without hashing its rendered provider prompt.
 
-    ``absent`` records reference images that are no longer available (``docs/adr/0098``).
+    ``absent`` records reference images that are no longer available (ADR 0025).
     ``asset_names`` keeps the pre-v19 shape that records asset names.
     """
 
@@ -406,7 +406,7 @@ def build_storyboard_video_artifact_visual_basis(
     intentionally absent. They either belong to later video components or are not
     Artifact Manifest currency at all.
 
-    ``absent`` records the generation-input gaps (``docs/adr/0098``). A pending
+    ``absent`` records the generation-input gaps (ADR 0025). A pending
     ``visual_prompt`` and a missing storyboard image are accepted only together
     with recorded gaps.
     """
@@ -487,7 +487,7 @@ def build_reference_video_artifact_visual_basis(
     stale. ``request_assets`` must be the already-clamped request projection, so
     provider-truncated declarations cannot make the formal video stale. Declared
     references without an available image are generation-input gaps and are
-    recorded in ``absent`` (``docs/adr/0098``).
+    recorded in ``absent`` (ADR 0025).
     """
 
     unit_id = _require_non_empty("unit.unit_id", unit.get("unit_id"))

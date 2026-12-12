@@ -83,7 +83,7 @@ class UploadToProviderAssetLibraryRequest(BaseModel):
     resource_id: str = Field(min_length=1, max_length=512, description=_RESOURCE_ID)
     account_id: StrictInt = Field(ge=1, description=_ACCOUNT_ID)
     user_requested: Literal[True] = Field(
-        description="仅在用户明确要求上传到供应商素材库时传 true（ADR 0114）",
+        description="仅在用户明确要求上传到供应商素材库时传 true",
     )
 
 

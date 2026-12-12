@@ -1,6 +1,6 @@
 """图片指令式编辑（image edit）任务执行层。
 
-编辑语义（见 ``docs/adr/0050`` 与 GLOSSARY.md「图片编辑」术语）：以资源的当前图为唯一
+编辑语义（见 ADR 0012 与 GLOSSARY.md「图片编辑」术语）：以资源的当前图为唯一
 参考图、用户编辑指令为唯一 prompt 调用 i2i，产出新图覆盖 current 并自动进版本历史；
 原 image_prompt 不回写——编辑是对**图**的分叉而非对 prompt 的分叉。
 
@@ -292,7 +292,7 @@ async def execute_image_edit_task(
 ) -> dict[str, Any]:
     """执行图片编辑任务：读 current 图 → i2i → 新版本覆盖 current → 按资源类型写回。
 
-    编辑必然 i2i（唯一入队即知任务类型的图片任务，见 ``docs/adr/0001``）：参考图恒为当前图一张，
+    编辑必然 i2i（唯一入队即知任务类型的图片任务，见 ADR 0015）：参考图恒为当前图一张，
     共享流水线据此恒走 i2i 槽；backend 调用失败时 current 图指针与资源写回
     不被触碰（MediaGenerator 仅在成功后覆盖 output 并登记新版本，写回也不会发生）。
     旧图基线登记（见 ``_pre_submit`` 里的 ``ensure_current_tracked`` 调用）先于 backend 调用发生，与

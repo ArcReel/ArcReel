@@ -126,7 +126,7 @@ class CustomEndpointRepository(BaseRepository):
         """按 ``endpoint`` 键字面量列出引用它的模型行，供 409 响应说明「谁还在用」。
 
         引用完整性靠本查询而非 FK：409 要回引用清单，FK 约束只能抛一个 IntegrityError，
-        而删除路径本就要先查引用（docs/adr/0067）。
+        而删除路径本就要先查引用（ADR 0014）。
         """
         stmt = (
             select(

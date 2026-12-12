@@ -242,7 +242,7 @@ def speech_preparation_gaps(preparation: SpeechPreparation) -> tuple[InputGap, .
 
 
 def build_blocked_video_speech_basis(preparation: SpeechPreparation) -> ArtifactBasis:
-    """发声准入不通过的单位的视频发声依据（``docs/adr/0098``）。
+    """发声准入不通过的单位的视频发声依据（ADR 0025）。
 
     没有唯一发声归属（``mode`` 为空），逐条记发声归属、说话人与文本，准入问题记为缺席。
     混合发声单位因此照常投影依据；改好单位后归属定下来，依据随之变化。
@@ -264,7 +264,7 @@ def build_blocked_subtitle_basis(
     narration_audio: SelectedMediaEvidence | None = None,
     timing_policy: Mapping[str, object] = _DEFAULT_SUBTITLE_TIMING_POLICY,
 ) -> ArtifactBasis:
-    """发声准入不通过的单位的机械字幕依据（``docs/adr/0098``）：不切句、不定时间轴。
+    """发声准入不通过的单位的机械字幕依据（ADR 0025）：不切句、不定时间轴。
 
     与 :func:`build_blocked_video_speech_basis` 同一口径记发声归属，准入问题记为缺席；带旁白版本
     有旁白配音时以它为外边界，否则以视频为外边界。

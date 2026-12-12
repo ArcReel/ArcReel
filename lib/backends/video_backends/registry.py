@@ -43,7 +43,7 @@ def video_capabilities_for_model(name: str, model_id: str, entry: CatalogEntry |
     ``name`` 是 registry 名（内置侧由 ``ProviderSpec.registry_backend`` 给出，与 provider_id
     不必相同：gemini-aistudio / gemini-vertex 同映射到 ``gemini``）。展示层解析内置模型的
     布尔能力位走这里，使 backend 保持唯一真相源，不在注册表复制第二份能力声明。``entry`` 是模型对应的
-    条目，backend 按它的名字认定通道能力；不给时按 ``model_id`` 现查（docs/adr/0105）。
+    条目，backend 按它的名字认定通道能力；不给时按 ``model_id`` 现查（ADR 0013）。
     """
     factory = _BACKEND_FACTORIES.get(name)
     if factory is None:
@@ -110,7 +110,7 @@ def metered_usage_for_model(
 ) -> Usage:
     """按 registry 名读某后端对一个请求上报的计量 —— 纯计算，不构造实例；``result`` 为 ``None`` 时是提交前预估。
 
-    ``entry`` 是模型对应的条目，调用通道按它认定模型（docs/adr/0105），与执行时实例装配的条目同一个。
+    ``entry`` 是模型对应的条目，调用通道按它认定模型（ADR 0013），与执行时实例装配的条目同一个。
     """
     factory = _BACKEND_FACTORIES.get(name)
     if factory is None:

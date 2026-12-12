@@ -1685,7 +1685,7 @@ _QUALITY_TOKEN_BASES = {"low": 16, "medium": 48, "high": 96}
 
 
 class TestSelectedImageQuality:
-    """预估与执行取同一个生效的画质：项目存了画质、模型有画质选项时按它估输出 token（docs/adr/0104）。"""
+    """预估与执行取同一个生效的画质：项目存了画质、模型有画质选项时按它估输出 token（ADR 0015）。"""
 
     def _install(self, monkeypatch, *, qualities: tuple[str, ...]) -> None:
         from tests.catalog_support import with_entry_facts

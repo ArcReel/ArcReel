@@ -10,7 +10,7 @@
 价格是条目的价目表，见 :func:`provider_model_price`。
 生命周期（可用、即将下线、已下线）按当天日期现算（:func:`lib.catalog.lifecycle.entry_lifecycle`），不进索引缓存：已下线的模型仍在
 清单里（:func:`list_models` 标 ``hidden``），但不作默认模型（:func:`default_model`），也不能调用（:func:`require_callable`）。
-应用版本低于最低应用版本的官方收录模型不进清单，只经 :func:`version_gated_models` 供设置页列出（docs/adr/0103）。
+应用版本低于最低应用版本的官方收录模型不进清单，只经 :func:`version_gated_models` 供设置页列出（ADR 0013）。
 供应商模型一级的查询返回目录自己的值对象（:class:`CatalogModel`、:class:`CatalogSearchHit`）；按名字对应条目的
 :func:`find_entry` 返回 ``arcreel_catalog_core`` 的 ``CatalogEntry``，调用方要的正是条目本身的键、事实与价目表。
 """
@@ -366,7 +366,7 @@ def _to_catalog_model(
 
 
 def _unmatched_catalog_model(user: UserAddedModel) -> CatalogModel:
-    """对应不上条目的用户添加模型：只知道媒体类型，模型事实按运行时回落（docs/adr/0104）。
+    """对应不上条目的用户添加模型：只知道媒体类型，模型事实按运行时回落（ADR 0015）。
 
     文本与音频只有基本能力；图片的文生图与图生图不加约束；视频的可选时长取装入时给出的回落时长。
     """
@@ -403,7 +403,7 @@ class UserAddedModel:
 
     ``model_id`` 是 API 模型名，也是设置里引用它的模型键；``entry_binding`` 是「模型厂商/官方模型名」。
     ``fallback_durations`` 是对应不上条目的视频模型在运行时回落的可选时长（按名字推断的时长预设），由装入方给出。
-    ``capability_overrides`` 是用户的能力覆盖（docs/adr/0104），装入方已按媒体类型滤掉不合法的键值：模型事实维度
+    ``capability_overrides`` 是用户的能力覆盖（ADR 0015），装入方已按媒体类型滤掉不合法的键值：模型事实维度
     在这里整维替换目录信息，通道事实维度经 :func:`user_added_capability_overrides` 交给调用通道一侧合并。
     ``endpoint`` 是用户为它选的内置调用端点，``None`` 表示没有记下（装配取供应商在这个媒体类型下的默认端点）。
     """
@@ -507,7 +507,7 @@ def _toggle(capabilities: list[ModelCapability], capability: ModelCapability, va
 
 
 def _with_model_fact_overrides(model: CatalogModel, overrides: Mapping[str, object]) -> CatalogModel:
-    """把能力覆盖里的模型事实维度整维替换进目录信息（docs/adr/0104）。值已由装入方校验过形状。"""
+    """把能力覆盖里的模型事实维度整维替换进目录信息（ADR 0015）。值已由装入方校验过形状。"""
     capabilities = list(model.capabilities)
     capabilities = _toggle(capabilities, "vision", overrides.get("image_input"))
     capabilities = _toggle(capabilities, "structured_output", overrides.get("structured_output"))
@@ -833,7 +833,7 @@ def provider_models(provider_id: str) -> list[ProviderModelView]:
 
 
 def version_gated_models(provider_id: str) -> list[ProviderModelView]:
-    """内置供应商下应用版本低于最低应用版本的官方收录模型，按清单顺序（docs/adr/0103）。
+    """内置供应商下应用版本低于最低应用版本的官方收录模型，按清单顺序（ADR 0013）。
 
     只供设置页的模型列表显示所需版本：它们不在 :func:`provider_models` 与 :func:`list_models` 里，因此不作候选、
     不作默认模型，也不能调用或启用。用户添加了同一模型键的模型时，列的是用户添加的那个。
@@ -896,7 +896,7 @@ def provider_capabilities(provider_id: str) -> list[str]:
 def find_entry(
     model_name: str, *, media_type: str | None = None, binding: EntryKey | None = None
 ) -> CatalogEntry | None:
-    """模型名对应的模型条目（docs/adr/0105）：先看条目绑定，再按名字在当前目录里现查。
+    """模型名对应的模型条目（ADR 0013）：先看条目绑定，再按名字在当前目录里现查。
 
     供自定义供应商的模型、Agent 凭证的档位这类只有模型名的场景使用；内置供应商的模型直接引用条目，不走这里。
     ``media_type`` 取供应商模型调用端点的媒体类型，还没有调用端点时取按名字推断的媒体类型；``binding`` 是用户

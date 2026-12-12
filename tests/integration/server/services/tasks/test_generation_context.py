@@ -1,7 +1,7 @@
 """resolve_generation_context 公开接口测试：lane 声明与跳过 / fail-loud property /
 按实际身份查 resolution 与视频请求事实 / 原子失败 / backend 缓存与失效。
 
-按 ADR 0049 的测试口径：真实内存 DB + tmp_path 真 ProjectManager + fake backend
+测试环境：真实内存 DB + tmp_path 真 ProjectManager + fake backend
 （仅替换 assemble_backend 构造缝），不 mock ConfigResolver / ProjectManager，不断言私有属性。
 """
 

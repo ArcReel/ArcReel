@@ -6,25 +6,35 @@
 | --- | --- |
 | 领域概念、规范用词和易混概念 | [术语表](../../GLOSSARY.md)的相关章节 |
 | 当前行为、配置默认值、输入限制 | 生产入口、配置声明、测试和界面词条 |
-| 跨模块决策及其取舍 | [ADR](../adr/)中与任务相关的记录，注意一并查找同主题的后续决定，并核对适用范围 |
+| 跨模块决策及其取舍 | [ADR](../adr/)中与任务相关的记录，按下方决策地图定位主题 |
 | 供应商协议或限制 | [供应商](../api-docs/providers/README.md)与[调用端点](../api-docs/endpoints/README.md)索引中的官方资料 |
 | 调研证据、验证边界和历史观察 | [研究索引](../research/README.md) |
 | 未交付需求和验收条款 | [GitHub 议题](issue-tracker.md)中的 Spec 与 ticket |
 | 用户如何完成任务 | [文档站](../../website/docs/)对应指南。开发入口见[贡献指南](../../CONTRIBUTING.md) |
 
-## 从任务定位关键决策
+## 决策地图
 
-- 解析供应商模型、判断输入可用性、解释费用 → [统一 API 供应商与双平面计费](../adr/0138-unified-api-provider-system-and-dual-plane-billing.md)、[模型目录](../adr/0099-model-catalog-shared-entries-per-model.md)、[能力来源](../adr/0104-capability-sources-split-by-dimension.md)、[价目表](../adr/0100-price-table-meters-and-dimensions.md)。
-- 处理剧本、内容确认或提示词编写 → [正式脚本与视觉提示词](../adr/0080-review-confirm-materializes-script-prompt-authoring-fills-pending.md)、[视频单元](../adr/0064-video-unit-body-is-the-only-truth.md)、[发声归属](../adr/0089-single-speech-owner-per-video-unit-narration-delivery-per-project.md)。
-- 判断产物时效、迁移或恢复项目 → [项目结构迁移](project-migrations.md)、[产物生命周期](../adr/0062-artifact-lifecycle-and-currency.md)、[存量补录](../adr/0098-backfill-keeps-existing-content-gaps-only-gate-generation.md)、[项目归档](../adr/0119-archives-carry-content-not-storage-locators.md)。
-- 更换素材存储、外部图片 URL 供给或供应商素材关联 → [素材存储与供应商素材关联](../adr/0108-material-storage-independent-of-provider-registration.md)、[素材关联与入库](../adr/0111-asset-upload-job-and-link-share-one-record.md)、[远端内容版本](../adr/0116-remote-content-versions-saved-by-formal-commit-with-object-references.md)、[外部图片 URL 供给](../adr/0131-external-image-url-supply-and-generation-url-inputs.md)、[项目媒体定位解耦](../adr/0132-project-media-storage-locators-decoupled-from-version-history.md)。
-- 提交、取消或接续生成 → [批量视频准入](../adr/0061-batch-video-admission-all-or-nothing.md)、[排队任务取消](../adr/0006-cancel-only-queued-tasks.md)、[在途任务恢复](../adr/0007-orphan-tasks-not-requeued-on-restart.md)、[任务活跃快照与资产占用](../adr/0126-task-active-snapshot-and-asset-occupancy-guards.md)。
-- 修改会话、工具、记忆或凭证边界 → [多引擎运行时与接入](../adr/0135-multi-agent-engine-runtime-and-connection-abstraction.md)、[会话级回环 MCP](../adr/0136-session-loopback-mcp-and-evolvable-relay-boundary.md)、[双作用域 LLM Wiki 记忆](../adr/0137-dual-scope-llm-wiki-agent-memory.md)、[会话运行时](../adr/0046-session-manager-decomposition-boundaries.md)、[工具声明与统一异步契约](../adr/0087-agent-toolset-single-declaration.md)、[能力边界与四层 Harness](../adr/0134-agent-capability-boundary-and-four-layer-harness.md)、[凭证隔离](../adr/0027-provider-secrets-banned-from-process-env.md)。
+以下记录描述 1.0 的架构决策。核对当前交付行为时，请同时查看对应的生产入口与测试。
+
+| 领域 | 决策 |
+| --- | --- |
+| 项目写入与协作 | [0001 写入边界](../adr/0001-project-write-boundary.md)、[0002 本集原文](../adr/0002-episode-source-ownership.md)、[0003 增量写稿](../adr/0003-incremental-script-authoring.md)、[0004 镜号与写入冲突](../adr/0004-shot-identity-and-conflicts.md) |
+| 镜头与资产 | [0005 镜头内容与生成方式](../adr/0005-shot-content-and-inputs.md)、[0006 资产引用与角色造型](../adr/0006-asset-identity-and-looks.md) |
+| 剪辑与交付 | [0007 首次装配与严格修订](../adr/0007-independent-timeline-revisions.md)、[0008 配音、字幕与时间安排](../adr/0008-shared-playback-schedule.md) |
+| 生成与队列 | [0009 待处理清单与准入](../adr/0009-action-admission.md)、[0010 批次回执与在途去重](../adr/0010-generation-batch-receipts.md)、[0011 取消、重试与续跑](../adr/0011-generation-recovery.md)、[0012 版本选择与产物时效](../adr/0012-artifact-selection-and-currency.md) |
+| 供应商、模型与费用 | [0013 目录与供应商模型](../adr/0013-catalog-and-provider-models.md)、[0014 可分享的调用端点](../adr/0014-portable-endpoint-definitions.md)、[0015 模型选择与生效能力](../adr/0015-request-capabilities.md)、[0016 用量与费用估算](../adr/0016-usage-and-api-estimates.md) |
+| Agent 运行时与权限 | [0017 引擎与会话绑定](../adr/0017-engine-and-session-binding.md)、[0018 投递与分支](../adr/0018-conversation-delivery.md)、[0019 风险类别与权限](../adr/0019-tool-risk-and-authorization.md)、[0020 创作技能与记忆](../adr/0020-portable-agent-context.md) |
+| 素材与存储 | [0021 内容版本与回收](../adr/0021-material-retention.md)、[0022 供应商素材与入库](../adr/0022-provider-asset-scope.md) |
+| 备份与升级 | [0023 项目备份与运行数据](../adr/0023-portable-projects.md)、[0024 删除与恢复](../adr/0024-additive-trash-restore.md)、[0025 升级与兼容](../adr/0025-project-upgrade-boundary.md) |
+| 市场 | [0026 市场源与本地安装](../adr/0026-market-distribution.md) |
+| 访问边界 | [0027 Agent 宿主与凭证](../adr/0027-agent-host-trust.md)、[0028 媒体、下载与外部取图](../adr/0028-media-access-boundaries.md) |
+
+编写迁移步骤前另读[项目结构迁移](project-migrations.md)。
 
 ## 把内容写回负责的位置
 
 - **术语表**定义 ArcReel 领域概念和规范名称。用一两句写清概念及关键区别。调整术语时核对用户界面、公开文档与创作 Agent 指令的用词。多份术语表只在存在独立领域语义时采用，以 `GLOSSARY-MAP.md` 指向各自的词表。
-- **ADR**记难逆转、需要背景才能理解、涉及真实取舍的决定。对同一决策的局部修订融入负责该决策的记录，修正入链并删掉重复文件。需要保留独立取舍或解释历史数据时，标明适用范围和后续决定。临时实施步骤和进度由 Git 与议题记录。
+- **ADR**记难逆转、需要背景才能理解、涉及真实取舍的决定。同一主题直接更新当前记录，值得保留的旧方案放在 Considered Options。新增主题取下一个编号，在决策地图的对应领域加入链接，合并或删除时同步修正所有引用。临时实施步骤和进度由 Git 与议题记录。
 - **规范与运行指令**只保留实际有效的约定，靠近执行入口。内嵌创作 Agent 指令属于产品运行时，迁移说明前先验证目标文件随 profile 分发且能被读到。
 - **第三方 skill** 按 [skills-lock.json](../../skills-lock.json) 中的来源维护。ArcReel 特有约定写在仓库入口、规范或自有指令中。
 - **研究**保留仍有复用价值的证据、出处和观察边界。写明时间或适用版本。落地后的当前行为回到对应的公开文档、约定或代码。

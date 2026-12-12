@@ -9,7 +9,7 @@
 | 后端源码或单测 | 改测试传给 `uv run python -m pytest <文件>`；改源码跑 `uv run python -m pytest --testmon`。`.testmondata` 不跟踪子进程执行的代码，改动子进程入口需显式跑对应测试；传入 `::`、`-k`、`-m` 会关闭 testmon 筛选。 |
 | 市场或目录子包 | 在 `packages/<子包>/` 下跑 `uv run python -m pytest`，再补跑主仓调用方；消息键变化另跑 `tests/unit/lib/i18n/`。 |
 | 前端源码或组件测试 | 在 `frontend/` 下跑变更的测试文件或 `pnpm exec vitest related --run <源文件>`；改 TypeScript 源码补跑 `pnpm typecheck`。 |
-| 页面布局、响应式与录制契约（L1） | 修改页面套件、断点布局、无障碍、滚动、请求集合或 SSE 建连时，在 `frontend/` 下跑 `pnpm e2e <spec>...`（像素截图基线已退役，见 [ADR 0130](../adr/0130-retire-browser-pixel-baselines.md)）。后端接口形状或 `tests/fixtures/catalog.json` 变更后跑 `pnpm e2e:record` 更新替身，并通过 `uv run python scripts/gate.py e2e-freshness` 校验单录新鲜度；录制脚本、种子或归一化变更后跑 `uv run python scripts/gate.py e2e-record` 校验双录确定性。 |
+| 页面布局、响应式与录制契约（L1） | 修改页面套件、断点布局、无障碍、滚动、请求集合或 SSE 建连时，在 `frontend/` 下跑 `pnpm e2e <spec>...`。后端接口形状或 `tests/fixtures/catalog.json` 变更后跑 `pnpm e2e:record` 更新替身，并通过 `uv run python scripts/gate.py e2e-freshness` 校验单录新鲜度；录制脚本、种子或归一化变更后跑 `uv run python scripts/gate.py e2e-record` 校验双录确定性。 |
 | 跨层读写与任务流全栈实机（L2） | 修改跨前后端的写入持久化、任务入队与收尾、剧本确认、SSE 推送或项目迁移时，运行 `uv run python scripts/gate.py e2e-live`（单点调试可在 `frontend/` 下跑 `pnpm e2e:live <spec>`）。多 worktree 并行时用 `E2E_PORT` 指定空闲端口。失败时在 `frontend/test-results/` 查 `trace.zip`，CI 另归档 `e2e-live-diagnostics`。 |
 | 新增 UI 交互、跨层自证与冒烟（L3） | 新增或修改 UI 交互与跨层链路、执行本地 QA 验收或部署实例冒烟时，调用 [`verify-arcreel`](../../.agents/skills/verify-arcreel/SKILL.md)（本地通过 `uv run python scripts/local_instance.py start` 拉起隔离实例并通过浏览器操作回读）。 |
 

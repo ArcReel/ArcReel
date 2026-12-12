@@ -729,7 +729,7 @@ class ScriptGenerator:
     ) -> ScriptPlanMaterializationReceipt:
         """内容确认时把脚本规划整份转为正式剧本：旧剧本（若有）整份被替换，不沿用任何条目。
 
-        条目编号在落盘时一律另发新号，编号只分配、不复用（``docs/adr/0090``）。
+        条目编号在落盘时一律另发新号，编号只分配、不复用（ADR 0004）。
 
         投影见 ``lib.script.script_document.build_materialized_script``。``expected_plan_revision`` 是确认记录的脚本规划指纹，加载到的
         规划不是这份即抛 ``ScriptPlanWriteConflict``；``expected_script_fingerprint`` 是调用方认可覆盖时

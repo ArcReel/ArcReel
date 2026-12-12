@@ -131,7 +131,7 @@ class TestViduImageWireContract:
     async def test_resolution_is_sent_as_requested_and_upstream_rejection_is_readable(
         self, tmp_path: Path, model: str, resolution: str
     ):
-        """档位以模型目录条目为准：越界值照发，由上游拒绝并以拒因摘要返回（docs/adr/0104）。"""
+        """档位以模型目录条目为准：越界值照发，由上游拒绝并以拒因摘要返回。"""
         with capture_http() as router:
             route = router.post(_CREATE_URL).mock(
                 return_value=httpx2.Response(400, json={"code": 1013, "message": "resolution not supported"})

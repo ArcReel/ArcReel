@@ -1,6 +1,6 @@
 """视频单元正文的读时派生：utterances + 降级可见性 warning。
 
-正文是唯一真相，utterances 与参考图一样机械派生、不落盘（见 ADR 0064）。
+正文是唯一真相，utterances 与参考图一样机械派生、不落盘。
 
 台词语法（与 :mod:`lib.script.reference_video.text_parser` 的行内切分原语同源）：
 

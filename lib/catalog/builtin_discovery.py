@@ -1,4 +1,4 @@
-"""内置供应商的「获取模型」：调用供应商的模型列表接口，只取模型 ID，按清单中的 API 模型名精确匹配（docs/adr/0105）。
+"""内置供应商的「获取模型」：调用供应商的模型列表接口，只取模型 ID，按清单中的 API 模型名精确匹配（ADR 0013）。
 
 7 家内置供应商有可用的列表接口：gemini-aistudio、gemini-vertex 用 google 形态，openai、grok、dashscope、minimax、
 agnes 用 OpenAI 兼容形态。列表接口返回的其他元信息不读取；获取结果也不用来判断模型是否可用，它会因账号、地域而不同。
@@ -112,7 +112,7 @@ def is_discoverable(provider_id: str) -> bool:
 
 
 def match_by_name(provider_id: str, model_id: str) -> tuple[str, CatalogEntry | None]:
-    """对不上官方收录模型时，按名字对应的条目与媒体类型（docs/adr/0105）。
+    """对不上官方收录模型时，按名字对应的条目与媒体类型（ADR 0013）。
 
     名字直接对应上条目时取条目的媒体类型；两栖模型的名字对应不上单个条目，先按名字推断媒体类型，再在该媒体类型内
     查一次。与添加后用户添加的模型经 ``catalog.find_entry`` 对应条目的口径一致，所以这里对应到的条目就是添加后

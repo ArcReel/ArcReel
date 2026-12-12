@@ -320,7 +320,7 @@ class Ledger:
         calls: Sequence[AgentModelCall],
         billing_mode: str = "metered",
     ) -> None:
-        """Agent 会话的一轮：每个模型写一条终态行，按会话连接时取下的 Agent 接入倍率与条目绑定计价（docs/adr/0102）。
+        """Agent 会话的一轮：每个模型写一条终态行，按会话连接时取下的 Agent 接入倍率与条目绑定计价。
 
         没有用量的轮次不写。写入整体不被取消打断：取消到达时先等这一轮的行落库、事件发出，再传播取消。
         """

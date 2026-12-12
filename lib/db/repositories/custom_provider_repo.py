@@ -24,7 +24,7 @@ def _media_type_endpoint_filter(media_type: str):
     """按媒体类型筛 endpoint：内置键查表得到，自定义端点读它自己那一行的镜像列。
 
     自定义端点的键系统分配、不在内置注册表里，媒体类型写在 ``custom_endpoint.media_type``
-    这个镜像列上（``docs/adr/0067``），一份 workflow 产图还是产视频由定义自己说了算、从键上
+    这个镜像列上（ADR 0014），一份 workflow 产图还是产视频由定义自己说了算、从键上
     推不出来。故按 ``ce-<id>`` 与镜像列匹配，而不是按键前缀一律记作视频。
     """
     builtin = CustomProviderModel.endpoint.in_(CUSTOM_ENDPOINT_KEYS_BY_MEDIA_TYPE.get(media_type, ()))
@@ -35,7 +35,7 @@ def _media_type_endpoint_filter(media_type: str):
 
 
 class CustomModelPricing(NamedTuple):
-    """自定义供应商模型的计价依据：供应商模型倍率、条目绑定与调用端点（docs/adr/0100、0105）。
+    """自定义供应商模型的计价依据：供应商模型倍率、条目绑定与调用端点（ADR 0016、ADR 0013）。
 
     价格不在模型行上：模型对应上条目时按条目的价目表计价，对应不上时记为未定价。查无模型行（模型已删除、
     畸形 provider id、查询异常）时取默认值：倍率 1、没有绑定、没有端点，仍按模型名对应条目。

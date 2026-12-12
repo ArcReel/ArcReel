@@ -1,6 +1,6 @@
 # 资产图提示词调研：多格构图、i2i 参考图副作用、防崩与反向尾句
 
-> 用途：为 [#2058](https://github.com/ArcReel/ArcReel/issues/2058)「资产图提示词模板优化」提供一手证据，评估当时构建器中的版式、防崩约束与反向尾句。版式决定见 [ADR 0066](../adr/0066-asset-sheet-layout-by-consumer.md)，执行文本见[资产图提示词模板](../../lib/prompts/prompt_templates/templates/asset/sheet.md)及其 partials。
+> 用途：为 [#2058](https://github.com/ArcReel/ArcReel/issues/2058)「资产图提示词模板优化」提供一手证据，评估当时构建器中的版式、防崩约束与反向尾句。版式决定见 [ADR 0006](../adr/0006-asset-identity-and-looks.md)，执行文本见[资产图提示词模板](../../lib/prompts/prompt_templates/templates/asset/sheet.md)及其 partials。
 > 范围：涵盖五个问题块——A 多格 / 多视图 / sheet 式构图的官方口径；B 多格拼贴图作为 i2i 参考图的副作用；C 正向防崩句与文本化反向尾句的实际有效性；D 作为条件输入的参考图应具备怎样的画面形态（景别 / 视角 / 姿态 / 背景 / 张数）；E 宽高比。其中 D、E 两块为 2026-08-24 的定向补充调研，用于回答「单图该画什么、用什么宽高比」。
 > 来源纪律：仅采信官方文档站 / 模型卡 / 供应商 cookbook / API reference，以及 arXiv 与同行评审论文。二手博客、论坛和聚合教程不纳入结论，仅在需要标明「社区口传无官方背书」时提及并如实注明。每条结论均附来源 URL 与发布/更新日期；取不到日期的标为「日期未标注」。查不到官方说法的一律写「未找到官方表述」，不以推测填补。
 > 抓取方式说明：多家供应商文档站采用前端渲染，或对直连请求返回 403（`docs.midjourney.com`、`www.volcengine.com/docs`、`docs.byteplus.com`、`platform.minimax.io`）。这些页面的正文经由渲染代理获取，所引文字与 URL 均为官方原页内容，不引用任何二手转述。

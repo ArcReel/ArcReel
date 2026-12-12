@@ -10,7 +10,7 @@
   每次 HTTP 调用前检查过期、距过期 <60s 按需重签——异步渲染可能超单 token 寿命。
 - ``auth_mode="bearer"``（自定义 endpoint）：接静态 api_key + base_url，旁路 JWT 管理器。
 
-各视频模型接受哪些输入（文生视频、首尾帧、多图主体参考）记在模型条目上，与本通道的声明两侧求值（docs/adr/0104）。
+各视频模型接受哪些输入（文生视频、首尾帧、多图主体参考）记在模型条目上，与本通道的声明两侧求值（ADR 0015）。
 音轨字段、尾帧的 pro 档限制由所选调用端点声明；请求档位与执行子路径决定本次生效值，
 再与条目共同求值。多图主体子路径没有音轨字段，各端点均声明该路径无声。
 """
@@ -78,7 +78,7 @@ _R2V_MAX_REFERENCE_IMAGES = 4
 class KlingVideoEndpoint:
     """可灵调用端点随请求档位与子路径变化的请求形态（官方一手核实）。
 
-    型号接受哪些输入（文生视频、尾帧、参考图）是模型事实，记在模型条目上，不在这张表里（docs/adr/0104）。
+    型号接受哪些输入（文生视频、尾帧、参考图）是模型事实，记在模型条目上，不在这张表里（ADR 0015）。
     这里只留随请求档位变化、无档位上下文时求不出来的部分。
     """
 
@@ -452,7 +452,7 @@ class KlingVideoBackend(
                 return await self._poll_and_build(client, subpath, task_id, request, generate_audio=generate_audio)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 Kling task：仅轮询 + 取 url + 下载，不重新提交（ADR 0007）。
+        """接续已 submit 的 Kling task：仅轮询 + 取 url + 下载，不重新提交（ADR 0011）。
 
         查询子路径从持久化 job_id 复原（submit 时编入）——可灵查询端点按生成类型分路径，
         而 resume 请求已无 ``start_image`` 可推断，故不能再从 request 取（见 _encode_job_id）。

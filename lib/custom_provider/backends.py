@@ -260,16 +260,16 @@ class CustomVideoBackend:
         """构造本 backend 所用的 endpoint（ENDPOINT_REGISTRY 键），由工厂注入。
 
         endpoint 决定协议，是 backend 构造的真正输入粒度；模型行的 endpoint 可在同媒体类型内
-        被改写，故已提交任务的续跑须比对它而非只比对 provider/model（``docs/adr/0054``）。
+        被改写，故已提交任务的续跑须比对它而非只比对 provider/model（ADR 0015）。
         绕过工厂直接构造时为 None，此时续跑不比对、行为与未持久化 endpoint 的存量任务一致。
         """
         return self._endpoint
 
     @property
     def endpoint_guard(self) -> str | None:
-        """冻结进执行检查点的协议标识：endpoint 连同构造所用的路径覆盖（``docs/adr/0101``）。
+        """冻结进执行检查点的协议标识：endpoint 连同构造所用的路径覆盖（ADR 0014）。
 
-        续跑时覆盖已被修改，与「调用端点已更换」一样按协议漂移失败（``docs/adr/0007``）。
+        续跑时覆盖已被修改，与「调用端点已更换」一样按协议漂移失败（ADR 0011）。
         """
         return None if self._endpoint is None else endpoint_guard(self._endpoint, self._path_overrides)
 

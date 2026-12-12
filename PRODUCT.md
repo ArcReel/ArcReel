@@ -35,7 +35,7 @@ web
 ## Capabilities and Constraints
 
 - 创作类型：旁白/解说、剧情演绎、广告/短片。生成模式：分镜图生视频、参考生视频，项目创建后不可更改。
-- 创作者可取消排队中的生成任务。界面持续呈现在制状态、阻断项和需人工重试的失败项。服务中断后的任务处理见 [ADR 0007](docs/adr/0007-orphan-tasks-not-requeued-on-restart.md)。
+- 创作者可取消排队中的生成任务。界面持续呈现在制状态、阻断项和需人工重试的失败项。服务中断后的任务处理见 [ADR 0011](docs/adr/0011-generation-recovery.md)。
 - 批量生成视频前有一次性准入评估，结论为放行、待确认或受阻三种；批量出图与批量配音没有这道评估。
 - 领域用词见[术语表](GLOSSARY.md)，产品行为的事实来源见[文档维护](docs/agents/domain.md)。
 

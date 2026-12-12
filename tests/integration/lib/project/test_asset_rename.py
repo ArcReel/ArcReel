@@ -425,7 +425,7 @@ class TestRenameAssetCascade:
 
 
 class TestDerivativeReferenceCascade:
-    """``角色/衍生`` 的级联改名（docs/adr/0072）：本体改名连带，衍生改名只动自己那一套。"""
+    """``角色/衍生`` 的级联改名（ADR 0006）：本体改名连带，衍生改名只动自己那一套。"""
 
     @staticmethod
     def _register(manager: ProjectManager, *derivatives: str) -> None:

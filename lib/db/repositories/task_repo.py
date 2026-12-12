@@ -931,7 +931,7 @@ class TaskRepository(BaseRepository):
         域名；协议标识同批落地，这笔供应商任务的协议归属才可查。None 时不写对应列——保留既有值比
         清空更安全（清空等于丢掉协议归属 / 放弃回放）。
 
-        失败抛异常，由 worker finally 兜底 mark_failed（ADR 0007 fail-fast：未持久化的
+        失败抛异常，由 worker finally 兜底 mark_failed（ADR 0011 fail-fast：未持久化的
         submit 视为整笔失败，避免「幽灵任务」继续在 provider 端跑而 DB 已忘）。
         """
         now = utc_now()
@@ -985,7 +985,7 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
 
     async def list_orphan_tasks_on_start(self) -> list[dict[str, Any]]:
-        """返回 running 状态任务用于重启自愈（ADR 0007）。"""
+        """返回 running 状态任务用于重启自愈（ADR 0011）。"""
         result = await self.session.execute(
             select(Task).where(Task.status == "running").order_by(Task.updated_at.asc())
         )
@@ -1074,7 +1074,7 @@ class TaskRepository(BaseRepository):
     async def requeue_running(self, *, limit: int = 1000) -> int:
         """救援扳手：批量把 running 任务回队（保留供 ops 手动执行）。
 
-        Worker 启动期不再自动调，改走 ``list_orphan_tasks_on_start`` + ``resume_video``（ADR 0007）。
+        Worker 启动期不再自动调，改走 ``list_orphan_tasks_on_start`` + ``resume_video``（ADR 0011）。
         """
         now = utc_now()
         limit = max(1, min(5000, limit))

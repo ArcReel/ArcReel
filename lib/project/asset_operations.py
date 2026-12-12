@@ -601,7 +601,7 @@ class ProjectAssetOperations(ProjectScriptStore):
     def rename_asset(
         self, project_name: str, table: str, old_name: str, new_name: str, *, dry_run: bool = False
     ) -> AssetRenameReport:
-        """资产级联重命名的单一事务入口（UI 与 Agent 共用，见 docs/adr/0057）。
+        """资产级联重命名的单一事务入口（UI 与 Agent 共用，见 ADR 0006）。
 
         在「规划文件锁 → 剧本锁 → 项目锁」内一次完成：扫描全部剧集
         剧本与 script_plan 草稿的名称引用、规划关联文件迁移、对 project.json 变更做「不更坏」
@@ -862,7 +862,7 @@ class ProjectAssetOperations(ProjectScriptStore):
 
         与 :meth:`rename_asset` 同一把锁序（规划文件 → 剧本 → 项目）与同一套引用改写
         （``rewrite_payload_references``，旧名传 ``本体名/旧衍生名``）：衍生共享本体的名字与
-        身份，引用形态只多一段（见 ``docs/adr/0072``），没有理由让它走另一条改写口径。
+        身份，引用形态只多一段（见 ADR 0006），没有理由让它走另一条改写口径。
         返回改名后的本体条目。
 
         Raises:

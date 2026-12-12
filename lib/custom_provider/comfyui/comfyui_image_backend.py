@@ -193,7 +193,7 @@ def binding_reference_limit(definition: Mapping[str, Any]) -> int | None:
 def binding_image_capabilities(definition: Mapping[str, Any]) -> frozenset[ImageCapability]:
     """把一份图像端点定义的绑定表装进 backend 层的能力类型。
 
-    有参考图格子即仅图生图，没有即仅文生图，两者互斥（``docs/adr/0082``）。判据本身在 ``comfyui``
+    有参考图格子即仅图生图，没有即仅文生图，两者互斥（ADR 0014）。判据本身在 ``comfyui``
     子包里（它只认绑定表与 workflow）；装箱落在本模块，因为子包受「不依赖声明式运行时」的 forbidden
     契约约束，够不到 ``ImageCapability``。落点与视频那一侧的 ``binding_video_capabilities`` 同形。
     """

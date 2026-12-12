@@ -1,4 +1,4 @@
-"""文本调用端点的推理强度协议边界与出站线格式编码（ADR 0104）。"""
+"""文本调用端点的推理强度协议边界与出站线格式编码（ADR 0015）。"""
 
 from collections.abc import Mapping
 from dataclasses import dataclass

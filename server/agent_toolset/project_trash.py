@@ -1,4 +1,4 @@
-"""项目回收站工具的声明：删除未引用文件或历史版本（只进回收站）、列出与恢复删除记录（ADR 0107）。"""
+"""项目回收站工具的声明：删除未引用文件或历史版本（只进回收站）、列出与恢复删除记录（ADR 0024）。"""
 
 from server.agent_toolset.declaration import BLOCKED, Exempt, ToolDeclaration
 from server.services.project.trash_service import (

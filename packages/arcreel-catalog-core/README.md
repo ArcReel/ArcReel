@@ -3,7 +3,7 @@
 ArcReel 模型目录数据的格式定义与校验器。ArcReel 应用加载出厂快照与官方同步数据、目录数据仓库的 CI
 共用这一份实现，同一份数据在两处得到同样的判定。本包只依赖标准库，不依赖 ArcReel 应用的任何部分。
 
-相关术语见[领域术语表](../../GLOSSARY.md)，目录数据的职责与发布边界见 [ADR 0099](../../docs/adr/0099-model-catalog-shared-entries-per-model.md) 和 [ADR 0103](../../docs/adr/0103-catalog-data-repo-built-from-third-party-sources.md)。
+相关术语见[领域术语表](../../GLOSSARY.md)，目录数据的职责与发布边界见 [ADR 0013](../../docs/adr/0013-catalog-and-provider-models.md)。
 
 ## 文件
 
@@ -114,7 +114,7 @@ ArcReel 模型目录数据的格式定义与校验器。ArcReel 应用加载出�
 - 每个供应商模型声明 API 模型名、引用的条目（「模型厂商/官方模型名」）、供应商模型倍率（默认为 1）以及可选的最低应用版本。仅在引用两栖模型时才需要用 `media_type` 明确条目类型。
 - `endpoint` 是供应商模型挂接的内置调用端点，发布数据中为必填项。它必须位于端点清单中，媒体类型与所引用条目一致，且属于该供应商在这一媒体类型下的可选端点。实例侧仍兼容缺失该字段的情况，缺失时回退为供应商默认端点。
 - 同一供应商下，供应商模型由 API 模型名和所引用条目的媒体类型共同区分。
-- `defaults` 按媒体类型给出推荐模型的 API 模型名，必须存在于该供应商这一媒体类型的清单中，且对应条目既未下线、也未设置关停日期。新版应用仅在明确入口将推荐写入用户设置，兼容边界见 [ADR 0099](../../docs/adr/0099-model-catalog-shared-entries-per-model.md)。
+- `defaults` 按媒体类型给出推荐模型的 API 模型名，必须存在于该供应商这一媒体类型的清单中，且对应条目既未下线、也未设置关停日期。新版应用仅在明确入口将推荐写入用户设置，兼容边界见 [ADR 0013](../../docs/adr/0013-catalog-and-provider-models.md)。
 
 ### 端点清单
 
@@ -128,7 +128,7 @@ ArcReel 模型目录数据的格式定义与校验器。ArcReel 应用加载出�
 媒体类型下有多个可选端点时实例开始读取端点声明的版本，两者中较高的那个。目录构建再与手写的最低应用版本取较高者。
 已逐条核验的首发模型传 `include_declaration_version=False`，仅豁免声明读取版本，仍计入端点起始版本。
 `app_version_key(版本)` 返回用于 `max(..., key=app_version_key)` 的数字比较键，省略的次版本、补丁号按 0 计；格式不合法时抛 `ValueError`。
-推导规则与起始版本的填写方式见主仓 `docs/adr/0103`。
+目录与应用分开发版的兼容边界见 [ADR 0013](../../docs/adr/0013-catalog-and-provider-models.md)。
 
 ## 两侧的判定
 

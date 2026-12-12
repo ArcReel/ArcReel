@@ -538,7 +538,7 @@ async def _model_ref_target(
 ) -> tuple[TrialRunTarget, EndpointTestCredentials | None, dict[str, Any] | None, PathOverrides]:
     """按模型行解析目标。解析出声明式定义时连凭证一起取出，好让结果体有请求与提取两段。
 
-    自定义供应商的模型行还带出它生效的路径覆盖（``docs/adr/0101``），渲染请求段与真发一致。
+    自定义供应商的模型行还带出它生效的路径覆盖（ADR 0014），渲染请求段与真发一致。
     """
 
     def video_target(spec: VideoAssemblySpec, definition, entry):

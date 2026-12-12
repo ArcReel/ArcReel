@@ -137,7 +137,7 @@ class VideoPrompt(_VideoPromptCore):
     视觉层改用不产台词的 ``NarrationVideoPrompt``。
 
     drama 的有序发声由 ``DramaScene.utterances`` 承载，video_prompt 使用无-dialogue 的
-    ``DramaVideoPrompt``（见 ADR 0089）。
+    ``DramaVideoPrompt``（见 ADR 0008）。
     """
 
     dialogue: Annotated[list[Dialogue], BeforeValidator(_none_to_empty_list)] = Field(
@@ -156,7 +156,7 @@ def _require_no_dialogue(value: list[Dialogue]) -> list[Dialogue]:
 class NarrationVideoPrompt(_VideoPromptCore):
     """旁白/解说提示词编写的视频提示词：``dialogue`` 不进 response_schema，恒为空。
 
-    片段正文必填且就是画外音，再带台词即为混合发声（ADR 0089），所以模型不能写台词。
+    片段正文必填且就是画外音，再带台词即为混合发声（ADR 0008），所以模型不能写台词。
     漂移通道写出的 ``null`` 或 ``[]`` 归一为空；非空 dialogue 校验即拒。落盘形状与
     ``VideoPrompt`` 一致（``dialogue: []``）。
     """
@@ -303,7 +303,7 @@ NewAssetDecision = Literal["register", "merge", "derivative", "skip"]
 
 
 class PlanNewAsset(BaseModel):
-    """脚本规划带出的一项本集新增资产与它的处理决定（见 ``docs/adr/0092``）。
+    """脚本规划带出的一项本集新增资产与它的处理决定。
 
     规划条目里的引用一律写 ``name``，确认时按决定改写：``register`` 登记为新资产，``merge`` 归到
     ``target``（已登记的同类资产或本集另一项新增资产）并把 ``name`` 记为别名，``derivative`` 登记为
@@ -416,7 +416,7 @@ class Utterance(BaseModel):
     - ``voiceover``：无说话人的旁白解说，``speaker`` 必为 ``None``，不作视频提示词（留给字幕 / TTS）。
 
     取显式 ``kind`` 而非「speaker 有无隐式判别」：与 ``ReferenceResource.type`` 既有判别式风格一致、
-    LLM 结构化输出更稳（见 ADR 0089）。
+    LLM 结构化输出更稳（见 ADR 0008）。
     """
 
     model_config = _STRICT_CONFIG
@@ -786,7 +786,7 @@ class ReferenceVideoUnit(BaseModel):
     """视频单元——一个视频文件的最小生成粒度。
 
     ``text`` 是这个单元的唯一持久化内容真相：一段自由书写的正文，参考图与发声归属都从它
-    读时或执行期派生，不另存结构（见 ADR 0064）。unit 是一次生成调用的单元，一个 unit 一个
+    读时或执行期派生，不另存结构。unit 是一次生成调用的单元，一个 unit 一个
     编排时长：``duration_seconds`` 是剧本时长的唯一真相，执行前预检再把它投影到供应商申请档位。
     """
 

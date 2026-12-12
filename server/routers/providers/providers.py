@@ -155,7 +155,7 @@ class FieldInfo(BaseModel):
 class CredentialSecretField(BaseModel):
     """凭证表单需渲染的 secret 输入字段（按 provider 的 required ∩ secret ∩ 凭证键派生）。
 
-    驱动设置页凭证表单渲染：单 secret provider 给 ``[api_key]``（见 ADR 0037），可灵给
+    驱动设置页凭证表单渲染：单 secret provider 给 ``[api_key]``，可灵给
     ``[api_key, access_key, secret_key]``（二选一分组见 ``secret_field_groups``）。
     key 名全程同名，前端据此读写各字段。
     """

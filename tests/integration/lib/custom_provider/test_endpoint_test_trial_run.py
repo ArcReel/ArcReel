@@ -203,7 +203,7 @@ class TestTrialRun:
 
 
 class TestBuiltinUserAddedOverrides:
-    """内置供应商下用户添加的模型：测试连接与生产执行闸门同样叠加用户的能力覆盖（docs/adr/0104）。"""
+    """内置供应商下用户添加的模型：测试连接与生产执行闸门同样叠加用户的能力覆盖（ADR 0015）。"""
 
     def _frames(self, tmp_path: Path) -> dict[str, Path]:
         frame = tmp_path / "frame.png"

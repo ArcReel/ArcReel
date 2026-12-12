@@ -289,7 +289,7 @@ class DashScopeVideoBackend(
                 return await self._poll_and_build(client, task_id, request, is_resume=False, url_session=url_session)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 DashScope task：仅 poll + 下载（ADR 0007）。"""
+        """接续已 submit 的 DashScope task：仅 poll + 下载（ADR 0011）。"""
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             return await self._poll_and_build(client, job_id, request, is_resume=True)
 

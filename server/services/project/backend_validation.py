@@ -24,7 +24,7 @@ def validate_backend_value(value: str, field_name: str) -> None:
 
     只接受 ``provider/model`` 完整形态，provider 部分须是规范 provider id（``PROVIDER_REGISTRY`` 的 key 或 ``custom-`` 前缀）。legacy provider 名
     （``gemini``/``aistudio``/``vertex``/``seedance``）一律拒绝——它们是待清除的历史数据，由一次性项目迁移
-    转为规范 id 后即不再被接受（见 ``docs/adr/0001``）。
+    转为规范 id 后即不再被接受。
 
     额外校验模型目录内登记模型的 ``media_type`` 与 ``field_name``（经 ``MODEL_SETTING_MEDIA_TYPES``）期望的
     一致（如 text 档位字段不接受 video 模型）；只对模型目录内登记的内置模型判定，目录外

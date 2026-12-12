@@ -7,7 +7,7 @@ from lib.db.base import Base, TimestampMixin
 
 
 class CatalogUserEntry(TimestampMixin, Base):
-    """用户修改的一个模型条目：整个条目的副本，每个条目一行（docs/adr/0099）。
+    """用户修改的一个模型条目：整个条目的副本，每个条目一行（ADR 0013）。
 
     有行即这个条目停止跟随官方，只用这份副本；恢复官方数据即删除这一行。官方数据里没有同一身份的条目时，
     这一行是用户新建的条目。``entry`` 是目录数据格式的条目 JSON（``arcreel_catalog_core.dump_entry``），

@@ -1,7 +1,7 @@
 """资产候选块里「一个引用名此刻长什么样」的渲染规则。
 
 script_plan 与 prompt_authoring 的资产块要让写剧本的模型知道每个可引用名字对应的外观。
-角色的引用名除资产名外还有 ``本体名/衍生名``（见 ``docs/adr/0072``）：衍生只登记相对本体的
+角色的引用名除资产名外还有 ``本体名/衍生名``（见 ADR 0006）：衍生只登记相对本体的
 变化，故它的外观是**本体描述加上这一段变化**，两条 builder（drama / narration 的
 ``lib.prompts.prompt_builders_script`` 与参考生视频的 ``lib.prompts.prompt_builders_reference``）共用本模块
 渲染，措辞只有一份。

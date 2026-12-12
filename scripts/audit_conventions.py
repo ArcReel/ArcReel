@@ -7,11 +7,11 @@
 - SUPPRESSION-REASON：行内豁免注释（`noqa`、`pyright: ignore`、`type: ignore`、`deptry: ignore`、
   `zizmor: ignore`、`eslint-disable`、knip 的 `@public`）在同一行写明理由。
 - BUNDLED-FFMPEG：产品代码不出现值恰为 `"ffmpeg"`/`"ffprobe"` 的字符串常量。ffmpeg 随包分发、不查 PATH
-  （ADR 0095），只经 `lib/infra/ffmpeg.py` 查找。
+  （ADR 0008），只经 `lib/infra/ffmpeg.py` 查找。
 - PRIVATE-IMPORT：`from <本仓模块> import _name` 不允许，被别的模块用到的符号取公开名。`from m import 公开名 as _别名`、
   gettext 的 `_`、dunder 与私有子模块不算。
 - HARD-DELETE：lib、server 与子包中每处删除文件的调用（`unlink`、`rmdir`、`rmtree`、`os.remove`，含作为回调传出的
-  删除方法）在所在语句行尾或上一行写 `# hard-delete: <类别> -- 理由`。项目数据只能经项目回收站删除（ADR 0107），
+  删除方法）在所在语句行尾或上一行写 `# hard-delete: <类别> -- 理由`。项目数据只能经项目回收站删除（ADR 0024），
   没有“项目数据”类别：这类删除改走回收站，不能靠标注放行。
 - TEST-PATCHED-NAME：tests 下不在导入时按名字绑定根 conftest 替换的模块属性（目录查询的出厂快照读取与生命周期的
   「今天」）。收集期绑定的是替换前的函数，用例会绕过 fixture 读到出厂快照或真实日期；在用例里经模块属性取用。
@@ -353,7 +353,7 @@ def check_bundled_ffmpeg(root: Path, out: list[Violation]) -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and node.value in _FFMPEG_NAMES:
                 guidance = (
-                    f"不按名字 {node.value!r} 查找可执行文件：ffmpeg 随包分发、不查 PATH（ADR 0095），"
+                    f"不按名字 {node.value!r} 查找可执行文件：ffmpeg 随包分发、不查 PATH（ADR 0008），"
                     "调用 ffmpeg 用 lib.infra.ffmpeg 的 ffmpeg_executable()；ffprobe 不随包，媒体探测用 lib.infra.media_probe"
                 )
                 out.append(Violation("BUNDLED-FFMPEG", rel, node.lineno, guidance))
@@ -507,11 +507,11 @@ def check_hard_deletes(root: Path, out: list[Violation]) -> None:
             if tag is None:
                 guidance = (
                     f"删除文件要标注类别：在所在语句行尾或上一行写 `# hard-delete: <类别> -- 理由`，类别取 {categories}；"
-                    "项目数据的删除应进项目回收站（docs/adr/0107）"
+                    "项目数据的删除应进项目回收站（ADR 0024）"
                 )
             elif tag["category"] == "pending-trash":
                 guidance = (
-                    "`pending-trash` 已退役：项目数据只能经项目回收站删除（docs/adr/0107），"
+                    "`pending-trash` 已退役：项目数据只能经项目回收站删除（ADR 0024），"
                     "把这处删除改为移入回收站（lib/project/project_trash.py），不要用标注放行"
                 )
             elif tag["category"] not in HARD_DELETE_CATEGORIES:

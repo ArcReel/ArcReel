@@ -1,4 +1,4 @@
-"""本地全局资产库复用工具的声明与薄 MCP 适配层（严格限定本地跨项目复用，绝不触发供应商素材库上传，ADR 0114）。"""
+"""本地全局资产库复用工具的声明与薄 MCP 适配层（严格限定本地跨项目复用，绝不触发供应商素材库上传）。"""
 
 from typing import Any, Literal
 
@@ -197,7 +197,7 @@ APPLY_GLOBAL_ASSETS = ToolDeclaration(
     name="apply_global_assets",
     description=(
         "将本地全局资产库中的指定资产（含图片、衍生图与角色参考音频）应用到当前项目，支持 skip / overwrite / rename 冲突策略。"
-        "仅限本地跨项目复用，不触发任何供应商素材库上传（ADR 0114）。"
+        "仅限本地跨项目复用，不触发任何供应商素材库上传。"
     ),
     request_model=ApplyGlobalAssetsRequest,
     migration=BLOCKED,
@@ -210,7 +210,7 @@ SAVE_ASSET_TO_GLOBAL_LIBRARY = ToolDeclaration(
     name="save_asset_to_global_library",
     description=(
         "将当前项目的指定资产（含当前资产图、衍生与角色参考音频）保存到本地全局资产库供跨项目复用。"
-        "严格仅存本地全局库，绝不上传或提交至任何供应商素材库（供应商入库须经用户明确要求调用 upload_to_provider_asset_library，ADR 0114）。"
+        "严格仅存本地全局库，绝不上传或提交至任何供应商素材库（供应商入库须经用户明确要求调用 upload_to_provider_asset_library）。"
     ),
     request_model=SaveAssetToGlobalLibraryRequest,
     migration=BLOCKED,

@@ -24,7 +24,7 @@ def _storyboard_orphan(task_id: str, *, provider_id: str = "ark", job_id: str = 
 
 
 class TestRestartRecovery:
-    """重启自愈：孤儿分流（ADR 0007）与后台续跑派发。"""
+    """重启自愈：孤儿分流（ADR 0011）与后台续跑派发。"""
 
     @pytest.mark.asyncio
     async def test_handle_orphan_discard_paths_zero_rows_leave_task_untouched(self, worker_db, staged_project):

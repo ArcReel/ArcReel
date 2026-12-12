@@ -50,7 +50,7 @@ _TRUTHY = frozenset({"true", "1", "yes"})
 class ProviderModel:
     """provider 解析的结果值对象：一对 (规范 provider_id, model_id)。
 
-    见 GLOSSARY.md「ProviderModel」。这是"选了哪个 provider 及其 model"，**不是** backend
+    这是"选了哪个 provider 及其 model"，**不是** backend
     （未构造任何客户端）；命名刻意避开 ``*Backend`` 以保持 provider 身份与 backend 构造的区分。
     ``provider_id`` 一律为规范 id——解析链假设输入即规范形态（由项目迁移 + 写边界保证），不做归一化。
     """
@@ -115,7 +115,7 @@ def _bare_provider(raw: object) -> str | None:
 def _parse_project_provider(raw: object) -> tuple[str, str] | None:
     """解析 project.json 的 provider 字段：只认 ``"provider/model"``，其余（含裸供应商）为 None。
 
-    运行时不按目录推荐补全裸供应商（docs/adr/0099）：存量裸供应商由 v19→v20 项目迁移固化为
+    运行时不按目录推荐补全裸供应商（ADR 0013）：存量裸供应商由 v19→v20 项目迁移固化为
     ``provider/model``。供没有配置库会话的同步路径使用。"""
     return split_provider_model_pair(raw)
 
@@ -152,7 +152,7 @@ def _trusted_payload_provider(provider_id: object) -> str | None:
 def _payload_model(raw_model: object) -> str | None:
     """payload 显式 model（非空字符串）；缺失时为 None，由调用方回退 project/global。
 
-    「半截 payload」（只有 provider、缺 model）不按目录推荐补模型（docs/adr/0099），也不把空 model 带到执行层。"""
+    「半截 payload」（只有 provider、缺 model）不按目录推荐补模型（ADR 0013），也不把空 model 带到执行层。"""
     if isinstance(raw_model, str) and raw_model.strip():
         return raw_model.strip()
     return None
@@ -160,7 +160,7 @@ def _payload_model(raw_model: object) -> str | None:
 
 @dataclass(frozen=True)
 class _LayeredBackendKeys:
-    """「默认 + 任务类型桶」四级解析骨架的键位声明，媒体类型无关（见 ``docs/adr/0054``）。
+    """「默认 + 任务类型桶」四级解析骨架的键位声明，媒体类型无关（见 ADR 0015）。
 
     每个媒体类型的每个任务类型桶声明一份键位，由 ``ConfigResolver._resolve_layered_backend``
     按固定顺序消费：项目桶 > 项目默认 > 全局桶 > 全局默认 > 自动推断。键为 None 表示该层
@@ -466,7 +466,7 @@ def project_resolution(project: dict, provider_id: str, model_id: str) -> str | 
 def project_image_quality(project: dict, provider_id: str, model_id: str) -> str | None:
     """项目为这个图片执行模型选择的画质（``model_settings["<供应商>/<模型>"].quality``）；未选择为 ``None``。
 
-    键规则与分辨率相同（docs/adr/0054）。只读项目这一层，没有 legacy 表与自定义供应商默认值的回落；清洗同
+    键规则与分辨率相同。只读项目这一层，没有 legacy 表与自定义供应商默认值的回落；清洗同
     :func:`_clean_resolution`：非字符串与空白串按未选择，去首尾空白，不做大小写归一。存值是否生效由
     :func:`lib.backends.image_capabilities.effective_image_quality` 按模型的有效画质可选值判定。
     """

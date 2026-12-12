@@ -1,4 +1,4 @@
-"""统一外部图片 URL 供给服务与泛化外部取图租约生命周期（见 ``docs/adr/0131``）。
+"""统一外部图片 URL 供给服务与泛化外部取图租约生命周期（见 ADR 0028）。
 
 屏蔽对象存储直签、对象存储中转与实例公网单文件回源三种实现细节，同时服务于：
 - 供应商素材库入库（``ingest:``）
@@ -1010,7 +1010,7 @@ async def mark_lease_outcome(
 
 
 def lease_deletable_at(lease: ExternalImageLease, link: ProviderAssetLink | None = None) -> datetime:
-    """统一外部取图租约的最早可清理时间（沿用 ADR 0111 / ADR 0131 保留口径）。"""
+    """统一外部取图租约的最早可清理时间（见 ADR 0028）。"""
     return external_lease_deletable_at(lease, link)
 
 

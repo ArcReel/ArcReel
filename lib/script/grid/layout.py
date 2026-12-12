@@ -56,7 +56,7 @@ _MAX_CELL_COUNT = 25
 def large_grid_allowed(image_resolution: str | None) -> bool:
     """4×4 / 5×5 是否可用：仅当宫格实际生效的图像分辨率档为 4K。
 
-    ``None`` 表示调用时不传 SDK resolution 参数（见 ``docs/adr/0019``），按保底档处理。
+    ``None`` 表示调用时不传 SDK resolution 参数，按保底档处理。
     """
     return (image_resolution or GRID_FALLBACK_RESOLUTION).strip().upper() == _LARGE_GRID_RESOLUTION
 

@@ -1,7 +1,7 @@
 """本地全局资产库服务：查询、从项目保存到全局库、从全局库应用到项目。
 
 严格限定为本地跨项目复用（数据库 ``Asset`` / ``AssetDerivative`` 与本地全局资产池 / 已配置对象存储）：
-绝不发起或隐含任何供应商素材库上传请求（ADR 0114）。
+绝不发起或隐含任何供应商素材库上传请求。
 HTTP 路由（``server/routers/assets/assets.py``）与 Agent MCP 工具
 （``server/agent_toolset/global_asset_library.py``）共用本模块的唯一实现。
 """

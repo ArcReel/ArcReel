@@ -63,7 +63,7 @@ def build_remote_mcp_server(
         "arcreel",
         tools=remote_tools(AGENT_TOOLSET, projects=projects, services=services),
         token_verifier=token_verifier or ArcApiKeyVerifier(),
-        # ArcReel 只认静态 arc- API Key，没有 OAuth 授权服务器（ADR 0065），不声明 RFC 9728
+        # ArcReel 只认静态 arc- API Key，没有 OAuth 授权服务器（ADR 0027），不声明 RFC 9728
         # 受保护资源元数据：MCP 规范要求元数据至少列出一个授权服务器，声明了只会把发现型客户端
         # 引进注定失败的 OAuth 流程。不设 resource_server_url 时 401 只回普通 Bearer challenge；
         # issuer_url 是 SDK 必填字段，仅在注册授权路由或声明元数据时才会对外出现，这里两者都不发生。

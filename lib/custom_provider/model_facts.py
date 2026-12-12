@@ -1,4 +1,4 @@
-"""供应商模型的生效模型事实：能力覆盖 > 对应条目 > 运行时回落（docs/adr/0104、0105）。
+"""供应商模型的生效模型事实：能力覆盖 > 对应条目 > 运行时回落（ADR 0015、ADR 0013）。
 
 模型事实（文本的图片输入、结构化输出、最大输出 token；图片的文生图、图生图与参考图上限；视频的可选时长、
 分辨率与时长联动约束）记在模型条目上。用户负责的供应商模型可以用能力覆盖整维替换其中任一维度，覆盖优先级最高；
@@ -9,7 +9,7 @@
 :mod:`lib.custom_provider.capabilities` 与调用通道声明合成，不在本模块。两类维度共用
 ``CustomProviderModel.capability_overrides`` 这一个稀疏字典，图片与视频的参考图上限共用键名，按媒体类型校验。
 
-ComfyUI 端点的能力只从节点绑定推导（docs/adr/0082），不经过本模块：调用方按端点形态分流。唯一的例外是
+ComfyUI 端点的能力只从节点绑定推导（ADR 0014），不经过本模块：调用方按端点形态分流。唯一的例外是
 ComfyUI 视频模型行的可选时长，它是用户在 workflow 原生时长之外增删的偏好，存为 ``durations`` 覆盖，经
 :func:`comfyui_duration_override` 读取。
 """
@@ -119,7 +119,7 @@ class VideoModelFacts:
 def model_entry(
     model_id: str, media_type: str, entry_binding: str | None = None, *, pending: CatalogEntry | None = None
 ) -> CatalogEntry | None:
-    """供应商模型对应的条目：先看条目绑定，再按名字现查（docs/adr/0105）。媒体类型取调用端点。"""
+    """供应商模型对应的条目：先看条目绑定，再按名字现查（ADR 0013）。媒体类型取调用端点。"""
     binding = catalog.binding_key(entry_binding, media_type)
     if pending and binding == pending.key:
         return pending

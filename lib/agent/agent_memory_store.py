@@ -6,7 +6,7 @@ Supports both user memory (``<data_root>/users/<user_id>/memory/``) and project 
 - ``log.md`` (append-only change and lint log)
 - Topic ``*.md`` pages with lightweight YAML frontmatter and ``[[wiki-links]]`` cross-links.
 
-Project memory deletions move files to project trash (``docs/adr/0107``); user memory deletions
+Project memory deletions move files to project trash (ADR 0024); user memory deletions
 remove files directly.
 """
 

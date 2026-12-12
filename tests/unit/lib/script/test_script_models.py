@@ -131,7 +131,7 @@ class TestScriptModels:
 
 
 class TestNarrationVisualLayerHasNoDialogue:
-    """旁白/解说片段不写台词（ADR 0089）：提示词编写的视觉层不能产出非空 dialogue。"""
+    """旁白/解说片段不写台词（ADR 0008）：提示词编写的视觉层不能产出非空 dialogue。"""
 
     @staticmethod
     def _visual_segment(**video_prompt_overrides) -> dict:

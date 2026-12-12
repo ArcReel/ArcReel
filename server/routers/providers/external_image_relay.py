@@ -1,4 +1,4 @@
-"""实例公网单文件短时回源只读路由（独立安全边界，见 ``docs/adr/0131``）。
+"""实例公网单文件短时回源只读路由（独立安全边界，见 ADR 0028）。
 
 本路由故意不挂载 ``get_current_user``，也不调用 ``verify_download_token`` 或读取 ``AUTH_ENABLED``：
 - 即使关闭登录认证（``AUTH_ENABLED=false``），访问单文件也必须严格携带与租约 SHA-256 摘要匹配的高熵随机 token；

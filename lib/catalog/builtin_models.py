@@ -1,4 +1,4 @@
-"""内置供应商的供应商模型：官方收录模型的启用与停用，用户按 ID 添加与移除（docs/adr/0099）。
+"""内置供应商的供应商模型：官方收录模型的启用与停用，用户按 ID 添加与移除（ADR 0013）。
 
 模型清单与官方收录模型的全部字段来自目录查询；本地只在内置供应商模型表里记启用状态与用户添加的模型。
 官方收录的模型没有状态行时，条目未下线即为启用。已下线的模型无论启用与否都不作候选（:func:`disabled_builtin_models`），
@@ -97,7 +97,7 @@ async def recommended_builtin_model(session: AsyncSession, provider_id: str, med
     """内置供应商在该媒体类型下可用的推荐模型键：目录指定的默认模型，已下线或被用户停用时为 ``None``。
 
     推荐只写进用户自己的默认模型设置（``lib.config.recommended_models``），运行时解析不经这里补模型
-    （docs/adr/0099）。不是内置供应商时同样为 ``None``。
+    （ADR 0013）。不是内置供应商时同样为 ``None``。
     """
     model_id = catalog.default_model(provider_id, media_type)
     if model_id is None:
@@ -170,7 +170,7 @@ async def add_builtin_model(
     """按 ID 添加模型。
 
     先按清单中的 API 模型名精确匹配官方收录的模型，两栖模型再按 ``media_type`` 区分；对上了就启用它。
-    匹配不上的作为用户添加的模型，经条目绑定或名字对应条目（docs/adr/0105），媒体类型取 ``media_type``，
+    匹配不上的作为用户添加的模型，经条目绑定或名字对应条目（ADR 0013），媒体类型取 ``media_type``，
     没给时取名字对应上的条目的媒体类型，对应不上再取调用方按名字推断的 ``inferred_media_type``。调用端点取
     ``endpoint``，须是这个供应商在该媒体类型下的内置调用端点；没给时按名字预填（与自定义供应商同一套推断规则）。
     """

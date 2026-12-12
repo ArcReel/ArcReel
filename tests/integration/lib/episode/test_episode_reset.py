@@ -318,7 +318,7 @@ def test_reset_rejects_symlinked_source_dir(tmp_path: Path) -> None:
 
 
 def test_reset_only_processes_canonical_episode_files_and_preserves_unproven_bytes(tmp_path: Path) -> None:
-    """重置只按规范路径 source/episode_N.txt 逐文件核验：字节匹配切片的删除，不匹配的留底（ADR 0125、0138）。"""
+    """重置只按规范路径 source/episode_N.txt 逐文件核验：字节匹配切片的删除，不匹配的留底。"""
     project_dir = _write_project(
         tmp_path,
         episodes=[

@@ -47,7 +47,7 @@ from lib.infra.httpx_shared import default_ssl_context
 class AnthropicTextBackend:
     """Anthropic Messages 文本生成后端，服务内置与自定义供应商的 ``anthropic-messages`` 端点。
 
-    凭证只取对应供应商自己的 api_key 与 base_url，不回落宿主进程环境变量（ADR 0027）。
+    凭证只取对应供应商自己的 api_key 与 base_url，不回落宿主进程环境变量（ADR 0017）。
     """
 
     def __init__(

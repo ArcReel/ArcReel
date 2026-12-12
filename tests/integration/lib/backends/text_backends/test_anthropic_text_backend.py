@@ -225,7 +225,7 @@ async def test_empty_base_url_goes_to_official_endpoint_not_env(monkeypatch):
 
 
 async def test_pasted_endpoint_suffix_matches_displayed_address_with_and_without_override():
-    """base_url 整条复制成 …/v1/messages：默认请求不重复该段；有覆盖时相对原样值（docs/adr/0101），与界面灰显一致。"""
+    """base_url 整条复制成 …/v1/messages：默认请求不重复该段；有覆盖时相对原样值，与界面灰显一致。"""
     provider = _provider(base_url=f"{_MESSAGES_URL}/")
     default = create_custom_backend(provider=provider, model_id="claude-x", endpoint="anthropic-messages")
     overridden = create_custom_backend(

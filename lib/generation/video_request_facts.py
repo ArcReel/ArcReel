@@ -1,4 +1,4 @@
-"""纯同步视频请求事实与项目级视频能力投影（ADR 0086）。
+"""纯同步视频请求事实与项目级视频能力投影（ADR 0015）。
 
 只消费两份已就绪输入：单次解析产出的不可变能力快照，以及当前项目的纯字典偏好。
 不访问数据库，也不回查配置解析器。
@@ -92,7 +92,7 @@ class VideoRequestFacts:
 
     ``resolution`` 为 None 表示请求不携带分辨率参数。``supported_durations`` 是模型声明的全集，
     ``allowed_durations`` 是按请求分辨率、参考图与尾帧收窄后的档位，``excluded_durations`` 给出全集中
-    每个被排除秒数的成因。时长由端点固定时（``docs/adr/0082``）三者都是合法空集。
+    每个被排除秒数的成因。时长由端点固定时（ADR 0014）三者都是合法空集。
 
     音轨四项：``requested_generate_audio`` 是用户的音频开关，``generate_audio`` 是计价口径的
     有无音轨，``has_audio_track`` 是成片有无音轨，``audio_switch_controllable`` 是开关是否可控。

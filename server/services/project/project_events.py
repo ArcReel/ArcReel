@@ -362,7 +362,7 @@ class ProjectEventService:
         When the subscriber's queue fills, :class:`DropSubscriber` removes it and
         the iterator ends; the client reconnects and the fresh snapshot realigns
         it. Subscription and unsubscribe live behind this seam; cleanup is
-        carried by ``__aexit__`` (see ADR-0046). Consume as
+        carried by ``__aexit__``. Consume as
         ``async with stream_events(...) as stream: async for item in stream``.
         """
         if not self._stopping:

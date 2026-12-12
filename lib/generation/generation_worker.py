@@ -7,8 +7,8 @@ ConfigService 的用户配置）+ SlotTable（运行时占用台账）。
 受支持的部署只启动一个 uvicorn 进程；server lifespan 在该进程内创建唯一的
 GenerationWorker，二者生命周期一致，孤儿任务只来自进程重启。lease 能在进程短暂重叠时防止
 重复认领，并为跨进程接管提供防御，但不让多 uvicorn worker 成为受支持部署；若支持多进程，
-须重审孤儿判定（见 ``docs/adr/0007``）。取消只对排队中的任务开放，worker 不接收取消信号，
-执行中的任务总是跑到终态（见 ``docs/adr/0006``）。
+须重审孤儿判定（见 ADR 0011）。取消只对排队中的任务开放，worker 不接收取消信号，
+执行中的任务总是跑到终态（见 ADR 0011）。
 
 任务执行器与续跑执行器由应用装配处注入；重启自愈与续跑分别在 ``restart_recovery`` 与
 ``video_resume``，由 worker 持有。
@@ -296,7 +296,7 @@ class SlotTable:
     不写 DB、不解析 provider、不决定孤儿策略、不碰状态机守卫。
 
     ``capacity`` 的 ``0`` 只有一个含义——该 lane 不受支持，是内部哨兵值。用户契约面的
-    并发上限是「≥1 的整数或留空」，``0`` 不可由用户输入抵达（见 ``docs/adr/0042``）。
+    并发上限是「≥1 的整数或留空」，``0`` 不可由用户输入抵达。
 
     **空 bucket 不残留（by design）**：``release`` / ``drain_finished`` 移除最后一个
     占用时一并删掉该 ``(provider,media)`` bucket，保证 ``occupied_providers`` 永不
@@ -388,7 +388,7 @@ async def _extract_provider(task: dict[str, Any]) -> str:
 
     这是解析链的薄投影：按 media lane（``media_type``）派发到 ``resolve_video_backend`` /
     ``resolve_image_backend``，取 ``.provider_id``。image 任务按 ``generation_type="t2i"`` 取一个
-    **代表性** provider——worker 认领时拿不到真实任务类型（见 ``docs/adr/0001``），这点近似不影响
+    **代表性** provider——worker 认领时拿不到真实任务类型（见 ADR 0015），这点近似不影响
     生成正确性（执行层会独立精确再解析一次）；``I2I_ONLY_TASK_TYPES``（图片编辑与衍生资产图）是
     唯一例外（必然 i2i、入队即知），按 i2i 槽精确解析。两种视频生成模式都忽略 enqueue payload 中的旧身份，分镜视频定桶经
     ``video_bucket_for_queued_task`` 与入队派生共用；reference_video 则重读最新

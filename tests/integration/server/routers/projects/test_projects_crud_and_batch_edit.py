@@ -292,7 +292,7 @@ class TestProjectsRouter:
         assert pm.load_project("ready") == before
 
     def test_project_details_report_whether_each_derivative_is_referenced(self, tmp_path, monkeypatch):
-        """读取项目时衍生附 ``referenced``：读时计算、不落盘（docs/adr/0072）。"""
+        """读取项目时衍生附 ``referenced``：读时计算、不落盘（ADR 0006）。"""
         pm = ProjectManager(tmp_path)
         create_real_project(
             pm,

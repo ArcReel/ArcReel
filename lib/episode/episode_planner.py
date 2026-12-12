@@ -11,7 +11,7 @@ plan() 从账本推导的规划起点（按源文位置排在最后的切出集�
 快照。重新规划的候选由 :meth:`EpisodePlanner.plan_candidate` 逐窗生成，写进候选而不写账本（见
 :mod:`lib.episode.episode_replan`）。窗口固定取
 :data:`PLANNING_WINDOW_CHARS`，每批集数由文本模型实际生效的输出上限推导（见 :func:`episodes_per_batch`），
-二者都不是创作者参数，项目设置不能覆盖（见 docs/adr/0032、0044）。新提交的集 ID 若在磁盘上已有下游产物
+二者都不是创作者参数，项目设置不能覆盖。新提交的集 ID 若在磁盘上已有下游产物
 （历史残留），标 stale 而非直接覆盖状态，产物不删除。
 """
 

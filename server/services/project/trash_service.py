@@ -2,7 +2,7 @@
 trash, list deletion records, restore a record.
 
 There is deliberately no purge or empty tool: those are irreversible and belong to the creator alone
-(``docs/adr/0107``). Deletion reuses the file-view check, so the reference index is rebuilt under the
+(ADR 0024). Deletion reuses the file-view check, so the reference index is rebuilt under the
 project lock before anything moves; the record's origin is the Agent because the change source is not ``webui``.
 A remote history version whose local cache was cleared is fetched first, exactly as in the file view.
 """

@@ -4,7 +4,7 @@
 
 ## 添加端点
 
-1. 从[端点 API 索引](../../../docs/api-docs/endpoints/README.md)查找官方协议资料，按[声明式定义](../../../docs/adr/0067-custom-endpoint-declarative-definition.md)编写端点文件，并将 `meta.author` 设为 `ArcReel`。
+1. 从[端点 API 索引](../../../docs/api-docs/endpoints/README.md)查找官方协议资料，按[声明式定义](../../../docs/adr/0014-portable-endpoint-definitions.md)编写端点文件，并将 `meta.author` 设为 `ArcReel`。
 2. 选用未被[内置端点注册表](../endpoints.py)占用的键。`ce-` 前缀保留给自定义调用端点。[定义加载器](../builtin_definitions.py)会在注册时校验定义内容、作者和键名，校验不通过将导致应用启动失败。
 3. 在仓库根目录运行随版定义校验：
 

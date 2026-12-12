@@ -255,7 +255,7 @@ async def video_bucket_for_queued_task(
     payload: dict[str, Any] | None,
     resource_id: str | None,
 ) -> VideoGenerationType | None:
-    """视频任务的定桶口径，入队派生与 worker 限流投影共用、与执行侧同步（docs/adr/0054）。
+    """视频任务的定桶口径，入队派生与 worker 限流投影共用、与执行侧同步（ADR 0015）。
 
     图生视频 / 宫格 → i2v；参考生视频调公共 request projection 按当前实际可用资产分流——
     无参考图的视频单元 → i2v，其余 → r2v。剧本 / unit / 能力读不到时回退代表桶 r2v；

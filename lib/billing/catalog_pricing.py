@@ -2,12 +2,12 @@
 
 价目表取供应商模型所对应条目的价目表，倍率取供应商倍率（用户偏好，由调用方经
 :func:`lib.billing.multipliers.get_provider_multiplier` 读出）与供应商模型倍率之积，再交
-:func:`lib.billing.metering.price_requests` 计算（docs/adr/0100）。
+:func:`lib.billing.metering.price_requests` 计算（ADR 0016）。
 
 - 内置供应商：供应商模型引用清单里的条目，供应商模型倍率随目录数据下发。
-- 自定义供应商：供应商模型按条目绑定或名字对应条目（docs/adr/0105），供应商模型倍率由用户填写；对应不上条目时
-  记为未定价（docs/adr/0106）。
-- Agent 会话：模型名按 Agent 凭证档位的条目绑定或名字对应条目，倍率只有 Agent 凭证倍率一级（docs/adr/0102）。
+- 自定义供应商：供应商模型按条目绑定或名字对应条目（ADR 0013），供应商模型倍率由用户填写；对应不上条目时
+  记为未定价。
+- Agent 会话：模型名按 Agent 凭证档位的条目绑定或名字对应条目，倍率只有 Agent 凭证倍率一级。
 """
 
 from collections.abc import Sequence
@@ -97,7 +97,7 @@ def price_agent_call(
     requests: Sequence[Usage],
     multiplier: float,
 ) -> Cost:
-    """Agent 会话里一个模型一轮的参考费用（docs/adr/0102）。
+    """Agent 会话里一个模型一轮的参考费用（ADR 0016）。
 
     ``model`` 是 API 模型名，``entry_binding`` 是 Agent 凭证上这个模型所在档位的条目绑定，对应条目的规则见
     :func:`lib.catalog.query.find_entry`；``multiplier`` 是 Agent 凭证倍率，只此一级，为 0 时直接记 0。
