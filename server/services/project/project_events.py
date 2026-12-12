@@ -51,11 +51,13 @@ from server.services.sse_channel import IDLE, DropSubscriber, SseChannel, empty_
 logger = logging.getLogger(__name__)
 
 PROJECT_EVENTS_POLL_SECONDS = 0.5
+_PROJECT_QUEUE_SIZE = 100
 
 PROJECT_DELETED_EVENT = "project_deleted"
 ASSISTANT_SESSION_RESUMED_EVENT = "assistant_session_resumed"
 
 ProjectStateReader = Callable[[str], ProjectState]
+_ExplicitBatch = tuple[ChangeSource, tuple[ProjectChangeBatch, ...]]
 
 
 def _utc_now_iso() -> str:
@@ -228,10 +230,21 @@ class _ProjectChannel:
     scan_now: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     inflight_batch_identities: Counter[tuple[Any, Any, Any]] = field(default_factory=Counter)
+    deferred_batches: list[_ExplicitBatch] = field(default_factory=list)
     pending_sources: set[ProjectChangeSource] = field(default_factory=set)
     task: asyncio.Task | None = None
     snapshot: ProjectSnapshot | None = None
     input_stamp: ProjectInputStamp | None = None
+
+    def defer_batch(self, batch: _ExplicitBatch) -> None:
+        """扫描可能已推进基线并跳过本批身份。交给下次成功重建，即使输入标识未变也要读盘。"""
+        if len(self.deferred_batches) >= _PROJECT_QUEUE_SIZE:
+            # 与订阅队列溢出一致，结束流让客户端重连对齐快照。
+            self.deferred_batches.clear()
+            self.sse.end_streams()
+            return
+        self.deferred_batches.append(batch)
+        self.input_stamp = None
 
 
 class ProjectEventService:
@@ -294,6 +307,7 @@ class ProjectEventService:
     def _create_channel(self, project_name: str) -> _ProjectChannel:
         """构造项目通道：溢出策略「移除订阅者」，首/末订阅者钩子启停后台扫描。"""
         sse = SseChannel(
+            queue_maxsize=_PROJECT_QUEUE_SIZE,
             overflow=DropSubscriber(
                 on_removed=lambda count: logger.warning(
                     "项目事件订阅队列溢出，移除 %s 个订阅者 project=%s",
@@ -505,7 +519,7 @@ class ProjectEventService:
         changes: tuple[ProjectChangeBatch, ...],
     ) -> None:
         channel = self._channels.get(project_name)
-        if channel is None or not changes:
+        if channel is None or not channel.sse.has_subscribers or not changes:
             return
 
         channel.scan_now.clear()
@@ -531,47 +545,28 @@ class ProjectEventService:
         """文件 I/O 在线程中执行，状态更新和广播在事件循环线程中执行。"""
         try:
             async with channel.rebuild_lock:
+                if self._channels.get(project_name) is not channel or not channel.sse.has_subscribers:
+                    return
                 covered_sources = channel.pending_sources
                 channel.pending_sources = set()
                 try:
                     stamp, snapshot = await asyncio.to_thread(self._rebuild_snapshot, project_name)
-                except FileNotFoundError:
+                except Exception as exc:
                     channel.pending_sources |= covered_sources
-                    await self._handle_scan_file_not_found(
-                        project_name, channel, log_message="构建显式项目事件快照失败 project=%s"
-                    )
-                    return
-                except Exception:
-                    channel.pending_sources |= covered_sources
-                    logger.exception("构建显式项目事件快照失败 project=%s", project_name)
+                    if isinstance(exc, FileNotFoundError):
+                        if await self._handle_scan_file_not_found(
+                            project_name, channel, log_message="构建显式项目事件快照失败 project=%s"
+                        ):
+                            return
+                    else:
+                        logger.exception("构建显式项目事件快照失败 project=%s", project_name)
+
+                    if self._channels.get(project_name) is channel and channel.sse.has_subscribers:
+                        channel.defer_batch((origin, changes))
                     return
 
-                previous = channel.snapshot
-                channel.snapshot = snapshot
                 channel.input_stamp = stamp
-
-                source: ProjectChangeSource = (
-                    "webui" if origin.kind == "webui" else "filesystem" if origin.kind == "unknown" else "worker"
-                )
-                self._broadcast_changes(
-                    project_name,
-                    channel,
-                    fingerprint=snapshot.fingerprint,
-                    source=source,
-                    origin=origin,
-                    changes=[dict(change) for change in changes],
-                )
-
-                swept = self._sweep_uncovered_changes(previous, snapshot, channel.inflight_batch_identities)
-                if swept:
-                    self._broadcast_changes(
-                        project_name,
-                        channel,
-                        fingerprint=snapshot.fingerprint,
-                        source=self._settled_source(channel, covered_sources),
-                        origin=UnknownSource(),
-                        changes=swept,
-                    )
+                self._apply_scan_result(project_name, channel, snapshot, covered_sources, batch=(origin, changes))
         finally:
             channel.inflight_batch_identities -= identities
 
@@ -619,7 +614,7 @@ class ProjectEventService:
         self,
         previous: ProjectSnapshot | None,
         snapshot: ProjectSnapshot,
-        covered: Counter[tuple[Any, Any, Any]],
+        covered: set[tuple[Any, Any, Any]],
     ) -> list[dict[str, Any]]:
         """新快照相对基线多出、而任何在途显式批次都未描述的变更。
 
@@ -627,7 +622,7 @@ class ProjectEventService:
         新快照被无条件写回基线，捎带进来的变更若不在本次广播里，后续扫描与基线已无
         差异，就再没有任何机制为它补发——故在此对基线做一次 diff 补发未覆盖的部分。
 
-        ``covered`` 是在途批次身份登记表（含本批自己），这些身份让给各自那一批广播，
+        ``covered`` 含在途和本次补发的显式批次身份，这些身份让给各自那一批广播，
         免得同一件事被补扫先发一次、再被它自己的批次发一次。残留窗口：某批次的产物已
         落盘、而它的 emit 调用晚于本次读盘返回，此时该身份尚未在册，仍会重复一次。
         """
@@ -706,6 +701,8 @@ class ProjectEventService:
             while channel.sse.has_subscribers:
                 try:
                     async with channel.rebuild_lock:
+                        if not channel.sse.has_subscribers:
+                            return
                         known_stamp = None if forced or channel.snapshot is None else channel.input_stamp
                         covered_sources = channel.pending_sources
                         channel.pending_sources = set()
@@ -746,14 +743,34 @@ class ProjectEventService:
         channel: _ProjectChannel,
         snapshot: ProjectSnapshot,
         covered_sources: set[ProjectChangeSource],
+        *,
+        batch: _ExplicitBatch | None = None,
     ) -> None:
-        """在事件循环线程中更新 channel 状态并广播变更。"""
+        """在事件循环线程中更新基线，先交付显式批次，再补扫未覆盖的变更。"""
         previous = channel.snapshot
         channel.snapshot = snapshot
+        batches, channel.deferred_batches = channel.deferred_batches, []
+        covered = set(channel.inflight_batch_identities)
+        for _, deferred in batches:
+            covered.update(_change_identity(change) for change in deferred)
+        if batch is not None:
+            batches.append(batch)
+        for origin, explicit in batches:
+            source: ProjectChangeSource = (
+                "webui" if origin.kind == "webui" else "filesystem" if origin.kind == "unknown" else "worker"
+            )
+            self._broadcast_changes(
+                project_name,
+                channel,
+                fingerprint=snapshot.fingerprint,
+                source=source,
+                origin=origin,
+                changes=[dict(change) for change in explicit],
+            )
+
         if previous is None or previous.fingerprint == snapshot.fingerprint:
             return
-
-        changes = self._sweep_uncovered_changes(previous, snapshot, channel.inflight_batch_identities)
+        changes = self._sweep_uncovered_changes(previous, snapshot, covered)
         if not changes:
             return
 

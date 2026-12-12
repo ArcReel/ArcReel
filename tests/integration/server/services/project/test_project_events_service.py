@@ -375,6 +375,112 @@ class TestProjectEventService:
         finally:
             await service.shutdown()
 
+    @pytest.mark.parametrize("recovery", ["poll", "hint", "batch"])
+    async def test_scan_covered_batch_survives_failed_explicit_rebuild(self, tmp_path, recovery):
+        """扫描已读到 B 并把广播让给在途批次，显式重建失败也不能丢失 B 或改写其来源。"""
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+        reader = _ControlledReader(pm)
+        service = ProjectEventService(tmp_path, poll_interval=0.1 if recovery == "poll" else 30, read_state=reader)
+        loop = asyncio.get_running_loop()
+        failed = asyncio.Event()
+        change = {
+            "entity_type": "character",
+            "action": "created",
+            "entity_id": "林夕",
+            "label": "窗口 B 新建角色",
+            "important": True,
+            "fields": ["description"],
+        }
+
+        def fail_once(read):
+            reader.hook = None
+            loop.call_soon_threadsafe(failed.set)
+            raise OSError("transient read failure")
+
+        def emit_before_scan_returns(read):
+            state = read()
+            reader.hook = fail_once
+            # 批次先于本次读盘结果投递给事件循环，重建需等本轮扫描释放锁。
+            with change_origin(WindowSource(window_id="B")):
+                emit_project_change_batch("demo", [change], source="webui")
+            return state
+
+        await service.start()
+        try:
+            async with service.stream_events("demo") as stream:
+                _, initial = await anext(stream)
+                reader.hook = emit_before_scan_returns
+                with project_change_source("webui"):
+                    await asyncio.to_thread(
+                        pm.update_project, "demo", lambda project: project["characters"].update({"林夕": {}})
+                    )
+                await asyncio.wait_for(failed.wait(), timeout=2)
+                if recovery == "hint":
+                    emit_project_change_hint("demo")
+                elif recovery == "batch":
+                    emit_project_change_batch("demo", [_terminal_task_change("task-1")], source="worker")
+
+                name, payload = await _next_event(stream, timeout=2)
+                assert name == "changes"
+                assert payload["fingerprint"] != initial["fingerprint"]
+                assert payload["changes"] == [
+                    {**change, "target": {"kind": "asset", "asset_type": "character", "asset_id": "林夕"}}
+                ]
+                assert payload["source"] == "webui"
+                assert payload["origin"] == {"kind": "webui", "window_id": "B"}
+                if recovery == "batch":
+                    _, task = await _next_event(stream, timeout=2)
+                    assert task["changes"] == [_terminal_task_change("task-1")]
+                    assert task["source"] == "worker"
+                    assert task["origin"] == {"kind": "worker"}
+
+                await asyncio.to_thread(pm.update_project, "demo", lambda project: project.update(style="水彩"))
+                _, following = await _next_event(stream, timeout=2)
+                assert [item["entity_type"] for item in following["changes"]] == ["project"]
+        finally:
+            await service.shutdown()
+
+    @pytest.mark.parametrize("delete_project", [False, True])
+    async def test_failed_batch_does_not_follow_a_new_subscription(self, tmp_path, delete_project):
+        """原通道退订或项目删除后，同名项目的新订阅不应接到旧批次。"""
+        pm = ProjectManager(tmp_path / "projects")
+        pm.create_project("demo")
+        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+        reader = _ControlledReader(pm)
+        service = ProjectEventService(tmp_path, poll_interval=30, read_state=reader)
+        loop = asyncio.get_running_loop()
+        failed = asyncio.Event()
+
+        def fail_read(read):
+            loop.call_soon_threadsafe(failed.set)
+            raise OSError("persistent read failure")
+
+        await service.start()
+        try:
+            async with service.stream_events("demo") as stream:
+                assert (await anext(stream))[0] == "snapshot"
+                reader.hook = fail_read
+                emit_project_change_batch("demo", [_terminal_task_change("old")], source="worker")
+                await asyncio.wait_for(failed.wait(), timeout=2)
+                if delete_project:
+                    await asyncio.to_thread(pm.delete_project_directory, "demo")
+                    emit_project_change_hint("demo")
+                    assert (await _next_event(stream, timeout=2))[0] == PROJECT_DELETED_EVENT
+
+            if delete_project:
+                pm.create_project("demo")
+                pm.create_project_metadata("demo", "Demo Reborn", "Anime", "narration")
+            reader.hook = None
+            async with service.stream_events("demo") as stream:
+                assert (await anext(stream))[0] == "snapshot"
+                emit_project_change_batch("demo", [_terminal_task_change("new")], source="worker")
+                _, payload = await _next_event(stream, timeout=2)
+                assert payload["changes"] == [_terminal_task_change("new")]
+        finally:
+            await service.shutdown()
+
     @pytest.mark.parametrize("swept", [False, True])
     async def test_scan_does_not_assign_an_unannounced_write_to_the_only_hint_window(self, tmp_path, swept):
         """A 的 hint 已到，扫描读到 B 刚写完、还没发 hint 的角色变更。A 也必须收到通知。"""
