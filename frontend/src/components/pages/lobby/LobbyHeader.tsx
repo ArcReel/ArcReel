@@ -40,6 +40,7 @@ export function LobbyHeader({ query, onQueryChange, onCreate, onImport, importin
 
   return (
     <PageHeader
+      wrapOnNarrow
       actions={
         <>
           <Link href={ROUTE_APP_ASSETS} className={buttonVariants({ variant: "ghost" })}>
@@ -100,7 +101,7 @@ export function LobbyHeader({ query, onQueryChange, onCreate, onImport, importin
         <img src="/logo.svg" alt="" className="hidden size-7 dark:block" />
         <span className="text-base font-medium">{BRAND.name}</span>
       </div>
-      <InputGroup className="ml-3 max-w-80">
+      <InputGroup className="max-w-80">
         <InputGroupAddon>
           <Search aria-hidden />
         </InputGroupAddon>
