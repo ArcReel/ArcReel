@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy.exc import SQLAlchemyError
 
 from arcreel_catalog_core import ReasoningEffort
-from lib.agent.permissions import PermissionMode
+from lib.agent.permissions import PERMISSION_MODES, PermissionMode, permission_fallback_reason
 from lib.agent.pricing import UpstreamApiBinding
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.agent.session_config import (
@@ -99,7 +99,6 @@ class SessionConfigSwitcher:
         api_binding = runtime_source.api_binding
         resolved_engine_kind = runtime_source.engine_kind
         driver = self._host.drivers.require(resolved_engine_kind)
-        effective_permission = driver.capabilities.resolve_permission_mode(target_permission_mode)
 
         same_source = (
             target_source_kind == meta.source_kind
@@ -112,6 +111,8 @@ class SessionConfigSwitcher:
         )
         same_model = target_model == meta.model
         same_effort = target_reasoning_effort == meta.reasoning_effort
+        caps = managed.handle.capabilities if same_source and managed else driver.capabilities
+        effective_permission = caps.resolve_permission_mode(target_permission_mode)
         same_permission = effective_permission == meta.permission_mode
 
         if same_source and same_model and same_effort and same_permission:
@@ -131,6 +132,8 @@ class SessionConfigSwitcher:
                     engine_kind=resolved_engine_kind,
                     defaults=defaults,
                 )
+            if managed:
+                managed.permissions.activate(target_permission_mode, caps)
             return "noop"
 
         switch_mode: SwitchMode = "reconnect"
@@ -160,6 +163,9 @@ class SessionConfigSwitcher:
                 and not api_binding.is_official_anthropic
             ):
                 can_hot_switch = False
+            # Claude only permits bypassPermissions if launched with the bypass flag.
+            if resolved_engine_kind == "claude_code" and not same_permission and effective_permission == "full-access":
+                can_hot_switch = False
             if can_hot_switch:
                 switch_mode = "hot"
             else:
@@ -178,6 +184,7 @@ class SessionConfigSwitcher:
                     resume_thread=resume_thread,
                     target_account=target_account,
                 )
+                effective_permission = new_managed.permission_mode
                 switch_mode = "reconnect"
         else:
             target_account = await self._verify_offline_switch_account(
@@ -220,6 +227,11 @@ class SessionConfigSwitcher:
             defaults=defaults,
         )
 
+        if resident := new_managed or managed:
+            effective_permission = resident.permission_mode
+            resident.permissions.fallback_reason = permission_fallback_reason(
+                target_permission_mode, effective_permission
+            )
         if new_managed is not None and managed is not None:
             await self._host._lifecycle.teardown_managed(managed, close_channel=False)
 
@@ -238,7 +250,10 @@ class SessionConfigSwitcher:
             effective_permission=effective_permission,
             driver=driver,
             clear_context=clear_context,
-            extra_broadcast=extra_broadcast,
+            extra_broadcast={
+                **(extra_broadcast or {}),
+                "permission_fallback_reason": permission_fallback_reason(target_permission_mode, effective_permission),
+            },
         )
         return switch_mode
 
@@ -512,6 +527,7 @@ class SessionConfigSwitcher:
                         target_model=target_model,
                         effective_permission=effective_permission,
                     )
+                    effective_permission = managed.handle.capabilities.resolve_permission_mode(effective_permission)
                     _ensure_switch_still_idle()
                 commit_started = True
                 updated = await self._host.meta_store.update_config(
@@ -535,6 +551,10 @@ class SessionConfigSwitcher:
                 )
                 if not updated:
                     raise FileNotFoundError(session_id)
+                if managed is not None and PERMISSION_MODES.index(effective_permission) < PERMISSION_MODES.index(
+                    managed.permission_mode
+                ):
+                    (new_managed or managed).session_allowed_rules.clear()
                 if new_managed is not None and managed is not None:
                     self._host._lifecycle.install_resident(new_managed)
                 elif managed is not None:
@@ -542,7 +562,7 @@ class SessionConfigSwitcher:
                     managed.billing_mode = runtime_source.billing_mode
                     managed.model = target_model
                     managed.reasoning_effort = target_reasoning_effort
-                    managed.permission_mode = effective_permission
+                    managed.permissions.activate(effective_permission, managed.handle.capabilities)
                     if clear_context:
                         managed.context_usage_tracker = ContextUsageTracker(pricing=runtime_source.pricing)
                         managed.context_usage = None
@@ -620,7 +640,11 @@ class SessionConfigSwitcher:
                 "model": target_model,
                 "reasoning_effort": target_reasoning_effort,
                 "permission_mode": effective_permission,
-                "capabilities": driver.capabilities.model_dump(mode="json"),
+                "capabilities": (
+                    self._host.sessions[session_id].handle.capabilities
+                    if session_id in self._host.sessions
+                    else driver.capabilities
+                ).model_dump(mode="json"),
                 **(extra_broadcast or {}),
             }
         )

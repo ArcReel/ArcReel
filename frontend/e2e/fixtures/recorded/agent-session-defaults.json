@@ -11,7 +11,8 @@
     "wire_protocol": null,
     "model": null,
     "reasoning_effort": null,
-    "permission_mode": "full-access",
+    "permission_mode": "auto",
+    "permission_fallback_reason": null,
     "engine_kind": "claude_code",
     "capabilities": {
       "engine_kind": "claude_code",
@@ -21,6 +22,7 @@
         "auto",
         "full-access"
       ],
+      "native_auto": true,
       "enforces_approval_required": true,
       "supports_input_receipt": true,
       "supports_queue_withdrawal": true,

@@ -577,7 +577,7 @@ function PermissionModeSelect({
   onSwitchConfig,
 }: Pick<AgentSessionConfigBarProps, "sessionConfig" | "disabled" | "onSwitchConfig">) {
   const { t } = useTranslation("dashboard");
-  const currentMode: PermissionMode = sessionConfig?.permission_mode ?? "full-access";
+  const currentMode: PermissionMode = sessionConfig?.permission_mode ?? "auto";
   const caps = sessionConfig?.capabilities;
 
   const availableModes = useMemo(() => {
@@ -594,7 +594,7 @@ function PermissionModeSelect({
     [availableModes, t],
   );
 
-  if (items.length <= 1) return null;
+  if (!items.length) return null;
 
   const currentLabel = t("dashboard:agent_permission_mode_label", {
     mode: t(`dashboard:agent_permission_mode_${currentMode.replace(/-/g, "_")}`),
@@ -616,7 +616,7 @@ function PermissionModeSelect({
       <SelectTrigger
         size="sm"
         aria-label={currentLabel}
-        title={currentLabel}
+        title={sessionConfig?.permission_fallback_reason ? t("dashboard:agent_permission_fallback") : currentLabel}
         data-testid="agent-permission-mode-select"
         className="max-w-28 shrink"
       >
@@ -624,6 +624,9 @@ function PermissionModeSelect({
         <SelectValue className="hidden @min-[24rem]/agent:block" />
       </SelectTrigger>
       <SelectContent side="top" align="start">
+        {sessionConfig?.permission_fallback_reason && (
+          <p className="max-w-60 px-2 py-1 text-xs text-muted-foreground">{t("dashboard:agent_permission_fallback")}</p>
+        )}
         {items.map((item) => (
           <SelectItem key={item.value} value={item.value}>
             {item.label}

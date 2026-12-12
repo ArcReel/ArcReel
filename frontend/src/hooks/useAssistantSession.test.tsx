@@ -97,7 +97,7 @@ describe("useAssistantSession", () => {
       connection_id: null,
       model: null,
       reasoning_effort: null,
-      permission_mode: "full-access",
+      permission_mode: "auto",
       reasoning_efforts_known: false,
       allowed_reasoning_efforts: [],
       hide_reasoning_effort: false,

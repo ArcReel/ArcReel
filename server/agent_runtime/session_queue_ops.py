@@ -31,7 +31,6 @@ from server.agent_runtime.session_models import (
     SendNowOutcome,
     UnrecordedMessageError,
     WithdrawalOutcome,
-    approval_rule_key,
     content_text,
     extract_title_from_content,
 )
@@ -299,30 +298,17 @@ class SessionQueueOps:
         session_id: str,
         approval_id: str,
         resolution: ApprovalResolution,
-    ) -> Literal["accepted", "rule_saved"]:
+    ) -> Literal["accepted"]:
         managed = self._host.sessions.get(session_id)
         if managed is None:
             raise FileNotFoundError(f"session {session_id} is not active")
         pending = managed.pending_approvals.get(approval_id)
         if pending is None:
             raise FileNotFoundError(f"pending approval {approval_id} not found")
-        if pending.submitting or pending.decision_future.done():
+        if pending.decision_future.done():
             raise FileNotFoundError(f"approval {approval_id} was already resolved")
-        pending.submitting = True
-        rule_key = approval_rule_key(pending.request.category, pending.request.tool_name)
-        try:
-            if resolution.decision == "allow_always":
-                await self._host._lifecycle.persist_always_allowed_rule(rule_key)
-                if pending.decision_future.done():
-                    return "rule_saved"
-        except (SQLAlchemyError, OSError, ValueError, RuntimeError) as exc:
-            if not pending.decision_future.done():
-                pending.decision_future.set_exception(exc)
-            raise
-        finally:
-            pending.submitting = False
-        if resolution.decision in ("allow_session", "allow_always"):
-            managed.session_allowed_rules.add(rule_key)
+        if resolution.decision == "allow_session":
+            managed.session_allowed_rules.add(pending.request.grant_key)
         pending.decision_future.set_result(resolution)
         managed.channel.broadcast(
             {
@@ -501,6 +487,15 @@ class SessionQueueOps:
             managed.interrupt_requested = True
             try:
                 await managed.handle.interrupt()
+                for pending in list(managed.pending_approvals.values()):
+                    if (
+                        pending.request.loopback
+                        and not pending.request.delegated_session_id
+                        and not pending.decision_future.done()
+                    ):
+                        await self.respond_approval(
+                            session_id, pending.approval_id, ApprovalResolution(decision="deny")
+                        )
             except BaseException:
                 managed.interrupt_requested = False
                 raise

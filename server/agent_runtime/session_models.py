@@ -14,10 +14,7 @@ from typing import Any, ClassVar, Literal
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.agent_memory_paths import project_memory_dir
-from lib.agent.permissions import (
-    DEFAULT_PERMISSION_MODE,
-    PermissionMode,
-)
+from lib.agent.permissions import PermissionMode
 from lib.agent.pricing import AgentPricing, UpstreamApiBinding, build_anthropic_env
 from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtocol
 from lib.billing.metering import Usage, token_usage
@@ -27,6 +24,7 @@ from lib.db.repositories.mcp_server_repo import McpServerRepository
 from lib.db.repositories.usage_repo import AgentModelCall
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.context_usage import (
     ContextUsageTracker,
 )
@@ -57,7 +55,6 @@ from server.services.sse_channel import EvictNonCriticalAndSignal, SseChannel
 logger = logging.getLogger(__name__)
 
 
-APPROVAL_ALWAYS_SETTING_KEY = "agent_approval_always_rules"
 _EMBEDDED_AGENT_TOKEN_EXPIRY_SECONDS = 15 * 60
 _DEFAULT_EMBEDDED_API_BASE = "http://127.0.0.1:1241/api/v1"
 
@@ -187,22 +184,6 @@ def extract_title_from_content(content: str | list[dict[str, Any]], max_len: int
     return text[: max_len - 1] + "…"
 
 
-def approval_rule_key(category: str, tool_name: str) -> str:
-    return f"{category}:{tool_name.strip().lower()}"
-
-
-def parse_always_rules(raw: str | None) -> set[str]:
-    if not raw or not raw.strip():
-        return set()
-    try:
-        data = json.loads(raw)
-        if isinstance(data, list):
-            return {str(item) for item in data if isinstance(item, str) and item}
-    except ValueError:
-        pass
-    return set()
-
-
 def make_session_channel() -> SseChannel:
     return SseChannel(
         overflow=EvictNonCriticalAndSignal(
@@ -304,7 +285,6 @@ class PendingApproval:
     approval_id: str
     request: ApprovalRequest
     decision_future: asyncio.Future[ApprovalResolution]
-    submitting: bool = False
 
 
 _CREDENTIAL_FINGERPRINT_SALT = secrets.token_bytes(16)
@@ -359,7 +339,8 @@ class ManagedSession:
     wire_protocol: WireProtocol | None = None
     state_namespace: str | None = None
     account_ref: str | None = None
-    permission_mode: PermissionMode = DEFAULT_PERMISSION_MODE
+    permissions: SessionPermissions = field(default_factory=SessionPermissions)
+
     model: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     mcp_token: str | None = None
@@ -387,6 +368,10 @@ class ManagedSession:
         "approval_resolved",
     }
 
+    @property
+    def permission_mode(self) -> PermissionMode:
+        return self.permissions.mode
+
     def enter_running(self) -> bool:
         self._running_epoch += 1
         self.last_activity = time.monotonic()
@@ -402,6 +387,7 @@ class ManagedSession:
             and not self.queued_messages
             and not self.pending_questions
             and not self.pending_approvals
+            and not self.permissions.children
             and (idle_before is None or self.last_activity < idle_before)
         )
 
@@ -417,7 +403,6 @@ class ManagedSession:
 
 
 __all__ = [
-    "APPROVAL_ALWAYS_SETTING_KEY",
     "AgentStartupError",
     "ManagedSession",
     "PendingApproval",
@@ -435,7 +420,6 @@ __all__ = [
     "WithdrawalOutcome",
     "_credential_fingerprint",
     "agent_model_call",
-    "approval_rule_key",
     "build_append_system_prompt",
     "build_process_env_overrides",
     "content_text",
@@ -445,6 +429,5 @@ __all__ = [
     "load_session_mcp_servers",
     "make_agent_startup_error",
     "make_session_channel",
-    "parse_always_rules",
     "same_credential_fingerprint",
 ]

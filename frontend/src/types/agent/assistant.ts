@@ -12,17 +12,18 @@ export const ALL_PERMISSION_MODES: readonly PermissionMode[] = [
   "full-access",
 ] as const;
 
-export type ApprovalCategory = "command" | "file_read" | "file_write" | "mcp_elicitation" | "generic";
+export type ApprovalCategory = "command" | "file_read" | "file_write" | "mcp_elicitation" | "generic"
+  | "read_only" | "edit" | "generate" | "destructive";
 
 export type ApprovalDecision =
   | "allow_once"
   | "allow_session"
-  | "allow_always"
   | "deny"
   | "deny_with_feedback";
 
 export interface EngineCapabilities {
   engine_kind: string;
+  native_auto?: boolean;
   supported_permission_modes: PermissionMode[];
   enforces_approval_required: boolean;
   supports_input_receipt: boolean;
@@ -40,6 +41,8 @@ export interface EngineCapabilities {
 
 export interface PendingApproval {
   approval_id: string;
+  delegated_session_id?: string | null;
+  parent_tool_use_id?: string | null;
   session_id: string;
   category: ApprovalCategory;
   tool_name: string;
@@ -78,6 +81,7 @@ export interface SessionMeta {
   engine_thread_id?: string | null;
   account_ref?: string | null;
   permission_mode?: PermissionMode;
+  permission_fallback_reason?: string | null;
   archived_readonly?: boolean;
   migration_status?: string | null;
   model?: string | null;
@@ -104,6 +108,7 @@ export interface AgentSessionConfig {
   model: string | null;
   reasoning_effort: ReasoningEffort | null;
   permission_mode: PermissionMode;
+  permission_fallback_reason?: string | null;
   connection_missing: boolean;
   account_changed: boolean;
   archived_readonly: boolean;
@@ -146,6 +151,7 @@ export interface AgentSessionDefaultsResponse {
   model: string | null;
   reasoning_effort: ReasoningEffort | null;
   permission_mode: PermissionMode;
+  permission_fallback_reason?: string | null;
   engine_kind?: string | null;
   capabilities?: EngineCapabilities | null;
   reasoning_efforts_known: boolean;

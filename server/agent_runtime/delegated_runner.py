@@ -19,6 +19,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.i18n.display_names import agent_provider_id
 from lib.infra.data_root_layout import DataRootLayout
 from lib.mcp_registry.models import ResolvedMcpServer
+from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.delegation import (
     DelegatedExecutionOutcome,
@@ -93,6 +94,8 @@ class DriverDelegatedSessionRunner:
                 user_id=spec.user_id or DEFAULT_USER_ID,
             )
 
+        permissions = spec.permissions or SessionPermissions(mode="approval-required")
+        requested = "approval-required" if spec.role == "review" else permissions.mode
         engine_spec = EngineSessionSpec(
             session_id=spec.delegated_session_id,
             project_name=spec.project_name,
@@ -103,7 +106,8 @@ class DriverDelegatedSessionRunner:
             connection=runtime_source.connection,
             api_binding=runtime_source.api_binding,
             model=model,
-            permission_mode="full-access",
+            permission_mode=driver.capabilities.resolve_permission_mode(requested),
+            on_approval=permissions.engine_approval,
             mcp_url=spec.mcp_url,
             mcp_bearer_token=spec.mcp_bearer_token,
             mcp_servers=child_mcp_servers,
@@ -124,6 +128,15 @@ class DriverDelegatedSessionRunner:
 
         try:
             await handle.start()
+            if (
+                requested == "auto"
+                and permissions.parent
+                and permissions.parent.native_auto != handle.capabilities.native_auto
+            ):
+                # Neither native intent review nor the static rule is a subset of the other.
+                requested = "auto-accept-edits"
+                await handle.set_permission_mode(requested)
+            permissions.activate(requested, handle.capabilities)
             await handle.send_message(spec.task, message_uuid=str(uuid4()))
             async for frame in handle.events():
                 msg_type = frame.get("type")

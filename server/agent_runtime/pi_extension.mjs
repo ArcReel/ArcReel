@@ -333,11 +333,7 @@ function shouldPromptApproval(permissionMode, toolName) {
   if (permissionMode === "full-access") return false;
   if (permissionMode === "approval-required") return true;
   const lower = String(toolName || "").toLowerCase();
-  if (permissionMode === "auto-accept-edits") {
-    return !new Set(["read", "write", "edit", "ls", "grep", "find"]).has(lower);
-  }
-  if (permissionMode === "auto") {
-    if (lower.startsWith("mcp__arcreel__")) return false;
+  if (permissionMode === "auto-accept-edits" || permissionMode === "auto") {
     return !new Set(["read", "write", "edit", "ls", "grep", "find"]).has(lower);
   }
   return true;
@@ -349,7 +345,7 @@ export default async function arcreelPiExtension(pi) {
     return;
   }
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
-  let permissionMode = config.permissionMode || "full-access";
+  let permissionMode = config.permissionMode || "auto";
   const role = config.role || "main";
   const projectCwd = config.projectCwd || process.cwd();
   const agentDir = process.env.PI_CODING_AGENT_DIR || "";
@@ -511,10 +507,10 @@ export default async function arcreelPiExtension(pi) {
     };
     const decision = await ctx.ui.select(
       `${APPROVAL_PREFIX}${JSON.stringify(payload)}`,
-      ["allow_once", "allow_session", "allow_always", "deny"],
+      ["allow_once", "allow_session", "deny"],
       { signal: ctx.signal },
     );
-    if (decision === "allow_once" || decision === "allow_session" || decision === "allow_always") {
+    if (decision === "allow_once" || decision === "allow_session") {
       return undefined;
     }
     const feedback = typeof decision === "string" && decision.startsWith("deny:") ? decision.slice(5) : "";

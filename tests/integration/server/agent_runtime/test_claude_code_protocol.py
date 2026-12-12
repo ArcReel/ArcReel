@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.util import await_only
 
 from lib.db.models.api_call import ApiCall
 from server.agent_runtime.driver import ApprovalResolution, DriverRegistry, EngineConnectionError
@@ -19,7 +18,6 @@ from server.agent_runtime.session_manager import SessionManager, UnrecordedMessa
 from server.agent_runtime.session_store import SessionMetaStore
 from tests.unit.server.agent_runtime.cli_process_support import (
     CliProcess,
-    database_event,
     set_effective_uid,
     stub_cli_spawn,
 )
@@ -263,44 +261,22 @@ async def test_send_now_cancellation_event_precedes_control_reply(cli_runtime) -
         assert (await manager.event_log_store.find_by_client_key(sid, "urgent"))["uuid"] == item["id"]
 
 
-async def test_resolved_approval_excluded_during_rule_commit_and_conflict_rejected(cli_runtime, db_factory) -> None:
+async def test_approval_cannot_be_answered_twice(cli_runtime):
     manager, processes = cli_runtime
     sid = await manager.send_new_session("demo", "first", permission_mode="approval-required")
     proc = processes[0]
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    def gate_commit(conn):
-        entered.set()
-        await_only(release.wait())
-
-    tool = {"subtype": "can_use_tool", "tool_name": "Edit"}
     async with manager.stream_messages(sid) as stream, asyncio.timeout(4):
-        proc.emit(type="control_request", request_id="a", request=tool)
+        proc.emit(type="control_request", request_id="a", request={"subtype": "can_use_tool", "tool_name": "Edit"})
         async for event in stream:
             if isinstance(event, LiveMessage) and event.message.get("type") == "approval":
                 break
         (request,) = await manager.get_pending_approvals_snapshot(sid)
-        with database_event(db_factory.kw["bind"].sync_engine, "commit", gate_commit):
-            decision = asyncio.create_task(
-                manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="allow_always"))
-            )
-            try:
-                await entered.wait()
-                assert not decision.done()
-                assert await manager.get_pending_approvals_snapshot(sid) == []
-                with pytest.raises(FileNotFoundError):
-                    await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="deny"))
-            finally:
-                release.set()
-                await decision
+        await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="allow_session"))
+        assert await manager.get_pending_approvals_snapshot(sid) == []
+        with pytest.raises(FileNotFoundError):
+            await manager.respond_approval(sid, request["approval_id"], ApprovalResolution(decision="deny"))
         await proc.response_written.wait()
-        await manager.send_new_session("demo", "another session", permission_mode="approval-required")
-        other = processes[-1]
-        other.emit(type="control_request", request_id="b", request=tool)
-        await other.response_written.wait()
-        response = other.written[-1]["response"]
-        assert response["request_id"] == "b"
-        assert response["response"]["behavior"] == "allow"
+        assert proc.written[-1]["response"]["response"]["behavior"] == "allow"
 
 
 async def test_interrupt_rejection_preserves_engine_failure(cli_runtime) -> None:
@@ -378,9 +354,9 @@ async def test_default_permission_tracks_identity_across_cold_resume(cli_runtime
         assert "--allow-dangerously-skip-permissions" not in argv
         assert "bypassPermissions" not in argv
     else:
-        assert meta.permission_mode == "full-access"
-        assert argv[argv.index("--permission-mode") + 1] == "bypassPermissions"
-        assert "--allow-dangerously-skip-permissions" in argv
+        assert meta.permission_mode == "auto"
+        assert argv[argv.index("--permission-mode") + 1] == "auto"
+        assert "--allow-dangerously-skip-permissions" not in argv
 
     await manager.close_session(sid)
     set_effective_uid(monkeypatch, 0)

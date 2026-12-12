@@ -72,6 +72,7 @@ _TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 CODEX_CAPABILITIES = EngineCapabilities(
     engine_kind="codex",
+    native_auto=True,
     supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
     enforces_approval_required=True,
     supports_input_receipt=True,
@@ -97,6 +98,10 @@ class CodexPolicyMapping:
     sandbox_policy: dict[str, Any]
     approval_policy: str | dict[str, Any]
 
+    @property
+    def reviewer(self) -> str:
+        return "auto_review" if self.effective_mode == "auto" else "user"
+
 
 def map_codex_policies(
     requested: PermissionMode,
@@ -121,7 +126,7 @@ def map_codex_policies(
     )
     if role == "review":
         return CodexPolicyMapping(
-            effective_mode=effective,
+            effective_mode="approval-required",
             sandbox_mode="read-only",
             sandbox_policy={"type": "readOnly", "networkAccess": False},
             approval_policy={
@@ -592,11 +597,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         self._stream_started_items: set[str] = set()
         self._emitted_tool_starts: set[str] = set()
         self._mcp_env_vars: dict[str, str] = {}
+        self._capabilities = CODEX_CAPABILITIES
         self._policy_mapping: CodexPolicyMapping = map_codex_policies(
             spec.permission_mode,
             project_cwd=spec.project_cwd,
             role=spec.role,
-            supported_modes=CODEX_CAPABILITIES.supported_permission_modes,
+            supported_modes=self.capabilities.supported_permission_modes,
             enforces_approval_required=CODEX_CAPABILITIES.enforces_approval_required,
         )
 
@@ -610,7 +616,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
 
     @property
     def capabilities(self) -> EngineCapabilities:
-        return CODEX_CAPABILITIES
+        return self._capabilities
 
     @property
     def policy_mapping(self) -> CodexPolicyMapping:
@@ -818,7 +824,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             "cwd": str(self._spec.project_cwd),
             "sandbox": self._policy_mapping.sandbox_mode,
             "approvalPolicy": self._policy_mapping.approval_policy,
-            "approvalsReviewer": "user",
+            "approvalsReviewer": self._policy_mapping.reviewer,
         }
         if self._current_model:
             thread_params["model"] = self._current_model
@@ -833,6 +839,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         else:
             resp = await self._rpc_call("thread/start", thread_params)
 
+        if "approvalsReviewer" not in resp or (
+            self._policy_mapping.reviewer == "auto_review"
+            and resp.get("approvalsReviewer") not in ("auto_review", "guardian_subagent")
+        ):
+            self._capabilities = self.capabilities.without_permission_mode("auto")
+            await self.set_permission_mode(self._policy_mapping.effective_mode)
         thread_obj = resp.get("thread")
         if isinstance(thread_obj, Mapping) and isinstance(thread_obj.get("id"), str) and thread_obj["id"].strip():
             self._engine_thread_id = thread_obj["id"].strip()
@@ -1203,7 +1215,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         meta: Mapping[str, Any] = raw_meta if isinstance(raw_meta, Mapping) else {}
         is_mcp_tool_approval = meta.get("codex_approval_kind") == "mcp_tool_call"
         if is_mcp_tool_approval and self._policy_mapping.effective_mode == "full-access":
-            return {"action": "accept", "_meta": {"persist": "session"}}
+            return {"action": "accept"}
         if self._spec.on_approval is None:
             return {"action": "decline"}
         server_name = str(params.get("serverName") or "mcp")
@@ -1226,14 +1238,9 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             created_at=utc_now_iso(),
         )
         resolution = await self._spec.on_approval(approval)
-        if resolution.decision in ("allow_once", "allow_session", "allow_always"):
+        if resolution.decision in ("allow_once", "allow_session"):
             if is_mcp_tool_approval:
-                response: dict[str, Any] = {"action": "accept"}
-                if resolution.decision == "allow_session":
-                    response["_meta"] = {"persist": "session"}
-                elif resolution.decision == "allow_always":
-                    response["_meta"] = {"persist": "always"}
-                return response
+                return {"action": "accept"}
             content: dict[str, Any] = {}
             if resolution.feedback:
                 with contextlib.suppress(json.JSONDecodeError):
@@ -1264,16 +1271,8 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         )
         resolution = await self._spec.on_approval(approval)
         if method == "execCommandApproval":
-            if resolution.decision == "allow_once":
-                return {"decision": "approved"}
-            if resolution.decision in ("allow_session", "allow_always"):
-                return {"decision": "approved_for_session"}
-            return {"decision": "denied"}
-        if resolution.decision == "allow_once":
-            return {"decision": "accept"}
-        if resolution.decision in ("allow_session", "allow_always"):
-            return {"decision": "acceptForSession"}
-        return {"decision": "decline"}
+            return {"decision": "approved" if resolution.decision in ("allow_once", "allow_session") else "denied"}
+        return {"decision": "accept" if resolution.decision in ("allow_once", "allow_session") else "decline"}
 
     async def _handle_file_change_approval(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if self._policy_mapping.effective_mode == "full-access":
@@ -1295,22 +1294,14 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         )
         resolution = await self._spec.on_approval(approval)
         if method == "applyPatchApproval":
-            if resolution.decision == "allow_once":
-                return {"decision": "approved"}
-            if resolution.decision in ("allow_session", "allow_always"):
-                return {"decision": "approved_for_session"}
-            return {"decision": "denied"}
-        if resolution.decision == "allow_once":
-            return {"decision": "accept"}
-        if resolution.decision in ("allow_session", "allow_always"):
-            return {"decision": "acceptForSession"}
-        return {"decision": "decline"}
+            return {"decision": "approved" if resolution.decision in ("allow_once", "allow_session") else "denied"}
+        return {"decision": "accept" if resolution.decision in ("allow_once", "allow_session") else "decline"}
 
     async def _handle_permissions_approval(self, params: dict[str, Any]) -> dict[str, Any]:
         requested = params.get("permissions")
         req_map = dict(requested) if isinstance(requested, Mapping) else {}
         if self._policy_mapping.effective_mode == "full-access":
-            return {"permissions": req_map, "scope": "session"}
+            return {"permissions": req_map, "scope": "turn"}
         if self._spec.on_approval is None:
             return {"permissions": {}, "scope": "turn"}
         fs_perm = req_map.get("fileSystem")
@@ -1333,10 +1324,8 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             created_at=utc_now_iso(),
         )
         resolution = await self._spec.on_approval(approval)
-        if resolution.decision == "allow_once":
+        if resolution.decision in ("allow_once", "allow_session"):
             return {"permissions": req_map, "scope": "turn"}
-        if resolution.decision in ("allow_session", "allow_always"):
-            return {"permissions": req_map, "scope": "session"}
         return {"permissions": {}, "scope": "turn"}
 
     async def send_message(
@@ -1376,7 +1365,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             "cwd": str(self._spec.project_cwd),
             "approvalPolicy": self._policy_mapping.approval_policy,
             "sandboxPolicy": self._policy_mapping.sandbox_policy,
-            "approvalsReviewer": "user",
+            "approvalsReviewer": self._policy_mapping.reviewer,
         }
         if self._current_model:
             turn_params["model"] = self._current_model
@@ -1419,7 +1408,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             mode,
             project_cwd=self._spec.project_cwd,
             role=self._spec.role,
-            supported_modes=CODEX_CAPABILITIES.supported_permission_modes,
+            supported_modes=self.capabilities.supported_permission_modes,
             enforces_approval_required=CODEX_CAPABILITIES.enforces_approval_required,
         )
 

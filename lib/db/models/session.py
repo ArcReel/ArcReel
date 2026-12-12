@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import JSON, Boolean, Index, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column
 
+from lib.agent.permissions import DEFAULT_PERMISSION_MODE
 from lib.db.base import Base, TimestampMixin, UserOwnedMixin
 
 
@@ -32,7 +33,7 @@ class AgentSession(TimestampMixin, UserOwnedMixin, Base):
     engine_thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
     account_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     permission_mode: Mapped[str] = mapped_column(
-        String, nullable=False, default="full-access", server_default="full-access"
+        String, nullable=False, default=DEFAULT_PERMISSION_MODE, server_default=DEFAULT_PERMISSION_MODE
     )
     archived_readonly: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     migration_status: Mapped[str | None] = mapped_column(String, nullable=True)

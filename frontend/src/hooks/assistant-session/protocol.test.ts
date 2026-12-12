@@ -95,7 +95,7 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
       allowed_reasoning_efforts: [],
     });
     expect(hidden.hide_reasoning_effort).toBe(true);
-    expect(hidden.permission_mode).toBe("full-access");
+    expect(hidden.permission_mode).toBe("auto");
 
     const fromDefaults = defaultsResponseToConfig({
       source_kind: "direct",
@@ -152,7 +152,7 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
       project_name: "demo",
       title: "Image message",
       status: "running",
-      permission_mode: "full-access",
+      permission_mode: "auto",
       created_at: now,
     });
 

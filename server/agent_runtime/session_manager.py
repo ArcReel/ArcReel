@@ -39,7 +39,6 @@ from server.agent_runtime.session_config_switcher import SessionConfigSwitcher
 from server.agent_runtime.session_event_loop import SessionEventLoop
 from server.agent_runtime.session_lifecycle import SessionLifecycle
 from server.agent_runtime.session_models import (
-    APPROVAL_ALWAYS_SETTING_KEY,
     AgentStartupError,
     ManagedSession,
     PendingApproval,
@@ -269,7 +268,7 @@ class SessionManager:
         return [
             a.request.model_dump(mode="json")
             for a in managed.pending_approvals.values()
-            if not a.submitting and not a.decision_future.done()
+            if not a.decision_future.done()
         ]
 
     def get_context_usage_snapshot(self, session_id: str) -> ContextUsageSnapshot | None:
@@ -398,7 +397,7 @@ class SessionManager:
         session_id: str,
         approval_id: str,
         resolution: ApprovalResolution,
-    ) -> Literal["accepted", "rule_saved"]:
+    ) -> Literal["accepted"]:
         return await self._queue_ops.respond_approval(session_id, approval_id, resolution)
 
     async def withdraw_queued_message(
@@ -479,7 +478,6 @@ class SessionManager:
 
 
 __all__ = [
-    "APPROVAL_ALWAYS_SETTING_KEY",
     "AgentStartupError",
     "DriverDelegatedSessionRunner",
     "ManagedSession",

@@ -34,6 +34,7 @@ from lib.agent.cli_lifecycle import (
 from lib.agent.permissions import (
     InvalidPermissionModeError,
     PermissionMode,
+    permission_fallback_reason,
 )
 from lib.agent.protocols import (
     PROTOCOL_ROUTES,
@@ -985,6 +986,7 @@ class AgentSessionDefaultsResponse(BaseModel):
     model: str | None = None
     reasoning_effort: ReasoningEffort | None = None
     permission_mode: PermissionMode
+    permission_fallback_reason: str | None = None
     engine_kind: str | None = None
     capabilities: EngineCapabilities | None = None
     reasoning_efforts_known: bool
@@ -1025,6 +1027,7 @@ async def get_agent_session_defaults(
     engine_kind = config.engine_kind or (conn.engine_kind if conn is not None else "claude_code")
     driver = registry.get(engine_kind)
     capabilities = driver.capabilities if driver is not None else None
+    mode = capabilities.display_permission_mode(config.permission_mode) if capabilities else config.permission_mode
     return AgentSessionDefaultsResponse(
         source_kind=config.source_kind,
         connection_id=config.connection_id,
@@ -1034,9 +1037,8 @@ async def get_agent_session_defaults(
         wire_protocol=config.wire_protocol,
         model=config.model,
         reasoning_effort=config.reasoning_effort,
-        permission_mode=capabilities.display_permission_mode(config.permission_mode)
-        if capabilities
-        else config.permission_mode,
+        permission_mode=mode,
+        permission_fallback_reason=permission_fallback_reason(config.permission_mode, mode),
         engine_kind=engine_kind,
         capabilities=capabilities,
         reasoning_efforts_known=cap.reasoning_efforts_known,
@@ -1095,6 +1097,11 @@ async def update_agent_session_defaults(
     )
     driver = registry.get(engine_kind)
     capabilities = driver.capabilities if driver is not None else None
+    mode = (
+        capabilities.display_permission_mode(resolved.config.permission_mode)
+        if capabilities
+        else resolved.config.permission_mode
+    )
     return AgentSessionDefaultsResponse(
         source_kind=resolved.config.source_kind,
         connection_id=resolved.config.connection_id,
@@ -1104,9 +1111,8 @@ async def update_agent_session_defaults(
         wire_protocol=resolved.config.wire_protocol,
         model=resolved.config.model,
         reasoning_effort=resolved.config.reasoning_effort,
-        permission_mode=capabilities.display_permission_mode(resolved.config.permission_mode)
-        if capabilities
-        else resolved.config.permission_mode,
+        permission_mode=mode,
+        permission_fallback_reason=permission_fallback_reason(resolved.config.permission_mode, mode),
         engine_kind=engine_kind,
         capabilities=capabilities,
         reasoning_efforts_known=resolved.capability.reasoning_efforts_known,

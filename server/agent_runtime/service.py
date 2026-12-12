@@ -13,7 +13,7 @@ from fastapi import Request
 from fastapi.sse import ServerSentEvent
 
 from lib.agent.agent_profile import agent_profile_dir
-from lib.agent.permissions import DEFAULT_PERMISSION_MODE
+from lib.agent.permissions import DEFAULT_PERMISSION_MODE, permission_fallback_reason
 from lib.agent.profile_frontmatter import FrontmatterError, parse_profile_metadata
 from lib.agent.profile_manifest import VALID_CONTENT_MODES
 from lib.agent.session_config import (
@@ -363,7 +363,13 @@ class AssistantService:
             missing = missing_map.get(meta.id, False)
             account_changed = self._account_changed(meta, conn)
             driver = self.session_manager.drivers.get(conn.engine_kind if conn is not None else meta.engine_kind)
-            capabilities = driver.capabilities if driver is not None else None
+            resident = self.session_manager.sessions.get(meta.id)
+            capabilities = resident.handle.capabilities if resident else driver.capabilities if driver else None
+            mode = (
+                capabilities.display_permission_mode(meta.permission_mode)
+                if capabilities and not meta.archived_readonly
+                else meta.permission_mode
+            )
             cap = evaluate_agent_model_capability(
                 provider_id=None if missing else meta.provider_id,
                 model=None if missing else meta.model,
@@ -375,9 +381,10 @@ class AssistantService:
                         "connection_missing": missing,
                         "account_changed": account_changed,
                         "capabilities": capabilities,
-                        "permission_mode": capabilities.display_permission_mode(meta.permission_mode)
-                        if capabilities is not None and not meta.archived_readonly
-                        else meta.permission_mode,
+                        "permission_mode": resident.permission_mode if resident else mode,
+                        "permission_fallback_reason": resident.permissions.fallback_reason
+                        if resident
+                        else permission_fallback_reason(meta.permission_mode, mode),
                         "reasoning_efforts_known": False if missing else cap.reasoning_efforts_known,
                         "allowed_reasoning_efforts": list(cap.allowed_reasoning_efforts),
                         "hide_reasoning_effort": False if missing else cap.hide_reasoning_effort,
@@ -1287,7 +1294,11 @@ class AssistantService:
                     **extra_broadcast,
                     "account_changed": self._account_changed(updated, resolved.connection),
                     "status": resident.status if resident is not None else updated.status,
-                    "capabilities": driver.capabilities,
+                    "capabilities": resident.handle.capabilities if resident else driver.capabilities,
+                    "permission_mode": resident.permission_mode if resident else updated.permission_mode,
+                    "permission_fallback_reason": resident.permissions.fallback_reason
+                    if resident
+                    else permission_fallback_reason(resolved.config.permission_mode, updated.permission_mode),
                 }
             )
         return {
@@ -1432,27 +1443,7 @@ class AssistantService:
                     "session_id": session_id,
                     "config_epoch": config_epoch,
                     "config_revision": config_revision,
-                    "source_kind": enriched_meta.source_kind,
-                    "engine_kind": enriched_meta.engine_kind,
-                    "connection_id": enriched_meta.connection_id,
-                    "provider_id": enriched_meta.provider_id,
-                    "credential_type": enriched_meta.credential_type,
-                    "credential_id": enriched_meta.credential_id,
-                    "wire_protocol": enriched_meta.wire_protocol,
-                    "model": enriched_meta.model,
-                    "reasoning_effort": enriched_meta.reasoning_effort,
-                    "permission_mode": enriched_meta.permission_mode,
-                    "connection_missing": enriched_meta.connection_missing,
-                    "account_changed": enriched_meta.account_changed,
-                    "archived_readonly": enriched_meta.archived_readonly,
-                    "capabilities": (
-                        enriched_meta.capabilities.model_dump(mode="json")
-                        if enriched_meta.capabilities is not None
-                        else None
-                    ),
-                    "reasoning_efforts_known": enriched_meta.reasoning_efforts_known,
-                    "allowed_reasoning_efforts": list(enriched_meta.allowed_reasoning_efforts),
-                    "hide_reasoning_effort": enriched_meta.hide_reasoning_effort,
+                    **enriched_meta.config_payload(),
                 },
             )
 

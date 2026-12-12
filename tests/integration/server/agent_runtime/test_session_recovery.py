@@ -12,7 +12,7 @@ from sqlalchemy.util import await_only
 from lib.db.models.mcp_server import McpServer
 from lib.db.repositories.agent_connection_repo import AgentConnectionRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
-from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, DriverRegistry, EngineCLINotFoundError
+from server.agent_runtime.driver import DriverRegistry, EngineCLINotFoundError
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.keyed_locks import KeyedLocks
@@ -397,34 +397,6 @@ async def test_lost_wakeup_schedules_passive_presentation(runtime, lost):
                 break
     await service.wakeup_coordinator.drain()
     assert not manager.get_queued_messages_snapshot(sid)
-
-
-async def test_parallel_permanent_approvals_merge_in_database(runtime):
-    driver, _, service, _ = runtime
-    manager = service.session_manager
-
-    async def request(spec, tool, category):
-        return await spec.on_approval(
-            ApprovalRequest(session_id=spec.session_id, approval_id=tool, category=category, tool_name=tool)
-        )
-
-    tools = [("Bash", "command"), ("Write", "file_write")]
-    sid = await _completed_session(service)
-    async with manager.stream_messages(sid) as stream, asyncio.timeout(5):
-        pending = [asyncio.create_task(request(driver.opened_specs[-1], *tool)) for tool in tools]
-        registered = set()
-        async for event in stream:
-            if isinstance(event, LiveMessage) and event.message.get("type") == "approval":
-                registered.add(event.message["approval"]["approval_id"])
-                if registered == {"Bash", "Write"}:
-                    break
-        await asyncio.gather(
-            *(manager.respond_approval(sid, tool, ApprovalResolution(decision="allow_always")) for tool in registered)
-        )
-        await asyncio.gather(*pending)
-        await _completed_session(service)
-        resolved = await asyncio.gather(*(request(driver.opened_specs[-1], *tool) for tool in tools))
-        assert [decision.decision for decision in resolved] == ["allow_once", "allow_once"]
 
 
 async def test_delegated_eof_reports_partial_answer_as_failure(runtime):

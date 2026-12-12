@@ -59,6 +59,7 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_claude_cli_env
+from server.agent_toolset.toolset import REVIEW_ROLE_TOOL_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ _CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
 _INITIALIZE_TIMEOUT_S = 60.0
 _CONTROL_REQUEST_TIMEOUT_S = 30.0
 _URL_RE = re.compile(r"https://[^\s\"'<>]+")
-_ARCREEL_LOOPBACK_TOOL_RE = re.compile(r"mcp__arcreel__[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
+
 
 _CLAUDE_PERMISSION_MODE_MAP: dict[PermissionMode, str] = {
     "approval-required": "manual",
@@ -85,6 +86,7 @@ _CLAUDE_PERMISSION_MODE_MAP: dict[PermissionMode, str] = {
 
 CLAUDE_CODE_CAPABILITIES = EngineCapabilities(
     engine_kind="claude_code",
+    native_auto=True,
     supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
     enforces_approval_required=True,
     supports_input_receipt=True,
@@ -108,7 +110,7 @@ def _is_running_as_root() -> bool:
 def _claude_code_capabilities() -> EngineCapabilities:
     if _is_running_as_root():
         return CLAUDE_CODE_CAPABILITIES.model_copy(
-            update={"supported_permission_modes": ["approval-required", "auto-accept-edits"]}
+            update={"supported_permission_modes": ["approval-required", "auto-accept-edits"], "native_auto": False}
         )
     return CLAUDE_CODE_CAPABILITIES
 
@@ -404,8 +406,9 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         self._close_task: asyncio.Task[None] | None = None
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
+        self._capabilities = _claude_code_capabilities()
         self._effective_permission_mode: PermissionMode = self.capabilities.resolve_permission_mode(
-            spec.permission_mode
+            "approval-required" if spec.role == "review" else spec.permission_mode
         )
 
     @property
@@ -418,7 +421,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
     @property
     def capabilities(self) -> EngineCapabilities:
-        return _claude_code_capabilities()
+        return self._capabilities
 
     def _prepare_temp_mcp_config(self) -> Path | None:
         servers: dict[str, dict[str, Any]] = {}
@@ -525,8 +528,8 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
 
         if mcp_config_path is not None:
             cmd.extend(["--mcp-config", str(mcp_config_path), "--strict-mcp-config"])
-            if self._spec.role == "review":
-                cmd.extend(["--tools", ""])
+        if self._spec.role == "review":
+            cmd.extend(["--tools", ""])
 
         if not self._spec.resume_thread_id or self._spec.fork_from_thread_id:
             self._engine_thread_id = str(uuid.uuid4())
@@ -600,6 +603,11 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             if isinstance(exc, EngineConnectionError | EngineProcessError | EngineCLINotFoundError | TimeoutError):
                 raise
             raise EngineConnectionError(f"Claude Code initialize failed: {exc}") from exc
+
+        current = init_resp.get("current_permission_mode")
+        if self._effective_permission_mode == "auto" and current and current != "auto":
+            self._capabilities = self.capabilities.without_permission_mode("auto")
+            await self.set_permission_mode("auto-accept-edits")
 
         account = init_resp.get("account")
         if isinstance(account, dict):
@@ -745,28 +753,18 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                     }
                 )
 
-    def _allows_unattended_loopback_tool(self, tool_name: str) -> bool:
-        """Root-downgraded delegated children may call only the server-authorized ArcReel loopback tools.
-
-        Delegated children request ``full-access`` without an approval handler. As root the CLI
-        refuses ``bypassPermissions``, so the session runs in ``acceptEdits``. Shell, built-in and
-        third-party MCP tools stay denied; the loopback MCP enforces the child's role-scoped toolset.
-        ArcReel tool names are single-underscore snake_case, so a third-party server named like
-        ``arcreel__x`` cannot match through Claude Code's ``mcp__<server>__<tool>`` naming.
-        """
-        return (
-            self._spec.role in ("general", "review")
-            and self._spec.permission_mode == "full-access"
-            and self._effective_permission_mode != "full-access"
-            and _is_running_as_root()
-            and _ARCREEL_LOOPBACK_TOOL_RE.fullmatch(tool_name) is not None
-        )
-
     async def _handle_can_use_tool(self, req_data: dict[str, Any]) -> dict[str, Any]:
         tool_name = str(req_data.get("tool_name") or "")
         raw_tool_input = req_data.get("input")
         tool_input: dict[str, Any] = raw_tool_input if isinstance(raw_tool_input, dict) else {}
 
+        if self._spec.role == "review":
+            if (
+                tool_name.startswith("mcp__arcreel__")
+                and tool_name.removeprefix("mcp__arcreel__") in REVIEW_ROLE_TOOL_IDS
+            ):
+                return {"behavior": "allow", "updatedInput": tool_input}
+            return {"behavior": "deny", "message": "Review sessions are read-only"}
         if tool_name == "AskUserQuestion":
             if self._spec.on_question is None:
                 return {"behavior": "deny", "message": "Interactive user questions are unavailable in this session"}
@@ -780,8 +778,6 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             return {"behavior": "allow", "updatedInput": tool_input}
 
         if self._spec.on_approval is None:
-            if self._allows_unattended_loopback_tool(tool_name):
-                return {"behavior": "allow", "updatedInput": tool_input}
             return {"behavior": "deny", "message": "Approval handler unavailable"}
 
         approval = ApprovalRequest(
@@ -798,7 +794,7 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
             created_at=utc_now_iso(),
         )
         resolution: ApprovalResolution = await self._spec.on_approval(approval)
-        if resolution.decision in ("allow_once", "allow_session", "allow_always"):
+        if resolution.decision in ("allow_once", "allow_session"):
             return {"behavior": "allow", "updatedInput": tool_input}
         msg = (resolution.feedback or "").strip() or "User denied the requested action."
         return {"behavior": "deny", "message": msg}
@@ -833,9 +829,20 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         await self._send_control_request({"subtype": "set_model", "model": model})
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
-        effective = self.capabilities.resolve_permission_mode(mode)
+        effective = self.capabilities.resolve_permission_mode(
+            "approval-required" if self._spec.role == "review" else mode
+        )
         cli_mode = _CLAUDE_PERMISSION_MODE_MAP[effective]
-        await self._send_control_request({"subtype": "set_permission_mode", "mode": cli_mode})
+        try:
+            reply = await self._send_control_request({"subtype": "set_permission_mode", "mode": cli_mode})
+        except EngineConnectionError:
+            if effective != "auto":
+                raise
+            reply = {"mode": "unavailable"}
+        if effective == "auto" and reply.get("mode", cli_mode) != cli_mode:
+            await self.set_permission_mode("auto-accept-edits")
+            self._capabilities = self.capabilities.without_permission_mode("auto")
+            return
         self._effective_permission_mode = effective
 
     async def get_context_usage(self) -> dict[str, Any] | None:
