@@ -5,6 +5,7 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useProjectsStore } from "@/stores/projects-store";
 import type {
   ApprovalCategory,
@@ -82,20 +83,26 @@ type EstimateState = { status: "loading" } | { status: "ready"; estimate: Genera
 /** 与付费按钮、批量清单共用 POST generation/estimate；价格未知照常显示，不阻止批准。 */
 function useApprovalEstimate(request: GenerationEstimateRequest | null | undefined): EstimateState | null {
   const project = useProjectsStore((s) => s.currentProjectName);
+  // 工作区更新时立即撤下旧估算，连续写入合并后再按原审批范围重算。
+  const revision = useProjectsStore((s) => (project && request ? (s.projectSnapshotRevisions[project] ?? 0) : null));
+  const settledRevision = useDebouncedValue(revision);
   const [entry, setEntry] = useState<{ key: string; state: EstimateState } | null>(null);
-  const key = request ? JSON.stringify(request) : null;
+  const payload = request ? JSON.stringify(request) : null;
+  const key = `${project}::${revision}::${payload}`;
   useEffect(() => {
-    if (!project || !key) return;
+    if (!project || !payload || revision !== settledRevision) return;
     const controller = new AbortController();
-    API.estimateGeneration(project, JSON.parse(key) as GenerationEstimateRequest, { signal: controller.signal })
-      .then((estimate) => setEntry({ key, state: { status: "ready", estimate } }))
+    API.estimateGeneration(project, JSON.parse(payload) as GenerationEstimateRequest, { signal: controller.signal })
+      .then((estimate) => {
+        if (!controller.signal.aborted) setEntry({ key, state: { status: "ready", estimate } });
+      })
       .catch((error: unknown) => {
         reportNonAbortError("approval-card:estimate", error, controller.signal);
         if (!controller.signal.aborted) setEntry({ key, state: { status: "failed" } });
       });
     return () => controller.abort();
-  }, [key, project]);
-  if (!project || !key) return null;
+  }, [key, payload, project, revision, settledRevision]);
+  if (!project || !payload) return null;
   return entry?.key === key ? entry.state : { status: "loading" };
 }
 
