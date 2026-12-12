@@ -5,14 +5,10 @@ from lib.script.script_models import (
     AdEpisodeScript,
     AdShot,
     Composition,
-    DramaEpisodeScript,
     DramaScene,
     DramaVideoPrompt,
     ImagePrompt,
-    NarrationEpisodeScript,
     NarrationSegment,
-    NarrationVisualEpisodeScript,
-    NarrationVisualSegment,
     Utterance,
     VideoPrompt,
     get_generated_assets,
@@ -127,34 +123,6 @@ class TestScriptModels:
                     composition=Composition(shot_type="Medium Shot", lighting="暖光", ambiance="薄雾"),
                 ),
                 video_prompt=VideoPrompt(action="转身", camera_motion="Static", ambiance_audio="风声"),
-            )
-
-
-class TestNarrationVisualLayerHasNoDialogue:
-    """旁白/解说片段不写台词（ADR 0008）：提示词编写的视觉层不能产出非空 dialogue。"""
-
-    @staticmethod
-    def _visual_segment(**video_prompt_overrides) -> dict:
-        video_prompt = {"action": "转身", "camera_motion": "Static", "ambiance_audio": "风声", **video_prompt_overrides}
-        return {
-            "segment_id": "E1S01",
-            "image_prompt": _image_prompt().model_dump(),
-            "video_prompt": video_prompt,
-        }
-
-    def test_response_schema_does_not_expose_dialogue(self):
-        schema = NarrationVisualEpisodeScript.model_json_schema()
-        video_prompt_refs = [
-            definition for definition in schema["$defs"].values() if "camera_motion" in definition.get("properties", {})
-        ]
-        assert video_prompt_refs
-        for definition in video_prompt_refs:
-            assert "dialogue" not in definition["properties"]
-
-    def test_rejects_non_empty_dialogue(self):
-        with pytest.raises(ValidationError):
-            NarrationVisualSegment.model_validate(
-                self._visual_segment(dialogue=[{"speaker": "姜月茴", "line": "等等"}])
             )
 
 
@@ -314,42 +282,6 @@ class TestEnumDriftNormalization:
             "Tracking Shot",
             "Shake",
         ]
-
-
-class TestLLMSchemaExclusion:
-    """LLM 看到的 JSON schema 必须排除 note / generated_assets / duration_override / 顶层 duration_seconds。"""
-
-    def _walk(self, obj, *, path=""):
-        """遍历 schema 树，yield (path, key) 对所有 properties 键。"""
-        if isinstance(obj, dict):
-            if "properties" in obj and isinstance(obj["properties"], dict):
-                for key in obj["properties"]:
-                    yield (path, key)
-            for k, v in obj.items():
-                yield from self._walk(v, path=f"{path}/{k}")
-        elif isinstance(obj, list):
-            for i, item in enumerate(obj):
-                yield from self._walk(item, path=f"{path}[{i}]")
-
-    def test_schema_excludes_hook_and_teaser_including_derived_models(self):
-        """hook / next_episode_teaser 由分集账本注入，LLM 不该看到——
-        含 build_*_script_model 动态约束子类（response_schema 实际取自它们）。"""
-        from lib.script.script_models import (
-            ReferenceVideoScript,
-            build_episode_script_model,
-        )
-
-        models = (
-            NarrationEpisodeScript,
-            DramaEpisodeScript,
-            ReferenceVideoScript,
-            build_episode_script_model("narration", [4, 6, 8]),
-            build_episode_script_model("drama", [4, 6, 8]),
-        )
-        for model in models:
-            top_props = set(model.model_json_schema()["properties"].keys())
-            assert "hook" not in top_props, f"{model.__name__} 顶层不应有 hook"
-            assert "next_episode_teaser" not in top_props, f"{model.__name__} 顶层不应有 next_episode_teaser"
 
 
 class TestRuntimeBackwardCompat:

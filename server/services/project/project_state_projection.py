@@ -13,7 +13,6 @@
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from dataclasses import field as dataclass_field
 from typing import Any
 
 from lib.episode.episode_ids import item_id_episode, item_id_within_episode
@@ -44,16 +43,10 @@ _NON_SETTINGS_KEYS = frozenset(
 
 @dataclass(frozen=True)
 class ProjectState:
-    """项目当前状态：``project.json``、``scripts/`` 下每份可解析剧本（文件名 → 剧本）与正式脚本规划。"""
+    """项目当前状态：``project.json``、``scripts/`` 下每份可解析剧本（文件名 → 剧本）。"""
 
     project: Mapping[str, Any]
     scripts: Mapping[str, Mapping[str, Any]]
-    script_plans: Mapping[str, str] = dataclass_field(default_factory=dict)
-
-
-def script_plan_state_key(episode: int, filename: str) -> str:
-    """``ProjectState.script_plans`` 的键：集号与正式脚本规划文件名。"""
-    return f"{episode}:{filename}"
 
 
 @dataclass(frozen=True)
@@ -96,7 +89,6 @@ def build_snapshot(state: ProjectState) -> ProjectSnapshot:
         "overview": project.get("overview"),
         "episodes": _episode_entries(project),
         "scripts": {name: _script_projection(script) for name, script in sorted(state.scripts.items())},
-        "script_plans": dict(sorted(state.script_plans.items())),
     }
     positions: dict[str, list[tuple[int, str, int]]] = {}
     missing = set()
@@ -157,7 +149,6 @@ def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[
             _diff_episodes(before["episodes"], after["episodes"]) + _diff_scripts(before["scripts"], after["scripts"])
         )
     )
-    changes.extend(_diff_script_plans(before["script_plans"], after["script_plans"]))
     return changes
 
 
@@ -347,32 +338,6 @@ def _item_change(
         script_file=script_file,
         episode=episode,
     ) | {"item_id": item_id, "position": None if action == "deleted" else script["positions"][item_id]}
-
-
-def _diff_script_plans(previous: Mapping[str, str], current: Mapping[str, str]) -> list[dict[str, Any]]:
-    """正式脚本规划出现、内容变化或移除时广播轻量刷新事件，驱动内容确认页实时更新。"""
-    raw = [(key, "created") for key in sorted(current.keys() - previous.keys())]
-    raw.extend((key, "deleted") for key in sorted(previous.keys() - current.keys()))
-    raw.extend((key, "updated") for key in sorted(previous.keys() & current.keys()) if previous[key] != current[key])
-    seen: set[tuple[int, str]] = set()
-    changes: list[dict[str, Any]] = []
-    for key, action in raw:
-        episode = int(key.partition(":")[0])
-        if (episode, action) in seen:
-            continue
-        seen.add((episode, action))
-        changes.append(
-            _change(
-                "script_plan",
-                action,
-                f"episode_{episode}",
-                "script_plan",
-                {"episode": episode},
-                important=False,
-                episode=episode,
-            )
-        )
-    return changes
 
 
 def _change(

@@ -1,6 +1,9 @@
 // 本文件同时被 Node 直接运行的录制脚本引用，只能写可擦除的 TypeScript 语法。
-import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+// 旧工作台的区域用例仍依赖已退役的三个接口，固定样本与真实后端录制分开维护。
+const LEGACY_DIR = join(import.meta.dirname, "..", "fixtures", "legacy");
 
 export const RECORDED_DIR = join(import.meta.dirname, "..", "fixtures", "recorded");
 
@@ -31,9 +34,11 @@ function traceHit(file: string, hit: Hit) {
 
 export function loadRecordedResponses() {
   const responses = new Map<string, { file: string; response: RecordedResponse }>();
-  for (const file of readdirSync(RECORDED_DIR).filter((name) => name.endsWith(".json")).sort()) {
-    const response = JSON.parse(readFileSync(join(RECORDED_DIR, file), "utf8")) as RecordedResponse;
-    responses.set(recordedKey(response.method, response.path), { file, response });
+  for (const dir of [LEGACY_DIR, RECORDED_DIR]) {
+    for (const file of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
+      const response = JSON.parse(readFileSync(join(dir, file), "utf8")) as RecordedResponse;
+      responses.set(recordedKey(response.method, response.path), { file, response });
+    }
   }
   return {
     get(key: string, hit: Hit = "direct") {
@@ -46,5 +51,7 @@ export function loadRecordedResponses() {
 
 export function recorded<T>(file: string): T {
   traceHit(file, "direct");
-  return (JSON.parse(readFileSync(join(RECORDED_DIR, file), "utf8")) as RecordedResponse).body as T;
+  const path = join(RECORDED_DIR, file);
+  const source = existsSync(path) ? path : join(LEGACY_DIR, file);
+  return (JSON.parse(readFileSync(source, "utf8")) as RecordedResponse).body as T;
 }

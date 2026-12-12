@@ -6,7 +6,7 @@
 ## 宿主环境与入口
 
 - Session cwd 已绑定当前项目根。调用 `mcp__arcreel__*` 隐式作用于当前项目（不传 `project`）；生成类长任务提交后立即返回 `generation_batch` 批次句柄，完成后服务端自动唤醒当前会话交付终态结果（期间可用 `mcp__arcreel__get_generation_batch` 查进度或 `mcp__arcreel__cancel_generation_batch` 取消排队项）。
-- 推进流程、查进度或点名操作时按 `.agents/skills/` 中对应 skill 执行（端到端入口为 `video-workflow`），以 `mcp__arcreel__get_workflow_plan` 为唯一权威状态源；全项目资产图状态查 `mcp__arcreel__get_asset_sheet_status`。
+- 推进流程、查进度或点名操作时按 `.agents/skills/` 中对应 skill 执行（端到端入口为 `video-workflow`），用 `mcp__arcreel__get_project_content` 查项目与集 ID，用 `mcp__arcreel__get_episode_script` 读正式脚本；全项目资产图状态查 `mcp__arcreel__get_asset_sheet_status`。
 - 向用户称呼分镜或视频单元用剧本数组中的位置；工具参数一律传内部 ID。
 
 ## 上下文管理与托管编排

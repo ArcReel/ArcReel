@@ -20,9 +20,6 @@ from lib.project.project_change_hints import (
     project_change_source,
 )
 from lib.project.project_manager import ProjectManager
-from lib.project.project_summary import ProjectSummaryService
-from lib.workflow.workflow_plan import WorkflowPlanRequest
-from lib.workflow.workflow_state import WorkflowStateService, workflow_finished
 from server.agent_toolset.edit_timelines import CREATE_TIMELINE
 from server.http.dependencies import bind_window_origin, require_project_migration_ok
 from server.routers.assets import characters
@@ -34,7 +31,6 @@ from server.services.project.project_events import (
     read_project_state,
 )
 from server.services.project.project_state_projection import ProjectState
-from server.services.project.workflow_planner import WorkflowPlanner
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import make_test_video
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
@@ -92,7 +88,7 @@ async def _next_event(stream, *, timeout: float) -> tuple[str, dict]:  # noqa: A
 
 
 @pytest.mark.parametrize("entry", ["agent", "http"])
-async def test_timeline_creation_refreshes_project_events_and_completes_workflow(tmp_path, db_factory, entry):
+async def test_timeline_creation_refreshes_project_events(tmp_path, db_factory, entry):
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
     pm.create_project_metadata(
@@ -132,12 +128,6 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
         project_path, resource_type="reference_videos", resource_id="E1U01", script_file="scripts/episode_1.json"
     )
     queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
-    planner = WorkflowPlanner(pm)
-    request = WorkflowPlanRequest(episode_id=1)
-    before = await planner.get_plan("demo", request, queue=queue)
-    assert before.next_action.type == "create_edit_timeline"
-    assert before.steps[-1].state == "ready"
-
     service = ProjectEventService(tmp_path, poll_interval=30)
     await service.start()
     try:
@@ -156,9 +146,6 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
                     override_auth(app)
                     app.dependency_overrides[require_project_migration_ok] = lambda: None
                     app.dependency_overrides[edit_timelines.get_edit_timeline_service] = lambda: EditTimelineService(pm)
-                    app.dependency_overrides[edit_timelines.get_workflow_state_service] = lambda: WorkflowStateService(
-                        pm
-                    )
                     app.include_router(edit_timelines.router)
                     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
                         response = await client.post(
@@ -178,10 +165,6 @@ async def test_timeline_creation_refreshes_project_events_and_completes_workflow
             assert target["version"] == 1
             if entry == "http":
                 assert payload["origin"] == {"kind": "webui", "window_id": "tab-2"}
-            after = await planner.get_plan("demo", request, queue=queue)
-            assert after.next_action.type == "none"
-            assert workflow_finished(after.status)
-            assert after.steps[-1].state == "completed"
     finally:
         await service.shutdown()
 
@@ -918,108 +901,3 @@ async def test_shutdown_ends_first_snapshot_wait_and_late_project_stream(tmp_pat
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
             await service.shutdown()
-
-
-async def test_script_plan_manifest_registration_after_mid_transaction_scan_emits_refresh(tmp_path):
-    """正文与条目高水位落盘后、产物清单登记前若已触发扫描并读到 none，登记完成后须再次发出刷新事件。"""
-    from lib.artifacts.artifact_provenance import build_script_plan_request
-    from lib.script import script_plan_files, script_review
-    from lib.script.item_ids import raise_item_id_high_water
-
-    pm = ProjectManager(tmp_path / "projects")
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", "Demo", "", "narration", extras={"generation_mode": "reference_video"})
-    pm.add_episode("demo", 1, "第一集", "")
-    project_path = pm.get_project_path("demo")
-    source_path = project_path / "source" / "episode_1.txt"
-    source_path.parent.mkdir(parents=True, exist_ok=True)
-    source_path.write_text("山雨初歇，林夕推开茶馆木窗。", encoding="utf-8")
-    project = pm.load_project("demo")
-    plan_path = script_plan_files.official_reference_script_plan_path(project_path, 1)
-    _, basis = build_script_plan_request(
-        "山雨初歇，林夕推开茶馆木窗。",
-        episode=1,
-        project=project,
-        expected_variant="reference_video",
-    )
-    content = {
-        "units": [
-            {
-                "unit_id": "E1U1",
-                "duration_seconds": 4,
-                "source_text": "山雨初歇，林夕推开茶馆木窗。",
-                "text": "林夕推开茶馆木窗。",
-            }
-        ]
-    }
-
-    entered_before_register = threading.Event()
-    allow_register = threading.Event()
-    writer_error: list[BaseException] = []
-
-    def before_register() -> None:
-        entered_before_register.set()
-        assert allow_register.wait(timeout=5.0), "timed out waiting to release manifest registration"
-
-    def write_plan() -> None:
-        try:
-            with script_plan_files.formal_script_plan_lock(project_path, 1, plan_path):
-                script_review.write_formal_script_plan_locked(
-                    project_path,
-                    1,
-                    plan_path,
-                    content,
-                    expected_fingerprint=None,
-                    basis=basis,
-                    project_update=lambda current: raise_item_id_high_water(current["episodes"][0], 2),
-                    before_register=before_register,
-                )
-        except BaseException as exc:
-            writer_error.append(exc)
-
-    service = ProjectEventService(tmp_path, poll_interval=30.0)
-    await service.start()
-    writer = threading.Thread(target=write_plan, daemon=True)
-    try:
-        async with service.stream_events("demo", idle_timeout=0.1) as stream:
-            assert (await anext(stream))[0] == "snapshot"
-
-            writer.start()
-            assert await asyncio.to_thread(entered_before_register.wait, 5.0)
-
-            emit_project_change_hint("demo")
-            event_name, mid_payload = await _next_event(stream, timeout=2.0)
-            assert event_name == "changes"
-            assert any(c["entity_type"] == "episode" and c.get("episode") == 1 for c in mid_payload["changes"])
-
-            mid_summary = await asyncio.to_thread(
-                ProjectSummaryService(pm).get_project_summary,
-                "demo",
-                currency="registered",
-                workspace=True,
-                episode_numbers=[1],
-            )
-            assert mid_summary.episodes[0].script_status == "none"
-
-            allow_register.set()
-            await asyncio.to_thread(writer.join, 5.0)
-            assert not writer.is_alive()
-            assert not writer_error
-
-            event_name, post_payload = await _next_event(stream, timeout=2.0)
-            assert event_name == "changes"
-            assert any(c["entity_type"] == "script_plan" and c.get("episode") == 1 for c in post_payload["changes"])
-
-            post_summary = await asyncio.to_thread(
-                ProjectSummaryService(pm).get_project_summary,
-                "demo",
-                currency="registered",
-                workspace=True,
-                episode_numbers=[1],
-            )
-            assert post_summary.episodes[0].script_status == "segmented"
-    finally:
-        allow_register.set()
-        if writer.is_alive():
-            await asyncio.to_thread(writer.join, 5.0)
-        await service.shutdown()

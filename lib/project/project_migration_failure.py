@@ -42,7 +42,7 @@ MIGRATION_FAILURE_CODE = "project_migration_failed"
 """Stable code shared by the workflow blocker, the plan problem and the REST refusal."""
 
 RETRY_MIGRATION_ACTION = "retry_project_migration"
-"""``next_action.type`` and the name of the MCP tool that reruns the chain."""
+"""The name of the MCP tool that reruns the chain."""
 
 
 class ProjectMigrationError(ArtifactManifestError, ValueError):

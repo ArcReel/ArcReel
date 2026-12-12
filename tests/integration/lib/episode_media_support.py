@@ -6,7 +6,6 @@ from pathlib import Path
 from lib.artifacts.artifact_activation import (
     activate_artifact_target_state,
     register_current_artifact,
-    register_current_artifact_if_provable,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
@@ -65,17 +64,13 @@ def write_registered_script(
     episode: int = 1,
     filename: str = "episode_1.json",
 ) -> None:
-    """写剧本并登记认领——落盘本身不进读取口径，未登记的剧本一律按 missing 处理。
-
-    剧集剧本的取证以 script_plan 为输入，故一并登记 script_plan（广告/短片无 script_plan，登记为不可取证即跳过）。
-    """
+    """写剧本并登记认领——落盘本身不进读取口径，未登记的剧本一律按 missing 处理。"""
     atomic_write_json(project_path / "scripts" / filename, script)
-    register_current_artifact_if_provable(project_path, ArtifactKey.episode_script_plan(episode))
     register_current_artifact(project_path, ArtifactKey.episode_script(episode))
 
 
 def write_episode_source(project_path: Path, episode: int = 1, text: str = "原文") -> None:
-    """写分集原文——script_plan 的取证以它为输入，缺了 script_plan 就无法登记。"""
+    """写分集原文。"""
     path = project_path / "source" / f"episode_{episode}.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -182,10 +177,7 @@ def episodes_with_media(pm: ProjectManager, project_path: Path, count: int) -> N
 
     pm.update_project("demo", _plan)
     for episode in range(1, count + 1):
-        draft_dir = project_path / "drafts" / f"episode_{episode}"
-        draft_dir.mkdir(parents=True, exist_ok=True)
         write_episode_source(project_path, episode)
-        atomic_write_json(draft_dir / "script_plan_segments.json", {"episode": episode, "segments": []})
         resource_id = f"E{episode}S01"
         write_registered_script(
             project_path,

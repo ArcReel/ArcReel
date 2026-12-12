@@ -211,9 +211,7 @@ class TestManualSplit:
         (source_dir / "novel.txt").write_text("少年下山。城里起火。", encoding="utf-8")
         before = (pm.get_project_path("demo") / "project.json").read_bytes()
 
-        active_episode_tasks["queued"] = [
-            {"resource_id": "script_plan", "script_file": None, "payload": {"episode": 2}}
-        ]
+        active_episode_tasks["queued"] = [{"resource_id": "episode-2", "script_file": None, "payload": {"episode": 2}}]
 
         with client:
             merge = client.post(
@@ -235,7 +233,7 @@ class TestManualSplit:
 
 
 class TestSourceFileKind:
-    def _drama(self, monkeypatch, tmp_path: Path, *, with_script_plan: bool):
+    def _drama(self, monkeypatch, tmp_path: Path):
         client, pm, source_dir = _client(
             monkeypatch,
             tmp_path,
@@ -253,17 +251,10 @@ class TestSourceFileKind:
         )
         (source_dir / "a.txt").write_text("少年下山。", encoding="utf-8")
         (source_dir / "b.txt").write_text("城里起火。", encoding="utf-8")
-        if with_script_plan:
-            for episode in (1, 2):
-                plan = (
-                    pm.get_project_path("demo") / "drafts" / f"episode_{episode}" / "script_plan_normalized_script.json"
-                )
-                plan.parent.mkdir(parents=True)
-                plan.write_text("{}", encoding="utf-8")
         return client, pm
 
     def test_change_is_paused_while_the_file_was_changed_outside(self, tmp_path, monkeypatch):
-        client, pm = self._drama(monkeypatch, tmp_path, with_script_plan=False)
+        client, pm = self._drama(monkeypatch, tmp_path)
         (pm.get_project_path("demo") / "source" / "a.txt").write_text("少年走下山。", encoding="utf-8")
 
         with client:
@@ -344,9 +335,7 @@ class TestSourceFileChanges:
         client, pm, source_dir, text = _two_episode_project(monkeypatch, tmp_path)
         before = (pm.get_project_path("demo") / "project.json").read_bytes()
 
-        active_episode_tasks["running"] = [
-            {"resource_id": "script_plan", "script_file": None, "payload": {"episode": 2}}
-        ]
+        active_episode_tasks["running"] = [{"resource_id": "episode-2", "script_file": None, "payload": {"episode": 2}}]
 
         with client:
             preview = client.post("/api/v1/projects/demo/source-files/a.txt/delete", json={})

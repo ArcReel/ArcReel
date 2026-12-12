@@ -168,7 +168,6 @@ def _rules() -> Mapping[str, TakeRule]:
     from lib.project import media_trash
     from lib.project.asset_trash import ASSET_DERIVATIVE_KIND, ASSET_KIND, take_asset, take_asset_derivative
     from lib.project.script_entry_trash import SCRIPT_ENTRY_KIND, take_script_entry
-    from lib.script.planning_draft_trash import PLANNING_DRAFT_KIND, take_planning_draft
 
     return {
         EDIT_TIMELINE_KIND: take_edit_timeline,
@@ -178,7 +177,6 @@ def _rules() -> Mapping[str, TakeRule]:
         media_trash.REFERENCE_AUDIO_KIND: media_trash.take_reference_audio,
         SCRIPT_ENTRY_KIND: take_script_entry,
         SOURCE_FILE_KIND: take_source_file,
-        PLANNING_DRAFT_KIND: take_planning_draft,
         ASSET_KIND: take_asset,
         ASSET_DERIVATIVE_KIND: take_asset_derivative,
     }

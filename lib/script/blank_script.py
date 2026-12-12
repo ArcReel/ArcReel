@@ -1,16 +1,10 @@
-"""「从空白开始」：在本集没有正式脚本时建出一份空的正式脚本，由创作者在时间线上逐条手写。
-
-四种骨架是同一个动作，按项目两轴定条目数组。未确认的脚本规划随之弃置，确认记录一并删去：
-此后生成的规划没有确认指纹，一律待确认，经覆盖确认才整集替换。
-"""
-
-from contextlib import ExitStack
-from typing import Any
+"""为尚无正式脚本的分集建立空稿。"""
 
 from lib.artifacts.artifact_currency import active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.project.project_manager import ProjectManager, find_episode
-from lib.script import formal_script, script_plan_files
+from lib.project.script_store import ScriptWriteConflict
+from lib.script import formal_script
 from lib.script.script_document import build_blank_script
 
 
@@ -28,41 +22,24 @@ class BlankScriptError(ValueError):
 
 
 def start_blank_script(pm: ProjectManager, project_name: str, episode: int) -> str:
-    """为本集建出空的正式脚本，返回剧本文件名。
-
-    锁序与内容确认一致：正式脚本规划 → 正式脚本。先写正式脚本再弃置规划：弃置失败时留下的是
-    一份待确认的规划，不会出现规划已删、正式脚本没建成的半场。规范路径上未登记进产物清单的剧本文件
-    不算正式脚本，会被空脚本覆盖。
-    """
+    """在剧本锁内核对写入基线，避免覆盖并发创建的正式脚本。"""
     project = pm.load_project(project_name)
     if find_episode(project, episode) is None:
         raise BlankScriptError("episode_not_found", f"集（id={episode}）不在分集账本里")
     project_path = pm.get_project_path(project_name)
-    plan_path = script_plan_files.script_plan_path(project_path, project, episode)
-
-    with ExitStack() as locks:
-        if plan_path is not None:
-            locks.enter_context(script_plan_files.formal_script_plan_lock(project_path, episode, plan_path))
-        project = pm.load_project(project_name)
-        try:
-            filename = formal_script.formal_script_filename(project_path, project, episode)
-        except formal_script.ForeignFormalScriptError as exc:
-            raise BlankScriptError("formal_script_exists", str(exc)) from exc
-        resolver = active_artifact_currency_resolver(project_path, project)
-        key = ArtifactKey.episode_script(episode)
-        if resolver.resolve_usable_entry(key, artifact_path=f"scripts/{filename}") is not None:
-            raise BlankScriptError("formal_script_exists", f"集（id={episode}）已有正式脚本 scripts/{filename}")
-
-        def _drop_review(p: dict[str, Any]) -> None:
-            entry = find_episode(p, episode)
-            if entry is None:
-                raise BlankScriptError("episode_not_found", f"集（id={episode}）不在分集账本里")
-            entry.pop(script_plan_files.REVIEW_FIELD, None)
-
-        pm.save_script(project_name, build_blank_script(project, episode), filename, project_update=_drop_review)
-
-        if plan_path is not None and plan_path.exists():
-            script_plan_files.trash_script_plan_locked(project_path, episode, plan_path)
+    try:
+        filename = formal_script.formal_script_filename(project_path, project, episode)
+    except formal_script.ForeignFormalScriptError as exc:
+        raise BlankScriptError("formal_script_exists", str(exc)) from exc
+    baseline = formal_script.content_fingerprint(project_path / "scripts" / filename)
+    resolver = active_artifact_currency_resolver(project_path, project)
+    key = ArtifactKey.episode_script(episode)
+    if resolver.resolve_usable_entry(key, artifact_path=f"scripts/{filename}") is not None:
+        raise BlankScriptError("formal_script_exists", f"集（id={episode}）已有正式脚本 scripts/{filename}")
+    try:
+        pm.save_script(project_name, build_blank_script(project, episode), filename, expected_fingerprint=baseline)
+    except ScriptWriteConflict as exc:
+        raise BlankScriptError("formal_script_exists", f"集（id={episode}）正式脚本已变更") from exc
     return filename
 
 

@@ -23,5 +23,4 @@ MESSAGES = {
     "event_label_project_settings": "Cài đặt dự án",
     "event_label_overview": "Tổng quan dự án",
     "event_label_episode": "Tập (id={episode})",
-    "event_label_script_plan": "Kế hoạch kịch bản tập (id={episode})",
 }

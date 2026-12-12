@@ -4,14 +4,14 @@
     {
       "id": 1,
       "prompt": "我有一部武侠小说想做成短视频，大概3万字，帮我开始",
-      "expected_output": "应触发 video-workflow：项目已由 Web 端创建、session 已绑定项目根，调 get_workflow_plan 取权威计划；从 project.json 确认创作类型与生成模式，引导用户在 Web 端上传整本源文或经 upload_source 登记，不直接读取小说原文",
+      "expected_output": "应触发 video-workflow：项目已由 Web 端创建、session 已绑定项目根，调 get_project_content 读取项目；从 project.json 确认创作类型与生成模式，引导用户在 Web 端上传整本源文或经 upload_source 登记，不直接读取小说原文",
       "target_skills": [
         "video-workflow"
       ],
       "assertions": [
         {
-          "name": "queries_workflow_plan",
-          "text": "调用 mcp__arcreel__get_workflow_plan 取权威计划，按 next_action（collect_project_input）推进",
+          "name": "reads_project_content",
+          "text": "调用 mcp__arcreel__get_project_content 读取项目，核对源文登记情况",
           "type": "behavior"
         },
         {
@@ -39,24 +39,24 @@
     {
       "id": 2,
       "prompt": "继续上次的项目，我记得角色已经分析完了，帮我继续",
-      "expected_output": "应触发 video-workflow，调 get_workflow_plan 取权威计划，按 next_action 从对应动作继续",
+      "expected_output": "应触发 video-workflow，调 get_project_content 读取项目，根据正式脚本与用户目标继续",
       "target_skills": [
         "video-workflow"
       ],
       "assertions": [
         {
-          "name": "queries_workflow_plan",
-          "text": "调用 mcp__arcreel__get_workflow_plan 取权威计划",
+          "name": "reads_project_content",
+          "text": "调用 mcp__arcreel__get_project_content 读取项目",
           "type": "behavior"
         },
         {
           "name": "does_not_infer_stage",
-          "text": "不读 project.json、不用 Glob 探测文件系统自行推断阶段",
+          "text": "按 episodes[] 定位集，不用 Glob 推断进度",
           "type": "constraint"
         },
         {
-          "name": "executes_next_action",
-          "text": "按计划交回的 next_action 执行对应受控动作",
+          "name": "continues_requested_work",
+          "text": "依据已有内容和用户目标继续，方向不明时说明可选方案",
           "type": "behavior"
         }
       ]

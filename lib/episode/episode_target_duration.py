@@ -39,7 +39,7 @@ def is_valid_episode_target_duration(value: Any) -> bool:
 def project_episode_target_duration(project: Mapping[str, Any] | None) -> int | None:
     """从 project.json 解析单集目标时长，未填 / 脏值 / 越界一律返回 ``None``。
 
-    返回 ``None`` 即「未设目标」，脚本规划的提示词不注入该软约束、审核面板不展示对比。
+    返回 ``None`` 即「未设目标」。
     写入侧已按同一把尺拒绝越界值，这里的守卫是对手改 project.json 与历史脏数据的读时兜底：
     一个坏掉的偏好字段不值得让一次已付费的生成崩掉。
     """

@@ -69,8 +69,6 @@ const RECORDINGS: Recording[] = [
   { file: "project-demo-video-capabilities", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/video-capabilities`, status: 422 },
   { file: "project-demo-assistant-skills", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/assistant/skills` },
   { file: "project-demo-assistant-sessions", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/assistant/sessions` },
-  { file: "project-demo-workflow-status", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/workflow-status` },
-  { file: "project-demo-workflow-plan", method: "POST", path: `/api/v1/projects/${DEMO_PROJECT}/workflow-plan`, json: { episode_id: 1 } },
   { file: "project-demo-cost-estimate", method: "GET", path: `/api/v1/projects/${DEMO_PROJECT}/cost-estimate` },
   { file: "provider-gemini-aistudio-config", method: "GET", path: "/api/v1/providers/gemini-aistudio/config" },
   { file: "provider-gemini-aistudio-credentials", method: "GET", path: "/api/v1/providers/gemini-aistudio/credentials" },
@@ -327,7 +325,6 @@ async function record(perturb: boolean): Promise<Map<string, string>> {
     await postJson(baseUrl, token, `${planningProject}/episodes`, { title: "长文本规划" });
     const episode = `${planningProject}/episodes/1`;
     await recordResponse({ file: "episode-source-save", method: "PUT", path: `${episode}/source`, json: { text: "山雨初歇。", confirm: false } });
-    await recordResponse({ file: "episode-script-plan", method: "POST", path: `${episode}/script-plan`, json: {} });
     return files;
   } finally {
     if (!exited) backend.kill("SIGTERM");

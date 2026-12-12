@@ -159,28 +159,6 @@ def test_storage_roles_protect_case_aliases(trash_client, trash_project_dir, sto
     assert _records(trash_client) == []
 
 
-def test_workflow_draft_cannot_be_deleted_from_file_view(trash_client, trash_project_dir):
-    from lib.episode.episode_paths import (
-        REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
-        SCRIPT_PLAN_FILENAMES,
-        episode_drafts_dir,
-    )
-
-    directory = episode_drafts_dir(trash_project_dir, 1)
-    directory.mkdir(parents=True)
-    for filename in (
-        SCRIPT_PLAN_FILENAMES["drama"],
-        SCRIPT_PLAN_FILENAMES["narration"],
-        REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
-    ):
-        draft = directory / filename
-        draft.write_text("{}", encoding="utf-8")
-        response = trash_client.delete(FILES, params={"path": draft.relative_to(trash_project_dir).as_posix()})
-        assert response.status_code == 409, response.text
-        assert draft.read_text(encoding="utf-8") == "{}"
-    assert _records(trash_client) == []
-
-
 def test_separately_deleted_files_can_be_restored_independently(trash_client, trash_project_dir):
     paths = ("notes.txt", "storyboards/scene_E1S02.png")
     records = [trash_client.delete(FILES, params={"path": path}).json()["record"] for path in paths]

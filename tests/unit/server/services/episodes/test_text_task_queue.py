@@ -39,15 +39,14 @@ async def test_text_task_service_registration_is_cleaned_when_batch_read_fails()
 
     services = Services(
         projects=object(),
-        workflow_planner=object(),
         capabilities=object(),
         queue=_Queue(),
     )
 
     with pytest.raises(RuntimeError, match="database unavailable") as exc_info:
         await submit_text_task(
-            task_type="text_episode_script",
-            operation="generate_episode_script",
+            task_type="text_episode_plan",
+            operation="plan_episodes",
             unit_id="episode-1",
             payload={},
             scope=ProjectScope("demo", Path("/projects")),
@@ -81,19 +80,18 @@ async def test_mcp_dedupe_does_not_remove_embedded_text_task_registration() -> N
 
     owner = (
         ProjectScope("demo", Path("/projects")),
-        Services(projects=object(), workflow_planner=object(), capabilities=object()),
+        Services(projects=object(), capabilities=object()),
     )
     services = Services(
         projects=object(),
-        workflow_planner=object(),
         capabilities=object(),
         queue=_Queue(),
     )
     TEXT_BATCH_SERVICES["batch-owner"] = owner
     try:
         outcome = await submit_text_task(
-            task_type="text_episode_script",
-            operation="generate_episode_script",
+            task_type="text_episode_plan",
+            operation="plan_episodes",
             unit_id="episode-1",
             payload={},
             scope=ProjectScope("demo", Path("/projects")),
@@ -143,14 +141,13 @@ async def test_text_task_batch_services_are_available_before_enqueue_returns() -
     scope = ProjectScope("demo", Path("/projects"))
     services = Services(
         projects=object(),
-        workflow_planner=object(),
         capabilities=object(),
         queue=_Queue(),
     )
 
     outcome = await submit_text_task(
-        task_type="text_episode_script",
-        operation="generate_episode_script",
+        task_type="text_episode_plan",
+        operation="plan_episodes",
         unit_id="episode-1",
         payload={},
         scope=scope,
@@ -185,15 +182,14 @@ async def test_text_task_conflict_deletes_the_unassociated_batch() -> None:
 
     queue = _Queue()
     outcome = await submit_text_task(
-        task_type="text_episode_script",
-        operation="generate_episode_script",
+        task_type="text_episode_plan",
+        operation="plan_episodes",
         unit_id="episode-1",
         payload={},
         scope=ProjectScope("demo", Path("/projects")),
         caller=CallerContext(user_id="u1", source="mcp"),
         services=Services(
             projects=object(),
-            workflow_planner=object(),
             capabilities=object(),
             queue=queue,
         ),

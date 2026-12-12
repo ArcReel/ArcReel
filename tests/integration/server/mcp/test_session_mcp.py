@@ -59,7 +59,6 @@ from server.mcp.session_mcp_stdio_bridge import (
     build_stdio_bridge_server,
     validate_loopback_mcp_url,
 )
-from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import Services
 from tests.factories import register_project_sources
 from tests.fakes import FakeConfigResolver, bind_session_factory
@@ -105,9 +104,7 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
     registry = SessionMCPTokenRegistry()
     host = SessionMCPHost(
         registry=registry,
-        services_factory=lambda _grant: Services(
-            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver()
-        ),
+        services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver()),
     )
     issued = registry.issue(session_id="sess-auth", project_name="demo", data_root=pm.data_root, role="main")
 
@@ -242,9 +239,7 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
     registry = SessionMCPTokenRegistry()
     host = SessionMCPHost(
         registry=registry,
-        services_factory=lambda _grant: Services(
-            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver(), queue=queue
-        ),
+        services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver(), queue=queue),
     )
     issued = registry.issue(session_id="sess-work", project_name="demo", data_root=pm.data_root, role="main")
 
@@ -268,13 +263,12 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         assert content.is_error is False
         assert content.structured_content["project_content"]["project"]["title"] == "Demo"
 
-        dry = await session.call_tool(
+        assert {
             "generate_script_plan",
-            {"episode_id": 1, "source": "source/episode_1.txt", "dry_run": True},
-        )
-        assert dry.is_error is False
-        assert "text_generation" in dry.structured_content
-        assert "generation_batch" not in dry.structured_content
+            "confirm_script_review",
+            "get_workflow_plan",
+            "generate_episode_script",
+        }.isdisjoint(listed)
 
         submitted = await session.call_tool(
             "generate_assets",
@@ -369,9 +363,7 @@ async def test_delegate_task_blocks_nesting_and_enforces_physical_readonly_for_r
     )
     host = SessionMCPHost(
         registry=registry,
-        services_factory=lambda _grant: Services(
-            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver(), queue=queue
-        ),
+        services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver(), queue=queue),
         orchestrator=orchestrator,
     )
     host_box.append(host)
@@ -460,9 +452,7 @@ def test_review_role_mounts_only_the_pinned_read_only_tool_set() -> None:
         "get_project_content",
         "get_project_cost",
         "get_prompt_preview",
-        "get_script_plan_content",
         "get_timeline",
-        "get_workflow_plan",
         "inspect_images",
         "inspect_video_units",
         "list_active_tasks",
@@ -502,9 +492,7 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
     registry = SessionMCPTokenRegistry()
     host = SessionMCPHost(
         registry=registry,
-        services_factory=lambda _grant: Services(
-            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver()
-        ),
+        services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver()),
     )
     issued = registry.issue(session_id="sess-tcp", project_name="demo", data_root=pm.data_root, role="review")
     loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
@@ -582,9 +570,7 @@ async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: 
     host = SessionMCPHost(
         registry=registry,
         declarations=(echo_declaration,),
-        services_factory=lambda _grant: Services(
-            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver()
-        ),
+        services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver()),
     )
     issued = registry.issue(session_id="sess-meta", project_name="demo", data_root=pm.data_root, role="main")
 
@@ -670,9 +656,7 @@ async def test_session_mcp_records_engine_tool_use_id_on_wakeup_delivery(
     registry = SessionMCPTokenRegistry()
     host = SessionMCPHost(
         registry=registry,
-        services_factory=lambda _grant: Services(
-            projects=pm, workflow_planner=WorkflowPlanner(pm), capabilities=FakeConfigResolver(), queue=queue
-        ),
+        services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver(), queue=queue),
     )
     issued = registry.issue(session_id="sess-meta", project_name="demo", data_root=pm.data_root, role="main")
 

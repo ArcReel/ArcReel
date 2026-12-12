@@ -27,7 +27,7 @@ class _Queue:
 
     async def list_tasks(self, *, project_name, status, page, page_size):
         del project_name, page, page_size
-        items = [{"resource_id": "script_plan", "script_file": None, "payload": {"episode": e}} for e in self.busy]
+        items = [{"resource_id": "episode", "script_file": None, "payload": {"episode": e}} for e in self.busy]
         return {"items": items if status == "running" else []}
 
 
@@ -57,7 +57,7 @@ def _project(tmp_path: Path, *, busy: set[int] | None = None) -> tuple[Services,
             episode_id_high_water=3,
         ),
     )
-    services = Services(projects=pm, workflow_planner=_Unused(), capabilities=_Unused(), queue=_Queue(busy))
+    services = Services(projects=pm, capabilities=_Unused(), queue=_Queue(busy))
     return services, ProjectScope(project_name="demo", data_root=pm.data_root), project_dir
 
 

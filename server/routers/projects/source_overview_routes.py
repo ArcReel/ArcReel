@@ -121,27 +121,21 @@ async def update_episode(name: str, episode: int, req: UpdateEpisodeRequest, _t:
 
 @router.put("/projects/{name}/episodes/{episode}/source", dependencies=[Depends(require_project_migration_ok)])
 async def update_episode_source(name: str, episode: int, req: UpdateEpisodeSourceRequest, _t: Translator):
-    """集页填写或改写本集原文：无原文的集填上后转为自带原文的集。切出集的原文由分集规划派生，这里拒绝。
-
-    改类型会让本集已有的脚本规划判 stale 而 ``confirm`` 为 false 时，原文与类型都不写入，返回
-    ``needs_confirmation`` 与受影响的集 ID（``affected_episodes``）。
-    """
+    """集页填写或改写本集原文：无原文的集填上后转为自带原文的集。切出集的原文由分集规划派生，这里拒绝。"""
 
     def _sync() -> dict[str, Any]:
         manager = get_project_manager()
         if not manager.project_exists(name):
             raise NotFoundError("project_not_found", name=name)
         with project_change_source("webui"):
-            written = set_episode_source_text(
-                manager, name, episode, req.text, source_kind=req.source_kind, confirm=req.confirm
-            )
+            origin = set_episode_source_text(manager, name, episode, req.text, source_kind=req.source_kind)
         return {
             "success": True,
             "episode": episode,
-            "source_origin": written.origin.value,
-            "applied": written.applied,
-            "needs_confirmation": not written.applied,
-            "affected_episodes": written.affected_episodes,
+            "source_origin": origin.value,
+            "applied": True,
+            "needs_confirmation": False,
+            "affected_episodes": [],
         }
 
     try:

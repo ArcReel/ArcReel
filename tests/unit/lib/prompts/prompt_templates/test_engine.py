@@ -19,8 +19,8 @@ def write_template(directory: Path, body: str, **metadata: object) -> Path:
                 "applies_to": {},
                 "slots": {"name": "名称"},
                 "protected": False,
-                "stage": "script_plan",
-                "invoked_by": {"kind": "agent_tool", "name": "generate_script_plan"},
+                "stage": "episode_plan",
+                "invoked_by": {"kind": "agent_tool", "name": "plan_episodes"},
                 **metadata,
             },
             allow_unicode=True,
@@ -39,8 +39,8 @@ def test_render_list_and_read_source(tmp_path):
     metadata = templates.list_templates()[0]
     assert metadata.id == "text/example"
     assert metadata.output_schema == "lib.script.script_models:Script"
-    assert metadata.stage == "script_plan"
-    assert metadata.invoked_by.model_dump() == {"kind": "agent_tool", "name": "generate_script_plan"}
+    assert metadata.stage == "episode_plan"
+    assert metadata.invoked_by.model_dump() == {"kind": "agent_tool", "name": "plan_episodes"}
     assert templates.read_source("text/example") == ("你好，{{ name }}。", [])
 
 
@@ -52,7 +52,7 @@ def test_render_list_and_read_source(tmp_path):
         ({"invoked_by": None}, "invoked_by"),
         ({"invoked_by": {"kind": "cron", "name": "nightly"}}, "invoked_by"),
         ({"invoked_by": {"kind": "agent_tool", "name": "unknown_tool"}}, "invoked_by"),
-        ({"invoked_by": {"kind": "generation_task", "name": "generate_script_plan"}}, "invoked_by"),
+        ({"invoked_by": {"kind": "generation_task", "name": "plan_episodes"}}, "invoked_by"),
     ],
 )
 def test_stage_and_invoked_by_are_required_from_closed_sets(tmp_path, override, message):

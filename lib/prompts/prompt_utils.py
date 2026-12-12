@@ -215,7 +215,7 @@ def render_storyboard_video_prompt(
     成立，而非各写一份靠约定对齐。``prompt`` 取条目当前的 ``video_prompt``（结构形态或文本
     形态），``item`` 供 drama 取分镜级 ``utterances``（``None`` 视同无 utterances 字段）。
 
-    文本形态下条目正文即模版的正文槽位；drama 的发声序列仍由脚本规划的
+    文本形态下条目正文即模版的正文槽位；drama 的发声序列仍由正式脚本的
     ``utterances`` 决定——正文不承载台词，台词与声音风格由本函数按同一门控追加到正文之后。
     """
 

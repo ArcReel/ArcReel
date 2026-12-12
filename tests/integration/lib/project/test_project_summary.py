@@ -29,7 +29,6 @@ from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
 from lib.project.project_summary import ProjectSummaryService
 from lib.project.resource_paths import resource_relative_path
-from lib.workflow.workflow_state import WorkflowStateService
 from tests.integration.lib.artifacts.test_content_digest_currency import _age
 from tests.integration.lib.content_read_support import observe_builtin_open
 from tests.integration.lib.episode_media_support import complete_episode_media as _complete_episode_media
@@ -38,7 +37,6 @@ from tests.integration.lib.episode_media_support import make_project as _make_pr
 from tests.integration.lib.episode_media_support import register_produced_artifacts as _register_produced_artifacts
 from tests.integration.lib.episode_media_support import valid_narration_segment as _valid_narration_segment
 from tests.integration.lib.episode_media_support import write_artifact as _write_artifact
-from tests.integration.lib.episode_media_support import write_episode_source as _write_episode_source
 from tests.integration.lib.episode_media_support import write_registered_script as _write_registered_script
 from tests.integration.lib.episode_media_support import write_source as _write_source
 from tests.integration.lib.manifest_parse_support import count_manifest_parses
@@ -52,13 +50,6 @@ def _plan_one_episode(pm: ProjectManager, project_path: Path, source_text: str) 
         project[SOURCE_FINGERPRINTS_KEY] = compute_source_fingerprints(discover_sources(project_path, project))
 
     pm.update_project("demo", _plan)
-
-
-def _write_script_plan(project_path: Path, episode: int = 1) -> None:
-    draft_dir = project_path / "drafts" / f"episode_{episode}"
-    draft_dir.mkdir(parents=True, exist_ok=True)
-    _write_episode_source(project_path, episode)
-    atomic_write_json(draft_dir / "script_plan_segments.json", {"episode": episode, "segments": []})
 
 
 def _add_character_with_sheet(pm: ProjectManager, project_path: Path, name: str = "小明") -> str:
@@ -83,7 +74,6 @@ def _episode_with_media(
     """把项目推到「一集脚本已生成、分镜与视频齐备」的状态；``edit_timeline`` 时再按脚本新建一条剪辑时间线。"""
 
     _plan_one_episode(pm, project_path, source_text)
-    _write_script_plan(project_path)
     generated_assets = _complete_episode_media(project_path)
     segment = _valid_narration_segment(generated_assets=generated_assets)
     if characters is not None:
@@ -175,13 +165,7 @@ def _count_artifact_opens(monkeypatch: pytest.MonkeyPatch, project_path: Path) -
     return counts
 
 
-def test_episode_counts_match_the_workbench_on_the_same_project(tmp_path: Path) -> None:
-    """剧集卡读的每集计数与工作台读的产物清单是同一份数字。
-
-    剧集卡拿 ``get_project_summary``、工作台拿 ``get_status``：同一个项目上两处必须给出
-    相同的可用数与 stale 数，否则用户在侧栏与画布之间会看到互相矛盾的进度。
-    """
-
+def test_summary_counts_stale_storyboards_as_available(tmp_path: Path) -> None:
     pm, project_path = _make_project(tmp_path, "narration")
     source_text = "完整原文"
     _write_source(pm, project_path, source_text)
@@ -194,16 +178,6 @@ def test_episode_counts_match_the_workbench_on_the_same_project(tmp_path: Path) 
     atomic_write_json(script_path, script)
 
     episode = service.get_project_summary("demo").episodes[0]
-    status = WorkflowStateService(pm).get_status("demo", episode=1)
-
-    for label, count in (("storyboards", episode.storyboards), ("videos", episode.videos)):
-        workbench = status.artifacts[label]
-        assert count.stale == len(workbench["stale_ids"]), label
-        assert count.available == len(workbench["current_ids"]) + len(workbench["stale_ids"]), label
-        assert count.total == (
-            len(workbench["current_ids"]) + len(workbench["stale_ids"]) + len(workbench["missing_ids"])
-        ), label
-
     assert episode.storyboards.stale == 1
     assert episode.storyboards.available == 1
 
@@ -268,7 +242,6 @@ def _episode_with_storyboards(pm: ProjectManager, project_path: Path, count: int
     source_text = "完整原文"
     _write_source(pm, project_path, source_text)
     _plan_one_episode(pm, project_path, source_text)
-    _write_script_plan(project_path)
     segments = [
         _valid_narration_segment(
             segment_id=resource_id, generated_assets=_complete_episode_media(project_path, resource_id)

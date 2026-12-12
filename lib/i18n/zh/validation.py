@@ -104,22 +104,22 @@ MESSAGES = {
     "val_skeleton_mismatch_reference_known": (
         "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
         "当前脚本是 {actual}（{actual_noun}）骨架。"
-        "请调用 generate_script_plan 重新拆分该集，再重新生成脚本。该脚本仍可查看、编辑与导出。"
+        "该脚本仍可查看、编辑与导出。"
     ),
     "val_skeleton_mismatch_reference_none": (
         "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
         "当前脚本没有任何骨架数组。"
-        "请调用 generate_script_plan 重新拆分该集，再重新生成脚本。该脚本仍可查看、编辑与导出。"
+        "该脚本仍可查看、编辑与导出。"
     ),
     "val_skeleton_mismatch_storyboard_known": (
         "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
         "当前脚本是 {actual}（{actual_noun}）骨架。"
-        "请重跑分集拆分（script_plan）重新拆分该集，再重新生成脚本。该脚本仍可查看、编辑与导出。"
+        "该脚本仍可查看、编辑与导出。"
     ),
     "val_skeleton_mismatch_storyboard_none": (
         "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
         "当前脚本没有任何骨架数组。"
-        "请重跑分集拆分（script_plan）重新拆分该集，再重新生成脚本。该脚本仍可查看、编辑与导出。"
+        "该脚本仍可查看、编辑与导出。"
     ),
     "val_unit_duration_clamped": "unit {unit_id} 时长 {target}s 超出 {low}～{high}s 合理区间，已裁剪为 {clamped}s",
     "val_unit_duration_slotted": ("unit {unit_id} 时长 {duration}s 不是模型档位（{durations}）成员，已取档为 {slot}s"),
@@ -326,33 +326,6 @@ MESSAGES = {
     "val_market_cli_check_failed": "市场源校验未通过，共 {count} 个问题",
     "val_market_cli_generate_written": "已写入 {path}（{count} 个条目）",
     "val_market_cli_generate_failed": "无法生成索引，共 {count} 个问题",
-    "draft_violation_source_text_empty": "{label} 的原文为空。复制该视频单元所依据的原文片段",
-    "draft_violation_empty_script_plan": "脚本规划没有条目。添加至少一条后再确认。",
-    "draft_violation_episode_source_unavailable": "无法读取本集原文 {path}，或文件内容为空。恢复本集原文后再确认。",
-    "draft_violation_source_text_not_verbatim": "{label} 的原文不是小说原文的逐字片段：{excerpt}。原样复制原文，不要转述",
-    "draft_violation_fullwidth_braces": "{label} 使用了全角花括号：{excerpt}。台词与画外音须使用半角花括号",
-    "draft_violation_malformed_mention": "{label} 的资产引用格式有误：{excerpt}。使用 `@[资产名]`，名称不能为空，方括号须闭合",
-    "draft_violation_dialogue_line_syntax": "{label} 的台词格式有误：{excerpt}。说话人不能为空，台词须由半角花括号包裹，否则会被当作画面描述",
-    "draft_violation_unclosed_brace": "{label} 的花括号未闭合：{excerpt}。补齐成对的半角花括号",
-    "draft_violation_braces_in_description": "{label} 的画面描述使用了花括号：{excerpt}。花括号只用于台词与画外音，不得嵌套",
-    "draft_violation_empty_text": "{label} 的正文为空。补充画面描述和所需台词",
-    "draft_violation_blank_description": "{label} 缺少画面描述。只有台词与画外音时无法生成画面",
-    "draft_violation_unregistered_asset": "{label} 的 {field} 引用了未登记的资产：{names}。使用已登记名称，或在 new_assets 中补充处理决定",
-    "draft_violation_unregistered_speaker": "{label} 的说话人未登记为角色：{names}。说话人决定参考音频，须使用已登记角色",
-    "draft_violation_unregistered_speaker_derivative": "{label} 的说话人引用了未登记的衍生：{names}。先登记衍生，或改用本体角色名",
-    "draft_violation_refs_over_limit": "{label} 的参考图数 {count} 超过上限 {limit}。把次要角色融入背景描述，不使用 `@` 引用",
-    "draft_violation_speakers_over_limit": "{label} 的说话人数 {count} 超过模型参考音频段数上限 {limit}。按说话人拆分镜头，使每个视频单元不超过上限",
-    "draft_violation_dialogue_overload": "{label} 的台词约需 {spoken} 秒，超过时长 {duration} 秒（宽容 {tolerance} 后上限 {budget} 秒）。选择更长档位、拆分单元或精简台词",
-    "draft_violation_dialogue_line_count_changed": "{label} 的台词条数从 {before} 条变为 {after} 条。提示词编写须逐字保留台词",
-    "draft_violation_dialogue_rewritten": "{label} 的第 {index} 条台词被改写（{before} → {after}）。提示词编写须逐字保留台词",
-    "draft_violation_duration_off_tier": "{label} 的时长 {duration} 秒不在生效档位 {tiers} 内。选择支持的时长；已确认时长出档时，调整引用或重新拆分剧本规划",
-    "draft_violation_invalid_segment_id": "{label} 的 segment_id 须使用 E{episode}S## 格式，且集号匹配",
-    "draft_violation_duplicate_segment_id": "segment_id 重复：{ids}。每个分镜的 ID 须在本集内唯一",
-    "draft_violation_duplicate_scene_id": "scene_id 重复：{ids}。每个分镜的 ID 须在本集内唯一",
-    "draft_violation_duplicate_unit_id": "unit_id 重复：{ids}。每个视频单元的 ID 须在本集内唯一",
-    "draft_violation_blank_novel_text": "{label} 的 novel_text 为空。每个分镜须携带逐字取自原文的旁白",
-    "draft_violation_novel_text_coverage": "各分镜的 novel_text 未按序、逐字、完整覆盖原文。源文件：{source}。原样复制并按序拼接；草稿的源文范围有误时，先更新源文范围",
-    "draft_violation_schema_invalid": "草稿的 {path} 不符合产出结构：{detail}。检查必填字段、类型和取值",
     "draft_schema_narration_dialogue_forbidden": "旁白/解说片段不写台词，角色说的话由旁白在正文里转述",
     "draft_schema_dialogue_speaker_required": "dialogue 发声条目必须带非空 speaker",
     "draft_schema_voiceover_speaker_forbidden": "voiceover 发声条目不得带 speaker",
@@ -383,19 +356,4 @@ MESSAGES = {
     "draft_schema_prompt_authoring_unreadable": "无法按提示词编写结果的结构读取",
     "draft_schema_with_value": "{reason}（当前值：{value}）",
     "draft_schema_choice_separator": "、",
-    "draft_violation_formal_revision_conflict": "正式内容在生成期间已变化。结果已保留为草稿，合并最新正式内容后再晋升",
-    "draft_violation_draft_revision_conflict": "已有草稿待处置，或草稿在生成期间已变化。先晋升、丢弃或合并现有草稿，再重试",
-    "draft_violation_unit_count_changed": "提示词编写产出 {actual} 个视频单元，应为 {expected} 个。此阶段不得合并、拆分、增加或删除单元",
-    "draft_violation_formal_revision_missing": "草稿缺少生成时的正式剧本基线，无法安全晋升。重新生成草稿后重试",
-    "draft_violation_new_asset_invalid": "{label} 的结构有误。检查数组、必填字段与处理决定",
-    "draft_violation_new_asset_name_invalid": "{label} 的 {field} 名称无效：{name}。改用有效的资产名",
-    "draft_violation_new_asset_name_taken": "{label} 的名称「{name}」与{asset_type}「{existing}」重名。改用其他名称",
-    "draft_violation_new_asset_derivative_not_character": "{label} 不是角色，无法登记衍生。改用 register、merge 或 skip",
-    "draft_violation_new_asset_merge_cycle": "{label} 的归并关系成环：{chain}。修正 target，或改用 register / skip",
-    "draft_violation_new_asset_target_unresolved": "{label} 的归入目标「{target}」不是已登记或本集新增的同类资产（{asset_type}）。修正 target，或改用 register / skip",
-    "draft_violation_new_asset_base_unresolved": "{label} 的本体「{target}」不是已登记或本集新增的角色。修正 target，或改用 register / skip",
-    "draft_violation_mixed_speech": "{label}（{location}）：台词与画外音不能混用。拆分视频单元",
-    "draft_violation_needs_replan": "{label}（{location}）：发声组合需要重新规划。拆分视频单元",
-    "draft_violation_parse_failed": "{label}（{location}）：无法解析发声内容。修正输入格式",
-    "draft_violation_empty_speaker": "{label}（{location}）：台词缺少说话人。指定角色",
 }

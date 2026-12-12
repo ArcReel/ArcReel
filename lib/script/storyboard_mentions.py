@@ -74,7 +74,7 @@ def render_storyboard_mention_warnings(
 ) -> list[str]:
     """把 :func:`storyboard_mention_warnings` 的条目按 ``translate`` 逐条渲染成回执文本行。
 
-    写剧本的两个工具边界（``generate_episode_script`` / ``patch_episode_script``）共用这一份
+    正式脚本更新工具 ``patch_episode_script`` 使用这一份
     渲染，文案只登记在 i18n key 表里。
     """
     return [translate(str(warning["key"]), **warning["params"]) for warning in warnings]

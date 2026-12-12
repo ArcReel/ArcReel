@@ -5,11 +5,8 @@ from zipfile import ZipFile
 import pytest
 
 from lib.artifacts.version_manager import VersionManager
-from lib.infra.content_digest import prefixed_canonical_json_digest
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from lib.workflow.workflow_plan import build_workflow_plan
-from lib.workflow.workflow_state import WorkflowStateService
 from server.services.project.project_archive import ProjectArchiveService
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures/perf_before"
@@ -25,35 +22,6 @@ def _archive_at_current_schema(source: Path, dest: Path) -> Path:
                 raw = json.dumps(payload).encode("utf-8")
             out.writestr(info, raw)
     return dest
-
-
-@pytest.mark.parametrize("sqlite", [False, True])
-def test_workflow_before(tmp_path, sqlite):
-    pm = ProjectManager(tmp_path)
-    with ZipFile(FIXTURES / "workflow-v2.zip") as archive:
-        root = pm.projects_dir / "demo"
-        archive.extractall(root)
-        project_file = root / "project.json"
-        project = json.loads(project_file.read_bytes())
-        project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
-        project_file.write_text(json.dumps(project), encoding="utf-8")
-        if sqlite:
-            manager = VersionManager(root)
-            manager.versions_file.unlink()
-            manager.enable_sqlite_history(json.loads(archive.read("versions/versions.json")))
-    expected_revision = prefixed_canonical_json_digest(project)
-    status = WorkflowStateService(pm).get_status("demo")
-    expected_status = json.loads((FIXTURES / "wf_status.json").read_bytes())
-    assert status.model_dump(mode="json") == {
-        **expected_status,
-        "schema_version": 3,
-        "project_revision": expected_revision,
-    }
-    plan = build_workflow_plan(status)
-    expected_plan = json.loads((FIXTURES / "wf_plan.json").read_bytes())
-    expected_plan["schema_version"] = expected_plan["status"]["schema_version"] = 3
-    expected_plan["status"]["project_revision"] = expected_revision
-    assert plan.model_dump(mode="json") == expected_plan
 
 
 @pytest.mark.parametrize("scope", ["full", "current"])

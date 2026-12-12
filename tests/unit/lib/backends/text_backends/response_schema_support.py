@@ -10,42 +10,11 @@ from pydantic import BaseModel
 
 
 def response_schema_models() -> list[type[BaseModel]]:
-    """各调用点实际传入的 response_schema；动态模型按多值与单值时长枚举各取一份。"""
+    """各调用点实际传入的 response_schema。"""
     from lib.episode.episode_planner import DramaPlanDraft, NarrationPlanDraft
     from lib.project.project_manager import ProjectOverview
-    from lib.script.script_models import (
-        AdReferenceFlatScript,
-        AdVisualScript,
-        DramaVisualScript,
-        NarrationVisualEpisodeScript,
-        ReferenceAuthoringResponse,
-        ReferencePromptAuthoringFlatScript,
-        build_drama_script_plan_model,
-        build_episode_script_model,
-        build_narration_script_plan_model,
-        build_reference_units_script_plan_model,
-        with_new_assets_field,
-    )
 
-    models: list[type[BaseModel]] = [
-        NarrationPlanDraft,
-        DramaPlanDraft,
-        ReferenceAuthoringResponse,
-        ReferencePromptAuthoringFlatScript,
-        NarrationVisualEpisodeScript,
-        DramaVisualScript,
-        AdVisualScript,
-        AdReferenceFlatScript,
-        ProjectOverview,
-    ]
-    for durations in ([4, 6, 8], [8]):
-        models += [
-            build_drama_script_plan_model(durations),
-            build_narration_script_plan_model(durations),
-            build_reference_units_script_plan_model(durations),
-            with_new_assets_field(build_episode_script_model("ad", durations)),
-        ]
-    return models
+    return [NarrationPlanDraft, DramaPlanDraft, ProjectOverview]
 
 
 def response_schema_params() -> list:

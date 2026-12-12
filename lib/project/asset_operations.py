@@ -13,9 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lib.artifacts.formal_write import formal_write_transaction
-from lib.episode.episode_paths import REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME, SCRIPT_PLAN_FILENAMES
-from lib.infra.content_digest import canonical_json_digest
-from lib.infra.json_io import atomic_write_bytes, atomic_write_json, load_json_or_none
+from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.infra.path_safety import safe_join
 from lib.infra.project_write_journal import track_write
 from lib.infra.schema_guards import is_shape
@@ -102,10 +100,9 @@ def _rename_agnostic_errors(
 
 @dataclass
 class _AssetReferenceScan:
-    """一次资产引用扫描的结果：改写后的剧本与草稿，以及按集归属的引用处数。"""
+    """一次资产引用扫描的结果：改写后的剧本，以及按集归属的引用处数。"""
 
     scripts: list[tuple[str, dict, dict]] = field(default_factory=list)
-    drafts: list[tuple[Path, dict, str]] = field(default_factory=list)
     episode_references: Counter[str] = field(default_factory=Counter)
 
     @property
@@ -423,7 +420,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         )
 
     def preview_asset_deletion(self, project_name: str, table: str, name: str) -> AssetDeletionPreview:
-        """删除资产前的引用预览（只读）：剧本与草稿里有多少处引用会在删除后悬空。
+        """删除资产前的引用预览（只读）：剧本里有多少处引用会在删除后悬空。
 
         删除本身不改写这些引用（见 :meth:`delete_asset`），悬空引用要到生成时才被拦下；预览是提前
         告诉用户的唯一机会。扫描借用重命名的同一套改写，引用数与重命名预览一致，衍生引用
@@ -437,14 +434,12 @@ class ProjectAssetOperations(ProjectScriptStore):
         spec = ASSET_SPECS[asset_type]
         if not self.project_exists(project_name):
             raise FileNotFoundError(f"项目不存在: {project_name}")
-        with self._asset_cascade_locks(project_name) as (script_files, draft_files):
+        with self._asset_cascade_locks(project_name) as script_files:
             bucket = self._read_project_raw_unlocked(project_name).get(spec.bucket_key)
             key = resolve_asset_key(bucket, name)
             if key is None:
                 raise KeyError(f"{spec.label_zh} '{name}' 不存在")
-            scan = self._scan_asset_references(
-                project_name, script_files, draft_files, asset_type, key, _DELETION_SCAN_TARGET
-            )
+            scan = self._scan_asset_references(project_name, script_files, asset_type, key, _DELETION_SCAN_TARGET)
         by_episode: Counter[int] = Counter()
         for episode_dir, count in scan.episode_references.items():
             episode = self.filename_episode(episode_dir)
@@ -463,19 +458,17 @@ class ProjectAssetOperations(ProjectScriptStore):
     def preview_asset_derivative_deletion(
         self, project_name: str, asset_type: str, entry_name: str, derivative_name: str
     ) -> AssetDeletionPreview:
-        """删除角色衍生前的引用预览（只读）：统计剧本与草稿中指向 ``本体名/衍生名`` 的引用数与受影响集。"""
+        """删除角色衍生前的引用预览（只读）：统计剧本中指向 ``本体名/衍生名`` 的引用数与受影响集。"""
         from lib.project.asset_derivatives import resolve_derivative_target
 
         spec = ASSET_SPECS[asset_type]
         if not self.project_exists(project_name):
             raise FileNotFoundError(f"项目不存在: {project_name}")
-        with self._asset_cascade_locks(project_name) as (script_files, draft_files):
+        with self._asset_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             target = resolve_derivative_target(project, entry_name, derivative_name)
             ref = derivative_reference(target.owner_key, target.derivative_key)
-            scan = self._scan_asset_references(
-                project_name, script_files, draft_files, asset_type, ref, _DELETION_SCAN_TARGET
-            )
+            scan = self._scan_asset_references(project_name, script_files, asset_type, ref, _DELETION_SCAN_TARGET)
         by_episode: Counter[int] = Counter()
         for episode_dir, count in scan.episode_references.items():
             episode = self.filename_episode(episode_dir)
@@ -501,38 +494,19 @@ class ProjectAssetOperations(ProjectScriptStore):
         """剔除旧式 type/importance 字段（schema 演进遗留），返回新 dict。"""
         return {k: v for k, v in attrs.items() if k not in cls._LEGACY_ASSET_FIELDS}
 
-    _RENAME_DRAFT_FILENAMES = frozenset(
-        {
-            *SCRIPT_PLAN_FILENAMES.values(),
-            REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME,
-        }
-    )
-
     @contextmanager
-    def _asset_cascade_locks(self, project_name: str) -> Generator[tuple[list[str], list[Path]]]:
-        """持有级联改写全部剧本与草稿所需的锁，产出 ``(剧本文件名, 草稿路径)``。
-
-        锁序为规划文件（按路径排序）→ 剧本（按文件名排序）→ 项目。持规划锁后才枚举剧本，
-        以纳入并发确认新建的正式剧本。若取锁期间文件集合变化，释放全部锁后重新取锁。
-        """
+    def _asset_cascade_locks(self, project_name: str) -> Generator[list[str]]:
+        """按文件名依次锁住正式脚本，再锁项目。取锁期间脚本集合变化时重试。"""
         project_dir = self.get_project_path(project_name)
         assert_project_dir_schema_compatible(project_dir, project_name=project_name)
-        drafts_root = project_dir / "drafts"
-
-        def current_drafts() -> list[Path]:
-            return sorted(p for p in drafts_root.glob("episode_*/*.json") if p.name in self._RENAME_DRAFT_FILENAMES)
-
         while True:
             with ExitStack() as stack:
-                draft_files = current_drafts()
-                for path in draft_files:
-                    stack.enter_context(self.file_lock(path))
                 script_files = self._canonical_episode_scripts(project_name)
                 for filename in script_files:
                     stack.enter_context(self._script_lock(project_name, filename))
                 stack.enter_context(self._project_lock(project_name))
-                if draft_files == current_drafts() and script_files == self._canonical_episode_scripts(project_name):
-                    yield script_files, draft_files
+                if script_files == self._canonical_episode_scripts(project_name):
+                    yield script_files
                     return
 
     @staticmethod
@@ -549,12 +523,11 @@ class ProjectAssetOperations(ProjectScriptStore):
         self,
         project_name: str,
         script_files: Sequence[str],
-        draft_files: Sequence[Path],
         asset_type: str,
         old_name: str,
         new_name: str,
     ) -> _AssetReferenceScan:
-        """在 ``_asset_cascade_locks`` 内把剧本与草稿里指向 *old_name* 的引用改写为 *new_name*（只改内存载荷）。
+        """在 ``_asset_cascade_locks`` 内把剧本里指向 *old_name* 的引用改写为 *new_name*（只改内存载荷）。
 
         重命名的预览与执行、删除前的引用预览共用这一次扫描，三者的引用数因此一致。
         """
@@ -566,46 +539,17 @@ class ProjectAssetOperations(ProjectScriptStore):
             if changes:
                 scan.scripts.append((filename, script, before))
                 scan.episode_references[Path(filename).stem] += changes
-        for path in draft_files:
-            payload = load_json_or_none(path)
-            if not isinstance(payload, dict):
-                continue
-            fingerprint = canonical_json_digest(payload)
-            changes = rewrite_payload_references(payload, asset_type, old_name, new_name)
-            if changes:
-                scan.drafts.append((path, payload, fingerprint))
-                scan.episode_references[path.parent.name] += changes
         return scan
-
-    def _carry_script_plan_confirmations(
-        self, project_dir: Path, project: dict, changed_drafts: Sequence[tuple[Path, dict, str]]
-    ) -> None:
-        """级联改写只换资产的名字，不改规划内容：确认的恰是改写前内容的集，确认指纹随之平移。
-
-        ``changed_drafts`` 是 ``(路径, 改写后载荷, 改写前指纹)``，指纹与确认记录同一口径（整份 JSON 的
-        规范化哈希，见 ``content_fingerprint_of_data``）；只有各集的正式脚本规划参与确认判定。
-        ``project`` 是将随这批改写提交的 project.json 载荷。不平移时确认指纹与改写后的规划对不上，
-        用户只改了个名字，那一集就退回待确认、被引向覆盖正式脚本的确认操作。
-        """
-        from lib.script.script_plan_files import (
-            carry_confirmation_through_migration,
-            script_plan_path,
-        )
-
-        for path, payload, before in changed_drafts:
-            episode = self.filename_episode(path.parent.name)
-            if episode is not None and script_plan_path(project_dir, project, episode) == path:
-                carry_confirmation_through_migration(project, episode, before, canonical_json_digest(payload))
 
     def rename_asset(
         self, project_name: str, table: str, old_name: str, new_name: str, *, dry_run: bool = False
     ) -> AssetRenameReport:
         """资产级联重命名的单一事务入口（UI 与 Agent 共用，见 ADR 0006）。
 
-        在「规划文件锁 → 剧本锁 → 项目锁」内一次完成：扫描全部剧集
-        剧本与 script_plan 草稿的名称引用、规划关联文件迁移、对 project.json 变更做「不更坏」
+        在「剧本锁 → 项目锁」内一次完成：扫描全部剧集
+        正式脚本的名称引用、规划关联文件迁移、对 project.json 变更做「不更坏」
         结构校验；``dry_run=True`` 时到此为止只返回影响报告（预览与执行共用同一套扫描，
-        数字必然一致），否则按 剧本 → 草稿 → 关联文件 → 版本历史 → project.json →
+        数字必然一致），否则按 剧本 → 关联文件 → 版本历史 → project.json →
         Artifact Manifest 的顺序落盘。Manifest 以整份文件的一次 CAS 最后重键；若进程在
         project.json 提交后退出，重跑同一次重命名会凭旧 claim 与新项目绑定完成剩余 CAS。
         锁获取顺序与
@@ -633,7 +577,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             raise FileNotFoundError(f"项目不存在: {project_name}")
         project_dir = self.get_project_path(project_name)
 
-        with self._asset_cascade_locks(project_name) as (script_files, draft_files):
+        with self._asset_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
             from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifest
@@ -712,9 +656,8 @@ class ProjectAssetOperations(ProjectScriptStore):
                 exclude_name=old_key,
             )
 
-            scan = self._scan_asset_references(project_name, script_files, draft_files, asset_type, old_key, new_clean)
+            scan = self._scan_asset_references(project_name, script_files, asset_type, old_key, new_clean)
             changed_scripts = scan.scripts
-            changed_drafts = scan.drafts
 
             moves = plan_asset_file_renames(project_dir, spec, old_key, new_clean)
             version_manager = VersionManager(project_dir)
@@ -778,9 +721,6 @@ class ProjectAssetOperations(ProjectScriptStore):
                     sync_project=False,
                     before=before,
                 )
-            self._carry_script_plan_confirmations(project_dir, mutated, changed_drafts)
-            for path, payload, _fingerprint in changed_drafts:
-                atomic_write_json(path, payload)
             self._rename_grid_references(
                 project_dir, asset_type, ((old_key, new_clean),), moves=(*moves, *derivatives.moves)
             )
@@ -857,7 +797,7 @@ class ProjectAssetOperations(ProjectScriptStore):
     def rename_asset_derivative(
         self, asset_type: str, project_name: str, entry_name: str, old_name: str, new_name: str
     ) -> dict:
-        """衍生改名的级联事务：本体条目内的衍生表 key，加上全部剧本 / 草稿里的 ``本体名/旧衍生名``。
+        """衍生改名的级联事务：本体条目内的衍生表 key，加上全部剧本里的 ``本体名/旧衍生名``。
 
         与 :meth:`rename_asset` 同一把锁序（规划文件 → 剧本 → 项目）与同一套引用改写
         （``rewrite_payload_references``，旧名传 ``本体名/旧衍生名``）：衍生共享本体的名字与
@@ -880,7 +820,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             raise FileNotFoundError(f"项目不存在: {project_name}")
         project_dir = self.get_project_path(project_name)
 
-        with self._asset_cascade_locks(project_name) as (script_files, draft_files):
+        with self._asset_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
             base_key = resolve_asset_key(bucket, entry_name)
@@ -908,15 +848,6 @@ class ProjectAssetOperations(ProjectScriptStore):
                 before = copy.deepcopy(script)
                 if rewrite_payload_references(script, asset_type, old_reference, new_reference):
                     changed_scripts.append((filename, script, before))
-            changed_drafts: list[tuple[Path, dict, str]] = []
-            for path in draft_files:
-                payload = load_json_or_none(path)
-                if not isinstance(payload, dict):
-                    continue
-                fingerprint = canonical_json_digest(payload)
-                if rewrite_payload_references(payload, asset_type, old_reference, new_reference):
-                    changed_drafts.append((path, payload, fingerprint))
-
             relocation = plan_derivative_sheet_relocation(
                 project_dir,
                 manifest_adapter=self._artifact_manifest_adapter(project_dir),
@@ -938,9 +869,6 @@ class ProjectAssetOperations(ProjectScriptStore):
                     sync_project=False,
                     before=before,
                 )
-            self._carry_script_plan_confirmations(project_dir, project, changed_drafts)
-            for path, payload, _fingerprint in changed_drafts:
-                atomic_write_json(path, payload)
             self._rename_grid_references(
                 project_dir, asset_type, ((old_reference, new_reference),), moves=relocation.moves
             )
@@ -967,13 +895,13 @@ class ProjectAssetOperations(ProjectScriptStore):
     ) -> AssetMergeReport:
         """资产合并的单一事务入口（UI 与 Agent 共用）：把被并方并入同类型的保留方。
 
-        与 :meth:`rename_asset` 同一组锁、同一套「先扫描、再落盘」：全部剧集剧本与 script_plan 草稿里
+        与 :meth:`rename_asset` 同一组锁、同一套「先扫描、再落盘」：全部剧集正式脚本里
         指向被并方的引用改指保留方（规则见 :mod:`lib.project.asset_merge`），保留方原样不动，只追加
         别名（并为本体）或衍生（并为衍生）。被并方的描述、资产图及版本历史、声音设置、原图与参考音频
         不并入，连同条目成为一条删除记录；它名下的衍生迁到保留方，与保留方已有衍生同名（只差大小写也算）的并入那个。
         ``dry_run=True`` 时只返回影响报告，预览与执行共用同一次扫描，数字必然一致。
 
-        落盘顺序：剧本 → 草稿 → 衍生资产图搬迁 → 同一个正式写入事务里的 project.json、清单与被并方的删除记录。
+        落盘顺序：剧本 → 衍生资产图搬迁 → 同一个正式写入事务里的 project.json、清单与被并方的删除记录。
         project.json 提交前中途失败时，重跑同一次合并即可收敛（已改写的引用不再计数）。
 
         Raises:
@@ -1015,7 +943,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             raise FileNotFoundError(f"项目不存在: {project_name}")
         project_dir = self.get_project_path(project_name)
 
-        with self._asset_cascade_locks(project_name) as (script_files, draft_files):
+        with self._asset_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
             source = resolve_asset_key(bucket, asset_name_comparison_key(source_name))
@@ -1089,25 +1017,6 @@ class ProjectAssetOperations(ProjectScriptStore):
                     storyboards=storyboards,
                     videos=videos,
                 )
-            changed_drafts: list[tuple[Path, dict, str]] = []
-            for path in draft_files:
-                payload = load_json_or_none(path)
-                if not isinstance(payload, dict):
-                    continue
-                fingerprint = canonical_json_digest(payload)
-                changes = merge_payload_references(
-                    payload, asset_type, source, target, as_derivative=as_derivative, derivatives=derivative_plan
-                )
-                if not changes.total:
-                    continue
-                changed_drafts.append((path, payload, fingerprint))
-                tally(
-                    self.filename_episode(path.parent.name),
-                    script_plan=changes.names,
-                    speaker=changes.speakers,
-                    prompt_text=changes.mentions,
-                )
-
             moved_pairs = tuple((name, name) for name in derivative_plan.moved)
             relocation = plan_derivative_sheet_relocation(
                 project_dir,
@@ -1171,9 +1080,6 @@ class ProjectAssetOperations(ProjectScriptStore):
             state_before = asset_trash.state_before(project_dir)
             for filename, script, before in changed_scripts:
                 self._write_script_unlocked(project_name, script, filename, sync_project=False, before=before)
-            self._carry_script_plan_confirmations(project_dir, mutated, changed_drafts)
-            for path, payload, _fingerprint in changed_drafts:
-                atomic_write_json(path, payload)
             self._rename_grid_references(
                 project_dir,
                 asset_type,

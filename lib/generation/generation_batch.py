@@ -468,6 +468,7 @@ def _build_terminal_payload(
     tasks: Mapping[str, dict[str, Any]],
     terminal: GenerationBatchResult,
 ) -> GenerationBatchTerminalPayload:
+    # 仅解码升级前留存的批次与回执；新任务不再提交这些操作。
     if operation in ("generate_episode_script", "generate_script_plan"):
         script_op: Literal["generate_episode_script", "generate_script_plan"] = (
             "generate_episode_script" if operation == "generate_episode_script" else "generate_script_plan"

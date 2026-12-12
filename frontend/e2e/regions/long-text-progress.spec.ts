@@ -195,6 +195,7 @@ const SCRIPT_PLAN_TIMEOUT: ApiOverrides = {
       items: [
         makeTextTask({
           task_id: "task-script-plan-timeout",
+          resource_id: "episode-1",
           task_type: "text_drama_script_plan",
           status: "failed",
           error_code: "text_wait_timeout",

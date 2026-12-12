@@ -52,7 +52,7 @@ RETRY_TASK_DOWNLOAD = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         "接续下载供应商侧已完成但取件失败（artifact_download_failed）的任务产物：严格仅接续取件，绝不新建付费生成。"
-        "强制校验 task_id 归属当前项目；立即交由运行期下载器异步落盘，稍后刷新 get_workflow_plan 确认结果。"
+        "强制校验 task_id 归属当前项目；立即交由运行期下载器异步落盘，稍后刷新 get_generation_batch 确认结果。"
     ),
     request_model=RetryTaskDownloadRequest,
     migration=BLOCKED,

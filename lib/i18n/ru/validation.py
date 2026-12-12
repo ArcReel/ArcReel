@@ -114,25 +114,21 @@ MESSAGES = {
     "val_skeleton_mismatch_reference_known": (
         "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
         "{expected} ({expected_noun}), а этот сценарий использует {actual} ({actual_noun}). "
-        "Вызовите generate_script_plan, чтобы заново разбить эту серию, затем сгенерируйте сценарий заново. "
         "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
     ),
     "val_skeleton_mismatch_reference_none": (
         "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
         "{expected} ({expected_noun}), а в этом сценарии нет ни одного массива такой структуры. "
-        "Вызовите generate_script_plan, чтобы заново разбить эту серию, затем сгенерируйте сценарий заново. "
         "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
     ),
     "val_skeleton_mismatch_storyboard_known": (
         "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
         "{expected} ({expected_noun}), а этот сценарий использует {actual} ({actual_noun}). "
-        "Запустите разбиение на серии (script_plan) заново, затем сгенерируйте сценарий заново. "
         "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
     ),
     "val_skeleton_mismatch_storyboard_none": (
         "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
         "{expected} ({expected_noun}), а в этом сценарии нет ни одного массива такой структуры. "
-        "Запустите разбиение на серии (script_plan) заново, затем сгенерируйте сценарий заново. "
         "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
     ),
     "val_unit_duration_clamped": (
@@ -439,33 +435,6 @@ MESSAGES = {
     "val_market_cli_generate_written": "Записан {path} (записей: {count})",
     "val_market_cli_generate_failed": "Не удалось сгенерировать индекс; найдено проблем: {count}",
     "arch_provider_asset_links_not_restored": "Проект импортирован, но {count} ссылок на библиотеку материалов сохранить не удалось; при генерации эти изображения отправляются как изображения. При необходимости загрузите их заново или выберите из библиотеки материалов",
-    "draft_violation_source_text_empty": "{label}: source_text пуст. Скопируйте исходный фрагмент для этой видеоединицы.",
-    "draft_violation_empty_script_plan": "План сценария пуст. Добавьте хотя бы один элемент перед подтверждением.",
-    "draft_violation_episode_source_unavailable": "Исходный текст эпизода {path} недоступен или пуст. Восстановите его перед подтверждением.",
-    "draft_violation_source_text_not_verbatim": "{label}: source_text не совпадает с оригиналом: {excerpt}. Скопируйте текст без пересказа и перевода.",
-    "draft_violation_fullwidth_braces": "{label}: полноширинные скобки в {excerpt}. Используйте фигурные скобки ASCII для реплик и закадрового голоса.",
-    "draft_violation_malformed_mention": "{label}: неверная ссылка на ресурс {excerpt}. Используйте `@[имя ресурса]` с непустым именем и парными скобками.",
-    "draft_violation_dialogue_line_syntax": "{label}: неверный синтаксис реплики в {excerpt}. Укажите говорящего и реплику в фигурных скобках ASCII, иначе текст станет описанием кадра.",
-    "draft_violation_unclosed_brace": "{label}: незакрытая скобка в {excerpt}. Закройте каждую пару фигурных скобок ASCII.",
-    "draft_violation_braces_in_description": "{label}: скобки в описании кадра {excerpt}. Фигурные скобки предназначены только для реплик и закадрового голоса; вложенность запрещена.",
-    "draft_violation_empty_text": "{label}: текст пуст. Добавьте описание кадра и необходимые реплики.",
-    "draft_violation_blank_description": "{label}: нет описания кадра. Одних реплик и закадрового голоса недостаточно для изображения.",
-    "draft_violation_unregistered_asset": "{label}: {field} ссылается на незарегистрированные ресурсы: {names}. Используйте зарегистрированные имена или добавьте решения в new_assets.",
-    "draft_violation_unregistered_speaker": "{label}: говорящие не зарегистрированы как персонажи: {names}. Для выбора референсного аудио нужны зарегистрированные персонажи.",
-    "draft_violation_unregistered_speaker_derivative": "{label}: незарегистрированные варианты говорящего: {names}. Зарегистрируйте вариант или используйте имя основного персонажа.",
-    "draft_violation_refs_over_limit": "{label}: число референсных изображений {count} превышает лимит {limit}. Опишите второстепенных персонажей в фоне без ссылок `@`.",
-    "draft_violation_speakers_over_limit": "{label}: число говорящих {count} превышает лимит референсного аудио модели {limit}. Разделите кадры по говорящим, соблюдая лимит каждой видеоединицы.",
-    "draft_violation_dialogue_overload": "{label}: реплики требуют около {spoken} с, превышая {duration} с (допуск {tolerance}, максимум {budget} с). Выберите большую длительность, разделите единицу или сократите реплики.",
-    "draft_violation_dialogue_line_count_changed": "{label}: число реплик изменилось с {before} на {after}. При написании промптов реплики должны сохраняться дословно.",
-    "draft_violation_dialogue_rewritten": "{label}: реплика {index} переписана ({before} → {after}). При написании промптов сохраняйте реплики дословно.",
-    "draft_violation_duration_off_tier": "{label}: длительность {duration} с не входит в допустимые значения {tiers}. Выберите допустимую длительность; если подтверждённое значение больше не поддерживается, измените ссылки или заново разделите план сценария.",
-    "draft_violation_invalid_segment_id": "{label}: segment_id должен иметь формат E{episode}S## и соответствовать номеру эпизода.",
-    "draft_violation_duplicate_segment_id": "Повторяющиеся segment_id: {ids}. ID каждого кадра должен быть уникален в эпизоде.",
-    "draft_violation_duplicate_scene_id": "Повторяющиеся scene_id: {ids}. ID каждого кадра должен быть уникален в эпизоде.",
-    "draft_violation_duplicate_unit_id": "Повторяющиеся unit_id: {ids}. ID каждой видеоединицы должен быть уникален в эпизоде.",
-    "draft_violation_blank_novel_text": "{label}: novel_text пуст. Каждый кадр должен содержать закадровый текст, дословно взятый из оригинала.",
-    "draft_violation_novel_text_coverage": "novel_text кадров не покрывает оригинал полностью, дословно и по порядку. Источник: {source}. Скопируйте и соедините фрагменты по порядку; если диапазон источника черновика указан неверно, сначала исправьте его.",
-    "draft_violation_schema_invalid": "{path} черновика не соответствует структуре результата: {detail}. Проверьте обязательные поля, типы и значения.",
     "draft_schema_narration_dialogue_forbidden": "сегменты закадрового повествования не должны содержать реплики; перескажите речь персонажей в тексте повествования",
     "draft_schema_dialogue_speaker_required": "для реплики dialogue требуется непустое поле speaker",
     "draft_schema_voiceover_speaker_forbidden": "для реплики voiceover поле speaker должно быть пустым",
@@ -496,19 +465,4 @@ MESSAGES = {
     "draft_schema_prompt_authoring_unreadable": "не читается как результат написания промптов",
     "draft_schema_with_value": "{reason} (текущее значение: {value})",
     "draft_schema_choice_separator": ", ",
-    "draft_violation_formal_revision_conflict": "Утверждённое содержимое изменилось во время генерации. Результат сохранён как черновик. Объедините его с актуальным содержимым перед продвижением.",
-    "draft_violation_draft_revision_conflict": "Черновик ожидает обработки или изменился во время генерации. Продвиньте, удалите или объедините его перед повтором.",
-    "draft_violation_unit_count_changed": "При написании промптов получено {actual} видеоединиц вместо {expected}. На этом этапе нельзя объединять, разделять, добавлять или удалять единицы.",
-    "draft_violation_formal_revision_missing": "В черновике нет базовой версии сценария на момент генерации; безопасное продвижение невозможно. Создайте новый черновик.",
-    "draft_violation_new_asset_invalid": "{label}: неверная структура. Проверьте массив, обязательные поля и решение.",
-    "draft_violation_new_asset_name_invalid": "{label}: недопустимое имя {field}: {name}. Используйте допустимое имя ресурса.",
-    "draft_violation_new_asset_name_taken": "{label}: имя {name} конфликтует с {existing} ({asset_type}). Укажите другое имя.",
-    "draft_violation_new_asset_derivative_not_character": "{label}: варианты доступны только персонажам. Используйте register, merge или skip.",
-    "draft_violation_new_asset_merge_cycle": "{label}: цикл объединения: {chain}. Исправьте target или используйте register / skip.",
-    "draft_violation_new_asset_target_unresolved": "{label}: цель {target} не является зарегистрированным или новым ресурсом того же типа ({asset_type}). Исправьте target или используйте register / skip.",
-    "draft_violation_new_asset_base_unresolved": "{label}: основа {target} не является зарегистрированным или новым персонажем. Исправьте target или используйте register / skip.",
-    "draft_violation_mixed_speech": "{label} ({location}): Нельзя смешивать реплики и закадровый голос. Разделите видеоединицу.",
-    "draft_violation_needs_replan": "{label} ({location}): Сочетание речи требует перепланирования. Разделите видеоединицу.",
-    "draft_violation_parse_failed": "{label} ({location}): Не удалось разобрать речь. Исправьте формат входных данных.",
-    "draft_violation_empty_speaker": "{label} ({location}): У реплики нет говорящего. Укажите персонажа.",
 }

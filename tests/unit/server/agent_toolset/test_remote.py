@@ -58,7 +58,7 @@ async def test_remote_tool_relativizes_problem_paths_and_leaves_success_intact(t
     tool = remote_tool(
         decl,
         projects=projects,
-        services=Services(projects=projects, workflow_planner=object(), capabilities=object()),
+        services=Services(projects=projects, capabilities=object()),
         caller=lambda: CallerContext(user_id="default", source="mcp"),
     )
 

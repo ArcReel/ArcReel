@@ -130,7 +130,7 @@ def _speech_admission(result: ScriptBatchEditResult) -> ScriptSpeechAdmission | 
                 unit_id=problem.unit_id,
                 locations=problem.locations,
                 reason=problem.reason,
-                action=problem.next_action,
+                action=problem.action,
             )
             for problem in result.problems
             if problem.unit_id == unit_id
@@ -152,7 +152,7 @@ def _script_edit_failure(
     *,
     code: str,
     reason: str,
-    next_action: str,
+    action: str,
     operation_index: int | None = None,
     unit_id: str | None = None,
     location: tuple[str | int, ...] = (),
@@ -172,7 +172,7 @@ def _script_edit_failure(
                 unit_id=unit_id,
                 locations=(ScriptBatchEditLocation(path=location),) if location else (),
                 reason=reason,
-                next_action=next_action,
+                action=action,
             ),
         ),
     )
@@ -341,7 +341,7 @@ def _patch_episode_script_sync(
                 current,
                 code="revision_conflict",
                 reason="revision_mismatch",
-                next_action="refresh_script",
+                action="refresh_script",
             )
         )
 
@@ -356,7 +356,7 @@ def _patch_episode_script_sync(
                     latest,
                     code="revision_conflict",
                     reason="revision_mismatch",
-                    next_action="refresh_script",
+                    action="refresh_script",
                 )
             )
         raw_operation_index = exc.params.get("operation_index")
@@ -371,7 +371,7 @@ def _patch_episode_script_sync(
                 current,
                 code="operation_invalid",
                 reason="operation_invalid",
-                next_action="fix_operation",
+                action="fix_operation",
                 operation_index=operation_index,
                 unit_id=unit_id,
                 location=("operations", operation_index, *operation_location) if operation_index is not None else (),

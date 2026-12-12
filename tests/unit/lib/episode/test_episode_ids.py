@@ -11,7 +11,6 @@ from lib.episode.episode_ids import (
     parse_episode_resource_id,
 )
 from lib.i18n import _
-from lib.script.script_document import build_materialized_script
 
 
 def _project(*entries: tuple[int, str]) -> dict:
@@ -46,19 +45,6 @@ def test_file_label_derives_an_empty_title_in_the_user_language(locale: str, exp
     assert episode_file_label(project, 2, partial(_, locale=locale)) == expected
     assert episode_file_label(project, 1, partial(_, locale=locale)) == "01_开篇"
     assert episode_file_label(project, 9, partial(_, locale=locale)) is None
-
-
-def test_materialized_script_leaves_an_empty_episode_title_empty() -> None:
-    script = build_materialized_script(
-        _project((1, "")),
-        1,
-        plan_kind="narration",
-        plan_entries=[{"segment_id": "E1S01", "novel_text": "风吹过旷野。", "duration_seconds": 4}],
-        title=None,
-    )
-
-    assert script["title"] == ""
-    assert script["novel"]["chapter"] == ""
 
 
 def test_episode_resource_id_round_trips_positive_int_and_rejects_non_canonical_values() -> None:

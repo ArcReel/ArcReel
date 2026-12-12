@@ -25,7 +25,6 @@ from server.mcp.session_mcp import (
     SessionMCPTokenRegistry,
 )
 from server.mcp.session_mcp_stdio_bridge import ENV_SESSION_MCP_TOKEN, ENV_SESSION_MCP_URL
-from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import Services
 from tests.fakes import FakeConfigResolver
 
@@ -125,7 +124,6 @@ async def test_session_mcp_stdio_bridge_real_subprocess_handshake(
         registry=registry,
         services_factory=lambda _grant: Services(
             projects=pm,
-            workflow_planner=WorkflowPlanner(pm),
             capabilities=FakeConfigResolver(),
         ),
     )

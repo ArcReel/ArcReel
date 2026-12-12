@@ -79,8 +79,8 @@ def _retry_download_ineligible_problem(task: Mapping[str, Any], task_id: str) ->
     if status == "succeeded":
         return ToolProblem(
             "task_retry_download_unavailable",
-            f"任务「{task_id}」已完成，无需接续下载；请调用 get_workflow_plan 刷新最新产物状态",
-            action="refresh_workflow_plan",
+            f"任务「{task_id}」已完成，无需接续下载；请调用 get_generation_batch 刷新最新产物状态",
+            action="get_generation_batch",
             params={"task_id": task_id, "status": status},
         )
     if status in {"queued", "running"}:
@@ -119,7 +119,7 @@ async def retry_task_download(
                 problem=ToolProblem(
                     "task_not_found",
                     f"任务「{task_id}」不存在或不属于当前项目「{scope.project_name}」；"
-                    "请先从 get_workflow_plan 或 get_generation_batch 核对 task_id",
+                    "请先从 get_generation_batch 核对 task_id",
                     action="check_task_id",
                     params={"task_id": task_id},
                 )
@@ -173,9 +173,7 @@ def retry_task_download_summary(result: RetryTaskDownloadResult) -> str:
         if result.resource_type and result.resource_id
         else result.task_id
     )
-    return (
-        f"✅ 已提交任务 {result.task_id}（{target}）接续下载（未新建付费生成）；请稍后刷新 get_workflow_plan 确认落盘"
-    )
+    return f"✅ 已提交任务 {result.task_id}（{target}）接续下载（未新建付费生成）；请稍后刷新 get_generation_batch 确认落盘"
 
 
 class ActiveTasksResult(BaseModel):

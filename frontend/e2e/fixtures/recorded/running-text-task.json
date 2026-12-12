@@ -8,14 +8,12 @@
         "task_id": "00000000000040008000000000000003",
         "batch_id": null,
         "project_name": "progress-demo",
-        "task_type": "text_episode_script",
+        "task_type": "text_episode_plan",
         "media_type": "text",
-        "resource_id": "episode-1",
+        "resource_id": "episode-planning",
         "resource_type": null,
         "script_file": null,
-        "payload": {
-          "episode": 1
-        },
+        "payload": {},
         "status": "running",
         "result": {},
         "error_message": null,

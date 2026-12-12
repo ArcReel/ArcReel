@@ -280,10 +280,6 @@ def test_confirmed_reset_keeps_downstream_products(tmp_path: Path) -> None:
         ],
     )
     script = _write_script(project_dir, 1)
-    drafts = project_dir / "drafts" / "episode_1"
-    drafts.mkdir(parents=True)
-    script_plan = drafts / "script_plan_segments.json"
-    script_plan.write_text("{}", encoding="utf-8")
 
     result = reset_episode_planning(project_dir, confirm_consumed=True)
 
@@ -292,7 +288,6 @@ def test_confirmed_reset_keeps_downstream_products(tmp_path: Path) -> None:
     assert result.retired_episodes == [1]
     assert result.removed_episodes == []
     assert script.is_file()
-    assert script_plan.is_file()
     [entry] = _load_project(project_dir)["episodes"]
     assert (entry["episode"], entry["source_origin"], entry["ledger_status"]) == (1, "none", "stale")
     assert "source_range" not in entry
@@ -439,19 +434,18 @@ def test_partial_reset_keeps_every_artifact_claim(tmp_path: Path) -> None:
     _write_script(project_dir, 1)
     _write_script(project_dir, 2)
     adapter = ProjectArtifactManifestAdapter(project_dir)
-    retained_key = ArtifactKey.episode_script_plan(1)
+    retained_key = ArtifactKey.episode_grid(1, "grid_000000000001")
     _write_claimed_artifact(
         project_dir,
         adapter,
         retained_key,
-        "drafts/episode_1/script_plan_segments.json",
+        "grids/grid_000000000001.png",
         digest_byte="1",
     )
     removed: dict[ArtifactKey, str] = {
-        ArtifactKey.episode_script_plan(2): "drafts/episode_2/script_plan_segments.json",
         ArtifactKey.episode_script(2): "scripts/episode_2.json",
         ArtifactKey.episode_grid(2, "grid_000000000002"): "grids/grid_000000000002.png",
-        ArtifactKey.episode_script_plan(3): "drafts/episode_3/script_plan_segments.json",
+        ArtifactKey.episode_grid(3, "grid_000000000003"): "grids/grid_000000000003.png",
     }
     for index, key in enumerate(ArtifactKey.episode_resource_artifacts(2, "E2S01"), start=3):
         removed[key] = f"retained-media/episode-2-{index}.bin"
@@ -507,8 +501,8 @@ def test_a_failed_file_step_restores_reset_project_and_claims_exactly(
     _write_claimed_artifact(
         project_dir,
         adapter,
-        ArtifactKey.episode_script_plan(1),
-        "drafts/episode_1/script_plan_segments.json",
+        ArtifactKey.episode_grid(1, "grid_000000000001"),
+        "grids/grid_000000000001.png",
         digest_byte="a",
     )
     project_before = (project_dir / "project.json").read_bytes()
@@ -553,8 +547,8 @@ def test_a_failed_file_step_restores_symlinked_episode_entry_without_touching_ta
     _write_claimed_artifact(
         project_dir,
         adapter,
-        ArtifactKey.episode_script_plan(1),
-        "drafts/episode_1/script_plan_segments.json",
+        ArtifactKey.episode_grid(1, "grid_000000000001"),
+        "grids/grid_000000000001.png",
         digest_byte="b",
     )
 

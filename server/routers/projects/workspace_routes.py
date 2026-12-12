@@ -1,4 +1,4 @@
-"""项目工作台、工作流状态、视频能力与 Agent Profile 路由。"""
+"""项目工作台、视频能力与 Agent Profile 路由。"""
 
 import asyncio
 import logging
@@ -27,13 +27,6 @@ from lib.infra.async_thread import (
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.project_manager import get_project_manager
 from lib.project.project_summary import ProjectSummary, ProjectSummaryRequestError, ProjectSummaryService
-from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
-from lib.workflow.workflow_state import (
-    EpisodeNextSteps,
-    WorkflowRequestError,
-    WorkflowStateService,
-    WorkflowStatus,
-)
 from server.http.auth import CurrentUser
 from server.http.dependencies import ProjectReads, require_project_migration_ok
 from server.http.i18n import Translator
@@ -42,7 +35,6 @@ from server.routers.projects.schemas import (
     WorkspaceResponse,
     WorkspaceSummary,
 )
-from server.services.project import workflow_planner as workflow_plan_service
 from server.services.project.episode_display import present_episode_diagnostics
 from server.services.tasks.video_caps import resolve_project_video_capabilities
 
@@ -152,82 +144,6 @@ async def get_video_capabilities(
             status_code=422,
             detail=_t("video_capabilities_unresolved", name=name),
         ) from exc
-
-
-@router.get("/projects/{name}/workflow-status", response_model=WorkflowStatus)
-async def get_workflow_status(
-    name: str,
-    _t: Translator,
-    current_user: CurrentUser,
-    reads: ProjectReads,
-    episode: Annotated[int | None, Query(ge=1)] = None,
-):
-    """Return the authenticated, server-authoritative project workflow status."""
-
-    try:
-        manager = get_project_manager()
-        read = await reads.run(
-            ("workflow-status-v3", id(manager), name, current_user.id, current_user.role, episode),
-            lambda: asyncio.to_thread(WorkflowStateService(manager).read_status, name, episode),
-        )
-        return present_episode_diagnostics(read.value, read.require_project(), _t)
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=name) from exc
-    except WorkflowRequestError as exc:
-        raise BadRequestError("request_invalid") from exc
-
-
-@router.get("/projects/{name}/workflow-status/episodes", response_model=EpisodeNextSteps)
-async def get_episode_next_steps(
-    name: str,
-    _t: Translator,
-    reads: ProjectReads,
-    current_user: CurrentUser,
-    episodes: Annotated[list[int] | None, Query()] = None,
-    cursor: str | None = None,
-):
-    """按账本顺序返回最多 32 集。可重复传 episodes 指定集号，或传上一页的 next_cursor 续读。已完成集的 next_action 为 null。"""
-
-    try:
-        manager = get_project_manager()
-        read = await reads.run(
-            (
-                "workflow-episodes-v3",
-                id(manager),
-                name,
-                current_user.id,
-                current_user.role,
-                tuple(sorted(episodes)) if episodes is not None else None,
-                cursor,
-            ),
-            lambda: asyncio.to_thread(WorkflowStateService(manager).read_episode_next_steps, name, episodes, cursor),
-        )
-        return present_episode_diagnostics(read.value, read.require_project(), _t)
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=name) from exc
-    except WorkflowRequestError as exc:
-        raise BadRequestError("request_invalid") from exc
-
-
-@router.post("/projects/{name}/workflow-plan", response_model=WorkflowPlan)
-async def get_workflow_plan(
-    name: str, request: WorkflowPlanRequest, current_user: CurrentUser, _t: Translator, reads: ProjectReads
-):
-    """Return the side-effect-free plan for one transient workflow request."""
-
-    try:
-        manager = get_project_manager()
-        read = await workflow_plan_service.get_workflow_planner(manager, reads).read_plan(
-            name,
-            request,
-            user_id=current_user.id,
-            visibility=current_user.role,
-        )
-        return present_episode_diagnostics(read.value, read.require_project(), _t)
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=name) from exc
-    except WorkflowRequestError as exc:
-        raise BadRequestError("request_invalid") from exc
 
 
 def _overview_media_paths(project: dict[str, Any]) -> set[str]:

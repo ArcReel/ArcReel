@@ -37,7 +37,6 @@ from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.generation_batches import RETRY_TASK_DOWNLOAD
 from server.agent_toolset.media_generation import GET_ASSET_SHEET_STATUS
 from server.agent_toolset.remote import remote_tool
-from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import CallerContext, ProjectScope, Services
 from tests.integration.server.agent_tool_support import session_mcp_client
 
@@ -170,7 +169,6 @@ def _make_services(tmp_path: Path, db_factory, *, worker: Any = None) -> tuple[P
     queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
     services = Services(
         projects=pm,
-        workflow_planner=WorkflowPlanner(pm),
         capabilities=ConfigResolver(db_factory),
         queue=queue,
         sessions=db_factory,
@@ -273,13 +271,13 @@ async def test_retry_task_download_reopens_in_place_without_creating_paid_task_o
     )
     assert offline_retry.problem is not None
     assert offline_retry.problem.code == "task_retry_download_unavailable"
-    assert offline_retry.problem.action == "refresh_workflow_plan"
+    assert offline_retry.problem.action == "get_generation_batch"
     assert offline_retry.problem.params == {"task_id": task_id, "status": "succeeded"}
 
     stopping_retry = await invoke_declaration(RETRY_TASK_DOWNLOAD, {"task_id": task_id}, scope, caller, services)
     assert stopping_retry.problem is not None
     assert stopping_retry.problem.code == "task_retry_download_unavailable"
-    assert stopping_retry.problem.action == "refresh_workflow_plan"
+    assert stopping_retry.problem.action == "get_generation_batch"
     assert stopping_retry.problem.params == {"task_id": task_id, "status": "succeeded"}
 
 
@@ -322,7 +320,7 @@ async def test_retry_task_download_rejects_cross_project_task_id(tmp_path: Path,
 @pytest.mark.parametrize(
     ("status", "error_message", "expected_action"),
     [
-        ("succeeded", None, "refresh_workflow_plan"),
+        ("succeeded", None, "get_generation_batch"),
         ("running", None, "wait_for_task"),
         ("queued", None, "wait_for_task"),
         ("failed", encode_failure("internal_server_error"), "inspect_task_failure"),

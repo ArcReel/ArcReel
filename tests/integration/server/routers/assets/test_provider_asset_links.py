@@ -58,7 +58,6 @@ from server.routers.projects import files, project_trash, versions
 from server.routers.system import object_storage
 from server.services.currency import upload_finalize
 from server.services.project.provider_asset_import import import_provider_asset
-from server.services.project.workflow_planner import WorkflowPlanner
 from server.services.runtime import CallerContext, Services
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import (
@@ -1272,7 +1271,6 @@ async def test_derivative_import_failing_after_link_keeps_selected_version_and_n
 def agent_services(project, sessions) -> Services:
     return Services(
         projects=project,
-        workflow_planner=WorkflowPlanner(project),
         capabilities=ConfigResolver(sessions),
         sessions=sessions,
     )

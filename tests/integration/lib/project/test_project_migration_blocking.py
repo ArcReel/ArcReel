@@ -12,29 +12,18 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from lib.artifacts.artifact_activation import (
-    register_current_artifact,
-    register_current_artifact_if_provable,
-)
-from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.sqlite_history import SQLiteHistory
-from lib.generation.generation_queue import GenerationQueue
 from lib.infra.api_errors import ConflictError
-from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
     MIGRATION_FAILURE_FILENAME,
     load_migration_failure,
-    record_migration_failure,
 )
 from lib.project.project_migrations.runner import migrate_project_with_verdict, run_project_migrations
-from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from server.http.dependencies import require_project_migration_ok
 from server.http.error_handlers import register_error_handlers
-from server.services.project.repair import retry_project_migration
-from server.services.project.workflow_planner import WorkflowPlanner
-from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolRequest
+from server.services.runtime import ToolOutcome
 from tests.fakes import use_project_manager
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -154,93 +143,13 @@ async def test_retry_tool_returns_details_then_unblocks_once_repaired(tmp_path: 
     assert unblocked.problem is None
     assert unblocked.value is not None
     assert load_migration_failure(project_dir) is None
-    assert unblocked.value.workflow_plan.status.blockers == []
-
-
-async def test_retry_success_uses_caller_scoped_queue_and_capabilities(tmp_path: Path, file_db_factory) -> None:
-    projects_root = tmp_path / "projects"
-    projects = ProjectManager(tmp_path)
-    projects.create_project("demo", content_mode="ad")
-    projects.create_project_metadata("demo", "Demo", "", "ad", target_duration=30)
-    project_dir = projects.get_project_path("demo")
-    atomic_write_json(
-        project_dir / "scripts" / "episode_1.json",
-        {
-            "episode": 1,
-            "title": "广告",
-            "content_mode": "ad",
-            "shots": [
-                {
-                    "shot_id": "E1S01",
-                    "duration_seconds": 4,
-                    "voiceover_text": "",
-                    "characters_in_shot": [],
-                    "scenes": [],
-                    "props": [],
-                    "products_in_shot": [],
-                    "image_prompt": "画面",
-                    "video_prompt": "动作",
-                    "generated_assets": {},
-                }
-            ],
-        },
-    )
-    register_current_artifact_if_provable(project_dir, ArtifactKey.episode_script_plan(1))
-    register_current_artifact(project_dir, ArtifactKey.episode_script(1))
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=projects)
-    capabilities = object()
-
-    class RecordingPlanner(WorkflowPlanner):
-        received: dict[str, object]
-
-        async def get_plan(self, project_name, request, **kwargs):
-            self.received = kwargs
-            return await super().get_plan(project_name, request, **kwargs)
-
-    planner = RecordingPlanner(projects)
-    await queue.enqueue_task(
-        project_name="demo",
-        task_type="storyboard",
-        media_type="image",
-        resource_id="E1S01",
-        payload={"projects_root": str(projects_root)},
-        script_file="episode_1.json",
-        source="mcp",
-        user_id="tenant-user",
-        provider_id="image-provider",
-    )
-    record_migration_failure(
-        project_dir, RuntimeError("retry requested"), schema_version=CURRENT_PROJECT_SCHEMA_VERSION
-    )
-    services = Services(
-        projects=projects,
-        workflow_planner=planner,
-        capabilities=capabilities,
-        queue=queue,
-    )
-
-    outcome = await retry_project_migration(
-        ToolRequest(None),
-        ProjectScope(project_name="demo", data_root=tmp_path),
-        CallerContext(user_id="tenant-user", source="mcp"),
-        services,
-    )
-
-    assert outcome.problem is None
-    assert outcome.value is not None
-    assert outcome.value.workflow_plan.next_action.type == "wait_for_task"
-    assert outcome.value.workflow_plan.next_action.requested_ids == ["E1S01"]
-    assert planner.received == {
-        "user_id": "tenant-user",
-        "queue": queue,
-        "config_resolver": capabilities,
-    }
+    assert unblocked.value.message
 
 
 async def test_mcp_guard_reads_the_session_projects_root_not_the_global_one(tmp_path: Path, monkeypatch) -> None:
     """声明入口的裁决必须取自会话的项目根：会话可能绑定另一个 projects_root，同名项目不是同一个项目。"""
 
-    from server.agent_toolset.script_authoring import CONFIRM_SCRIPT_REVIEW
+    from server.agent_toolset.content_read import GET_EPISODE_SCRIPT
     from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
     session_root = tmp_path / "session"
@@ -263,7 +172,7 @@ async def test_mcp_guard_reads_the_session_projects_root_not_the_global_one(tmp_
         ran = True
         return ToolOutcome(value={})
 
-    result = await run_declared_tool(replace(CONFIRM_SCRIPT_REVIEW, handler=_handler), ctx, {"episode_id": 1})
+    result = await run_declared_tool(replace(GET_EPISODE_SCRIPT, handler=_handler), ctx, {"script": "episode_1.json"})
 
     assert ran is True
     assert result.problem is None

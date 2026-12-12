@@ -28,7 +28,6 @@ class _Unused:
 def _services(tmp_path: Path) -> Services:
     return Services(
         projects=ProjectManager(tmp_path / "projects"),
-        workflow_planner=_Unused(),
         capabilities=_Unused(),
     )
 
@@ -41,7 +40,6 @@ async def test_create_project_rolls_back_when_metadata_initialization_fails(tmp_
     projects_root = tmp_path / "projects"
     services = Services(
         projects=FailingMetadataProjectManager(projects_root),
-        workflow_planner=_Unused(),
         capabilities=_Unused(),
     )
     request = ToolRequest(
@@ -74,7 +72,6 @@ async def test_create_project_settles_publication_before_propagating_cancellatio
     projects = BlockingMetadataProjectManager(tmp_path / "projects")
     services = Services(
         projects=projects,
-        workflow_planner=_Unused(),
         capabilities=_Unused(),
     )
     caller = CallerContext(user_id="test", source="mcp")
@@ -145,7 +142,6 @@ async def test_upload_source_settles_write_before_propagating_cancellation(tmp_p
     projects.create_project_metadata("demo", "Demo")
     services = Services(
         projects=projects,
-        workflow_planner=_Unused(),
         capabilities=_Unused(),
     )
     task = asyncio.create_task(
@@ -287,7 +283,7 @@ async def test_rename_asset_settles_real_write_before_propagating_cancellation(
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo")
     pm.add_character("demo", "Alice", "old")
-    services = Services(projects=pm, workflow_planner=_Unused(), capabilities=_Unused(), sessions=file_db_factory)
+    services = Services(projects=pm, capabilities=_Unused(), sessions=file_db_factory)
     scope = ProjectScope(project_name="demo", data_root=pm.data_root)
     caller = CallerContext(user_id="test", source="mcp")
 

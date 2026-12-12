@@ -105,7 +105,6 @@ class MergeAssetRequest(BaseModel):
 
 class MergeAssetEpisodeImpact(BaseModel):
     episode_id: int
-    script_plan: int
     script: int
     draft: int
     prompt_text: int
@@ -209,7 +208,6 @@ class RenameCharacterDerivativeResult(BaseModel):
 
 def _merge_episode_line(project: Mapping[str, object], impact: AssetMergeEpisodeImpact) -> str:
     counts = (
-        ("脚本规划", impact.script_plan),
         ("正式脚本", impact.script),
         ("草稿", impact.draft),
         ("提示词正文", impact.prompt_text),
@@ -289,7 +287,6 @@ async def merge_asset(
             episodes=[
                 MergeAssetEpisodeImpact(
                     episode_id=impact.episode,
-                    script_plan=impact.script_plan,
                     script=impact.script,
                     draft=impact.draft,
                     prompt_text=impact.prompt_text,

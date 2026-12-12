@@ -272,7 +272,7 @@ async def insert_script_item(
     dependencies=[Depends(require_project_migration_ok)],
 )
 async def start_episode_blank_script(name: str, episode: int):
-    """从空白开始：本集没有正式脚本时建出空的正式脚本，弃置未确认的脚本规划。"""
+    """从空白开始：本集没有正式脚本时建出空的正式脚本。"""
 
     def _sync():
         with project_change_source("webui"):

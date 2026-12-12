@@ -43,16 +43,3 @@ def test_generation_checkpoint_dispatches_review_role_and_leaves_regeneration_to
     assert f"「{CHECKPOINT}」" in workflow
     for part in ("AskUserQuestion", "用户确认前"):
         assert part in checkpoint, part
-
-
-def test_workflow_image_stages_route_to_the_generation_checkpoint() -> None:
-    """编排流程里资产图与分镜图生成完，也走同一个审核检查点。"""
-
-    text = (PROFILE / ".agents/skills/video-workflow/SKILL.md").read_text(encoding="utf-8")
-    for stage in (
-        "4. `generate_asset_sheets`：本集资产图",
-        "5. `generate_storyboards` / `generate_grid`：分镜图与多宫格",
-    ):
-        section = _section(text, stage)
-        assert 'delegate_task(role="review")' in section, stage
-        assert f"「{CHECKPOINT}」" in section, stage

@@ -7,7 +7,6 @@
 - **原文有变化**（分有产物、没产物两类）：范围内文字变了，取映射后的范围并标 stale；
 - **退下**：整段被删、已有产物，转为无原文的集，标 stale，按原相对顺序移到播出顺序末尾；
 - **直接移除**：整段被删、没有产物；
-- **因改类型而 stale 的脚本规划**：替换时改了源文件类型，起点在这个文件、已有脚本规划的切出集。
 
 文件在服务之外被改动过（已记录的源文指纹或快照与当前文本不符）时，:func:`accept_external_source_change` 以快照为旧文本、
 当前文本为新文本走同一套重映射，确认后更新账本、指纹与快照，文件本身不动。
@@ -77,7 +76,6 @@ from lib.episode.source_remap import (
     remap_for_move,
 )
 from lib.episode.source_trash import trash_source_file
-from lib.script import script_plan_files
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -104,7 +102,6 @@ class SourceFileImpact:
     changed_without_products: list[int] = field(default_factory=list)
     retired: list[int] = field(default_factory=list)
     removed: list[int] = field(default_factory=list)
-    kind_stale: list[int] = field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
@@ -117,7 +114,6 @@ class SourceFileImpact:
             "changed_without_products": list(self.changed_without_products),
             "retired": list(self.retired),
             "removed": list(self.removed),
-            "kind_stale": list(self.kind_stale),
         }
 
 
@@ -244,15 +240,6 @@ def _impact(
         moved = remap is not None and remap.after != remap.before
         if moved or set(order[:index]) != set(before[: before.index(episode)]):
             groups["shifted"].add(episode)
-    if change.kind_change is not None:
-        rel, _kind = change.kind_change
-        settled = set().union(*(groups[key] for key in ("changed_with_products", "changed_without_products")))
-        for remap in change.remaps:
-            if remap.after is None or remap.after.source_file != rel or remap.episode in settled:
-                continue
-            plan = script_plan_files.script_plan_path(project_dir, dict(project), remap.episode)
-            if plan is not None and plan.is_file():
-                groups["kind_stale"].add(remap.episode)
     ledger_order = [
         episode for entry in entries if (episode := parse_positive_episode_num(entry.get("episode"))) is not None
     ]
@@ -332,13 +319,13 @@ def _apply(
                 after.source_file, after.start, after.end_file, after.end
             )
     for episode in changed:
-        script_plan_files.mark_ledger_stale(project_dir, project, by_id[episode], episode)
+        by_id[episode]["ledger_status"] = "stale"
     retired: list[dict[str, Any]] = []
     for episode in impact.retired:
         entry = by_id[episode]
         entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.NONE.value
         entry.pop("source_range", None)
-        script_plan_files.mark_ledger_stale(project_dir, project, entry, episode)
+        entry["ledger_status"] = "stale"
         retired.append(entry)
     project["episodes"] = [*(by_id[episode] for episode in order), *retired]
 
@@ -445,7 +432,6 @@ def replace_whole_source_file(
 ) -> SourceFileChangeOutcome:
     """用新内容替换整本源文文件 ``source/<filename>``：保留它的位置与文件名，类型缺省时不变。
 
-    重映射与编辑相同。改了类型时，起点在这个文件、已有脚本规划的切出集归入「因改类型而 stale 的脚本规划」。
     旧文件连同原件备份移入项目回收站。
     """
     normalized = _require_text(text)
@@ -628,7 +614,6 @@ _IMPACT_LINES = (
     ("changed_without_products", "source_file_impact_changed_without_products"),
     ("retired", "source_file_impact_retired"),
     ("removed", "source_file_impact_removed"),
-    ("kind_stale", "source_file_impact_kind_stale"),
 )
 
 

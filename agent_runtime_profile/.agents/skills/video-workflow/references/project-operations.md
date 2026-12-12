@@ -10,7 +10,7 @@
 
 - 旁白/解说与剧情演绎项目使用 `mcp__arcreel__upload_source` 登记整本源文（`role="whole_source"`）或单集原文（`role="episode"`），使用 `mcp__arcreel__edit_source_text` 局部或整段修改。直接放入 `source/` 未登记的文件不是源文。
 - 整本源文按 `whole_source_files` 顺序读取；切出集的 `source/episode_{N}.txt` 由分集账本派生。剧情演绎项目的 `source_kind`（`novel` / `screenplay`）记录在源文项或自带原文集中，缺省按 `novel`。
-- 修改整本源文可能触发切出集重映射：工具返回受影响集清单与 `revision` 时，先将影响告知用户，获确认后再带同一 `revision` 提交。删除或重排整本源文文件，以及交互式 `episode-replan` 范围比对采纳留给 Web 端「分集」视图。
+- 修改整本源文可能触发切出集重映射：工具返回受影响集清单与 `revision` 时，先将影响告知用户，获确认后再带同一 `revision` 提交。删除或重排整本源文文件留给 Web 端「分集」视图。
 
 ## 全媒体历史版本与回滚
 

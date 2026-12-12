@@ -1,4 +1,4 @@
-"""项目定向查询服务：工作流制作计划、统一多态提示词预览与模型能力查询。"""
+"""项目定向查询服务：统一多态提示词预览与模型能力查询。"""
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -34,8 +34,6 @@ from lib.speech.narration_config import (
     TTS_VOICE_FIELD,
 )
 from lib.video_runtime.audio import AudioRuntime, assemble_audio
-from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
-from lib.workflow.workflow_state import WorkflowRequestError
 from server.services.admission.asset_prompt_preview import render_asset_prompt
 from server.services.admission.image_references import check_grid_image_limit, project_image_lane, reference_image_limit
 from server.services.admission.prompt_preview import (
@@ -293,27 +291,6 @@ async def get_prompt_preview(
         return await handler(request.value, scope, services)
     except Exception as exc:
         return ToolOutcome(problem=ToolProblem("internal_error", f"get_prompt_preview 失败: {exc}"))
-
-
-async def get_workflow_plan(
-    request: ToolRequest[WorkflowPlanRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[WorkflowPlan]:
-    try:
-        plan = await services.workflow_planner.get_plan(
-            scope.project_name,
-            request.value,
-            user_id=_caller.user_id,
-            queue=services.queue,
-            config_resolver=services.capabilities,
-        )
-    except WorkflowRequestError as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
-    except Exception as exc:
-        return ToolOutcome(problem=ToolProblem("internal_error", f"get_workflow_plan 失败: {exc}"))
-    return ToolOutcome(value=plan)
 
 
 ModelCapabilitiesMediaType = Literal["image", "video", "grid", "audio"]
@@ -586,5 +563,4 @@ __all__ = [
     "PromptPreviewTargetType",
     "get_model_capabilities",
     "get_prompt_preview",
-    "get_workflow_plan",
 ]

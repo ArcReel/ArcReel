@@ -259,6 +259,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "dispatch_provider_requeue_failed": GenerationAction.RETRY,
     "restart_lost_image": GenerationAction.RETRY,
     "restart_lost_audio": GenerationAction.RETRY,
+    "legacy_text_task_retired": GenerationAction.FIX_INPUT,
     "restart_lost_text": GenerationAction.RETRY,
     "text_wait_timeout": GenerationAction.RETRY,
     "submit_ambiguous": GenerationAction.NONE,

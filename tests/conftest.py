@@ -133,7 +133,6 @@ def set_video_request_facts(
     供两桶配置不同的消费方用例。
     """
     from lib.generation import video_request_facts as facts_mod
-    from lib.script import script_generator
     from lib.script.reference_video import request_projection
     from lib.video_runtime import resolution as video_resolution
     from server.services.admission import cost_estimation
@@ -160,7 +159,7 @@ def set_video_request_facts(
 
         fake = AsyncMock(side_effect=evaluate) if by_bucket is not None else AsyncMock(return_value=facts)
         fake_pair = AsyncMock(side_effect=evaluate_pair)
-        for consumer in (video_resolution, script_generator, request_projection, video_caps):
+        for consumer in (video_resolution, request_projection, video_caps):
             monkeypatch.setattr(consumer, "read_video_request_facts", fake)
         monkeypatch.setattr(cost_estimation, "read_video_facts_pair", fake_pair)
         monkeypatch.setattr(facts_mod, "snapshot_video_request_facts", sync_evaluate)

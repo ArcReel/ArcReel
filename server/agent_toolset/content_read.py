@@ -1,7 +1,6 @@
 """项目内容读取工具的声明。"""
 
-from server.agent_toolset.declaration import BLOCKED, READ_CHECK, Exempt, ToolDeclaration, ToolRisk
-from server.services.episodes.script_plan_tools import ScriptPlanContentRequest, get_script_plan_content
+from server.agent_toolset.declaration import READ_CHECK, Exempt, ToolDeclaration, ToolRisk
 from server.services.project.content_read import (
     EpisodeScriptRequest,
     ListProjectFilesRequest,
@@ -28,7 +27,7 @@ GET_PROJECT_CONTENT = ToolDeclaration(
 LIST_PROJECT_FILES = ToolDeclaration(
     name="list_project_files",
     risk=ToolRisk.READ_ONLY,
-    description="列出项目业务文本文件（project.json、source/、scripts/、drafts/episode_N/script_plan*）的路径、字节数、etag 与列表 revision；scope=source 时仅列源文。只读。",
+    description="列出项目业务文本文件（project.json、source/、scripts/）的路径、字节数、etag 与列表 revision；scope=source 时仅列源文。只读。",
     request_model=ListProjectFilesRequest,
     migration=_READ_ONLY_FILE,
     domain_key="project_files",
@@ -38,7 +37,7 @@ LIST_PROJECT_FILES = ToolDeclaration(
 READ_PROJECT_FILE = ToolDeclaration(
     name="read_project_file",
     risk=ToolRisk.READ_ONLY,
-    description="读取 list_project_files 范围内的项目业务文本文件（含 source/ 源文、project.json 等）及其 revision 与 etag。只读；编辑剧本/规划请用对应专用读工具获取签发 revision。",
+    description="读取 list_project_files 范围内的项目业务文本文件（含 source/ 源文、project.json 等）及其 revision 与 etag。只读；编辑剧本请用对应专用读工具获取签发 revision。",
     request_model=ProjectFileRequest,
     migration=_READ_ONLY_FILE,
     domain_key="project_file",
@@ -55,29 +54,17 @@ GET_EPISODE_SCRIPT = ToolDeclaration(
     handler=get_episode_script,
 )
 
-GET_SCRIPT_PLAN_CONTENT = ToolDeclaration(
-    name="get_script_plan_content",
-    risk=ToolRisk.READ_ONLY,
-    description="读取指定集未确认 script_plan 正文、canonical revision（供 patch_script_plan）、blocking_issues 与 soft_violations。",
-    request_model=ScriptPlanContentRequest,
-    migration=BLOCKED,
-    domain_key="script_plan_content",
-    handler=get_script_plan_content,
-)
-
 CONTENT_READ_TOOLS = (
     GET_PROJECT_CONTENT,
     LIST_PROJECT_FILES,
     READ_PROJECT_FILE,
     GET_EPISODE_SCRIPT,
-    GET_SCRIPT_PLAN_CONTENT,
 )
 
 __all__ = [
     "CONTENT_READ_TOOLS",
     "GET_EPISODE_SCRIPT",
     "GET_PROJECT_CONTENT",
-    "GET_SCRIPT_PLAN_CONTENT",
     "LIST_PROJECT_FILES",
     "READ_PROJECT_FILE",
 ]

@@ -129,7 +129,7 @@ class UploadSourceRequest(BaseModel):
         default="whole_source",
         description=(
             "whole_source：登记为整本源文的文件，接在文件清单末尾，供分集规划切分；"
-            "episode：登记为一集自带原文的集，接在播出顺序末尾，分配新集 ID，逐集直接做脚本规划"
+            "episode：登记为一集自带原文的集，接在播出顺序末尾，分配新集 ID"
         ),
     )
     source_kind: SourceKind | None = Field(

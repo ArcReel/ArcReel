@@ -48,7 +48,7 @@ from lib.project.project_migration_failure import (
 from lib.project.script_entry_cleanup import trash_entries
 from lib.script.item_ids import item_id_number
 from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_complete
-from lib.script.reference_video.draft_validation import is_verbatim_source_anchor
+from lib.script.reference_video.script_text import is_verbatim_source_anchor
 from lib.script.script_editor import ScriptEditError, new_item_id, patch_field, resolve_items
 from lib.script.script_models import PENDING_AUTHORING_FIELD
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS
@@ -162,7 +162,7 @@ class ScriptBatchEditProblem(BaseModel):
     unit_id: str | None
     locations: tuple[ScriptBatchEditLocation, ...] = ()
     reason: str
-    next_action: str
+    action: str
 
 
 class ScriptBatchEditResult(BaseModel):
@@ -283,7 +283,7 @@ class ScriptBatchEditor:
                 revision=command.expected_revision,
                 code=MIGRATION_FAILURE_CODE,
                 reason=verdict.reason,
-                next_action=RETRY_MIGRATION_ACTION,
+                action=RETRY_MIGRATION_ACTION,
             )
         expected_script_file = (
             self._pm.normalize_script_filename(command.expected_script_file)
@@ -358,7 +358,7 @@ class ScriptBatchEditor:
                             revision=before_revision,
                             code="revision_conflict",
                             reason="revision_mismatch",
-                            next_action="refresh_script",
+                            action="refresh_script",
                         )
                     )
 
@@ -371,7 +371,7 @@ class ScriptBatchEditor:
                             revision=before_revision,
                             code="schema_invalid",
                             reason="episode_binding_mismatch",
-                            next_action="refresh_script",
+                            action="refresh_script",
                             locations=(ScriptBatchEditLocation(path=("episode",)),),
                         )
                     )
@@ -390,7 +390,7 @@ class ScriptBatchEditor:
                             revision=before_revision,
                             code="schema_invalid",
                             reason="stored_schema_invalid",
-                            next_action="repair_script",
+                            action="repair_script",
                             locations=locations,
                         )
                     ) from exc
@@ -434,7 +434,7 @@ class ScriptBatchEditor:
                                 revision=before_revision,
                                 code="operation_invalid",
                                 reason="operation_invalid",
-                                next_action="fix_operation",
+                                action="fix_operation",
                                 operation_index=index,
                                 unit_id=_operation_id(operation),
                                 locations=(_operation_error_location(index, operation, exc),),
@@ -483,7 +483,7 @@ class ScriptBatchEditor:
                             revision=before_revision,
                             code="schema_invalid",
                             reason="candidate_schema_invalid",
-                            next_action="fix_operation" if operation_index is not None else "repair_script",
+                            action="fix_operation" if operation_index is not None else "repair_script",
                             operation_index=operation_index,
                             unit_id=item_id,
                             locations=(location,),
@@ -535,7 +535,7 @@ class ScriptBatchEditor:
                             revision=before_revision,
                             code="references_invalid",
                             reason="candidate_references_invalid",
-                            next_action="fix_operation" if operation_index is not None else "repair_script",
+                            action="fix_operation" if operation_index is not None else "repair_script",
                             operation_index=operation_index,
                             unit_id=item_id,
                             locations=(location,),
@@ -575,7 +575,7 @@ class ScriptBatchEditor:
                             revision=before_revision,
                             code="manifest_invalid",
                             reason="artifact_manifest_unavailable",
-                            next_action="retry",
+                            action="retry",
                         )
                     ) from exc
         except _AbortEdit as exc:
@@ -589,7 +589,7 @@ class ScriptBatchEditor:
                 revision=before_revision,
                 code="revision_conflict",
                 reason="script_binding_changed",
-                next_action="refresh_script",
+                action="refresh_script",
             )
         except ProjectMigrationError as exc:
             return self._failure(
@@ -598,7 +598,7 @@ class ScriptBatchEditor:
                 revision=before_revision,
                 code=MIGRATION_FAILURE_CODE,
                 reason=exc.violation,
-                next_action=RETRY_MIGRATION_ACTION,
+                action=RETRY_MIGRATION_ACTION,
             )
         except Exception:
             logger.exception("script batch edit commit failed")
@@ -608,7 +608,7 @@ class ScriptBatchEditor:
                 revision=before_revision,
                 code="commit_failed",
                 reason="durable_commit_failed",
-                next_action="retry",
+                action="retry",
             )
 
         revision = script_revision(candidate)
@@ -658,7 +658,7 @@ class ScriptBatchEditor:
         revision: str,
         code: str,
         reason: str,
-        next_action: str,
+        action: str,
         operation_index: int | None = None,
         unit_id: str | None = None,
         locations: tuple[ScriptBatchEditLocation, ...] = (),
@@ -677,7 +677,7 @@ class ScriptBatchEditor:
                     unit_id=unit_id,
                     locations=locations,
                     reason=reason,
-                    next_action=next_action,
+                    action=action,
                 ),
             ),
         )
@@ -929,7 +929,7 @@ def _source_text_problems(
                 unit_id=item_id,
                 locations=(ScriptBatchEditLocation(path=path),),
                 reason="source_text_not_verbatim",
-                next_action="fix_operation",
+                action="fix_operation",
             )
         )
     return tuple(problems)
@@ -994,7 +994,7 @@ def _new_speech_problems(
                     ScriptBatchEditLocation(path=location.path, line=location.line) for location in problem.locations
                 ),
                 reason=problem.reason.value,
-                next_action=problem.action.value,
+                action=problem.action.value,
             )
             for problem in actionable
         )

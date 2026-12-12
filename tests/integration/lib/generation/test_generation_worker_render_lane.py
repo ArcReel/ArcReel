@@ -46,7 +46,7 @@ async def test_render_lane_runs_one_task_at_a_time_without_blocking_text(file_db
     )
     text = await queue.enqueue_task(
         project_name=project_name,
-        task_type="text_episode_script",
+        task_type="text_episode_plan",
         media_type="text",
         resource_id="episode-1",
         provider_id="text",

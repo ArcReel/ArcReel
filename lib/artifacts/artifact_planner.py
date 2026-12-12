@@ -3,7 +3,7 @@
 import json
 from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from lib.artifacts.artifact_manifest import (
     ArtifactBasis,
@@ -52,7 +52,6 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
             script_records = control_file_names(self.project_dir / "scripts")
             self.load_episodes()
             self._plan_assets()
-            self._plan_script_plans()
             self._plan_structured_content()
             self._plan_grids()
             self._plan_storyboards()
@@ -108,12 +107,6 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
         kind = key.kind.value
         if kind == "asset-sheet":
             self._plan_asset_key(key)
-        elif kind == "episode-script-plan":
-            self.load_episode_bindings()
-            episode_number = cast(int, key.components[0])
-            binding = next((candidate for candidate in self.bindings if candidate.episode == episode_number), None)
-            if binding is not None:
-                self._plan_one_script_plan(binding)
         elif kind == "episode-script":
             self.load_episodes()
             self._plan_structured_content()

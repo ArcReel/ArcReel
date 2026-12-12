@@ -1,11 +1,10 @@
 """资产级联重命名端到端测试：真实 ProjectManager 走 扫描 → 校验 → 落盘 全路径。
 
-覆盖四类资产、各 content_mode 骨架的引用改写（引用数组 / speaker / mention）、script_plan 草稿、
+覆盖四类资产、各 content_mode 骨架的引用改写（引用数组 / speaker / mention）、
 关联文件与版本历史迁移、NFC/NFD 冲突拒绝与 dry-run 预览一致性，以及复用同一套扫描的删除前引用预览。speaker 与 mention 不在
 DataValidator 引用扫描范围内，须直接断言改写结果，不能只看校验无新增 error。
 """
 
-import json
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -18,25 +17,12 @@ from lib.artifacts.artifact_manifest import (
     ProjectArtifactManifestAdapter,
 )
 from lib.artifacts.version_manager import VersionManager
-from lib.episode.episode_paths import (
-    DRAMA_SCRIPT_PLAN_QUARANTINE_FILENAME,
-    NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME,
-    REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME,
-    REFERENCE_VIDEO_SCRIPT_PLAN_QUARANTINE_FILENAME,
-)
-from lib.infra.json_io import atomic_write_json
 from lib.project.asset_rename import (
     AssetRenameConflictError,
     AssetRenameFileCollisionError,
     AssetRenameHistoryCollisionError,
 )
 from lib.project.project_manager import ProjectManager
-from lib.script.formal_script import content_fingerprint
-from lib.script.script_plan_files import apply_confirmation, script_plan_path
-from lib.script.script_review import (
-    formal_script_plan_confirmed,
-    review_status,
-)
 from tests.asset_rename_scripts import ad_script, drama_script, make_reference_script, narration_script
 from tests.fakes import fail_project_json_write
 
@@ -58,30 +44,6 @@ def _project_dir(pm_with_assets: ProjectManager) -> Path:
 
 def _load_script(pm_with_assets: ProjectManager) -> dict[str, Any]:
     return pm_with_assets.load_script("demo", "episode_1.json")
-
-
-def _write_confirmed_plan(manager: ProjectManager, plan: dict[str, Any]) -> Path:
-    """写下第 1 集的正式脚本规划并确认它。"""
-    manager.save_script("demo", narration_script(), "episode_1.json")
-    path = script_plan_path(_project_dir(manager), manager.load_project("demo"), 1)
-    assert path is not None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(path, plan)
-    fingerprint = content_fingerprint(path)
-    assert fingerprint is not None
-
-    def confirm(project: dict[str, Any]) -> None:
-        apply_confirmation(project, 1, fingerprint, "2026-10-01T00:00:00+00:00")
-
-    manager.update_project("demo", confirm)
-    return path
-
-
-def _plan_review(manager: ProjectManager) -> tuple[str, bool]:
-    """第 1 集的内容确认状态，以及正式脚本规划是否因已确认而只读。"""
-    project = manager.load_project("demo")
-    project_dir = _project_dir(manager)
-    return review_status(project_dir, project, 1), formal_script_plan_confirmed(project_dir, project, 1)
 
 
 class TestRenameAssetCascade:
@@ -121,29 +83,6 @@ class TestRenameAssetCascade:
         assert _load_script(pm_with_assets)["segments"][0]["characters_in_segment"] == ["主角甲"]
         unit = pm_with_assets.load_script("demo", "episode_2.json")["video_units"][0]
         assert unit["text"] == "@[主角甲] 走进 @[场景A]"
-
-    def test_confirmed_episode_stays_confirmed_and_its_merge_target_follows(
-        self, pm_with_assets: ProjectManager
-    ) -> None:
-        """改名只换名字：已确认的集不退回待确认，规划里并入该资产的新增项随之改指新名。"""
-        path = _write_confirmed_plan(
-            pm_with_assets,
-            {
-                "segments": [{"segment_id": "E1S01", "characters_in_segment": ["角色A"], "scenes": [], "props": []}],
-                "new_assets": [
-                    {"type": "character", "name": "小A", "decision": "merge", "reason": "同一人", "target": "角色A"}
-                ],
-            },
-        )
-        assert _plan_review(pm_with_assets) == ("confirmed", True)
-
-        report = pm_with_assets.rename_asset("demo", "characters", "角色A", "主角甲")
-
-        assert _plan_review(pm_with_assets) == ("confirmed", True)
-        plan = json.loads(path.read_text(encoding="utf-8"))
-        assert plan["segments"][0]["characters_in_segment"] == ["主角甲"]
-        assert plan["new_assets"][0]["target"] == "主角甲"
-        assert report.references == 3
 
     def test_product_sequenced_files_and_paths(self, tmp_path: Path) -> None:
         pm_with_assets = ProjectManager(str(tmp_path))
@@ -325,80 +264,6 @@ class TestRenameAssetCascade:
         assert "角色A" in pm_with_assets.load_project("demo")["characters"]
         assert _load_script(pm_with_assets)["segments"][0]["characters_in_segment"] == ["角色A"]
 
-    def test_legacy_quarantine_drafts_are_not_scanned_or_modified(self, pm_with_assets: ProjectManager) -> None:
-        """废弃的 4 个 *.invalid.json 已从资产级联扫描清单剔除，改名不扫描、不改写也不删除它们。"""
-        draft_dir = _project_dir(pm_with_assets) / "drafts" / "episode_1"
-        draft_dir.mkdir(parents=True)
-        drafts = {
-            REFERENCE_VIDEO_SCRIPT_PLAN_QUARANTINE_FILENAME: {
-                "kind": "reference_video_script_plan",
-                "episode": 1,
-                "meta": {},
-                "violations": [],
-                "content": {"units": [{"duration_seconds": 8, "source_text": "原文", "text": "@[角色A] 在河边"}]},
-            },
-            REFERENCE_VIDEO_PROMPT_AUTHORING_QUARANTINE_FILENAME: {
-                "kind": "reference_video_prompt_authoring",
-                "episode": 1,
-                "meta": {},
-                "violations": [],
-                "content": {"title": "标题", "units": [{"text": "@[角色A] 抬头"}]},
-            },
-            DRAMA_SCRIPT_PLAN_QUARANTINE_FILENAME: {
-                "kind": "drama_script_plan",
-                "episode": 1,
-                "meta": {},
-                "violations": [],
-                "content": {
-                    "title": "标题",
-                    "scenes": [
-                        {
-                            "scene_id": "E1S01",
-                            "duration_seconds": 8,
-                            "segment_break": False,
-                            "characters_in_scene": ["角色A"],
-                            "scenes": [],
-                            "props": [],
-                            "scene_description": "河边",
-                            "utterances": [{"kind": "dialogue", "speaker": "角色A", "text": "我来了"}],
-                            "source_text": "原文",
-                        }
-                    ],
-                },
-            },
-            NARRATION_SCRIPT_PLAN_QUARANTINE_FILENAME: {
-                "kind": "narration_script_plan",
-                "episode": 1,
-                "meta": {},
-                "violations": [],
-                "content": {
-                    "segments": [
-                        {
-                            "segment_id": "E1S01",
-                            "novel_text": "原文",
-                            "duration_seconds": 8,
-                            "segment_break": False,
-                            "characters_in_segment": ["角色A"],
-                            "scenes": [],
-                            "props": [],
-                        }
-                    ]
-                },
-            },
-        }
-        before_bytes: dict[str, bytes] = {}
-        for filename, payload in drafts.items():
-            path = draft_dir / filename
-            atomic_write_json(path, payload)
-            before_bytes[filename] = path.read_bytes()
-
-        report = pm_with_assets.rename_asset("demo", "characters", "角色A", "主角甲")
-
-        assert report.references == 0
-        assert report.episodes == 0
-        for filename, raw in before_bytes.items():
-            assert (draft_dir / filename).read_bytes() == raw
-
     def test_history_under_new_name_rejected_atomically(self, pm_with_assets: ProjectManager) -> None:
         """删除资产只删资产桶 key、版本历史留存，改名过去会不可恢复地覆盖它——整体拒绝。"""
         project_dir = _project_dir(pm_with_assets)
@@ -501,9 +366,6 @@ class TestAssetDeletionPreview:
         reference_script = make_reference_script(3)
         reference_script["video_units"][0]["text"] = "@[角色A] 回头，@[角色A/劲装] 推门"
         pm_with_assets.save_script("demo", reference_script, "episode_3.json")
-        draft_path = _project_dir(pm_with_assets) / "drafts" / "episode_2" / "script_plan_reference_units.json"
-        draft_path.parent.mkdir(parents=True)
-        atomic_write_json(draft_path, {"units": [{"unit_id": "E2U1", "text": "@[角色A] 在河边"}]})
         project_dir = _project_dir(pm_with_assets)
         before = self._snapshot(project_dir)
 
@@ -514,7 +376,7 @@ class TestAssetDeletionPreview:
         assert all(Path(path).suffix == ".lock" and after[path] == b"" for path in added)
         assert {path: content for path, content in after.items() if path not in added} == before
         assert preview.name == "角色A"
-        assert [(item.episode, item.references) for item in preview.episodes] == [(1, 2), (2, 1), (3, 2)]
+        assert [(item.episode, item.references) for item in preview.episodes] == [(1, 2), (3, 2)]
         renamed = pm_with_assets.rename_asset("demo", "characters", "角色A", "主角甲", dry_run=True)
-        assert preview.references == renamed.references == 5
+        assert preview.references == renamed.references == 4
         assert self._snapshot(project_dir) == after

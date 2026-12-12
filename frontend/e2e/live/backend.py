@@ -10,10 +10,8 @@ import os
 import signal
 import socket
 import tempfile
-import threading
 import uuid
 import wave
-from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -45,10 +43,6 @@ def _tiny_png_bytes() -> bytes:
 class Release(BaseModel):
     task_ids: list[str]
     outcome: Literal["success", "failure"] = "success"
-
-
-class TextResponses(BaseModel):
-    responses: list[str]
 
 
 def main() -> None:
@@ -127,7 +121,7 @@ def _run_uvicorn_with_bound_socket(app: Any, port: int, port_file: str | None) -
 
 
 def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: str | None = None) -> None:
-    from fastapi import APIRouter, FastAPI, HTTPException
+    from fastapi import APIRouter, FastAPI
 
     from lib.config.env_keys import PROVIDER_SECRET_KEYS
 
@@ -157,8 +151,6 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
     from server.services.tasks.text_tasks import execute_queued_text_task
 
     releases: dict[str, asyncio.Future[str]] = {}
-    script_plan_register_gates: dict[str, tuple[threading.Event, threading.Event]] = {}
-    text_responses: deque[str] = deque()
     s3_objects: dict[tuple[str, str], tuple[bytes, str, str]] = {}
     png_bytes = _tiny_png_bytes()
     png_b64 = base64.b64encode(png_bytes).decode("ascii")
@@ -166,61 +158,6 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
 
     control = APIRouter(prefix="/__playwright", include_in_schema=False)
 
-    @control.post("/script-plan-register-gate/{project_name}")
-    async def arm_script_plan_register_gate(project_name: str) -> None:
-        previous = script_plan_register_gates.pop(project_name, None)
-        if previous is not None:
-            previous[1].set()
-        script_plan_register_gates[project_name] = (threading.Event(), threading.Event())
-
-    @control.post("/script-plan-register-gate/{project_name}/wait-entered")
-    async def wait_script_plan_register_gate(project_name: str) -> None:
-        gate = script_plan_register_gates.get(project_name)
-        if gate is None:
-            raise HTTPException(status_code=404, detail=f"No script_plan register gate armed for {project_name}")
-        entered, _release = gate
-        if not await asyncio.to_thread(entered.wait, 15.0):
-            raise HTTPException(
-                status_code=504, detail=f"Timed out waiting for script_plan register gate: {project_name}"
-            )
-
-    @control.post("/script-plan-register-gate/{project_name}/release")
-    async def release_script_plan_register_gate(project_name: str) -> None:
-        gate = script_plan_register_gates.pop(project_name, None)
-        if gate is not None:
-            gate[1].set()
-
-    @control.post("/text-responses/{project_name}")
-    async def queue_text_responses(project_name: str, request: TextResponses) -> None:
-        del project_name
-        text_responses.clear()
-        text_responses.extend(request.responses)
-
-    @control.post("/gemini/v1beta/models/{model_action:path}")
-    async def gemini_generate_content(model_action: str, payload: dict[str, Any]) -> Response:
-        if not model_action.endswith(":streamGenerateContent"):
-            raise HTTPException(status_code=404, detail=f"Unsupported Gemini action: {model_action}")
-        if not payload.get("contents"):
-            raise HTTPException(status_code=400, detail="Missing contents in Gemini request")
-        if not text_responses:
-            raise HTTPException(status_code=500, detail="No scripted Gemini text response queued")
-        frame = {
-            "candidates": [
-                {
-                    "content": {"role": "model", "parts": [{"text": text_responses.popleft()}]},
-                    "finishReason": "STOP",
-                }
-            ],
-            "usageMetadata": {
-                "promptTokenCount": 20,
-                "candidatesTokenCount": 10,
-                "totalTokenCount": 30,
-            },
-        }
-
-        return Response(f"data: {json.dumps(frame)}\n\n", media_type="text/event-stream")
-
-    # External model/media provider HTTP transport stub (OpenAI-compatible + declarative video/image).
     @control.get("/relay/v1/models")
     async def relay_list_models(request: Request) -> JSONResponse:
         auth = request.headers.get("authorization", "")
@@ -350,19 +287,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
     async def execute(task: dict[str, Any], *, claimed_provider_id: str) -> dict[str, Any]:
         del claimed_provider_id
         if str(task.get("task_type") or "").startswith("text_"):
-            gate = script_plan_register_gates.get(str(task.get("project_name") or ""))
-
-            def before_register() -> None:
-                if gate is None:
-                    return
-                entered, allow = gate
-                entered.set()
-                allow.wait(timeout=30.0)
-
-            return await execute_queued_text_task(
-                task,
-                before_script_plan_register=before_register if gate is not None else None,
-            )
+            return await execute_queued_text_task(task)
         task_id = task["task_id"]
         outcome = await release_signal(task_id)
         if outcome == "failure":
@@ -506,8 +431,6 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
             try:
                 yield
             finally:
-                for _entered, allow in script_plan_register_gates.values():
-                    allow.set()
                 for signal_future in releases.values():
                     if not signal_future.done():
                         signal_future.set_result("failure")

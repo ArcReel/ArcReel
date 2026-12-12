@@ -1,6 +1,6 @@
 """参考生视频单元的读侧能力：按可用参考图逐单元定桶，并给出所落桶的视频请求事实。
 
-单元列表、内容确认面板与 Agent 能力载荷都读本模块的结果；定桶判据与执行侧
+单元列表与 Agent 能力载荷都读本模块的结果；定桶判据与执行侧
 ``ReferenceUnitRequestProjector`` 同源（:func:`hydrate_unit_references` + 产物清单感知的
 资产可用性），界面因此不会按 r2v 取档而执行落 i2v。报价经 ``ReferenceUnitRequestProjector``
 走同一次水合；同档免费复用的视觉依据摘要、规划期时长闸门与新建单元的默认时长只需要定桶结论时读

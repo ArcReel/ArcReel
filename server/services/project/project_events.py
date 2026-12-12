@@ -4,10 +4,9 @@ Project data change detection and SSE fanout for workspace realtime updates.
 
 import asyncio
 import contextlib
-import hashlib
 import logging
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,12 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from lib import PROJECT_ROOT
 from lib.artifacts.artifact_manifest import (
     MANIFEST_FILENAME,
-    ArtifactKey,
-    ArtifactManifestEntry,
-    ArtifactManifestError,
-    ProjectArtifactManifestAdapter,
 )
-from lib.episode.episode_paths import AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES
 from lib.infra.content_digest import FileIdentity, file_identity, file_version
 from lib.infra.path_safety import try_safe_join
 from lib.project.asset_types import ASSET_SPECS
@@ -43,7 +37,6 @@ from server.services.project.project_state_projection import (
     build_snapshot,
     diff_snapshots,
     locate_items,
-    script_plan_state_key,
 )
 from server.services.sse_channel import IDLE, DropSubscriber, SseChannel, empty_stream
 
@@ -63,56 +56,6 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _episode_draft_dirs(project_path: Path) -> list[tuple[int, Path]]:
-    """``drafts/`` 下名为 ``episode_<数字>`` 的目录列表，路径沿用磁盘真实目录名。"""
-    drafts_root = project_path / "drafts"
-    dirs: list[tuple[int, Path]] = []
-    if not drafts_root.is_dir():
-        return dirs
-    for episode_dir in sorted(drafts_root.glob("episode_*")):
-        suffix = episode_dir.name.removeprefix("episode_")
-        if not suffix.isdigit() or not episode_dir.is_dir():
-            continue
-        dirs.append((int(suffix), episode_dir))
-    return dirs
-
-
-def _script_plan_paths(project_path: Path) -> list[tuple[str, Path]]:
-    """可能在场的正式脚本规划文件（状态键 → 路径）。"""
-    filenames = sorted(AGENT_PROTECTED_SCRIPT_PLAN_FILENAMES)
-    return [
-        (script_plan_state_key(episode, filename), episode_dir / filename)
-        for episode, episode_dir in _episode_draft_dirs(project_path)
-        for filename in filenames
-    ]
-
-
-def _read_script_plan_manifest_entries(project_path: Path) -> Mapping[ArtifactKey, ArtifactManifestEntry]:
-    try:
-        return ProjectArtifactManifestAdapter(project_path).snapshot_entries()
-    except ArtifactManifestError, OSError:
-        return {}
-
-
-def _read_script_plan_states(project_path: Path, paths: list[tuple[str, Path]]) -> dict[str, str]:
-    manifest_entries = _read_script_plan_manifest_entries(project_path)
-    states: dict[str, str] = {}
-    for key, path in paths:
-        try:
-            payload = path.read_bytes()
-        except FileNotFoundError:
-            continue
-        digest = hashlib.sha256(payload).hexdigest()
-        episode = int(key.partition(":")[0])
-        entry = manifest_entries.get(ArtifactKey.episode_script_plan(episode))
-        rel_path = path.relative_to(project_path).as_posix()
-        if entry is not None and entry.artifact_path == rel_path:
-            states[key] = f"{digest}:registered:{entry.basis_digest}"
-        else:
-            states[key] = digest
-    return states
-
-
 def read_project_state(pm: ProjectManager, project_name: str) -> ProjectState:
     """只读加载项目状态：不回写剧本迁移、不同步集索引，无法解析的剧本跳过。"""
     project_path = pm.get_project_path(project_name)
@@ -128,7 +71,6 @@ def read_project_state(pm: ProjectManager, project_name: str) -> ProjectState:
     return ProjectState(
         project=project,
         scripts=scripts,
-        script_plans=_read_script_plan_states(project_path, _script_plan_paths(project_path)),
     )
 
 
@@ -144,7 +86,7 @@ def _file_stat(path: Path) -> FileIdentity | None:
 
 def project_input_stamp(pm: ProjectManager, project_name: str) -> ProjectInputStamp:
     """:func:`read_project_state` 读取的全部输入文件的 stat 标识：``project.json``、产物清单、
-    ``scripts/*.json`` 与正式脚本规划。只做 stat，不读内容；项目目录不存在时抛 ``FileNotFoundError``。
+    ``scripts/*.json``。只做 stat，不读内容；项目目录不存在时抛 ``FileNotFoundError``。
 
     标识不变就说明输入没变，轮询据此跳过重新解析与重建。读盘入口新增输入文件时须同步纳入这里，
     否则那类变更不会被轮询发现。
@@ -157,7 +99,6 @@ def project_input_stamp(pm: ProjectManager, project_name: str) -> ProjectInputSt
     scripts_dir = project_path / "scripts"
     if scripts_dir.exists():
         candidates.extend((f"scripts/{path.name}", path) for path in sorted(scripts_dir.glob("*.json")))
-    candidates.extend((f"script_plans:{key}", path) for key, path in _script_plan_paths(project_path))
     stamp: list[tuple[str, FileIdentity]] = []
     for label, path in candidates:
         identity = _file_stat(path)

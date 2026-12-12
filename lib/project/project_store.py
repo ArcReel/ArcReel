@@ -563,7 +563,7 @@ class ProjectStore(AgentProfileSync):
 
         lock 文件命名为 `.{basename}.lock`（以 `.` 开头），位于该文件所在目录，
         与 `_project_lock` / `_script_lock` 同一约定，自动被目录 glob 过滤排除。
-        供同一份文件存在多个读-改-写入口（如 script_plan 草稿的迁移写回与正文保存）
+        供同一份文件存在多个读-改-写入口
         且需要相互串行化时使用——各入口对同一 real path 取本锁即可互斥，不必
         知道彼此的存在。
         """
@@ -884,7 +884,7 @@ class ProjectStore(AgentProfileSync):
         `default_duration` 与 `episode_target_duration`，且 episodes 恒为第 1 集单条。
 
         `episode_target_duration` 为单集目标时长（秒），取值区间见
-        `lib.episode.episode_target_duration`；软偏好，只注入脚本规划提示词与审核面板对比，不做阻断。
+        `lib.episode.episode_target_duration`；软偏好，用于折算分集目标体量，不做阻断。
 
         `narration` 是旁白交付配置字段（交付方式与可选的项目配音覆盖，见 `lib.speech.narration_config`）。
         """

@@ -18,10 +18,10 @@ from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.artifacts.visual_artifact_provenance import build_storyboard_video_artifact_visual_basis
 from lib.project.project_manager import ProjectManager
+from lib.project.project_summary import ProjectSummaryService
 from lib.speech.narration_delivery import build_narration_audio_basis_from_canonical_text
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
 from lib.speech.speech_composition import admit_script_unit
-from lib.workflow.workflow_state import WorkflowStateService
 from server.services.currency.artifact_version_restore import (
     get_typed_media_restore_target,
     restore_typed_media_version,
@@ -438,8 +438,9 @@ def test_restore_tts_raised_video_keeps_current_currency_and_original_paid_durat
     assert adapter.get_entry(key) == entry
     assert restored["restored_version"] == 1
     assert versions.get_versions("videos", "E1S1")["versions"][0]["execution_duration_seconds"] == 8
-    status = WorkflowStateService(manager).get_status(project_path.name, 1)
-    assert status.artifacts["videos"]["current_ids"] == ["E1S1"]
+    episode = ProjectSummaryService(manager).get_project_summary(project_path.name).episodes[0]
+    assert episode.videos.available == 1
+    assert episode.videos.stale == 0
 
 
 @pytest.mark.parametrize("invalid_duration", [True, "4", 0, 12, None])

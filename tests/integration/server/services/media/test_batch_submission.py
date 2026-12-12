@@ -12,8 +12,6 @@ from lib.generation.generation_queue import GenerationBatchNotFound, GenerationQ
 from lib.generation.generation_queue_client import TaskSpec, batch_enqueue_only
 from lib.generation.generation_result import GenerationResultBuilder, GenerationSelectionMode
 from lib.project.project_manager import ProjectManager
-from lib.workflow.workflow_plan import WorkflowPlanRequest, build_workflow_plan
-from lib.workflow.workflow_state import WorkflowStatus
 from server.services.media.batch_submission import (
     GenerationBatchToolRequest,
     cancel_generation_batch,
@@ -23,42 +21,9 @@ from server.services.media.batch_submission import (
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
 
 
-class _Planner:
-    async def get_plan(self, project_name: str, request: WorkflowPlanRequest):
-        assert project_name == "demo"
-        return build_workflow_plan(_status())
-
-
 class _Capabilities:
     async def video_capabilities_for_project(self, project: dict, *, generation_type=None) -> dict:
         return {"provider_id": "fake", "model": "video-1", "supported_durations": [4, 6]}
-
-
-def _status() -> WorkflowStatus:
-    return WorkflowStatus.model_validate(
-        {
-            "project_revision": "sha256-v1:project",
-            "project": {"content_mode": "ad", "generation_mode": "storyboard", "grid_storyboard": False},
-            "target": {
-                "episode": 1,
-                "script": "scripts/episode_1.json",
-                "script_filename": "episode_1.json",
-                "source": "source/episode_1.txt",
-            },
-            "content": None,
-            "blockers": [],
-            "gates": {"script_plan_review": {"state": "not_applicable"}},
-            "artifacts": {
-                "asset_sheets": {},
-                "script_plan": {"state": "not_applicable"},
-                "script": {"state": "missing"},
-                "storyboards": {"current_ids": [], "stale_ids": [], "missing_ids": []},
-                "videos": {"current_ids": [], "stale_ids": [], "missing_ids": []},
-                "audio": {"state": "not_applicable", "current_ids": [], "stale_ids": [], "missing_ids": []},
-            },
-            "next_action": {"type": "generate_script", "reason": "script missing"},
-        }
-    )
 
 
 async def _enqueue_without_wait(**kwargs):
@@ -74,9 +39,7 @@ async def test_repeated_host_submission_reuses_the_paid_task(
 ) -> None:
     queue = GenerationQueue(session_factory=session_factory)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-    services = Services(
-        projects=ProjectManager(tmp_path), workflow_planner=_Planner(), capabilities=_Capabilities(), queue=queue
-    )
+    services = Services(projects=ProjectManager(tmp_path), capabilities=_Capabilities(), queue=queue)
     spec = TaskSpec(
         task_type="storyboard",
         media_type="image",
@@ -110,9 +73,7 @@ async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(sess
         await session.commit()
     queue = GenerationQueue(session_factory=session_factory)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-    services = Services(
-        projects=ProjectManager(tmp_path), workflow_planner=_Planner(), capabilities=_Capabilities(), queue=queue
-    )
+    services = Services(projects=ProjectManager(tmp_path), capabilities=_Capabilities(), queue=queue)
     spec = TaskSpec(
         task_type="storyboard",
         media_type="image",
@@ -186,9 +147,7 @@ async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
         batch_id=historical_batch_id,
         batch_unit_id="E1S01" if cancel_state == "membership" else "old",
     )
-    services = Services(
-        projects=ProjectManager(tmp_path), workflow_planner=_Planner(), capabilities=_Capabilities(), queue=queue
-    )
+    services = Services(projects=ProjectManager(tmp_path), capabilities=_Capabilities(), queue=queue)
     spec = TaskSpec(
         task_type="storyboard",
         media_type="image",
@@ -245,7 +204,7 @@ def _batch_services(tmp_path: Path, queue: GenerationQueue) -> tuple[Services, P
     projects = ProjectManager(tmp_path / "projects")
     projects.create_project("demo")
     projects.create_project_metadata("demo")
-    services = Services(projects=projects, workflow_planner=_Planner(), capabilities=_Capabilities(), queue=queue)
+    services = Services(projects=projects, capabilities=_Capabilities(), queue=queue)
     return services, ProjectScope(project_name="demo", data_root=projects.data_root)
 
 

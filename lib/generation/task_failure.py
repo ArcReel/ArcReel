@@ -171,6 +171,7 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     "project_deleted_during_task": "task_fail_project_deleted_during_task",
     "restart_lost_image": "task_fail_restart_lost_image",
     "restart_lost_audio": "task_fail_restart_lost_audio",
+    "legacy_text_task_retired": "task_fail_legacy_text_task_retired",
     "restart_lost_text": "task_fail_restart_lost_text",
     "restart_lost_render": "task_fail_restart_lost_render",
     "restart_lost_no_job_id": "task_fail_restart_lost_no_job_id",

@@ -82,7 +82,7 @@ describe("api/errors position formatting without currentScripts", () => {
           position: 5,
           locations: [{ path: ["dialogue"], line: 0 }],
           reason: "混有旁白与对白",
-          next_action: "请拆分",
+          action: "请拆分",
         },
       ],
     });

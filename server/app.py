@@ -104,13 +104,9 @@ from server.routers.assets import (
     scenes,
 )
 from server.routers.episodes import (
-    ad_script,
     episode_management,
     episode_planning,
     episodes_view,
-    prompt_authoring,
-    script_plan,
-    script_review,
 )
 from server.routers.generation import (
     cost_estimation,
@@ -526,34 +522,10 @@ app.include_router(
     tags=["资产图"],
 )
 app.include_router(
-    script_review.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["内容确认"],
-)
-app.include_router(
-    prompt_authoring.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["提示词编写"],
-)
-app.include_router(
     episode_planning.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
     tags=["分集规划"],
-)
-app.include_router(
-    script_plan.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["脚本规划"],
-)
-app.include_router(
-    ad_script.router,
-    prefix="/api/v1",
-    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
-    tags=["广告/短片脚本"],
 )
 app.include_router(
     shot_uploads.router,

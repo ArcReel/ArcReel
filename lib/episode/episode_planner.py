@@ -8,8 +8,7 @@ plan() 从账本推导的规划起点（按源文位置排在最后的切出集�
 窗口内找不到剧情弧完整的切分点时，模型返回空列表，这一批以 :class:`NoCutPointError` 报错。
 
 写入阶段在同一把项目锁内完成：写账本 + 写本批新集的集文件（其他集的集文件不动）+ 清理余文文件 + 同步源文
-快照。重新规划的候选由 :meth:`EpisodePlanner.plan_candidate` 逐窗生成，写进候选而不写账本（见
-:mod:`lib.episode.episode_replan`）。窗口固定取
+快照。窗口固定取
 :data:`PLANNING_WINDOW_CHARS`，每批集数由文本模型实际生效的输出上限推导（见 :func:`episodes_per_batch`），
 二者都不是创作者参数，项目设置不能覆盖。新提交的集 ID 若在磁盘上已有下游产物
 （历史残留），标 stale 而非直接覆盖状态，产物不删除。
@@ -49,13 +48,6 @@ from lib.episode.episode_ledger import (
     parse_source_range,
 )
 from lib.episode.episode_paths import episode_script_relpath, episode_source_path
-from lib.episode.episode_replan import (
-    ReplanError,
-    candidate_cursor,
-    candidate_episodes,
-    candidate_start,
-    replan_candidate,
-)
 from lib.episode.episode_sources import (
     SOURCE_ORIGIN_FIELD,
     EpisodeFileArchives,
@@ -80,7 +72,6 @@ from lib.infra.text_utils import strip_json_code_fences
 from lib.project.project_manager import ProjectManager
 from lib.project.source_language import project_source_language
 from lib.prompts.prompt_templates.builtin import builtin_templates
-from lib.script import script_plan_files
 
 EPISODE_PLANNING_SLOT = "episode-planning"
 EPISODE_PLANNING_NEXT_SLOT = "episode-planning-next"
@@ -425,23 +416,6 @@ def _ledger_entry_from_draft(
     return entry
 
 
-def _candidate_entry_from_draft(
-    draft_ep: NarrationEpisodeDraft, *, source_rel: str, start: int, end: int
-) -> dict[str, Any]:
-    """把单集草稿物化为候选集：与账本条目同样的标题、钩子、原文范围与分集大纲，集 ID 留到采纳时分配。"""
-    entry: dict[str, Any] = {
-        "title": draft_ep.title,
-        "hook": draft_ep.hook,
-        "source_range": {"source_file": source_rel, "start": start, "end": end},
-    }
-    if isinstance(draft_ep, DramaEpisodeDraft):
-        entry["outline"] = {
-            "story_beats": list(draft_ep.story_beats),
-            "next_episode_teaser": draft_ep.next_episode_teaser,
-        }
-    return entry
-
-
 _REPLAN_FROM_FIRST = "在「分集」视图选中第一个切出集，选「从这一集开始重新规划」；或由 Agent 调用 reset_episode_planning（不带 episode_id）"
 
 
@@ -518,7 +492,7 @@ class EpisodePlanner:
         非空则原样注入规划 prompt 的中性「附加指令」分节，遵循强度由附加指令正文自行表达。规划按窗口
         分多批、附加指令不持久化，调用方须在每批 plan 调用都重复带上。
 
-        新提交的集号若在磁盘上已有下游产物（剧本/script_plan/媒体，见
+        新提交的集号若在磁盘上已有下游产物（剧本/媒体，见
         :func:`lib.episode.episode_ledger.has_downstream_products`），说明该集实际已被消费过
         （典型场景：先 ``reset_episode_planning`` 部分重置到更早集号、再带新 ``instructions``
         重新规划，新布局与原消费范围重叠）；这类集提交时直接标 ``stale``（产物不删除），
@@ -641,7 +615,7 @@ class EpisodePlanner:
                     draft_ep, num=num, source_rel=source_rel, start=prev, end=abs_end, status="planned"
                 )
                 if has_downstream_products(self.project_path, num, entry):
-                    script_plan_files.mark_ledger_stale(self.project_path, p, entry, num)
+                    entry["ledger_status"] = "stale"
                     committed["stale"].append(num)
                 new_entries.append(entry)
                 segment = text[prev:abs_end]
@@ -688,124 +662,6 @@ class EpisodePlanner:
             total_planned=_count_planned_episodes(final_project),
             ledger_stats=await asyncio.to_thread(self._compute_ledger_stats, final_project) if exhausted else None,
         )
-
-    async def plan_candidate(
-        self,
-        candidate_id: str,
-        instructions: str | None = None,
-        *,
-        on_more_to_plan: Callable[[], Awaitable[None]] | None = None,
-    ) -> CandidatePlanResult:
-        """为重新规划的候选生成下一批集：从候选的结尾取窗口，产出的集追加到候选，分集账本不动。
-
-        候选见 :mod:`lib.episode.episode_replan`。候选不在了（已放弃或已采纳）、被并发追加过，或整本源文在
-        候选生成后有改动时拒绝。账本里旧拆分流程的存量集与已记录的源文指纹不挡候选生成：这两种情况下候选从
-        整本源文开头起。``on_more_to_plan`` 与 :meth:`plan` 同义；候选已覆盖到整本源文结尾时标记候选完成。
-        """
-        planning_instructions = (instructions or "").strip() or None
-
-        def snapshot() -> tuple[dict, dict[str, Any], list[SourceDoc], dict[str, str]]:
-            project = self.pm.load_project(self.project_name)
-            candidate = _require_candidate(project, candidate_id)
-            sources = discover_sources(self.project_path, project)
-            _check_candidate_sources(candidate, sources)
-            return project, candidate, sources, compute_source_fingerprints(sources)
-
-        project, candidate, sources, fingerprints = await asyncio.to_thread(snapshot)
-        cursor = _candidate_cursor(candidate)
-        source_order = [doc.rel_path for doc in sources]
-        source_rel, start = cursor
-        if source_rel not in source_order:
-            raise EpisodePlanningError(f"整本源文里没有这个可读的文件：{source_rel}")
-        text = sources[source_order.index(source_rel)].text
-        while not text[start:].strip():
-            next_rel = _next_source_rel(source_order, source_rel)
-            if next_rel is None:
-                total = await self._commit_candidate(
-                    candidate_id, cursor, entries=[], complete=True, fingerprints=fingerprints
-                )
-                return CandidatePlanResult(episodes=[], source_exhausted=True, total=total)
-            source_rel, start = next_rel, 0
-            text = sources[source_order.index(source_rel)].text
-        language = project_source_language(project)
-        later_units = (
-            sum(count_reading_units(doc.text, language) for doc in sources[source_order.index(source_rel) + 1 :])
-            if planning_instructions
-            else 0
-        )
-        before = _candidate_context_before(project, sources, candidate)
-        drafted = candidate_episodes(candidate)
-        numbered = [
-            {"episode": index, "title": entry.get("title"), "hook": entry.get("hook")}
-            for index, entry in enumerate([*before, *drafted], start=1)
-        ]
-        sources = []
-
-        window = _Window(
-            source_rel=source_rel,
-            text=text,
-            start=start,
-            limit=len(text),
-            reaches_end=_next_source_rel(source_order, source_rel) is None,
-        )
-        drafts, ends = await self._draft_window(
-            project,
-            window,
-            context_entries=numbered[-_CONTEXT_EPISODES_LIMIT:],
-            instructions=planning_instructions,
-            planned_count=len(numbered),
-            later_units=later_units,
-            on_more_to_plan=on_more_to_plan,
-        )
-        entries: list[dict[str, Any]] = []
-        summaries: list[CandidateEpisodeSummary] = []
-        prev = start
-        for draft_ep, rel_end in zip(drafts, ends, strict=True):
-            abs_end = start + rel_end
-            entries.append(_candidate_entry_from_draft(draft_ep, source_rel=source_rel, start=prev, end=abs_end))
-            segment = text[prev:abs_end]
-            first_sentence, last_sentence = edge_sentences(segment)
-            summaries.append(
-                CandidateEpisodeSummary(
-                    title=draft_ep.title,
-                    hook=draft_ep.hook,
-                    reading_units=count_reading_units(segment, language),
-                    first_sentence=first_sentence,
-                    last_sentence=last_sentence,
-                )
-            )
-            prev = abs_end
-        exhausted = window.is_final(self.window_chars) and not text[prev:].strip() and window.reaches_end
-        total = await self._commit_candidate(
-            candidate_id, cursor, entries=entries, complete=exhausted, fingerprints=fingerprints
-        )
-        return CandidatePlanResult(episodes=summaries, source_exhausted=exhausted, total=total)
-
-    async def _commit_candidate(
-        self,
-        candidate_id: str,
-        cursor: tuple[str, int],
-        *,
-        entries: list[dict[str, Any]],
-        complete: bool,
-        fingerprints: Mapping[str, str],
-    ) -> int:
-        """在项目锁内把本批追加到候选，返回候选的集数。"""
-        committed: dict[str, int] = {}
-
-        def _commit(p: dict) -> None:
-            locked = _require_candidate(p, candidate_id)
-            if _candidate_cursor(locked) != cursor:
-                raise PlanningConflictError("新的分集方案在生成期间被并发追加，本批结果作废")
-            current = compute_source_fingerprints(discover_sources(self.project_path, p))
-            if locked.get("source_fingerprints") != current or current != dict(fingerprints):
-                raise _candidate_source_changed_error()
-            locked["episodes"] = [*candidate_episodes(locked), *entries]
-            locked["complete"] = complete
-            committed["total"] = len(locked["episodes"])
-
-        await self._update_project(_commit)
-        return committed["total"]
 
     async def _draft_window(
         self,
@@ -1174,52 +1030,6 @@ def _gap_context_entries(
         if isinstance(entry, dict)
     }
     return [by_id[p.episode] for p in before[-_CONTEXT_EPISODES_LIMIT:] if p.episode in by_id]
-
-
-def _candidate_source_changed_error() -> EpisodePlanningError:
-    return EpisodePlanningError("整本源文在生成新的分集方案后有改动，这份方案已过时；请放弃后重新规划")
-
-
-def _require_candidate(project: Mapping[str, Any], candidate_id: str) -> dict[str, Any]:
-    candidate = replan_candidate(project)
-    if candidate is None or candidate.get("id") != candidate_id:
-        raise PlanningConflictError("这份新的分集方案已经被采纳或放弃，本批结果作废")
-    return candidate
-
-
-def _candidate_cursor(candidate: Mapping[str, Any]) -> tuple[str, int]:
-    try:
-        return candidate_cursor(candidate)
-    except ReplanError as exc:
-        raise EpisodePlanningError(str(exc)) from exc
-
-
-def _check_candidate_sources(candidate: Mapping[str, Any], sources: list[SourceDoc]) -> None:
-    if candidate.get("source_fingerprints") != compute_source_fingerprints(sources):
-        raise _candidate_source_changed_error()
-
-
-def _candidate_context_before(
-    project: Mapping[str, Any], sources: list[SourceDoc], candidate: Mapping[str, Any]
-) -> list[Mapping[str, Any]]:
-    """候选起点之前的切出集，按源文位置；从整本源文开头重新规划时为空。"""
-    if candidate.get("from_beginning"):
-        return []
-    try:
-        source_file, offset = candidate_start(candidate)
-    except ReplanError as exc:
-        raise EpisodePlanningError(str(exc)) from exc
-    index = next((i for i, doc in enumerate(sources) if doc.rel_path == source_file), None)
-    if index is None:
-        return []
-    placements = cut_episode_placements(project, sources)
-    before = sorted((p for p in placements.values() if p.position < (index, offset)), key=lambda p: p.position)
-    by_id = {
-        parse_episode_num(entry.get("episode")): entry
-        for entry in project.get("episodes") or []
-        if isinstance(entry, dict)
-    }
-    return [by_id[p.episode] for p in before if p.episode in by_id]
 
 
 def _count_planned_episodes(project: Mapping[str, Any]) -> int:
