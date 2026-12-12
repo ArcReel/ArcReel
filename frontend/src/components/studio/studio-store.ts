@@ -29,6 +29,9 @@ interface StudioShellState {
   returnStack: StudioReturnPoint[];
   /** 最近一次停留的工作台地址；项目设置的「返回工作台」回到这里。 */
   lastWorkbenchHref: string | null;
+  /** 仅显式查看镜头时登记，卡片就绪或离开目标地址时清除。 */
+  pendingShotHref: string | null;
+  setPendingShotHref: (href: string | null) => void;
   pendingScroll: StudioReturnPoint["scroll"];
   setSidebarPreference: (preference: StudioSidebarPreference) => void;
   setSessionsCollapsed: (collapsed: boolean) => void;
@@ -67,6 +70,8 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
   viewState: {},
   returnStack: [],
   lastWorkbenchHref: null,
+  pendingShotHref: null,
+  setPendingShotHref: (pendingShotHref) => set({ pendingShotHref }),
   pendingScroll: {},
   setSidebarPreference: (preference) => {
     localStorage.setItem(SIDEBAR_KEY, preference);
@@ -86,6 +91,7 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
       viewState: {},
       returnStack: [],
       lastWorkbenchHref: null,
+      pendingShotHref: null,
       pendingScroll: {},
       inspectorDrawerOpen: false,
     });
@@ -100,7 +106,7 @@ export const useStudioStore = create<StudioShellState>((set, get) => ({
     const stack = get().returnStack;
     const point = stack.at(-1) ?? null;
     if (!point) return null;
-    set({ returnStack: stack.slice(0, -1), viewState: point.viewState, pendingScroll: point.scroll });
+    set({ returnStack: stack.slice(0, -1), viewState: point.viewState, pendingScroll: point.scroll, pendingShotHref: null });
     return point;
   },
   clearReturnPoints: () => set({ returnStack: [] }),

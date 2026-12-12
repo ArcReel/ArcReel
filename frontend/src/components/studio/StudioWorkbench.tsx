@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
 import { API } from "@/api";
 import { NotFoundPage } from "@/components/pages/NotFoundPage";
@@ -108,11 +108,19 @@ function StudioProject({
       : null;
 
   const returnStack = useStudioStore((s) => s.returnStack);
+  useLayoutEffect(() => {
+    const store = useStudioStore.getState();
+    if (store.pendingShotHref && store.pendingShotHref !== href) store.setPendingShotHref(null);
+  }, [href]);
+
   const openFocus = useCallback(
     (target: FocusTarget) => {
       const next = resolveStudioFocus(target, location, firstEpisode);
-      if (buildStudioPath(next) === href) return;
-      useStudioStore.getState().pushReturnPoint(href);
+      const nextHref = buildStudioPath(next);
+      const store = useStudioStore.getState();
+      store.setPendingShotHref(target.kind === "shot" ? nextHref : null);
+      if (nextHref === href) return;
+      store.pushReturnPoint(href);
       go(next);
     },
     [firstEpisode, go, href, location],

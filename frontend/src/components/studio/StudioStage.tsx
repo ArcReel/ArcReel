@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { cn } from "cn";
@@ -7,7 +7,7 @@ import { normalizeScriptFile, shouldLoadEpisodeScript, useProjectsStore } from "
 import { listEpisodeItems } from "@/utils/episode-item";
 import { splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "./studio-context";
-import { STUDIO_ASSET_TYPES, type StudioStage } from "./studio-location";
+import { buildStudioPath, STUDIO_ASSET_TYPES, type StudioStage } from "./studio-location";
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
 import { StudioTopBar } from "./StudioTopBar";
 
@@ -223,6 +223,13 @@ function ShotsStage() {
   const { status, shots } = useEpisodeShots();
   const scrollRef = useStudioScrollMemory<HTMLDivElement>(shots.length ? `shots.list:${location.episode}` : null);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
+  const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
+  const revealShot = useCallback((button: HTMLButtonElement | null) => {
+    const store = useStudioStore.getState();
+    if (!button || store.pendingShotHref !== buildStudioPath(location)) return;
+    store.setPendingShotHref(null);
+    button.scrollIntoView({ block: "nearest" });
+  }, [location]);
   return (
     <>
       <StageHeader title={t("studio_stage_shots")}>
@@ -234,6 +241,7 @@ function ShotsStage() {
             {shots.map((shot) => (
               <li key={shot.id}>
                 <button
+                  ref={pendingShotHref && shot.id === selected ? revealShot : undefined}
                   type="button"
                   aria-pressed={shot.id === selected}
                   onClick={() => go({ ...location, selection: { kind: "shot", shot_id: shot.id } })}
