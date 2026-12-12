@@ -17,8 +17,8 @@ from typing import Any
 
 from lib.episode.episode_ids import item_id_episode, item_id_within_episode
 from lib.infra.content_digest import canonical_json_digest
-from lib.project.asset_derivatives import derivative_artifact_id, derivative_table
-from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, AssetSpec
+from lib.project.asset_changes import asset_body, asset_derivatives, diff_asset_entries
+from lib.project.asset_types import ASSET_SPECS, AssetSpec
 from lib.project.project_change_hints import build_change_label, changed_fields
 from lib.project.project_manager import ProjectManager
 from lib.script.script_models import get_generated_assets
@@ -115,20 +115,19 @@ def diff_snapshots(previous: ProjectSnapshot, current: ProjectSnapshot) -> list[
     changes: list[dict[str, Any]] = []
     for spec in ASSET_SPECS.values():
         changes.extend(
-            _diff_assets(
+            diff_asset_entries(
                 before["assets"].get(spec.asset_type, {}),
                 after["assets"].get(spec.asset_type, {}),
                 asset_type=spec.asset_type,
-                label_key=f"named_entity_{spec.asset_type}",
             )
         )
         if spec.supports_derivatives:
             changes.extend(
-                _diff_assets(
+                diff_asset_entries(
                     before["derivatives"].get(spec.asset_type, {}),
                     after["derivatives"].get(spec.asset_type, {}),
                     asset_type=spec.asset_type,
-                    label_key=f"named_entity_{spec.asset_type}_derivative",
+                    derivative=True,
                 )
             )
     if before["settings"] != after["settings"]:
@@ -162,10 +161,7 @@ def _bucket_entries(project: Mapping[str, Any], spec: AssetSpec) -> list[tuple[s
 
 def _asset_entries(project: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {
-        spec.asset_type: {
-            name: {key: value for key, value in entry.items() if key != DERIVATIVES_FIELD}
-            for name, entry in _bucket_entries(project, spec)
-        }
+        spec.asset_type: {name: asset_body(entry) for name, entry in _bucket_entries(project, spec)}
         for spec in ASSET_SPECS.values()
     }
 
@@ -173,9 +169,9 @@ def _asset_entries(project: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 def _derivative_entries(project: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {
         spec.asset_type: {
-            derivative_artifact_id(owner, name): derivative
+            key: derivative
             for owner, entry in _bucket_entries(project, spec)
-            for name, derivative in sorted(derivative_table(entry).items())
+            for key, derivative in asset_derivatives(owner, entry).items()
         }
         for spec in ASSET_SPECS.values()
         if spec.supports_derivatives
@@ -217,37 +213,6 @@ def _script_projection(script: Mapping[str, Any]) -> dict[str, Any]:
         "items": items,
         "positions": positions,
     }
-
-
-def _diff_assets(
-    previous: Mapping[str, Any],
-    current: Mapping[str, Any],
-    *,
-    asset_type: str,
-    label_key: str,
-) -> list[dict[str, Any]]:
-    changes = [
-        _change(asset_type, "created", name, label_key, {"id": name}, important=True)
-        for name in sorted(current.keys() - previous.keys())
-    ]
-    changes.extend(
-        _change(asset_type, "deleted", name, label_key, {"id": name}, important=False)
-        for name in sorted(previous.keys() - current.keys())
-    )
-    changes.extend(
-        _change(
-            asset_type,
-            "updated",
-            name,
-            label_key,
-            {"id": name},
-            important=True,
-            fields=changed_fields(previous[name], current[name]),
-        )
-        for name in sorted(previous.keys() & current.keys())
-        if previous[name] != current[name]
-    )
-    return changes
 
 
 def _episode_change(action: str, episode: int, *, script_file: object, important: bool) -> dict[str, Any]:

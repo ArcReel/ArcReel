@@ -12,12 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.infra.path_safety import safe_join
 from lib.infra.project_write_journal import track_write
 from lib.infra.schema_guards import is_shape
 from lib.infra.validation_messages import ValidationResult, default_translate
+from lib.project.asset_changes import asset_body, asset_derivatives, diff_asset_entries
 from lib.project.asset_rename import (
     AssetDeletionPreview,
     AssetEpisodeReferences,
@@ -50,7 +51,7 @@ from lib.project.asset_types import (
     resolve_asset_type,
     validate_asset_name,
 )
-from lib.project.project_change_hints import emit_project_change_hint
+from lib.project.project_change_hints import emit_project_change_batch, emit_project_change_hint
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.script_store import ProjectScriptStore
 from lib.references.reference_catalog import derivative_reference
@@ -154,6 +155,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         sheet_path_changed = False
         removed_originals: list[str] = []
         result: dict[str, Any] = {}
+        changes: list[dict[str, Any]] = []
 
         def _mutate(project: dict) -> None:
             nonlocal canonical_name, sheet_path_changed
@@ -174,6 +176,18 @@ class ProjectAssetOperations(ProjectScriptStore):
                 project_dir, spec, canonical_name, before_snapshot, entry
             )
             result.update(entry)
+            changes.extend(
+                diff_asset_entries({key: asset_body(before_snapshot)}, {key: asset_body(entry)}, asset_type=asset_type)
+            )
+            if spec.supports_derivatives:
+                changes.extend(
+                    diff_asset_entries(
+                        asset_derivatives(key, before_snapshot),
+                        asset_derivatives(key, entry),
+                        asset_type=asset_type,
+                        derivative=True,
+                    )
+                )
 
         def _reconcile_claim(_project_file: Path) -> None:
             if not sheet_path_changed:
@@ -191,7 +205,10 @@ class ProjectAssetOperations(ProjectScriptStore):
                 if on_commit is not None:
                     on_commit(project_file)
 
-        self.update_project(project_name, _mutate, on_commit=_commit, formal_paths=formal_paths)
+        # 内层事务成功后才发布。外层只持锁，让扫描读到新盘面时，显式批次已经投递。
+        with project_metadata_lock(project_dir, journal=False):
+            self.update_project(project_name, _mutate, on_commit=_commit, formal_paths=formal_paths)
+            emit_project_change_batch(project_name, changes)
         return result
 
     def _add_asset(self, asset_type: str, project_name: str, name: str, entry: dict) -> bool:
