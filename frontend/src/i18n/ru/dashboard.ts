@@ -3032,6 +3032,7 @@ export default {
   'migration_adjustment_episode_source_alias_preserved': 'Исходный текст со старым именем {{file}} для {{episode}} больше не активен и сохранён как резервная копия.',
   'migration_adjustment_episode_source_alias_preserved_unassigned': 'Непривязанный исходный файл со старым именем {{file}} больше не активен и сохранён как резервная копия.',
   'migration_adjustment_history_conflict_preserved': 'Сохранена копия конфликтующей истории версий.',
+  'migration_adjustment_script_plan_discarded': 'Неподтверждённый черновик плана сценария {{file}} ({{episode}}) удалён.',
   'migration_adjustment_retired_draft_trashed': 'Старый черновик {{file}} ({{episode}}) перемещён в корзину проекта. Его можно восстановить в течение 30 дней.',
   'migration_adjustment_draft_name_conflict_resolved': 'У {{episode}} было две копии черновика плана сценария — под старым и новым названием. Новая копия сохранена, старая сохранена как резервная.',
   'migration_adjustment_duplicate_episode_entry_removed': '{{episode}} была указана в списке серий дважды. Дублирующая запись удалена; её сценарий {{file}} остаётся на месте.',

@@ -215,7 +215,7 @@ def test_v040_project_dir_startup_load_and_idempotent_migration(tmp_path: Path) 
 
     first = run_project_migrations(projects_dir)
     assert first.failed == []
-    assert "golden-v040" in (first.migrated + first.skipped)
+    assert first.migrated == ["golden-v040"]
     _assert_complete_project_state(project_dir, expected_media, expected_versions)
 
     before_jsons = {p.relative_to(project_dir): p.read_bytes() for p in project_dir.rglob("*.json")}
@@ -255,6 +255,7 @@ def test_v040_trash_snapshot_restores_deleted_asset_and_episode(tmp_path: Path) 
     assert "Chen" not in before_project["characters"]
     assert [ep["episode"] for ep in before_project["episodes"]] == [1]
 
+    assert run_project_migrations(project_dir.parent).migrated == ["golden-v040"]
     records = project_trash.list_records(project_dir)
     by_kind = {str(record.object.get("kind")): record for record in records}
     assert set(by_kind) == {"asset", "episode"}

@@ -3149,6 +3149,7 @@ export default {
   'migration_adjustment_episode_source_alias_preserved': 'Văn bản gốc mang tên cũ {{file}} của {{episode}} không còn là tệp hoạt động và đã được giữ làm bản sao lưu.',
   'migration_adjustment_episode_source_alias_preserved_unassigned': 'Tệp văn bản gốc mang tên cũ chưa gắn với tập nào {{file}} không còn hoạt động và đã được giữ làm bản sao lưu.',
   'migration_adjustment_history_conflict_preserved': 'Đã giữ lại bản sao lịch sử phiên bản bị xung đột.',
+  'migration_adjustment_script_plan_discarded': 'Bản nháp kế hoạch kịch bản chưa xác nhận {{file}} của {{episode}} đã bị loại bỏ.',
   'migration_adjustment_retired_draft_trashed': 'Bản nháp cũ {{file}} của {{episode}} đã được chuyển vào thùng rác dự án. Bạn có thể khôi phục trong vòng 30 ngày.',
   'migration_adjustment_draft_name_conflict_resolved': '{{episode}} có hai bản nháp kế hoạch kịch bản dưới tên cũ và tên mới. Giữ bản mới, bản cũ được lưu làm bản sao lưu.',
   'migration_adjustment_duplicate_episode_entry_removed': '{{episode}} được ghi hai lần trong danh sách tập. Mục trùng đã được bỏ; kịch bản {{file}} của mục đó vẫn ở nguyên chỗ.',

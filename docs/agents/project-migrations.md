@@ -10,7 +10,13 @@
   - ZIP 归档导入（[project_archive.py](../../server/services/project/project_archive.py)）在解包到临时目录前即校验归档内存在唯一常规 `project.json` 对象及其 `schema_version`，低于 22 时返回本地化 400 错误（`arch_project_schema_too_old`），引导用户先通过 `v0.40.0` 升级后再导入 `1.0.0`。
 - 逻辑 `versions/versions.json` → `versions/history.sqlite3` 的运行期激活不属于历史迁移：启动扫描与回收站恢复通过 [history_activation.py](../../lib/project/history_activation.py)（`activate_current_history`、`current_history_needs_activation`，以及承接 `v0.40.0` 遗留 `.history-v20.pending.json` 收尾的 `finish_history_upgrade`）完成激活；ZIP 归档导入则在暂存区内通过 `SQLiteHistory.create(SQLiteHistory.read_exchange(...))` 直接重建 `versions/history.sqlite3`。
 
-## 新增迁移步（`v22 → v23` 及以后）
+## 扩展 1.0 的单跳迁移
+
+[唯一的 v22 → v23 迁移](../../lib/project/project_migrations/v22_to_v23.py)按提示词、本集原文、广告、宫格、剪辑时间线的顺序执行，最后清理规划。各领域在对应的 `prepare_*` 中读取 `upgrade.original` 和 `upgrade.root` 下的 v22 原件，返回无参数的写入函数。所有领域取证完毕后才执行写入函数。没有需要转换的内容时返回 `None`。
+
+写入函数修改 `upgrade.project`，将调整和跳过条目分别追加到 `upgrade.adjusted` 和 `upgrade.skipped`。领域文件用 `atomic_write_json` 或 `atomic_write_bytes` 写入，移动或删除前用 `track_write` 登记涉及的路径。runner 在项目写入日志保护下合并报告并提交版本。不要在领域代码里改写 `project.json`、提交报告或增加注册项。新增样本见[单跳升级样本](../../tests/fixtures/released_archives/README.md#单跳升级样本)。
+
+## 新增发行版迁移步
 
 1. 核对当前 `CURRENT_PROJECT_SCHEMA_VERSION` 与最近 `v*` 发版 tag 中的值。每个发行版最多新增一步迁移，已有未发版的迁移步时合并进去，并在 [runner.py](../../lib/project/project_migrations/runner.py) 的 `MIGRATORS` 字典按起点版本登记。
 2. 版本化备份统一使用 [backups.py](../../lib/project/project_migrations/backups.py)，跨目录暂存交换使用 [staged_swap.py](../../lib/project/project_migrations/staged_swap.py)。存在内容冲突时，以保留副本保存被替下的文件，并把路径写入迁移报告。
@@ -23,5 +29,5 @@
 - 保持媒体归属和字节。可读字段迁移后仍指向同一内容，悬空字段继续保持不可读；原地迁移与 ZIP 导入不得静默丢弃历史版本或覆盖用户文件。
 - 首次激活走 [activate_artifact_target_state](../../lib/artifacts/artifact_activation.py) 的只读预检，随后落盘。修改依据输入时分别规划改前和改后的目标态，只改写原先时新且登记有变化的条目。规划放宽时，只补录改前没有目标、改后有目标且清单中没有登记的条目。相关决策见 [ADR 0012](../adr/0012-artifact-selection-and-currency.md)、[ADR 0025](../adr/0025-project-upgrade-boundary.md)。
 - 生成输入缺口仅拦截生成。产物依据仍基于可用输入构造，缺失部分标为 `absent`，输入完整时保留原摘要。
-- 迁移报告的「已调整」收规整记录与保留副本，「未能带入」收标注 `unreadable` 或 `legacy_audio_basis` 的跳过。原因记录通过 `ArtifactBackfillOutcome` 返回给 runner。报告未完成时在重试中继续补齐，完成后才对用户可见。实现与类型见[迁移报告](../../lib/project/project_migration_report.py)。
+- 迁移报告的「已调整」收规整记录与保留副本，「未能带入」收标注 `unreadable` 或 `legacy_audio_basis` 的跳过。报告未完成时在重试中继续补齐，完成后才对用户可见。实现与类型见[迁移报告](../../lib/project/project_migration_report.py)。
 - 保持项目的最近活动时间：迁移改写项目和剧本内容时保留原有的 `metadata.updated_at`，迁移路径不经过活动记账。

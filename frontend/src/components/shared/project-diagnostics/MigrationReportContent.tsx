@@ -49,6 +49,8 @@ function adjustmentText(t: TFunction, item: WorkflowMigrationAdjustment, episode
           });
     case "history_conflict_preserved":
       return t("dashboard:migration_adjustment_history_conflict_preserved");
+    case "script_plan_discarded":
+      return t("dashboard:migration_adjustment_script_plan_discarded", { episode, file: item.file ?? "" });
     case "retired_draft_trashed":
       return t("dashboard:migration_adjustment_retired_draft_trashed", { episode, file: item.file ?? "" });
     case "draft_name_conflict_resolved":

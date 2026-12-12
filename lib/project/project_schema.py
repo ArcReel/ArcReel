@@ -11,7 +11,7 @@ from lib.project.project_path_text import project_path_spellings, relativize_pro
 
 logger = logging.getLogger(__name__)
 
-CURRENT_PROJECT_SCHEMA_VERSION = 22
+CURRENT_PROJECT_SCHEMA_VERSION = 23
 MIN_SUPPORTED_PROJECT_SCHEMA_VERSION = 22
 MIN_SUPPORTED_APP_VERSION = "v0.40.0"
 SQLITE_HISTORY_SCHEMA_VERSION = 21

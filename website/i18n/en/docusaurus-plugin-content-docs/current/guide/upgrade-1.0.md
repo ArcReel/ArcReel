@@ -1,12 +1,13 @@
 ---
 id: upgrade-1.0
 title: 1.0.0 Upgrade and Migration Guide
+sidebar_label: Upgrade to 1.0.0
 sidebar_position: 10
 ---
 
 # 1.0.0 Upgrade and Migration Guide {#upgrade-1-0}
 
-ArcReel 1.0.0 introduces the unified API provider system, site-wide dual-plane billing, multi-agent engine decoupling, the unified MCP server registry, the `.agents/skills/` skill projection baseline, dual-scope LLM Wiki memory, and the sunset of the legacy `ArcReel API` preset, while setting **`v0.40.0` (project schema `v22`)** as the direct upgrade baseline. This page covers the compatibility baseline, upgrading older deployments and offline ZIP archives, automatic upgrade behavior, `legacy_sdk` read-only session archiving, and migrating custom skills.
+ArcReel upgrades **`v0.40.0`** projects directly from schema `v22` to `v23`. **Unconfirmed script plan drafts are discarded.** Save any text you need from those drafts in the old version and [back up the data root and database](../ops/deployment.md#backup-and-restore). Review [what changes in your projects](#project-upgrade) before upgrading.
 
 ## 1. Compatibility Baseline and Preparation {#before-upgrade}
 
@@ -55,11 +56,21 @@ If you have offline `.zip` archives exported before `v0.40.0`, do not hand-edit 
 3. If your legacy deployment pointed `CLAUDE_CONFIG_DIR` to a custom directory, keep that environment variable and continue mounting or preserving that directory before running the migration so the backfill can locate local JSONL transcripts.
 4. For Docker deployments, update your Compose file to mount the per-engine state volumes (`claude_data`, `codex_data`, `gemini_data`, `pi_data`) and remove the legacy `seccomp:unconfined`, `apparmor:unconfined`, and `NET_ADMIN` settings.
 
+### 1.4 Project Content and Upgrade Report {#project-upgrade}
+
+Startup, ZIP import, and restoration of a deleted project use the same upgrade rules.
+
+- **Formal scripts** keep your manual edits. An old plan never overwrites a script. If an episode only has a plan, it keeps its source text and no script is generated.
+- Existing **shot numbers** and the highest number issued are preserved. Reference-video shots keep IDs such as `E1U4`. Timelines, media, and version history carry over. When moving to a new machine, choose a full archive to include past versions.
+- The old renderer will convert **structured prompts** to plain text. Check the wording after upgrading.
+
+The upgrade report lists discarded unconfirmed drafts under “Changed”. Review the report before confirming a ZIP import. Canceling leaves the original ZIP intact. If an upgrade stops midway, keep the project directory, follow [Project Schema Migrations](../ops/deployment.md#project-schema-migrations), and restart the service. The project moves to `v23` only after every conversion succeeds.
+
 ## 2. Automatic Database and Config Migration {#database-migration}
 
 On first startup of 1.0.0, Alembic runs a one-time upgrade migration without keeping the legacy Claude Agent SDK runtime or separate Agent API-key stack:
 
-- **100% preserved data**: all project creative data, built-in and custom provider credentials, object storage and asset library settings, model catalog, existing project memory (`.arcreel/memory/`), and user memory (`users/<user_id>/memory/`).
+- **Settings and memory retained**: built-in and custom provider credentials, object storage and asset library settings, model catalog, existing project memory (`.arcreel/memory/`), and user memory (`users/<user_id>/memory/`).
 - **Unified provider convergence and `ArcReel API` sunset**: legacy Agent API-key configurations (both `agent_anthropic_credentials` and `1.0.0-rc` `api_key` agent connections) are automatically migrated into matching built-in provider channels or custom providers (if a key, URL, or billing mode conflicts with an existing active credential, it is materialized as a standalone custom provider without overwriting the active credential). Existing `ArcReel API` preset records degrade cleanly into regular custom providers while preserving display name, URL, key, models, multiplier, and billing mode.
 - **Site-wide dual-plane billing and historical billing readability**: existing built-in credentials on subscription channels such as Ark Agent Plan move to `billing_mode = subscription` (newly configured plan channels default to multiplier `1.0`; calls are excluded from cash totals and summarized on the subscription plane as API-equivalent estimates at catalog list prices with fixed multiplier `1`; migration does not overwrite a previously saved provider multiplier—if an older installation explicitly saved `0` and you later use a metered credential under that channel, check and adjust the provider multiplier under Settings → Providers; likewise, if a legacy `ark-agent-plan` Agent API-key connection was saved as `metered` with multiplier `0`, migration materializes it as a custom provider keeping that billing mode and multiplier, so review it under Settings → Providers and switch it to Plan / Subscription with an appropriate multiplier if needed; if over-quota postpaid billing is enabled in the provider console, over-quota calls are still billed separately by the provider—see [Ark Agent Plan billing](./providers.md#capability-matrix)). Before dropping legacy API-key connection rows, the migration backfills non-sensitive display names onto historical `agent-<id>` usage rows and retags historical bare `anthropic` assistant calls as `legacy-anthropic` to distinguish them from the new built-in `anthropic` provider.
 - **Direct connections preserved and non-default user isolation**: existing official OAuth subscription and custom local ACP connections (and their `billing_mode`) remain under Settings → ArcReel Agent. In multi-user historical databases, any non-default user's legacy `api_key` connection is skipped without cross-user merge (with a warning logged) and then deleted as `agent_connections` retires `api_key` mode (historical billing display names are still backfilled and bound sessions remain blocked from silent cross-credential reuse). Back up your database and credentials before upgrading, and have affected users reconfigure their keys under Settings → Providers afterward.

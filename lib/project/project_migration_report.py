@@ -9,12 +9,11 @@ is informational and never blocks anything, unlike the migration verdict
 (:mod:`lib.project.project_migration_failure`). It lives beside ``project.json``
 so the production status can surface it without a database round trip.
 
-The migration runner writes it when a chain finishes. A chain that fails after
-adjusting files writes an incomplete report holding those adjustments, so
-the retry that finishes the chain still reports them; an incomplete report is
-never shown. A chain that fails only after committing the current schema is not
-rerun, so the runner completes its report when it finds the project current. Archive import adds its placeholder adjustments to the staged
-report and acknowledges it once the user confirms the import.
+The runner journals the pending report with the converted files, promotes the
+schema, then publishes the report. A failed operation restores the originals.
+Unfinished reports from earlier releases are carried forward on retry. Archive
+import adds any placeholder adjustments and acknowledges the report once the
+user confirms the import.
 """
 
 import json
@@ -100,6 +99,7 @@ MigrationAdjustmentCode = Literal[
     "episode_source_alias_preserved",
     "history_conflict_preserved",
     "retired_draft_trashed",
+    "script_plan_discarded",
     "draft_name_conflict_resolved",
     "duplicate_episode_entry_removed",
     "shared_script_binding_split",
@@ -251,7 +251,7 @@ def build_migration_report(
         to_schema_version=to_schema_version,
         complete=complete,
         registered=dict(sorted(outcome.registered.items())) if outcome is not None else {},
-        adjusted=list(adjusted),
+        adjusted=_merge_adjustments((), adjusted),
         skipped=list(outcome.skipped) if outcome is not None else [],
     )
 
@@ -305,7 +305,7 @@ def write_migration_report(project_dir: Path, report: MigrationReport) -> None:
     这里，不靠各条跳过路径各自记得。
     """
 
-    replan = _units_needing_replan(project_dir)
+    replan = _units_needing_replan(project_dir) if report.skipped else frozenset()
     kept = [
         item
         for item in report.skipped

@@ -23,6 +23,7 @@ from lib.episode.source_kinds import SOURCE_KIND_FIELD, entry_source_kind, recor
 from lib.infra.api_errors import ConflictError
 from lib.project.project_change_hints import emit_project_change_hint
 from lib.project.project_manager import ProjectManager, find_episode
+from lib.project.project_migration_report import extend_migration_report, visible_migration_report
 from lib.project.trash_restore import Landing, Restoration, RestoreBlocked
 
 __all__ = ["EPISODE_KIND", "require_live_episode", "take_episode"]
@@ -37,6 +38,7 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
         raise ConflictError("trash_restore_failed", id=str(episode))
     number: int = entry["episode"]
     content = episode_content(staged, staged_project, number)
+    report = visible_migration_report(staged)
     claims = {
         key: ArtifactManifestEntry(claim.artifact_path, claim.basis_digest)
         for key, claim in ProjectArtifactManifestAdapter(staged).snapshot_entries().items()
@@ -77,6 +79,13 @@ def take_episode(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Res
             projects.update_project_locked(project_dir.name, append)
             if claims:
                 register_artifact_entries_atomically(project_dir, claims)
+            if report is not None:
+                # 快照也可能含其他集的结构，只有这次加回的集进入当前项目的报告。
+                extend_migration_report(
+                    project_dir,
+                    adjusted=[item for item in report.adjusted if item.episode == number],
+                    skipped=[item for item in report.skipped if item.episode == number],
+                )
         return obj
 
     return Restoration(

@@ -126,7 +126,7 @@ def test_v22_project_finalizes_pending_v20_history_checkpoint(tmp_path: Path) ->
     project_dir = projects_dir / "demo"
     project_dir.mkdir(parents=True)
     (project_dir / "project.json").write_text(
-        json.dumps({"schema_version": CURRENT_PROJECT_SCHEMA_VERSION, "name": "demo"}),
+        json.dumps({"schema_version": 22, "name": "demo"}),
         encoding="utf-8",
     )
     SQLiteHistory(project_dir).create({})
