@@ -52,11 +52,13 @@ function CategoryIcon({ category }: { category: ApprovalCategory }) {
   }
 }
 
+const ASSET_TYPES = ["character", "scene", "prop", "product"];
+
 /** 卡片对象只来自这次调用的参数：镜头需要所属集，设定图 ID 形如 character/小林 或 character/小林/雨夜。 */
 function targetFocus(request: GenerationEstimateRequest, unitId: string): FocusTarget | null {
   if (request.action === "asset") {
     const [assetType, assetId] = unitId.split("/");
-    return assetId && ["character", "scene", "prop", "product"].includes(assetType)
+    return assetId && ASSET_TYPES.includes(assetType)
       ? { kind: "asset", asset_type: assetType as "character", asset_id: assetId }
       : null;
   }
@@ -118,6 +120,13 @@ function GenerationScope({
         ...estimate.skipped.map((item) => ({ id: item.unit_id, reason: item.reason })),
       ]
     : (request.unit_ids ?? []).map((id) => ({ id, reason: null as string | null }));
+  // 设定图 ID（character/小林）不直接示人，显示为「角色「小林」」；镜头 ID 原样显示。
+  const label = (id: string) => {
+    const [assetType, ...rest] = id.split("/");
+    return request.action === "asset" && rest.length > 0 && ASSET_TYPES.includes(assetType)
+      ? t("dashboard:studio_agent_ref_asset", { type: t(`dashboard:studio_agent_ref_type_${assetType}`), id: rest.join("/") })
+      : id;
+  };
   // 跳过原因沿用工作流的问题文案（与批量清单一致）；已删除的对象只在芯片上标注。
   const skipReasons = units.flatMap(({ id, reason }) => {
     if (!reason || reason.endsWith("_not_found")) return [];
@@ -127,7 +136,7 @@ function GenerationScope({
         : reason === "reuse"
           ? t("dashboard:agent_approval_target_reuse")
           : t(`workflow:problem_${reason}`, { defaultValue: t("workflow:problem_fallback_unknown") });
-    return [{ id, text }];
+    return [{ id: label(id), text }];
   });
 
   return (
@@ -154,10 +163,10 @@ function GenerationScope({
                     size="xs"
                     variant="outline"
                     onClick={() => onLocate(focus)}
-                    aria-label={t("agent_approval_locate", { id })}
+                    aria-label={t("agent_approval_locate", { id: label(id) })}
                   >
                     <Crosshair aria-hidden data-icon="inline-start" />
-                    {id}
+                    {label(id)}
                     {note ? <span className="text-muted-foreground">· {note}</span> : null}
                   </Button>
                 ) : (
@@ -167,7 +176,7 @@ function GenerationScope({
                       missing && "border-dashed text-muted-foreground line-through",
                     )}
                   >
-                    {id}
+                    {label(id)}
                     {note ? <span className="no-underline">· {note}</span> : null}
                   </span>
                 )}
