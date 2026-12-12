@@ -22,7 +22,7 @@
 - **活跃任务**：用 `mcp__arcreel__list_active_tasks` 查看当前项目排队与运行中任务快照（含文本流进度与集/分镜位置）。
 - **取消排队任务**：取消整批用 `mcp__arcreel__cancel_generation_batch`，取消单个排队任务用 `mcp__arcreel__cancel_task(task_id=...)`（仅限归属当前项目的排队任务，运行中任务不可取消，严禁猜测或跨项目传 `task_id`）。
 - **接续失败下载**：遇到 `artifact_download_failed` / `retry_artifact_download` 时，调用 `mcp__arcreel__retry_task_download(task_id=...)` 原地接续取件，绝不新建付费生成任务。
-- **项目费用**：用 `mcp__arcreel__get_project_cost(view="estimate")` 查预估与实际汇总，`view="usage"` 分页查当前项目的调用与计费明细。
+- **项目费用**：生成前用 `mcp__arcreel__estimate_generation` 查可执行目标和估算金额。用 `mcp__arcreel__get_project_cost` 查已结束的调用汇总，传 `view="usage"` 分页查明细。
 
 ## 回收站
 

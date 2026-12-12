@@ -66,7 +66,7 @@ flowchart TB
 
 内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
 
-`workspace`、旧 `GET /api/v1/projects/{name}`、`cost-estimate` 在服务层共用 `RequestCoalescer` 合并在途只读请求：同一键同时最多保持 1 个执行位和 1 个等待位，并发请求共享未本地化的领域快照，仅在 HTTP 边界按请求语言渲染，不做跨请求结果缓存。
+`workspace` 和旧 `GET /api/v1/projects/{name}` 在服务层共用 `RequestCoalescer` 合并在途只读请求：同一键同时最多保持 1 个执行位和 1 个等待位，并发请求共享未本地化的领域快照，仅在 HTTP 边界按请求语言渲染，不做跨请求结果缓存。
 
 ### 编辑单元与离开拦截 {#edit-unit-and-leave-guard}
 
@@ -146,6 +146,8 @@ Web 通过项目下的 `POST generation/estimate` 估算费用，通过 `POST ge
 在途生成任务可能因超时或进程在宽限期外终止而中断。服务停机时不主动取消超时的在途任务；重启后，仍处于运行中、已记录供应商任务号、执行检查点有效且调用通道支持续查的视频任务会自动继续轮询并取回原结果，其余中断的在途任务则标记为失败，由创作者决定是否重试。恢复实现见 `lib/generation/restart_recovery.py`，线程写入和落账的取消约束见[后端规范](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/backend.md)。试生成与 Agent 会话另有各自的取消入口。参见 [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md)。
 
 ### 用量和费用 {#usage-and-cost}
+
+只读工具 `get_project_cost` 默认汇总当前项目已结束的生成与 Agent 调用，传 `view="usage"` 可分页查明细。
 
 调用通道和 Agent 引擎按实际请求报告用量。1.0 的用量视图按模型目录中的 API 价格估算费用，订阅内用量不计入金额。查不到价格时仍可生成。参见 [ADR 0016](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0016-usage-and-api-estimates.md)。
 

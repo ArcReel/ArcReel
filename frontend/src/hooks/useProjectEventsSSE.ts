@@ -11,7 +11,6 @@ import {
   type ProjectRefreshScope,
   type RefreshProjectResult,
 } from "@/stores/projects-store";
-import { useCostStore } from "@/stores/cost-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { useUsageHeaderStore } from "@/stores/usage-header-store";
 import { errMsg } from "@/utils/async";
@@ -174,7 +173,6 @@ interface PendingHiddenSync {
   scope: ProjectRefreshScope | null;
   tasks: boolean;
   usage: boolean;
-  cost: boolean;
   trash: boolean;
   referenceUnits: boolean;
   grids: boolean;
@@ -189,7 +187,6 @@ function emptyHiddenSync(): PendingHiddenSync {
     scope: null,
     tasks: false,
     usage: false,
-    cost: false,
     trash: false,
     referenceUnits: false,
     grids: false,
@@ -282,7 +279,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
         pending.workspace ||
         pending.tasks ||
         pending.usage ||
-        pending.cost ||
         pending.trash ||
         pending.referenceUnits ||
         pending.grids ||
@@ -303,7 +299,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
       }
       if (deferred.tasks) void useTasksStore.getState().refreshTasks();
       if (deferred.usage) void useUsageHeaderStore.getState().refresh();
-      if (deferred.cost) useCostStore.getState().debouncedFetch(projectName);
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -420,19 +415,10 @@ export function useProjectEventsSSE(projectName?: string | null): void {
             (c) => c.entity_type === "reference_unit" || REFERENCE_ASSET_ENTITY_TYPES.has(c.entity_type),
           ) ||
           taskChanges.some((c) => c.action === "task_succeeded" && c.task_type === "reference_video");
-        const hasCompletionEvent = entityChanges.some((c) => COMPLETION_ACTIONS.has(c.action));
-        const hasBilledVoiceSampleTerminal = taskChanges.some(
-          (c) =>
-            (c.action === "task_failed" || c.action === "task_cancelled") &&
-            c.task_type === "voice_sample",
-        );
-        const hasGridSplit = entityChanges.some((c) => c.action === "grid_split_done");
         const hasGridEvent = entityChanges.some(
           (c) => c.action === "grid_ready" || c.action === "grid_split_done",
         );
         const hasUsageRecord = payload.changes.some(isUsageRecordChange);
-        const hasCostChange =
-          hasCompletionEvent || hasBilledVoiceSampleTerminal || hasGridSplit || hasUsageRecord;
         const refreshScope = entityChanges.length > 0 ? deriveRefreshScope(entityChanges) : null;
 
         const groupedChanges = sortGroupedChanges(groupChangesByType(entityChanges));
@@ -462,7 +448,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
           if (hasReferenceUnitChange) pending.referenceUnits = true;
           if (hasGridEvent) pending.grids = true;
           if (hasUsageRecord || taskChanges.length > 0) pending.usage = true;
-          if (hasCostChange) pending.cost = true;
           if (refreshScope) {
             pending.workspace = true;
             if (notifyChanges) pending.notifications.push(deliverNotifications);
@@ -495,9 +480,6 @@ export function useProjectEventsSSE(projectName?: string | null): void {
 
         if (hasUsageRecord || taskChanges.length > 0) {
           void useUsageHeaderStore.getState().refresh();
-        }
-        if (hasCostChange && projectName) {
-          useCostStore.getState().debouncedFetch(projectName);
         }
         if (hasGridEvent) {
           useAppStore.getState().invalidateGrids();

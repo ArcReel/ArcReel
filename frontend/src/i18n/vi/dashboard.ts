@@ -2924,7 +2924,7 @@ export default {
   'tool_summary_episode_action_delete': 'Xóa tập',
   'tool_summary_episode_action_move': 'Đổi thứ tự',
   'tool_summary_episode_action_start_blank_script': 'Tạo kịch bản trống',
-  'tool_summary_cost_view_estimate': 'Ước tính chi phí',
+  'tool_summary_cost_view_summary': 'Tổng hợp mức sử dụng',
   'tool_summary_cost_view_usage': 'Lịch sử sử dụng',
   'tool_summary_end_frame_action_select': 'Chọn khung hình cuối',
   'tool_summary_end_frame_action_remove': 'Xóa khung hình cuối',

@@ -482,7 +482,6 @@ MESSAGES = {
     "api_key_name_exists": "Name '{name}' already exists",
     "api_key_not_found": "API Key {key_id} not found",
     "session_project_mismatch": "Session '{session_id}' belongs to project '{session_project}', which does not match the requested project '{request_project}'",
-    "cost_estimation_failed": "Cost estimation failed, please try again later",
     "invalid_backend_format": "Model selection format is invalid; use provider/model",
     "backend_media_type_mismatch": "Model type mismatch: this setting needs a {expected} model, but {provider}/{model} is a {actual} model",
     "unsupported_resource_type": "Unsupported resource type: {resource_type}",

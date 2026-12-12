@@ -2711,7 +2711,7 @@ export default {
   'tool_summary_episode_action_delete': 'Delete episode',
   'tool_summary_episode_action_move': 'Reorder',
   'tool_summary_episode_action_start_blank_script': 'Start blank script',
-  'tool_summary_cost_view_estimate': 'Cost estimate',
+  'tool_summary_cost_view_summary': 'Usage summary',
   'tool_summary_cost_view_usage': 'Usage records',
   'tool_summary_end_frame_action_select': 'Select end frame',
   'tool_summary_end_frame_action_remove': 'Remove end frame',

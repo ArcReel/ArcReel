@@ -9,7 +9,8 @@ import { useProjectEventsSSE } from "./useProjectEventsSSE";
 import { useAppStore } from "@/stores/app-store";
 import { useItemLocationsStore } from "@/stores/item-locations-store";
 import { useProjectsStore } from "@/stores/projects-store";
-import { useCostStore } from "@/stores/cost-store";
+import { useUsageHeaderStore } from "@/stores/usage-header-store";
+import { makeUsageRecord, makeUsageSummary } from "@/components/usage/usage-fixtures";
 import { useTasksStore } from "@/stores/tasks-store";
 import type { ProjectChange } from "@/types";
 import { seedTasks } from "@/test/task-state";
@@ -285,10 +286,9 @@ describe("useProjectEventsSSE", () => {
       expectedText: "旁白「E1S01」已生成",
     },
   ])(
-    "shows a generation-completed toast and refreshes cost for $action, without navigation",
+    "shows a generation-completed toast for $action, without navigation",
     async ({ action, entityType, entityId, label, expectedText }) => {
       const stream = mockProjectEventStream();
-      const debouncedFetchSpy = vi.spyOn(useCostStore.getState(), "debouncedFetch");
 
       renderHarness("/episodes/1");
 
@@ -322,7 +322,6 @@ describe("useProjectEventsSSE", () => {
       expect(useAppStore.getState().toast?.tone).toBe("success");
       expect(screen.getByTestId("location")).toHaveTextContent("/episodes/1");
       expect(useAppStore.getState().scrollTarget).toBeNull();
-      expect(debouncedFetchSpy).toHaveBeenCalledWith("demo");
     },
   );
 
@@ -417,63 +416,41 @@ describe("useProjectEventsSSE", () => {
         useTasksStore.getState().setRefreshScope(null);
       }
     });
-
-    it.each(["task_failed" as const, "task_cancelled" as const])(
-      "voice_sample 任务落 %s 终态时仍刷新成本（合成成功后计费，校验/取消发生在计费之后）",
-      async (action) => {
-        const stream = mockProjectEventStream();
-        vi.spyOn(useTasksStore.getState(), "refreshTasks").mockResolvedValue(undefined);
-        const debouncedFetchSpy = vi.spyOn(useCostStore.getState(), "debouncedFetch");
-
-        renderHarness("/");
-        emit(stream, [taskChange({ action, task_type: "voice_sample" })]);
-
-        expect(debouncedFetchSpy).toHaveBeenCalledWith("demo");
-      },
-    );
   });
 
-  describe("记账结算事件", () => {
-    function usageRecordChange(overrides: Partial<ProjectChange> = {}): ProjectChange {
-      return {
-        entity_type: "usage_record",
-        action: "recorded",
-        entity_id: "1",
-        label: "1",
-        important: false,
-        status: "success",
-        ...overrides,
-      };
-    }
-
-    function emitUsage(
-      stream: ReturnType<typeof mockProjectEventStream>,
-      changes: ProjectChange[],
-    ) {
-      act(() => {
-        stream.options?.onChanges?.(
-          {
-            project_name: "demo",
-            batch_id: "batch-usage",
-            fingerprint: "fp-usage",
-            generated_at: "2026-03-01T00:00:00Z",
-            source: "worker",
-            origin: { kind: "worker" },
-            changes,
-          },
-        );
-      });
-    }
-
-    it("仅含结算事件的批次也刷新成本（无任务的调用只有这一个费用变动信号）", () => {
-      const stream = mockProjectEventStream();
-      const debouncedFetchSpy = vi.spyOn(useCostStore.getState(), "debouncedFetch");
-
+  it("无任务的调用结算后刷新项目使用记录，隐藏时等到恢复可见再刷新", async () => {
+    const stream = mockProjectEventStream();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    vi.spyOn(API, "getUsageSummary").mockResolvedValue(makeUsageSummary());
+    const record = makeUsageRecord({ project_name: "demo", status: "failed" });
+    vi.spyOn(API, "getUsageRecords").mockResolvedValue({ items: [record], total: 1, next_cursor: null });
+    const estimate = vi.spyOn(API, "getCostEstimate").mockRejectedValue(new Error("unexpected estimate"));
+    useProjectsStore.setState({ currentProjectName: "demo" });
+    vi.useFakeTimers();
+    useUsageHeaderStore.setState({ projectName: "demo", recent: [] });
+    try {
       renderHarness("/");
-      emitUsage(stream, [usageRecordChange({ status: "failed" })]);
-
-      expect(debouncedFetchSpy).toHaveBeenCalledWith("demo");
-    });
+      act(() => stream.options?.onChanges?.({
+        project_name: "demo",
+        batch_id: "batch-usage",
+        fingerprint: "fp-usage",
+        generated_at: "2026-03-01T00:00:00Z",
+        source: "worker",
+        origin: { kind: "worker" },
+        changes: [{ entity_type: "usage_record", action: "recorded", entity_id: "1", label: "1", important: false, status: "failed" }],
+      }));
+      expect(API.getUsageRecords).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      await vi.runOnlyPendingTimersAsync();
+      expect(useUsageHeaderStore.getState().recent).toEqual([record]);
+      expect(estimate).not.toHaveBeenCalled();
+      expect(API.getUsageSummary).toHaveBeenCalledWith({ projectName: "demo" }, expect.anything());
+    } finally {
+      vi.useRealTimers();
+      visibility.mockRestore();
+      await useUsageHeaderStore.getState().setProject(null);
+    }
   });
 
   describe("按集刷新、位置事实与前后台收口", () => {

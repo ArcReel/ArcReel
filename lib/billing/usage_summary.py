@@ -430,6 +430,14 @@ def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> 
     }
 
 
+def aggregate_usage(rows: list[UsageSummaryRow]) -> _StatsAccumulator:
+    """汇总已结束的调用，供用量页与项目费用工具共用。"""
+    kpi = _StatsAccumulator()
+    for row in rows:
+        kpi.add(row)
+    return kpi
+
+
 def build_summary(
     rows: list[UsageSummaryRow],
     *,
@@ -442,9 +450,7 @@ def build_summary(
 
     ``rows`` 已按筛选与期间取好且不含 pending；``filter_options`` 取自全表，不随筛选变化。
     """
-    kpi = _StatsAccumulator()
-    for row in rows:
-        kpi.add(row)
+    kpi = aggregate_usage(rows)
     primary_currency = _primary_currency(kpi.cost)
     window = _window(rows, tz=tz, since=since, until=until)
 

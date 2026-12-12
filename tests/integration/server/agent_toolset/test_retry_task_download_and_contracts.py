@@ -477,3 +477,20 @@ async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hos
         assert emb_asset_payload["asset_sheet_status"]["scope"] == "project"
     finally:
         await asyncio.wait_for(worker.stop(), timeout=5)
+
+
+async def test_project_cost_reports_only_the_bound_projects_calls(tmp_path: Path, db_factory) -> None:
+    pm, services = _make_services(tmp_path, db_factory)
+    for project in ("proj-a", "proj-b"):
+        await _seed_task(db_factory, task_id=project, project_name=project)
+    async with session_mcp_client(
+        project_name="proj-a", data_root=pm.data_root, services_factory=lambda _: services
+    ) as client:
+        result = await client.call_tool("get_project_cost", {})
+        assert result.structured_content is not None
+        summary = result.structured_content["project_cost"]["summary"]
+        assert (summary["calls"], summary["failed"], summary["unpriced_calls"]) == (1, 1, 0)
+        result = await client.call_tool("get_project_cost", {"view": "usage", "status": "failed"})
+        assert result.structured_content is not None
+        assert [row["task_id"] for row in result.structured_content["project_cost"]["usage"]["items"]] == ["proj-a"]
+        assert (await client.call_tool("get_project_cost", {"view": "estimate"})).is_error

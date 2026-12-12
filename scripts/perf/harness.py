@@ -32,13 +32,11 @@ ASSET_MIX = (12, 10, 8)
 ENDPOINTS = (
     "workspace",
     "project",
-    "cost",
     "units",
 )
 COMPUTE_MARKERS = {
     "workspace": ("lib.project.project_summary", "ProjectSummaryService", "get_project_summary"),
     "project": ("lib.project.project_summary", "ProjectSummaryService", "get_project_summary"),
-    "cost": ("server.services.admission.cost_estimation", "CostEstimationService", "compute"),
 }
 # 与 lib.infra.content_digest.FILE_DIGEST_RACY_WINDOW_NS 对齐，多留半秒余量。
 FILE_DIGEST_RACY_WINDOW_S = 3.5
@@ -442,14 +440,14 @@ def build_app():
 
     from server.http.auth import get_current_user
     from server.http.error_handlers import register_error_handlers
-    from server.routers.generation import cost_estimation, reference_videos
+    from server.routers.generation import reference_videos
     from server.routers.projects import files, projects
     from server.routers.system import auth
 
     app = FastAPI()
     register_error_handlers(app)
     guarded = [Depends(get_current_user)]
-    for router in (projects.router, cost_estimation.router, reference_videos.router, auth.router):
+    for router in (projects.router, reference_videos.router, auth.router):
         app.include_router(router, prefix=API, dependencies=guarded)
     app.include_router(files.public_router, prefix=API)
     return app
@@ -466,7 +464,6 @@ def endpoint(name: str, episode: int) -> tuple[str, str, dict[str, Any] | None]:
     return {
         "workspace": ("GET", f"{base}/workspace", None),
         "project": ("GET", base, None),
-        "cost": ("GET", f"{base}/cost-estimate", None),
         "units": ("GET", f"{base}/reference-videos/episodes/{episode}/units", None),
     }[name]
 

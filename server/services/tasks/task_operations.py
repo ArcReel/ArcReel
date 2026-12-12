@@ -4,12 +4,12 @@ import asyncio
 import logging
 from collections.abc import Mapping
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from lib.billing.usage_summary import aggregate_usage
 from lib.db.repositories.display_names import build_display_names
 from lib.db.repositories.task_repo import TaskNotCancellableError
 from lib.db.repositories.usage_repo import UsageCursor, UsageCursorError, UsageFilters, UsageRepository
@@ -18,8 +18,6 @@ from lib.generation.task_failure import parse_failure
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import ApiError
-from lib.infra.async_thread import run_sync_transaction
-from server.services.admission.cost_estimation import CostEstimationService
 from server.services.project.episode_item_refs import with_episode_item_refs
 from server.services.runtime import (
     CallerContext,
@@ -201,15 +199,15 @@ class CancelTaskResult(BaseModel):
     skipped_terminal: list[dict[str, Any]]
 
 
-ProjectCostView = Literal["estimate", "usage"]
+ProjectCostView = Literal["summary", "usage"]
 
 
 class ProjectCostRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     view: ProjectCostView = Field(
-        default="estimate",
-        description="查询视图：estimate 项目费用估算与实际汇总（默认）；usage 项目调用与计费明细分页",
+        default="summary",
+        description="查询视图：summary 项目实际用量汇总（默认）；usage 项目调用与计费明细分页",
     )
     usage_view: Literal["generation", "agent"] | SkipJsonSchema[None] = Field(
         default=None,
@@ -235,7 +233,7 @@ class ProjectCostRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_view_fields(self) -> Self:
-        if self.view == "estimate" and any(
+        if self.view == "summary" and any(
             field is not None
             for field in (
                 self.usage_view,
@@ -250,13 +248,13 @@ class ProjectCostRequest(BaseModel):
                 self.cursor,
             )
         ):
-            raise ValueError("view='estimate' 不接受 usage 筛选参数")
+            raise ValueError("view='summary' 不接受 usage 筛选参数")
         return self
 
 
 class ProjectCostResult(BaseModel):
     view: ProjectCostView
-    estimate: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
     usage: dict[str, Any] | None = None
 
 
@@ -387,35 +385,19 @@ async def get_project_cost(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ProjectCostResult]:
-    """查询当前项目费用估算与使用记录（只读，严格限定在当前项目内）。"""
+    """查询当前项目已发生的调用与用量汇总（只读，严格限定在当前项目内）。"""
     value = request.value
     try:
-        if value.view == "estimate":
-
-            def _load() -> tuple[dict[str, Any], dict[str, dict[str, Any]], Path]:
-                if not services.projects.project_exists(scope.project_name):
-                    raise FileNotFoundError(scope.project_name)
-                project_data = services.projects.load_project(scope.project_name)
-                scripts: dict[str, dict[str, Any]] = {}
-                for ep in project_data.get("episodes", []):
-                    script_file = ep.get("script_file", "")
-                    if script_file:
-                        try:
-                            scripts[script_file] = services.projects.load_script_readonly(
-                                scope.project_name, script_file
-                            )
-                        except FileNotFoundError:
-                            continue
-                return project_data, scripts, services.projects.get_project_path(scope.project_name)
-
-            project_data, scripts, project_path = await run_sync_transaction(_load)
-            service = CostEstimationService(
-                services.capabilities,
-                services.sessions,
-                project_path=project_path,
-            )
-            estimate = await service.compute(project_data, scripts, project_name=scope.project_name)
-            return ToolOutcome(value=ProjectCostResult(view="estimate", estimate=dict(estimate)))
+        if value.view == "summary":
+            if not await asyncio.to_thread(services.projects.project_exists, scope.project_name):
+                raise FileNotFoundError(scope.project_name)
+            async with services.sessions() as session:
+                rows = await UsageRepository(session).fetch_summary_rows(
+                    filters=UsageFilters(project_name=scope.project_name)
+                )
+            totals = aggregate_usage(rows).to_dict()
+            totals.pop("api_equivalent_cost", None)  # 订阅调用只计次数。
+            return ToolOutcome(value=ProjectCostResult(view="summary", summary=totals))
 
         try:
             decoded_cursor = UsageCursor.decode(value.cursor) if value.cursor else None
@@ -470,8 +452,8 @@ async def get_project_cost(
 
 
 def get_project_cost_summary(result: ProjectCostResult) -> str:
-    if result.view == "estimate":
-        return "已获取当前项目费用估算与实际消费汇总。"
+    if result.view == "summary":
+        return "已汇总当前项目的生成与 Agent 调用。"
     usage = result.usage or {}
     items = usage.get("items", [])
     total = usage.get("total", len(items))

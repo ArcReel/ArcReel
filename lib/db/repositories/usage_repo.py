@@ -75,15 +75,6 @@ def bound_provider_response(body: object) -> object:
     return {"truncated": True, "body": prefix}
 
 
-PROJECT_LEVEL_SEGMENT_KEY = "\x00__project__"
-
-_MEDIA_CALL_TYPES = ("image", "video", "audio")
-
-
-def _cancelled_agent_turn() -> ColumnElement[bool]:
-    return and_(ApiCall.status == CallStatus.CANCELLED, ApiCall.purpose == CallPurpose.ASSISTANT_SESSION)
-
-
 @dataclass(frozen=True)
 class SettlementInput:
     """仓储写侧的申报值对象：承载 caller 在快照时刻提交的原始计费维度。
@@ -148,23 +139,6 @@ class _SettledCall:
 
 def _parse_billing_snapshot(raw: object) -> dict[str, Any] | None:
     return raw if isinstance(raw, dict) else None
-
-
-def _classify_asset_output_path(output_path: str | None) -> str:
-    """从 api_call.output_path 推断资产类型（characters/scenes/props/products/other）。
-
-    v0→v1 迁移前的历史任务会写入 ``clues/...`` 路径，这里归并到 props，
-    与迁移默认的 clue→prop 映射一致，避免旧账单被静默归入 other 而丢失。
-    """
-    if not output_path:
-        return "other"
-    normalized = output_path.replace("\\", "/").lower()
-    for asset_type in ("characters", "scenes", "props", "products"):
-        if f"/{asset_type}/" in normalized or normalized.startswith(f"{asset_type}/"):
-            return asset_type
-    if "/clues/" in normalized or normalized.startswith("clues/"):
-        return "props"
-    return "other"
 
 
 @dataclass(frozen=True, slots=True)
@@ -757,115 +731,6 @@ class UsageRepository(BaseRepository):
             )
         )
         await self.session.commit()
-
-    async def get_actual_costs_by_segment(
-        self,
-        project_name: str,
-    ) -> dict[str, dict[str, dict[str, float]]]:
-        """按 segment_id + call_type + currency 汇总实际费用。
-
-        Returns:
-            {segment_id: {call_type: {currency: total_amount}}}
-            segment_id 为 None 的记录归入 ``PROJECT_LEVEL_SEGMENT_KEY`` 键。
-        """
-        stmt = (
-            select(
-                ApiCall.segment_id,
-                ApiCall.call_type,
-                ApiCall.currency,
-                func.sum(ApiCall.cost_amount).label("total"),
-            )
-            .where(
-                ApiCall.project_name == project_name,
-                or_(ApiCall.status.in_((CallStatus.SUCCESS, CallStatus.FAILED)), _cancelled_agent_turn()),
-                ApiCall.cost_amount > 0,
-                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
-            )
-            .group_by(ApiCall.segment_id, ApiCall.call_type, ApiCall.currency)
-        )
-        stmt = self._scope_query(stmt, ApiCall)
-        rows = (await self.session.execute(stmt)).all()
-
-        result: dict[str, dict[str, dict[str, float]]] = {}
-        for seg_id, call_type, currency, total in rows:
-            key = seg_id if seg_id is not None else PROJECT_LEVEL_SEGMENT_KEY
-            result.setdefault(key, {}).setdefault(call_type, {})[currency] = round(total, 6)
-        return result
-
-    async def get_unpriced_calls_by_model(self, project_name: str) -> list[tuple[str, str, str, int]]:
-        """已结算但未定价（``cost_amount`` 为 NULL）的调用，按 (call_type, provider, model) 计数。
-
-        0 是定价为零，不在其中；历史上记为 0 的调用不会被追认为未定价。
-        """
-        stmt = (
-            select(ApiCall.call_type, ApiCall.provider, ApiCall.model, func.count().label("calls"))
-            .where(
-                ApiCall.project_name == project_name,
-                or_(
-                    ApiCall.status == CallStatus.SUCCESS,
-                    and_(ApiCall.call_type == CALL_TYPE_TEXT, ApiCall.status == CallStatus.FAILED),
-                    _cancelled_agent_turn(),
-                ),
-                ApiCall.cost_amount.is_(None),
-                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
-            )
-            .group_by(ApiCall.call_type, ApiCall.provider, ApiCall.model)
-        )
-        stmt = self._scope_query(stmt, ApiCall)
-        rows = (await self.session.execute(stmt)).all()
-        return [(call_type, provider, model, calls) for call_type, provider, model, calls in rows]
-
-    async def has_media_calls(self, project_name: str) -> bool:
-        """本机是否有这个项目成功的媒体调用记录。
-
-        文本调用与失败、进行中的调用都对应不到已有产物的费用，不计入。
-        """
-        stmt = self._scope_query(
-            select(ApiCall.id)
-            .where(
-                ApiCall.project_name == project_name,
-                ApiCall.status == CallStatus.SUCCESS,
-                ApiCall.call_type.in_(_MEDIA_CALL_TYPES),
-            )
-            .limit(1),
-            ApiCall,
-        )
-        return (await self.session.execute(stmt)).first() is not None
-
-    async def get_project_image_costs_by_asset_type(
-        self,
-        project_name: str,
-    ) -> dict[str, dict[str, float]]:
-        """project-level（segment_id is null）的 image 成本按 output_path 前缀分拆。
-
-        Returns:
-            {asset_type: {currency: total_amount}}，asset_type ∈ {characters, scenes, props, products, other}。
-        """
-        stmt = (
-            select(
-                ApiCall.output_path,
-                ApiCall.currency,
-                func.sum(ApiCall.cost_amount).label("total"),
-            )
-            .where(
-                ApiCall.project_name == project_name,
-                ApiCall.status == CallStatus.SUCCESS,
-                ApiCall.cost_amount > 0,
-                ApiCall.call_type == "image",
-                ApiCall.segment_id.is_(None),
-                or_(ApiCall.billing_mode.is_(None), ApiCall.billing_mode != "subscription"),
-            )
-            .group_by(ApiCall.output_path, ApiCall.currency)
-        )
-        stmt = self._scope_query(stmt, ApiCall)
-        rows = (await self.session.execute(stmt)).all()
-
-        result: dict[str, dict[str, float]] = {}
-        for output_path, currency, total in rows:
-            asset_type = _classify_asset_output_path(output_path)
-            bucket = result.setdefault(asset_type, {})
-            bucket[currency] = round(bucket.get(currency, 0) + total, 6)
-        return result
 
     async def list_records(
         self,

@@ -272,8 +272,9 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
     from lib.backends.text_backends.base import StructuredOutputExhaustedError, TextOutputTruncatedError
     from lib.backends.text_generator import TextGenerator
     from lib.billing.ledger import Ledger
+    from lib.billing.usage_summary import aggregate_usage
     from lib.db.models.api_call import ApiCall
-    from lib.db.repositories.usage_repo import PROJECT_LEVEL_SEGMENT_KEY, UsageRepository
+    from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
     from lib.infra.retry import bind_clock
 
     class _Clock:
@@ -341,7 +342,8 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
             assert row.status == "failed"
             assert (row.input_tokens, row.output_tokens) == (None, None)
             assert row.cost_amount == 0.0
-            assert await UsageRepository(session).get_actual_costs_by_segment("demo") == {}
+            rows = await UsageRepository(session).fetch_summary_rows(filters=UsageFilters(project_name="demo"))
+            assert aggregate_usage(rows).cost == {}
         return
     assert [p.phase for p in progress][:2] == ["waiting", "receiving"]
     count = 3 if outcome == "fallback_failed" else 1
@@ -351,8 +353,8 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
         assert row.status == ("success" if outcome == "success" else "failed")
         assert (row.input_tokens, row.output_tokens) == (100 * count, 50 * count)
         assert row.cost_amount == pytest.approx(0.0002 * count)
-        costs = await UsageRepository(session).get_actual_costs_by_segment("demo")
-        assert costs[PROJECT_LEVEL_SEGMENT_KEY]["text"]["USD"] == pytest.approx(0.0002 * count)
+        rows = await UsageRepository(session).fetch_summary_rows(filters=UsageFilters(project_name="demo"))
+        assert aggregate_usage(rows).cost["USD"] == pytest.approx(0.0002 * count)
 
 
 async def test_missing_usage_and_thinking_events():

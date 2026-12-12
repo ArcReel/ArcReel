@@ -6,7 +6,6 @@ from typing import Any, cast
 import pytest
 from fastapi import HTTPException, Request
 
-from lib.config.resolver import ConfigResolver
 from lib.generation.generation_queue import reference_projection_for_queued_task
 from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.request_projection import ReferenceRequestOptions
@@ -14,7 +13,7 @@ from server.agent_toolset.declaration import invoke_declaration
 from server.agent_toolset.media_generation import SUBMIT_VIDEO_GENERATION
 from server.http.auth import CurrentUserInfo
 from server.routers.generation import reference_videos
-from server.services.admission.cost_estimation import CostEstimationService, VideoRequestQuote
+from server.services.admission.cost_estimation import VideoRequestQuote
 from tests.factories import activate_reference_project, make_display_names
 from tests.fakes import (
     fake_reference_request_facts,
@@ -40,7 +39,6 @@ def _stub_batch_admission_queue(monkeypatch) -> None:
 
 
 async def test_reference_projection_contract_stays_aligned_across_public_consumers(
-    db_factory,
     monkeypatch,
     tmp_path,
 ):
@@ -95,10 +93,6 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
             request_duration_seconds=facts.duration_seconds,
         )
 
-    monkeypatch.setattr(
-        "server.services.admission.cost_estimation.configured_reference_request_facts",
-        lambda _project, _resolver: request_facts,
-    )
     use_project_manager(monkeypatch, pm)
     use_reference_projection(monkeypatch, project_current)
     _stub_batch_admission_queue(monkeypatch)
@@ -107,16 +101,8 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
         "lib.script.reference_video.request_projection.project_reference_unit_request",
         project_current,
     )
-    service = CostEstimationService(ConfigResolver(db_factory), db_factory, project_path=project_dir)
 
     async def observe(expected_input: int, expected_slot: int) -> None:
-        quote = await service.compute(
-            project,
-            {"scripts/episode_1.json": script},
-            project_name="demo",
-        )
-        quote_projection = quote["episodes"][0]["segments"][0]["request_projection"]
-
         with pytest.raises(HTTPException) as web_precheck_blocked:
             await reference_videos.precheck_unit_duration(
                 project_name="demo",
@@ -161,13 +147,6 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
         assert queue_projection is not None
 
         expected_facts = ("r2v", "fake", "fake-model", expected_input, expected_slot)
-        assert (
-            quote_projection["capability"],
-            quote_projection["provider_id"],
-            quote_projection["model_id"],
-            quote_projection["duration_input"],
-            quote_projection["request_duration"],
-        ) == expected_facts
         precheck_detail = cast(dict[str, object], web_precheck_blocked.value.detail)
         generate_detail = cast(dict[str, object], web_generate_blocked.value.detail)
         assert isinstance(agent_outcome.value, dict)
@@ -194,7 +173,7 @@ async def test_reference_projection_contract_stays_aligned_across_public_consume
             "video_reference_images_exceeded",
             duration_code,
         ]
-        for projection in (quote_projection, precheck_detail, generate_detail, agent_projection):
+        for projection in (precheck_detail, generate_detail, agent_projection):
             problems = cast(list[dict[str, object]], projection["problems"])
             assert [problem["code"] for problem in problems] == expected_codes
         assert [problem.code for problem in queue_projection.problems] == expected_codes

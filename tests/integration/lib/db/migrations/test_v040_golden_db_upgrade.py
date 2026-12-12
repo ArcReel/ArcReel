@@ -20,8 +20,9 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from lib.billing.usage_summary import aggregate_usage
 from lib.db import bind_runtime_database, init_db
-from lib.db.repositories.usage_repo import PROJECT_LEVEL_SEGMENT_KEY, UsageRepository
+from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
 from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
@@ -764,11 +765,13 @@ async def _assert_post_upgrade_contracts(
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as session:
         usage_repo = UsageRepository(session)
-        assert await usage_repo.has_media_calls("golden-v040") is True
-        costs = await usage_repo.get_actual_costs_by_segment("golden-v040")
-        assert costs == {
-            PROJECT_LEVEL_SEGMENT_KEY: {"text": {"USD": 0.0097}},
-            "E2S1": {"image": {"USD": 0.067}},
+        rows = await usage_repo.fetch_summary_rows(filters=UsageFilters(project_name="golden-v040"))
+        assert aggregate_usage(rows).to_dict()["cost"] == {"USD": 0.0767}
+        assert {(r.segment_id, r.media_type, r.currency, r.cost_amount) for r in rows} == {
+            (None, "text", "USD", 0.0087),
+            (None, "text", "USD", 0.001),
+            ("E1S1", "image", "CNY", 0.0),
+            ("E2S1", "image", "USD", 0.067),
         }
         listed = await usage_repo.list_records(limit=10)
         assert listed["total"] == 4

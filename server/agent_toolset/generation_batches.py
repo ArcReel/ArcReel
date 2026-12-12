@@ -90,11 +90,11 @@ GET_PROJECT_COST = ToolDeclaration(
     name="get_project_cost",
     risk=ToolRisk.READ_ONLY,
     description=(
-        "查询当前项目费用估算与使用记录：view=estimate（默认）返回预估与实际费用汇总；"
-        "view=usage 分页返回当前项目 API 调用与计费明细（支持 usage_view / provider / model / media_type / status / since / until / cursor 筛选）。只读。"
+        "查询当前项目的实际用量。view=summary（默认）汇总已结束的生成与 Agent 调用，金额按币种统计。"
+        "view=usage 分页查询调用明细，可按供应商、模型、时间或镜头筛选。生成前的费用估算请用 estimate_generation。"
     ),
     request_model=ProjectCostRequest,
-    migration=Exempt("只读：查询费用估算与计费记录，不写项目产物、不签发写入凭据。"),
+    migration=Exempt("只读：查询使用记录，不写项目产物、不签发写入凭据。"),
     domain_key="project_cost",
     handler=get_project_cost,
     summary=get_project_cost_summary,

@@ -135,7 +135,6 @@ def set_video_request_facts(
     from lib.generation import video_request_facts as facts_mod
     from lib.script.reference_video import request_projection
     from lib.video_runtime import resolution as video_resolution
-    from server.services.admission import cost_estimation
     from server.services.tasks import video_caps
 
     def configure(facts: VideoRequestFactsResult | Mapping[str, VideoRequestFactsResult]) -> None:
@@ -150,18 +149,12 @@ def set_video_request_facts(
         async def evaluate(_project, *, generation_type="i2v", **_kwargs):
             return _pick(generation_type)
 
-        async def evaluate_pair(_project, *, generation_type="i2v", include_end_frame=False, **_kwargs):
-            result = _pick(generation_type)
-            return result, result if include_end_frame else None
-
         def sync_evaluate(_snapshot, _project, *, generation_type="i2v", **_kwargs):
             return _pick(generation_type)
 
         fake = AsyncMock(side_effect=evaluate) if by_bucket is not None else AsyncMock(return_value=facts)
-        fake_pair = AsyncMock(side_effect=evaluate_pair)
         for consumer in (video_resolution, request_projection, video_caps):
             monkeypatch.setattr(consumer, "read_video_request_facts", fake)
-        monkeypatch.setattr(cost_estimation, "read_video_facts_pair", fake_pair)
         monkeypatch.setattr(facts_mod, "snapshot_video_request_facts", sync_evaluate)
 
         orig_read_bucket = video_resolution.VideoRuntime.read_bucket

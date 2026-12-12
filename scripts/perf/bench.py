@@ -1,7 +1,7 @@
 """大项目性能基准入口，用法见同目录 README.md。
 
 uv run python -m scripts.perf.bench all                 # 构建 90 集项目，跑空闲测量与高峰模拟，输出汇总
-uv run python -m scripts.perf.bench idle --only cost    # 只测某个接口
+uv run python -m scripts.perf.bench idle --only workspace    # 只测某个接口
 """
 
 import argparse
@@ -322,13 +322,12 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
         class Client:
             """前端的重拉习惯（useProjectEventsSSE）：一条视频完成先到实体变更批次，再到任务终态批次。
 
-            实体批次重拉项目详情与单元列表，制作状态与工作流规划随项目快照重拉，费用估算防抖 0.5 秒；
+            实体批次重拉项目详情与单元列表，制作状态与工作流规划随项目快照重拉；
             任务终态批次不重拉项目详情，只作废单元列表，制作状态与工作流规划随任务指纹重拉。
             同一接口的新请求取代旧请求，旧请求被放弃但服务端照常算完。"""
 
             def __init__(self) -> None:
                 self.pending: dict[str, dict[str, Any]] = {}
-                self.cost_timer: asyncio.Task | None = None
 
             def fire(self, name: str, episode: int) -> None:
                 prev = self.pending.get(name)
@@ -345,15 +344,6 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
                 for name in ("workspace", "project", "units"):
                     if name in names:
                         self.fire(name, episode)
-                if "cost" in names:
-                    if self.cost_timer is not None and not self.cost_timer.done():
-                        self.cost_timer.cancel()
-
-                    async def debounced():
-                        await asyncio.sleep(0.5)
-                        self.fire("cost", episode)
-
-                    self.cost_timer = asyncio.create_task(debounced())
 
         clients = [Client() for _ in range(a.clients)]
 
@@ -418,8 +408,6 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
         if stacks is not None:
             stacks.stop()
         await asyncio.gather(*bg)
-        await asyncio.gather(*(cl.cost_timer for cl in clients if cl.cost_timer), return_exceptions=True)
-        # 防抖期间在途请求可能一度清零、提前置位 drained，而防抖随后发出的请求还没完成。
         drained.clear()
         if any(inflight.values()):
             with contextlib.suppress(TimeoutError):

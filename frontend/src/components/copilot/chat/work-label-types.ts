@@ -34,7 +34,7 @@ export const SUMMARY_ENUM_KEYS = {
     start_blank_script: "tool_summary_episode_action_start_blank_script",
   },
   cost_view: {
-    estimate: "tool_summary_cost_view_estimate",
+    summary: "tool_summary_cost_view_summary",
     usage: "tool_summary_cost_view_usage",
   },
   end_frame_action: {

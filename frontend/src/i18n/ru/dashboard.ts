@@ -2798,7 +2798,7 @@ export default {
   'tool_summary_episode_action_delete': 'Удалить серию',
   'tool_summary_episode_action_move': 'Изменить порядок',
   'tool_summary_episode_action_start_blank_script': 'Пустой сценарий',
-  'tool_summary_cost_view_estimate': 'Оценка затрат',
+  'tool_summary_cost_view_summary': 'Сводка использования',
   'tool_summary_cost_view_usage': 'Журнал расхода',
   'tool_summary_end_frame_action_select': 'Выбрать конечный кадр',
   'tool_summary_end_frame_action_remove': 'Удалить конечный кадр',
