@@ -2,6 +2,8 @@ name: "ArcReel CodeQL Config"
 
 paths-ignore:
   - alembic/versions
+  # 设计原型是离线演示页，不随产品运行
+  - docs/design
 
 # AlertSuppression 不在默认套件：不加载则行内 `# codeql[rule-id]` 抑制注释不会写入
 # SARIF suppressions[]，误报只能走 GitHub API dismiss（alert 编号还会随行号漂移）。

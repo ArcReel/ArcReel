@@ -1,0 +1,134 @@
+/* =====================================================================
+   ArcReel Studio Glass · Design Tokens
+   作者写 px，构建时统一换算为 rem（1rem = 14px 基准），根字号随桌面规格缩放。
+   三层材质：Z1 底布（canvas） / Z2 实体浮岛（island，永不透明） / Z3 液态玻璃（glass，只给控制与导航）
+   ===================================================================== */
+html { font-size: 14px; } /*px*/
+@media (min-width: 1700px) { html { font-size: 15px; } }
+@media (min-width: 2200px) { html { font-size: 16px; } }
+@media (min-width: 3200px) { html { font-size: 21px; } }
+
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* 字阶 */
+  --fs-10: 10px; --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px;
+  --fs-16: 16px; --fs-18: 18px; --fs-22: 22px; --fs-28: 28px; --fs-36: 36px;
+
+  /* 间距（4 的倍数） */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px; --s-12: 48px;
+
+  /* 圆角：同心递减，外层岛 18 → 内层控件 10 → 小件 7 */
+  --r-island: 18px; --r-card: 14px; --r-ctl: 10px; --r-sm: 7px; --r-xs: 5px; --r-pill: 999px;
+
+  /* 壳层尺寸 */
+  --gutter: 8px;
+  --rail-w: 60px; --side-w: 236px;
+  --top-h: 52px;
+
+  /* 动效：玻璃件用带回弹的弹簧，内容件用干净的 ease-out */
+  --ease-spring: cubic-bezier(.34, 1.36, .5, 1);
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --dur-1: 120ms; --dur-2: 220ms; --dur-3: 380ms;
+
+  /* 媒体槽：任何主题下画面都放在近黑底上，保证色彩判断准确 */
+  --media-bg: #0A0B0D;
+  --media-ink: #F2F3F5;
+}
+
+/* ---------- 浅色：雾灰底布 + 纯白浮岛 ---------- */
+[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #ECEEF1;
+  --canvas-deep: #E4E7EB;
+  --island: #FFFFFF;
+  --well: #F3F4F6;
+  --well-2: #EBEDF0;
+  --hover: rgba(20, 24, 32, .045);
+  --press: rgba(20, 24, 32, .07);
+  --line: rgba(20, 24, 32, .075);
+  --line-2: rgba(20, 24, 32, .13);
+  --ink: #15171C;
+  --ink-2: #5A606C;
+  --ink-3: #7A808B;
+  --ink-inv: #FFFFFF;
+
+  --shadow-island: 0 0 0 1px rgba(20, 24, 32, .045), 0 1px 2px rgba(20, 24, 32, .04), 0 10px 28px -16px rgba(20, 24, 32, .16);
+  --shadow-lift: 0 0 0 1px rgba(20, 24, 32, .05), 0 2px 4px rgba(20, 24, 32, .05), 0 18px 40px -18px rgba(20, 24, 32, .28);
+  --shadow-pop: 0 0 0 1px rgba(20, 24, 32, .06), 0 16px 48px -14px rgba(20, 24, 32, .30), 0 4px 10px -4px rgba(20, 24, 32, .08);
+
+  /* Z3 液态玻璃 */
+  --glass-bg: linear-gradient(180deg, rgba(255, 255, 255, .74), rgba(248, 249, 251, .60));
+  --glass-solid: #F8F9FA;
+  --glass-rim-hi: rgba(255, 255, 255, .98);
+  --glass-rim-lo: rgba(255, 255, 255, .30);
+  --glass-edge: rgba(20, 24, 32, .085);
+  --glass-shadow: 0 12px 32px -14px rgba(20, 24, 32, .32), 0 2px 6px -2px rgba(20, 24, 32, .10);
+  --glass-sheen: rgba(255, 255, 255, .70);
+  --glass-thumb: #FFFFFF;
+  --glass-thumb-shadow: 0 0 0 .5px rgba(20, 24, 32, .08), 0 2px 6px -1px rgba(20, 24, 32, .16), inset 0 1px 0 #fff;
+
+  /* 状态色（固定，不随品牌变化） */
+  --ok: #23804C;  --ok-soft: rgba(35, 128, 76, .10);
+  --warn: #9A6200; --warn-soft: rgba(204, 140, 20, .14);
+  --err: #C0392F; --err-soft: rgba(192, 57, 47, .09);
+  --idle: #7A808B; --idle-soft: rgba(20, 24, 32, .06);
+
+  --sketch-a: #D9DCE1; --sketch-b: #C9CDD4; --sketch-ink: rgba(20, 24, 32, .38);
+}
+
+/* ---------- 深色：曜黑底布 + 石墨浮岛 ---------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0C0D10;
+  --canvas-deep: #08090B;
+  --island: #16181D;
+  --well: #1D2026;
+  --well-2: #23262D;
+  --hover: rgba(255, 255, 255, .05);
+  --press: rgba(255, 255, 255, .08);
+  --line: rgba(255, 255, 255, .065);
+  --line-2: rgba(255, 255, 255, .12);
+  --ink: #ECEEF2;
+  --ink-2: #9AA0AB;
+  --ink-3: #737985;
+  --ink-inv: #121317;
+
+  --shadow-island: 0 0 0 1px rgba(255, 255, 255, .045), inset 0 1px 0 rgba(255, 255, 255, .035), 0 12px 30px -16px rgba(0, 0, 0, .7);
+  --shadow-lift: 0 0 0 1px rgba(255, 255, 255, .07), inset 0 1px 0 rgba(255, 255, 255, .05), 0 20px 44px -18px rgba(0, 0, 0, .8);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, .08), 0 20px 56px -14px rgba(0, 0, 0, .85);
+
+  --glass-bg: linear-gradient(180deg, rgba(44, 47, 55, .66), rgba(30, 33, 39, .56));
+  --glass-solid: #24272E;
+  --glass-rim-hi: rgba(255, 255, 255, .24);
+  --glass-rim-lo: rgba(255, 255, 255, .05);
+  --glass-edge: rgba(0, 0, 0, .55);
+  --glass-shadow: 0 14px 36px -12px rgba(0, 0, 0, .75), 0 2px 6px -2px rgba(0, 0, 0, .4);
+  --glass-sheen: rgba(255, 255, 255, .09);
+  --glass-thumb: rgba(255, 255, 255, .13);
+  --glass-thumb-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 0 0 .5px rgba(255, 255, 255, .06), 0 2px 8px -2px rgba(0, 0, 0, .6);
+
+  --ok: #4CC38A;  --ok-soft: rgba(76, 195, 138, .13);
+  --warn: #E6A23C; --warn-soft: rgba(230, 162, 60, .14);
+  --err: #F2766B; --err-soft: rgba(242, 118, 107, .13);
+  --idle: #8A909B; --idle-soft: rgba(255, 255, 255, .06);
+
+  --sketch-a: #1F2228; --sketch-b: #2A2E36; --sketch-ink: rgba(255, 255, 255, .30);
+}
+
+/* ---------- 品牌：弧光青。品牌色是一对 token（浅/深），白标替换 logo 时一起覆盖 ----------
+   --brand*        UI 主色：主按钮、选中、进度、聚焦
+   --logo-ink      logo 的「A + 播放三角」（随底色反相）
+   --logo-mark     logo 的胶片条：与 UI 主色同色相，明度朝「远离 A 墨色」的方向拉开——浅色提亮、深色压暗 */
+:root {
+  --brand-light: #0A6C78; --brand-dark: #46C2CE;
+  --logo-mark-light: #0E8F9C; --logo-mark-dark: #2EA8B5;
+}
+[data-theme="light"] { --brand: var(--brand-light); --brand-ink: #FFFFFF; --brand-text: #0A6C78; --brand-soft: rgba(10, 108, 120, .09); --brand-soft-2: rgba(10, 108, 120, .16); --brand-line: rgba(10, 108, 120, .38); --brand-glow: rgba(10, 108, 120, .30); --logo-ink: #111827; --logo-mark: var(--logo-mark-light); }
+[data-theme="dark"]  { --brand: var(--brand-dark); --brand-ink: #04252A; --brand-text: #6FD3DD; --brand-soft: rgba(70, 194, 206, .12); --brand-soft-2: rgba(70, 194, 206, .20); --brand-line: rgba(70, 194, 206, .45); --brand-glow: rgba(70, 194, 206, .32); --logo-ink: #FFFFFF; --logo-mark: var(--logo-mark-dark); }
+/* 白标覆盖演示：只换这一组 token + logo 文件，界面其余部分不动 */
+[data-wl="1"] { --brand-light: #9A520A; --brand-dark: #EFA04C; --logo-mark-light: #B86A12; --logo-mark-dark: #D98A2E; }
+[data-wl="1"][data-theme="light"] { --brand-text: #9A520A; --brand-soft: rgba(154, 82, 10, .08); --brand-soft-2: rgba(154, 82, 10, .15); --brand-line: rgba(154, 82, 10, .38); --brand-glow: rgba(154, 82, 10, .28); }
+[data-wl="1"][data-theme="dark"] { --brand-ink: #2A1503; --brand-text: #F3B26A; --brand-soft: rgba(239, 160, 76, .12); --brand-soft-2: rgba(239, 160, 76, .20); --brand-line: rgba(239, 160, 76, .45); --brand-glow: rgba(239, 160, 76, .28); }

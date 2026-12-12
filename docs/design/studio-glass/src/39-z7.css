@@ -1,0 +1,81 @@
+
+/* V7 */
+.strength42 small{color:var(--ink-3);font-size:11px;font-weight:500}
+#side .rail-pin .rp-t{font-size:10px;line-height:1.3;font-weight:550}
+.qn-o[aria-pressed=true]{background:var(--brand-soft);box-shadow:inset 0 0 0 1px var(--brand-line)}
+.qn-o[aria-pressed=true] .qn-r{border:4px solid var(--brand)}
+.qn:has([aria-pressed]) #answer-own:not(:disabled){background:var(--brand);color:var(--brand-ink)}
+
+
+#agent .mismatch43{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mismatch43 .ctx-chip{background:var(--warn-soft);color:var(--warn)}
+.mismatch43 .link{font-size:12px;padding:4px}
+.ctx-text43{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#agent .appr-act{gap:4px}
+#agent .appr-act .btn:not(.btn-icon){padding-inline:7px;font-size:12px}
+#agent .appr-act .btn-icon{margin-left:auto}
+
+
+.preview43{display:flex;gap:6px;align-items:center;font-size:11px;font-weight:550;color:var(--ink-3);margin-right:auto}
+.stage-cap:has(.preview43)>.sp{display:none}
+.stage-cap .preview43 .lb{display:inline}
+.preview43 .pane-seg .seg-btn{font-size:12px;padding:0 8px}
+.preview43 .pane-seg .seg-btn.on{color:var(--brand-text)}
+#inspector .gen-group43{display:grid;gap:6px}
+#gen-id{display:flex;align-items:center;gap:6px;color:var(--ink-2);font-size:12px;font-weight:550}
+#gen-scope{font-weight:inherit}
+.insp-head .insp-id{flex:none;white-space:nowrap}
+.insp-title:not(:focus){text-overflow:ellipsis}
+#gen-id span{margin-left:auto;font-size:11px;font-weight:450;color:var(--ink-3)}
+#inspector .if-act{flex-wrap:wrap}
+#inspector .if-act[hidden]{display:none}
+#inspector .if-act .btn{display:flex;flex:1 0 auto;font-size:13px;gap:5px;padding-inline:9px}
+#inspector .if-act .cost{display:inline;font-size:12px;opacity:1;color:inherit;font-variant-numeric:tabular-nums}
+#inspector .if-act .btn-line{border:1px solid var(--brand-line);color:var(--brand-text);background:var(--brand-soft)}
+#inspector.outside43 #gen-id span{margin:0;font-size:12px;color:var(--warn)}
+.outside43 .out41{justify-content:flex-start}
+.outside43 .out41 .btn{flex:1;padding-inline:5px}
+.outside43 textarea,.outside43 input{opacity:.73;cursor:default}
+@container stage (max-width:480px){.stage-cap .preview43 .seg-btn svg{display:none}.preview43{margin-right:0}}
+
+
+.lock43,.draft-note43,.hint-actions43,.draft-actions43{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+.lock43{font-size:12px;color:var(--ink-3);white-space:nowrap;flex-wrap:nowrap}
+#ep-title{display:inline;font:inherit;color:inherit;cursor:text;white-space:nowrap}
+#ep-title:hover{border-bottom:1px dashed var(--brand-text)}
+.draft-paper43{width:min(100%,820px);margin:0 auto;padding:24px}
+.draft43 .ep-draft42{display:block;border:1px solid var(--line);background:var(--well);border-radius:14px;padding:20px;max-width:none;min-height:142px;resize:vertical;height:clamp(180px,32vh,380px);line-height:1.9}
+.draft43:has(.sb) .ep-draft42{height:150px}
+.draft43 .ep-draft42:focus{border-color:var(--brand-line)}
+.draft-note43{color:var(--ink-3);font-size:12px;margin-top:10px}
+.draft43 .sb-ins[hidden]{display:none}
+.sb .sb-hint{margin-left:0;color:var(--ink-2);flex-wrap:wrap}
+.sb .hint-actions43{gap:5px}
+.hint-actions43 .btn{padding-inline:9px}
+.draft43 .sb-text:empty:before{content:"输入画面描述…";color:var(--ink-3)}
+.draft43 .sb-text{min-height:30px}
+
+
+.issue43{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:8px 6px;color:var(--ink);font-size:13px}
+.issue43 .mono{color:var(--ink-3);font-size:12px}
+.issue43 button{margin-left:auto}
+.modal .issue43{border-bottom:1px solid var(--line-2)}
+.fail-card .issue43{justify-content:center;background:var(--well);border-radius:12px;padding:10px;font-size:12px}
+.fail-card .issue43 button{margin:0}
+body:has(.facts-pop,.scrim,#back-issue) .fail-card .issue43,
+body:has(#agentcol.open #appr-a6) .fail-card .issue43[data-reason=approve]{display:none}
+.facts-pop{max-height:calc(100vh - 100px);overflow-y:auto}
+#back-issue{color:var(--brand-text);font-weight:560}
+.compare43{display:grid;grid-template-columns:36% 1fr;gap:20px;align-items:center}
+.compare43 .frame{width:100%;aspect-ratio:9/16;border-radius:12px}
+.compare43 p{line-height:1.7;color:var(--ink-2);margin:8px 0 16px;overflow-wrap:anywhere}
+.ex-list [data-ex=final].dis{opacity:1}
+.ex-list [data-ex=final] .ex-why{font-size:13px;line-height:1.6;color:var(--ink-2)}
+
+
+.todo-card .issue43{justify-content:center;background:var(--island);padding:10px;border-radius:12px;font-size:12px}
+.todo-card .issue43 button{margin:0}
+body:has(.facts-pop,.scrim,#back-issue) .todo-card .issue43,
+body:has(#agentcol.open #appr-a6g) .todo-card .issue43[data-reason=approve],
+#inspector:not(.outside43) .pending43:not(body:has(#fs-grid-ov) *){display:none}
+
