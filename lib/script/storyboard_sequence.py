@@ -52,7 +52,7 @@ def get_storyboard_items(script: dict) -> tuple[list[Any], str, str | None, str,
     以及 narration 数据落 scenes 键的历史兼容）。``char_field`` 改查 ``SKELETONS`` 单一
     真相源（``.get(kind, ...)`` 静默兜底删除），第五种骨架出现时未登记即随查表报错。
     ``segments`` / ``scenes`` 键存在但值非 list（如 ``null``）时 ``resolve_items`` 抛
-    ``ScriptEditError``——读取侧的调用方（``cost_estimation`` / 路由 / enqueue 工具）应让
+    ``ScriptEditError``——读取侧的调用方（路由 / enqueue 工具）应让
     异常上冒，避免脏数据被静默吞成 ``TypeError: 'NoneType' is not iterable``。
     """
     items, id_field, kind = resolve_items(script)

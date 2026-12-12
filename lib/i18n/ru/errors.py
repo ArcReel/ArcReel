@@ -482,7 +482,6 @@ MESSAGES = {
     "api_key_name_exists": "Имя «{name}» уже существует",
     "api_key_not_found": "API-ключ {key_id} не найден",
     "session_project_mismatch": "Сессия «{session_id}» относится к проекту «{session_project}», а не к запрошенному проекту «{request_project}»",
-    "cost_estimation_failed": "Не удалось оценить стоимость. Повторите попытку позже",
     "invalid_backend_format": "Неверный формат выбора модели; используйте provider/model",
     "backend_media_type_mismatch": "Тип модели не совпадает: для этой настройки нужна модель {expected}, а {provider}/{model} — модель {actual}",
     "unsupported_resource_type": "Неподдерживаемый тип ресурса: {resource_type}",

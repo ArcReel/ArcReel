@@ -2711,7 +2711,7 @@ export default {
   'tool_summary_episode_action_delete': '删除集',
   'tool_summary_episode_action_move': '调整顺序',
   'tool_summary_episode_action_start_blank_script': '建空白脚本',
-  'tool_summary_cost_view_estimate': '费用估算',
+  'tool_summary_cost_view_summary': '用量汇总',
   'tool_summary_cost_view_usage': '使用记录',
   'tool_summary_end_frame_action_select': '选定尾帧',
   'tool_summary_end_frame_action_remove': '移除尾帧',

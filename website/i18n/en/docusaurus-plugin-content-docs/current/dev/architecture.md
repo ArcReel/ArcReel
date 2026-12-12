@@ -66,7 +66,7 @@ The workspace reads pending items through `GET /api/v1/projects/{name}/pending-i
 
 Both embedded and external MCP hosts read the project ledger with `get_project_content` and the formal script and its revision with `get_episode_script`. `patch_episode_script` commits changes atomically against that revision. Episode planning and timeline creation each check their own inputs.
 
-`workspace`, legacy `GET /api/v1/projects/{name}` and `cost-estimate` share `RequestCoalescer` in the service layer to coalesce in-flight read requests: each key holds at most one running computation and one waiting slot, sharing unlocalized domain snapshots across concurrent callers and localizing at the HTTP boundary without caching results across requests.
+`workspace` and legacy `GET /api/v1/projects/{name}` share `RequestCoalescer` in the service layer to coalesce in-flight read requests: each key holds at most one running computation and one waiting slot, sharing unlocalized domain snapshots across concurrent callers and localizing at the HTTP boundary without caching results across requests.
 
 ### Edit units and navigation guard {#edit-unit-and-leave-guard}
 
@@ -146,6 +146,8 @@ Creators can cancel queued generation tasks, and in-flight tasks continue when a
 Timeouts or process termination past the grace period can interrupt in-flight generation. Shutdown does not actively cancel in-flight tasks on timeout; after a restart, video tasks that remain `running` with a recorded provider job ID and valid checkpoint on resumable backends automatically resume polling and download their original results, while other interrupted tasks are marked failed for the creator to retry. See `lib/generation/restart_recovery.py` for recovery and the [backend standards](https://github.com/ArcReel/ArcReel/blob/main/docs/standards/backend.md) for cancellation rules in threaded writes and settlement. Trial runs and Agent sessions have their own cancellation entry points. See [ADR 0011](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0011-generation-recovery.md).
 
 ### Usage and cost {#usage-and-cost}
+
+The read-only tool `get_project_cost` summarizes finished generation and Agent calls in the current project by default. Pass `view="usage"` to page through individual calls.
 
 Backends and Agent engines report usage for individual requests. The 1.0 usage view estimates costs from API prices in the catalog. Subscription usage does not count toward the amount. An unknown price does not block generation. See [ADR 0016](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0016-usage-and-api-estimates.md).
 

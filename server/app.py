@@ -109,7 +109,6 @@ from server.routers.episodes import (
     episodes_view,
 )
 from server.routers.generation import (
-    cost_estimation,
     end_frames,
     generate,
     grids,
@@ -591,9 +590,6 @@ app.include_router(market.router, prefix="/api/v1", dependencies=[Depends(get_cu
 app.include_router(market_submissions.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["市场"])
 app.include_router(
     official_service.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["官方服务"]
-)
-app.include_router(
-    cost_estimation.router, prefix="/api/v1", dependencies=[Depends(get_current_user)], tags=["费用估算"]
 )
 app.include_router(
     grids.router,

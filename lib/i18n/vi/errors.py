@@ -481,7 +481,6 @@ MESSAGES = {
     "api_key_name_exists": "Tên '{name}' đã tồn tại",
     "api_key_not_found": "Không tìm thấy API Key {key_id}",
     "session_project_mismatch": "Phiên '{session_id}' thuộc dự án '{session_project}', không khớp với dự án yêu cầu '{request_project}'",
-    "cost_estimation_failed": "Ước tính chi phí thất bại, vui lòng thử lại sau",
     "invalid_backend_format": "Định dạng lựa chọn mô hình không hợp lệ; sử dụng provider/model",
     "backend_media_type_mismatch": "Loại mô hình không khớp: mục này cần mô hình {expected}, nhưng {provider}/{model} là mô hình {actual}",
     "unsupported_resource_type": "Loại tài nguyên không hỗ trợ: {resource_type}",

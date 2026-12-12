@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// 旧工作台的区域用例仍依赖已退役的三个接口，固定样本与真实后端录制分开维护。
+// 旧工作台的区域用例仍依赖已退役的接口，固定样本与真实后端录制分开维护。
 const LEGACY_DIR = join(import.meta.dirname, "..", "fixtures", "legacy");
 
 export const RECORDED_DIR = join(import.meta.dirname, "..", "fixtures", "recorded");

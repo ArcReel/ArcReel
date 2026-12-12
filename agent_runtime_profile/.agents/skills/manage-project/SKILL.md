@@ -47,7 +47,7 @@ user-invocable: false
 
 - **版本回滚**：`mcp__arcreel__list_resource_versions` 与 `mcp__arcreel__restore_resource_version` 覆盖全部 9 类资源（`video` / `character` / `scene` / `prop` / `product` / `character_derivative` / `storyboard` / `grid` / `narration_audio`）。
 - **任务与续取**：`mcp__arcreel__list_active_tasks` 查项目在途任务；`mcp__arcreel__cancel_task` 取消归属本项目的单个排队任务（运行中不可取消，严禁跨项目传 `task_id`）；`mcp__arcreel__retry_task_download` 接续 `artifact_download_failed` 下载。
-- **费用查询**：`mcp__arcreel__get_project_cost({"view": "estimate"})` 查预估与实际汇总；`view: "usage"` 分页查当前项目调用与计费明细。
+- **费用查询**：用 `mcp__arcreel__estimate_generation` 估算本次操作。用 `mcp__arcreel__get_project_cost` 查当前项目用量汇总，传 `view="usage"` 分页查调用明细。
 
 ## 5. 查询四类模型能力（`get_model_capabilities`）
 

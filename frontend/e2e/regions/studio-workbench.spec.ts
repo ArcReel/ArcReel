@@ -251,6 +251,7 @@ test.describe("新工作台切集", () => {
     const scripts = (list: string[]) => list.filter((path) => path.includes("/scripts/"));
     expect(scripts(requests).every((path) => path.endsWith("/scripts/episode_3.json"))).toBe(true);
     expect(requests).not.toContain("/api/v1/projects/demo");
+    expect(requests).not.toContain("/api/v1/projects/demo/cost-estimate");
 
     // 侧栏自动把当前集滚到可见区域
     await expect(page.getByRole("button", { name: /^第 3 集/ })).toBeInViewport();
