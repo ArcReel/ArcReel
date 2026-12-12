@@ -17,8 +17,8 @@ from lib.config.resolver import ConfigResolver
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager, ScriptWriteConflict
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.script import formal_script, script_plan_files, script_review
 from lib.script import script_generator as script_generator_module
-from lib.script import script_review
 from lib.script.item_ids import format_item_id
 from lib.script.prompt_authoring_scope import PromptOverwriteRequired
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item_after, script_revision
@@ -298,7 +298,7 @@ def _rewrite_script(project_dir: Path, mutate: Callable[[dict[str, Any]], None])
 
 
 def _revision(project_dir: Path) -> str | None:
-    return script_review.content_fingerprint(project_dir / "scripts" / "episode_1.json")
+    return formal_script.content_fingerprint(project_dir / "scripts" / "episode_1.json")
 
 
 def _entry_json(project_dir: Path, variant: _Variant, entry_id: str) -> str:
@@ -315,12 +315,12 @@ def _converter(project_dir: Path) -> ScriptGenerator:
 
 async def _materialize(project_dir: Path, plan_path: Path):
     """以当前规划与当前正式剧本为认可对象，把脚本规划整份转为正式剧本。"""
-    plan_revision = script_review.content_fingerprint(plan_path)
+    plan_revision = formal_script.content_fingerprint(plan_path)
     assert plan_revision is not None
     return await _converter(project_dir).materialize_script_plan(
         1,
         expected_plan_revision=plan_revision,
-        expected_script_fingerprint=script_review.content_fingerprint(project_dir / "scripts" / "episode_1.json"),
+        expected_script_fingerprint=formal_script.content_fingerprint(project_dir / "scripts" / "episode_1.json"),
         project_update=lambda _project: None,
     )
 
@@ -506,7 +506,7 @@ class TestFillAndRewrite:
 
         expected_fields = list(_VISUAL_FIELDS[variant.name])
         assert caught.value.overwrite.to_dict() == {
-            "revision": script_review.published_revision(_revision(project_dir)),
+            "revision": formal_script.published_revision(_revision(project_dir)),
             "entries": [{"id": first, "fields": expected_fields}],
         }
         assert (project_dir / "scripts" / "episode_1.json").read_bytes() == before
@@ -536,11 +536,11 @@ class TestScriptPlanMaterialization:
         pm = ProjectManager.for_project_dir(project_dir)
         pm.reserve_item_ids(project_dir.name, 1, variant.items_key, 2)
         plan_before = plan_path.read_bytes()
-        revision = script_review.content_fingerprint(plan_path)
+        revision = formal_script.content_fingerprint(plan_path)
         assert revision is not None
 
         def record_confirmation(project: dict[str, Any]) -> None:
-            assert script_review.apply_confirmation(project, 1, revision, "2026-01-01T00:00:00Z")
+            assert script_plan_files.apply_confirmation(project, 1, revision, "2026-01-01T00:00:00Z")
 
         async def confirm():
             return await _converter(project_dir).materialize_script_plan(
@@ -643,13 +643,13 @@ class TestScriptPlanMaterialization:
         project_dir, plan_path = variant.build(tmp_path)
         await _materialize(project_dir, plan_path)
         script_path = project_dir / "scripts" / "episode_1.json"
-        acknowledged = script_review.content_fingerprint(script_path)
+        acknowledged = formal_script.content_fingerprint(script_path)
         document = json.loads(script_path.read_text(encoding="utf-8"))
         document["title"] = "认可之后又改了"
         script_path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
         before = script_path.read_bytes()
         project_before = (project_dir / "project.json").read_bytes()
-        plan_revision = script_review.content_fingerprint(plan_path)
+        plan_revision = formal_script.content_fingerprint(plan_path)
         assert plan_revision is not None
 
         with pytest.raises(ScriptWriteConflict):

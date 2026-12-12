@@ -27,25 +27,21 @@ from lib.episode.episode_sources import discover_sources
 from lib.infra.content_digest import FileDigestCache, set_file_digest_cache
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
+from lib.project.project_summary import ProjectSummaryService
 from lib.project.resource_paths import resource_relative_path
 from lib.workflow.workflow_state import WorkflowStateService
 from tests.integration.lib.artifacts.test_content_digest_currency import _age
 from tests.integration.lib.content_read_support import observe_builtin_open
+from tests.integration.lib.episode_media_support import complete_episode_media as _complete_episode_media
+from tests.integration.lib.episode_media_support import create_edit_timeline as _create_edit_timeline
+from tests.integration.lib.episode_media_support import make_project as _make_project
+from tests.integration.lib.episode_media_support import register_produced_artifacts as _register_produced_artifacts
+from tests.integration.lib.episode_media_support import valid_narration_segment as _valid_narration_segment
+from tests.integration.lib.episode_media_support import write_artifact as _write_artifact
+from tests.integration.lib.episode_media_support import write_episode_source as _write_episode_source
+from tests.integration.lib.episode_media_support import write_registered_script as _write_registered_script
+from tests.integration.lib.episode_media_support import write_source as _write_source
 from tests.integration.lib.manifest_parse_support import count_manifest_parses
-from tests.integration.lib.workflow.test_workflow_state import (
-    _complete_episode_media,
-    _create_edit_timeline,
-    _valid_narration_segment,
-    _write_episode_source,
-)
-from tests.integration.lib.workflow.test_workflow_state import _make_project as _make_project
-from tests.integration.lib.workflow.test_workflow_state import (
-    _register_produced_artifacts as _register_produced_artifacts,
-)
-from tests.integration.lib.workflow.test_workflow_state import _valid_video_unit as _valid_video_unit
-from tests.integration.lib.workflow.test_workflow_state import _write_artifact as _write_artifact
-from tests.integration.lib.workflow.test_workflow_state import _write_registered_script as _write_registered_script
-from tests.integration.lib.workflow.test_workflow_state import _write_source as _write_source
 
 
 def _plan_one_episode(pm: ProjectManager, project_path: Path, source_text: str) -> None:
@@ -190,7 +186,7 @@ def test_episode_counts_match_the_workbench_on_the_same_project(tmp_path: Path) 
     source_text = "完整原文"
     _write_source(pm, project_path, source_text)
     _episode_with_media(pm, project_path, source_text)
-    service = WorkflowStateService(pm)
+    service = ProjectSummaryService(pm)
 
     script_path = project_path / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
@@ -198,7 +194,7 @@ def test_episode_counts_match_the_workbench_on_the_same_project(tmp_path: Path) 
     atomic_write_json(script_path, script)
 
     episode = service.get_project_summary("demo").episodes[0]
-    status = service.get_status("demo", episode=1)
+    status = WorkflowStateService(pm).get_status("demo", episode=1)
 
     for label, count in (("storyboards", episode.storyboards), ("videos", episode.videos)):
         workbench = status.artifacts[label]
@@ -219,7 +215,7 @@ def test_registered_currency_still_requires_registration_and_presence(tmp_path: 
     source_text = "完整原文"
     _write_source(pm, project_path, source_text)
     _episode_with_media(pm, project_path, source_text)
-    service = WorkflowStateService(pm)
+    service = ProjectSummaryService(pm)
     assert service.get_project_summary("demo", currency="registered").episodes_summary.completed == 1
 
     _add_character_with_sheet(pm, project_path, name="小红")
@@ -247,7 +243,7 @@ def test_registered_currency_never_reads_artifact_content(tmp_path: Path, monkey
     _write_source(pm, project_path, source_text)
     _add_character_with_sheet(pm, project_path)
     _episode_with_media(pm, project_path, source_text)
-    service = WorkflowStateService(pm)
+    service = ProjectSummaryService(pm)
 
     get_manifest_read_cache().clear()
     verified_counts = _count_artifact_opens(monkeypatch, project_path)
@@ -306,7 +302,7 @@ def test_verified_manifest_parses_do_not_grow_with_the_artifact_count(
         get_manifest_read_cache().clear()
         counts = _count_artifact_opens(monkeypatch, project_path)
         manifest_parses = count_manifest_parses(monkeypatch)
-        summary = WorkflowStateService(pm).get_project_summary("demo", currency="verified")
+        summary = ProjectSummaryService(pm).get_project_summary("demo", currency="verified")
         monkeypatch.undo()
 
         episode = summary.episodes[0]
@@ -391,7 +387,7 @@ def _registered_video_files(pm: ProjectManager, project_path: Path) -> tuple[Pat
 
 
 def _video_counts(pm: ProjectManager, name: str = "demo") -> dict[str, int]:
-    return WorkflowStateService(pm).get_project_summary(name).episodes[0].videos.model_dump()
+    return ProjectSummaryService(pm).get_project_summary(name).episodes[0].videos.model_dump()
 
 
 def test_a_same_size_rewrite_within_the_manifest_timestamp_is_still_caught(tmp_path: Path) -> None:

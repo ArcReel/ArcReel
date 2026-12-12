@@ -13,7 +13,7 @@ from lib.generation.video_request_facts import VideoRequestFactsFailure
 from lib.i18n import _ as i18n_message
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
-from lib.script import script_review
+from lib.script import formal_script, script_plan_files
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.episodes import script_review as router_mod
@@ -198,8 +198,8 @@ class TestScriptReviewRouter:
             script_path.write_text(json.dumps(produced, ensure_ascii=False), encoding="utf-8")
             before = script_path.read_bytes()
             expected_overwrite = {
-                "revision": script_review.published_revision(
-                    script_review.content_fingerprint_of_data(json.loads(before))
+                "revision": formal_script.published_revision(
+                    formal_script.content_fingerprint_of_data(json.loads(before))
                 ),
                 "entries": [
                     {
@@ -218,7 +218,7 @@ class TestScriptReviewRouter:
                 "grid_member_count": 1,
                 "grid_count": 1,
             }
-            expected_overwrite["text"] = script_review.render_overwrite_loss_text(expected_overwrite, i18n_message)
+            expected_overwrite["text"] = formal_script.render_overwrite_loss_text(expected_overwrite, i18n_message)
             for lost in ("分镜图 1 张", "视频 1 段", "配音 1 段", "尾帧 1 张", "宫格归属 1 处"):
                 assert lost in expected_overwrite["text"]
 
@@ -546,7 +546,7 @@ async def test_blocked_first_generation_and_regeneration_transaction(tmp_path, m
     source.write_text("山雨初歇。", encoding="utf-8")
     url = "/api/v1/projects/demo/episodes/1/script-review"
     ctx = ToolHarness("demo", pm.data_root, pm, config_resolver=cast(ConfigResolver, FakeConfigResolver()))
-    path = script_review.official_reference_script_plan_path(project_path, 1)
+    path = script_plan_files.official_reference_script_plan_path(project_path, 1)
     manifest = ProjectArtifactManifestAdapter(project_path)
     key = ArtifactKey.episode_script_plan(1)
 
@@ -560,7 +560,7 @@ async def test_blocked_first_generation_and_regeneration_transaction(tmp_path, m
         )
 
     def snapshot():
-        return path.read_bytes(), manifest.get_entry(key), script_review.stored_review(pm.load_project("demo"), 1)
+        return path.read_bytes(), manifest.get_entry(key), script_plan_files.stored_review(pm.load_project("demo"), 1)
 
     def fail_registration(*args, **kwargs):
         raise OSError("injected registration failure")
@@ -602,20 +602,20 @@ async def test_blocked_first_generation_and_regeneration_transaction(tmp_path, m
     assert snapshot() == confirmed
     assert pm.load_project("demo")["episodes"][0].get("item_id_high_water") == confirmed_high_water
     pm.update_project(
-        "demo", lambda project: script_review.mark_ledger_stale(project_path, project, project["episodes"][0], 1)
+        "demo", lambda project: script_plan_files.mark_ledger_stale(project_path, project, project["episodes"][0], 1)
     )
     with monkeypatch.context() as fault:
         fault.setattr("lib.artifacts.artifact_activation.register_current_artifact", fail_registration)
         with pytest.raises(TextGenerationError, match="injected registration failure"):
             await generate("雨停了")
     assert snapshot() == confirmed
-    assert script_review.STALE_SCRIPT_PLAN_REBUILT_REVISION_FIELD not in pm.load_project("demo")["episodes"][0]
+    assert script_plan_files.STALE_SCRIPT_PLAN_REBUILT_REVISION_FIELD not in pm.load_project("demo")["episodes"][0]
     assert pm.load_project("demo")["episodes"][0].get("item_id_high_water") == confirmed_high_water
     await generate(good)
     assert path.read_bytes() == confirmed[0]
     assert client.get(url).json()["status"] == "confirmed"
     assert (
-        pm.load_project("demo")["episodes"][0][script_review.STALE_SCRIPT_PLAN_REBUILT_REVISION_FIELD]
+        pm.load_project("demo")["episodes"][0][script_plan_files.STALE_SCRIPT_PLAN_REBUILT_REVISION_FIELD]
         == confirmed[2]["fingerprint"]
     )
 

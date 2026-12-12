@@ -27,7 +27,7 @@ from lib.project.project_migrations.runner import (
     run_project_migrations,
 )
 from lib.project.project_schema import MIN_SUPPORTED_APP_VERSION, MIN_SUPPORTED_PROJECT_SCHEMA_VERSION
-from lib.workflow.workflow_state import WorkflowStateService
+from lib.project.project_summary import ProjectSummaryService
 from server.services.project.project_archive import (
     ARCHIVE_MANIFEST_NAME,
     ProjectArchiveService,
@@ -131,7 +131,7 @@ def test_future_and_corrupt_schema_version_rejected_across_scanner_guard_summary
     assert verdict is not None
     assert verdict.reason
     pm = ProjectManager(tmp_projects.parent)
-    project_summary = WorkflowStateService(pm).get_project_summary(name, currency="registered")
+    project_summary = ProjectSummaryService(pm).get_project_summary(name, currency="registered")
     assert project_summary.needs_repair is True
     assert project_summary.repair_reason == verdict.reason
 

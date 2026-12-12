@@ -10,6 +10,7 @@ from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.db.base import DEFAULT_USER_ID
 from lib.episode.episode_ids import episode_resource_id
+from lib.episode.episode_planner import EPISODE_PLANNING_SLOTS
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.generation.generation_queue_client import get_active_tasks_for_resources
 from lib.generation.generation_result import (
@@ -31,7 +32,6 @@ from lib.script.script_batch_edit import script_revision
 from lib.script.script_skeleton import ensure_route_skeleton, resolve_kind_items
 from lib.speech.speech_composition import admit_script_unit
 from lib.workflow.workflow_plan import (
-    EPISODE_PLANNING_SLOTS,
     WorkflowPlan,
     WorkflowPlanRequest,
     WorkflowProviderCheckpoint,

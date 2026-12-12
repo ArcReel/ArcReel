@@ -11,16 +11,12 @@
 经同一个事实函数，不各写一份「有没有源文」的判据。
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from enum import StrEnum
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
-from lib.episode.episode_ledger import SourceDoc
-from lib.episode.episode_paths import episode_source_path
-from lib.episode.episode_sources import SourceOrigin, episode_source_origin
 from lib.script.script_models import PENDING_AUTHORING_FIELD
 from lib.script.script_skeleton import SKELETONS
 
@@ -66,30 +62,6 @@ NOT_APPLICABLE = OperationAdmission(state=AdmissionState.NOT_APPLICABLE, reason=
 
 def _refused(reason: AdmissionReason) -> OperationAdmission:
     return OperationAdmission(state=AdmissionState.REFUSED, reason=reason)
-
-
-def whole_source_present(docs: Iterable[SourceDoc]) -> bool:
-    """有可供分集规划的整本源文：项目登记的整本源文文件里有非空白的原文。
-
-    ``docs`` 取自 :func:`lib.episode.episode_sources.discover_sources`；未登记的文件不算。
-    """
-    return any(doc.text.strip() for doc in docs)
-
-
-def episode_source_present(project_path: Path, episode: int, entry: Mapping[str, Any] | None) -> bool:
-    """本集有非空白的集原文：账本记为切出集或自带原文，且集文件 ``source/episode_N.txt`` 非空白。
-
-    不在账本里（``entry`` 为 None）或账本记为无原文的集，即使 ``source/`` 里恰好有同名文件也不算。
-    """
-    if entry is None or episode_source_origin(entry) is SourceOrigin.NONE:
-        return False
-    path = episode_source_path(project_path, episode)
-    if path.is_symlink() or not path.is_file():
-        return False
-    try:
-        return bool(path.read_text(encoding="utf-8").strip())
-    except OSError, UnicodeDecodeError:
-        return False
 
 
 def ad_inputs_present(project: Mapping[str, Any]) -> bool:
@@ -183,7 +155,5 @@ __all__ = [
     "admit_edit_timeline",
     "admit_plan_episodes",
     "admit_script_plan",
-    "episode_source_present",
     "pending_authoring_entry_ids",
-    "whole_source_present",
 ]

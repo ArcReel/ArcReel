@@ -24,6 +24,9 @@ from lib.episode.episode_management import EpisodeManagementError
 from lib.episode.episode_management import create_episode as create_episode_entry
 from lib.episode.episode_management import move_episode as move_episode_entry
 from lib.episode.episode_planner import (
+    EPISODE_PLANNING_NEXT_SLOT,
+    EPISODE_PLANNING_SLOT,
+    EPISODE_PLANNING_SLOTS,
     CandidatePlanResult,
     EpisodePlanner,
     LedgerStats,
@@ -42,21 +45,15 @@ from lib.episode.episode_replan import (
 from lib.episode.episode_reset import EpisodeResetError, ResetConfirmationRequired
 from lib.episode.episode_reset import reset_episode_planning as reset_episode_planning_service
 from lib.episode.episode_source_commands import EpisodeSourceError
-from lib.episode.episode_sources import first_cut_episode_id
+from lib.episode.episode_sources import first_cut_episode_id, whole_source_present
 from lib.episode.source_kinds import SourceKind
 from lib.generation.generation_result import GenerationAction
 from lib.i18n import _ as i18n_message
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
-from lib.project.source_revision import SourceScope, compute_source_revision
+from lib.project.source_revision import SourceScope, compute_source_revision, planning_docs
 from lib.script.blank_script import BlankScriptError, start_blank_script
-from lib.workflow.operation_admission import admit_plan_episodes, whole_source_present
-from lib.workflow.workflow_plan import (
-    EPISODE_PLANNING_NEXT_SLOT,
-    EPISODE_PLANNING_SLOT,
-    EPISODE_PLANNING_SLOTS,
-)
-from lib.workflow.workflow_state import planning_docs
+from lib.workflow.operation_admission import admit_plan_episodes
 from server.services.episodes.text_task_queue import (
     TEXT_EPISODE_PLAN,
     not_admitted_problem,

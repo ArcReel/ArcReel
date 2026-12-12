@@ -31,12 +31,11 @@ from lib.project.asset_rename import (
     AssetRenameHistoryCollisionError,
 )
 from lib.project.project_manager import ProjectManager
+from lib.script.formal_script import content_fingerprint
+from lib.script.script_plan_files import apply_confirmation, script_plan_path
 from lib.script.script_review import (
-    apply_confirmation,
-    content_fingerprint,
     formal_script_plan_confirmed,
     review_status,
-    script_plan_path,
 )
 from tests.asset_rename_scripts import ad_script, drama_script, make_reference_script, narration_script
 from tests.fakes import fail_project_json_write

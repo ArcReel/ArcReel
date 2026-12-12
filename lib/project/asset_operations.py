@@ -587,16 +587,15 @@ class ProjectAssetOperations(ProjectScriptStore):
         ``project`` 是将随这批改写提交的 project.json 载荷。不平移时确认指纹与改写后的规划对不上，
         用户只改了个名字，那一集就退回待确认、被引向覆盖正式脚本的确认操作。
         """
-        from lib.script.script_review import (
+        from lib.script.script_plan_files import (
             carry_confirmation_through_migration,
-            content_fingerprint_of_data,
             script_plan_path,
         )
 
         for path, payload, before in changed_drafts:
             episode = self.filename_episode(path.parent.name)
             if episode is not None and script_plan_path(project_dir, project, episode) == path:
-                carry_confirmation_through_migration(project, episode, before, content_fingerprint_of_data(payload))
+                carry_confirmation_through_migration(project, episode, before, canonical_json_digest(payload))
 
     def rename_asset(
         self, project_name: str, table: str, old_name: str, new_name: str, *, dry_run: bool = False

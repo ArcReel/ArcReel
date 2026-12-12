@@ -193,6 +193,30 @@ def _read_text_or_none(path: Path) -> str | None:
         return None
 
 
+def whole_source_present(docs: Iterable[SourceDoc]) -> bool:
+    """有可供分集规划的整本源文：项目登记的整本源文文件里有非空白的原文。
+
+    ``docs`` 取自 :func:`lib.episode.episode_sources.discover_sources`；未登记的文件不算。
+    """
+    return any(doc.text.strip() for doc in docs)
+
+
+def episode_source_present(project_path: Path, episode: int, entry: Mapping[str, Any] | None) -> bool:
+    """本集有非空白的集原文：账本记为切出集或自带原文，且集文件 ``source/episode_N.txt`` 非空白。
+
+    不在账本里（``entry`` 为 None）或账本记为无原文的集，即使 ``source/`` 里恰好有同名文件也不算。
+    """
+    if entry is None or episode_source_origin(entry) is SourceOrigin.NONE:
+        return False
+    path = episode_source_path(project_path, episode)
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        return bool(path.read_text(encoding="utf-8").strip())
+    except OSError, UnicodeDecodeError:
+        return False
+
+
 def discover_sources(project_dir: Path, project: Mapping[str, Any]) -> list[SourceDoc]:
     """整本源文的各个文件，按清单顺序给出规范化全文。
 
@@ -615,6 +639,7 @@ __all__ = [
     "discover_sources",
     "episode_entry",
     "episode_source_origin",
+    "episode_source_present",
     "first_cut_episode_id",
     "is_cut_episode",
     "is_episode_source_file",
@@ -636,4 +661,5 @@ __all__ = [
     "unplanned_text_remains",
     "unsplit_range_ending_at",
     "whole_source_files",
+    "whole_source_present",
 ]

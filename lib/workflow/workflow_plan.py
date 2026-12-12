@@ -170,11 +170,6 @@ _ARTIFACT_BY_STEP: dict[str, str] = {
     "edit": "edit_timelines",
 }
 
-EPISODE_PLANNING_SLOT = "episode-planning"
-EPISODE_PLANNING_NEXT_SLOT = "episode-planning-next"
-EPISODE_PLANNING_SLOTS = (EPISODE_PLANNING_SLOT, EPISODE_PLANNING_NEXT_SLOT)
-
-
 _TASK_STEP: dict[str, str] = {
     "text_episode_plan": "episode_plan",
     "text_drama_script_plan": "script_plan_content",

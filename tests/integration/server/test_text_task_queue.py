@@ -1046,7 +1046,7 @@ async def test_reference_authoring_partial_commit_and_accounting(file_db_factory
 
     request = GenerateEpisodeScriptRequest(episode_id=1)
     if race == "partial":
-        from lib.script.script_review import content_fingerprint
+        from lib.script.formal_script import content_fingerprint
 
         request = GenerateEpisodeScriptRequest(
             episode_id=1,

@@ -57,7 +57,7 @@ from lib.episode.episode_sources import (
     whole_source_files,
 )
 from lib.project.project_manager import ProjectManager
-from lib.script import script_review
+from lib.script import script_plan_files
 
 logger = logging.getLogger(__name__)
 
@@ -434,7 +434,7 @@ def reset_episode_planning(
             ):
                 entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.NONE.value
                 entry.pop("source_range", None)
-                script_review.mark_ledger_stale(project_dir, p, entry, num)
+                script_plan_files.mark_ledger_stale(project_dir, p, entry, num)
                 retired.append(entry)
                 retired_nums.append(num)
         p["episodes"] = [*kept, *retired]

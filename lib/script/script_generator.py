@@ -71,6 +71,14 @@ from lib.prompts.prompt_builders_script import (
     build_narration_prompt,
     render_drama_content_for_prompt_authoring,
 )
+from lib.script.formal_script import (
+    FormalScriptOverwrite,
+    content_fingerprint,
+    content_fingerprint_of_data,
+    fingerprint_of_revision,
+    formal_script_filename,
+    formal_script_overwrite,
+)
 from lib.script.item_excerpt import find_item
 from lib.script.item_ids import item_id_number
 from lib.script.plan_new_assets import (
@@ -130,18 +138,7 @@ from lib.script.script_models import (
     with_new_assets_field,
 )
 from lib.script.script_plan_entries import ScriptPlanKind, entry_id_field, plan_variant
-from lib.script.script_review import (
-    FormalScriptOverwrite,
-    ScriptPlanWriteConflict,
-    content_fingerprint,
-    content_fingerprint_of_data,
-    fingerprint_of_revision,
-    formal_script_filename,
-    formal_script_overwrite,
-    formal_script_plan_lock,
-    migrate_script_plan_draft_in_place,
-    script_plan_path,
-)
+from lib.script.script_plan_files import formal_script_plan_lock, script_plan_path
 from lib.script.script_skeleton import resolve_declared_kind, resolve_kind_items, rewrite_episode_prefix
 from lib.script.script_structure_validator import validate_script_structure
 from lib.speech.speech_composition import require_script_unit_admitted
@@ -737,6 +734,8 @@ class ScriptGenerator:
         随本次写入撤登记，历史版本与当前媒体文件移进项目回收站。``project_update`` 与剧本在同一写事务内修改
         project.json，确认记录借此与正式剧本一起落盘。
         """
+        from lib.script.script_review import ScriptPlanWriteConflict
+
         self._script_plan_fingerprint = None
         self._script_plan_new_assets = None
         self._artifact_basis = None
@@ -1253,6 +1252,8 @@ class ScriptGenerator:
                 raw = json.loads(script_plan_json.read_text(encoding="utf-8"))
             except json.JSONDecodeError as e:
                 raise ValueError(f"script_plan_reference_units.json 解析失败: {e}") from e
+
+            from lib.script.script_review import migrate_script_plan_draft_in_place
 
             migrate_script_plan_draft_in_place(
                 self.project_path,

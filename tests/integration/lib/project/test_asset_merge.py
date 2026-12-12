@@ -23,6 +23,7 @@ from lib.infra.json_io import atomic_write_json, load_json_or_none
 from lib.project.asset_derivatives import derivative_artifact_key
 from lib.project.asset_merge import AssetMergeEpisodeImpact
 from lib.project.project_manager import ProjectManager
+from lib.script.formal_script import content_fingerprint
 from lib.script.grid.models import GridGeneration, ReferenceImage, build_frame_chain
 from lib.script.reference_video.request_projection import (
     FilesystemReferenceAssets,
@@ -30,12 +31,10 @@ from lib.script.reference_video.request_projection import (
     resolve_reference_assets,
     unit_reference_declarations,
 )
+from lib.script.script_plan_files import apply_confirmation, script_plan_path
 from lib.script.script_review import (
-    apply_confirmation,
-    content_fingerprint,
     formal_script_plan_confirmed,
     review_status,
-    script_plan_path,
 )
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
 from lib.speech.speech_composition import admit_script_unit

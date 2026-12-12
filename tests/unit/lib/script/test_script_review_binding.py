@@ -6,13 +6,13 @@ from typing import Any
 
 import pytest
 
-from lib.script.script_review import (
+from lib.script.formal_script import (
     ForeignFormalScriptError,
     formal_script_filename,
     formal_script_overwrite,
     prompt_authoring_generated,
-    review_status,
 )
+from lib.script.script_review import review_status
 
 
 def _write_json(path: Path, payload: object) -> None:

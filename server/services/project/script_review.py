@@ -28,8 +28,8 @@ from lib.generation.video_request_facts import (
 )
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.json_io import load_json_or_none
-from lib.project.project_manager import ProjectManager, ScriptWriteConflict
-from lib.script import script_review
+from lib.project.project_manager import ProjectManager, ScriptWriteConflict, find_episode
+from lib.script import formal_script, script_plan_files, script_review
 from lib.script.draft_violation import violation_entries
 from lib.script.item_ids import episode_item_id_high_water, raise_item_id_high_water, stored_item_id_high_water
 from lib.script.plan_new_assets import NEW_ASSETS_FIELD, NewAssetsError, UnregisteredReferencesError, resolve_new_assets
@@ -164,10 +164,10 @@ class ScriptReviewService:
     def _resolve_script_plan_model(self, project: dict[str, Any], episode: int) -> tuple[str, type[BaseModel]]:
         """该集 script_plan 变体 + 结构校验模型；不适用 gate（无结构化 script_plan）时抛 not_applicable。
 
-        变体判定单一真相源在 ``script_review.script_plan_kind``（reference_video 按项目生成模式优先，
+        变体判定单一真相源在 ``script_plan_files.script_plan_kind``（reference_video 按项目生成模式优先，
         跨 content_mode）；本层据此选 Pydantic 模型。返回变体名供调用方按变体分流。
         """
-        kind = script_review.script_plan_kind(project)
+        kind = script_plan_files.script_plan_kind(project)
         if kind is None:
             raise ScriptReviewError("not_applicable")
         return kind, _SCRIPT_PLAN_CONTENT_MODEL[kind]
@@ -179,7 +179,7 @@ class ScriptReviewService:
         ``save_content`` 给未登记分集写出永远无法与 project.json 关联的孤儿 script_plan 文件。
         集只经显式登记进入账本，``source/`` 里有同名集文件不算登记。
         """
-        if script_review.find_episode(project, episode) is None:
+        if find_episode(project, episode) is None:
             raise ScriptReviewError("episode_not_found")
         return project
 
@@ -192,7 +192,7 @@ class ScriptReviewService:
         调用方须在取 ``self.pm.file_lock`` **之前** await 本方法：那把锁是阻塞式文件锁，跨
         await 持有会连带把事件循环上的其它协程挡在锁外。
         """
-        if script_review.script_plan_kind(project) != "reference_video":
+        if script_plan_files.script_plan_kind(project) != "reference_video":
             return None
         request_facts = reference_request_facts_lookup(project, self.config_resolver)
         return reference_migration_durations(await request_facts("r2v"), await request_facts("i2v"))
@@ -221,7 +221,7 @@ class ScriptReviewService:
 
         """
         content = _read_json(path)
-        if content is None or script_review.script_plan_kind(project) != "reference_video":
+        if content is None or script_plan_files.script_plan_kind(project) != "reference_video":
             return content, project
 
         updated, _warnings = script_review.migrate_script_plan_draft_in_place(
@@ -236,7 +236,7 @@ class ScriptReviewService:
     def _diagnostics(
         self, project_path: Path, project: dict[str, Any], episode: int, content: object, capabilities: PlanCapabilities
     ) -> dict[str, Any]:
-        kind = script_review.script_plan_kind(project)
+        kind = script_plan_files.script_plan_kind(project)
         if kind is None:
             return {"blocking_issues": [], "soft_violations": []}
         try:
@@ -279,14 +279,14 @@ class ScriptReviewService:
 
         def snapshot() -> ScriptPlanContent | None:
             project_path = self.pm.get_project_path(project_name)
-            path = script_review.script_plan_path(project_path, project, episode)
+            path = script_plan_files.script_plan_path(project_path, project, episode)
             if path is None:
                 return None
             _assert_no_plan_symlinks(path)
             with self._locked_plan_project(project_name, project, episode, path) as current:
                 result = read(project_path, current)
                 if (
-                    script_review.script_plan_kind(current) == "reference_video"
+                    script_plan_files.script_plan_kind(current) == "reference_video"
                     and result.path == path.relative_to(project_path).as_posix()
                 ):
                     updated, _ = script_review.migrate_script_plan_draft_in_place(
@@ -320,8 +320,8 @@ class ScriptReviewService:
     ) -> ScriptPlanPatchResult:
         episode = request.episode_id
         project_path = self.pm.get_project_path(project_name)
-        path = script_review.script_plan_path(project_path, project, episode)
-        kind = script_review.script_plan_kind(project)
+        path = script_plan_files.script_plan_path(project_path, project, episode)
+        kind = script_plan_files.script_plan_kind(project)
         if path is None or kind is None:
             raise ScriptReviewError("script_plan_not_applicable", "当前项目不使用脚本规划")
         _assert_no_plan_symlinks(path)
@@ -330,7 +330,7 @@ class ScriptReviewService:
             previous, current = self._read_script_plan_migrated(
                 project_name, current, episode, path, project_path, supported
             )
-            revision = script_review.published_revision(script_review.content_fingerprint(path))
+            revision = formal_script.published_revision(formal_script.content_fingerprint(path))
             try:
                 if script_review.formal_script_plan_confirmed(project_path, current, episode):
                     raise ScriptReviewError("script_plan_confirmed", "脚本规划已确认，请编辑正式脚本")
@@ -347,7 +347,7 @@ class ScriptReviewService:
                 diagnostics = self._diagnostics(project_path, current, episode, validated, caps)
 
                 def record_ids(project: dict[str, Any]) -> None:
-                    entry = script_review.find_episode(project, episode)
+                    entry = find_episode(project, episode)
                     if entry is None:
                         raise ScriptReviewError("episode_not_found")
                     if stored_item_id_high_water(entry) != high_water:
@@ -359,7 +359,7 @@ class ScriptReviewService:
                     episode,
                     path,
                     validated,
-                    expected_fingerprint=script_review.fingerprint_of_revision(revision),
+                    expected_fingerprint=formal_script.fingerprint_of_revision(revision),
                     project_update=record_ids if edit.issuer.last > high_water else None,
                 )
             except ScriptPlanPatchError as exc:
@@ -378,7 +378,7 @@ class ScriptReviewService:
                     next_action=action,
                 )
             except script_review.ScriptPlanWriteConflict as exc:
-                revision = script_review.published_revision(exc.actual)
+                revision = formal_script.published_revision(exc.actual)
                 problem = ScriptBatchEditProblem(
                     code="revision_conflict",
                     reason=str(exc),
@@ -391,7 +391,7 @@ class ScriptReviewService:
                     success=True,
                     episode=episode,
                     before_revision=revision,
-                    revision=script_review.published_revision(script_review.content_fingerprint_of_data(validated)),
+                    revision=formal_script.published_revision(formal_script.content_fingerprint_of_data(validated)),
                     affected_ids=tuple(edit.affected),
                     **diagnostics,
                 )
@@ -462,7 +462,7 @@ class ScriptReviewService:
         型号配置，档位表在迁移前后描述的是同一件事，无需在锁内重算。
         """
         project_path = self.pm.get_project_path(project_name)
-        path = script_review.script_plan_path(project_path, project, episode)
+        path = script_plan_files.script_plan_path(project_path, project, episode)
         if path is None and edit is not None:
             raise ScriptReviewError("not_applicable")
         content: dict[str, Any] | None = None
@@ -478,7 +478,7 @@ class ScriptReviewService:
                     content = self._save_content_locked(
                         project_name, project, episode, project_path, path, content, *edit
                     )
-                fingerprint = script_review.content_fingerprint(path)
+                fingerprint = formal_script.content_fingerprint(path)
                 if fingerprint is not None:
                     diagnostics = self._diagnostics(project_path, project, episode, content, caps)
                 status = script_review.review_status(project_path, project, episode)
@@ -486,12 +486,12 @@ class ScriptReviewService:
             status = script_review.review_status(project_path, project, episode)
         return {
             **diagnostics,
-            "revision": script_review.published_revision(fingerprint),
+            "revision": formal_script.published_revision(fingerprint),
             "episode": episode,
             "content_mode": project.get("content_mode"),
             "status": status,
             "fingerprint": fingerprint,
-            "confirmed_at": script_review.stored_review(project, episode).get("confirmed_at"),
+            "confirmed_at": script_plan_files.stored_review(project, episode).get("confirmed_at"),
             "content": content,
             "supported_durations": supported_durations,
             "episode_target_duration": project_episode_target_duration(project),
@@ -508,7 +508,7 @@ class ScriptReviewService:
         非参考路线或 r2v 桶的视频请求事实解析不出时返回 None，呈现层保持只读。项目文件读取卸到线程，避免阻塞请求循环。
         """
         project = await asyncio.to_thread(self.pm.load_project, project_name)
-        if script_review.script_plan_kind(project) != "reference_video":
+        if script_plan_files.script_plan_kind(project) != "reference_video":
             return None
         request_facts = reference_request_facts_lookup(project, self.config_resolver)
         with_ref_facts = await request_facts("r2v")
@@ -561,7 +561,7 @@ class ScriptReviewService:
         self._reject_readonly_script_plan(project_name, project_path, episode)
         validated = self._normalize_content(kind, previous, content)
         expected = (
-            script_review.fingerprint_of_revision(base_fingerprint)
+            formal_script.fingerprint_of_revision(base_fingerprint)
             if base_fingerprint is not None
             else script_review.UNCHECKED_FINGERPRINT
         )
@@ -619,15 +619,15 @@ class ScriptReviewService:
         project = await asyncio.to_thread(self.pm.load_project, project_name)
         supported_durations = await self._resolve_supported_durations(project)
 
-        def _locate_overwrite() -> tuple[Path, script_review.FormalScriptOverwrite | None]:
+        def _locate_overwrite() -> tuple[Path, formal_script.FormalScriptOverwrite | None]:
             project_path = self.pm.get_project_path(project_name)
-            return project_path, script_review.formal_script_overwrite(project_path, project, episode)
+            return project_path, formal_script.formal_script_overwrite(project_path, project, episode)
 
         project_path, overwrite = await asyncio.to_thread(_locate_overwrite)
         fingerprint = await run_sync_transaction(
             self._confirm_sync, project_name, project, episode, supported_durations
         )
-        if overwrite is not None and script_review.fingerprint_of_revision(overwrite_revision) != overwrite.fingerprint:
+        if overwrite is not None and formal_script.fingerprint_of_revision(overwrite_revision) != overwrite.fingerprint:
             raise ScriptReviewError("overwrite_required", overwrite=overwrite.to_dict())
         await self._materialize(
             project_path,
@@ -653,7 +653,7 @@ class ScriptReviewService:
         confirmed_at = datetime.now(UTC).isoformat()
 
         def _record_confirmation(project: dict[str, Any]) -> None:
-            if not script_review.apply_confirmation(project, episode, plan_fingerprint, confirmed_at):
+            if not script_plan_files.apply_confirmation(project, episode, plan_fingerprint, confirmed_at):
                 raise ScriptReviewError("episode_not_found")
 
         def validate_locked(project: dict[str, Any], path: Path) -> None:
@@ -678,7 +678,7 @@ class ScriptReviewService:
             raise ScriptReviewError("conversion_conflict", str(exc)) from exc
         except VideoRequestFactsError as exc:
             raise ScriptReviewError("video_request_facts", exc.code, problem=exc.failure) from exc
-        except script_review.ForeignFormalScriptError as exc:
+        except formal_script.ForeignFormalScriptError as exc:
             raise ScriptReviewError("foreign_formal_script", str(exc), script_filename=exc.filename) from exc
         except NewAssetsError as exc:
             raise ScriptReviewError("invalid_new_assets", str(exc)) from exc
@@ -703,7 +703,7 @@ class ScriptReviewService:
     ) -> str:
         """``confirm`` 的同步前半：读时收编、结构校验，返回待确认内容的指纹。"""
         project_path = self.pm.get_project_path(project_name)
-        path = script_review.script_plan_path(project_path, project, episode)
+        path = script_plan_files.script_plan_path(project_path, project, episode)
         if path is None:
             raise ScriptReviewError("not_applicable")
         project = self._require_episode(project_name, project, episode)
@@ -741,11 +741,11 @@ class ScriptReviewService:
                     admission = admit_script_unit("video_units", unit)
                     if not admission.allowed:
                         raise ScriptReviewError("speech_admission", admission=admission)
-            return script_review.content_fingerprint_of_data(content)
+            return formal_script.content_fingerprint_of_data(content)
 
 
 def _overwrite_dict(project_path: Path, project: Mapping[str, Any], episode: int) -> dict[str, Any] | None:
-    overwrite = script_review.formal_script_overwrite(project_path, project, episode)
+    overwrite = formal_script.formal_script_overwrite(project_path, project, episode)
     return overwrite.to_dict() if overwrite is not None else None
 
 

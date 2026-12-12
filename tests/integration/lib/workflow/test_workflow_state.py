@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import unicodedata
@@ -7,17 +6,13 @@ from pathlib import Path
 import pytest
 
 import lib.artifacts.artifact_planner as artifact_planner
-import lib.script.script_review as script_review
 from lib.artifacts.artifact_activation import (
-    activate_artifact_target_state,
     active_artifact_currency_resolver,
     register_current_artifact,
-    register_current_artifact_if_provable,
     register_current_resource_artifact,
 )
 from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor, ArtifactKey, ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
-from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.episode.episode_ledger import SOURCE_FINGERPRINTS_KEY, compute_source_fingerprints
 from lib.episode.episode_sources import discover_sources, source_remaining
 from lib.infra.json_io import atomic_write_json
@@ -30,8 +25,10 @@ from lib.project.project_migration_failure import (
     record_migration_failure,
 )
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.project.project_summary import ProjectSummaryService
 from lib.project.resource_paths import resource_relative_path
-from lib.project.source_revision import SourceScope, compute_source_revision
+from lib.project.source_revision import SourceScope, compute_source_revision, planning_docs
+from lib.script import formal_script, script_plan_files, script_review
 from lib.speech.narration_delivery import (
     TtsSynthesisSettings,
     build_narration_audio_basis,
@@ -39,66 +36,24 @@ from lib.speech.narration_delivery import (
 )
 from lib.speech.speech_composition import admit_script_unit
 from lib.workflow.workflow_plan import WorkflowPlanRequest
-from lib.workflow.workflow_state import WorkflowStateService, planning_docs, workflow_finished
+from lib.workflow.workflow_state import WorkflowStateService, workflow_finished
 from server.services.admission.asset_sheet_batch import AssetSheetScope, plan_asset_sheet_batch
 from server.services.project.workflow_planner import WorkflowPlanner
 from tests.factories import register_project_sources
+from tests.integration.lib.episode_media_support import commit_media_version as _commit_media_version
+from tests.integration.lib.episode_media_support import complete_episode_media as _complete_episode_media
+from tests.integration.lib.episode_media_support import create_edit_timeline as _create_edit_timeline
+from tests.integration.lib.episode_media_support import make_project as _make_project
+from tests.integration.lib.episode_media_support import register_produced_artifacts as _register_produced_artifacts
+from tests.integration.lib.episode_media_support import valid_ad_shot as _valid_ad_shot
+from tests.integration.lib.episode_media_support import valid_narration_segment as _valid_narration_segment
+from tests.integration.lib.episode_media_support import valid_video_unit as _valid_video_unit
+from tests.integration.lib.episode_media_support import write_artifact as _write_artifact
+from tests.integration.lib.episode_media_support import write_episode_source as _write_episode_source
+from tests.integration.lib.episode_media_support import write_registered_script as _write_registered_script
+from tests.integration.lib.episode_media_support import write_source as _write_source
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-def _make_project(
-    tmp_path: Path,
-    mode: str,
-    *,
-    generation_mode: str = "storyboard",
-) -> tuple[ProjectManager, Path]:
-    pm = ProjectManager(tmp_path / "projects")
-    pm.create_project("demo")
-    extras = {"generation_mode": generation_mode, "grid_storyboard": False}
-    if mode == "ad":
-        pm.create_project_metadata("demo", "Demo", "", mode, extras=extras, target_duration=30)
-    else:
-        pm.create_project_metadata("demo", "Demo", "", mode, extras=extras)
-    return pm, pm.get_project_path("demo")
-
-
-def _write_source(pm: ProjectManager, project_path: Path, text: str = "原文") -> str:
-    register_project_sources(pm, "demo", whole_source={"novel.txt": text})
-    scope = SourceScope(kind="all")
-    revision = compute_source_revision(project_path, pm.load_project("demo"), scope).revision
-    assert revision is not None
-    return revision
-
-
-def _write_artifact(project_path: Path, relative_path: str) -> None:
-    path = project_path / relative_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"artifact")
-
-
-def _register_produced_artifacts(project_path: Path) -> None:
-    """把已落盘的产物按规范目标态补录进产物清单。
-
-    产物清单是读取已生成产物的唯一口径，落盘本身不代表已登记；这里走的是生产的补录路径。
-    """
-    activate_artifact_target_state(project_path, bump_schema=False)
-
-
-def _write_registered_script(
-    project_path: Path,
-    script: dict,
-    *,
-    episode: int = 1,
-    filename: str = "episode_1.json",
-) -> None:
-    """写剧本并登记认领——落盘本身不进读取口径，未登记的剧本一律按 missing 处理。
-
-    剧集剧本的取证以 script_plan 为输入，故一并登记 script_plan（广告/短片无 script_plan，登记为不可取证即跳过）。
-    """
-    atomic_write_json(project_path / "scripts" / filename, script)
-    register_current_artifact_if_provable(project_path, ArtifactKey.episode_script_plan(episode))
-    register_current_artifact(project_path, ArtifactKey.episode_script(episode))
 
 
 def _register_script_plan(project_path: Path, episode: int = 1) -> None:
@@ -121,34 +76,6 @@ def _edit_claimed_script(
         path.write_text(payload, encoding="utf-8")
     else:
         atomic_write_json(path, payload)
-
-
-def _write_episode_source(project_path: Path, episode: int = 1, text: str = "原文") -> None:
-    """写分集原文——script_plan 的取证以它为输入，缺了 script_plan 就无法登记。"""
-    path = project_path / "source" / f"episode_{episode}.txt"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-
-
-def _commit_media_version(project_path: Path, resource_type: str, resource_id: str) -> str:
-    """按规范路径落一个媒体产物并提交版本记录，返回项目内相对路径。
-
-    视频 / 旁白配音的清单取证只认版本记录里的执行事实，落盘文件本身不构成证据。
-    """
-    relative = resource_relative_path(resource_type, resource_id)
-    current = project_path / relative
-    current.parent.mkdir(parents=True, exist_ok=True)
-    staged = current.parent / f".{resource_id}.upload{current.suffix}"
-    staged.write_bytes(b"artifact")
-    VersionManager(project_path).commit_staged_version(
-        resource_type,
-        resource_id,
-        "",
-        staged_file=staged,
-        current_file=current,
-        source=MANUAL_UPLOAD_VERSION_SOURCE,
-    )
-    return relative
 
 
 _TTS_SETTINGS = TtsSynthesisSettings(
@@ -193,32 +120,6 @@ def _commit_audio_version(
     return relative
 
 
-def _complete_episode_media(project_path: Path, resource_id: str = "E1S01") -> dict[str, str]:
-    """落齐一个分镜的分镜图与视频（含版本记录），返回可写进 generated_assets 的指针。"""
-    storyboard = resource_relative_path("storyboards", resource_id)
-    _write_artifact(project_path, storyboard)
-    return {
-        "storyboard_image": storyboard,
-        "video_clip": _commit_media_version(project_path, "videos", resource_id),
-    }
-
-
-def _valid_narration_segment(**overrides: object) -> dict:
-    segment = {
-        "segment_id": "E1S01",
-        "duration_seconds": 4,
-        "novel_text": "原文",
-        "characters_in_segment": [],
-        "scenes": [],
-        "props": [],
-        "image_prompt": "画面",
-        "video_prompt": "动作",
-        "generated_assets": {},
-    }
-    segment.update(overrides)
-    return segment
-
-
 def _valid_drama_scene(**overrides: object) -> dict:
     scene = {
         "scene_id": "E1S01",
@@ -232,34 +133,6 @@ def _valid_drama_scene(**overrides: object) -> dict:
     }
     scene.update(overrides)
     return scene
-
-
-def _valid_ad_shot(**overrides: object) -> dict:
-    shot = {
-        "shot_id": "E1S01",
-        "duration_seconds": 4,
-        "voiceover_text": "",
-        "characters_in_shot": [],
-        "scenes": [],
-        "props": [],
-        "products_in_shot": [],
-        "image_prompt": "画面",
-        "video_prompt": "动作",
-        "generated_assets": {},
-    }
-    shot.update(overrides)
-    return shot
-
-
-def _valid_video_unit(**overrides: object) -> dict:
-    unit = {
-        "unit_id": "E1U01",
-        "duration_seconds": 8,
-        "text": "镜头",
-        "generated_assets": {},
-    }
-    unit.update(overrides)
-    return unit
 
 
 def test_empty_project_asks_for_source_or_a_new_episode(tmp_path: Path) -> None:
@@ -414,7 +287,7 @@ def test_unregistered_episode_files_do_not_become_episodes(tmp_path: Path) -> No
     project_file = project_path / "project.json"
     before = project_file.read_bytes()
 
-    summary = WorkflowStateService(pm).get_project_summary("demo")
+    summary = ProjectSummaryService(pm).get_project_summary("demo")
     status = WorkflowStateService(pm).get_status("demo")
 
     assert summary.episodes == []
@@ -816,7 +689,7 @@ def test_episode_with_videos_and_an_edit_timeline_is_complete_despite_in_episode
     assert project.content.project_complete
     assert workflow_finished(project)
 
-    summary = service.get_project_summary("demo")
+    summary = ProjectSummaryService(pm).get_project_summary("demo")
     assert summary.episodes[0].status == "completed"
     assert summary.episodes_summary.completed == 1
 
@@ -847,17 +720,6 @@ def test_edit_timelines_are_stated_before_the_videos_are_complete(tmp_path: Path
     assert status.artifacts["edit_timelines"] == {"timeline_ids": [timeline_id]}
     assert status.content is not None
     assert not status.content.episode_complete
-
-
-def _create_edit_timeline(pm: ProjectManager, episode: int = 1) -> str:
-    """按脚本机械新建一条剪辑时间线，让该集走完「剪辑」一步。"""
-
-    readout = asyncio.run(
-        EditTimelineService(pm).create_from_script(
-            "demo", episode=episode, name="完整版", author=RevisionAuthor(kind="creator", user_id="u1")
-        )
-    )
-    return readout.timeline.id
 
 
 def _count_source_reads(monkeypatch: pytest.MonkeyPatch, project_path: Path) -> dict[str, int]:
@@ -1468,11 +1330,11 @@ def test_script_episode_must_match_ledger_target(tmp_path: Path) -> None:
     _write_episode_source(project_path, 2)
     script_plan_path = draft_dir / "script_plan_segments.json"
     atomic_write_json(script_plan_path, {"episode": 2, "segments": [{"segment_id": "E2S01"}]})
-    revision = script_review.content_fingerprint(script_plan_path)
+    revision = formal_script.content_fingerprint(script_plan_path)
     assert revision is not None
 
     def _confirm(project: dict) -> None:
-        script_review.apply_confirmation(project, 2, revision, "now")
+        script_plan_files.apply_confirmation(project, 2, revision, "now")
 
     pm.update_project("demo", _confirm)
     bound = {
@@ -1545,10 +1407,10 @@ def test_legacy_storyboard_script_without_duration_remains_resumable(
     _write_episode_source(project_path, 1)
     script_plan_path = draft_dir / script_plan_filename
     atomic_write_json(script_plan_path, script_plan_payload)
-    revision = script_review.content_fingerprint(script_plan_path)
+    revision = formal_script.content_fingerprint(script_plan_path)
     assert revision is not None
     pm.update_project(
-        "demo", lambda project: script_review.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
+        "demo", lambda project: script_plan_files.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
     )
     item = (
         _valid_narration_segment(duration_seconds=None)
@@ -1588,10 +1450,10 @@ def _confirmed_narration_project_with_script(
     _write_episode_source(project_path, 1)
     script_plan_path = draft_dir / "script_plan_segments.json"
     atomic_write_json(script_plan_path, {"segments": plan_segments})
-    revision = script_review.content_fingerprint(script_plan_path)
+    revision = formal_script.content_fingerprint(script_plan_path)
     assert revision is not None
     pm.update_project(
-        "demo", lambda project: script_review.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
+        "demo", lambda project: script_plan_files.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
     )
     _write_registered_script(
         project_path,
@@ -1884,7 +1746,7 @@ def test_stale_episode_is_stated_but_stays_out_of_the_next_step(tmp_path: Path) 
     pm.update_project(
         "demo",
         lambda project: project["episodes"][0].update(
-            {script_review.STALE_SCRIPT_PLAN_REVISION_FIELD: script_review.content_fingerprint(script_plan_path)}
+            {script_plan_files.STALE_SCRIPT_PLAN_REVISION_FIELD: formal_script.content_fingerprint(script_plan_path)}
         ),
     )
 
@@ -1892,8 +1754,8 @@ def test_stale_episode_is_stated_but_stays_out_of_the_next_step(tmp_path: Path) 
     assert status.artifacts["script_plan"]["state"] == "stale"
     assert status.content is not None
     assert status.content.episode_plan_stale is True
-    assert status.content.expected_stale_script_plan_revision == script_review.published_revision(
-        script_review.content_fingerprint(script_plan_path)
+    assert status.content.expected_stale_script_plan_revision == formal_script.published_revision(
+        formal_script.content_fingerprint(script_plan_path)
     )
     assert status.next_action.type == "none"
 
@@ -1906,7 +1768,7 @@ def test_stale_episode_advances_after_script_plan_is_rebuilt(tmp_path: Path) -> 
     _write_episode_source(project_path, 1)
     script_plan_path = draft_dir / "script_plan_segments.json"
     atomic_write_json(script_plan_path, {"episode": 1, "segments": [{"segment_id": "E1S01"}]})
-    old_revision = script_review.content_fingerprint(script_plan_path)
+    old_revision = formal_script.content_fingerprint(script_plan_path)
 
     def _plan(project: dict) -> None:
         project["episodes"] = [
@@ -1914,7 +1776,7 @@ def test_stale_episode_advances_after_script_plan_is_rebuilt(tmp_path: Path) -> 
                 "episode": 1,
                 "script_file": "scripts/episode_1.json",
                 "ledger_status": "stale",
-                script_review.STALE_SCRIPT_PLAN_REVISION_FIELD: old_revision,
+                script_plan_files.STALE_SCRIPT_PLAN_REVISION_FIELD: old_revision,
             }
         ]
 
@@ -1939,7 +1801,7 @@ def test_identical_stale_script_plan_rebuild_advances_after_explicit_completion(
     script_plan_path = draft_dir / "script_plan_segments.json"
     content = {"episode": 1, "segments": [{"segment_id": "E1S01"}]}
     atomic_write_json(script_plan_path, content)
-    baseline = script_review.content_fingerprint(script_plan_path)
+    baseline = formal_script.content_fingerprint(script_plan_path)
     assert baseline is not None
     pm.update_project(
         "demo",
@@ -1949,7 +1811,7 @@ def test_identical_stale_script_plan_rebuild_advances_after_explicit_completion(
                     "episode": 1,
                     "script_file": "scripts/episode_1.json",
                     "ledger_status": "stale",
-                    script_review.STALE_SCRIPT_PLAN_REVISION_FIELD: baseline,
+                    script_plan_files.STALE_SCRIPT_PLAN_REVISION_FIELD: baseline,
                 }
             ]
         ),
@@ -1958,7 +1820,7 @@ def test_identical_stale_script_plan_rebuild_advances_after_explicit_completion(
     before = service.get_status("demo", 1)
     assert before.content is not None
     assert before.content.episode_plan_stale is True
-    assert before.content.expected_stale_script_plan_revision == script_review.published_revision(baseline)
+    assert before.content.expected_stale_script_plan_revision == formal_script.published_revision(baseline)
 
     atomic_write_json(script_plan_path, content)
     _register_script_plan(project_path)
@@ -1986,7 +1848,7 @@ def test_null_baseline_stale_rebuild_requires_confirming_the_rebuilt_script_plan
                     "episode": 1,
                     "script_file": "scripts/episode_1.json",
                     "ledger_status": "stale",
-                    script_review.STALE_SCRIPT_PLAN_REVISION_FIELD: None,
+                    script_plan_files.STALE_SCRIPT_PLAN_REVISION_FIELD: None,
                 }
             ]
         ),
@@ -2017,11 +1879,11 @@ def test_null_baseline_stale_rebuild_requires_confirming_the_rebuilt_script_plan
 
     pending_review = service.get_status("demo")
     assert pending_review.next_action.type == "confirm_script_plan"
-    revision = script_review.content_fingerprint(script_plan_path)
+    revision = formal_script.content_fingerprint(script_plan_path)
     assert revision is not None
 
     def _confirm(project: dict) -> None:
-        script_review.apply_confirmation(project, 1, revision, "now")
+        script_plan_files.apply_confirmation(project, 1, revision, "now")
 
     pm.update_project("demo", _confirm)
     confirmed = service.get_status("demo")
@@ -2069,10 +1931,10 @@ def _narration_project_with_confirmed_plan(tmp_path: Path, *, write_script: bool
     _write_episode_source(project_path, 1)
     script_plan_path = draft_dir / "script_plan_segments.json"
     atomic_write_json(script_plan_path, {"segments": [_plan_segment("E1S01", "旧内容")]})
-    revision = script_review.content_fingerprint(script_plan_path)
+    revision = formal_script.content_fingerprint(script_plan_path)
     assert revision is not None
     pm.update_project(
-        "demo", lambda project: script_review.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
+        "demo", lambda project: script_plan_files.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
     )
     _register_script_plan(project_path)
     if write_script:
@@ -2106,10 +1968,10 @@ def test_confirmed_script_plan_change_keeps_the_formal_script_current(tmp_path: 
     """正式脚本是该集唯一的内容真相：脚本规划内容变化并被确认，也不回头把正式脚本判过期。"""
     pm, project_path, script_plan_path = _narration_project_with_confirmed_plan(tmp_path, write_script=True)
     atomic_write_json(script_plan_path, {"segments": [_plan_segment("E1S01", "新内容")]})
-    new_revision = script_review.content_fingerprint(script_plan_path)
+    new_revision = formal_script.content_fingerprint(script_plan_path)
     assert new_revision is not None
     pm.update_project(
-        "demo", lambda project: script_review.apply_confirmation(project, 1, new_revision, "2026-08-12T00:00:00Z")
+        "demo", lambda project: script_plan_files.apply_confirmation(project, 1, new_revision, "2026-08-12T00:00:00Z")
     )
     _register_script_plan(project_path)
 
@@ -2160,10 +2022,10 @@ def test_blocked_final_script_is_not_reclassified_as_stale_by_provenance(tmp_pat
     _write_episode_source(project_path, 1)
     script_plan_path = draft_dir / "script_plan_normalized_script.json"
     atomic_write_json(script_plan_path, {"scenes": []})
-    revision = script_review.content_fingerprint(script_plan_path)
+    revision = formal_script.content_fingerprint(script_plan_path)
     assert revision is not None
     pm.update_project(
-        "demo", lambda project: script_review.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
+        "demo", lambda project: script_plan_files.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
     )
     _write_registered_script(
         project_path,
@@ -2635,10 +2497,10 @@ def test_pending_reference_units_ask_to_author_prompts(tmp_path: Path, legacy_in
     _write_episode_source(project_path, 1)
     plan_path = draft_dir / "script_plan_reference_units.json"
     atomic_write_json(plan_path, {"units": [{"unit_id": "E1U01", "text": "镜头", "duration_seconds": 8}]})
-    revision = script_review.content_fingerprint(plan_path)
+    revision = formal_script.content_fingerprint(plan_path)
     assert revision is not None
     pm.update_project(
-        "demo", lambda project: script_review.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
+        "demo", lambda project: script_plan_files.apply_confirmation(project, 1, revision, "2026-08-11T00:00:00Z")
     )
     _write_registered_script(
         project_path,

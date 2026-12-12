@@ -10,7 +10,7 @@ from typing import NoReturn
 from fastapi import HTTPException
 
 from lib.infra.api_errors import ConflictError, UnprocessableError
-from lib.script.script_review import overwrite_with_text
+from lib.script.formal_script import overwrite_with_text
 from server.http.i18n import Translator
 from server.services.project.script_review import ScriptReviewError
 

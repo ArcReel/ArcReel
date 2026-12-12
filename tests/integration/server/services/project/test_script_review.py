@@ -26,7 +26,7 @@ from lib.project.project_activity import ACTIVITY_FILENAME, record_project_activ
 from lib.project.project_manager import ProjectManager, find_episode
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.resource_paths import resource_relative_path
-from lib.script import script_review
+from lib.script import formal_script, script_plan_files, script_review
 from server.agent_toolset.script_authoring import CONFIRM_SCRIPT_REVIEW, GENERATE_EPISODE_SCRIPT
 from server.services.project.script_review import ScriptReviewError, ScriptReviewService
 from server.text_generation import TextGenerationResult
@@ -190,7 +190,7 @@ def test_content_fingerprint_of_data_matches_path_based_fingerprint(tmp_path: Pa
     data = {"b": 2, "a": 1, "nested": {"z": [3, 2, 1]}}
     atomic_write_json(path, data)
 
-    assert script_review.content_fingerprint_of_data(data) == script_review.content_fingerprint(path)
+    assert formal_script.content_fingerprint_of_data(data) == formal_script.content_fingerprint(path)
 
 
 def _write_prompt_authoring(pm: ProjectManager) -> Path:
@@ -645,7 +645,7 @@ class TestConfirmMaterializesScript:
         before = (pm.get_project_path("demo") / "scripts" / "episode_1.json").read_bytes()
         svc = _service(pm)
         expected_overwrite = {
-            "revision": script_review.published_revision(script_review.content_fingerprint_of_data(json.loads(before))),
+            "revision": formal_script.published_revision(formal_script.content_fingerprint_of_data(json.loads(before))),
             "entries": [
                 {
                     "id": "E1S01",
@@ -679,7 +679,7 @@ class TestConfirmMaterializesScript:
         assert exc.value.code == "overwrite_required"
         assert exc.value.overwrite == expected_overwrite
         assert (pm.get_project_path("demo") / "scripts" / "episode_1.json").read_bytes() == before
-        assert script_review.stored_review(pm.load_project("demo"), 1) == {}
+        assert script_plan_files.stored_review(pm.load_project("demo"), 1) == {}
 
     @pytest.mark.parametrize("spelling", ["prefixed", "bare"])
     async def test_acknowledged_overwrite_replaces_script_and_forgets_old_entry_claims(
@@ -807,7 +807,7 @@ class TestConfirmMaterializesScript:
         assert exc.value.overwrite["revision"] != listed_revision
         assert exc.value.overwrite["video_count"] == 1
         assert (pm.get_project_path("demo") / "scripts" / "episode_1.json").read_bytes() == before
-        assert script_review.stored_review(pm.load_project("demo"), 1) == {}
+        assert script_plan_files.stored_review(pm.load_project("demo"), 1) == {}
 
     async def test_binding_lost_with_another_episode_at_the_canonical_path_is_refused(
         self, tmp_path, video_request_facts
@@ -836,7 +836,7 @@ class TestConfirmMaterializesScript:
         assert exc.value.script_filename == "episode_1.json"
         assert json.loads((project_path / "scripts" / "episode_1.json").read_text(encoding="utf-8")) == foreign
         assert find_episode(pm.load_project("demo"), 1)["script_file"] == "scripts/custom.json"
-        assert script_review.stored_review(pm.load_project("demo"), 1) == {}
+        assert script_plan_files.stored_review(pm.load_project("demo"), 1) == {}
 
     async def test_unresolvable_video_model_is_refused_with_a_configuration_hint(self, tmp_path):
         """确认转换要确定分镜时长档位：视频请求事实解析不出时拒绝确认，携带事实的问题码与参数。"""
@@ -888,7 +888,7 @@ class TestConfirmMaterializesScript:
 
         assert exc.value.code == "conversion_conflict"
         assert not (pm.get_project_path("demo") / "scripts" / "episode_1.json").exists()
-        assert script_review.stored_review(pm.load_project("demo"), 1) == {}
+        assert script_plan_files.stored_review(pm.load_project("demo"), 1) == {}
 
 
 class TestNarrationGateFlow:
@@ -1393,7 +1393,7 @@ class TestReferenceVideoScriptPlanMigration:
         path = _write_rv_script_plan(pm, legacy)
 
         def _confirm_legacy(p: dict) -> None:
-            script_review.apply_confirmation(p, 1, script_review.content_fingerprint(path), "2026-01-01T00:00:00Z")
+            script_plan_files.apply_confirmation(p, 1, formal_script.content_fingerprint(path), "2026-01-01T00:00:00Z")
 
         pm.update_project("demo", _confirm_legacy)
         assert (await svc.get_state("demo", 1))["status"] == "confirmed"
@@ -1422,7 +1422,7 @@ class TestReferenceVideoScriptPlanMigration:
         path = _write_rv_script_plan(pm, legacy)
 
         def _confirm_legacy(p: dict) -> None:
-            script_review.apply_confirmation(p, 1, script_review.content_fingerprint(path), "2026-01-01T00:00:00Z")
+            script_plan_files.apply_confirmation(p, 1, formal_script.content_fingerprint(path), "2026-01-01T00:00:00Z")
 
         pm.update_project("demo", _confirm_legacy)
 
@@ -1527,10 +1527,10 @@ class TestReferenceVideoScriptPlanMigration:
         svc = _service(pm)
         legacy = self._legacy_script_plan()
         path = _write_rv_script_plan(pm, legacy)
-        before = script_review.content_fingerprint(path)
+        before = formal_script.content_fingerprint(path)
 
         def _confirm_legacy(p: dict) -> None:
-            script_review.apply_confirmation(p, 1, before, "2026-01-01T00:00:00Z")
+            script_plan_files.apply_confirmation(p, 1, before, "2026-01-01T00:00:00Z")
 
         pm.update_project("demo", _confirm_legacy)
 
@@ -1549,9 +1549,9 @@ class TestReferenceVideoScriptPlanMigration:
 
         await svc.get_state("demo", 1)
 
-        migrated_fingerprint = script_review.content_fingerprint_of_data(written[0])
-        concurrent_fingerprint = script_review.content_fingerprint_of_data(concurrent_edit)
-        stored = script_review.stored_review(pm.load_project("demo"), 1)
+        migrated_fingerprint = formal_script.content_fingerprint_of_data(written[0])
+        concurrent_fingerprint = formal_script.content_fingerprint_of_data(concurrent_edit)
+        stored = script_plan_files.stored_review(pm.load_project("demo"), 1)
 
         assert stored["confirmed_at"] == "2026-01-01T00:00:00Z"
         assert stored["fingerprint"] == migrated_fingerprint
@@ -1568,13 +1568,13 @@ class TestReferenceVideoScriptPlanMigration:
         svc = _service(pm)
         legacy = self._legacy_script_plan()
         path = _write_rv_script_plan(pm, legacy)
-        before = script_review.content_fingerprint(path)
+        before = formal_script.content_fingerprint(path)
 
         original_migrate = script_review.migrate_unit_durations
 
         def _migrate_with_concurrent_confirm(units, **kwargs):
             def _confirm_legacy(p: dict) -> None:
-                script_review.apply_confirmation(p, 1, before, "2026-01-01T00:00:00Z")
+                script_plan_files.apply_confirmation(p, 1, before, "2026-01-01T00:00:00Z")
 
             pm.update_project("demo", _confirm_legacy)
             return original_migrate(units, **kwargs)
@@ -1591,7 +1591,7 @@ class TestReferenceVideoScriptPlanMigration:
         _write_rv_script_plan(pm, self._legacy_script_plan())
 
         def _stale_confirm(p: dict) -> None:
-            script_review.apply_confirmation(p, 1, "0" * 64, "2026-01-01T00:00:00Z")
+            script_plan_files.apply_confirmation(p, 1, "0" * 64, "2026-01-01T00:00:00Z")
 
         pm.update_project("demo", _stale_confirm)
         assert (await svc.get_state("demo", 1))["status"] == "pending_review"
@@ -1629,7 +1629,7 @@ class TestApplicability:
         """reference_video（跨 content_mode）纳入 gate，script_plan 变体判为 reference_video。"""
         pm = _make_project(tmp_path, "drama", generation_mode="reference_video")
         project = pm.load_project("demo")
-        assert script_review.script_plan_kind(project) == "reference_video"
+        assert script_plan_files.script_plan_kind(project) == "reference_video"
         assert script_review.is_applicable(project) is True
         assert (await _service(pm).get_state("demo", 1))["status"] == "no_script_plan"
 
@@ -1638,7 +1638,7 @@ class TestApplicability:
         pm.create_project("addemo")
         pm.create_project_metadata("addemo", "Ad", "Anime", "ad")
         svc = _service(pm)
-        assert script_review.script_plan_kind(svc.pm.load_project("addemo")) is None
+        assert script_plan_files.script_plan_kind(svc.pm.load_project("addemo")) is None
         assert (await svc.get_state("addemo", 1))["status"] == "not_applicable"
 
 
@@ -1805,41 +1805,43 @@ class TestScriptPlanWriteStore:
 
     def test_conflict_on_stale_baseline_keeps_file(self, tmp_path: Path):
         project_path = self._project_path(tmp_path)
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]})
         stale = "0" * 64
 
         with (
             pytest.raises(script_review.ScriptPlanWriteConflict) as exc,
-            script_review.script_plan_write_lock(project_path, 1),
+            script_plan_files.script_plan_write_lock(project_path, 1),
         ):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 2}]}, expected_fingerprint=stale)
 
         assert exc.value.expected == stale
-        assert exc.value.actual == script_review.content_fingerprint_of_data({"units": [{"v": 1}]})
+        assert exc.value.actual == formal_script.content_fingerprint_of_data({"units": [{"v": 1}]})
         assert exc.value.current_content == {"units": [{"v": 1}]}
-        path = script_review.official_reference_script_plan_path(project_path, 1)
+        path = script_plan_files.official_reference_script_plan_path(project_path, 1)
         assert json.loads(path.read_text(encoding="utf-8")) == {"units": [{"v": 1}]}
 
     def test_matching_baseline_and_none_baseline_write(self, tmp_path: Path):
         """基线一致放行；``None`` 基线表示「取基线时文件不存在」，首写同样放行。"""
         project_path = self._project_path(tmp_path)
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]}, expected_fingerprint=None)
-        current = script_review.content_fingerprint(script_review.official_reference_script_plan_path(project_path, 1))
-        with script_review.script_plan_write_lock(project_path, 1):
+        current = formal_script.content_fingerprint(
+            script_plan_files.official_reference_script_plan_path(project_path, 1)
+        )
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 2}]}, expected_fingerprint=current)
-        path = script_review.official_reference_script_plan_path(project_path, 1)
+        path = script_plan_files.official_reference_script_plan_path(project_path, 1)
         assert json.loads(path.read_text(encoding="utf-8")) == {"units": [{"v": 2}]}
 
     def test_none_baseline_conflicts_when_file_appeared(self, tmp_path: Path):
         """基线 None（取基线时无正式文件）而写盘前文件已被另一方写出 → 冲突，不覆盖。"""
         project_path = self._project_path(tmp_path)
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]})
         with (
             pytest.raises(script_review.ScriptPlanWriteConflict),
-            script_review.script_plan_write_lock(project_path, 1),
+            script_plan_files.script_plan_write_lock(project_path, 1),
         ):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 2}]}, expected_fingerprint=None)
 
@@ -1850,13 +1852,13 @@ class TestScriptPlanWriteStore:
         project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
         atomic_write_json(project_file, project)
         content = {"units": [{"v": 1}]}
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, content)
 
         registered: list[object] = []
         use_artifact_registration(monkeypatch, lambda _project_path, key: registered.append(key))
 
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             assert script_review.write_script_plan_locked(project_path, 1, content) is False
 
         from lib.artifacts.artifact_manifest import ArtifactKey
@@ -1868,20 +1870,20 @@ class TestScriptPlanWriteStore:
         stale = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
         (project_path / ACTIVITY_FILENAME).write_text(stale.isoformat(), encoding="utf-8")
 
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]})
         recorded = recorded_project_activity(project_path)
         assert recorded is not None
         assert recorded > stale
 
         (project_path / ACTIVITY_FILENAME).write_text(stale.isoformat(), encoding="utf-8")
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]})
         assert recorded_project_activity(project_path) == stale
 
     def test_failed_commit_leaves_project_activity_unchanged(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         project_path = self._project_path(tmp_path)
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]})
         stale = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
         (project_path / ACTIVITY_FILENAME).write_text(stale.isoformat(), encoding="utf-8")
@@ -1891,7 +1893,7 @@ class TestScriptPlanWriteStore:
 
         use_artifact_registration(monkeypatch, _fail)
         with (
-            script_review.script_plan_write_lock(project_path, 1),
+            script_plan_files.script_plan_write_lock(project_path, 1),
             pytest.raises(RuntimeError, match="registration failed"),
         ):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 2}]})
@@ -1902,7 +1904,7 @@ class TestScriptPlanWriteStore:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         project_path = self._project_path(tmp_path)
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]})
         stale = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
         (project_path / ACTIVITY_FILENAME).write_text(stale.isoformat(), encoding="utf-8")
@@ -1913,7 +1915,7 @@ class TestScriptPlanWriteStore:
 
         use_artifact_registration(monkeypatch, _other_writer_then_fail)
         with (
-            script_review.script_plan_write_lock(project_path, 1),
+            script_plan_files.script_plan_write_lock(project_path, 1),
             pytest.raises(RuntimeError, match="registration failed"),
         ):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 2}]})
@@ -1924,13 +1926,13 @@ class TestScriptPlanWriteStore:
 
     def test_deleting_the_script_plan_moves_project_activity_forward(self, tmp_path: Path):
         project_path = self._project_path(tmp_path)
-        with script_review.script_plan_write_lock(project_path, 1):
+        with script_plan_files.script_plan_write_lock(project_path, 1):
             script_review.write_script_plan_locked(project_path, 1, {"units": [{"v": 1}]})
         stale = datetime(2026, 3, 1, 8, 0, tzinfo=UTC)
         (project_path / ACTIVITY_FILENAME).write_text(stale.isoformat(), encoding="utf-8")
 
-        path = script_review.official_reference_script_plan_path(project_path, 1)
-        assert script_review.delete_script_plan_file(project_path, 1, path) is True
+        path = script_plan_files.official_reference_script_plan_path(project_path, 1)
+        assert script_plan_files.delete_script_plan_file(project_path, 1, path) is True
 
         recorded = recorded_project_activity(project_path)
         assert recorded is not None
@@ -1949,7 +1951,8 @@ class TestPromptAuthoringEnforcement:
             "episode_1.json",
         )
         pm.update_project(
-            "demo", lambda p: script_review.apply_confirmation(p, 1, "sha256-v1:" + "0" * 64, "2026-01-01T00:00:00Z")
+            "demo",
+            lambda p: script_plan_files.apply_confirmation(p, 1, "sha256-v1:" + "0" * 64, "2026-01-01T00:00:00Z"),
         )
         project_path = pm.get_project_path("demo")
         assert script_review.review_status(project_path, pm.load_project("demo"), 1) == "pending_review"
@@ -1999,7 +2002,7 @@ class TestPromptAuthoringEnforcement:
                 )
             ),
         )
-        web_overwrite = script_review.overwrite_with_text(
+        web_overwrite = formal_script.overwrite_with_text(
             (await _service(pm).get_state("demo", 1))["script_overwrite"], i18n_message
         )
         assert web_overwrite is not None
@@ -2111,7 +2114,7 @@ class TestOwnSourceEpisodes:
 
         project_path = pm.get_project_path("demo")
         assert script_review.review_status(project_path, pm.load_project("demo"), 1) == "confirmed"
-        ep = script_review.find_episode(pm.load_project("demo"), 1)
+        ep = find_episode(pm.load_project("demo"), 1)
         assert ep is not None
         assert ep["source_origin"] == "own"
         assert "source_range" not in ep

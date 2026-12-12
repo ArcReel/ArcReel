@@ -13,7 +13,7 @@ from lib.artifacts.generation_input import InputRefused, project_input_observati
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
 from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import ProjectManager
-from lib.workflow.workflow_state import WorkflowStateService
+from lib.project.project_summary import ProjectSummaryService
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import files, versions
@@ -70,7 +70,7 @@ def test_sheet_uploaded_without_description_is_claimed_and_usable_as_a_reference
     assert entry is not None
     assert entry.artifact_path == sheet_path
     assert _status(project_dir, sheet_path) is ArtifactStatus.CURRENT
-    summary = WorkflowStateService(pm).get_project_summary("demo")
+    summary = ProjectSummaryService(pm).get_project_summary("demo")
     assert summary.assets["character"].model_dump() == {"total": 1, "available": 1, "stale": 0}
 
     script = {

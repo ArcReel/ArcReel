@@ -76,7 +76,7 @@ def build_projects_client(monkeypatch, pm: ProjectManager, summaries=None, *, se
 
     app = FastAPI()
     if summaries is not None:
-        app.dependency_overrides[projects.get_workflow_state_service] = lambda: summaries
+        app.dependency_overrides[projects.get_project_summary_service] = lambda: summaries
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     app.include_router(projects.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(projects.self_auth_router, prefix="/api/v1")

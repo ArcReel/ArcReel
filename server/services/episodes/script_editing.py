@@ -1,7 +1,7 @@
-"""单集剧本批量原子编辑、脚本规划局部编辑与重建收尾服务。"""
+"""单集正式脚本批量原子编辑服务。"""
 
 import copy
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -32,24 +32,14 @@ from lib.script.script_editor import (
     resolve_items,
     split_segment,
 )
-from lib.script.script_plan_patch import PatchScriptPlanRequest, ScriptPlanPatchResult
-from lib.script.script_review import (
-    ScriptPlanRebuildCompletionError,
-    complete_stale_script_plan_rebuild,
-)
 from lib.speech.speech_composition import SpeechProblemCode
-from server.services.project.content_read import file_problem
-from server.services.project.script_review import ScriptReviewError, ScriptReviewService
 from server.services.runtime import (
-    EPISODE_ID_DESCRIPTION,
     CallerContext,
     ProjectScope,
     Services,
     ToolOutcome,
     ToolProblem,
     ToolRequest,
-    migration_gate,
-    unexpected_problem,
 )
 
 PatchEpisodeScriptOperation = Annotated[
@@ -415,79 +405,11 @@ async def patch_episode_script(
     return ToolOutcome(value=_script_patch_result(request.value, outcome.value))
 
 
-async def patch_script_plan(
-    request: ToolRequest[PatchScriptPlanRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[ScriptPlanPatchResult]:
-    service = ScriptReviewService(services.projects, config_resolver=services.capabilities)
-    try:
-        result = await service.patch_content(scope.project_name, request.value)
-        return ToolOutcome(value=result)
-    except ScriptReviewError as exc:
-        return ToolOutcome(problem=ToolProblem(exc.code, str(exc), action="get_script_plan_content"))
-    except Exception as exc:
-        return ToolOutcome(problem=file_problem("patch_script_plan", exc))
-
-
-class CompleteScriptPlanRebuildRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    episode_id: int = Field(strict=True, ge=1, description=EPISODE_ID_DESCRIPTION)
-    expected_stale_script_plan_revision: str | None = Field(
-        description=(
-            "重建基线，原样取自制作计划 next_action.args.expected_stale_script_plan_revision（可能为 null，"
-            "null 也须显式传；带 sha256-v1: 前缀与裸 hex 两种写法等价）；与项目记录不一致时拒绝"
-        )
-    )
-
-
-class CompleteScriptPlanRebuildResult(BaseModel):
-    episode_id: int
-    script_plan_revision: str
-
-
-async def complete_script_plan_rebuild(
-    request: ToolRequest[CompleteScriptPlanRebuildRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-    *,
-    run_sync: Callable[..., Awaitable[Any]] = run_sync_transaction,
-    complete: Callable[..., Any] = complete_stale_script_plan_rebuild,
-) -> ToolOutcome[CompleteScriptPlanRebuildResult]:
-    if problem := await migration_gate(scope, services):
-        return ToolOutcome(problem=problem)
-    value = request.value
-    try:
-        revision = await run_sync(
-            complete,
-            services.projects,
-            scope.project_name,
-            value.episode_id,
-            value.expected_stale_script_plan_revision,
-        )
-    except ScriptPlanRebuildCompletionError as exc:
-        return ToolOutcome(problem=ToolProblem(exc.code, str(exc)))
-    except Exception as exc:
-        return ToolOutcome(problem=unexpected_problem("complete_script_plan_rebuild", exc))
-    return ToolOutcome(
-        value=CompleteScriptPlanRebuildResult(episode_id=value.episode_id, script_plan_revision=prefixed(revision))
-    )
-
-
 __all__ = [
-    "CompleteScriptPlanRebuildRequest",
-    "CompleteScriptPlanRebuildResult",
     "PatchEpisodeScriptOperation",
     "PatchEpisodeScriptRequest",
-    "PatchScriptPlanRequest",
     "ScriptPatchResult",
-    "ScriptPlanPatchResult",
     "ScriptSpeechAdmission",
     "ScriptSpeechProblem",
-    "complete_script_plan_rebuild",
     "patch_episode_script",
-    "patch_script_plan",
 ]

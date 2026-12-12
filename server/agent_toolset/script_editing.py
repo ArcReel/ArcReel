@@ -10,8 +10,8 @@ from server.services.episodes.script_editing import (
     PatchEpisodeScriptRequest,
     ScriptPatchResult,
     patch_episode_script,
-    patch_script_plan,
 )
+from server.services.episodes.script_plan_tools import patch_script_plan
 from server.services.runtime import ToolProblem
 
 

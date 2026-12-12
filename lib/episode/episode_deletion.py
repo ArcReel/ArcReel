@@ -52,7 +52,7 @@ from lib.infra.text_metrics import count_reading_units, reading_unit_noun
 from lib.material.project_media import list_unversioned_media_locators
 from lib.material.storage import MediaLocator
 from lib.project import project_trash
-from lib.script.script_review import ForeignFormalScriptError, formal_script_filename, formal_script_overwrite
+from lib.script.formal_script import ForeignFormalScriptError, formal_script_filename, formal_script_overwrite
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager

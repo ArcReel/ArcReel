@@ -66,7 +66,7 @@ from lib.project.project_migration_report import MigrationSkippedArtifact
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
 from lib.references.reference_admission import SHEET_MISSING_CODE
 from lib.references.reference_catalog import build_reference_catalog
-from lib.script import script_review
+from lib.script import script_plan_files
 from lib.script.grid.layout import grid_aspect_ratio_for
 from lib.script.grid.models import GridGeneration
 from lib.script.storyboard_sequence import get_storyboard_items
@@ -332,7 +332,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
     def _plan_one_script_plan(self, binding: EpisodeBinding) -> None:
         if self.project.get("content_mode") not in {"narration", "drama"}:
             return
-        script_plan_path = script_review.script_plan_path(self.project_dir, self.project, binding.episode)
+        script_plan_path = script_plan_files.script_plan_path(self.project_dir, self.project, binding.episode)
         if script_plan_path is None:
             return
         script_plan_rel = script_plan_path.relative_to(self.project_dir).as_posix()

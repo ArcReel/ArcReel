@@ -18,7 +18,7 @@ from lib.episode.episode_paths import (
 from lib.generation.video_request_facts import VideoRequestFactsError, VideoRequestFactsFailure
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
-from lib.script import script_review
+from lib.script import formal_script, script_review
 from lib.script.reference_video.draft_validation import DraftViolation
 from lib.script.reference_video.text_parser import extract_mentions
 from lib.script.script_generator import (
@@ -120,8 +120,8 @@ async def _materialize(generator: ScriptGenerator, episode: int = 1):
     script_path = generator.project_path / "scripts" / f"episode_{episode}.json"
     return await generator.materialize_script_plan(
         episode,
-        expected_plan_revision=script_review.content_fingerprint(plan_path) or "",
-        expected_script_fingerprint=script_review.content_fingerprint(script_path),
+        expected_plan_revision=formal_script.content_fingerprint(plan_path) or "",
+        expected_script_fingerprint=formal_script.content_fingerprint(script_path),
         project_update=lambda _project: None,
     )
 
@@ -481,7 +481,7 @@ async def test_reference_script_plan_migration_carries_confirmation_forward(
     script_plan_path = drafts / "script_plan_reference_units.json"
     script_plan_path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
     _activate_project_artifacts(plan_only_reference_project)
-    before = script_review.content_fingerprint(script_plan_path)
+    before = formal_script.content_fingerprint(script_plan_path)
     assert before is not None
 
     project_path = plan_only_reference_project / "project.json"
@@ -500,7 +500,7 @@ async def test_reference_script_plan_migration_carries_confirmation_forward(
 
     after_project = json.loads(project_path.read_text(encoding="utf-8"))
     review = after_project["episodes"][0]["script_plan_review"]
-    after = script_review.content_fingerprint(script_plan_path)
+    after = formal_script.content_fingerprint(script_plan_path)
     assert review["fingerprint"] == after
     assert review["fingerprint"] != before
 
@@ -521,7 +521,7 @@ async def test_reference_script_plan_migration_does_not_carry_confirmation_when_
     script_plan_path = drafts / "script_plan_reference_units.json"
     script_plan_path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
     _activate_project_artifacts(plan_only_reference_project)
-    before = script_review.content_fingerprint(script_plan_path)
+    before = formal_script.content_fingerprint(script_plan_path)
     assert before is not None
 
     project_path = plan_only_reference_project / "project.json"

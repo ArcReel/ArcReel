@@ -8,7 +8,7 @@ from lib.episode.episode_paths import DRAMA_SCRIPT_PLAN_QUARANTINE_FILENAME, epi
 from lib.infra.json_io import atomic_write_json
 from lib.project import project_trash
 from lib.project.project_manager import ProjectManager
-from lib.script import script_review
+from lib.script import formal_script, script_plan_files, script_review
 from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.workflow.workflow_state import WorkflowStateService
 
@@ -118,7 +118,7 @@ def test_a_deleted_script_plan_comes_back_with_its_claim(tmp_path: Path) -> None
     register_artifact_entries_atomically(project_path, {ArtifactKey.episode_script_plan(1): claim})
     assert _plan_claim(project_path) == claim
 
-    assert script_review.delete_script_plan_file(project_path, 1, plan)
+    assert script_plan_files.delete_script_plan_file(project_path, 1, plan)
     assert not plan.exists()
     assert _plan_claim(project_path) is None
     (record,) = project_trash.list_records(project_path)
@@ -132,7 +132,7 @@ def test_a_deleted_script_plan_comes_back_with_its_claim(tmp_path: Path) -> None
 def test_a_restored_planning_draft_takes_a_new_name_when_its_place_is_taken(tmp_path: Path) -> None:
     _pm, project_path = _project(tmp_path, "drama")
     plan = _write_plan(project_path)
-    assert script_review.delete_script_plan_file(project_path, 1, plan)
+    assert script_plan_files.delete_script_plan_file(project_path, 1, plan)
     _write_plan(project_path)
     (record,) = project_trash.list_records(project_path)
 
@@ -143,7 +143,7 @@ def test_a_restored_planning_draft_takes_a_new_name_when_its_place_is_taken(tmp_
 def test_a_planning_draft_of_a_deleted_episode_is_kept_for_download(tmp_path: Path) -> None:
     pm, project_path = _project(tmp_path, "drama")
     plan = _write_plan(project_path)
-    assert script_review.delete_script_plan_file(project_path, 1, plan)
+    assert script_plan_files.delete_script_plan_file(project_path, 1, plan)
     pm.update_project("demo", lambda project: project.update(episodes=[]))
     (record,) = project_trash.list_records(project_path)
 
@@ -161,7 +161,7 @@ def test_plan_generated_after_a_blank_start_waits_for_confirmation(tmp_path: Pat
 
     project = pm.load_project("demo")
     assert script_review.review_status(project_path, project, 1) == "pending_review"
-    assert script_review.formal_script_overwrite(project_path, project, 1) is not None
+    assert formal_script.formal_script_overwrite(project_path, project, 1) is not None
 
 
 def test_plan_without_a_confirmation_fingerprint_waits_for_confirmation_over_a_formal_script(tmp_path: Path) -> None:
@@ -178,7 +178,7 @@ def test_plan_without_a_confirmation_fingerprint_waits_for_confirmation_over_a_f
 
     assert script_review.review_status(project_path, project, 1) == "pending_review"
     assert script_review.formal_script_plan_confirmed(project_path, project, 1) is False
-    assert script_review.formal_script_overwrite(project_path, project, 1) is not None
+    assert formal_script.formal_script_overwrite(project_path, project, 1) is not None
 
 
 def test_blank_start_refuses_when_a_formal_script_exists(tmp_path: Path) -> None:
@@ -220,8 +220,10 @@ def test_blank_start_refuses_an_unknown_episode(tmp_path: Path) -> None:
 
 def test_an_old_confirmation_does_not_confirm_a_plan_made_after_the_blank_start(tmp_path: Path) -> None:
     pm, project_path = _project(tmp_path, "drama")
-    fingerprint = script_review.content_fingerprint_of_data(_drama_plan())
-    pm.update_project("demo", lambda project: script_review.apply_confirmation(project, 1, fingerprint, "2026-01-01"))
+    fingerprint = formal_script.content_fingerprint_of_data(_drama_plan())
+    pm.update_project(
+        "demo", lambda project: script_plan_files.apply_confirmation(project, 1, fingerprint, "2026-01-01")
+    )
     start_blank_script(pm, "demo", 1)
 
     _write_plan(project_path)

@@ -43,7 +43,7 @@ from lib.episode.source_kinds import (
     whole_source_file_kind,
 )
 from lib.infra.path_safety import PathTraversalError, safe_join
-from lib.script import script_review
+from lib.script import script_plan_files
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -208,7 +208,7 @@ def set_episode_source_text(
             if source_kind is not None
             and source_kind_applies(project)
             and (entry_source_kind(project, entry) or DEFAULT_SOURCE_KIND) != source_kind
-            and (plan := script_review.script_plan_path(project_dir, project, episode)) is not None
+            and (plan := script_plan_files.script_plan_path(project_dir, project, episode)) is not None
             and plan.is_file()
             else []
         )
@@ -339,7 +339,8 @@ def set_whole_source_file_kind(
         affected = [
             episode
             for episode in episodes_from_whole_source_file(project, rel)
-            if (plan := script_review.script_plan_path(project_dir, project, episode)) is not None and plan.is_file()
+            if (plan := script_plan_files.script_plan_path(project_dir, project, episode)) is not None
+            and plan.is_file()
         ]
         if affected and not confirm:
             return SourceKindChange(changed=True, applied=False, affected_episodes=affected)

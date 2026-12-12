@@ -57,7 +57,7 @@ from lib.episode.episode_sources import (
 from lib.episode.source_kinds import whole_source_file_kind
 from lib.infra.text_metrics import count_reading_units, reading_unit_noun
 from lib.project.project_manager import ProjectManager
-from lib.script import script_review
+from lib.script import script_plan_files
 
 logger = logging.getLogger(__name__)
 
@@ -413,7 +413,7 @@ def _apply(
         entry = by_id[episode]
         entry["source_range"] = _range_value(layout, start, end)
         if episode in impact.restaled:
-            script_review.mark_ledger_stale(project_dir, project, entry, episode)
+            script_plan_files.mark_ledger_stale(project_dir, project, entry, episode)
     new_episode: int | None = None
     entries = list(layout.entries)
     if edit.new_range is not None:
@@ -427,7 +427,7 @@ def _apply(
             "ledger_status": "planned",
         }
         if has_downstream_products(project_dir, new_episode, new_entry):
-            script_review.mark_ledger_stale(project_dir, project, new_entry, new_episode)
+            script_plan_files.mark_ledger_stale(project_dir, project, new_entry, new_episode)
         entries.insert(edit.insert_before, new_entry)
     retired_entries: list[dict[str, Any]] = []
     for episode in edit.dropped:
@@ -436,7 +436,7 @@ def _apply(
         if episode in impact.retired:
             entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.NONE.value
             entry.pop("source_range", None)
-            script_review.mark_ledger_stale(project_dir, project, entry, episode)
+            script_plan_files.mark_ledger_stale(project_dir, project, entry, episode)
             retired_entries.append(entry)
     project["episodes"] = [*entries, *retired_entries]
 

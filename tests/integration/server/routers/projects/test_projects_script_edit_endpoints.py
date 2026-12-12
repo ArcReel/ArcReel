@@ -558,6 +558,23 @@ class TestProjectsRouter:
 class TestScriptItemInsertAndRemove:
     """时间线手动新增 / 移除 / 移动分镜：专用路由按当前 revision 走真实批量编辑。"""
 
+    def test_first_shot_in_blank_episode_is_readable_at_the_committed_revision(self, tmp_path, monkeypatch):
+        pm = ProjectManager(tmp_path)
+        create_real_project(pm, "demo", episodes=[{"episode": 1, "title": "第一集"}])
+        base = "/api/v1/projects/demo"
+        with build_projects_client(monkeypatch, pm) as client:
+            blank = client.post(f"{base}/episodes/1/blank-script")
+            assert blank.status_code == 200, blank.text
+            filename = blank.json()["script_file"]
+            inserted = client.post(f"{base}/script-items", json={"script_file": filename})
+            assert inserted.status_code == 200, inserted.text
+            assert client.post(f"{base}/episodes/1/blank-script").status_code == 409
+            saved = client.get(f"{base}/scripts/{filename}").json()
+            assert saved["revision"] == inserted.json()["edit_result"]["revision"]
+            assert [shot["scene_id"] for shot in saved["script"]["scenes"]] == ["E1S01"]
+            [episode] = client.get(f"{base}/workspace", params={"episodes": 1}).json()["summary"]["episodes"]
+            assert (episode["episode"], episode["item_count"]) == (1, 1)
+
     @staticmethod
     def _client(tmp_path, monkeypatch, content_mode: str):
         pm = ProjectManager(str(tmp_path))

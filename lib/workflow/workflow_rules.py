@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from lib.script.script_plan_entries import ScriptPlanKind
-from lib.script.script_review import script_plan_spec_for_modes
+from lib.script.script_plan_files import script_plan_spec_for_modes
 from lib.script.script_skeleton import resolve_declared_kind
 
 

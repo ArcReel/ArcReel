@@ -27,7 +27,12 @@ from lib.artifacts.artifact_manifest import (
 from lib.episode.episode_ledger import normalize_source_text
 from lib.episode.episode_paths import episode_script_filename, episode_source_relpath
 from lib.episode.episode_sources import SourceOrigin, discover_sources, episode_entry, episode_source_origin
-from lib.infra.content_digest import OPTIONAL_PREFIXED_DIGEST_PATTERN, prefixed, unprefixed
+from lib.infra.content_digest import (
+    OPTIONAL_PREFIXED_DIGEST_PATTERN,
+    prefixed,
+    prefixed_canonical_json_digest,
+    unprefixed,
+)
 from lib.infra.path_safety import try_safe_join
 from lib.infra.validation_messages import default_translate
 from lib.project.data_validator import DataValidator
@@ -44,7 +49,6 @@ from lib.script.prompt_authoring_scope import VISUAL_LAYER_FIELDS, visual_layer_
 from lib.script.reference_video.draft_validation import is_verbatim_source_anchor
 from lib.script.script_editor import ScriptEditError, new_item_id, patch_field, resolve_items
 from lib.script.script_models import PENDING_AUTHORING_FIELD
-from lib.script.script_review import content_fingerprint_of_data
 from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_mentions import storyboard_mention_warnings
 from lib.speech.speech_composition import SpeechAdmission, admit_script_unit, refresh_video_unit_replan_state
@@ -191,7 +195,7 @@ class _OperationApplyError(ScriptEditError):
 def script_revision(script: object) -> str:
     """Return the canonical JSON optimistic-concurrency token for a script aggregate."""
 
-    return prefixed(content_fingerprint_of_data(script))
+    return prefixed_canonical_json_digest(script)
 
 
 class ScriptBatchEditor:

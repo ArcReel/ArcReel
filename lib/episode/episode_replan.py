@@ -77,7 +77,7 @@ from lib.episode.episode_sources import (
 from lib.episode.source_kinds import entry_source_kind, record_episode_kind
 from lib.infra.text_metrics import count_reading_units
 from lib.project.project_manager import ProjectManager
-from lib.script import script_review
+from lib.script import script_plan_files
 
 logger = logging.getLogger(__name__)
 
@@ -565,7 +565,7 @@ def _apply_adoption(
         if isinstance(draft.get("outline"), Mapping):
             entry["outline"] = dict(draft["outline"])
         if has_downstream_products(project_dir, num, entry):
-            script_review.mark_ledger_stale(project_dir, project, entry, num)
+            script_plan_files.mark_ledger_stale(project_dir, project, entry, num)
         new_entries.append(entry)
     for num in adoption.retired:
         entry = by_id[num]
@@ -574,7 +574,7 @@ def _apply_adoption(
         if delete_retired:
             record_episode_kind(project, entry, kind)
         entry.pop("source_range", None)
-        script_review.mark_ledger_stale(project_dir, project, entry, num)
+        script_plan_files.mark_ledger_stale(project_dir, project, entry, num)
     project["episodes"] = [by_id[num] if kind == "old" else new_entries[num] for kind, num in adoption.order]
     project[SOURCE_FINGERPRINTS_KEY] = dict(candidate.get("source_fingerprints") or {})
     project.pop(REPLAN_CANDIDATE_KEY, None)

@@ -24,8 +24,8 @@ from lib.i18n.zh import assets as zh_assets
 from lib.i18n.zh import errors as zh_errors
 from lib.project import project_trash
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.project.project_summary import ProjectSummaryService
 from lib.prompts.prompt_templates.builtin import builtin_templates
-from lib.workflow.workflow_state import WorkflowStateService
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import files
@@ -158,7 +158,7 @@ class TestFilesRouter:
         assert project["whole_source_files"] == []
         episode_file = pm.get_project_path("demo") / "source" / "episode_5.txt"
         assert episode_file.read_text(encoding="utf-8") == "第五集的原文\n第二行"
-        summary = WorkflowStateService(pm).get_project_summary("demo")
+        summary = ProjectSummaryService(pm).get_project_summary("demo")
         assert [episode.episode for episode in summary.episodes] == [4, 5]
 
     def test_source_writes_refuse_while_the_project_migration_is_blocked(self, tmp_path, monkeypatch):

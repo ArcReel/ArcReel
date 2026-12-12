@@ -80,7 +80,11 @@ from lib.infra.text_utils import strip_json_code_fences
 from lib.project.project_manager import ProjectManager
 from lib.project.source_language import project_source_language
 from lib.prompts.prompt_templates.builtin import builtin_templates
-from lib.script import script_review
+from lib.script import script_plan_files
+
+EPISODE_PLANNING_SLOT = "episode-planning"
+EPISODE_PLANNING_NEXT_SLOT = "episode-planning-next"
+EPISODE_PLANNING_SLOTS = (EPISODE_PLANNING_SLOT, EPISODE_PLANNING_NEXT_SLOT)
 
 logger = logging.getLogger(__name__)
 
@@ -637,7 +641,7 @@ class EpisodePlanner:
                     draft_ep, num=num, source_rel=source_rel, start=prev, end=abs_end, status="planned"
                 )
                 if has_downstream_products(self.project_path, num, entry):
-                    script_review.mark_ledger_stale(self.project_path, p, entry, num)
+                    script_plan_files.mark_ledger_stale(self.project_path, p, entry, num)
                     committed["stale"].append(num)
                 new_entries.append(entry)
                 segment = text[prev:abs_end]

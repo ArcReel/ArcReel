@@ -18,6 +18,7 @@ from lib.project.project_change_hints import (
     project_change_source,
 )
 from lib.project.project_manager import ProjectManager
+from lib.project.project_summary import ProjectSummaryService
 from lib.workflow.workflow_plan import WorkflowPlanRequest
 from lib.workflow.workflow_state import WorkflowStateService, workflow_finished
 from server.agent_toolset.edit_timelines import MANAGE_TIMELINE
@@ -658,7 +659,7 @@ async def test_shutdown_ends_first_snapshot_wait_and_late_project_stream(tmp_pat
 async def test_script_plan_manifest_registration_after_mid_transaction_scan_emits_refresh(tmp_path):
     """正文与条目高水位落盘后、产物清单登记前若已触发扫描并读到 none，登记完成后须再次发出刷新事件。"""
     from lib.artifacts.artifact_provenance import build_script_plan_request
-    from lib.script import script_review
+    from lib.script import script_plan_files, script_review
     from lib.script.item_ids import raise_item_id_high_water
 
     pm = ProjectManager(tmp_path / "projects")
@@ -670,7 +671,7 @@ async def test_script_plan_manifest_registration_after_mid_transaction_scan_emit
     source_path.parent.mkdir(parents=True, exist_ok=True)
     source_path.write_text("山雨初歇，林夕推开茶馆木窗。", encoding="utf-8")
     project = pm.load_project("demo")
-    plan_path = script_review.official_reference_script_plan_path(project_path, 1)
+    plan_path = script_plan_files.official_reference_script_plan_path(project_path, 1)
     _, basis = build_script_plan_request(
         "山雨初歇，林夕推开茶馆木窗。",
         episode=1,
@@ -698,7 +699,7 @@ async def test_script_plan_manifest_registration_after_mid_transaction_scan_emit
 
     def write_plan() -> None:
         try:
-            with script_review.formal_script_plan_lock(project_path, 1, plan_path):
+            with script_plan_files.formal_script_plan_lock(project_path, 1, plan_path):
                 script_review.write_formal_script_plan_locked(
                     project_path,
                     1,
@@ -728,7 +729,7 @@ async def test_script_plan_manifest_registration_after_mid_transaction_scan_emit
             assert any(c["entity_type"] == "episode" and c.get("episode") == 1 for c in mid_payload["changes"])
 
             mid_summary = await asyncio.to_thread(
-                WorkflowStateService(pm).get_project_summary,
+                ProjectSummaryService(pm).get_project_summary,
                 "demo",
                 currency="registered",
                 workspace=True,
@@ -746,7 +747,7 @@ async def test_script_plan_manifest_registration_after_mid_transaction_scan_emit
             assert any(c["entity_type"] == "script_plan" and c.get("episode") == 1 for c in post_payload["changes"])
 
             post_summary = await asyncio.to_thread(
-                WorkflowStateService(pm).get_project_summary,
+                ProjectSummaryService(pm).get_project_summary,
                 "demo",
                 currency="registered",
                 workspace=True,

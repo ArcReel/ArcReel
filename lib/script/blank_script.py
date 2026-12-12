@@ -10,7 +10,7 @@ from typing import Any
 from lib.artifacts.artifact_currency import active_artifact_currency_resolver
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.project.project_manager import ProjectManager, find_episode
-from lib.script import script_review
+from lib.script import formal_script, script_plan_files
 from lib.script.script_document import build_blank_script
 
 
@@ -38,15 +38,15 @@ def start_blank_script(pm: ProjectManager, project_name: str, episode: int) -> s
     if find_episode(project, episode) is None:
         raise BlankScriptError("episode_not_found", f"集（id={episode}）不在分集账本里")
     project_path = pm.get_project_path(project_name)
-    plan_path = script_review.script_plan_path(project_path, project, episode)
+    plan_path = script_plan_files.script_plan_path(project_path, project, episode)
 
     with ExitStack() as locks:
         if plan_path is not None:
-            locks.enter_context(script_review.formal_script_plan_lock(project_path, episode, plan_path))
+            locks.enter_context(script_plan_files.formal_script_plan_lock(project_path, episode, plan_path))
         project = pm.load_project(project_name)
         try:
-            filename = script_review.formal_script_filename(project_path, project, episode)
-        except script_review.ForeignFormalScriptError as exc:
+            filename = formal_script.formal_script_filename(project_path, project, episode)
+        except formal_script.ForeignFormalScriptError as exc:
             raise BlankScriptError("formal_script_exists", str(exc)) from exc
         resolver = active_artifact_currency_resolver(project_path, project)
         key = ArtifactKey.episode_script(episode)
@@ -57,12 +57,12 @@ def start_blank_script(pm: ProjectManager, project_name: str, episode: int) -> s
             entry = find_episode(p, episode)
             if entry is None:
                 raise BlankScriptError("episode_not_found", f"集（id={episode}）不在分集账本里")
-            entry.pop(script_review.REVIEW_FIELD, None)
+            entry.pop(script_plan_files.REVIEW_FIELD, None)
 
         pm.save_script(project_name, build_blank_script(project, episode), filename, project_update=_drop_review)
 
         if plan_path is not None and plan_path.exists():
-            script_review.trash_script_plan_locked(project_path, episode, plan_path)
+            script_plan_files.trash_script_plan_locked(project_path, episode, plan_path)
     return filename
 
 

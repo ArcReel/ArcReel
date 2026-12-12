@@ -21,7 +21,7 @@ from lib.episode.episode_replan import (
     resume_replan_candidate,
 )
 from lib.episode.episode_reset import reset_episode_planning
-from lib.script.script_review import STALE_SCRIPT_PLAN_REVISION_FIELD
+from lib.script.script_plan_files import STALE_SCRIPT_PLAN_REVISION_FIELD
 
 CH = ("第一章。少年下山。", "第二章。城里起火。", "第三章。夜雨相逢。", "第四章。重逢离别。")
 SOURCE = "".join(CH)

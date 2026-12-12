@@ -11,20 +11,18 @@ import pytest
 from lib.artifacts.artifact_planner import TargetStatePlanner
 from lib.i18n import _
 from lib.project.project_manager import ProjectManager
-from lib.workflow.workflow_state import ProjectSummary, WorkflowStateService
+from lib.project.project_summary import ProjectSummary, ProjectSummaryService
 from server.http.dependencies import project_reads
 from server.routers.projects import projects
 from server.services.project.coalesce import RequestCoalescer
 from tests.integration.lib.artifacts.test_content_digest_currency import _count_content_reads
-from tests.integration.lib.project.test_project_summary import (
-    _make_project,
-    _plan_one_episode,
-    _register_produced_artifacts,
-    _valid_video_unit,
-    _write_artifact,
-    _write_registered_script,
-    _write_source,
-)
+from tests.integration.lib.episode_media_support import make_project as _make_project
+from tests.integration.lib.episode_media_support import register_produced_artifacts as _register_produced_artifacts
+from tests.integration.lib.episode_media_support import valid_video_unit as _valid_video_unit
+from tests.integration.lib.episode_media_support import write_artifact as _write_artifact
+from tests.integration.lib.episode_media_support import write_registered_script as _write_registered_script
+from tests.integration.lib.episode_media_support import write_source as _write_source
+from tests.integration.lib.project.test_project_summary import _plan_one_episode
 from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
     create_real_project,
@@ -48,21 +46,7 @@ class _ArrivalSpy(RequestCoalescer):
         return await super().run(key, compute)
 
 
-class _RecordingSummaries(WorkflowStateService):
-    """包装真实 WorkflowStateService，记录路由传入的 preloaded_scripts 与 currency 口径。"""
-
-    def __init__(self, pm: ProjectManager):
-        super().__init__(pm)
-        self.last_preloaded_scripts: dict | None = None
-        self.currencies: list[str] = []
-
-    def get_project_summary(self, project_name: str, **kwargs: Any) -> ProjectSummary:
-        self.last_preloaded_scripts = kwargs.get("preloaded_scripts")
-        self.currencies.append(str(kwargs.get("currency", "verified")))
-        return super().get_project_summary(project_name, **kwargs)
-
-
-class _GatedSummaries(WorkflowStateService):
+class _GatedSummaries(ProjectSummaryService):
     """第一次摘要计算停在闸门前；修复原因引用剧本文件，呈现时按请求语言成文。"""
 
     def __init__(self, pm: ProjectManager):
@@ -119,32 +103,16 @@ def _seed_ready_project(tmp_path):
 
 
 class TestProjectsRouter:
-    def test_list_projects_shares_script_preload_and_uses_registered_currency(self, tmp_path, monkeypatch):
-        """list_projects 一次性加载 episode scripts 传给项目摘要投影，并采用 registered 口径；详情用 verified 口径。"""
-        pm, project_dir = _seed_ready_project(tmp_path)
-        summaries = _RecordingSummaries(pm)
-        reads = _count_content_reads(monkeypatch, project_dir / "scripts" / "episode_1.json")
-
-        with build_projects_client(monkeypatch, pm, summaries) as client:
-            listed = client.get("/api/v1/projects")
-            assert listed.status_code == 200
-            assert reads["content_reads"] == 1
-            assert summaries.last_preloaded_scripts is not None
-            assert "scripts/episode_1.json" in summaries.last_preloaded_scripts
-            assert summaries.currencies == ["registered"]
-
-            detail = client.get("/api/v1/projects/ready")
-            assert detail.status_code == 200
-            assert summaries.currencies == ["registered", "verified"]
-
     def test_list_and_detail_project_summary_fields_and_fingerprints(self, tmp_path, monkeypatch):
         """列表与详情共用项目摘要口径：无废弃 phase/派生总量，附 style_image 与 asset_fingerprints。"""
-        pm, _project_dir = _seed_ready_project(tmp_path)
+        pm, project_dir = _seed_ready_project(tmp_path)
         pm.update_project("ready", lambda p: p.update(style_image="style_reference.png", style=""))
 
+        reads = _count_content_reads(monkeypatch, project_dir / "scripts" / "episode_1.json")
         with build_projects_client(monkeypatch, pm) as client:
             listed = client.get("/api/v1/projects")
             assert listed.status_code == 200
+            assert reads["content_reads"] == 1
             ready = next(item for item in listed.json()["projects"] if item["name"] == "ready")
             assert ready["style_image"] == "style_reference.png"
             assert ready.get("style_template_id") is None
@@ -247,7 +215,7 @@ def test_workspace_registered_counts_and_legacy_script_reuse(tmp_path, monkeypat
             "video_units": [_valid_video_unit(text="", duration_seconds=0, needs_replan=True)],
         },
     )
-    with build_projects_client(monkeypatch, manager, WorkflowStateService(manager)) as client:
+    with build_projects_client(monkeypatch, manager) as client:
         reads = _ArrivalSpy()
         override(client, project_reads, lambda: reads)
         with monkeypatch.context() as guards:
@@ -278,18 +246,16 @@ def test_workspace_registered_counts_and_legacy_script_reuse(tmp_path, monkeypat
             filename="other.json",
         )
         with monkeypatch.context() as guards:
-            read_script = Mock(wraps=manager.load_script_readonly)
-            guards.setattr(manager, "load_script_readonly", read_script)
+            other = _count_content_reads(guards, project_dir / "scripts" / "other.json")
             assert client.get("/api/v1/projects/demo/workspace").status_code == 200
-            assert any(call.args[1] == "scripts/other.json" for call in read_script.call_args_list)
-            read_script.reset_mock()
+            assert other["content_reads"] == 1
             scoped = client.get("/api/v1/projects/demo/workspace", params={"episodes": 1})
             assert scoped.status_code == 200
             partial = scoped.json()["summary"]
             assert partial["episodes_summary"] is None
             assert partial["episodes"] == [row]
             assert reads.keys[-2] != reads.keys[-1]
-            assert all("other.json" not in str(call) for call in read_script.call_args_list)
+            assert other["content_reads"] == 1
             for selection in ([1, 1], [0], [3]):
                 assert client.get("/api/v1/projects/demo/workspace", params={"episodes": selection}).status_code == 400
             for malformed in ("", "1,1", "abc"):
@@ -324,7 +290,7 @@ def test_workspace_include_episodes_false_skips_scripts_and_full_fingerprints(tm
         },
     )
 
-    with build_projects_client(monkeypatch, manager, WorkflowStateService(manager)) as client:
+    with build_projects_client(monkeypatch, manager) as client:
         reads = _ArrivalSpy()
         override(client, project_reads, lambda: reads)
         script_reads = _count_content_reads(monkeypatch, project_dir / "scripts" / "episode_1.json")

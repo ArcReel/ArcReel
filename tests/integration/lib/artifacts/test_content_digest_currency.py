@@ -17,12 +17,10 @@ from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
 from lib.workflow.workflow_state import WorkflowStateService
 from tests.integration.lib.content_read_support import observe_builtin_open, observe_os_fds
-from tests.integration.lib.workflow.test_workflow_state import (
-    _make_project,
-    _register_produced_artifacts,
-    _valid_ad_shot,
-    _write_artifact,
-)
+from tests.integration.lib.episode_media_support import make_project as _make_project
+from tests.integration.lib.episode_media_support import register_produced_artifacts as _register_produced_artifacts
+from tests.integration.lib.episode_media_support import valid_ad_shot as _valid_ad_shot
+from tests.integration.lib.episode_media_support import write_artifact as _write_artifact
 
 SHEET = "characters/Alice.png"
 STORYBOARD = "storyboards/scene_E1S01.png"

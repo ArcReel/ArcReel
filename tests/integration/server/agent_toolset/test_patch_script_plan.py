@@ -8,7 +8,7 @@ from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.episode.episode_source_commands import set_episode_source_text
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
-from lib.script import script_review
+from lib.script import formal_script, script_plan_files
 from server.services.project.script_review import ScriptReviewError, ScriptReviewService
 from tests.factories import make_video_request_facts
 from tests.fakes import use_artifact_registration
@@ -306,11 +306,11 @@ async def test_reference_plan_migration_patch_confirm_and_rename(
     anchor = rv_saved_unit("@[阿离] 收伞。")["source_text"]
     set_episode_source_text(ctx.pm, "demo", 1, anchor)
     activate_artifact_target_state(ctx.project_path, bump_schema=False)
-    old = script_review.content_fingerprint(rv_script_plan_path(ctx))
+    old = formal_script.content_fingerprint(rv_script_plan_path(ctx))
     assert old is not None
     ctx.pm.update_project(
         "demo",
-        lambda project: script_review.apply_confirmation(
+        lambda project: script_plan_files.apply_confirmation(
             project,
             1,
             old,
@@ -322,7 +322,7 @@ async def test_reference_plan_migration_patch_confirm_and_rename(
     migrated = await _read(ctx)
     assert migrated.content["units"][0]["duration_seconds"] == (8 if legacy_duration == 8 else 12)
     assert "duration_override" not in migrated.content["units"][0]
-    assert migrated.revision != script_review.published_revision(old)
+    assert migrated.revision != formal_script.published_revision(old)
     first_edit = await _patch(
         ctx,
         migrated.revision,
@@ -334,7 +334,7 @@ async def test_reference_plan_migration_patch_confirm_and_rename(
     )
     if legacy_duration == 8:
         assert first_edit.problems[0].code == "script_plan_confirmed"
-        assert (await service.get_state("demo", 1))["fingerprint"] == script_review.fingerprint_of_revision(
+        assert (await service.get_state("demo", 1))["fingerprint"] == formal_script.fingerprint_of_revision(
             migrated.revision
         )
         return

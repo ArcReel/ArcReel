@@ -77,7 +77,7 @@ from lib.episode.source_remap import (
     remap_for_move,
 )
 from lib.episode.source_trash import trash_source_file
-from lib.script import script_review
+from lib.script import script_plan_files
 
 if TYPE_CHECKING:
     from lib.project.project_manager import ProjectManager
@@ -250,7 +250,7 @@ def _impact(
         for remap in change.remaps:
             if remap.after is None or remap.after.source_file != rel or remap.episode in settled:
                 continue
-            plan = script_review.script_plan_path(project_dir, dict(project), remap.episode)
+            plan = script_plan_files.script_plan_path(project_dir, dict(project), remap.episode)
             if plan is not None and plan.is_file():
                 groups["kind_stale"].add(remap.episode)
     ledger_order = [
@@ -332,13 +332,13 @@ def _apply(
                 after.source_file, after.start, after.end_file, after.end
             )
     for episode in changed:
-        script_review.mark_ledger_stale(project_dir, project, by_id[episode], episode)
+        script_plan_files.mark_ledger_stale(project_dir, project, by_id[episode], episode)
     retired: list[dict[str, Any]] = []
     for episode in impact.retired:
         entry = by_id[episode]
         entry[SOURCE_ORIGIN_FIELD] = SourceOrigin.NONE.value
         entry.pop("source_range", None)
-        script_review.mark_ledger_stale(project_dir, project, entry, episode)
+        script_plan_files.mark_ledger_stale(project_dir, project, entry, episode)
         retired.append(entry)
     project["episodes"] = [*(by_id[episode] for episode in order), *retired]
 

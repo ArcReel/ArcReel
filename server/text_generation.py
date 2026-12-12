@@ -47,7 +47,7 @@ from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_manager import ProjectManager, find_episode, is_reference_video_project
 from lib.prompts.prompt_builders_reference import build_reference_units_split_prompt
 from lib.prompts.prompt_builders_script import build_narration_split_prompt, build_normalize_prompt
-from lib.script import script_review
+from lib.script import formal_script, script_plan_files
 from lib.script.draft_violation import DraftViolation, violation_entries
 from lib.script.item_ids import ItemIdIssuer, max_item_number, raise_item_id_high_water
 from lib.script.plan_new_assets import (
@@ -230,9 +230,9 @@ PlanCapabilities = list[int] | ReferenceSplitCaps | VideoRequestFactsFailure | N
 
 async def resolve_plan_capabilities(project: dict[str, Any], resolver: ConfigResolver | None) -> PlanCapabilities:
     try:
-        if script_review.script_plan_kind(project) == "reference_video":
+        if script_plan_files.script_plan_kind(project) == "reference_video":
             return await fetch_reference_split_caps(project, config_resolver=resolver)
-        if script_review.script_plan_kind(project) is not None:
+        if script_plan_files.script_plan_kind(project) is not None:
             return (await fetch_storyboard_durations(project, config_resolver=resolver))[1]
     except VideoRequestFactsError as exc:
         return exc.failure
@@ -275,22 +275,24 @@ async def _commit_generated_plan(
     before_commit: Callable[[], None] | None = None,
     before_register: Callable[[], None] | None = None,
 ) -> tuple[ScriptPlanValidation, str]:
+    from lib.script import script_review
+
     latest = await run_noninterruptible_sync(projects.load_project, project_name)
     capability_inputs = plan_capability_inputs(latest)
     capabilities = await run_noninterruptible_async(resolve_plan_capabilities(latest, resolver))
     preserved = f"。{_PRESERVED_PLAN}" if formal_baseline is not None else "，请重新生成。"
 
     def check_capabilities(current: dict[str, Any]) -> None:
-        if plan_capability_inputs(current) != capability_inputs or script_review.script_plan_kind(current) != kind:
+        if plan_capability_inputs(current) != capability_inputs or script_plan_files.script_plan_kind(current) != kind:
             raise TextGenerationError(f"视频模型配置已变化{preserved}")
 
     def commit() -> tuple[ScriptPlanValidation, str]:
-        path = script_review.script_plan_path(project_path, project, episode)
+        path = script_plan_files.script_plan_path(project_path, project, episode)
         assert path is not None
         pm = ProjectManager.for_project_dir(project_path)
         if before_commit:
             before_commit()
-        with script_review.formal_script_plan_lock(project_path, episode, path):
+        with script_plan_files.formal_script_plan_lock(project_path, episode, path):
             try:
                 script_review.assert_base_fingerprint(path, formal_baseline)
             except script_review.ScriptPlanWriteConflict as exc:
@@ -505,9 +507,9 @@ def require_admitted(
 
 
 def _ad_overwrite_error(
-    episode_label: str, overwrite: script_review.FormalScriptOverwrite
+    episode_label: str, overwrite: formal_script.FormalScriptOverwrite
 ) -> ScriptOverwriteRequiredError:
-    rendered = script_review.overwrite_with_text(overwrite.to_dict(), translate)
+    rendered = formal_script.overwrite_with_text(overwrite.to_dict(), translate)
     assert rendered is not None
     return ScriptOverwriteRequiredError(
         f"⚠️ {episode_label} 的整份重做会替换已有的正式脚本，需要用户确认覆盖，本次未调用文本模型、未写入。\n"
@@ -532,8 +534,8 @@ def _regenerate_preflight(
         content_mode, formal_script=formal_present, ad_inputs=ad_inputs_present(project), regenerate=True
     )
     require_admitted("generate_script", admission, episode=episode)
-    overwrite = script_review.formal_script_overwrite(project_path, project, episode)
-    if overwrite is not None and script_review.fingerprint_of_revision(overwrite_revision) != overwrite.fingerprint:
+    overwrite = formal_script.formal_script_overwrite(project_path, project, episode)
+    if overwrite is not None and formal_script.fingerprint_of_revision(overwrite_revision) != overwrite.fingerprint:
         raise _ad_overwrite_error(describe_episode_for_agent(project, episode), overwrite)
 
 
@@ -627,7 +629,7 @@ def _load_project_context(projects: ProjectManager, project_name: str) -> tuple[
 
 
 def _formal_script_exists(project_path: Path, project: dict[str, Any], episode: int) -> bool:
-    return (project_path / "scripts" / script_review.formal_script_filename(project_path, project, episode)).exists()
+    return (project_path / "scripts" / formal_script.formal_script_filename(project_path, project, episode)).exists()
 
 
 async def generate_episode_script(
@@ -784,7 +786,7 @@ async def confirm_script_review(
         )
     except ScriptReviewError as exc:
         if exc.code == "overwrite_required":
-            overwrite = script_review.overwrite_with_text(exc.overwrite, translate)
+            overwrite = formal_script.overwrite_with_text(exc.overwrite, translate)
             loss_text = overwrite["text"] if overwrite is not None else ""
             raise ScriptOverwriteRequiredError(
                 f"⚠️ {await _describe(projects, project_name, episode)} 需要用户确认覆盖，本次未写入。\n{loss_text}\n"
@@ -856,7 +858,7 @@ async def generate_drama_script_plan(
             )
 
         script_plan_path = episode_drafts_dir(project_path, episode) / SCRIPT_PLAN_FILENAMES["drama"]
-        formal_baseline = await asyncio.to_thread(script_review.content_fingerprint, script_plan_path)
+        formal_baseline = await asyncio.to_thread(formal_script.content_fingerprint, script_plan_path)
         schema = build_drama_script_plan_model(supported_durations)
         generator = await TextGenerator.create(
             TextTaskType.SCRIPT, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION
@@ -1098,8 +1100,8 @@ async def generate_reference_script_plan(
                 f"DRY RUN — 以下是将发送给文本模型的 Prompt:\n\n{prompt}\n\nPrompt 长度: {len(prompt)} 字符"
             )
 
-        formal_script_plan_path = script_review.official_reference_script_plan_path(project_path, episode)
-        formal_baseline = await asyncio.to_thread(script_review.content_fingerprint, formal_script_plan_path)
+        formal_script_plan_path = script_plan_files.official_reference_script_plan_path(project_path, episode)
+        formal_baseline = await asyncio.to_thread(formal_script.content_fingerprint, formal_script_plan_path)
         schema = build_reference_units_script_plan_model(split_caps.durations)
         generator = await TextGenerator.create(
             TextTaskType.SCRIPT, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION
@@ -1136,7 +1138,7 @@ async def generate_reference_script_plan(
         soft_violations = render_soft_violation_lines(validation.soft_violations)
         return TextGenerationResult(
             reference_result_text(
-                script_review.official_reference_script_plan_path(project_path, episode).relative_to(project_path),
+                script_plan_files.official_reference_script_plan_path(project_path, episode).relative_to(project_path),
                 raw_units,
                 soft_violations,
             )
@@ -1211,7 +1213,7 @@ async def generate_narration_script_plan(
             )
 
         script_plan_path = narration_script_plan_path(project_path, episode)
-        formal_baseline = await asyncio.to_thread(script_review.content_fingerprint, script_plan_path)
+        formal_baseline = await asyncio.to_thread(formal_script.content_fingerprint, script_plan_path)
         schema = build_narration_script_plan_model(supported_durations)
         generator = await TextGenerator.create(
             TextTaskType.SCRIPT, project_name=project_name, purpose=CallPurpose.SCRIPT_GENERATION

@@ -21,7 +21,7 @@ from lib.project.asset_types import localize_asset_type
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.script.draft_violation import SCHEMA_ERROR_PARAM, draft_violation_message_key
-from lib.script.script_review import overwrite_with_text
+from lib.script.formal_script import overwrite_with_text
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers.episodes._script_review_errors import raise_review_error

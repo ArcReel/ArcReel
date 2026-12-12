@@ -1,4 +1,4 @@
-"""项目只读内容读取服务：项目配置、单集剧本、脚本规划与受白名单约束的业务文本文件。"""
+"""项目只读内容读取服务：项目配置、单集剧本与受白名单约束的业务文本文件。"""
 
 import asyncio
 import hashlib
@@ -23,13 +23,9 @@ from lib.infra.schema_guards import is_str
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import project_migration_failure
 from lib.script.script_batch_edit import script_revision
-from lib.script.script_review import script_plan_kind
-from server.services.project.script_review import ScriptPlanContent, ScriptReviewError, ScriptReviewService
 from server.services.runtime import (
-    EPISODE_ID_DESCRIPTION,
     CallerContext,
     NoArguments,
-    PositiveEpisode,
     ProjectScope,
     Services,
     ToolOutcome,
@@ -52,12 +48,6 @@ class EpisodeScriptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     script: str = Field(description="剧本纯文件名（不含目录），如 episode_1.json")
-
-
-class ScriptPlanContentRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    episode_id: PositiveEpisode = Field(description=EPISODE_ID_DESCRIPTION)
 
 
 class ProjectFileRequest(BaseModel):
@@ -187,7 +177,7 @@ def _read_business_file(project_dir: Path, relative: str) -> tuple[bytes, Path]:
     return raw, path
 
 
-def _decode_business_file(project_dir: Path, relative: str) -> tuple[Any, str, str, int]:
+def decode_business_file(project_dir: Path, relative: str) -> tuple[Any, str, str, int]:
     raw, path = _read_business_file(project_dir, relative)
     etag = prefixed(hashlib.sha256(raw).hexdigest())
     text = raw.decode("utf-8")
@@ -300,48 +290,6 @@ async def get_episode_script(
     )
 
 
-def _get_script_plan_content_sync(project_dir: Path, project: dict[str, Any], episode: int) -> ScriptPlanContent:
-    kind = script_plan_kind(project)
-    if kind is None:
-        raise FileNotFoundError
-    names = (
-        (REFERENCE_VIDEO_SCRIPT_PLAN_FILENAME, REFERENCE_VIDEO_SCRIPT_PLAN_LEGACY_FILENAME)
-        if kind == "reference_video"
-        else (SCRIPT_PLAN_FILENAMES[kind], *SCRIPT_PLAN_LEGACY_FILENAMES.get(kind, ()))
-    )
-    for name in names:
-        relative = f"drafts/episode_{episode}/{name}"
-        try:
-            content, revision, etag, _size = _decode_business_file(project_dir, relative)
-        except FileNotFoundError:
-            continue
-        return ScriptPlanContent(revision=revision, etag=etag, episode=episode, path=relative, content=content)
-    raise FileNotFoundError
-
-
-async def get_script_plan_content(
-    request: ToolRequest[ScriptPlanContentRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[ScriptPlanContent]:
-    episode = request.value.episode_id
-    try:
-        service = ScriptReviewService(services.projects, config_resolver=services.capabilities)
-        result = await service.read_agent_content(
-            scope.project_name,
-            episode,
-            lambda path, project: _get_script_plan_content_sync(path, project, episode),
-        )
-        if result is None:
-            return ToolOutcome(problem=ToolProblem("script_plan_not_applicable", "当前项目没有 script_plan 中间态"))
-        return ToolOutcome(value=result)
-    except ScriptReviewError as exc:
-        return ToolOutcome(problem=ToolProblem(exc.code, exc.message))
-    except Exception as exc:
-        return ToolOutcome(problem=file_problem("get_script_plan_content", exc))
-
-
 async def list_project_files(
     request: ToolRequest[ListProjectFilesRequest],
     scope: ProjectScope,
@@ -371,7 +319,7 @@ async def read_project_file(
     path = request.value.path
     try:
         content, revision, etag, _size = await asyncio.to_thread(
-            lambda: _decode_business_file(services.projects.get_project_path(scope.project_name), path)
+            lambda: decode_business_file(services.projects.get_project_path(scope.project_name), path)
         )
         return ToolOutcome(value=ProjectFileContent(revision=revision, etag=etag, path=path, content=content))
     except Exception as exc:
@@ -388,12 +336,10 @@ __all__ = [
     "ProjectFileEntry",
     "ProjectFileRequest",
     "ProjectFilesContent",
-    "ScriptPlanContent",
-    "ScriptPlanContentRequest",
+    "decode_business_file",
     "file_problem",
     "get_episode_script",
     "get_project_content",
-    "get_script_plan_content",
     "list_project_files",
     "read_project_file",
 ]

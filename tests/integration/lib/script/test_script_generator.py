@@ -10,9 +10,10 @@ import pytest
 from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.config.resolver import ConfigResolver
 from lib.project.project_migrations import CURRENT_SCHEMA_VERSION
+from lib.script.formal_script import content_fingerprint
 from lib.script.script_document import finish_script_document, prepare_script_entries
 from lib.script.script_generator import AdScriptRejected, ScriptGenerator
-from lib.script.script_review import content_fingerprint, script_plan_path
+from lib.script.script_plan_files import script_plan_path
 from lib.speech.speech_composition import SpeechAdmissionError
 from tests.fakes import FakeConfigResolver, FakeTextGenerator
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase

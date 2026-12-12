@@ -26,10 +26,10 @@ from lib.infra.async_thread import (
 )
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.project_manager import get_project_manager
+from lib.project.project_summary import ProjectSummary, ProjectSummaryRequestError, ProjectSummaryService
 from lib.workflow.workflow_plan import WorkflowPlan, WorkflowPlanRequest
 from lib.workflow.workflow_state import (
     EpisodeNextSteps,
-    ProjectSummary,
     WorkflowRequestError,
     WorkflowStateService,
     WorkflowStatus,
@@ -49,11 +49,11 @@ from server.services.tasks.video_caps import resolve_project_video_capabilities
 router = APIRouter()
 
 
-def get_workflow_state_service() -> WorkflowStateService:
-    return WorkflowStateService(get_project_manager())
+def get_project_summary_service() -> ProjectSummaryService:
+    return ProjectSummaryService(get_project_manager())
 
 
-WorkflowStateServiceDep = Annotated[WorkflowStateService, Depends(get_workflow_state_service)]
+ProjectSummaryServiceDep = Annotated[ProjectSummaryService, Depends(get_project_summary_service)]
 
 
 def project_status_payload(
@@ -254,7 +254,7 @@ def _overview_media_paths(project: dict[str, Any]) -> set[str]:
 async def get_workspace(
     name: str,
     _t: Translator,
-    summaries: WorkflowStateServiceDep,
+    summaries: ProjectSummaryServiceDep,
     current_user: CurrentUser,
     coalescer: ProjectReads,
     episodes: Annotated[list[int] | None, Query()] = None,
@@ -286,7 +286,7 @@ async def get_workspace(
                 include_episodes=include_episodes,
                 media_paths=media_paths,
             )
-        except WorkflowRequestError as exc:
+        except ProjectSummaryRequestError as exc:
             raise BadRequestError("request_invalid") from exc
         summarized = perf_counter()
         fingerprints = compute_asset_fingerprints(manager.get_project_path(name), media_paths)
@@ -374,8 +374,8 @@ async def reset_agent_profile(name: str, _t: Translator):
 
 
 __all__ = [
-    "WorkflowStateServiceDep",
-    "get_workflow_state_service",
+    "ProjectSummaryServiceDep",
+    "get_project_summary_service",
     "merge_episode_summaries",
     "project_status_payload",
     "router",

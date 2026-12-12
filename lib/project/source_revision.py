@@ -9,7 +9,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lib.episode.episode_ledger import SOURCE_TEXT_SUFFIXES, parse_positive_episode_num
+from lib.episode.episode_ledger import (
+    SOURCE_TEXT_SUFFIXES,
+    SourceDoc,
+    normalize_source_text,
+    parse_positive_episode_num,
+)
 from lib.episode.episode_paths import episode_source_relpath
 from lib.episode.episode_sources import SourceOrigin, episode_source_origin, whole_source_files
 from lib.episode.source_kinds import project_overview_source_kind
@@ -96,6 +101,24 @@ class SourceRevisionResult(BaseModel):
     files: list[str] = Field(default_factory=list)
     blockers: list[SourceRevisionBlocker] = Field(default_factory=list)
     documents: list[SourceFileRead] = Field(default_factory=list, exclude=True, repr=False)
+
+
+def planning_docs(project: Mapping[str, Any], source: SourceRevisionResult | None) -> tuple[SourceDoc, ...]:
+    """把修订号计算那一次读取的原文转成整本源文：按项目登记的文件清单顺序，账本坐标系里的规范化全文。
+
+    源文在一次状态查询里只读一遍：``compute_source_revision`` 已经把每份源文读进内存，
+    分集排布所需的归一化全文由那一次读取派生，不再回磁盘重读。
+    """
+
+    if source is None or source.blockers:
+        return ()
+    by_rel = {unicodedata.normalize("NFC", f"source/{document.name}"): document for document in source.documents}
+    docs: list[SourceDoc] = []
+    for rel in whole_source_files(project):
+        document = by_rel.get(unicodedata.normalize("NFC", rel))
+        if document is not None:
+            docs.append(SourceDoc(rel_path=rel, text=normalize_source_text(document.text)))
+    return tuple(docs)
 
 
 def _blocked(
@@ -281,4 +304,5 @@ __all__ = [
     "SourceRevisionResult",
     "SourceScope",
     "compute_source_revision",
+    "planning_docs",
 ]

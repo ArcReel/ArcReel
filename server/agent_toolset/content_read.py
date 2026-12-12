@@ -1,14 +1,13 @@
 """项目内容读取工具的声明。"""
 
 from server.agent_toolset.declaration import BLOCKED, READ_CHECK, Exempt, ToolDeclaration
+from server.services.episodes.script_plan_tools import ScriptPlanContentRequest, get_script_plan_content
 from server.services.project.content_read import (
     EpisodeScriptRequest,
     ListProjectFilesRequest,
     ProjectFileRequest,
-    ScriptPlanContentRequest,
     get_episode_script,
     get_project_content,
-    get_script_plan_content,
     list_project_files,
     read_project_file,
 )
