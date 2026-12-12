@@ -1,0 +1,126 @@
+"""Pending user inputs. The event log takes ownership after confirmed acceptance."""
+
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import delete, func, select, update
+
+from lib.db.models.session import SessionInput
+from lib.db.models.task import BatchTask, GenerationBatch
+from server.agent_runtime.session_models import QueuedMessageNotFoundError
+
+
+def payload(row: SessionInput) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "content": row.entry["content"],
+        "timestamp": row.entry["timestamp"],
+        "state": row.state,
+        "revision": row.revision,
+    }
+
+
+class SessionInputs:
+    def __init__(self, session_factory):
+        self._factory = session_factory
+
+    async def pending(self, sid: str) -> list[SessionInput]:
+        async with self._factory() as db:
+            return list(
+                await db.scalars(
+                    select(SessionInput).filter_by(session_id=sid).order_by(SessionInput.position, SessionInput.id)
+                )
+            )
+
+    async def find(self, sid: str, key: str) -> SessionInput | None:
+        async with self._factory() as db:
+            return await db.scalar(select(SessionInput).filter_by(session_id=sid, client_key=key))
+
+    async def enqueue(self, sid: str, entry: dict[str, Any], key: str | None) -> SessionInput:
+        async with self._factory() as db, db.begin():
+            last = await db.scalar(select(func.max(SessionInput.position)).filter_by(session_id=sid))
+            row = SessionInput(
+                id=entry["uuid"], session_id=sid, client_key=key or str(uuid4()), entry=entry, position=(last or 0) + 1
+            )
+            db.add(row)
+        return row
+
+    async def change(
+        self,
+        sid: str,
+        mid: str,
+        *,
+        blocks: list[dict[str, Any]] | None = None,
+        position: int | None = None,
+        remove: bool = False,
+        revision: int | None = None,
+    ) -> None:
+        # First write locks the row on PostgreSQL and the writer on SQLite. Claim and
+        # edit both compare the revision, so neither can consume a stale snapshot.
+        async with self._factory() as db, db.begin():
+            stmt = update(SessionInput).filter_by(session_id=sid, id=mid, state="queued")
+            if revision is not None:
+                stmt = stmt.filter_by(revision=revision)
+            row = await db.scalar(stmt.values(revision=SessionInput.revision + 1).returning(SessionInput))
+            if row is None:
+                raise QueuedMessageNotFoundError(mid)
+            if remove:
+                await db.delete(row)
+                return
+            if blocks is not None:
+                row.entry = {**row.entry, "content": blocks}
+            if position is not None:
+                rows = list(
+                    await db.scalars(
+                        select(SessionInput)
+                        .filter_by(session_id=sid, state="queued")
+                        .order_by(SessionInput.position, SessionInput.id)
+                    )
+                )
+                rows.remove(row)
+                rows.insert(position, row)
+                for index, item in enumerate(rows, 1):
+                    if item.position != index:
+                        item.position = index
+                        if item is not row:
+                            item.revision += 1
+
+    async def claim(self, row: SessionInput) -> str | None:
+        command = str(uuid4())
+        async with self._factory() as db, db.begin():
+            return await db.scalar(
+                update(SessionInput)
+                .filter_by(session_id=row.session_id, id=row.id, state="queued", revision=row.revision)
+                .values(state="delivering", command_id=command)
+                .returning(SessionInput.command_id)
+            )
+
+    async def settle(self, sid: str, command: str, state: str) -> None:
+        async with self._factory() as db, db.begin():
+            if state == "recorded":
+                await db.execute(delete(SessionInput).filter_by(session_id=sid, command_id=command))
+            else:
+                await db.execute(
+                    update(SessionInput)
+                    .filter_by(session_id=sid, command_id=command)
+                    .values(state=state, command_id=None if state == "queued" else command)
+                )
+
+    async def unsettled(self, sid: str | None) -> list[SessionInput]:
+        query = select(SessionInput).where(SessionInput.state != "queued")
+        if sid is not None:
+            query = query.filter_by(session_id=sid)
+        async with self._factory() as db:
+            return list(await db.scalars(query))
+
+    async def has_task_receipt(self, row: SessionInput) -> bool:
+        if not row.batch_id:
+            return False
+        async with self._factory() as db:
+            return bool(
+                await db.scalar(
+                    select(BatchTask.task_id)
+                    .join(GenerationBatch)
+                    .where(GenerationBatch.origin_session_id == row.session_id, BatchTask.batch_id == row.batch_id)
+                )
+            )

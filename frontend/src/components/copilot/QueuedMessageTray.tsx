@@ -1,22 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, CircleAlert, Clock, Pencil, Send, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleAlert, Clock, Pencil, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { useAssistantStore } from "@/stores/assistant-store";
-import type { QueuedMessage, QueuedMessageWithdrawal } from "@/types";
+import type { QueuedMessage, QueuedMessageAction } from "@/types";
+import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
+import { MessageEditor } from "./chat/MessageEditor";
 import { voidCall } from "@/utils/async";
 import { dismissOnEscape, dismissOnFocusLeave, keepFocusInside } from "@/utils/inline-confirm";
-import { turnPlainText } from "./chat/utils";
+import { turnImageAttachments, turnPlainText } from "./chat/utils";
 
 
 interface QueuedMessageTrayProps {
-  onWithdraw: (id: string, intent: QueuedMessageWithdrawal) => Promise<void>;
-  onResend: (id: string) => Promise<void>;
-  onSendNow: (id: string) => Promise<void>;
+  onQueueAction: AssistantSessionApi["updateQueuedMessage"];
   questionPending: boolean;
-  editDisabled: boolean;
-  supportsQueueWithdrawal?: boolean;
+  running: boolean;
+  supportsSteer: boolean;
 }
 
 export function QueuedMessageTray(props: QueuedMessageTrayProps) {
@@ -40,14 +40,14 @@ export function QueuedMessageTray(props: QueuedMessageTrayProps) {
   }, [messages]);
 
   if (messages.length === 0) return null;
-  const hasUnsent = messages.some((message) => message.state === "unsent");
+  const pending = messages.filter((message) => message.state === "queued");
 
   return (
     <>
-      {hasUnsent && (
-        <p className="-mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+      {messages.some((message) => message.state === "unknown") && (
+        <p className="flex items-start gap-1.5 text-xs text-warn">
           <CircleAlert aria-hidden className="size-3.5 shrink-0" />
-          {t("queued_messages_unsent_notice")}
+          {t("queued_message_unknown_notice")}
         </p>
       )}
       <ul
@@ -61,7 +61,7 @@ export function QueuedMessageTray(props: QueuedMessageTrayProps) {
         )}
       >
         {messages.map((message) => (
-          <QueuedMessageItem key={message.id} message={message} {...props} />
+          <QueuedMessageItem key={message.id} message={message} index={pending.indexOf(message)} count={pending.length} {...props} />
         ))}
       </ul>
     </>
@@ -70,28 +70,23 @@ export function QueuedMessageTray(props: QueuedMessageTrayProps) {
 
 function QueuedMessageItem({
   message,
-  onWithdraw,
-  onResend,
-  onSendNow,
+  index,
+  count,
+  onQueueAction,
   questionPending,
-  editDisabled,
-  supportsQueueWithdrawal = true,
-}: { message: QueuedMessage } & QueuedMessageTrayProps) {
+  running,
+  supportsSteer,
+}: { message: QueuedMessage; index: number; count: number } & QueuedMessageTrayProps) {
   const { t } = useTranslation("dashboard");
-  const [withdrawing, setWithdrawing] = useState(false);
-  const withdrawThen = (request: () => Promise<void>) => {
-    setWithdrawing(true);
-    voidCall(request().finally(() => setWithdrawing(false)));
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<QueuedMessage | null>(null);
+  const act = (action: QueuedMessageAction) => {
+    setBusy(true);
+    voidCall(onQueueAction(editing ?? message, action).then((ok) => {
+      if (ok) setEditing(null);
+    }).finally(() => setBusy(false)));
   };
-  const withdraw = (intent: QueuedMessageWithdrawal) => withdrawThen(() => onWithdraw(message.id, intent));
-  const [resending, setResending] = useState(false);
-  const resend = () => {
-    setResending(true);
-    voidCall(onResend(message.id).finally(() => setResending(false)));
-  };
-  const busy = withdrawing || resending;
-  const unsent = message.state === "unsent";
-  const canWithdraw = unsent || supportsQueueWithdrawal;
+  const pending = message.state === "queued";
   const text = turnPlainText({ type: "user", content: message.content }).trim();
   const imageCount = message.content.filter((block) => block.type === "image").length;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -111,14 +106,32 @@ function QueuedMessageItem({
     returnFocusRef.current = returnFocus;
     setConfirmingDelete(false);
   };
+  if (editing && pending) {
+    const turn = { type: "user" as const, content: editing.content };
+    return (
+      <li>
+        <MessageEditor
+          queued
+          initialText={turnPlainText(turn)}
+          initialImages={turnImageAttachments(turn)}
+          submitting={busy}
+          canSubmit={editing.revision === message.revision}
+          onSubmit={(text, images) => act({ text, images })}
+          onCancel={() => setEditing(null)}
+        />
+        {editing.revision !== message.revision && <p role="alert" className="text-xs text-warn">{t("queued_message_changed")}</p>}
+      </li>
+    );
+  }
   return (
-    <li className="flex items-start gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">
+    <li className="flex flex-wrap items-start gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">
+      {pending && <span className="sr-only">{t("queued_message_state_queued")}</span>}
       <Clock aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-20 flex-1">
         {text && <p className="line-clamp-2 whitespace-pre-wrap break-words">{text}</p>}
         {imageCount > 0 && <p className="text-muted-foreground">{t("queued_message_images", { count: imageCount })}</p>}
       </div>
-      {confirmingDelete ? (
+      {confirmingDelete && pending ? (
         <div
           role="group"
           aria-label={t("queued_message_delete_prompt")}
@@ -127,7 +140,7 @@ function QueuedMessageItem({
           onPointerDown={keepFocusInside}
         >
           <span className="text-muted-foreground">{t("queued_message_delete_prompt")}</span>
-          <Button variant="destructive" size="xs" disabled={busy} onKeyDown={(event) => dismissOnEscape(event, dismissDelete)} onClick={() => withdraw("delete")}>
+          <Button variant="destructive" size="xs" disabled={busy} onKeyDown={(event) => dismissOnEscape(event, dismissDelete)} onClick={() => act("delete")}>
             {t("queued_message_delete_confirm")}
           </Button>
           <Button
@@ -143,49 +156,32 @@ function QueuedMessageItem({
         </div>
       ) : (
         <>
-          <span className="shrink-0 text-muted-foreground">
-            {t(unsent ? "queued_message_state_unsent" : "queued_message_state_queued")}
-          </span>
-          <div className="-my-0.5 flex shrink-0 items-center">
-            {unsent && (
-              <Button variant="ghost" size="icon-xs" disabled={busy} onClick={resend} aria-label={t("queued_message_resend")}>
-                <Send aria-hidden />
-              </Button>
-            )}
-            {!unsent && !questionPending && canWithdraw && (
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                disabled={busy}
-                onClick={() => withdrawThen(() => onSendNow(message.id))}
-                aria-label={t("queued_message_send_now")}
-              >
-                <ArrowUp aria-hidden />
-              </Button>
-            )}
-            {canWithdraw && (
+          <div className="-my-0.5 flex max-w-full flex-wrap items-center justify-end gap-0.5">
+            {pending ? (
               <>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={busy || editDisabled}
-                  onClick={() => withdraw("edit")}
-                  aria-label={t("queued_message_edit")}
-                >
+                {index > 0 && (
+                  <Button variant="ghost" size="icon-xs" disabled={busy} onClick={() => act({ position: index - 1 })} aria-label={t("queued_message_up")}>
+                    <ArrowUp aria-hidden />
+                  </Button>
+                )}
+                {index < count - 1 && (
+                  <Button variant="ghost" size="icon-xs" disabled={busy} onClick={() => act({ position: index + 1 })} aria-label={t("queued_message_down")}>
+                    <ArrowDown aria-hidden />
+                  </Button>
+                )}
+                <Button variant="ghost" size="icon-xs" disabled={busy} onClick={() => setEditing(message)} aria-label={t("queued_message_edit")}>
                   <Pencil aria-hidden />
                 </Button>
-                <Button
-                  ref={deleteRef}
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={busy}
-                  onClick={() => setConfirmingDelete(true)}
-                  aria-label={t("queued_message_delete")}
-                >
+                <Button ref={deleteRef} variant="ghost" size="icon-xs" disabled={busy} onClick={() => setConfirmingDelete(true)} aria-label={t("queued_message_delete")}>
                   <Trash2 aria-hidden />
                 </Button>
+                {!questionPending && (
+                  <Button variant="outline" size="xs" disabled={busy} onClick={() => act("send")}>
+                    {t(!running ? "queued_message_send_now" : supportsSteer ? "queued_message_steer" : "queued_message_next")}
+                  </Button>
+                )}
               </>
-            )}
+            ) : <span className="text-muted-foreground">{t(`queued_message_state_${message.state}`)}</span>}
           </div>
         </>
       )}

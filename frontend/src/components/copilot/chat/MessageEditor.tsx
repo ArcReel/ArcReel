@@ -15,6 +15,7 @@ import {
 
 
 interface MessageEditorProps {
+  queued?: boolean;
   initialText: string;
   initialImages: ImagePayload[];
   submitting: boolean;
@@ -24,6 +25,7 @@ interface MessageEditorProps {
 }
 
 export function MessageEditor({
+  queued = false,
   initialText,
   initialImages,
   submitting,
@@ -155,17 +157,17 @@ export function MessageEditor({
                   }
                 }}
               />
-              <p className="flex items-start gap-1.5 text-xs text-warn">
+              {!queued && <p className="flex items-start gap-1.5 text-xs text-warn">
                 <TriangleAlert aria-hidden className="mt-0.5 size-3 shrink-0" />
                 {t("message_edit_consequence")}
-              </p>
+              </p>}
               <div className="flex items-center justify-end gap-2">
                 <span className="mr-auto text-xs text-subtle-foreground">{t("message_edit_resend_hint")}</span>
                 <Button variant="outline" size="xs" disabled={submitting} onClick={onCancel}>
                   {t("message_edit_cancel")}
                 </Button>
                 <Button size="xs" disabled={submitting || !canSubmit || !hasContent || isReadingImages} onClick={submit}>
-                  {submitting ? t("message_edit_resending") : t("message_edit_resend")}
+                  {queued ? t("queued_message_save") : submitting ? t("message_edit_resending") : t("message_edit_resend")}
                 </Button>
               </div>
             </div>

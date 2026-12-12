@@ -4,7 +4,6 @@ import pytest
 from sqlalchemy import text
 
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
-from server.agent_runtime.driver import EngineInputNotSentError
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
@@ -97,13 +96,7 @@ async def test_accepted_queue_item_with_failed_log_rejects_retry_after_eviction(
     await reject_user_writes(factory)
     manager = service.session_manager
     async with manager.stream_messages(sid) as stream:
-        first.emit(
-            {
-                "type": "command_lifecycle",
-                "state": "started",
-                "command_uuid": first.handle.sent_messages[-1]["message_uuid"],
-            }
-        )
+        finish_turn(first)
         await wait_message(stream, "queued_message", op="remove", id=queued["id"])
     await change_db(factory, "DROP TRIGGER fail_user")
     assert await service.event_log_store.find_by_client_key(sid, key) is None
@@ -154,50 +147,21 @@ async def test_wakeup_receipt_survives_log_failure_and_user_echo_repairs_entry(c
     assert len(first.handle.sent_messages) == 2
 
 
-async def test_stream_exit_without_execution_confirmation_blocks_redelivery(conversation):
-    sid, first, service, driver, _ = conversation
-    response = await service.send_or_create("demo", "may have run", session_id=sid, client_key="unknown")
-    queued_id = response["queued_message"]["id"]
-    manager = service.session_manager
-    async with manager.stream_messages(sid) as stream:
-        await first.handle.close()
-        await wait_message(stream, "queued_message", op="remove", id=queued_id)
-    assert manager.get_queued_messages_snapshot(sid) == []
-    with pytest.raises(QueuedMessageNotFoundError):
-        await service.resend_queued_message("demo", sid, queued_id)
-    with pytest.raises(UnrecordedMessageError):
-        await service.send_or_create("demo", "may have run", session_id=sid, client_key="unknown")
-    await service.send_or_create("demo", "next", session_id=sid, client_key="new")
-    assert [message["content"] for handle in driver.handles for message in handle.sent_messages] == [
-        "first",
-        "may have run",
-        "next",
-    ]
-
-
-@pytest.mark.parametrize("reattach", [False, True], ids=["send-now", "resend-after-detach"])
-async def test_confirmed_unsent_item_can_be_redelivered(conversation, reattach):
-    sid, _, service, driver, _ = conversation
-    driver.accept_inputs = False
-    queued = (await service.send_or_create("demo", "urgent", session_id=sid, client_key="urgent"))["queued_message"]
-    driver.fail_next_send = OSError("closed stdin")
-    with pytest.raises(EngineInputNotSentError):
-        await service.send_queued_message_now("demo", sid, queued["id"])
-    assert service.session_manager.get_queued_messages_snapshot(sid)[0]["state"] == "unsent"
-    if reattach:
-        await service.session_manager.close_session(sid)
-        result = await service.resend_queued_message("demo", sid, queued["id"])
-        assert result["queued_message"]["state"] == "queued"
+@pytest.mark.parametrize("change", [{"text": "replacement"}, {"delete": True}])
+async def test_claim_and_mutation_have_one_winner(conversation, change):
+    sid, first, service, _, _ = conversation
+    queued = (await service.send_or_create("demo", "original", session_id=sid))["queued_message"]
+    results = await asyncio.gather(
+        service.send_queued_message_now("demo", sid, queued["id"], revision=queued["revision"]),
+        service.change_queued_message("demo", sid, queued["id"], revision=queued["revision"], **change),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(result, QueuedMessageNotFoundError) for result in results) == 1
+    if isinstance(results[0], dict):
+        assert first.handle.sent_messages[-1]["content"] == "original"
+        assert first.handle.sent_messages[-1]["priority"] == "now"
     else:
-        result = await service.send_queued_message_now("demo", sid, queued["id"])
-        assert result["outcome"] == "sent"
-    handle = driver.handles[-1]
-    sent = handle.sent_messages[-1]
-    assert (sent["content"], sent["priority"]) == ("urgent", None if reattach else "now")
-    async with service.session_manager.stream_messages(sid) as stream:
-        handle.push_event({"type": "command_lifecycle", "state": "started", "command_uuid": sent["message_uuid"]})
-        await wait_message(stream, "queued_message", op="remove", id=queued["id"])
-    assert (await service.event_log_store.find_by_client_key(sid, "urgent"))["uuid"] == queued["id"]
+        assert len(first.handle.sent_messages) == 1
 
 
 @pytest.mark.parametrize(
@@ -218,65 +182,30 @@ async def test_eof_preserves_received_result(conversation, frame, expected):
     assert (await service.meta_store.get(sid)).status == expected
 
 
-@pytest.mark.parametrize("confirmation", ["lifecycle", "control"])
-async def test_confirmed_cancellation_at_disconnect_remains_available_for_resend(conversation, confirmation):
-    sid, _, service, driver, _ = conversation
-    manager = service.session_manager
-    driver.accept_inputs = False
-    queued = (await service.send_or_create("demo", "urgent", session_id=sid, client_key="urgent"))["queued_message"]
-    disconnected = asyncio.Event()
+async def test_pending_edits_survive_restart_and_only_the_claimed_revision_runs(conversation, tmp_path):
+    sid, first, service, _, _ = conversation
+    for text_body in ("later", "wrong"):
+        await service.send_or_create("demo", text_body, session_id=sid, client_key=text_body)
+    assert [m["content"] for m in first.handle.sent_messages] == ["first"]
+    await service.shutdown()
 
-    async def cancel_then_disconnect(handle, message_uuid):
-        if confirmation == "lifecycle":
-            handle.push_event({"type": "command_lifecycle", "state": "cancelled", "command_uuid": message_uuid})
-        handle.end_event_stream()
-        await disconnected.wait()
-        if confirmation == "lifecycle":
-            raise ConnectionError("control stream closed")
-
-    driver.before_cancel_queued = cancel_then_disconnect
-    async with manager.stream_messages(sid) as stream, asyncio.timeout(5):
-        send_now = asyncio.create_task(service.send_queued_message_now("demo", sid, queued["id"]))
-        try:
-            await wait_message(stream, "runtime_status")
-        finally:
-            disconnected.set()
-        error = ConnectionError if confirmation == "lifecycle" else EngineInputNotSentError
-        with pytest.raises(error):
-            await send_now
-    pending = manager.get_queued_messages_snapshot(sid)
-    assert [(item["id"], item["state"]) for item in pending] == [(queued["id"], "unsent")]
-    resent = await service.resend_queued_message("demo", sid, queued["id"])
-    assert resent["queued_message"]["state"] == "queued"
-    assert [message["content"] for message in driver.handles[-1].sent_messages] == ["urgent"]
-
-
-async def test_fake_driver_cancel_returns_false_when_turn_starts_during_hook(tmp_path):
-    started = asyncio.Event()
-
-    async def turn(ctx):
-        started.set()
-
-    async def wait_for_start(_handle, _uuid):
-        await started.wait()
-
-    driver = FakeEngineDriver(turn_handler=turn)
-    driver.before_cancel_queued = wait_for_start
-    from server.agent_runtime.driver import EngineSessionSpec
-
-    handle = await driver.open_session(
-        EngineSessionSpec(
-            session_id="s",
-            project_name="demo",
-            project_cwd=tmp_path,
-            data_root=tmp_path,
-            user_id="default",
-        )
-    )
+    driver = FakeEngineDriver(accept_inputs=False)
+    engine, _, restarted, _, _ = await _make_env(tmp_path, driver)
     try:
-        await handle.start()
-        await handle.send_message("hello", message_uuid="msg-1")
-        async with asyncio.timeout(3):
-            assert await handle.cancel_queued_message("msg-1") is False
+        manager = restarted.session_manager
+        later, wrong = await manager.get_queued_messages_snapshot(sid)
+        await restarted.change_queued_message("demo", sid, wrong["id"], text="correct", position=0)
+        await restarted.send_queued_message_now("demo", sid, wrong["id"])
+        for change in ({"text": "stale"}, {"delete": True}):
+            with pytest.raises(QueuedMessageNotFoundError):
+                await restarted.change_queued_message("demo", sid, wrong["id"], **change)
+        assert [m["content"] for m in driver.handles[-1].sent_messages] == ["correct"]
+        await manager.close_session(sid)
+        unknown, remaining = await manager.get_queued_messages_snapshot(sid)
+        assert unknown["state"] == "unknown"
+        assert remaining["id"] == later["id"]
+        replay = await restarted.send_or_create("demo", "wrong", session_id=sid, client_key="wrong")
+        assert replay["queued_message"] == unknown
     finally:
-        await handle.close()
+        await restarted.shutdown()
+        await engine.dispose()

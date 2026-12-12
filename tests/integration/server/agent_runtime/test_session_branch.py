@@ -112,13 +112,14 @@ async def test_branch_refuses_non_user_or_archived_or_superseded(db_factory) -> 
 
 
 @pytest.mark.parametrize(("thread", "parent_uuid"), [(False, "asst-1"), (True, "entry-generated")])
-async def test_nonempty_branch_requires_native_thread_and_anchor(db_factory, thread, parent_uuid):
+async def test_missing_native_thread_or_anchor_needs_handoff(db_factory, thread, parent_uuid):
     meta = SessionMetaStore(session_factory=db_factory)
     log = EventLogStore(session_factory=db_factory)
     sid, _, anchor = await _seed_session(meta, log, thread=thread, parent_uuid=parent_uuid)
-    with pytest.raises(BranchAnchorError):
-        await SessionBranchService(meta_store=meta, event_log=EventLogService(log)).branch(sid, anchor)
-    assert (await meta.get(sid)).superseded_by is None
+    child = await SessionBranchService(meta_store=meta, event_log=EventLogService(log)).branch(sid, anchor)
+    assert not child.resumable
+    assert child.fork_from_thread_id is None
+    assert [e["uuid"] for e in await EventLogService(log).list_entries(child.session_id)] == ["user-first", parent_uuid]
 
 
 @pytest.mark.parametrize("legacy", [False, True])

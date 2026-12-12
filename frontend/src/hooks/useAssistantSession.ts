@@ -6,7 +6,8 @@ import type {
   AgentSessionConfigPatch,
   ApprovalDecision,
   ImagePayload,
-  QueuedMessageWithdrawal,
+  QueuedMessage,
+  QueuedMessageAction,
 } from "@/types";
 import { createAssistantSessionActions } from "./assistant-session/session-actions";
 import { createAssistantSessionLifecycle } from "./assistant-session/session-lifecycle";
@@ -79,19 +80,9 @@ export function useAssistantSession(projectName: string | null, options: { selec
     [projectName, runtime, t],
   );
 
-  const withdrawQueuedMessage = useCallback(
-    (messageId: string, intent: QueuedMessageWithdrawal) =>
-      runtime.actions.withdrawQueuedMessage(projectName, messageId, intent, t),
-    [projectName, runtime, t],
-  );
-
-  const resendQueuedMessage = useCallback(
-    (messageId: string) => runtime.actions.resendQueuedMessage(projectName, messageId, t),
-    [projectName, runtime, t],
-  );
-
-  const sendQueuedMessageNow = useCallback(
-    (messageId: string) => runtime.actions.sendQueuedMessageNow(projectName, messageId, t),
+  const updateQueuedMessage = useCallback(
+    (message: QueuedMessage, action: QueuedMessageAction) =>
+      runtime.actions.updateQueuedMessage(projectName, message, action, t),
     [projectName, runtime, t],
   );
 
@@ -133,9 +124,7 @@ export function useAssistantSession(projectName: string | null, options: { selec
     retrySessionList,
     switchSession,
     deleteSession,
-    withdrawQueuedMessage,
-    resendQueuedMessage,
-    sendQueuedMessageNow,
+    updateQueuedMessage,
     updateSessionConfig,
   };
 }

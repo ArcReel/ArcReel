@@ -76,7 +76,7 @@ CODEX_CAPABILITIES = EngineCapabilities(
     supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
     enforces_approval_required=True,
     supports_input_receipt=True,
-    supports_queue_withdrawal=False,
+    supports_steer=True,
     supports_interrupt=True,
     supports_cold_resume=True,
     supports_native_fork=False,
@@ -1335,29 +1335,22 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         message_uuid: str,
         priority: Literal["now"] | None = None,
     ) -> InputReceipt:
-        del priority
         if not self._engine_thread_id:
             raise EngineInputNotSentError("Codex thread is not initialized")
         inputs = _content_to_codex_inputs(content)
-
-        active_turn = self._active_turn_id
-        if active_turn is not None:
-            try:
-                await self._rpc_call(
-                    "turn/steer",
-                    {
-                        "threadId": self._engine_thread_id,
-                        "expectedTurnId": active_turn,
-                        "input": inputs,
-                    },
-                )
-                self._event_queue.put_nowait(
-                    {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "accepted"}
-                )
-                return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
-            except EngineConnectionError:
-                if self._active_turn_id is not None:
-                    raise
+        if priority == "now":
+            active_turn = self._active_turn_id
+            if active_turn is None:
+                raise EngineInputNotSentError("Codex turn has already ended")
+            # An RPC failure does not prove that the steer was rejected.
+            await self._rpc_call(
+                "turn/steer",
+                {"threadId": self._engine_thread_id, "expectedTurnId": active_turn, "input": inputs},
+            )
+            self._event_queue.put_nowait(
+                {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "accepted"}
+            )
+            return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True)
 
         turn_params: dict[str, Any] = {
             "threadId": self._engine_thread_id,
@@ -1386,10 +1379,6 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             }
         )
         return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
-
-    async def cancel_queued_message(self, message_uuid: str) -> bool:
-        del message_uuid
-        return False
 
     async def interrupt(self) -> None:
         if not self._engine_thread_id or not self._active_turn_id:

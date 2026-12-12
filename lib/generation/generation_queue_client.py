@@ -680,6 +680,7 @@ async def submit_generation_batch(
     user_id: str = DEFAULT_USER_ID,
     origin_session_id: str | None = None,
     origin_tool_call_id: str | None = None,
+    origin_input_command: str | None = None,
     require_worker: bool = False,
     queue: GenerationQueue | None = None,
 ) -> tuple[GenerationBatchReadModel, list[EnqueuedTask], list[BatchTaskResult]]:
@@ -696,6 +697,7 @@ async def submit_generation_batch(
         user_id=user_id,
         origin_session_id=origin_session_id,
         origin_tool_call_id=origin_tool_call_id,
+        origin_input_command=origin_input_command,
     )
     try:
         # 即返的持久批次可等 Worker 上线。同步渲染在建批后、入队前检查，离线时清理空批次。

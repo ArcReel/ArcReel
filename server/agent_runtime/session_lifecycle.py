@@ -242,6 +242,12 @@ class SessionLifecycle:
             finally:
                 managed.pending_questions.pop(question_id, None)
                 self._host.notify_activity(session_id)
+                if (
+                    managed.deferred_idle
+                    and not managed.interrupt_requested
+                    and self._host.sessions.get(session_id) is managed
+                ):
+                    await self._host._event_loop.settle_turn_idle(managed)
 
         async def _on_approval(request: ApprovalRequest) -> ApprovalResolution:
             managed = managed_holder[0]
@@ -280,6 +286,12 @@ class SessionLifecycle:
             finally:
                 managed.pending_approvals.pop(request.approval_id, None)
                 self._host.notify_activity(session_id)
+                if (
+                    managed.deferred_idle
+                    and not managed.interrupt_requested
+                    and self._host.sessions.get(session_id) is managed
+                ):
+                    await self._host._event_loop.settle_turn_idle(managed)
 
         return _on_question, _on_approval
 
@@ -458,7 +470,6 @@ class SessionLifecycle:
 
     def install_resident(self, managed: ManagedSession) -> None:
         self._host._pending_channels.pop(managed.session_id, None)
-        managed.queued_messages.extend(self._host._pending_messages.pop(managed.session_id, []))
         self._host.sessions[managed.session_id] = managed
         managed._event_task = asyncio.create_task(
             self._host._event_loop.consume_handle_events(managed),
@@ -642,16 +653,8 @@ class SessionLifecycle:
         self._host.sessions.pop(sid)
         if managed.channel.has_subscribers:
             self._host._pending_channels[sid] = managed.channel
-        for queued in managed.queued_messages:
-            if queued.withdrawn:
-                continue
-            if queued.state == "unsent":
-                self._host._pending_messages.setdefault(sid, []).append(queued)
-            else:
-                if queued.client_key is not None:
-                    self._host._unrecorded_inputs.setdefault(sid, {}).setdefault(queued.client_key, None)
-                managed.channel.broadcast({"type": "queued_message", "op": "remove", "id": queued.id})
-                self._host._notify_wakeup_release(sid, queued)
+        for message in managed.awaiting_receipts.values():
+            self._host._notify_wakeup_release(sid, message)
 
     async def close_session(self, session_id: str, *, reason: str = "") -> None:
         managed = self._host.sessions.get(session_id)
@@ -681,6 +684,8 @@ class SessionLifecycle:
         self, managed: ManagedSession, *, close_channel: bool = False, interrupt_first: bool = False
     ) -> None:
         self.revoke_mcp_token(managed)
+        if any(not msg.wakeup for msg in managed.awaiting_receipts.values()):
+            await self._host.reconcile_inputs(managed.session_id)
         for pq in list(managed.pending_questions.values()):
             if not pq.answer_future.done():
                 pq.answer_future.cancel()
@@ -712,5 +717,4 @@ class SessionLifecycle:
         for sid in list(self._host.sessions):
             await self.close_session(sid, reason="server shutdown")
         self._host._pending_channels.clear()
-        self._host._pending_messages.clear()
-        self._host._unrecorded_inputs.clear()
+        self._host._unrecorded_wakeups.clear()

@@ -24,7 +24,7 @@ from server.agent_runtime.driver import (
     EngineAccountMismatchError,
     EngineCapabilities,
 )
-from server.agent_runtime.event_log import EventLogStore, build_user_entry
+from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.keyed_locks import KeyedLocks
 from server.agent_runtime.models import LiveMessage
@@ -662,7 +662,7 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
 
 
 @pytest.fixture
-async def queued_run(tmp_path: Path, request):
+async def queued_run(tmp_path: Path):
     commands: asyncio.Queue[FakeTurnContext] = asyncio.Queue()
 
     async def manual_frames(ctx: FakeTurnContext) -> None:
@@ -670,7 +670,6 @@ async def queued_run(tmp_path: Path, request):
 
     driver = FakeEngineDriver(turn_handler=manual_frames)
     engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
-    manager = service.session_manager
     try:
         sid = (await service.send_or_create("demo", "first"))["session_id"]
         handle = driver.handles[0]
@@ -678,38 +677,22 @@ async def queued_run(tmp_path: Path, request):
         handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
         handle.push_event({"type": "command_lifecycle", "command_uuid": first, "state": "queued"})
         handle.push_event({"type": "command_lifecycle", "command_uuid": first, "state": "started"})
-        if getattr(request, "param", None) == "wakeup":
-            meta = await service.meta_store.get(sid)
-            assert meta is not None
-            await manager.send_wakeup_message(
-                sid,
-                "second",
-                meta=meta,
-                client_key="wakeup-2",
-                user_entry=build_user_entry([{"type": "text", "text": "second"}]),
-            )
-        else:
-            await service.send_or_create("demo", "second", session_id=sid)
-        second = (await asyncio.wait_for(commands.get(), 3)).message_uuid
-        handle.push_event({"type": "command_lifecycle", "command_uuid": second, "state": "queued"})
+        await service.send_or_create("demo", "second", session_id=sid)
         handle.push_event({"type": "user", "uuid": first, "content": "first"})
         handle.push_event(
             {"type": "result", "subtype": "success", "model_usage": {"claude-sonnet-4-6": {"outputTokens": 3}}}
         )
         handle.push_event({"type": "command_lifecycle", "command_uuid": first, "state": "completed"})
-        handle.push_event({"type": "command_lifecycle", "command_uuid": second, "state": "started"})
+        handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        second = (await asyncio.wait_for(commands.get(), 3)).message_uuid
+        handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
         handle.push_event({"type": "user", "uuid": second, "content": "second"})
-        async with manager.stream_messages(sid) as stream, asyncio.timeout(3):
-            async for item in stream:
-                if isinstance(item, LiveMessage) and item.message.get("op") == "remove":
-                    break
         yield sid, second, handle, factory, service
     finally:
         await service.shutdown()
         await engine.dispose()
 
 
-@pytest.mark.parametrize("queued_run", ["user", "wakeup"], indirect=True)
 async def test_each_queued_result_records_its_own_usage_and_prompt(queued_run) -> None:
     sid, second, handle, factory, service = queued_run
     handle.push_event(

@@ -6,7 +6,8 @@ import type {
   AgentSessionConfigPatch,
   ApprovalDecision,
   ImagePayload,
-  QueuedMessageWithdrawal,
+  QueuedMessage,
+  QueuedMessageAction,
 } from "@/types";
 import { errMsg, fallbackOnNonAbort } from "@/utils/async";
 import { uid } from "@/utils/id";
@@ -52,22 +53,12 @@ export interface AssistantSessionActions {
     t: TFunction<"dashboard">,
     feedback?: string | null,
   ) => Promise<void>;
-  withdrawQueuedMessage: (
+  updateQueuedMessage: (
     projectName: string | null,
-    messageId: string,
-    intent: QueuedMessageWithdrawal,
+    message: QueuedMessage,
+    action: QueuedMessageAction,
     t: TFunction<"dashboard">,
-  ) => Promise<void>;
-  resendQueuedMessage: (
-    projectName: string | null,
-    messageId: string,
-    t: TFunction<"dashboard">,
-  ) => Promise<void>;
-  sendQueuedMessageNow: (
-    projectName: string | null,
-    messageId: string,
-    t: TFunction<"dashboard">,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   interrupt: (projectName: string | null) => Promise<void>;
   updateSessionConfig: (
     projectName: string | null,
@@ -178,10 +169,9 @@ export function createAssistantSessionActions(deps: {
       const acceptedId = result.queued_message?.id;
       const acceptedEntry =
         result.entry ?? (acceptedId ? store.getState().entries.find((e) => e.uuid === acceptedId) : undefined);
-      const discarded = !acceptedEntry && acceptedId !== undefined && store.getState().hasLeftQueue(acceptedId);
       const statusCursor = stream.getStatusCursor();
       if (
-        !discarded &&
+        (!acceptedId || acceptedEntry) &&
         (!acceptedEntry || statusCursor?.sessionId !== sessionId || statusCursor.seq < acceptedEntry.seq)
       ) {
         stream.setStatus("running");
@@ -254,7 +244,9 @@ export function createAssistantSessionActions(deps: {
       );
       lifecycle.writeSessions(projectName, [
         branch,
-        ...sessions.filter((s) => s.id !== originSessionId && s.id !== newSessionId),
+        ...sessions.filter((s) => s.id !== newSessionId).map((s) =>
+          s.id === originSessionId ? { ...s, archived_readonly: true } : s,
+        ),
       ]);
       store.getState().setSending(false);
 
@@ -391,67 +383,23 @@ export function createAssistantSessionActions(deps: {
     }
   };
 
-  const withdrawQueuedMessage = async (
+  const updateQueuedMessage = async (
     projectName: string | null,
-    messageId: string,
-    intent: QueuedMessageWithdrawal,
+    message: QueuedMessage,
+    action: QueuedMessageAction,
     t: TFunction<"dashboard">,
   ) => {
     const operation = lifecycle.sessionOperation(projectName);
     const { sessionId } = operation;
-    if (!projectName || !sessionId || !operation.isCurrent()) return;
-    if (intent === "edit") stream.trackPendingEdit(messageId);
+    if (!projectName || !sessionId || !operation.isCurrent()) return false;
     try {
-      const result = await API.withdrawQueuedMessage(projectName, sessionId, messageId, intent);
-      if (result.message && stream.consumePendingEdit(messageId)) {
-        store.getState().appendToComposer(result.message.content);
-      }
-      if (!operation.isCurrent()) return;
-      if (result.outcome === "accepted") {
-        useAppStore.getState().pushToast(t("queued_message_already_accepted"), "info");
-        return;
-      }
-      store.getState().removeQueuedMessage(messageId);
+      const result = await API.updateQueuedMessage(projectName, sessionId, message, action);
+      if (!operation.isCurrent()) return false;
+      if (result.outcome === "next") useAppStore.getState().pushToast(t("queued_message_next"), "info");
+      return true;
     } catch (err) {
-      stream.untrackPendingEdit(messageId);
-      if (!operation.isCurrent()) return;
-      store.getState().setError(errMsg(err, t("queued_message_withdraw_failed")));
-    }
-  };
-
-  const resendQueuedMessage = async (
-    projectName: string | null,
-    messageId: string,
-    t: TFunction<"dashboard">,
-  ) => {
-    const operation = lifecycle.sessionOperation(projectName);
-    const { sessionId } = operation;
-    if (!projectName || !sessionId || !operation.isCurrent()) return;
-    try {
-      await API.resendQueuedMessage(projectName, sessionId, messageId);
-    } catch (err) {
-      if (!operation.isCurrent()) return;
-      store.getState().setError(errMsg(err, t("queued_message_resend_failed")));
-    }
-  };
-
-  const sendQueuedMessageNow = async (
-    projectName: string | null,
-    messageId: string,
-    t: TFunction<"dashboard">,
-  ) => {
-    const operation = lifecycle.sessionOperation(projectName);
-    const { sessionId } = operation;
-    if (!projectName || !sessionId || !operation.isCurrent()) return;
-    try {
-      const result = await API.sendQueuedMessageNow(projectName, sessionId, messageId);
-      if (!operation.isCurrent()) return;
-      if (result.outcome === "accepted") {
-        useAppStore.getState().pushToast(t("queued_message_already_accepted"), "info");
-      }
-    } catch (err) {
-      if (!operation.isCurrent()) return;
-      store.getState().setError(errMsg(err, t("queued_message_send_now_failed")));
+      if (operation.isCurrent()) store.getState().setError(errMsg(err, t("queued_message_update_failed")));
+      return false;
     }
   };
 
@@ -539,9 +487,7 @@ export function createAssistantSessionActions(deps: {
     branchFromSummary,
     answerQuestion,
     respondApproval,
-    withdrawQueuedMessage,
-    resendQueuedMessage,
-    sendQueuedMessageNow,
+    updateQueuedMessage,
     interrupt,
     updateSessionConfig,
   };

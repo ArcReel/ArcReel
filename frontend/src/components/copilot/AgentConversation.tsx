@@ -70,9 +70,9 @@ export function AgentConversation({
 
   const isRunning = sessionStatus === "running";
   const isArchivedReadonly = Boolean(sessionConfig?.archived_readonly);
-  const supportsRewrite = !isArchivedReadonly && sessionConfig?.capabilities?.supports_native_fork !== false;
+  const supportsRewrite = !isArchivedReadonly;
   const supportsInterrupt = sessionConfig?.capabilities?.supports_interrupt !== false;
-  const supportsQueueWithdrawal = sessionConfig?.capabilities?.supports_queue_withdrawal !== false;
+  const supportsSteer = sessionConfig?.capabilities?.supports_steer === true;
   const inputDisabled =
     isArchivedReadonly || Boolean(pendingQuestion) || answeringQuestion || Boolean(pendingApproval) || sending;
 
@@ -82,20 +82,6 @@ export function AgentConversation({
       return api.sendMessage(prepareMessage ? prepareMessage(text) : text, images);
     },
     [api, followReply, prepareMessage],
-  );
-  const handleResendQueued = useCallback(
-    (id: string) => {
-      followReply();
-      return api.resendQueuedMessage(id);
-    },
-    [api, followReply],
-  );
-  const handleSendQueuedNow = useCallback(
-    (id: string) => {
-      followReply();
-      return api.sendQueuedMessageNow(id);
-    },
-    [api, followReply],
   );
   const handleSubmitEdit = useCallback(
     (turnUuid: string, text: string, images: ImagePayload[]) => voidCall(api.rewriteMessage(turnUuid, text, images)),
@@ -187,14 +173,12 @@ export function AgentConversation({
           running={isRunning}
           sending={sending}
           supportsInterrupt={supportsInterrupt}
-          supportsQueueWithdrawal={supportsQueueWithdrawal}
+          supportsSteer={supportsSteer}
           placeholder={isRunning ? t("dashboard:generating_queue_hint") : t("dashboard:input_placeholder")}
           top={composerTop}
           onSend={handleSend}
           onInterrupt={() => voidCall(api.interrupt())}
-          onWithdrawQueued={api.withdrawQueuedMessage}
-          onResendQueued={handleResendQueued}
-          onSendQueuedNow={handleSendQueuedNow}
+          onQueueAction={api.updateQueuedMessage}
           onSwitchConfig={api.updateSessionConfig}
         />
         </div>

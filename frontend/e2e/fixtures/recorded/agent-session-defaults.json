@@ -25,7 +25,7 @@
       "native_auto": true,
       "enforces_approval_required": true,
       "supports_input_receipt": true,
-      "supports_queue_withdrawal": true,
+      "supports_steer": true,
       "supports_interrupt": true,
       "supports_cold_resume": true,
       "supports_native_fork": true,

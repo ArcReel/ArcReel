@@ -31,7 +31,7 @@ export interface EngineCapabilities {
   supported_permission_modes: PermissionMode[];
   enforces_approval_required: boolean;
   supports_input_receipt: boolean;
-  supports_queue_withdrawal: boolean;
+  supports_steer: boolean;
   supports_interrupt: boolean;
   supports_cold_resume: boolean;
   supports_native_fork: boolean;
@@ -295,35 +295,17 @@ export interface TimelineEntry {
   terminal_payload?: Record<string, unknown>;
 }
 
-export type QueuedMessageState = "queued" | "unsent";
+export type QueuedMessageState = "queued" | "delivering" | "unknown" | "accepted";
 
 export interface QueuedMessage {
   id: string;
   content: ContentBlock[];
   timestamp?: string | null;
   state: QueuedMessageState;
+  revision: number;
 }
 
-export type QueuedMessageWithdrawal = "edit" | "delete";
-
-export interface QueuedMessageWithdrawalResponse {
-  session_id: string;
-  id: string;
-  outcome: "withdrawn" | "accepted";
-  message: QueuedMessage | null;
-}
-
-export interface QueuedMessageResendResponse {
-  session_id: string;
-  id: string;
-  queued_message: QueuedMessage;
-}
-
-export interface QueuedMessageSendNowResponse {
-  session_id: string;
-  id: string;
-  outcome: "sent" | "accepted";
-}
+export type QueuedMessageAction = "send" | "delete" | { position: number } | { text: string; images: ImagePayload[] };
 
 export interface AcceptedMessageResponse {
   status: string;

@@ -64,6 +64,7 @@ async def enqueue_render_batch(
         user_id=caller.user_id,
         origin_session_id=caller.session_id,
         origin_tool_call_id=caller.tool_call_id,
+        origin_input_command=caller.input_command,
         require_worker=caller.blocks_for_completion,
         queue=queue,
     )

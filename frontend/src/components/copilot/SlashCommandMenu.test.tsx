@@ -35,9 +35,7 @@ function renderComposer(onSend = vi.fn().mockResolvedValue(true)) {
         placeholder="输入消息"
         onSend={onSend}
         onInterrupt={vi.fn()}
-        onWithdrawQueued={vi.fn().mockResolvedValue(undefined)}
-        onResendQueued={vi.fn().mockResolvedValue(undefined)}
-        onSendQueuedNow={vi.fn().mockResolvedValue(undefined)}
+        onQueueAction={async () => true}
         onSwitchConfig={vi.fn().mockResolvedValue(true)}
       />,
     ),

@@ -376,6 +376,7 @@ def build_session_mcp_server(
             source="session_mcp",
             session_id=grant.session_id,
             tool_call_id=tool_call_id,
+            input_command=grant.permissions.active_input_command,
             role=grant.role,
             parent_session_id=grant.parent_session_id,
             parent_tool_call_id=grant.parent_tool_call_id,

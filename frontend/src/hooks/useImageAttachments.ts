@@ -207,10 +207,6 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
     processNext();
   }, [images.length, processNext, t]);
 
-  const appendImages = useCallback((appended: AttachedImage[]) => {
-    if (appended.length > 0) setImages((current) => [...current, ...appended]);
-  }, []);
-
   const removeImage = useCallback((id: string) => {
     setImages((current) => current.filter((image) => image.id !== id));
     setError(null);
@@ -234,7 +230,6 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
     error,
     isReading: pendingTranscodes > 0,
     addFiles,
-    appendImages,
     removeImage,
     removeImages,
     invalidatePendingTranscodes,

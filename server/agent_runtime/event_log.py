@@ -810,6 +810,8 @@ class EventLogStore:
         origin_session_id: str,
         new_session_id: str,
         anchor_entry_uuid: str,
+        *,
+        native: bool = True,
     ) -> int:
         """Clone event-log entries strictly before ``anchor_entry_uuid`` into ``new_session_id``."""
         now_dt = utc_now()
@@ -834,6 +836,8 @@ class EventLogStore:
                 if payload.get("uuid") == anchor_entry_uuid:
                     anchor_found = True
                     break
+                if not native:
+                    payload["handoff_history"] = True
                 prefix_rows.append((str(row.entry_type or ""), payload))
             if not anchor_found:
                 return -1
@@ -856,7 +860,7 @@ class EventLogStore:
                     )
                 )
 
-            if copied_uuids:
+            if native and copied_uuids:
                 links_res = await session.execute(
                     select(
                         AgentSessionUserMessageLink.user_entry_uuid,
@@ -907,6 +911,8 @@ class EventLogService:
         for entry in reversed(prefix):
             if entry.get("parent_tool_use_id"):
                 continue
+            if entry.get("handoff_history"):
+                return None
             if native_uuid := entry.get("native_message_uuid"):
                 return native_uuid
             entry_uuid = entry.get("uuid")

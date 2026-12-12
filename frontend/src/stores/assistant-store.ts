@@ -2,7 +2,6 @@ import { create } from "zustand";
 import type {
   AgentSessionConfig,
   AssistantSessionActivityPayload,
-  ContentBlock,
   ContextUsageSnapshot,
   DraftDeltaPayload,
   DraftState,
@@ -50,7 +49,6 @@ interface AssistantState {
   input: string;
   /** 未发送的输入框文字，按项目与会话分开保存；面板关闭或切换会话后回来仍在。 */
   composerDrafts: Record<string, string>;
-  composerAppends: ContentBlock[][];
   sending: boolean;
   interrupting: boolean;
   error: string | null;
@@ -96,11 +94,8 @@ interface AssistantState {
   setQueuedMessages: (messages: QueuedMessage[]) => void;
   upsertQueuedMessage: (message: QueuedMessage) => void;
   removeQueuedMessage: (id: string) => void;
-  hasLeftQueue: (id: string) => boolean;
   setInput: (input: string) => void;
   setComposerDraft: (key: string, text: string) => void;
-  appendToComposer: (content: ContentBlock[]) => void;
-  takeComposerAppends: () => ContentBlock[][];
   setSending: (sending: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
   setError: (error: string | null, detail?: string | null) => void;
@@ -179,7 +174,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     queuedMessages: [],
     input: "",
     composerDrafts: {},
-    composerAppends: [],
     sending: false,
     interrupting: false,
     error: null,
@@ -309,7 +303,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       const queuedMessages = withoutQueued(get().queuedMessages, id);
       if (queuedMessages !== get().queuedMessages) set({ queuedMessages });
     },
-    hasLeftQueue: (id) => settledQueuedIds.has(id),
     setInput: (input) => set({ input }),
     setComposerDraft: (key, text) => {
       const drafts = get().composerDrafts;
@@ -318,12 +311,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       if (text) next[key] = text;
       else delete next[key];
       set({ composerDrafts: next });
-    },
-    appendToComposer: (content) => set({ composerAppends: [...get().composerAppends, content] }),
-    takeComposerAppends: () => {
-      const appends = get().composerAppends;
-      if (appends.length > 0) set({ composerAppends: [] });
-      return appends;
     },
     setSending: (sending) => set({ sending }),
     setInterrupting: (interrupting) => set({ interrupting }),

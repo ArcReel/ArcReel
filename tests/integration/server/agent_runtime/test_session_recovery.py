@@ -396,7 +396,7 @@ async def test_lost_wakeup_schedules_passive_presentation(runtime, lost):
             ):
                 break
     await service.wakeup_coordinator.drain()
-    assert not manager.get_queued_messages_snapshot(sid)
+    assert not await manager.get_queued_messages_snapshot(sid)
 
 
 async def test_delegated_eof_reports_partial_answer_as_failure(runtime):

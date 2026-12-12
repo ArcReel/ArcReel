@@ -691,6 +691,7 @@ class GenerationQueue:
         submission_state: str = "submitting",
         origin_session_id: str | None = None,
         origin_tool_call_id: str | None = None,
+        origin_input_command: str | None = None,
     ) -> str:
         validate_blocked_items(requested, blocked)
         batch_id = uuid.uuid4().hex
@@ -709,6 +710,7 @@ class GenerationQueue:
                     submission_state=submission_state,
                     origin_session_id=origin_session_id,
                     origin_tool_call_id=origin_tool_call_id,
+                    origin_input_command=origin_input_command,
                 )
         except BaseException as failure:
             self._active_submitting_batches.discard(batch_id)

@@ -49,7 +49,7 @@ class _FakeEntrySessionManager:
     async def get_pending_approvals_snapshot(self, session_id):
         return []
 
-    def get_queued_messages_snapshot(self, session_id):
+    async def get_queued_messages_snapshot(self, session_id):
         return []
 
     def end_stream(self):

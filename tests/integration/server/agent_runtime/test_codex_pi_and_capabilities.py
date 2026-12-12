@@ -39,7 +39,6 @@ from server.agent_runtime.usage_extraction import TurnUsageMeter
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import assistant
-from tests.factories import make_translator
 from tests.fakes import bind_session_factory
 
 
@@ -403,7 +402,7 @@ async def test_codex_driver_api_isolation_elicitation_and_review_mcp_isolation(
 
 
 @pytest.mark.asyncio
-async def test_codex_rewrite_rejected_before_native_fork(
+async def test_codex_rewrite_hands_off_clean_history_to_fresh_thread(
     tmp_path: Path, file_db_factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bind_session_factory(monkeypatch, file_db_factory)
@@ -426,10 +425,10 @@ async def test_codex_rewrite_rejected_before_native_fork(
     await service.event_log_store.append(
         origin.id,
         [
-            {"type": "user", "uuid": "u1"},
+            {"type": "user", "uuid": "u1", "content": "kept"},
             {"type": "assistant", "uuid": "a1"},
             {"type": "user", "uuid": "u2"},
-            {"type": "assistant", "uuid": "a2"},
+            {"type": "assistant", "uuid": "a2", "content": "discarded"},
         ],
     )
     monkeypatch.setattr(assistant, "assistant_service", service)
@@ -444,11 +443,16 @@ async def test_codex_rewrite_rejected_before_native_fork(
                 headers={"Accept-Language": "en"},
                 json={"anchor_entry_uuid": "u2", "content": "revised prompt"},
             )
-        assert response.status_code == 422
-        assert response.json()["detail"] == make_translator("en")(
-            "agent_capability_unsupported_native_fork", engine="codex"
-        )
-        assert not capture.exists()
+        assert response.status_code == 200
+        rpc = json.loads(capture.read_text())["rpc"]
+        methods = [msg.get("method") for msg in rpc]
+        assert "thread/start" in methods
+        assert "thread/resume" not in methods
+        prompt = next(msg["params"]["input"] for msg in rpc if msg.get("method") == "turn/start")
+        assert "kept" in str(prompt)
+        assert "revised prompt" in str(prompt)
+        assert "discarded" not in str(prompt)
+        assert (await service.get_session(origin.id)).archived_readonly
     finally:
         await service.shutdown()
 
@@ -852,7 +856,7 @@ async def test_codex_steered_message_reports_acceptance_for_queue_settlement(tmp
 
     handle = _codex_handle_with_rpc(tmp_path, _rpc)
     handle._active_turn_id = "turn-live"
-    await handle.send_message("also do this", message_uuid="msg-steer")
+    await handle.send_message("also do this", message_uuid="msg-steer", priority="now")
 
     assert calls == ["turn/steer"]
     assert _drain(handle) == [{"type": "command_lifecycle", "command_uuid": "msg-steer", "state": "accepted"}]
@@ -895,8 +899,8 @@ async def test_pi_queued_input_settles_when_pi_dequeues_it(tmp_path: Path) -> No
     handle._event_queue.get_nowait()
 
     await handle.send_message("first follow-up", message_uuid="q-1")
-    await handle.send_message("second follow-up", message_uuid="q-2")
-    assert [cmd["streamingBehavior"] for cmd in sent] == ["followUp", "followUp"]
+    await handle.send_message("second follow-up", message_uuid="q-2", priority="now")
+    assert [cmd["streamingBehavior"] for cmd in sent] == ["followUp", "steer"]
     assert handle._event_queue.empty()
 
     handle._handle_pi_event(
