@@ -33,7 +33,7 @@ function requireEntryPoint() {
 }
 
 function browserRuntimePaths() {
-  const roots = ["@playwright/test", "@axe-core/playwright", "vite", "@vitejs/plugin-react", "@tailwindcss/vite"]
+  const roots = ["@playwright/test", "@axe-core/playwright", "eventsource-parser", "vite", "@vitejs/plugin-react", "@tailwindcss/vite"]
     .map((name) => join("node_modules", name));
   const packages = new Set<string>();
   function include(link: string) {
