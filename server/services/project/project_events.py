@@ -7,7 +7,6 @@ import contextlib
 import hashlib
 import logging
 import uuid
-from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -229,7 +228,7 @@ class _ProjectChannel:
     ready_event: asyncio.Event = field(default_factory=asyncio.Event)
     scan_now: asyncio.Event = field(default_factory=asyncio.Event)
     rebuild_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    inflight_batch_identities: Counter[tuple[Any, Any, Any]] = field(default_factory=Counter)
+    inflight_batches: list[_ExplicitBatch] = field(default_factory=list)
     deferred_batches: list[_ExplicitBatch] = field(default_factory=list)
     pending_sources: set[ProjectChangeSource] = field(default_factory=set)
     task: asyncio.Task | None = None
@@ -524,11 +523,11 @@ class ProjectEventService:
 
         channel.scan_now.clear()
 
-        identities = Counter(_change_identity(change) for change in changes)
-        channel.inflight_batch_identities.update(identities)
+        batch = (origin, changes)
+        channel.inflight_batches.append(batch)
 
         task = asyncio.create_task(
-            self._async_rebuild_and_broadcast(project_name, channel, origin, changes, identities),
+            self._async_rebuild_and_broadcast(project_name, channel, batch),
             name=f"batch-rebuild-{project_name}",
         )
         self._pending_batch_tasks.add(task)
@@ -538,9 +537,7 @@ class ProjectEventService:
         self,
         project_name: str,
         channel: _ProjectChannel,
-        origin: ChangeSource,
-        changes: tuple[ProjectChangeBatch, ...],
-        identities: Counter[tuple[Any, Any, Any]],
+        batch: _ExplicitBatch,
     ) -> None:
         """文件 I/O 在线程中执行，状态更新和广播在事件循环线程中执行。"""
         try:
@@ -562,13 +559,13 @@ class ProjectEventService:
                         logger.exception("构建显式项目事件快照失败 project=%s", project_name)
 
                     if self._channels.get(project_name) is channel and channel.sse.has_subscribers:
-                        channel.defer_batch((origin, changes))
+                        channel.defer_batch(batch)
                     return
 
                 channel.input_stamp = stamp
-                self._apply_scan_result(project_name, channel, snapshot, covered_sources, batch=(origin, changes))
+                self._apply_scan_result(project_name, channel, snapshot, covered_sources, batch=batch)
         finally:
-            channel.inflight_batch_identities -= identities
+            channel.inflight_batches.remove(batch)
 
     def _broadcast_changes(
         self,
@@ -614,7 +611,7 @@ class ProjectEventService:
         self,
         previous: ProjectSnapshot | None,
         snapshot: ProjectSnapshot,
-        covered: set[tuple[Any, Any, Any]],
+        covered: list[_ExplicitBatch],
     ) -> list[dict[str, Any]]:
         """新快照相对基线多出、而任何在途显式批次都未描述的变更。
 
@@ -622,13 +619,32 @@ class ProjectEventService:
         新快照被无条件写回基线，捎带进来的变更若不在本次广播里，后续扫描与基线已无
         差异，就再没有任何机制为它补发——故在此对基线做一次 diff 补发未覆盖的部分。
 
-        ``covered`` 含在途和本次补发的显式批次身份，这些身份让给各自那一批广播，
-        免得同一件事被补扫先发一次、再被它自己的批次发一次。残留窗口：某批次的产物已
-        落盘、而它的 emit 调用晚于本次读盘返回，此时该身份尚未在册，仍会重复一次。
+        在途和延迟批次按身份合并覆盖字段。任一方没有字段时仍按整条去重。
+        若产物已落盘但 emit 晚于本次读盘返回，该身份尚未在册，仍可能重复一次。
         """
         if previous is None:
             return []
-        return [change for change in diff_snapshots(previous, snapshot) if _change_identity(change) not in covered]
+        fields_by_identity: dict[tuple[Any, Any, Any], set[str] | None] = {}
+        for _, explicit in covered:
+            for change in explicit:
+                identity = _change_identity(change)
+                if not (fields := change.get("fields")):
+                    fields_by_identity[identity] = None
+                elif (known := fields_by_identity.setdefault(identity, set())) is not None:
+                    known.update(fields)
+
+        uncovered = []
+        for change in diff_snapshots(previous, snapshot):
+            identity = _change_identity(change)
+            if identity in fields_by_identity:
+                known = fields_by_identity[identity]
+                if known is None or not (fields := change.get("fields")):
+                    continue
+                change["fields"] = [name for name in fields if name not in known]
+                if not change["fields"]:
+                    continue
+            uncovered.append(change)
+        return uncovered
 
     def _rebuild_snapshot(self, project_name: str) -> tuple[ProjectInputStamp, ProjectSnapshot]:
         """同步方法（在线程池中执行）：只读加载项目状态并归一成快照，连同读盘前的输入标识。
@@ -750,9 +766,7 @@ class ProjectEventService:
         previous = channel.snapshot
         channel.snapshot = snapshot
         batches, channel.deferred_batches = channel.deferred_batches, []
-        covered = set(channel.inflight_batch_identities)
-        for _, deferred in batches:
-            covered.update(_change_identity(change) for change in deferred)
+        covered = channel.inflight_batches + batches
         if batch is not None:
             batches.append(batch)
         for origin, explicit in batches:

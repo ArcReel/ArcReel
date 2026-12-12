@@ -274,6 +274,7 @@ async def confirm_character_voice_sample(
                         "action": "updated",
                         "entity_id": char_name,
                         **build_change_label("character_reference_audio", id=char_name),
+                        "fields": ["reference_audio", "voice_updated_at"],
                         "important": False,
                         "asset_fingerprints": {ref_audio_rel: target_path.stat().st_mtime_ns},
                     }
