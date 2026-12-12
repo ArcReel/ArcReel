@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from lib.infra.content_digest import prefixed, prefixed_canonical_json_digest
 from lib.infra.path_safety import safe_join
 from lib.infra.schema_guards import is_str
+from lib.project.pending_items import PendingItem, PendingItemsReader
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_guard import project_migration_failure
 from lib.script.script_batch_edit import script_revision
@@ -216,6 +217,24 @@ def _get_project_content_sync(project_name: str, projects: ProjectManager) -> Pr
     return ProjectContent(revision=prefixed_canonical_json_digest(project), project=project)
 
 
+async def get_pending_items(
+    _request: ToolRequest[NoArguments],
+    scope: ProjectScope,
+    _caller: CallerContext,
+    services: Services,
+) -> ToolOutcome[list[PendingItem]]:
+    try:
+        return ToolOutcome(
+            value=await asyncio.to_thread(PendingItemsReader(services.projects).read, scope.project_name)
+        )
+    except FileNotFoundError:
+        return ToolOutcome(problem=ToolProblem("project_not_found", "项目未找到", action="list_projects"))
+    except Exception:
+        return ToolOutcome(
+            problem=ToolProblem("internal_error", "无法读取待处理清单，请检查项目后重试", action="get_project_content")
+        )
+
+
 async def get_project_content(
     _request: ToolRequest[NoArguments],
     scope: ProjectScope,
@@ -311,6 +330,7 @@ __all__ = [
     "decode_business_file",
     "file_problem",
     "get_episode_script",
+    "get_pending_items",
     "get_project_content",
     "list_project_files",
     "read_project_file",

@@ -62,6 +62,8 @@ flowchart TB
 
 展开态的分镜列表（`ShotList`）与视频单元列表（`UnitList`）在首行直接展示完整稳定条目 ID（如 `E1S01`、`E1U1`，超长 ID 在行内安全折行），状态徽标与时长同处元数据行，便于创作者在调整顺序后仍能准确向 Agent 指认目标条目；其中分镜列表保留分镜图缩略图但移除叠在缩略图上的位置角标，视频单元列表不显示缩略图并移除行首位置角标。两处列表共用 `frontend/src/utils/episode-item.ts` 的 `matchesEpisodeItemSearch` 执行搜索：输入先去首尾空白并转小写，纯数字查询按当前顺序位置精确匹配或匹配正文，非纯数字查询匹配稳定 ID 子串或正文。详情页头、折叠索引栏、剪辑时间线轨道及跨视图条目引用仍沿用当前位置展示规则。
 
+工作台通过 `GET /api/v1/projects/{name}/pending-items` 读取待处理清单。内嵌 Agent、只读审查会话和外部 MCP 客户端通过 `get_pending_items` 读取同一份 `pending_items`。服务端按脚本、资产、分镜、剪辑排序。每项包含所属阶段、原因、建议动作和定位目标。镜号只供显示，缺稿等分集事项的镜号为 `null`。这些建议不影响保存。
+
 内嵌与外部 MCP 宿主通过 `get_project_content` 读取项目账本，通过 `get_episode_script` 读取正式脚本与修订号。`patch_episode_script` 按该修订号原子提交操作。分集规划和剪辑新建分别检查自己的输入。
 
 `workspace`、旧 `GET /api/v1/projects/{name}`、`cost-estimate` 在服务层共用 `RequestCoalescer` 合并在途只读请求：同一键同时最多保持 1 个执行位和 1 个等待位，并发请求共享未本地化的领域快照，仅在 HTTP 边界按请求语言渲染，不做跨请求结果缓存。

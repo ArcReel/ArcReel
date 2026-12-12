@@ -9,6 +9,7 @@ import { splitDerivativeReference } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "./studio-context";
 import { buildStudioPath, STUDIO_ASSET_TYPES, type StudioStage } from "./studio-location";
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
+import { StudioFailureCanvas } from "./StudioPendingItems";
 import { StudioTopBar } from "./StudioTopBar";
 
 /**
@@ -160,7 +161,7 @@ function NoEpisodeStage() {
 }
 
 type EpisodeShots = { shots: ReturnType<typeof listEpisodeItems> } & (
-  | { status: "loading" | "missing" | "segmented" | "ready" }
+  | { status: "loading" | "missing" | "ready" }
   | { status: "error"; retry: () => void }
 );
 
@@ -179,9 +180,9 @@ function useEpisodeShots(): EpisodeShots {
   if (!project || (!project.status && episode && episode.script_status === undefined)) {
     return { status: "loading", shots: [] };
   }
-  // 无稿或尚待确认时，投影加载器会清空活动脚本，不会再发起脚本请求。
+  // 无稿时，投影加载器会清空活动脚本，不会再发起脚本请求。
   if (!episode || !file || !shouldLoadEpisodeScript(episode)) {
-    return { status: episode?.script_status === "segmented" ? "segmented" : "missing", shots: [] };
+    return { status: "missing", shots: [] };
   }
   if (activeStatus === "missing") return { status: "missing", shots: [] };
   if (activeStatus === "error") {
@@ -207,7 +208,6 @@ function ScriptStatus(result: EpisodeShots) {
     );
   }
   if (status === "loading") return <p className="text-sm text-muted-foreground">{t("studio_script_loading")}</p>;
-  if (status === "segmented") return <p className="text-sm text-muted-foreground">{t("review_status_pending")}</p>;
   if (status === "missing") return <p className="text-sm text-muted-foreground">{t("studio_script_missing")}</p>;
   return <p className="text-sm text-muted-foreground tabular-nums">{t("studio_shots_count", { count: shots.length })}</p>;
 }
@@ -249,6 +249,9 @@ function ShotsStage() {
       <StageHeader title={t("studio_stage_shots")}>
         <ScriptStatus {...result} />
       </StageHeader>
+      {status === "missing" || status === "error" || (status === "ready" && !shots.length) ? (
+        <StudioFailureCanvas scriptOnly />
+      ) : null}
       <div ref={scrollRef} data-testid="studio-shot-list" className="min-h-0 flex-1 relative overflow-y-auto p-3">
         {status === "ready" ? (
           <ul className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">
@@ -349,7 +352,7 @@ function EditStage() {
       </StageHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
         <div data-studio-mount="preview" className="surface-media aspect-video max-h-[60%] w-full rounded-lg" />
-        <PendingNote name="studio_stage_edit" />
+        <StudioFailureCanvas />
       </div>
     </>
   );

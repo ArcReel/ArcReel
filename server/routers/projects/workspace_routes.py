@@ -25,6 +25,7 @@ from lib.infra.async_thread import (
     run_sync_transaction,
 )
 from lib.project.asset_fingerprints import compute_asset_fingerprints
+from lib.project.pending_items import PendingItem, PendingItemsReader
 from lib.project.project_manager import get_project_manager
 from lib.project.project_summary import ProjectSummary, ProjectSummaryRequestError, ProjectSummaryService
 from server.http.auth import CurrentUser
@@ -164,6 +165,14 @@ def _overview_media_paths(project: dict[str, Any]) -> set[str]:
         if isinstance(refs, list) and refs and isinstance(refs[0], str) and refs[0]:
             paths.add(refs[0])
     return paths
+
+
+@router.get("/projects/{name}/pending-items")
+async def get_pending_items(name: str, current_user: CurrentUser) -> dict[str, list[PendingItem]]:
+    try:
+        return {"pending_items": await asyncio.to_thread(PendingItemsReader(get_project_manager()).read, name)}
+    except FileNotFoundError as exc:
+        raise NotFoundError("project_not_found", name=name) from exc
 
 
 @router.get("/projects/{name}/workspace", response_model=WorkspaceResponse)

@@ -19,6 +19,7 @@ export const ARCREEL_TOOL_SUMMARIES: Record<string, Summarize> = {
   list_active_tasks: () => "",
   cancel_task: () => "",
   get_project_cost: (i, f) => f.enumLabel("cost_view", i.view),
+  get_pending_items: () => "",
   get_project_content: () => "",
   get_episode_script: (i, f) => f.script(i.script),
   get_script_plan_content: (i, f) => f.episode(i.episode_id),

@@ -17,7 +17,7 @@ export interface StudioContextValue {
   location: StudioLocation;
   layout: StudioLayoutPlan;
   go: (next: StudioLocation, options?: { replace?: boolean }) => void;
-  openFocus: (target: FocusTarget) => void;
+  openFocus: (target: FocusTarget, stage?: StudioLocation["stage"]) => void;
   canReturn: boolean;
   returnToOrigin: () => void;
   dismissReturn: () => void;

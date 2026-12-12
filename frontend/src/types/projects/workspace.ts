@@ -126,3 +126,11 @@ export interface WorkspaceNotificationInput {
   target?: WorkspaceNotification["target"];
   read?: boolean;
 }
+
+export interface PendingItem {
+  stage: "script" | "assets" | "shots" | "edit";
+  shot_number: string | null;
+  reason: string;
+  action: string;
+  target: FocusTarget;
+}
