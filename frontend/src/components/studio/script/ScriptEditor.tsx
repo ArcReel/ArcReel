@@ -109,7 +109,7 @@ export function ScriptEditor({
         const start = await episodesApi.startBlankScript(project, episode);
         path = normalizeScriptFile(start.script_file);
         const snapshot = await episodesApi.getScript(project, start.script_file);
-        await refresh();
+        if ((await refresh()) !== "success") return;
         if (!snapshot || rows(snapshot.script, kind).length) {
           setNotice(t("script_reload"));
           return;
@@ -141,10 +141,11 @@ export function ScriptEditor({
         expected_revision: base,
         operations: [operation, ...following],
       });
+      // 写入已生效，不能让用户重提同一批操作。刷新失败时留在当前页。
       discard();
       setHistory(false);
       setRemove(undefined);
-      await refresh();
+      if ((await refresh()) !== "success") return false;
       if (result.warnings?.length) {
         const ids = [...new Set(result.warnings.map((w) => w.unit_id ?? w.name).filter(Boolean))];
         setNotice(t("script_warning", { ids: ids.join(", ") }));
