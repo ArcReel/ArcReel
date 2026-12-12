@@ -158,6 +158,14 @@ chore: 构建/工具变更
 
 ## 发版流程
 
+`main` 是 1.0 开发主干。0.x 紧急修复提交到从 `v0.40.0` 建立的 `release/0.40`，后续 0.x 补丁版本也从该分支发布。发布 0.x 补丁版本前，先将公开技能同步工作流的更新移植到维护分支，确保发布标签包含该工作流。
+
+GitHub Release 发布时，公开技能镜像同步该版本标签中的技能。需要手动重跑同步时，在下列命令中把 `<tag>` 换成已发布的标签。
+
+```bash
+gh workflow run sync-public-skills.yml --ref <tag>
+```
+
 版本号与 changelog 由 [release-please](https://github.com/googleapis/release-please) 自动维护（配置见 `.release-please-config.json`，workflow 见 `.github/workflows/release-please.yml`）。**开发者无需手动 bump 版本号**，只需编写合规的 conventional commits 即可。
 
 ### 工作流程

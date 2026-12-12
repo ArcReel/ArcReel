@@ -165,6 +165,14 @@ The title format is `type(scope): 摘要`; scope is optional. With squash mergin
 
 ## Release Process {#release-process}
 
+`main` is the development branch for 1.0. Submit urgent 0.x fixes to `release/0.40`, which was created from `v0.40.0`, and publish subsequent 0.x patch releases from that branch. Before publishing a 0.x patch release, backport the public skill sync workflow update to the maintenance branch so the release tag includes the workflow.
+
+When a GitHub Release is published, the public skill mirror syncs the skills from the release tag. To run the sync manually, replace `<tag>` with a published tag in the following command.
+
+```bash
+gh workflow run sync-public-skills.yml --ref <tag>
+```
+
 Version numbers and the changelog are maintained automatically by [release-please](https://github.com/googleapis/release-please) (configuration in `.release-please-config.json`, workflow in `.github/workflows/release-please.yml`). **Developers do not need to bump version numbers manually**—only write compliant conventional commits.
 
 ### Workflow {#release-workflow}
